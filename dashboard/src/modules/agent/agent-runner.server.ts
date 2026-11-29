@@ -150,7 +150,7 @@ export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
       keyed: keyed(schema),
     };
   }),
-  ...COMMANDS.filter((command) => command.agents && command.typed === null).map((command) => ({
+  ...COMMANDS.filter((command) => command.agents).map((command) => ({
     name: command.name,
     title: command.title,
     description: command.gate === "never" ? command.about : `${command.about.replace(/\.$/, "")}. ${ASKS}`,
@@ -350,7 +350,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   }
   const published = findCommand(call.tool);
   if (published !== undefined) {
-    if (!published.agents || published.typed !== null) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
+    if (!published.agents) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
     const ran = yield* runCommand(caller, published.name, call.input, { approved: null, key: call.key });
     return done(heard(published, call, ran));
   }

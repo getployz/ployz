@@ -2103,43 +2103,6 @@ mod published {
     }
 
     #[tokio::test]
-    async fn a_typed_published_command_is_refused_before_cloud_is_asked() {
-        let publisher = publisher();
-        let typed = {
-            let mut state = publisher.lock().unwrap();
-            let entry = state.manifest["commands"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|entry| entry["typed"] == "organization")
-                .expect("the fixture carries a typed entry");
-            entry["agents"] = json!(true);
-            entry.clone()
-        };
-        let fake = fake_publisher(publisher);
-        let home = tempfile::tempdir().unwrap();
-        let mut client =
-            Client::initialized(on_published(&fake, home.path()).await, json!({})).await;
-        let refused = client.call(2, name(&typed), arguments(&typed)).await;
-        assert_eq!(refused["result"]["isError"], true, "{refused}");
-        let text = refused["result"]["content"][0]["text"].as_str().unwrap();
-        let path = typed["path"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|segment| segment.as_str().unwrap())
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(text.contains(&format!("ployz {path}")), "{text}");
-        assert!(
-            fake.requests()
-                .iter()
-                .all(|seen| seen.path == "/api/cli/manifest"),
-            "nothing ran"
-        );
-    }
-
-    #[tokio::test]
     async fn a_cloud_that_cannot_answer_at_start_lists_the_cached_commands() {
         let publisher = publisher();
         let fake = fake_publisher(publisher.clone());

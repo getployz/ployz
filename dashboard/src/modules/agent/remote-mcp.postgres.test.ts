@@ -14,7 +14,6 @@ import { CATALOG } from "#/modules/agent/agent-tools";
 import { asTestDouble } from "#/lib/test-double";
 import { McpAnalytics, type McpAnalyticsService, type McpCapture } from "#/modules/agent/agent-calls.server";
 import { serveAuth, serveMcpMetadata, serveRegistryProof, serveRemoteMcp } from "#/modules/agent/remote-mcp.server";
-import { pendingApprovals } from "#/modules/approvals/approvals.server";
 import { decideProposal } from "#/modules/proposals/proposals.server";
 import type { PolarService } from "#/modules/billing/polar-provider.server";
 import type { Caller } from "#/modules/identity/actor";
@@ -515,7 +514,6 @@ it.live("a destroying Deploy waits on one approval link, and the person's approv
     const asked = yield* agent.call("deploy", SHOP);
     expect(asked).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) } } });
     const id = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(asked.body).value.proposal_id;
-    expect(yield* shop.provided(pendingApprovals(ORGANIZATION))).toEqual([]);
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
     writes.mockClear();
 

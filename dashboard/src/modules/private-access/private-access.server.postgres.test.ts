@@ -115,7 +115,7 @@ beforeEach(async () => {
   routers.length = 0;
   sent.mockClear();
   await harness.pool.query(`
-    truncate table operation_outbox, operation_approvals, "user", organization cascade;
+    truncate table operation_outbox, "user", organization cascade;
     insert into organization (id, name, slug) values ('${ORG}', 'Acme', '${SLUG}');
     insert into "user" (id, email, name) values ('${ADA}', 'ada@example.test', 'Ada');
     insert into member (id, organization_id, user_id, role, created_at) values (gen_random_uuid(), '${ORG}', '${ADA}', 'owner', now());

@@ -33,13 +33,10 @@ pub(crate) async fn organizations(
     Ok(listed(credential).await?.organizations)
 }
 
-/// `GET organizations`: the Organizations, and how Cloud hears the caller
-/// (`cli` or `agent`; a Cloud that predates it says nothing).
+/// `GET organizations`: the Organizations.
 #[derive(Deserialize)]
 pub(super) struct Listed {
     pub(super) organizations: Vec<OrganizationEntry>,
-    #[serde(default)]
-    pub(super) via: Option<String>,
 }
 
 pub(super) async fn listed(credential: &Credential) -> Result<Listed, LoginError> {

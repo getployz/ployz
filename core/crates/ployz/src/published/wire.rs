@@ -39,8 +39,6 @@ pub(super) struct Entry {
     pub(super) requires: Option<String>,
     pub(super) agents: bool,
     #[serde(default)]
-    pub(super) typed: Option<Typed>,
-    #[serde(default)]
     pub(super) positional: Vec<String>,
     pub(super) input: Value,
     pub(super) output: Value,
@@ -59,12 +57,6 @@ pub(super) enum Kind {
 pub(super) enum Gate {
     Never,
     Ask,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Typed {
-    Organization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

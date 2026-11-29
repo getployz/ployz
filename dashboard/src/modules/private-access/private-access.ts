@@ -35,7 +35,6 @@ const PrivateAccessOnInput = Schema.Struct({
 });
 
 export const SetPrivateAccessInput = Schema.Struct({ organizationSlug: Slug, to: Schema.Literals(PRIVATE_ACCESS_WANTS), on: Schema.optional(PrivateAccessOnInput) });
-export const ApprovePrivateAccessInput = Schema.Struct({ organizationSlug: Slug, id: Schema.String.check(Schema.isUUID()), digest: Schema.NonEmptyString, on: PrivateAccessOnInput });
 
 export type RouterRow = { readonly id: string; readonly name: string; readonly router: boolean };
 

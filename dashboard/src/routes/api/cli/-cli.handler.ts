@@ -1,6 +1,5 @@
 import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
-import { approvalsCliRoutes } from "#/modules/approvals/approvals.cli.server";
 import { deviceRequestCliRoutes } from "#/modules/devices/device-request.cli.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { tokensCliRoutes } from "#/modules/identity/tokens.cli.server";
@@ -21,7 +20,6 @@ const CLI_ROUTES = {
   ...tokensCliRoutes,
   ...serversCliRoutes,
   ...serverUpgradeCliRoutes,
-  ...approvalsCliRoutes,
   ...proposalsCliRoutes,
   ...deviceRequestCliRoutes,
   ...passkeysCliRoutes,

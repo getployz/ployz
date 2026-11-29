@@ -2,7 +2,6 @@ import type {
   Automated, ConfigItemView, ConfigView, ConfigWritten, DeploymentSummary, DeploymentView, DiffView, EnvironmentsView, EnvironmentView, JsonValue,
   NodeChange, Outcome, PullRequestView, Removal, RowTransition, ServerRow, ServiceSettingChange, ServiceView, SettingRow, SyncRow,
 } from "@ployz/sdk";
-import type { ApprovalReview } from "#/modules/approvals/approvals";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { SupportShows } from "#/modules/organization/permissions";
@@ -246,10 +245,6 @@ export function refusalForSupport(refusal: StoreRefusal, shows: SupportShows): S
   }));
   return { ...refusal, details: shown };
 }
-
-/** An approval as support may read it: the review it asks about, under the same rules. */
-export const approvalForSupport = <T extends { review: ApprovalReview }>(approval: T, shows: SupportShows): T =>
-  "diff" in approval.review ? { ...approval, review: { ...approval.review, diff: redactions(shows).diff(approval.review.diff) } } : approval;
 
 /** One Store call's answer, as support may read it. */
 export function answerForSupport<C extends StoreCall>(call: C, result: StoreResult<StoreAnswer<C>>, shows: SupportShows): StoreResult<StoreAnswer<C>> {

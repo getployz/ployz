@@ -215,8 +215,8 @@ const failures = (id: string, outcome: Outcome) => Effect.gen(function* () {
   yield* fixture.provided(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     for (let index = 0; index < (outcome.approvals ?? 0); index++) {
-      yield* drizzle.execute(sql`insert into operation_approvals (organization_id, subject, credential_kind, credential_id, command, review, digest)
-        values (${ORGANIZATION}, 'eval', 'session', 'session-eval', 'admit', '{}'::jsonb, ${`eval:${index}`})`);
+      yield* drizzle.execute(sql`insert into operation_proposals (organization_id, environment_id, project, environment, namespace, credential_kind, credential_id, status)
+        values (${ORGANIZATION}, ${`eval:${index}`}, 'eval', 'eval', 'eval', 'session', 'session-eval', 'presented')`);
     }
   }));
   const after = yield* fixture.provided(snapshot(fixture.store, yield* fixture.sources));

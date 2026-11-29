@@ -132,7 +132,7 @@ enum Entry {
     FollowRun,
     Credentials,
     Organizations,
-    ActingAs,
+    ActingIn,
     UseOrganization,
     NewOrganization,
     RemoveToken,
@@ -158,7 +158,7 @@ const ENTRIES: [Entry; 23] = [
     Entry::FollowRun,
     Entry::Credentials,
     Entry::Organizations,
-    Entry::ActingAs,
+    Entry::ActingIn,
     Entry::UseOrganization,
     Entry::NewOrganization,
     Entry::RemoveToken,
@@ -298,11 +298,7 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
         ),
         Entry::Credentials => shown_login(credentials(credential).await),
         Entry::Organizations => shown_login(organizations(credential).await),
-        Entry::ActingAs => shown_login(
-            acting_as(credential)
-                .await
-                .map(|acting| (acting.organization, acting.agent)),
-        ),
+        Entry::ActingIn => shown_login(acting_in(credential).await),
         Entry::UseOrganization => {
             shown_login(use_organization(store, credential, Target::Slug("beta")).await)
         }
@@ -425,7 +421,7 @@ async fn cloud_answers_read_the_same_through_every_entry_point() {
         (transcript.lines().count(), digest.as_str()),
         (
             1357,
-            "a3cddbae196f155ee8ac1edf2e89ea30de521c18516b32c31df5002b04d3360e"
+            "ccb2f55c0dd3bcf4ff63e9db3b1337e3e0254f4d2cb20d456b20b2e368d2ead7"
         ),
         "the transcript changed"
     );

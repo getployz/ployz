@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "a869b13a3594",
+  "revision": "6bd2fc7591a2",
   "permissions": [
     "org:read",
     "org:settings",
@@ -57,7 +57,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [],
       "input": {
         "type": "object",
@@ -107,7 +106,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [],
       "input": {
         "type": "object",
@@ -168,7 +166,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "name"
       ],
@@ -220,7 +217,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "to"
       ],
@@ -282,7 +278,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "to"
       ],
@@ -339,356 +334,6 @@
       "render": "message"
     },
     {
-      "name": "org_approval_ls",
-      "path": [
-        "org",
-        "approval",
-        "ls"
-      ],
-      "about": "List the Approvals waiting on a human in the Organization. Each shows its ID, what it would do and to what, and when it was asked",
-      "title": "List pending approvals",
-      "examples": [
-        "ployz org approval ls"
-      ],
-      "requires": "approvals:answer",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "typed": null,
-      "positional": [],
-      "input": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "pending",
-                "approved",
-                "denied",
-                "superseded"
-              ]
-            },
-            "verb": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            },
-            "created_at": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "id",
-            "status",
-            "verb",
-            "name",
-            "created_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "render": "table"
-    },
-    {
-      "name": "org_approval_show",
-      "path": [
-        "org",
-        "approval",
-        "show"
-      ],
-      "about": "Show one Approval: what it would do and to what, what it destroys, whether it is pending, approved, denied or superseded, and the reason if it was denied",
-      "title": "Show an approval",
-      "examples": [
-        "ployz org approval show 7f3c2a10-5d2e-4b61-9c4e-2f0a1b3c4d5e"
-      ],
-      "requires": "approvals:answer",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "typed": null,
-      "positional": [
-        "id"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The Approval's ID, from a list of Approvals or from the call that had to ask"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "approved",
-              "denied",
-              "superseded"
-            ]
-          },
-          "verb": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "destroys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "decided_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "verb",
-          "name",
-          "destroys",
-          "reason",
-          "created_at",
-          "decided_at"
-        ],
-        "additionalProperties": false
-      },
-      "render": "record"
-    },
-    {
-      "name": "org_approval_approve",
-      "path": [
-        "org",
-        "approval",
-        "approve"
-      ],
-      "about": "Approve a pending Approval. The command waiting on it then goes ahead",
-      "title": "Approve a pending approval",
-      "examples": [
-        "ployz org approval approve 7f3c2a10-5d2e-4b61-9c4e-2f0a1b3c4d5e"
-      ],
-      "requires": "approvals:answer",
-      "kind": "write",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": false,
-      "agents": false,
-      "typed": "organization",
-      "positional": [
-        "id"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The Approval's ID, from a list of Approvals or from the call that had to ask"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "approved",
-              "denied",
-              "superseded"
-            ]
-          },
-          "verb": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "destroys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "decided_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "verb",
-          "name",
-          "destroys",
-          "reason",
-          "created_at",
-          "decided_at"
-        ],
-        "additionalProperties": false
-      },
-      "render": "message"
-    },
-    {
-      "name": "org_approval_deny",
-      "path": [
-        "org",
-        "approval",
-        "deny"
-      ],
-      "about": "Deny a pending Approval. The agent or command waiting on it is told the reason",
-      "title": "Deny a pending approval",
-      "examples": [
-        "ployz org approval deny 7f3c2a10-5d2e-4b61-9c4e-2f0a1b3c4d5e --reason \"not during the demo\""
-      ],
-      "requires": "approvals:answer",
-      "kind": "write",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": false,
-      "agents": false,
-      "typed": null,
-      "positional": [
-        "id"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The Approval's ID, from a list of Approvals or from the call that had to ask"
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 1024,
-            "description": "Why you are denying it, e.g. not during the demo. Whoever asked sees it"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "approved",
-              "denied",
-              "superseded"
-            ]
-          },
-          "verb": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "destroys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "decided_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "status",
-          "verb",
-          "name",
-          "destroys",
-          "reason",
-          "created_at",
-          "decided_at"
-        ],
-        "additionalProperties": false
-      },
-      "render": "message"
-    },
-    {
       "name": "org_member_ls",
       "path": [
         "org",
@@ -707,7 +352,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [],
       "input": {
         "type": "object",
@@ -773,7 +417,6 @@
       "idempotent": false,
       "open_world": true,
       "agents": false,
-      "typed": null,
       "positional": [
         "email"
       ],
@@ -861,7 +504,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "member",
         "role"
@@ -933,7 +575,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "member"
       ],
@@ -984,7 +625,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [],
       "input": {
         "type": "object",
@@ -1051,7 +691,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "invite"
       ],
@@ -1109,7 +748,6 @@
       "idempotent": true,
       "open_world": false,
       "agents": true,
-      "typed": null,
       "positional": [
         "service"
       ],
@@ -1365,7 +1003,6 @@
       "idempotent": true,
       "open_world": true,
       "agents": true,
-      "typed": null,
       "positional": [
         "service"
       ],

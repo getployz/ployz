@@ -2,11 +2,9 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DiffView } from "@ployz/sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { asTestDouble } from "#/lib/test-double";
 import { AgentButton, AgentColumn } from "./agent-sidebar";
-import { pendingApprovalsOptions, type ApprovalView } from "#/modules/approvals/approvals.queries";
+import { pendingProposalsOptions, proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
@@ -14,20 +12,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
-// An Approval waiting on a human, with nothing in its plan.
-const waiting = asTestDouble<ApprovalView>()({
-  id: "a1",
-  status: "pending",
-  created_at: "2026-10-19T00:00:00.000Z",
-  review: {
-    effects: [],
-    diff: asTestDouble<DiffView>()({ environment: { id: "e1", project: "shop", name: "production", revision: 1 }, total_count: 0, changes: [] }),
-  },
-});
+// A Proposal waiting on a human: stop one Service.
+const waiting: ProposalView = {
+  id: "p1", status: "presented", project: "shop", environment: "production", environment_id: "e1",
+  steps: [{ verb: "stop", service: "web", only: null, namespace: "shop-prod", runtime: "web" }],
+  progress: [{ index: 1, verb: "stop", service: "web", state: "not_run", reason: null }], halt: null, reason: null,
+  requested_by: "u1", withdrawn: false, mine: false, decides: true, asker: "Ada", created_at: "2026-11-08T12:00:00.000Z", decided_at: null,
+};
 
-function show(pending: ApprovalView[]) {
+function show(pending: ProposalView[]) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(pendingApprovalsOptions("acme").queryKey, pending);
+  client.setQueryData(pendingProposalsOptions("acme").queryKey, pending);
+  for (const proposal of pending) client.setQueryData(proposalOptions("acme", proposal.id).queryKey, proposal);
   render(<QueryClientProvider client={client}><Agent client={client} /></QueryClientProvider>);
 }
 
@@ -43,7 +39,7 @@ function Agent({ client }: { client: QueryClient }) {
   );
 }
 
-it("counts the approvals waiting on a human on the Agent button", () => {
+it("counts the proposals waiting on a human on the Agent button", () => {
   show([waiting]);
   expect(screen.getByRole("button", { name: "Agent, 1 approval waiting" }).textContent).toBe("Agent1 waiting");
   expect(screen.getByRole("status").textContent).toBe("1 approval waiting");
@@ -52,16 +48,6 @@ it("counts the approvals waiting on a human on the Agent button", () => {
   show([]);
   expect(screen.getByRole("button", { name: "Agent" }).textContent).toBe("Agent");
   expect(screen.getByRole("status").textContent).toBe("");
-});
-
-it("files an ask into a Protected Environment under Requested for whoever asked, not as waiting on them", { timeout: 20_000 }, async () => {
-  show([asTestDouble<ApprovalView>()({ ...waiting, protected: true, yours: true })]);
-  const toggle = screen.getByRole("button", { name: "Agent" });
-  expect(toggle.textContent).toBe("Agent");
-  fireEvent.click(toggle);
-  const panel = await screen.findByRole("region", { name: "Ployz agent" }, { timeout: 15_000 });
-  expect(within(panel).getByRole("region", { name: "Requested" })).toBeTruthy();
-  expect(within(panel).queryByRole("region", { name: "Waiting on you" })).toBeNull();
 });
 
 it("opens into the conversation and closes from the same button", { timeout: 20_000 }, async () => {

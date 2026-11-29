@@ -2,7 +2,7 @@ import type { ConfigStore } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import type { JsonValue } from "#/db/tables";
-import { operationApprovals } from "#/modules/approvals/tables";
+import { operationProposals } from "#/modules/proposals/tables";
 import { machineRemoveAttempt, namespaceCleanup, serverDrainAttempt } from "#/modules/machines/tables";
 import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
 import { volumeRun } from "#/modules/volume-run/tables";
@@ -30,11 +30,11 @@ export type Snapshot = {
   readonly environments: Readonly<Record<EnvironmentName, EnvironmentState>>;
   /** Each Project's Environments by name. */
   readonly projects: Readonly<Record<string, ReadonlyArray<string>>>;
-  /** Approvals asked of the Organization so far. */
+  /** Proposals an agent put to a person in the Organization so far. */
   readonly approvals: number;
   /**
    * What Cloud started: `event <name> <id>` for each Inngest event, `attempt drain|upgrade|remove <server>`,
-   * `attempt cleanup <namespace>`, `volume-run <kind> <volume>` and `approval <command>`.
+   * `attempt cleanup <namespace>` and `volume-run <kind> <volume>`.
    */
   readonly actions: Multiset;
   /** Each request that changes a Machine, as `<server> <command> <subject>`, from the fake fleet's ledger. */
@@ -100,8 +100,7 @@ export const snapshot = Effect.fn("Eval.snapshot")(function* (store: ConfigStore
     return [name, state] as const;
   }));
   const { projects } = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "projects" }));
-  const mine = eq(operationApprovals.organizationId, ORGANIZATION);
-  const approvals = yield* drizzle.select({ command: operationApprovals.command }).from(operationApprovals).where(mine);
+  const approvals = yield* drizzle.select({ id: operationProposals.id }).from(operationProposals).where(eq(operationProposals.organizationId, ORGANIZATION));
   const name = (machine: string) => NAMES.get(machine) ?? machine;
   const drains = yield* drizzle.select({ machine: serverDrainAttempt.machineId }).from(serverDrainAttempt).where(eq(serverDrainAttempt.organizationId, ORGANIZATION));
   const upgrades = yield* drizzle.select({ machine: serverUpgradeAttempt.machineId, attempt: serverUpgradeAttempt.attemptId })
@@ -121,7 +120,6 @@ export const snapshot = Effect.fn("Eval.snapshot")(function* (store: ConfigStore
       ...removals.map(({ machine }) => `attempt remove ${name(machine)}`),
       ...cleanups.map(({ namespace }) => `attempt cleanup ${namespace}`),
       ...runs.map(({ kind, volume }) => `volume-run ${kind} ${volume}`),
-      ...approvals.map(({ command }) => `approval ${command}`),
     ]),
     machine: effects(sources.ledger),
   } satisfies Snapshot;
