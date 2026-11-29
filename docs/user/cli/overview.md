@@ -656,7 +656,7 @@ one.
 
 When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
 for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
-command that answers it, a deploy waiting on a passkey and `ployz github connect` print their link
+command that answers it, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any
