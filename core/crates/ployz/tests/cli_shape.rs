@@ -1850,19 +1850,11 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "output of a command run on the Server over SSH",
     ),
     (
-        "PublishError::AgentRefused.path",
-        "a command path Cloud published",
-    ),
-    (
         "PublishError::Cache.path",
         "a file Ployz keeps beside its config",
     ),
     ("PublishError::Gone.path", "a command path Cloud published"),
     ("PublishError::Malformed.reason", "text Cloud sent"),
-    (
-        "PublishError::NeedsTerminal.path",
-        "a command path Cloud published",
-    ),
     ("PublishError::Unavailable.0", "text Cloud sent"),
     (
         "PushError::BuildIncomplete.image",

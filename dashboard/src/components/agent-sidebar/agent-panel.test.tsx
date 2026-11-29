@@ -7,7 +7,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { JsonObject } from "#/db/tables";
 import { asTestDouble } from "#/lib/test-double";
 import AgentPanel, { Turn } from "./agent-panel";
-import { approvalOptions, type ApprovalView } from "#/modules/approvals/approvals.queries";
 import { approvalInterrupt } from "#/modules/agent/agent";
 import { FAILURES } from "#/modules/agent/provider-error";
 import type { ThreadSummary } from "#/modules/agent/persistence.server";
@@ -18,24 +17,6 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 const scope = { queryClient: new QueryClient(), sessionId: "s", userId: "u" };
 const page = { page: "architecture", project: "web", environment: "production", service: "api" };
-
-it("says a denied call was denied once, on its approval card", () => {
-  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(approvalOptions("acme", "a1").queryKey, asTestDouble<ApprovalView>()({
-    id: "a1", status: "denied", digest: "sha256:plan", command: "admit", reason: "keep the data",
-    created_at: "2026-10-08T12:00:00.000Z", decided_at: "2026-10-08T12:01:00.000Z", review: { effects: [] },
-  }));
-  const message = asTestDouble<UIMessage>()({
-    id: "m1",
-    role: "assistant",
-    parts: [{
-      type: "tool-call", id: "c1", name: "deploy", arguments: "{}", state: "input-complete",
-      output: { ok: false, refusal: { code: "approval_denied", message: "A human denied this deploy: keep the data", details: { approval: { reason: "keep the data" } } } },
-    }],
-  });
-  render(<QueryClientProvider client={client}><Turn organizationSlug="acme" scope={scope} message={message} asked={{ c1: "a1" }} bound={[]} /></QueryClientProvider>);
-  expect(screen.getAllByText(/denied/i).map((line) => line.textContent)).toEqual(["Denied: keep the data"]);
-});
 
 it("switching Organization with the panel open talks to the new Organization's thread", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -75,7 +56,7 @@ it("sends on Enter, keeps Shift+Enter and composing input as a draft", async () 
   expect(posted().map((body) => (JSON.parse(body) as { forwardedProps?: unknown }).forwardedProps)).toContainEqual(expect.objectContaining({ page }));
 });
 
-it("keeps a draft in the box and sends nothing while an Approval waits in the chat", async () => {
+it("keeps a draft in the box and sends nothing while the chat waits on an answer", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const interrupt = approvalInterrupt.interrupt({ key: "c1", reason: "approval_required", message: "Deploy?", payload: { approvalId: "a1" } });
   const run = [
@@ -95,10 +76,10 @@ it("keeps a draft in the box and sends nothing while an Approval waits in the ch
   const box = screen.getByRole("textbox", { name: "Message the agent" });
   fireEvent.change(box, { target: { value: "deploy" } });
   fireEvent.keyDown(box, { key: "Enter" });
-  await screen.findByText("Approve or deny to send a message.");
+  fireEvent.change(box, { target: { value: "also list services" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true));
   const first = posted();
 
-  fireEvent.change(box, { target: { value: "also list services" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await act(() => Promise.resolve());
   window.removeEventListener("unhandledrejection", rejected);
@@ -106,7 +87,6 @@ it("keeps a draft in the box and sends nothing while an Approval waits in the ch
   expect(box).toHaveProperty("value", "also list services");
   expect(posted()).toBe(first);
   expect(rejected).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
 });
 
 it("shows a member message without the page block it opens with", () => {
@@ -118,7 +98,7 @@ it("shows a member message without the page block it opens with", () => {
       { type: "text", content: "restart this service" },
     ],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} asked={{}} bound={[]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
   expect(screen.getByText("restart this service").textContent).toBe("restart this service");
   expect(screen.queryByText(/dashboard-page/)).toBeNull();
 });
@@ -130,7 +110,7 @@ it("shows an image the model wrote as a link to its full URL and never loads it"
     role: "assistant",
     parts: [{ type: "text", content: `Here you go ![chart](${src})` }],
   });
-  const { container } = render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} asked={{}} bound={[]} /></QueryClientProvider>);
+  const { container } = render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
   expect(container.querySelector(`img[src="${src}"]`)).toBeNull();
   expect(container.querySelectorAll("img")).toHaveLength(0);
   expect(screen.getByRole("link", { name: src }).getAttribute("href")).toBe(src);
@@ -220,7 +200,7 @@ it("keeps a reply's thinking folded under Thought until the member opens it", ()
     role: "assistant",
     parts: [{ type: "thinking", content: "The thread names two services." }, { type: "thinking", content: " " }, { type: "text", content: "Two services." }],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} asked={{}} bound={[]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
   expect(screen.getAllByRole("button", { name: "Thought" })).toHaveLength(1);
   expect(screen.queryByText("The thread names two services.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Thought" }));
@@ -234,7 +214,7 @@ it("counts a cancelled call as cancelled, not as one that ran", () => {
     role: "assistant",
     parts: [{ type: "tool-call", id: "c1", name: "service_rm", arguments: "{}", state: "complete", output: { ok: false, cancelled: true } }],
   });
-  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} asked={{}} bound={[]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
   expect(screen.getByRole("button", { name: "Cancelled 1 command" })).toBeDefined();
 });
 
@@ -251,7 +231,7 @@ it("folds thinking and calls under one summary, leaving the Deployment card and 
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  render(<QueryClientProvider client={client}><Turn organizationSlug="acme" scope={scope} message={message} asked={{}} bound={[]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><Turn organizationSlug="acme" scope={scope} message={message} /></QueryClientProvider>);
   const summary = screen.getByRole("button", { name: "Thought, ran 1 command, 1 refused" });
   expect(summary.querySelector("[data-status=error]")).not.toBeNull();
   expect(screen.getByText("Didn't ask. Nothing destroyed.")).toBeDefined();

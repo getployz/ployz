@@ -134,7 +134,6 @@ export const uptimeShow = defineCommand({
   kind: "read",
   agents: true,
   openWorld: false,
-  typed: null,
   positional: ["service"],
   input: Schema.Struct({
     ...ServiceScope,
@@ -186,7 +185,6 @@ export const uptimeCheck = defineCommand({
   agents: true,
   // `requestUptimeProbe` has the uptime checker request the Service's public URL from each region.
   openWorld: true,
-  typed: null,
   positional: ["service"],
   input: Schema.Struct(ServiceScope),
   output: Checked,

@@ -54,7 +54,6 @@ type Shown = {
   readonly agents: boolean;
   /** Its `run` reaches past Ployz, such as an address on the internet. */
   readonly openWorld: boolean;
-  readonly typed: "organization" | null;
   readonly render: "table" | "record" | "message";
 };
 

@@ -24,7 +24,6 @@ import { OrganizationRuntimeLive } from "#/modules/machines/runtime-frame-record
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { DEFAULT_SERVER_UPGRADE_SETTINGS } from "#/modules/server-upgrade/server-upgrade";
 import { runtimeWatchMachineFixture, runtimeWatchMachineObservationFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
-import { operationApprovals } from "#/modules/approvals/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { forgetServers } from "#/modules/machines/forget-servers.server";
 import { forgetServer } from "#/modules/operations/operations.server";
@@ -1836,7 +1835,6 @@ it.live(
         assert.strictEqual(refused.status, 409);
         assert.deepStrictEqual(refused.json.error?.details?.next, { tool: "remove", input: { project: "shop" } });
         assert.isTrue(server.slots.has("cloud"));
-        assert.lengthOf(yield* database.drizzle.select().from(operationApprovals), 0, "a Project refuses it before anyone is asked");
         assert.isTrue((yield* write({ operation: "write", command: { command: "remove", project: "shop" } })).ok);
 
         // From `ployz`, a person says yes first.
@@ -1973,7 +1971,6 @@ it.live(
         assert.isTrue((yield* forgetServers({ userId: adaId, organizationId: ada.organization.id })).ok);
         assert.isTrue((yield* removeOrganizationAsMember({ userId: adaId }, ada.organization.slug)).ok);
         assert.lengthOf(yield* organizations(ada.organization.id), 0);
-        assert.lengthOf(yield* drizzle.select().from(operationApprovals), 0, "the dashboard's confirm is the approval");
 
         const alice = yield* signUp("alice");
         const { id: organizationId, slug } = alice.organization;
@@ -2140,41 +2137,6 @@ it.live(
   60_000,
 );
 
-it.live(
-  "the CLI reads and decides only its own Organization's approvals, and only for the plan they ask about",
-  () =>
-    Effect.gen(function* () {
-      const layer = yield* cliLayer();
-      yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        const alice = yield* signUp("alice");
-        const bob = yield* signUp("bob");
-        // Asked about Environment `production` of a Project the Store has no more: its plan moved on.
-        const [row] = yield* drizzle.insert(operationApprovals).values({
-          organizationId: alice.organization.id, subject: "00000000-0000-4000-8000-000000001301",
-          via: "cli", credentialKind: "session", credentialId: "device", command: "publish", digest: "7:abc",
-          review: asTestDouble<typeof operationApprovals.$inferInsert.review>()({
-            effects: [], diff: { version: "7", environment: { id: "00000000-0000-4000-8000-000000001301", project: "gone", name: "production" } },
-          }),
-        }).returning({ id: operationApprovals.id });
-        const id = row?.id ?? assert.fail("no approval");
-
-        assert.strictEqual((yield* cli("GET", `approvals/${id}`, bob)).status, 404);
-        assert.strictEqual((yield* cli("POST", `approvals/${id}`, bob, { reject: {} })).status, 404);
-        assert.strictEqual((yield* cli("GET", "approvals/not-a-uuid", alice)).status, 404);
-        assert.strictEqual((yield* cli("POST", `approvals/${id}`, alice, { approve: "yes" })).status, 422);
-
-        const read = yield* cli("GET", `approvals/${id}`, alice);
-        assert.strictEqual(read.status, 200);
-        assert.deepInclude(read.json.approval, { id, status: "superseded", digest: "7:abc" });
-        const approved = yield* cli("POST", `approvals/${id}`, alice, { approve: { digest: "7:abc" } });
-        assert.strictEqual(approved.status, 409);
-        assert.strictEqual(approved.json.error?.code, "conflict");
-      }).pipe(Effect.provide(layer));
-    }),
-  60_000,
-);
-
 const fra1 = ids.machineId("f");
 const leftBehind = { kind: "docker_volume" as const, id: { machine_id: fra1, name: "left-behind_data" as DockerVolumeName } };
 
@@ -2218,7 +2180,6 @@ it.live(
       const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
       const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindCluster, inngest });
       yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
 
         const asked = yield* cli("POST", "namespaces/left-behind/clean", alice);
@@ -2255,7 +2216,6 @@ it.live(
         assert.deepStrictEqual([notAMachine.status, notAMachine.json.error?.message], [404, "No such Server."]);
         const unseen = yield* cli("POST", `servers/${"e".repeat(32)}/drain`, alice);
         assert.deepStrictEqual([unseen.status, unseen.json.error?.message], [404, "No such Server."]);
-        assert.lengthOf(yield* drizzle.select().from(operationApprovals), 0, "a yes is never stored");
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -2281,7 +2241,7 @@ it.live(
         const byAgent = yield* cli("POST", "tokens", { ...alice, via: "agent" }, { name: "sneaky", expires_in_days: 30, kind: "cli" });
         assert.strictEqual(byAgent.json.token?.kind, "agent", byAgent.text);
 
-        // How Cloud hears the caller: `ployz` reads it to refuse an agent before asking for a typed name.
+        // How Cloud hears the caller.
         const via = Effect.fn(function* (as: As) {
           return (yield* cli("GET", "organizations", as)).json.via;
         });
@@ -2664,13 +2624,11 @@ it.live(
       const plan: FraRunsGlobal = { destroys: false, namespace: "left-behind" };
       const layer = yield* cliLayer(fakeServers().layer, { runtime: operationClusterOf(plan), inngest });
       yield* Effect.gen(function* () {
-        const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
         plan.namespace = yield* ownNamespace(alice.organization.id, yield* ownerOf(alice.organization.id));
         const drained = yield* cli("POST", `servers/${fra1}/drain`, alice);
         assert.strictEqual(drained.status, 202, drained.text);
         assert.lengthOf(sent.mock.calls, 1);
-        assert.lengthOf(yield* drizzle.select({ id: operationApprovals.id }).from(operationApprovals), 0);
       }).pipe(Effect.provide(layer));
     }),
   60_000,

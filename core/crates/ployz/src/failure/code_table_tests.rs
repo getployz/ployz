@@ -918,14 +918,6 @@ fn provision_and_publish_rows() -> Vec<Row> {
         ),
         row("publish/gone", PublishError::Gone { path: "p".into() }),
         row(
-            "publish/needs-terminal",
-            PublishError::NeedsTerminal { path: "p".into() },
-        ),
-        row(
-            "publish/agent-refused",
-            PublishError::AgentRefused { path: "p".into() },
-        ),
-        row(
             "publish/other-cloud",
             PublishError::OtherCloud {
                 published: crate::cli::Shown::placeholder("a"),

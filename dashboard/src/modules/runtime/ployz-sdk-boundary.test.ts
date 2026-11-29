@@ -11,7 +11,6 @@ const VALUE_IMPORT_ALLOWLIST = new Set([
   "modules/agent/agent-tools.ts",
   "modules/agent/agent-tools.test.ts",
   "modules/sandbox/teardown.inngest.postgres.test.ts",
-  "modules/approvals/approvals.postgres.test.ts",
   "modules/config-store/config-store.server.postgres.test.ts",
   "modules/config-store/running-evidence.server.ts",
   "modules/config-store/store-sdk.server.ts",

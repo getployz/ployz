@@ -3,14 +3,14 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect } from "effect";
 import { requireOperator } from "#/modules/ingress/doors.access.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { ApprovePrivateAccessInput, SetPrivateAccessInput } from "#/modules/private-access/private-access";
-import { approvePrivateAccess, observePrivateAccess, setPrivateAccess } from "#/modules/private-access/private-access.server";
+import { SetPrivateAccessInput } from "#/modules/private-access/private-access";
+import { observePrivateAccess, setPrivateAccess } from "#/modules/private-access/private-access.server";
 import { Validation } from "#/server/public-error";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
 
 // SAFETY: the schema bounds each field's shape; Servers parse and verify the rest.
-const relayed = (on: typeof ApprovePrivateAccessInput.Type["on"]) => on as PrivateAccessOn;
+const relayed = (on: NonNullable<typeof SetPrivateAccessInput.Type["on"]>) => on as PrivateAccessOn;
 
 export const observePrivateAccessServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
@@ -28,13 +28,4 @@ export const setPrivateAccessServerFn = createServerFn({ method: "POST" })
     if (data.to === "off") return yield* setPrivateAccess(organization.id, null);
     if (data.on === undefined) return yield* new Validation({ userFacing: true, message: "Paste a Tailscale auth key." });
     return yield* setPrivateAccess(organization.id, relayed(data.on));
-  })));
-
-export const approvePrivateAccessServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(ApprovePrivateAccessInput))
-  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
-    yield* requireOperator(context.actor, data.organizationSlug);
-    const access = yield* requireAccess(context.actor, data.organizationSlug, "approvals:answer");
-    return yield* approvePrivateAccess({ ...access, via: "dashboard" }, { id: data.id, digest: data.digest, on: relayed(data.on) });
   })));

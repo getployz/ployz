@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRoundIcon } from "lucide-react";
-import { ReviewDestroys } from "#/components/agent-sidebar/approval-card";
+import { DestroyedItem, DestroysList } from "#/components/agent-sidebar/decision-parts";
 import { ProposalCard } from "#/components/agent-sidebar/proposal-card";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
@@ -9,7 +9,9 @@ import { Skeleton } from "#/components/ui/skeleton";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { fillDeployServerFn } from "#/modules/proposals/proposals.functions";
 import { DEPLOY_MOVED, isDeploy } from "#/modules/proposals/proposal";
-import { prunes } from "#/modules/deploy-approval/review";
+import { destroyedLine, droppedLine, prunes, type StoreReview } from "#/modules/deploy-approval/review";
+import { useMinute } from "#/hooks/use-minute";
+import { lossMoment } from "#/utils/relative-time";
 import { decideProposal, landProposal, proposalOptions } from "#/modules/proposals/proposals.queries";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
@@ -150,7 +152,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       <CardContent className="flex flex-col gap-4">
         {summary !== undefined && <RuleSummaryList summary={summary} />}
         {prepared.kind === "ask" && <SignedLines draft={prepared.ask.draft} />}
-        {review !== undefined && <ReviewDestroys command="admit" review={review} />}
+        {review !== undefined && <ReviewDestroys review={review} />}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>
       <CardFooter className="gap-2">
@@ -173,5 +175,32 @@ function Note({ title, body, children }: { title: string; body: string; children
       </CardHeader>
       {children}
     </Card>
+  );
+}
+
+/** What a Deploy destroys: each effect, then a pruning Deploy's removal of the rest. */
+function ReviewDestroys({ review }: { review: StoreReview }) {
+  const now = useMinute() ?? new Date();
+  if (review.effects.length === 0 && !prunes(review)) return null;
+  return (
+    <DestroysList label="Destroys">
+      {review.effects.map((effect) => {
+        const line = destroyedLine(effect);
+        return (
+          <DestroyedItem key={`${effect.kind}:${effect.path}`}>
+            {line.verb}{line.name !== null && <> <b>{line.name}</b></>}{line.after}
+            {effect.lost_after !== undefined && (
+              <span className="block">{`Changes after ${lossMoment(new Date(effect.lost_after.at * 1000), now)} are not in ${effect.lost_after.restored}`}</span>
+            )}
+          </DestroyedItem>
+        );
+      })}
+      {prunes(review) && (
+        <DestroyedItem>
+          Also removes any other service running in this environment
+          {droppedLine(review) !== null && <span className="block">{droppedLine(review)}</span>}
+        </DestroyedItem>
+      )}
+    </DestroysList>
   );
 }

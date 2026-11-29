@@ -214,8 +214,8 @@ who runs it gets `Needs changes:deploy` and exit code 1. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz org approval
-ls`, `show`, `approve` and `deny`, `ployz uptime show` and `check`, and the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime show`
+and `check`, and the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches

@@ -28,7 +28,6 @@ function entry(command: Published): JsonObject {
     idempotent: command.idempotent,
     open_world: command.openWorld,
     agents: command.agents,
-    typed: command.typed,
     positional: [...command.positional],
     input: inputSchema(command.input),
     output: jsonSchema(command.output),

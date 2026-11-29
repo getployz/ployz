@@ -1,5 +1,4 @@
 import "@tanstack/react-start/server-only";
-import { orgApprovalApprove, orgApprovalDeny, orgApprovalLs, orgApprovalShow } from "#/modules/approvals/approvals.commands.server";
 import {
   orgInviteLs,
   orgInviteRevoke,
@@ -22,10 +21,6 @@ export const COMMANDS = [
   clusterRename,
   webTrafficUse,
   privateAccessUse,
-  orgApprovalLs,
-  orgApprovalShow,
-  orgApprovalApprove,
-  orgApprovalDeny,
   orgMemberLs,
   orgMemberInvite,
   orgMemberRole,
