@@ -1,7 +1,8 @@
-//! Crash events: a Container's exit queued under a seq that survives a restart, rendered as
-//! an OTLP log record and posted to the Collector's local receiver, oldest first. The
-//! Collector carries it to Cloud with the bearer token, so a crash is posted again after
-//! any failure whose outcome is unknown and Cloud dedupes by `ployz.event.id`.
+//! Crash events: a Container's exit, or a change of its healthcheck result, queued under a
+//! seq that survives a restart, rendered as an OTLP log record and posted to the Collector's
+//! local receiver, oldest first. The Collector carries it to Cloud with the bearer token, so
+//! an event is posted again after any failure whose outcome is unknown and Cloud dedupes by
+//! `ployz.event.id`.
 
 use std::{
     fs, io,
@@ -10,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use ployz_core::metrics::{MarkerKind, MetricMarker};
+use ployz_core::metrics::{HealthChange, MarkerKind, MetricMarker};
 use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,6 +35,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF_FLOOR: Duration = Duration::from_secs(1);
 const BACKOFF_CAP: Duration = Duration::from_secs(30);
 const EVENT_NAME: &str = "ployz.container.exit";
+const HEALTH_EVENT_NAME: &str = "ployz.container.health";
+const SEVERITY_INFO: u8 = 9;
+const SEVERITY_WARN: u8 = 13;
 const SEVERITY_ERROR: u8 = 17;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -43,9 +47,14 @@ pub(in crate::observe) struct Entry {
     pub(in crate::observe) marker: MetricMarker,
 }
 
+/// Whether the outbox queues `marker`: a crash, or a change of a healthcheck result.
+fn queues(marker: &MetricMarker) -> bool {
+    marker.is_crash() || matches!(marker.kind, MarkerKind::Health { .. })
+}
+
 /// The file `name` is in the crash outbox: an entry holds its JSON under its own seq, and a
-/// reservation holds nothing until the entry is written into it. Only a crash is queued, so an
-/// entry's marker is one.
+/// reservation holds nothing until the entry is written into it. Only a crash or a health
+/// change is queued, so an entry's marker is one.
 pub(in crate::observe) fn file(name: &str) -> Option<Written> {
     let (file, staged) = store::file(name, &["", RESERVED])?;
     Some(match file {
@@ -56,7 +65,7 @@ pub(in crate::observe) fn file(name: &str) -> Option<Written> {
                     identity: |entry: &Entry| entry.seq,
                     named: seq,
                     retired: &[],
-                    valid: |entry: &Entry| entry.marker.is_crash(),
+                    valid: |entry: &Entry| queues(&entry.marker),
                     // An entry is only ever rewritten under its own seq.
                     widest: Entry::clone,
                     encoding: Encoding::Compact,
@@ -149,7 +158,7 @@ impl Outbox {
         }))
     }
 
-    #[cfg(test)]
+    /// Queues `marker` under a seq of its own.
     pub fn push(&self, marker: MetricMarker) -> io::Result<()> {
         let seq = self.reserve(marker.ts)?;
         self.push_at(seq, marker).map(drop)
@@ -304,11 +313,54 @@ fn string(key: &str, value: &str) -> Value {
     json!({ "key": key, "value": { "stringValue": value } })
 }
 
+/// The attributes every record names its container by.
+fn container_attributes(marker: &MetricMarker, event_name: &str) -> Vec<Value> {
+    let mut attributes = vec![
+        string("event.name", event_name),
+        string(
+            "ployz.event.id",
+            &format!("{}:{}", marker.container_id.as_str(), marker.ts),
+        ),
+        string("ployz.machine.id", marker.machine_id.as_str()),
+        string("ployz.namespace", marker.service.namespace.as_str()),
+        string("ployz.service.name", marker.service.name.as_str()),
+        string("ployz.service.id", marker.service_id.as_str()),
+        string("container.id", marker.container_id.as_str()),
+        string("ployz.replica", &marker.replica),
+    ];
+    if let Some(deployment) = &marker.deployment_id {
+        attributes.push(string("ployz.deployment.id", deployment));
+    }
+    attributes
+}
+
+/// A health change names the state only: the healthcheck's output can hold the app's own
+/// text, so it never leaves the Machine.
+fn health_record(marker: &MetricMarker, health: HealthChange) -> Value {
+    let mut attributes = container_attributes(marker, HEALTH_EVENT_NAME);
+    attributes.push(string("ployz.health", health.as_str()));
+    let (severity, text) = match health {
+        HealthChange::Healthy => (SEVERITY_INFO, "INFO"),
+        HealthChange::Failing | HealthChange::Unhealthy => (SEVERITY_WARN, "WARN"),
+    };
+    let ts = marker.ts.to_string();
+    json!({
+        "timeUnixNano": ts,
+        "observedTimeUnixNano": ts,
+        "severityNumber": severity,
+        "severityText": text,
+        "body": { "stringValue": format!("{} healthcheck {}", marker.replica, health.as_str()) },
+        "eventName": HEALTH_EVENT_NAME,
+        "attributes": attributes,
+    })
+}
+
 fn log_record(marker: &MetricMarker) -> Value {
     let (exit_code, oom) = match marker.kind {
         MarkerKind::Exit { exit_code, oom, .. } => (exit_code, oom),
         MarkerKind::Oom => (None, true),
         MarkerKind::Restart => (None, false),
+        MarkerKind::Health { health } => return health_record(marker, health),
     };
     let replica = &marker.replica;
     let body = match (exit_code, oom) {
@@ -318,22 +370,7 @@ fn log_record(marker: &MetricMarker) -> Value {
         (None, false) => format!("{replica} exited"),
     };
     let ts = marker.ts.to_string();
-    let mut attributes = vec![
-        string("event.name", EVENT_NAME),
-        string(
-            "ployz.event.id",
-            &format!("{}:{ts}", marker.container_id.as_str()),
-        ),
-        string("ployz.machine.id", marker.machine_id.as_str()),
-        string("ployz.namespace", marker.service.namespace.as_str()),
-        string("ployz.service.name", marker.service.name.as_str()),
-        string("ployz.service.id", marker.service_id.as_str()),
-        string("container.id", marker.container_id.as_str()),
-        string("ployz.replica", replica),
-    ];
-    if let Some(deployment) = &marker.deployment_id {
-        attributes.push(string("ployz.deployment.id", deployment));
-    }
+    let mut attributes = container_attributes(marker, EVENT_NAME);
     if let Some(code) = exit_code {
         attributes.push(json!({
             "key": "ployz.exit.code",

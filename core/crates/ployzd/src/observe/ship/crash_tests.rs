@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::{Router, body::Bytes, extract::State, http::StatusCode, routing::post};
-use ployz_core::metrics::MarkerKind;
+use ployz_core::metrics::{HealthChange, MarkerKind};
 use serde_json::{Value, json};
 
 use super::*;
@@ -128,6 +128,30 @@ fn a_crash_renders_as_the_otlp_record_cloud_reads() {
             }],
         })
     );
+}
+
+#[test]
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+fn a_queued_health_change_is_posted_after_a_restart_as_its_own_event() {
+    let (_root, store) = store();
+    let failing = MetricMarker {
+        kind: MarkerKind::Health {
+            health: HealthChange::Failing,
+        },
+        ..crash(100)
+    };
+    Outbox::open(&store).unwrap().push(failing.clone()).unwrap();
+    let reopened = Outbox::open(&store).unwrap();
+    let queued = reopened.oldest(CAP).unwrap();
+    assert_eq!(
+        queued.iter().map(|entry| &entry.marker).collect::<Vec<_>>(),
+        [&failing]
+    );
+    let record = rendered(failing);
+    assert_eq!(record["eventName"], "ployz.container.health");
+    let attributes = attribute_keys(&record);
+    assert!(attributes.contains(&"ployz.health"));
+    assert!(!attributes.iter().any(|key| key.starts_with("ployz.exit")));
 }
 
 fn rendered(marker: MetricMarker) -> Value {
