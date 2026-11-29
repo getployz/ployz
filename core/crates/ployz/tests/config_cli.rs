@@ -6819,6 +6819,10 @@ fn ployz_fed(target: &Target, args: &[&str], input: &str) -> (Option<i32>, Strin
 #[test]
 fn a_persons_sync_pr_plan_and_build_order_each_save_in_one_request() {
     let (target, seen) = serving(Seen::default());
+    ok(
+        &target,
+        &["service", "add", "app", "--repo", "acme/web@dev"],
+    );
     ok(&target, &["env", "new", "fix-web", "--from", "production"]);
     ok(
         &target,
