@@ -741,8 +741,8 @@ pub(crate) const TOKEN_RM: Verb = Verb::cloud(
     account::token_remove,
 )
 .docs("cli/overview.md");
-pub(crate) const UNSET: Verb = Verb::cloud("unset", Never, config::unset_command, config::unset)
-    .docs("environments/environments.md");
+pub(crate) const UNSET: Verb =
+    Verb::cloud("unset", Never, config::unset_command, config::unset).docs("services/variables.md");
 pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, up::up).docs("cli/overview.md");
 pub(crate) const VOLUME_ADD: Verb =
     Verb::cloud("volume add", Never, volume::add_command, volume::add);

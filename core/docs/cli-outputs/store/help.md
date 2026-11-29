@@ -268,7 +268,7 @@ Usage: ployz set [OPTIONS] <PATH=VALUE>...
 
 Arguments:
   <PATH=VALUE>...
-          For example web.replicas=3, web.env.LOG_LEVEL=info, or setup.web='pnpm db:seed' for a Branch's Setup Command; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret
+          For example web.replicas=3 or web.env.LOG_LEVEL=info; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret
 
 Options:
       --connect <connect>
@@ -517,7 +517,7 @@ Show Settings: every Service, one Service, or one Setting
 Usage: ployz get [OPTIONS] [path]
 
 Arguments:
-  [path]  SERVICE, SERVICE.SETTING, SERVICE.env.KEY, or setup.SERVICE for a Branch's Setup Command
+  [path]  SERVICE, SERVICE.SETTING or SERVICE.env.KEY
 
 Options:
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]

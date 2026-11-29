@@ -15,7 +15,7 @@ pub const MEM_LIMIT_MAX: f64 = 1024.0;
 pub const REPLICAS_MAX: u8 = 50;
 /// The most restarts `maxRetries` allows.
 pub const MAX_RETRIES_MAX: u8 = 100;
-/// The longest command: start, pre-deploy, build and Setup Commands.
+/// The longest command: start, pre-deploy and build commands.
 pub const COMMAND_MAX: usize = 2000;
 /// The longest container image reference.
 pub const IMAGE_MAX: usize = 500;

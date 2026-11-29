@@ -31,6 +31,9 @@ Paste or edit them, then click **Update variables**.
 
 - Deleting a line deletes that variable.
 - Sealed variables stay as they are. To delete one, use its menu.
+
+From the CLI, `ployz unset web.env.API_URL` deletes a variable, and `ployz unset web.replicas`
+puts a setting back to its default.
 - Once you have a server, each new variable gets a **Seal** checkbox with its name under the
   editor. Tick it for a secret, and its value is sealed when you click **Update variables**.
   Unticked values are plain text.

@@ -2948,8 +2948,7 @@ fn an_agent_reads_pr_plans_and_names_the_repository_to_change() {
         let listed = ok(store, &["env", "pr"]);
         assert_eq!(listed["project"]["name"], json!("shop"));
         assert_eq!(listed["plans"], json!([]));
-        failed(store, &["env", "pr", "--on"], 2);
-        let missing = error(store, &["env", "pr", "acme/web", "--on"]);
+        let missing = error(store, &["env", "pr", "acme/web", "--from", "production"]);
         assert_eq!(missing["code"], json!("not_found"));
     }
 }

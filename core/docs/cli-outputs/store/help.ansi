@@ -220,7 +220,7 @@ Stage Setting values
 
 [1m[4mArguments:[0m
   <PATH=VALUE>...
-          For example web.replicas=3, web.env.LOG_LEVEL=info, or setup.web='pnpm db:seed' for a Branch's Setup Command; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret
+          For example web.replicas=3 or web.env.LOG_LEVEL=info; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret
 
 [1m[4mOptions:[0m
       [1m--connect[0m <connect>
@@ -433,7 +433,7 @@ Show Settings: every Service, one Service, or one Setting
 [1m[4mUsage:[0m [1mployz get[0m [OPTIONS] [path]
 
 [1m[4mArguments:[0m
-  [path]  SERVICE, SERVICE.SETTING, SERVICE.env.KEY, or setup.SERVICE for a Branch's Setup Command
+  [path]  SERVICE, SERVICE.SETTING or SERVICE.env.KEY
 
 [1m[4mOptions:[0m
       [1m--connect[0m <connect>      Reach the Servers through this connection instead of Cloud or a context [2m[env: [0m[2mPLOYZ_CONNECT[0m[2m][0m
