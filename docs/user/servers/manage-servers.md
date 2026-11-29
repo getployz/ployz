@@ -1046,8 +1046,7 @@ starts one; see
 Without a terminal, the first `ployz server rm` refusal names the Volumes requiring loss
 acceptance before it gives the command to confirm. If the Server has none (builder-cache Volumes
 don't count), drop `--accept-volume-loss`; supplying it still exits 2. An empty Server name also exits 2 and asks you
-to name a Server. On a Server Ployz Cloud does not manage, `--approval` has no effect and prints a
-warning, also included in JSON `warnings`. The warning does not change the exit code.
+to name a Server.
 
 Ployz's build cache isn't one of the volumes you confirm losing.
 Your next deploy replaces the replicas that ran on that server on your other servers, except for

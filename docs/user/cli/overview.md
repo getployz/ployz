@@ -137,7 +137,7 @@ token is revoked or expired, each tool call fails with `Cloud refused the agent 
 `ployz mcp login`; run it again. An agent token can't say yes to anything, so the agent can't approve its own calls through `ployz mcp`.
 `ployz mcp` never reads this computer's [device key](../servers/manage-servers.md#what-needs-an-approved-device), and says so on its first line of stderr.
 An agent that can run commands in your terminal still acts with your sign-in there, and Ployz
-accepts that: the `--approval` and `--yes` lines a refusal prints work for whoever runs them, so
+accepts that: the `--yes` and `--confirm` lines a refusal prints work for whoever runs them, so
 such an agent can approve its own calls. The Ployz skill tells it to wait for you instead, but
 nothing enforces that. To keep every yes with a person, give the agent only `ployz mcp`. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
 calls as the agent's.
@@ -282,7 +282,7 @@ Pick a member by email or by name. When two members share a name, the command re
 
 `role`, `rm` and `revoke` show what they will change, and in which Organization, and ask yes or no
 before they run. Without a terminal they change nothing and name the command to run again with
-`--approval`. Through `ployz mcp`, your agent is refused and told to do it in Ployz Cloud. The
+`--yes`. Through `ployz mcp`, your agent is refused and told to do it in Ployz Cloud. The
 dashboard's Members page never asks. `ployz org member ls` and `ployz org invite ls` never ask.
 
 `ployz org leave` takes you out of the Organization this device acts in, after you confirm. It
@@ -425,7 +425,7 @@ A command prints its result on stdout and everything else on stderr: progress, w
 `next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
-`--json` and `--why`, plus what the retry adds, such as `--confirm` or `--approval`. Flags that
+`--json` and `--why`, plus what the retry adds, such as `--confirm` or `--yes`. Flags that
 pick where a command runs, `--context`, `--connect`, `--project` and `--env`, are spelled out
 even when they came from a variable. A retry repeats a value you typed only when it reads as what
 the argument takes, such as a name, a number, a choice, an image, a file on this computer or a
@@ -630,9 +630,8 @@ to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, 
 `--json`, or when nobody is there to answer it never asks: it exits 2 and prints the command to run instead, which passes the name
 with `--confirm`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
 a name or the storage choice in `ployz server add`, work the same way. A `deploy`, with or without
-`--skip-deploy`, that removes something asks yes or no in a terminal. Without one it changes
-nothing and names the command to run again with `--approval`, and with `--json` it exits 1 with
-`approval_required`. See
+`--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
+nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
 
 Ployz reviews a `ployz env rm` or `ployz project rm` before it runs when it takes a deployed

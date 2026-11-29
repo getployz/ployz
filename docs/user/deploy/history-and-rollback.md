@@ -64,8 +64,8 @@ An accepted deployment and its redeploys keep their original snapshot while you 
   **Undoes #5 and #6**. The rollback ships #4's commit and settings. Services added after #4 stop,
   and they and the other settings saved after #4 show as staged changes again. A volume #4 deleted
   that a later deployment brought back is deleted again only after you accept it. In **Deletes
-  data**, type the project and environment, such as `shop/production`. The CLI refuses and prints
-  the command that accepts it with `--accept-volume-loss`. If another deployment runs while you
+  data**, type the project and environment, such as `shop/production`. The CLI asks yes or no, or
+  without a terminal refuses and prints the command that accepts it with `--yes`. If another deployment runs while you
   confirm, Ployz asks again with the new list.
   While a newer deployment is running, Redeploy on an older one refuses with "Wait for #5 to
   finish, then redeploy." A queued one gives way, as when you deploy again, and so does one whose
