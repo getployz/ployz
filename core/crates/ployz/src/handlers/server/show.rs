@@ -757,7 +757,7 @@ mod tests {
                 used_bytes: 3_865_470_566,
                 free_bytes: 429_496_730,
             })),
-            "Managed volumes available (4.3 GB, 3.9 GB used, 429 MB free)"
+            "Managed volumes available (4.3 GB, 3.9 GB used, 429.5 MB free)"
         );
     }
 

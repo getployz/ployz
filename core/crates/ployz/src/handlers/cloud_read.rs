@@ -382,8 +382,8 @@ pub(super) fn metrics(
         ui::stream(&name);
         ui::rows(&table);
         ui::note(format_args!(
-            "{} OOM kills, {} exits, {} restarts",
-            answer.oom_kills, answer.exits, answer.restarts
+            "{} OOM kills, {} exits",
+            answer.oom_kills, answer.exits
         ));
         for line in oom_lines(&answer.events, of_service) {
             ui::note(line);

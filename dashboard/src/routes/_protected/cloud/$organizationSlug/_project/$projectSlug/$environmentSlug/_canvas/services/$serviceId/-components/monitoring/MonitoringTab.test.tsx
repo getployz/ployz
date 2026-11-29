@@ -223,15 +223,15 @@ it("hatches only where no Server has data, in All and By server alike", async ()
 });
 
 it("shows the memory limit only when the newest memory reading carries it", async () => {
-  const GIB = 1024 ** 3;
+  const GB = 1e9;
   const memory = (points: ServicePoint[]) => metrics({ points, servers: [{ machine: WEB_1, points, gaps: [], markers: [] }] });
   await open({ checker: false, read: memory([
-    { at: now - 1_200_000, memory: GIB / 2, memoryLimit: GIB },
-    { at: now - 60_000, memory: GIB / 2 },
+    { at: now - 1_200_000, memory: GB / 2, memoryLimit: GB },
+    { at: now - 60_000, memory: GB / 2 },
   ]) });
   expect(screen.queryByText(/^Limit/)).toBeNull();
 
   cleanup();
-  await open({ checker: false, read: memory([{ at: now - 60_000, memory: GIB / 2, memoryLimit: GIB }]) });
+  await open({ checker: false, read: memory([{ at: now - 60_000, memory: GB / 2, memoryLimit: GB }]) });
   expect(screen.getByText("Limit 1 GB")).toBeDefined();
 });

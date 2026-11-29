@@ -150,7 +150,7 @@ pub struct ServerLogsQuery {
 pub struct MetricsQuery {
     pub subject: MetricsSubject,
     pub since: MetricsSince,
-    /// Keep only this Deployment's OOM kills, exits and restarts.
+    /// Keep only this Deployment's OOM kills and exits.
     pub deployment: Option<DeploymentId>,
 }
 

@@ -1,24 +1,11 @@
-import type { MetricRow } from "@ployz/sdk";
+import type { MetricRow, MetricUnit } from "@ployz/sdk";
+import { bytesText } from "./metric-chart-data";
 import type { Gap, Sample, ServerMetrics, ServiceMetrics } from "./metrics-model";
 
 /** A newest bucket older than this many steps is history, not the current value. */
 const FRESH_STEPS = 3;
 
-type Unit = "cores" | "share" | "bytes" | "bytes_per_second";
-
-/** Decimal units, as storage limits are written. */
-export function bytesText(value: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let scaled = value;
-  let index = 0;
-  while (scaled >= 1000 && index < units.length - 1) {
-    scaled /= 1000;
-    index++;
-  }
-  return index === 0 || scaled >= 10 ? `${scaled.toFixed(0)} ${units[index]}` : `${scaled.toFixed(1)} ${units[index]}`;
-}
-
-const show = (unit: Unit, value: number): string => {
+const show = (unit: MetricUnit, value: number): string => {
   switch (unit) {
     case "cores": return `${value.toFixed(2)} vCPU`;
     case "share": return `${(value * 100).toFixed(0)}%`;
@@ -27,19 +14,21 @@ const show = (unit: Unit, value: number): string => {
   }
 };
 
-type Line = { readonly label: string; readonly unit: Unit; readonly samples: readonly Sample[]; readonly of?: readonly Sample[] };
+type Line = { readonly label: string; readonly unit: MetricUnit; readonly samples: readonly Sample[]; readonly of?: readonly Sample[] };
 
 /** A metric with no reading has none of now, avg and peak: it is not measured, never zero. */
 function row({ label, unit, samples, of }: Line, freshSince: number): MetricRow {
   const last = samples.at(-1);
   if (last === undefined) return { metric: label, now: null, avg: null, peak: null };
   const values = samples.map((sample) => sample.value);
-  const limit = last.at >= freshSince ? of?.find((sample) => sample.at === last.at) : undefined;
-  const now = last.at < freshSince ? null : limit === undefined ? show(unit, last.value) : `${show(unit, last.value)} / ${show(unit, limit.value)}`;
+  const fresh = last.at >= freshSince;
+  const limit = fresh ? of?.find((sample) => sample.at === last.at) : undefined;
+  const now = !fresh ? null : limit === undefined ? show(unit, last.value) : `${show(unit, last.value)} / ${show(unit, limit.value)}`;
+  const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const peak = Math.max(...values);
   return {
-    metric: label, now,
-    avg: show(unit, values.reduce((sum, value) => sum + value, 0) / values.length),
-    peak: show(unit, Math.max(...values)),
+    metric: label, now, avg: show(unit, avg), peak: show(unit, peak),
+    raw: { unit, now: fresh ? last.value : null, limit: limit?.value ?? null, avg, peak },
   };
 }
 

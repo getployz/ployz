@@ -4,15 +4,21 @@ use ployz_core::{
     ByteCapacity, DOCKER_ROOT_NEARLY_FULL_BYTES, MachineId, MachineName, MachineObservation,
 };
 
-/// Bytes in the decimal GB storage limits are written in (MB under one GB); --json keeps the bytes.
+/// Bytes in decimal units, as storage limits are written, with at most one decimal. Every
+/// table says bytes this way, and so does Cloud; --json keeps the bytes.
 pub(in crate::handlers) fn size(bytes: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "display rounding only")]
-    let bytes = bytes as f64;
-    if bytes >= 1e9 {
-        format!("{:.1} GB", bytes / 1e9)
-    } else {
-        format!("{:.0} MB", bytes / 1e6)
+    let mut value = bytes as f64;
+    let mut units = ["B", "KB", "MB", "GB", "TB"].into_iter();
+    let mut unit = units.next().unwrap_or_default();
+    while value >= 1000.0
+        && let Some(next) = units.next()
+    {
+        value /= 1000.0;
+        unit = next;
     }
+    let shown = format!("{value:.1}");
+    format!("{} {unit}", shown.strip_suffix(".0").unwrap_or(&shown))
 }
 
 /// A Server with little space left under its Docker root.

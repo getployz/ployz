@@ -53,9 +53,12 @@ written, received and sent in total. It ends with **History is in Ployz Cloud.**
 With a Cloud credential, `ployz metrics` prints one row per metric from Cloud's history. **NOW** is
 the newest reading, and **AVG** and **PEAK** cover the last hour. Add `--since` for another
 range, such as `--since 6h`, `--since 7d`, `--since 2026-01-31` or an RFC 3339 timestamp, and
-`--json` for the full reply. Below the table, Ployz counts the OOM kills and exits in the range,
-then lists the newest 10 OOM kills, each with its server and time in UTC, as in `OOM kill on
-np1 at 2026-11-28 14:02:10 UTC`. `ployz metrics --server` names the service killed too.
+`--json` for the full reply, where each row's `raw` holds the same readings as unrounded numbers
+with their `unit`: `bytes`, `bytes_per_second`, `cores` or `share`. Sizes print in decimal units,
+as in `1.5 GB`, the same as in the dashboard and `ployz server show`. Below the table, Ployz counts
+the OOM kills and exits in the range, then lists the newest 10 OOM kills, each with its server and
+time in UTC, as in `OOM kill on np1 at 2026-11-28 14:02:10 UTC`. `ployz metrics --server` names
+the service killed too.
 `--since` has no effect without Cloud, which keeps no history. On a Cloud without metrics
 enabled, `ployz metrics` prints live numbers and says **Metrics history isn’t enabled on this
 Cloud.**
