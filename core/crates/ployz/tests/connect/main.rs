@@ -713,7 +713,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
     let human_cases = [(
         &["ps"][..],
         format!(
-            "SERVICE\tKIND\tSERVER\tSTATE\tCONTAINER\napp/api\tservice\tone\trunning, healthy\t{}\napp/worker\tpre-deploy hook\tone\texited with code 0\t{}\napp/worker\tservice\tone\trunning, unhealthy\t{}\napp/worker\tservice\tone\trunning, starting\t{}\napp/worker\tservice\tone\texited with code 1\t{}\n",
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\tCONTAINER\napp/api\tone\trunning, healthy\t-\t-\t{}\napp/worker, pre-deploy hook\tone\texited with code 0\t-\t-\t{}\napp/worker\tone\trunning, unhealthy\t-\t-\t{}\napp/worker\tone\trunning, starting\t-\t-\t{}\napp/worker\tone\texited with code 1\t-\t-\t{}\n",
             "c".repeat(12),
             "0".repeat(12),
             "d".repeat(12),
