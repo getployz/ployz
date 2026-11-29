@@ -7,7 +7,10 @@ use std::{collections::BTreeSet, time::Duration};
 use chrono::Utc;
 use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Timestamp,
-    cloud::{ContainersAnswer, LogsAnswer, MetricEvent, MetricsAnswer, ServersAnswer},
+    cloud::{
+        ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
+        MetricsAnswer, ServersAnswer,
+    },
 };
 use ployz_core::metrics::MarkerKind;
 use ployz_core::{MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector};
@@ -20,7 +23,7 @@ use crate::operator::history::{self, StoredLine, StoredPage};
 use crate::{
     cloud::account::{Credential, StoreCallError},
     cloud::login::LoginError,
-    ui::{self, Table},
+    ui::{self, Cell, Table, Tone},
 };
 
 const NO_SCOPE: &str = "This token reads through Cloud, which reads one Environment at a time; add --project and --env";
@@ -449,27 +452,51 @@ pub(super) fn processes(
             ProcessOrder::Service => (service, server, String::new()),
         }
     });
-    let mut table = Table::new(
-        ["SERVICE", "SERVER", "STATE", "HEALTH", "RESTARTS", "IMAGE"],
+    let rows = answer
+        .containers
+        .iter()
+        .map(|container| super::service::ProcessRow {
+            service: scoped.service_name(&container.service).to_string(),
+            server: container.server.to_string(),
+            state: container_state(container),
+            restarts: container.restarts.map(i64::from),
+            up_since: container
+                .started_at
+                .and_then(|at| chrono::DateTime::from_timestamp(at.0, 0)),
+            container: None,
+        })
+        .collect();
+    let table = super::service::process_rows_table(
+        rows,
         "No containers run in this Environment.",
+        chrono::Utc::now(),
     );
-    for container in &answer.containers {
-        table.row([
-            scoped.service_name(&container.service).to_string(),
-            container.server.to_string(),
-            word(&container.state),
-            container
-                .health
-                .as_ref()
-                .map_or_else(|| "-".to_owned(), word),
-            container
-                .restarts
-                .map_or_else(|| "-".to_owned(), |restarts| restarts.to_string()),
-            container.image.clone(),
-        ]);
-    }
     ui::finish(&json!({ "containers": answer }), || ui::rows(&table))?;
     ui::unanswered(&answer.seen.unanswered)
+}
+
+/// A container's state in the words the Servers' `ps` uses: `running, unhealthy`,
+/// `exited with code 137`, or `stopped` for a run its Server stopped on request.
+fn container_state(container: &ContainerReport) -> Cell {
+    let (state, tone) = match (container.state, container.health, container.exit_code) {
+        (ContainerState::Running, Some(Health::Unhealthy), _) => {
+            ("running, unhealthy".to_owned(), Tone::Bad)
+        }
+        (ContainerState::Running, Some(Health::Starting), _) => {
+            ("running, starting".to_owned(), Tone::Change)
+        }
+        (ContainerState::Running, Some(Health::Healthy), _) => {
+            ("running, healthy".to_owned(), Tone::Good)
+        }
+        (ContainerState::Running, None, _) => ("running".to_owned(), Tone::Good),
+        (ContainerState::Exited, _, _) if container.stopped => ("stopped".to_owned(), Tone::Change),
+        (ContainerState::Exited, _, Some(code)) => {
+            (format!("exited with code {code}"), Tone::Change)
+        }
+        (ContainerState::Dead, _, _) => ("dead".to_owned(), Tone::Bad),
+        (state, _, _) => (word(&state), Tone::Change),
+    };
+    Cell::status(state, tone)
 }
 
 /// A unit enum's wire word, such as `running`.

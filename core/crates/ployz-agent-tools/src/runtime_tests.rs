@@ -9,6 +9,7 @@ fn report(state: ContainerState, exit_code: Option<i64>, stopped: bool) -> Conta
         stopped,
         health: None,
         restarts: None,
+        started_at: None,
         image: "example.test/web".into(),
         deployment: None,
     }

@@ -930,7 +930,7 @@ fn ps_lists_an_organization_without_servers_as_empty() {
 
     let (code, stdout, stderr) = run_output(&["ps"], &token);
     assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(stdout.unwrap(), "SERVICE\tKIND\tSERVER\tSTATE\n");
+    assert_eq!(stdout.unwrap(), "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n");
     assert!(stderr.contains("No Containers running yet."), "{stderr}");
 
     let (code, json, _) = run_json_with(&["metrics", "--server", "web-1", "--json"], &token);

@@ -105,6 +105,11 @@ pub struct ContainerReport {
     pub health: Option<Health>,
     /// Absent when the Server does not report it.
     pub restarts: Option<u32>,
+    /// When a running container started, on its Server's clock. Absent when it isn't
+    /// running, when the Server does not report it, and from a Cloud from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<Timestamp>,
     pub image: String,
     pub deployment: Option<DeploymentId>,
 }
