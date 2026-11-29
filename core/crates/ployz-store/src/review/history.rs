@@ -168,7 +168,12 @@ pub(crate) fn history(
                 .optional_json(5, "Saved value changes")?
                 .unwrap_or_default();
             let recorded = recorded_changes(baseline, &environment.working, &changed);
-            let changes = review::saved_comparison(&environment, baseline, &recorded)?;
+            let mut changes = review::saved_comparison(&environment, baseline, &recorded)?;
+            let region = RegionChange {
+                before: baseline.region.clone(),
+                after: environment.working.region.clone(),
+            };
+            review::words::word(&mut changes.changes, &region);
             revisions.push(SavedRevision {
                 revision,
                 message: row.optional_text(2)?.map(str::to_owned),
@@ -176,10 +181,7 @@ pub(crate) fn history(
                 saved_at: row.optional_int(4)?,
                 predecessor: previous.as_ref().map(|(revision, _)| *revision),
                 changes: changes.changes,
-                region: RegionChange {
-                    before: baseline.region.clone(),
-                    after: environment.working.region.clone(),
-                },
+                region,
                 total_count: changes.total_count,
                 linked: changes.linked,
             });

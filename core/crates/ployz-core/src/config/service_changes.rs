@@ -39,6 +39,19 @@ pub struct ServiceSettingChange {
     /// from the `At` its comparison hands alongside and the node's lineage.
     #[serde(default)]
     pub row: Option<super::RowId>,
+    /// The row as people read it; the Store's to fill in a review and in History.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub words: Option<ChangeWords>,
+}
+
+/// A changed Setting as Details, Versions and `ployz diff` word it: `Memory limit`,
+/// `512 MiB`, `1 GiB`. A side with no value is empty.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ChangeWords {
+    pub label: String,
+    pub before: String,
+    pub after: String,
 }
 
 impl ServiceSettingChange {
@@ -183,6 +196,7 @@ pub(super) fn change(place: Place, before: Value, after: Value) -> (ServiceSetti
         row: None,
         config_name: None,
         hostnames: None,
+        words: None,
     };
     (change, place)
 }

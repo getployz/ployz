@@ -75,24 +75,18 @@ pub(crate) fn changed(
         return lines;
     }
     let Some(domains) = ployz_store::DomainChange::of(row) else {
-        let value = |value: &serde_json::Value| match (value.as_f64(), value.as_object()) {
-            (Some(gb), _) if row.path.ends_with(".memLimit") => {
-                ployz_core::memory_size::memory_size(gb)
-            }
-            (Some(1.0), _) if row.path.ends_with(".cpuLimit") => "1 vCPU".to_owned(),
-            (Some(cpus), _) if row.path.ends_with(".cpuLimit") => format!("{cpus} vCPUs"),
-            (_, Some(counts)) if row.path.ends_with(".replicas") => counts
-                .iter()
-                .map(|(region, count)| format!("{} {count}", crate::ui::escaped(region)))
-                .collect::<Vec<_>>()
-                .join(" · "),
+        // Text stays quoted, so `""` and `"-"` never read as unset; any other value reads
+        // in the words Details shows, from a Store that sends them.
+        let side = |value: &serde_json::Value, word: Option<&String>| match word {
+            Some(word) if !value.is_string() && !value.is_null() => crate::ui::escaped(word),
             _ => shown(value),
         };
+        let words = row.words.as_ref();
         return vec![format!(
             "{}: {} → {}",
             crate::ui::escaped(&row.shown_path(rows)),
-            value(&row.before),
-            value(&row.after)
+            side(&row.before, words.map(|words| &words.before)),
+            side(&row.after, words.map(|words| &words.after))
         )];
     };
     let service = row.path.split('.').next().unwrap_or_default();
@@ -378,33 +372,6 @@ mod tests {
             mount(None),
             [r#"web.configs.@a18f32f9-1b2c-4d3e-8f40-5a6b7c8d9e0f: null → "/etc/sentry""#]
         );
-    }
-
-    #[test]
-    fn a_staged_memory_limit_reads_with_its_unit() {
-        let row: ployz_core::config::ServiceSettingChange = serde_json::from_value(json!({
-            "path": "web.memLimit", "kind": "update", "canRestore": true,
-            "before": null, "after": 0.201_326_592,
-        }))
-        .unwrap();
-        assert_eq!(changed(&row, &[]), ["web.memLimit: null → 192 MiB"]);
-    }
-
-    #[test]
-    fn a_staged_cpu_limit_reads_in_vcpus() {
-        let row = |before: serde_json::Value, after: serde_json::Value| {
-            let row: ployz_core::config::ServiceSettingChange = serde_json::from_value(json!({
-                "path": "web.cpuLimit", "kind": "update", "canRestore": true,
-                "before": before, "after": after,
-            }))
-            .unwrap();
-            changed(&row, &[])
-        };
-        assert_eq!(
-            row(json!(0.5), json!(2)),
-            ["web.cpuLimit: 0.5 vCPUs → 2 vCPUs"]
-        );
-        assert_eq!(row(json!(null), json!(1)), ["web.cpuLimit: null → 1 vCPU"]);
     }
 
     #[test]

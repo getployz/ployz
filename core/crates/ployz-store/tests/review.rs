@@ -166,6 +166,7 @@ fn diff_groups_new_services_and_compares_edits_with_their_introduction() {
                 "settings": [{
                     "path": "api.image", "kind": "add", "before": null, "after": "caddy:2", "canRestore": false,
                     "row": "00000000-0000-4000-8000-000000000004:source",
+                    "words": { "label": "Container image", "before": "", "after": "caddy:2" },
                 }],
                 "data": null, "restarts": [],
             },
@@ -177,9 +178,11 @@ fn diff_groups_new_services_and_compares_edits_with_their_introduction() {
                 "settings": [{
                     "path": "web.image", "kind": "add", "before": null, "after": "nginx:1", "canRestore": false,
                     "row": "00000000-0000-4000-8000-000000000003:source",
+                    "words": { "label": "Container image", "before": "", "after": "nginx:1" },
                 }, {
                     "path": "web.replicas", "kind": "update", "before": 1, "after": 3, "canRestore": true,
                     "row": "00000000-0000-4000-8000-000000000003:replicas",
+                    "words": { "label": "Replicas", "before": "default 1", "after": "default 3" },
                 }],
                 "data": null, "restarts": [],
             },
@@ -5209,32 +5212,60 @@ fn a_created_and_a_removed_service_list_every_setting_it_carries() {
             .flat_map(|node| node["settings"].as_array().unwrap().clone())
             .collect::<Vec<_>>()
     };
-    let row = |kind: &str, path: &str, id: &str, before: Value, after: Value| {
+    let row = |kind: &str,
+               path: &str,
+               id: &str,
+               [label, shown]: [&str; 2],
+               (before, after): (Value, Value)| {
+        let words = |value: &Value| if value.is_null() { "" } else { shown };
         json!({
-            "kind": kind, "path": path, "canRestore": false, "before": before, "after": after,
+            "kind": kind, "path": path, "canRestore": false,
+            "words": { "label": label, "before": words(&before), "after": words(&after) },
+            "before": before, "after": after,
             "row": format!("00000000-0000-4000-8000-000000000010:{id}"),
         })
     };
     let carried = |kind: &str, side: &dyn Fn(Value) -> (Value, Value)| {
         let mut rows = Vec::new();
-        for (path, id, value) in [
+        for (path, id, words, value) in [
             (
                 "pg.source",
                 "source",
+                ["Source", "postgres:16"],
                 json!({ "credentials": false, "image": "postgres:16", "type": "image" }),
             ),
-            ("pg.privateDns", "privateDns", json!("pg")),
-            ("pg.managedHostnames", "managedHostnames", json!([])),
+            (
+                "pg.privateDns",
+                "privateDns",
+                ["Private DNS", "pg"],
+                json!("pg"),
+            ),
+            (
+                "pg.managedHostnames",
+                "managedHostnames",
+                ["Generated domain", ""],
+                json!([]),
+            ),
             (
                 "pg.mounts.pgdata",
                 "mounts.00000000-0000-4000-8000-000000000015",
+                ["Volume mount pgdata", "/var/lib/pg"],
                 json!("/var/lib/pg"),
             ),
-            ("pg.env.PASS", "variables.PASS", json!("secret")),
-            ("pg.env.USER", "variables.USER", json!("app")),
+            (
+                "pg.env.PASS",
+                "variables.PASS",
+                ["Environment variable PASS", "secret"],
+                json!("secret"),
+            ),
+            (
+                "pg.env.USER",
+                "variables.USER",
+                ["Environment variable USER", "app"],
+                json!("app"),
+            ),
         ] {
-            let (before, after) = side(value);
-            rows.push(row(kind, path, id, before, after));
+            rows.push(row(kind, path, id, words, side(value)));
         }
         rows
     };

@@ -1940,6 +1940,7 @@ impl Plan {
                 after: right,
                 can_restore: SettingPath::parse(&path).is_ok(),
                 hostnames: None,
+                words: None,
                 row: at.map(|at| RowId::of(&lineage, at)),
             });
             rows.push(Row {
@@ -2648,6 +2649,7 @@ fn lifecycle_rows(
                 after: crate::config_item::shown_file(json!(value), names),
                 can_restore: false,
                 hostnames: None,
+                words: None,
                 row: Some(RowId::of(lineage, At::File(file.clone()))),
             })
             .collect(),
@@ -2661,6 +2663,7 @@ fn lifecycle_rows(
                 after: json!(volume.storage),
                 can_restore: false,
                 hostnames: None,
+                words: None,
                 row: Some(RowId::of(lineage, At::Storage)),
             }]
         }

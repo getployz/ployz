@@ -14,6 +14,7 @@ mod required;
 pub(crate) mod saved;
 pub(crate) mod sealed;
 mod version;
+pub(crate) mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -351,6 +352,20 @@ pub(crate) fn review(tx: &mut dyn Tx, environment: &Environment) -> Result<Revie
         after: environment.working.region.clone(),
     });
     view.draft_changes = draft.changes;
+    words::word(
+        &mut view.changes,
+        &RegionChange {
+            before: head.intent.region.clone(),
+            after: environment.working.region.clone(),
+        },
+    );
+    words::word(
+        &mut view.draft_changes,
+        &RegionChange {
+            before: baseline.region,
+            after: environment.working.region.clone(),
+        },
+    );
     view.draft_count = draft.total_count + usize::from(region_unsaved);
     // Only staged changes or draft reversals are worded by it.
     if let Some(saved) = &saved
@@ -807,6 +822,7 @@ pub fn introduced_source(
             row: Some(RowId::of(lineage, At::Setting(at))),
             config_name: None,
             hostnames: None,
+            words: None,
         })
         .collect()
 }
@@ -832,6 +848,7 @@ fn renames(view: &mut DiffView, working: &SavedEnvironmentIntent, head: &SavedEn
             row: None,
             config_name: None,
             hostnames: None,
+            words: None,
         };
         view.total_count += 1;
         match view
