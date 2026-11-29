@@ -888,9 +888,6 @@ pub(crate) enum Under<'a> {
     /// The one Cloud knows now, from the write's evidence. Without one, as in the
     /// hidden local Store, no generated name spells a hostname.
     Cloud(Option<&'a Hostname>),
-    /// Any, as for a Follow, which has no evidence: a custom domain may share a
-    /// hostname with the prefix its first label spells.
-    Any,
 }
 
 impl Under<'_> {
@@ -898,7 +895,6 @@ impl Under<'_> {
     fn prefix(self, hostname: &str) -> Option<&str> {
         match self {
             Self::Cloud(cluster) => label_under(hostname, cluster?),
-            Self::Any => hostname.split_once('.').map(|(label, _)| label),
         }
     }
 }

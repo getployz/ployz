@@ -163,18 +163,9 @@ store_string!(
     VolumeName, name_sentence!("a Volume name"), is_name
 );
 store_string!(
-    /// A Sync's identity, minted by the Store when it lands: what Undo names.
-    SyncId, "a Sync ID (a UUID)", is_uuid
-);
-store_string!(
     /// A removal's identity, minted by the Store when it writes the mark: what
     /// reads where the removal ended once its target is gone.
     RemovalId, "a removal ID (a UUID)", is_uuid
-);
-store_string!(
-    /// A proposal's identity: one source included in a destination's draft, minted by
-    /// the Store when it is first included.
-    ProposalId, "a proposal ID (a UUID)", is_uuid
 );
 store_string!(
     /// A Deployment's durable identity, minted by the caller that admits it.
@@ -184,7 +175,7 @@ store_string!(
     /// The durable identity of the runner that claims a Deployment and records what it did.
     RunnerId, "a runner ID of 1-64 letters, digits, - or _", is_id
 );
-mint_fresh!(EnvironmentId, SyncId, RemovalId, ProposalId, DeploymentId);
+mint_fresh!(EnvironmentId, RemovalId, DeploymentId);
 impl EnvironmentId {
     /// The UUID it is, which a value sealed for the Environment binds to.
     #[must_use]

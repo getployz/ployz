@@ -11,8 +11,7 @@
 //! does a write to one of these tables that no [`take`] named. A row no other
 //! transaction can wait on with it ([`unordered`]) takes no place in the order: one the
 //! transaction made itself, or one a migration writes while no writer runs beside it.
-//! A lock taken with a bounded wait that gives up rather than wait on ([`bounded`])
-//! can't close a cycle either, so it is held but not checked. Deleting a Project
+//! Deleting a Project
 //! deletes its plans and Environments by cascade, so it takes them first.
 //!
 //! Release builds check nothing.
@@ -91,14 +90,6 @@ pub(crate) fn unordered(lock: Lock) {
     let _ = lock;
 }
 
-/// `work`, whose locks wait a bounded time and give up rather than deadlock: held, but
-/// free to come before the last lock. Locks after it are still checked against it.
-pub(crate) fn bounded<T>(work: impl FnOnce() -> T) -> T {
-    #[cfg(debug_assertions)]
-    let _bounded = checked::Bounded::begin();
-    work()
-}
-
 /// What a savepoint rolled back to holds again: the locks taken before it.
 pub(crate) struct Mark {
     #[cfg(debug_assertions)]
@@ -163,8 +154,6 @@ mod checked {
         locks: BTreeSet<Lock>,
         /// The last lock [`take`] named, until the statement that takes it runs.
         named: Option<Lock>,
-        /// Inside [`super::bounded`].
-        bounded: bool,
     }
 
     thread_local! {
@@ -186,35 +175,12 @@ mod checked {
         }
     }
 
-    /// [`super::bounded`]'s span.
-    pub(super) struct Bounded(bool);
-
-    impl Bounded {
-        pub(super) fn begin() -> Self {
-            Self(HELD.with_borrow_mut(|held| {
-                held.as_mut()
-                    .is_some_and(|held| std::mem::replace(&mut held.bounded, true))
-            }))
-        }
-    }
-
-    impl Drop for Bounded {
-        fn drop(&mut self) {
-            HELD.with_borrow_mut(|held| {
-                if let Some(held) = held {
-                    held.bounded = self.0;
-                }
-            });
-        }
-    }
-
     pub(super) fn take(lock: Lock, ordered: bool) {
         HELD.with_borrow_mut(|held| {
             let Some(held) = held else {
                 return;
             };
             if ordered
-                && !held.bounded
                 && !held.locks.contains(&lock)
                 && let Some(last) = held.locks.last()
                 && lock < *last
@@ -327,9 +293,6 @@ mod checked {
         }
         fn batch(&mut self, sql: &str) -> Result<(), RpcError> {
             self.0.batch(sql)
-        }
-        fn wait_for_locks(&mut self, at_most: Option<std::time::Duration>) -> Result<(), RpcError> {
-            self.0.wait_for_locks(at_most)
         }
     }
 

@@ -20,24 +20,6 @@ pub fn put(intent: &Intent, row: &RowId, cell: &Cell) -> Result<Intent, ConfigEr
     Ok(intent)
 }
 
-/// [`put`], but a row whose node (or a mount's Volume) is gone from `intent` stays as
-/// it is: what rewinds a base.
-///
-/// # Errors
-/// Returns ConfigError where [`put`] does on a node that is there.
-pub fn put_back(intent: &Intent, row: &RowId, cell: &Cell) -> Result<Intent, ConfigError> {
-    // ponytail: so a discarded Follow removal is not offered again: the node it would
-    // bring back reads as the receiver's own. Put it back whole if that matters.
-    let nodes = nodes(intent);
-    let gone = |lineage: &str| !nodes.contains_key(lineage);
-    if gone(&row.lineage)
-        || matches!(&row.at, At::Mount(resource) | At::ConfigMount(resource) if gone(resource))
-    {
-        return Ok(intent.clone());
-    }
-    put(intent, row, cell)
-}
-
 /// [`put_into`], a secret with its value.
 pub(super) fn put_sealed(
     env: &mut Intent,

@@ -128,7 +128,6 @@ pub(crate) fn create_branch(
     let creating = |from: &SavedEnvironmentIntent| {
         let plan = plan(
             Sides {
-                base: None,
                 from,
                 into: &into,
                 hostnames: hostnames.clone(),
@@ -140,7 +139,7 @@ pub(crate) fn create_branch(
     let picks: BTreeSet<RowId> = creating(&from)
         .rows()
         .iter()
-        .filter(|row| matches!(row.verdict, Verdict::Moves { .. }))
+        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
         .filter(|row| own.contains(row.id.lineage()))
         .map(|row| row.id.clone())
         .collect();
@@ -181,7 +180,6 @@ pub(crate) fn create_branch(
         create.keep,
         &made_with,
     )?;
-    share(tx, (&create.id, &parent.summary.id), &base)?;
     let carried = Carried::of(tx, &parent.summary.id, &from)?;
     let staged = land(
         tx,
@@ -262,17 +260,18 @@ pub(crate) fn copy_node(
         }
     }
     let own = Move::copy(tx, &owner.environment, &branch, &copied)?;
-    let checked = own.check(tx, &branch, Guard::Revision(copy.expect))?;
+    branch.expect(copy.expect)?;
+    let plan = own.plan(&branch.working);
     // Every row of the copy, variables with the owner's values.
-    let picks: BTreeSet<RowId> = checked
+    let picks: BTreeSet<RowId> = plan
         .rows()
         .iter()
-        .filter(|row| matches!(row.verdict, Verdict::Moves { .. }))
+        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
         .filter(|row| copied.contains(row.id.lineage()))
         .map(|row| row.id.clone())
         .collect();
     let none = BTreeMap::new();
-    let staged = checked.apply(tx, who, &mut branch, &picks, &none, (Owner::None, trusted))?;
+    let staged = own.apply(tx, who, &mut branch, (&plan, &picks, &none), trusted)?;
     // The copy's variables have their own IDs: keep the owner's, from the very
     // state the copy landed, for its seals.
     for service in &own.from.services {

@@ -155,12 +155,8 @@ const MIGRATIONS: &[(&str, Step)] = &[
     ),
     (
         "0028_unkept_arrival_was",
-        Step::Rust(|tx, _| {
-            for row in tx.query("SELECT id FROM config_environment", &[])? {
-                crate::branch::forget_unclaimed(tx, row.text(0)?)?;
-            }
-            Ok(None)
-        }),
+        // Its Sync arrivals went with 0063_sync_gone.
+        Step::Rust(|_, _| Ok(None)),
     ),
     (
         "0029_scrub_sealed_bases",
@@ -405,6 +401,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0062_setup_commands_gone",
         Step::Sql(include_str!("migrations/0062_setup_commands_gone.sql")),
     ),
+    (
+        "0063_sync_gone",
+        Step::Sql(include_str!("migrations/0063_sync_gone.sql")),
+    ),
 ];
 
 enum Step {
@@ -620,13 +620,6 @@ pub(crate) trait Tx {
     fn query(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, RpcError>;
     /// Run a script of parameterless statements, as the driver splits it.
     fn batch(&mut self, sql: &str) -> Result<(), RpcError>;
-    /// Wait at most `at_most` for a row lock from here on in this transaction, or as
-    /// long as any other statement when None. A savepoint rolled back drops it. SQLite
-    /// never waits for a row: its writer holds the whole database from BEGIN.
-    fn wait_for_locks(&mut self, at_most: Option<std::time::Duration>) -> Result<(), RpcError> {
-        let _ = at_most;
-        Ok(())
-    }
 }
 
 /// The one Protected Environment fence: a caller without
@@ -1068,50 +1061,5 @@ mod mixed_version_tests {
             })
             .unwrap();
         assert_eq!(migrated.len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod lock_wait_tests {
-    use std::time::Duration;
-
-    use super::{Storage, Tx, attempt};
-    use crate::error;
-
-    fn lock_timeout(tx: &mut dyn Tx) -> String {
-        tx.query("SELECT current_setting('lock_timeout')", &[])
-            .unwrap()
-            .first()
-            .unwrap()
-            .text(0)
-            .unwrap()
-            .to_owned()
-    }
-
-    /// A shorter lock wait lasts until it is lifted or its savepoint rolls back, so
-    /// the rest of the transaction waits as long as ever (#3780).
-    #[test]
-    fn a_shorter_lock_wait_lasts_until_lifted_or_rolled_back() {
-        // SQLite never waits for a row.
-        let Some(url) = super::fresh_postgres("lock_wait") else {
-            return;
-        };
-        let (storage, _) = Storage::open(&url).unwrap();
-        storage
-            .write(|tx| {
-                assert_eq!(lock_timeout(tx), "10s");
-                tx.wait_for_locks(Some(Duration::from_secs(1)))?;
-                assert_eq!(lock_timeout(tx), "1s");
-                tx.wait_for_locks(None)?;
-                assert_eq!(lock_timeout(tx), "10s");
-                let rolled_back = attempt(tx, |tx| {
-                    tx.wait_for_locks(Some(Duration::from_secs(1)))?;
-                    Err::<(), _>(error::internal("rolled back"))
-                });
-                assert!(rolled_back.is_err());
-                assert_eq!(lock_timeout(tx), "10s");
-                Ok(())
-            })
-            .unwrap();
     }
 }

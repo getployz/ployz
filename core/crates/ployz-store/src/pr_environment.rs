@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::id::{EnvironmentId, PullRequestNumber, RepositoryId};
-use crate::removal::mark;
 use crate::storage::{Row, Tx};
 
 /// A pull request whose GitHub check Cloud publishes again from
@@ -33,21 +32,6 @@ pub(crate) fn pull_request_ref(row: &Row) -> Result<PullRequestRef, RpcError> {
         repository_id: row.number(0, "pull request")?,
         number: row.number(1, "pull request")?,
     })
-}
-
-/// A derived table `r` of the PR Environments not being removed, to join a pull
-/// request's number to the preview it has now: its `id`, `repository_id`, `number`,
-/// `project_id`, `name` and `working_revision`. A pull request reopened while its old
-/// preview closes has this one and the old one's row.
-pub(crate) fn live_previews() -> String {
-    format!(
-        "(SELECT q.environment_id AS id, q.repository_id, q.number, \
-          v.project_id, v.name, v.working_revision \
-          FROM config_pr_environment q JOIN config_environment v ON v.id = q.environment_id \
-          JOIN config_environment_branch b ON b.environment_id = q.environment_id \
-          WHERE {}) r",
-        mark::unmarked("b.environment_id")
-    )
 }
 
 #[cfg(test)]

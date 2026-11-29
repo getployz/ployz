@@ -261,7 +261,7 @@ fn sealed_above(
     {
         return Ok(true);
     }
-    // One that reached it since, by Follow or Sync, is in what it shares above.
+    // One it was made with is in what it was made with, up the Parents.
     let mut keys = vec![was.key.clone()];
     keys.extend(made.map(|made| made.key));
     if chain.shared_sealed(
@@ -282,35 +282,6 @@ fn sealed_above(
         &was.key,
         was.value.stored_fingerprint(),
     )
-}
-
-/// Which values an Environment above a Branch sealed since, by their text: what a
-/// Follow hint must never offer back (#3794). Reads each Environment once.
-#[derive(Default)]
-pub(crate) struct AncestorSeals(Chain);
-
-impl AncestorSeals {
-    /// Whether the plain value at `fingerprint` of row `lineage`, `key`, which
-    /// `branch`'s Parent runs, is one an Environment above `branch` held before
-    /// sealing it. A Parent that holds the row sealed now runs only text from before
-    /// it took the seal.
-    pub(crate) fn sealed(
-        &mut self,
-        tx: &mut dyn Tx,
-        branch: &str,
-        lineage: &str,
-        key: &str,
-        fingerprint: &str,
-    ) -> Result<bool, RpcError> {
-        let chain = &mut self.0;
-        if let Some((parent, _)) = chain.shared_above(tx, branch)? {
-            let parent = parent.clone();
-            if chain.sealed_now(tx, &parent, lineage, key)? {
-                return Ok(true);
-            }
-        }
-        chain.sealed_by_ancestor(tx, branch, lineage, key, fingerprint)
-    }
 }
 
 /// Each variable a Branch was made with, or copied from a node's owner since, that
@@ -349,7 +320,7 @@ struct Chain {
     /// By Environment, its Node Introductions' variables: what it was made with or
     /// copied, never a variable added since.
     introduced: BTreeMap<String, Vec<Introduced>>,
-    /// By Branch, its Parent and what the two last shared; none for a root.
+    /// By Branch, its Parent and what it was made with; none for a root.
     shared: BTreeMap<String, Option<(String, SavedEnvironmentIntent)>>,
     /// By Environment, its Working State.
     working: BTreeMap<String, SavedEnvironmentIntent>,
@@ -501,8 +472,8 @@ impl Chain {
 
     /// Whether an Environment above `environment`, by its Parents, holds the row
     /// `lineage`, `key` sealed now, and held it plain at `fingerprint` before: the
-    /// value is that secret's text, however it reached `environment` (#3794). Unlike [`Self::shared_sealed`], it needs no Sync base to still hold
-    /// the fingerprint, which a seal reaching a Branch below empties. It matches by
+    /// value is that secret's text, however it reached `environment` (#3794). Unlike [`Self::shared_sealed`], it needs nothing a Branch was made with
+    /// to still hold the fingerprint, which a seal empties. It matches by
     /// that lineage and key alone: a value the row held under another key, or plain
     /// again after a delete, is not matched, and text one above shares with another
     /// Branch of its own is (#3800).
@@ -622,32 +593,14 @@ impl Chain {
             .any(|node| ledger.keys.contains(&(node, key.to_owned()))))
     }
 
-    /// `environment`'s Parent and the base the two last shared, read once.
+    /// `environment`'s Parent and what it was made with, read once.
     fn shared_above(
         &mut self,
         tx: &mut dyn Tx,
         environment: &str,
     ) -> Result<Option<&(String, SavedEnvironmentIntent)>, RpcError> {
         if !self.shared.contains_key(environment) {
-            let parent = crate::branch::parent_of(tx, environment)?;
-            let shared = match parent {
-                Some(parent) => {
-                    let pair = if environment <= parent.as_str() {
-                        [environment, parent.as_str()]
-                    } else {
-                        [parent.as_str(), environment]
-                    };
-                    tx.query(
-                        "SELECT base FROM config_sync_base WHERE environment_id = ?1 AND other_id = ?2",
-                        &[pair[0].into(), pair[1].into()],
-                    )?
-                    .first()
-                    .map(|row| row.intent(0, "Sync base"))
-                    .transpose()?
-                    .map(|base| (parent, base))
-                }
-                None => None,
-            };
+            let shared = crate::branch::parent_and_made_with(tx, environment)?;
             self.shared.insert(environment.to_owned(), shared);
         }
         Ok(self.shared.get(environment).and_then(Option::as_ref))

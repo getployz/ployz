@@ -351,12 +351,6 @@ fn the_conditional_syncs_go_leaving_each_merge_as_merged() {
     let (storage, _) = Storage::open(&url).unwrap();
     storage
         .read(|tx| {
-            let proposal = columns(tx, "config_proposal")?;
-            assert!(!proposal.iter().any(|column| column == "offered"));
-            assert_eq!(
-                tx.query("SELECT COUNT(*) FROM config_proposal", &[])?[0].int(0)?,
-                0
-            );
             let prs = tx.query(
                 "SELECT number, facts, merged FROM config_pull_request ORDER BY number",
                 &[],

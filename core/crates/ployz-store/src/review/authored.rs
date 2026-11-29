@@ -2077,7 +2077,6 @@ pub(super) struct Prepared {
 enum PreparedState {
     Unchanged(EnvironmentSummary),
     Changed {
-        before: SavedEnvironmentIntent,
         working: Box<scope::ValidatedWorking>,
     },
 }
@@ -2098,14 +2097,7 @@ impl Prepared {
     ) -> Result<(EnvironmentSummary, bool), RpcError> {
         match self.state {
             PreparedState::Unchanged(summary) => Ok((summary, false)),
-            PreparedState::Changed { before, working } => {
-                crate::branch::rewind(
-                    tx,
-                    &working.environment().summary.id,
-                    (&before, &working.environment().working),
-                )?;
-                Ok(((*working).persist(tx, evidence)?, true))
-            }
+            PreparedState::Changed { working } => Ok(((*working).persist(tx, evidence)?, true)),
         }
     }
     fn from_target(
@@ -2150,7 +2142,6 @@ impl Prepared {
             PreparedState::Unchanged(environment.summary.clone())
         } else {
             PreparedState::Changed {
-                before: environment.working.clone(),
                 working: Box::new(working),
             }
         };

@@ -66,8 +66,5 @@ mod counting {
             one();
             self.0.batch(sql)
         }
-        fn wait_for_locks(&mut self, at_most: Option<std::time::Duration>) -> Result<(), RpcError> {
-            self.0.wait_for_locks(at_most)
-        }
     }
 }

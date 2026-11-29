@@ -4,7 +4,7 @@
 //! Setting lists itself. Variables list as `SERVICE.env.KEY`, secrets as
 //! `{"secret": true}`: no read shows a secret.
 
-use ployz_core::config::{RowId, SavedEnvironmentIntent, SavedServiceIntent};
+use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent};
 use ployz_core::{ConfigName, Region, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -44,10 +44,6 @@ pub struct EnvironmentView {
     /// Settings without a value are left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Map<String, Value>>,
-    /// Every row the Environment marks Never sync, whichever Settings were asked for.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<RowId>>", optional)]
-    pub never_synced: Vec<RowId>,
     /// The Environment's region, whichever Settings were asked for. `settings` lists it
     /// only when the read names `@environment.region`: a `ployz` from before regions
     /// refuses a reply that holds a path it can't parse.
@@ -224,9 +220,6 @@ pub(crate) fn environment(
         }
     }
     Ok(EnvironmentView {
-        never_synced: crate::branch::marked(tx, &environment.summary.id)?
-            .into_iter()
-            .collect(),
         region: environment.working.region.clone(),
         environment: environment.summary,
         settings,

@@ -558,24 +558,3 @@ pub(super) fn held_value(cell: &Cell) -> Option<(String, String)> {
         fields.get("fingerprint")?.as_str()?.to_owned(),
     ))
 }
-
-/// [`sealed_cell`], for what a landing replaces: a generated variable keeps its own value
-/// beside its generator, so undoing the landing puts that value back rather than making
-/// a new one a database never initialized with.
-pub(super) fn held_cell(env: &Intent, cells: &Cells, row: &RowId) -> SealedCell {
-    let At::Variable(key) = &row.at else {
-        return sealed_cell(env, cells, row);
-    };
-    let held = service(env, &row.lineage)
-        .and_then(|service| service.variables.iter().find(|v| v.key == *key));
-    match held.map(|variable| (&variable.value, variable.generator())) {
-        Some((value, Some(generator))) if !value.is_secret() => {
-            SealedCell::Cell(Cell::Value(json!({
-                "generated": generator,
-                "value": value.literal(),
-                "fingerprint": value.stored_fingerprint(),
-            })))
-        }
-        Some(_) | None => sealed_cell(env, cells, row),
-    }
-}

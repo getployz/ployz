@@ -27,20 +27,6 @@ pub(crate) fn row(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Option<Row>, Rp
     }))
 }
 
-/// What Branch `id` was made with; none for a root.
-pub(crate) fn made_with(
-    tx: &mut dyn Tx,
-    id: &EnvironmentId,
-) -> Result<Option<SavedEnvironmentIntent>, RpcError> {
-    tx.query(
-        "SELECT made_with FROM config_environment_branch WHERE environment_id = ?1",
-        &[id.as_str().into()],
-    )?
-    .first()
-    .map(|row| row.intent(0, "Branch"))
-    .transpose()
-}
-
 pub(super) fn insert(
     tx: &mut dyn Tx,
     organization: &str,

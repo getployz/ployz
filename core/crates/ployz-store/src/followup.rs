@@ -261,7 +261,7 @@ impl FollowUp {
                 "ployz env branch NAME --from {from} --project {project}"
             )),
             Self::EnvironmentSync { place } => line(format!(
-                "ployz env sync --to ENV --project {} --env {}",
+                "ployz env sync --from ENV --project {} --env {}",
                 place.project, place.environment
             )),
             Self::GithubList { repository } => line(format!("ployz github ls {repository}")),

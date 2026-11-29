@@ -61,13 +61,9 @@ pub use automation::{
 };
 pub use branch::{
     BranchPlanQuery, BranchPlanView, BranchQuery, BranchView, Branched, CopyNode, CreateBranch,
-    KeepBranch, LiveNode, SyncChanges, SyncQuery, SyncRow, SyncView, Synced, Take, Taken, UndoSync,
-    Undone,
+    KeepBranch, LiveNode, SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced,
 };
-pub use branch::{
-    FollowHint, HintSource, Included, IncomingChange, Mark, NamedRow, NeverSync, NeverSynced,
-    ProposalSource, RemoveProposal, Removed, RowRef, SecretRow, SyncChange, carries_plan_version,
-};
+pub use branch::{NamedRow, RowRef, SyncChange};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, GitSource, GithubAsked,
     GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff, GithubInput,
@@ -100,7 +96,7 @@ pub use github::{
 };
 pub use id::*;
 pub use permission::Permission;
-/// A Sync view row's id, as Sync, Take, Never sync and Hold name it.
+/// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
 pub use pull_request::{
     ClosePreview, DeployPullRequestPreview, NotDeployed, OpenPreviewsQuery, OpenPreviewsView,

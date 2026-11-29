@@ -16,33 +16,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Mode {
-    Validated,
-    Trusted,
-}
-
-#[derive(Clone, Copy, Debug)]
 enum Edit {
     Source,
     Reserved,
 }
 
-fn write(
-    tx: &mut dyn Tx,
-    environment: &mut Environment,
-    mode: Mode,
-    caller: &Trusted,
-) -> Result<(), RpcError> {
-    let evidence = Evidence::Caller(caller);
-    match mode {
-        Mode::Validated => save_working(tx, environment, caller),
-        Mode::Trusted => write_working(
-            tx,
-            evidence,
-            environment,
-            WorkingWrite::Trusted(Reason::Publish),
-        ),
-    }
+fn write(tx: &mut dyn Tx, environment: &mut Environment, caller: &Trusted) -> Result<(), RpcError> {
+    save_working(tx, environment, caller)
 }
 
 fn uuid(n: u8) -> String {
@@ -128,9 +108,9 @@ fn shop(protected: bool) -> (ConfigStore, EnvironmentId) {
     (store, environment)
 }
 
-/// `edit` made to `production`'s Working State in memory, then written as `mode` by a
+/// `edit` made to `production`'s Working State in memory, then written by a
 /// caller who holds no permission.
-fn attempt(protected: bool, mode: Mode, edit: Edit) -> (Observed, Observed) {
+fn attempt(protected: bool, edit: Edit) -> (Observed, Observed) {
     let (store, id) = shop(protected);
     let nobody = Trusted {
         permissions: Some(BTreeSet::new()),
@@ -141,19 +121,19 @@ fn attempt(protected: bool, mode: Mode, edit: Edit) -> (Observed, Observed) {
         .write(|tx| {
             let mut environment = load_by_id(tx, &id)?;
             let before = observe(tx, &id, None)?;
-            match (mode, edit) {
-                (_, Edit::Source) => {
+            match edit {
+                Edit::Source => {
                     let service = environment.working.services.first_mut().unwrap();
                     let ServiceSource::Git { branch, .. } = &mut service.config.source else {
                         panic!("web is a Git Service");
                     };
                     *branch = ServiceGitBranch::Connected { name: "dev".into() };
                 }
-                (_, Edit::Reserved) => {
+                Edit::Reserved => {
                     environment.working.services.first_mut().unwrap().slug = "volumes".into();
                 }
             }
-            let result = write(tx, &mut environment, mode, &nobody);
+            let result = write(tx, &mut environment, &nobody);
             Ok((before, observe(tx, &id, result.err())?))
         })
         .unwrap()
@@ -193,13 +173,12 @@ fn forbidden_for_web() -> Option<(String, Value)> {
 
 #[test]
 fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
-    // (protected, mode, edit) -> what the write left behind, against the state before it.
+    // (protected, edit) -> what the write left behind, against the state before it.
     let table = [
         // A new source: every write of Working State meets the fence on a Protected
         // Environment, validated or not, and neither stores it when refused.
         (
             true,
-            Mode::Validated,
             Edit::Source,
             forbidden_for_web(),
             0,
@@ -207,60 +186,10 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             "web",
             false,
         ),
-        (
-            true,
-            Mode::Trusted,
-            Edit::Source,
-            forbidden_for_web(),
-            0,
-            "main",
-            "web",
-            false,
-        ),
-        (
-            false,
-            Mode::Validated,
-            Edit::Source,
-            None,
-            1,
-            "dev",
-            "web",
-            false,
-        ),
-        (
-            false,
-            Mode::Trusted,
-            Edit::Source,
-            None,
-            1,
-            "dev",
-            "web",
-            false,
-        ),
+        (false, Edit::Source, None, 1, "dev", "web", false),
         // A reserved name: only the validated write refuses it, wherever it writes.
         (
             true,
-            Mode::Validated,
-            Edit::Reserved,
-            Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
-            0,
-            "main",
-            "web",
-            false,
-        ),
-        (
-            true,
-            Mode::Trusted,
-            Edit::Reserved,
-            None,
-            1,
-            "main",
-            "volumes",
-            false,
-        ),
-        (
-            false,
-            Mode::Validated,
             Edit::Reserved,
             Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
             0,
@@ -270,17 +199,16 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
         ),
         (
             false,
-            Mode::Trusted,
             Edit::Reserved,
-            None,
-            1,
+            Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
+            0,
             "main",
-            "volumes",
+            "web",
             false,
         ),
     ];
-    for (protected, mode, edit, refused, bumped, branch, slug, removed) in table {
-        let (before, after) = attempt(protected, mode, edit);
+    for (protected, edit, refused, bumped, branch, slug, removed) in table {
+        let (before, after) = attempt(protected, edit);
         let expected = Observed {
             refused,
             revision: before.revision + bumped,
@@ -288,10 +216,7 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             slug: slug.into(),
             removed,
         };
-        assert_eq!(
-            after, expected,
-            "protected: {protected}, {mode:?}, {edit:?}"
-        );
+        assert_eq!(after, expected, "protected: {protected}, {edit:?}");
     }
 }
 

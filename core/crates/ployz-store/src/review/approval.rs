@@ -1047,15 +1047,14 @@ pub(crate) fn approve_retry(
         })
 }
 
-/// What a Sync or Take moves into an Environment: from which source, and the
-/// request's own choices, which its approval covers.
+/// What a Sync moves into an Environment: from which source, and the request's own
+/// choices, which its approval covers.
 #[derive(Clone, Copy)]
 pub(crate) enum Moving<'a> {
     Sync(&'a EnvironmentSummary, &'a serde_json::Value),
-    Take(&'a EnvironmentSummary, &'a serde_json::Value),
 }
 
-/// A Sync or Take into an Environment that is Protected for the caller, or that
+/// A Sync into an Environment that is Protected for the caller, or that
 /// carries a yes, read before it writes: the version Cloud's approval stays fresh against is the one the
 /// refusal rolls back to.
 pub(crate) struct MoveAsks<'a> {
@@ -1063,7 +1062,7 @@ pub(crate) struct MoveAsks<'a> {
     version: String,
 }
 
-/// Whether a Sync or Take into `into` asks, or weighs a carried yes, read before it
+/// Whether a Sync into `into` asks, or weighs a carried yes, read before it
 /// writes anything.
 ///
 /// # Errors
@@ -1082,7 +1081,7 @@ pub(crate) fn move_asks<'a>(
     Ok(Some(MoveAsks { gate, version }))
 }
 
-/// Refuse a Sync or Take into `into`, once written, when [`move_asks`] said it
+/// Refuse a Sync into `into`, once written, when [`move_asks`] said it
 /// asks, unless Cloud holds a human's approval of exactly this move: its source at
 /// its revision, the request's choices, and `into` at the version it held before.
 /// The refusal rolls the write back and shows what the move staged.
@@ -1101,7 +1100,6 @@ pub(crate) fn approve_move(
     };
     let (what, from, request) = match moving {
         Moving::Sync(from, request) => ("sync", from, request),
-        Moving::Take(from, request) => ("take", from, request),
     };
     let bound = json!({
         "organization": who.organization,

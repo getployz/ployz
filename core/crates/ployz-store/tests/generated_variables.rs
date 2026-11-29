@@ -11,7 +11,7 @@ use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::{
     Actor, Change, ConfigStore, CreateBranch, CreateProject, CreateService, Edit, EnvironmentId,
     EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName, ServiceLineageId,
-    ServiceQuery, SettingPath, SyncChanges, SyncQuery, SyncView, UndoSync,
+    ServiceQuery, SettingPath, SyncChanges, SyncQuery, SyncView,
 };
 use serde_json::{Value, json};
 
@@ -181,7 +181,7 @@ fn offered(store: &ConfigStore, who: &Actor, from: &str, into: &str) -> SyncView
             who,
             &SyncQuery {
                 from: at(from),
-                into: Some(at(into)),
+                into: at(into),
             },
         )
         .unwrap()
@@ -342,9 +342,13 @@ fn sync_moves_a_generator_and_never_a_value() {
     let (store, who) = shop();
     deploy(&store, &who, "production", 1);
     branch(&store, &who, 9, "fix-db", &["db"]);
-    // Each holds its own value of the same generator: nothing to sync either way.
+    // Each holds its own value of the same generator: nothing to sync either way, but
+    // the web fix-db left out.
     assert!(labels(&offered(&store, &who, "fix-db", "production")).is_empty());
-    assert!(labels(&offered(&store, &who, "production", "fix-db")).is_empty());
+    assert_eq!(
+        labels(&offered(&store, &who, "production", "fix-db")),
+        ["web", "web.env.DB_PASS"]
+    );
 
     let generator = "${{ secret(40, \"a-zA-Z\") }}";
     set(
@@ -362,13 +366,9 @@ fn sync_moves_a_generator_and_never_a_value() {
             &who,
             &SyncChanges {
                 from: at("fix-db"),
-                into: Some(at("production")),
-                close_after: false,
-                version: view.version,
-                picks: None,
-                skip: Vec::new(),
+                into: at("production"),
+                rows: view.ticked(),
                 values: std::collections::BTreeMap::new(),
-                id: None,
             },
         )
         .unwrap();
@@ -378,71 +378,6 @@ fn sync_moves_a_generator_and_never_a_value() {
         production != password(&store, &who, "fix-db"),
         "the Sync carried the Branch's value"
     );
-}
-
-/// A Sync base keeps a generated variable as it arrived, awaiting its value, while the
-/// receiver's Working and Saved State hold the value it made.
-#[test]
-fn a_synced_generator_awaits_its_value_only_in_the_sync_base() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let (store, who) = shop_in(ConfigStore::open(&url, backend::key()).unwrap());
-    deploy(&store, &who, "production", 1);
-    branch(&store, &who, 9, "fix-db", &["db"]);
-    set(
-        &store,
-        &who,
-        "fix-db",
-        &[("db.env.PASSWORD", json!("${{ secret(40, \"a-zA-Z\") }}"))],
-    )
-    .unwrap();
-    let view = offered(&store, &who, "fix-db", "production");
-    store
-        .write(
-            &who,
-            &SyncChanges {
-                from: at("fix-db"),
-                into: Some(at("production")),
-                close_after: false,
-                version: view.version,
-                picks: None,
-                skip: Vec::new(),
-                values: std::collections::BTreeMap::new(),
-                id: None,
-            },
-        )
-        .unwrap();
-    assert!(letters(&password(&store, &who, "production"), 40));
-    let holding = backend::tables_holding(&url, "generating");
-    assert!(
-        holding.iter().any(|table| table == "config_sync_base"),
-        "{holding:?}"
-    );
-    assert!(
-        !holding
-            .iter()
-            .any(|table| table == "config_environment" || table == "config_saved"),
-        "{holding:?}"
-    );
-}
-
-#[test]
-fn follow_brings_a_new_generator_and_the_branch_makes_its_own() {
-    let (store, who) = shop();
-    deploy(&store, &who, "production", 1);
-    branch(&store, &who, 9, "fix-db", &["db"]);
-    set(
-        &store,
-        &who,
-        "production",
-        &[("db.env.TOKEN", json!(LETTERS))],
-    )
-    .unwrap();
-    deploy(&store, &who, "production", 2);
-    let token = |environment| env(&store, &who, environment, "db", "TOKEN");
-    let (production, branch) = (token("production"), token("fix-db"));
-    assert!(letters(branch.as_str().unwrap(), 32));
-    assert!(branch != production, "Follow carried production's value");
 }
 
 #[test]
@@ -466,43 +401,6 @@ fn an_own_copy_of_a_live_node_makes_its_own_value() {
     assert!(
         copy != password(&store, &who, "production"),
         "the copy carried production's value"
-    );
-}
-
-#[test]
-fn undoing_a_sync_puts_back_the_value_the_receiver_held() {
-    let (store, who) = shop();
-    deploy(&store, &who, "production", 1);
-    branch(&store, &who, 9, "fix-db", &["db"]);
-    let before = password(&store, &who, "production");
-    set(
-        &store,
-        &who,
-        "fix-db",
-        &[("db.env.PASSWORD", json!("${{ secret(40, \"a-zA-Z\") }}"))],
-    )
-    .unwrap();
-    let view = offered(&store, &who, "fix-db", "production");
-    let synced = store
-        .write(
-            &who,
-            &SyncChanges {
-                from: at("fix-db"),
-                into: Some(at("production")),
-                close_after: false,
-                version: view.version,
-                picks: None,
-                skip: Vec::new(),
-                values: std::collections::BTreeMap::new(),
-                id: None,
-            },
-        )
-        .unwrap();
-    assert!(password(&store, &who, "production") != before);
-    store.write(&who, &UndoSync { sync: synced.sync }).unwrap();
-    assert!(
-        password(&store, &who, "production") == before,
-        "undo made a new value"
     );
 }
 

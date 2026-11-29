@@ -473,7 +473,7 @@ pub(crate) fn record(
                 settled(&stored.nodes, &saved, &applied, preview, &confirmed),
             );
             // The seal's walk below waits for the end, so it runs once (#3780).
-            advance(tx, &stored, false, false)?;
+            advance(tx, &stored, false)?;
             save(tx, &mut stored)?;
             Ok(receipt(stored))
         }
@@ -810,7 +810,7 @@ pub(super) fn end(
     outcome: Outcome,
     status: End,
 ) -> Result<Recorded, RpcError> {
-    advance(tx, &stored, status == End::Applied, true)?;
+    advance(tx, &stored, status == End::Applied)?;
     let status = match (stored.summary.status, status, stored.run.live_at) {
         (DeploymentStatus::Cancelling, End::Failed, None) => End::Cancelled,
         _ => status,
@@ -832,15 +832,8 @@ pub(super) fn end(
 
 /// Put each node `stored` confirmed into Applied State as its Saved revision has
 /// it, by [`NodeStatus::applied`], a Volume at the size its Servers hold. Applying
-/// one again changes nothing. The Environment's Branches then follow it.
-/// With `seal_below`, the Follow also seals what Branches below inherited: only as the
-/// Deployment ends, so once per Deployment (#3780).
-fn advance(
-    tx: &mut dyn Tx,
-    stored: &Stored,
-    succeeded: bool,
-    seal_below: bool,
-) -> Result<(), RpcError> {
+/// one again changes nothing.
+fn advance(tx: &mut dyn Tx, stored: &Stored, succeeded: bool) -> Result<(), RpcError> {
     let advanced: Vec<&TargetNode> = stored
         .nodes
         .iter()
@@ -856,18 +849,8 @@ fn advance(
         let saved = saved_at(tx, &stored.summary.environment_id, stored.summary.saved)?;
         let mut volumes = saved.volumes.clone();
         crate::volume::size::held(tx, &stored.summary.environment_id, &mut volumes)?;
-        // What a removed node was, so its removal follows too (#3705).
-        let before = applied_state(tx, &stored.summary.environment_id, &saved)?;
-        let mut deployed = std::collections::BTreeSet::new();
         for node in advanced {
-            let applied = node_in((&saved, &volumes), node);
-            if let Some(lineage) = applied
-                .or_else(|| node_in((&before, &before.volumes), node))
-                .map(scope::Node::lineage)
-            {
-                deployed.insert(lineage.to_owned());
-            }
-            match applied {
+            match node_in((&saved, &volumes), node) {
                 Some(applied) => {
                     let service = applied.node_type() == EnvironmentNodeType::Service;
                     applied::confirm(
@@ -884,14 +867,6 @@ fn advance(
                 None => applied::remove_node(tx, &stored.summary.environment_id, node.id())?,
             }
         }
-        crate::branch::deployed(tx, &stored.summary.environment_id, &saved, &deployed)?;
-        crate::branch::follow(
-            tx,
-            &stored.summary.environment_id,
-            &saved,
-            &deployed,
-            seal_below,
-        )?;
     }
     Ok(())
 }

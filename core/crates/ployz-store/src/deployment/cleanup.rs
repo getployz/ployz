@@ -172,8 +172,4 @@ impl Tx for Observe<'_> {
     fn batch(&mut self, sql: &str) -> Result<(), RpcError> {
         self.tx.batch(sql)
     }
-
-    fn wait_for_locks(&mut self, at_most: Option<std::time::Duration>) -> Result<(), RpcError> {
-        self.tx.wait_for_locks(at_most)
-    }
 }

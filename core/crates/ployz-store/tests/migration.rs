@@ -4,9 +4,9 @@
 
 use ployz_core::ServiceName;
 use ployz_store::{
-    Actor, BranchQuery, BranchView, Change, ConfigStore, CreateBranch, CreateProject,
-    CreateService, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, OrganizationId, ProjectId,
-    ProjectName, ServiceLineageId, SettingPath, SyncChanges, SyncQuery, SyncView,
+    Actor, BranchQuery, Change, ConfigStore, CreateBranch, CreateProject, CreateService, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName,
+    ServiceLineageId, SettingPath, SyncQuery,
 };
 use serde_json::{Value, json};
 
@@ -42,96 +42,6 @@ fn set(store: &ConfigStore, who: &Actor, environment: &str, changes: &[(&str, Va
         .unwrap();
 }
 
-/// How Branch `fix-web` compares with its Parent, every way it can be read.
-fn comparisons(store: &ConfigStore, who: &Actor) -> (SyncView, BranchView) {
-    (
-        store
-            .read(
-                who,
-                &SyncQuery {
-                    from: at("fix-web"),
-                    into: None,
-                },
-            )
-            .unwrap(),
-        store
-            .read(
-                who,
-                &BranchQuery {
-                    environment: at("fix-web"),
-                },
-            )
-            .unwrap(),
-    )
-}
-
-/// The schema as it was before `0008_proposal_offer`, with no Conditional Syncs.
-const BEFORE_OFFERS: &str = "
-    ALTER TABLE config_pull_request DROP COLUMN merged;
-    CREATE TABLE config_conditional_sync (
-        id TEXT PRIMARY KEY,
-        organization_id TEXT NOT NULL,
-        environment_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
-        state TEXT NOT NULL,
-        pr_environment_id TEXT REFERENCES config_environment (id) ON DELETE CASCADE,
-        repository_id BIGINT NOT NULL,
-        number BIGINT NOT NULL,
-        target_branch TEXT NOT NULL,
-        working_revision BIGINT NOT NULL,
-        merge_commit TEXT,
-        synced_at BIGINT NOT NULL,
-        stored TEXT NOT NULL
-    );
-    CREATE TABLE config_held_secret (
-        environment_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
-        repository_id BIGINT NOT NULL,
-        number BIGINT NOT NULL,
-        lineage TEXT NOT NULL,
-        at TEXT NOT NULL,
-        organization_id TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (environment_id, repository_id, number, lineage, at)
-    );
-    CREATE TABLE config_waiting_deploy (
-        environment_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
-        repository_id BIGINT NOT NULL,
-        branch TEXT NOT NULL,
-        organization_id TEXT NOT NULL,
-        head TEXT NOT NULL,
-        services TEXT NOT NULL,
-        syncs TEXT NOT NULL DEFAULT '[]',
-        PRIMARY KEY (environment_id, repository_id, branch)
-    );
-    DELETE FROM config_migration WHERE name IN
-    ('0008_proposal_offer', '0009_offer_conditional_syncs', '0010_drop_conditional_sync',
-    '0011_retire_offers', '0012_on_merge', '0014_merge_removed_services');
-";
-
-/// The schema as it was before `0002_sync`: one base per Branch.
-const BEFORE_SYNC: &str = "
-    UPDATE config_environment_branch SET made_with = (
-        SELECT s.base FROM config_sync_base s
-        WHERE (s.environment_id = config_environment_branch.environment_id
-          AND s.other_id = config_environment_branch.parent_id)
-          OR (s.environment_id = config_environment_branch.parent_id
-          AND s.other_id = config_environment_branch.environment_id)
-    );
-    ALTER TABLE config_environment_branch RENAME COLUMN made_with TO base;
-    DROP TABLE config_sync_receipt;
-    DELETE FROM config_migration WHERE name = '0006_sync_receipt';
-    DROP TABLE config_sync_arrival;
-    DROP TABLE config_proposal;
-    DELETE FROM config_migration WHERE name = '0005_proposal';
-    DROP TABLE config_sync_base;
-    DROP TABLE config_never_sync;
-    DROP TABLE config_held_secret;
-    ALTER TABLE config_conditional_sync RENAME COLUMN stored TO saved;
-    ALTER TABLE config_conditional_sync RENAME COLUMN synced_at TO saved_at;
-    ALTER TABLE config_conditional_sync RENAME TO config_conditional_save;
-    ALTER TABLE config_waiting_deploy RENAME COLUMN syncs TO saves;
-    DELETE FROM config_migration WHERE name = '0002_sync';
-";
-
 fn run(url: &str, script: &str) {
     match url.strip_prefix("sqlite:") {
         Some(path) => rusqlite::Connection::open(path)
@@ -143,95 +53,6 @@ fn run(url: &str, script: &str) {
             .batch_execute(script)
             .unwrap(),
     }
-}
-
-#[test]
-fn a_branch_compares_with_its_parent_as_before_the_sync_migration() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    let before = {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(uuid(3)).unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("web:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(4)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-        set(
-            &store,
-            &who,
-            "fix-web",
-            &[
-                ("web.image", json!("web:2")),
-                ("web.env.NEW", json!("1")),
-                ("web.env.MORE", json!("2")),
-            ],
-        );
-        // A Sync moves the base past what the Branch was made with.
-        let (view, _) = comparisons(&store, &who);
-        let image = view
-            .rows
-            .iter()
-            .find(|row| row.at.to_string() == "web.source")
-            .unwrap();
-        store
-            .write(
-                &who,
-                &SyncChanges {
-                    from: at("fix-web"),
-                    into: None,
-                    close_after: false,
-                    version: view.version.clone(),
-                    picks: Some(vec![image.at.row().clone().into()]),
-                    skip: Vec::new(),
-                    values: std::collections::BTreeMap::new(),
-                    id: None,
-                },
-            )
-            .unwrap();
-        set(&store, &who, "production", &[("web.env.NEW", json!("0"))]);
-        comparisons(&store, &who)
-    };
-    assert_eq!(before.0.rows.len(), 2);
-
-    run(&url, &format!("{BEFORE_OFFERS}{BEFORE_SYNC}"));
-    let store = ConfigStore::open(&url, backend::key()).unwrap();
-    // A database from before Sync has no proposals: what arrived is unowned.
-    let mut before = before;
-    before.0.proposal = None;
-    assert_eq!(comparisons(&store, &who), before);
 }
 
 #[test]
@@ -357,402 +178,6 @@ fn select(url: &str, sql: &str) -> Vec<Vec<String>> {
             })
             .collect(),
     }
-}
-
-/// The schema as it was before `0005_proposal`, with arrivals a Store of then wrote:
-/// pending and settled, with and without a Sync, two of one Sync.
-const BEFORE_PROPOSAL: &str = "
-    DROP TABLE config_sync_receipt;
-    DROP TABLE config_sync_arrival;
-    DROP TABLE config_proposal;
-    DELETE FROM config_migration
-    WHERE name IN ('0005_proposal', '0006_sync_receipt', '0007_proposal_carried');
-    CREATE TABLE config_sync_arrival (
-        environment_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
-        other_id TEXT NOT NULL,
-        lineage TEXT NOT NULL,
-        at TEXT NOT NULL,
-        organization_id TEXT NOT NULL,
-        how TEXT NOT NULL,
-        state TEXT NOT NULL,
-        value TEXT NOT NULL,
-        prior TEXT,
-        was TEXT,
-        sync_id TEXT,
-        PRIMARY KEY (environment_id, other_id, lineage, at)
-    );
-    INSERT INTO config_sync_arrival VALUES
-    ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004',
-     '00000000-0000-4000-8000-000000000003', 'env.A', 'org', 'sync', 'pending',
-     '\"1\"', '\"0\"', '\"0\"', '00000000-0000-4000-8000-000000000101'),
-    ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004',
-     '00000000-0000-4000-8000-000000000003', 'env.B', 'org', 'sync', 'pending',
-     '\"2\"', '\"0\"', '\"0\"', '00000000-0000-4000-8000-000000000101'),
-    ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004',
-     '00000000-0000-4000-8000-000000000003', 'env.C', 'org', 'sync', 'settled',
-     '\"3\"', NULL, NULL, '00000000-0000-4000-8000-000000000102'),
-    ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000003', 'env.D', 'org', 'follow', 'settled',
-     '\"4\"', NULL, NULL, NULL),
-    ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000003', 'env.E', 'org', 'sync', 'pending',
-     '\"5\"', '\"0\"', NULL, NULL);
-";
-
-#[test]
-fn legacy_arrivals_migrate_unowned_with_their_syncs_receipted() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(uuid(3)).unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("web:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(4)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-    }
-    run(&url, &format!("{BEFORE_OFFERS}{BEFORE_PROPOSAL}"));
-    let legacy = "SELECT environment_id, other_id, lineage, at, organization_id, how, state, \
-                  value, prior, was, sync_id FROM config_sync_arrival ORDER BY at";
-    let before = select(&url, legacy);
-    assert_eq!(before.len(), 5);
-
-    ConfigStore::open(&url, backend::key()).unwrap();
-    assert_eq!(select(&url, legacy), before);
-    let owners = select(
-        &url,
-        "SELECT proposal_id, source FROM config_sync_arrival ORDER BY at",
-    );
-    assert_eq!(owners, vec![vec!["NULL".to_owned(), "NULL".to_owned()]; 5]);
-    let receipts = select(
-        &url,
-        "SELECT organization_id, sync_id, environment_id, source_environment_id, proposal_id \
-         FROM config_sync_receipt ORDER BY sync_id",
-    );
-    let receipt = |sync: u8| {
-        vec![
-            "org".to_owned(),
-            format!("00000000-0000-4000-8000-000000000{sync}"),
-            uuid(2),
-            uuid(4),
-            "NULL".to_owned(),
-        ]
-    };
-    assert_eq!(receipts, [receipt(101), receipt(102)]);
-}
-
-/// The arrival table as `0005_proposal` left it, before `0037_arrival_checks`, with
-/// `rows` stored in it.
-fn before_arrival_checks(rows: &str) -> String {
-    format!(
-        "
-    CREATE TABLE config_sync_arrival_before (
-        environment_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
-        other_id TEXT NOT NULL,
-        lineage TEXT NOT NULL,
-        at TEXT NOT NULL,
-        organization_id TEXT NOT NULL,
-        how TEXT NOT NULL,
-        state TEXT NOT NULL,
-        value TEXT NOT NULL,
-        prior TEXT,
-        was TEXT,
-        sync_id TEXT,
-        proposal_id TEXT,
-        source TEXT,
-        PRIMARY KEY (environment_id, other_id, lineage, at),
-        CHECK (
-            proposal_id IS NULL
-            OR (
-                how = 'sync' AND state = 'pending' AND prior IS NOT NULL AND was IS NOT NULL
-                AND sync_id IS NOT NULL AND source IS NOT NULL
-            )
-        ),
-        FOREIGN KEY (environment_id, proposal_id, other_id)
-            REFERENCES config_proposal (environment_id, id, source_environment_id)
-            ON UPDATE CASCADE
-    );
-    INSERT INTO config_sync_arrival_before SELECT environment_id, other_id, lineage, at,
-    organization_id, how, state, value, prior, was, sync_id, proposal_id, source
-    FROM config_sync_arrival;
-    DROP TABLE config_sync_arrival;
-    ALTER TABLE config_sync_arrival_before RENAME TO config_sync_arrival;
-    CREATE UNIQUE INDEX config_sync_arrival_owner
-        ON config_sync_arrival (environment_id, lineage, at)
-        WHERE proposal_id IS NOT NULL;
-    DELETE FROM config_migration WHERE name = '0037_arrival_checks';
-    INSERT INTO config_sync_arrival
-    (environment_id, other_id, lineage, at, how, state, value, prior, was, sync_id, source,
-     organization_id) VALUES {rows};
-"
-    )
-}
-
-/// A shop's Store at `url` from before `0037_arrival_checks`, holding arrivals in
-/// production `rows`, each `(at, how, state, value, prior, was, sync_id, source)`.
-fn stored_before_arrival_checks(url: &str, rows: &[[&str; 8]]) {
-    drop(shop_at(url));
-    let rows: Vec<String> = rows
-        .iter()
-        .map(|row| {
-            let cells: Vec<String> = row
-                .iter()
-                .map(|cell| match *cell {
-                    "NULL" => "NULL".to_owned(),
-                    cell => format!("'{cell}'"),
-                })
-                .collect();
-            format!(
-                "('{}', 'other', 'lineage', {}, 'org')",
-                uuid(2),
-                cells.join(", ")
-            )
-        })
-        .collect();
-    run(url, &before_arrival_checks(&rows.join(", ")));
-}
-
-/// Each arrival at `url`, by `at`: its `how`, `state`, `prior`, `was`, `sync_id`
-/// and `source`.
-fn arrival_columns(url: &str) -> Vec<Vec<String>> {
-    select(
-        url,
-        "SELECT at, how, state, prior, was, sync_id, source FROM config_sync_arrival ORDER BY at",
-    )
-}
-
-#[test]
-fn arrival_checks_repair_what_a_store_could_have_stored_without_inventing_a_value() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    stored_before_arrival_checks(
-        &url,
-        &[
-            // Pending and unclaimed, with no `was` kept.
-            [
-                "env.A", "sync", "pending", "\"1\"", "\"0\"", "NULL", "NULL", "\"1\"",
-            ],
-            // A Use hint with a `prior`, a `was` and a Sync's `how`.
-            [
-                "env.B", "sync", "hint", "\"2\"", "\"0\"", "\"0\"", "NULL", "\"2\"",
-            ],
-            // Settled, with a `prior`, its Sync and its source.
-            [
-                "env.C", "sync", "settled", "\"3\"", "\"0\"", "NULL", "s", "\"3\"",
-            ],
-        ],
-    );
-
-    ConfigStore::open(&url, backend::key()).unwrap();
-    let unkept = serde_json::to_string(&ployz_core::config::SealedCell::Cell(
-        ployz_core::config::Cell::Absent,
-    ))
-    .unwrap();
-    let row = |cells: [&str; 7]| cells.map(str::to_owned).to_vec();
-    assert_eq!(
-        arrival_columns(&url),
-        [
-            row([
-                "env.A", "sync", "pending", "\"0\"", &unkept, "NULL", "\"1\""
-            ]),
-            row(["env.B", "follow", "hint", "NULL", "NULL", "NULL", "\"2\""]),
-            row(["env.C", "sync", "settled", "NULL", "NULL", "s", "\"3\""]),
-        ]
-    );
-}
-
-#[test]
-fn arrival_checks_keep_a_row_they_cannot_repair_and_refuse_a_write_that_leaves_it_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let rows = [
-        // Pending and Released by a Sync, with no `prior`.
-        [
-            "env.D", "sync", "pending", "\"4\"", "NULL", "\"0\"", "s", "NULL",
-        ],
-        // A state no Store writes.
-        [
-            "env.E", "follow", "gone", "\"5\"", "\"0\"", "\"0\"", "NULL", "NULL",
-        ],
-    ];
-    stored_before_arrival_checks(&url, &rows);
-    let before = arrival_columns(&url);
-
-    ConfigStore::open(&url, backend::key()).unwrap();
-    assert_eq!(
-        select(
-            &url,
-            "SELECT name FROM config_migration WHERE name = '0037_arrival_checks'"
-        ),
-        [["0037_arrival_checks".to_owned()]]
-    );
-    assert_eq!(arrival_columns(&url), before);
-    let refused = backend::try_execute(
-        &url,
-        "UPDATE config_sync_arrival SET was = '\"9\"' WHERE at = 'env.D'",
-    )
-    .unwrap_err();
-    assert!(refused.contains("config_sync_arrival_pending"), "{refused}");
-    backend::try_execute(&url, "DELETE FROM config_sync_arrival WHERE at = 'env.D'").unwrap();
-}
-
-#[test]
-fn arrival_checks_refuse_each_illegal_row_and_allow_its_nearest_legal_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    drop(shop_at(&url));
-    let insert = |at: &str, columns: &str, values: &str| {
-        backend::try_execute(
-            &url,
-            &format!(
-                "INSERT INTO config_sync_arrival \
-                 (environment_id, other_id, lineage, at, organization_id, {columns}) \
-                 VALUES ('{}', 'other', 'lineage', '{at}', 'org', {values})",
-                uuid(2)
-            ),
-        )
-    };
-    // Each CHECK, a row that breaks only it, and the legal row nearest it.
-    let checks = [
-        (
-            "config_sync_arrival_state",
-            ("how, state, value", "'follow', 'gone', '1'"),
-            ("how, state, value", "'follow', 'settled', '1'"),
-        ),
-        (
-            "config_sync_arrival_how",
-            ("how, state, value", "'merge', 'settled', '1'"),
-            ("how, state, value", "'sync', 'settled', '1'"),
-        ),
-        (
-            "config_sync_arrival_pending",
-            (
-                "how, state, value, was, sync_id",
-                "'sync', 'pending', '1', '0', 's'",
-            ),
-            (
-                "how, state, value, prior, was, sync_id",
-                "'sync', 'pending', '1', '0', '0', 's'",
-            ),
-        ),
-        (
-            "config_sync_arrival_done",
-            ("how, state, value, prior", "'sync', 'settled', '1', '0'"),
-            (
-                "how, state, value, sync_id, source",
-                "'sync', 'settled', '1', 's', '1'",
-            ),
-        ),
-        (
-            "config_sync_arrival_hint",
-            ("how, state, value", "'sync', 'hint', '1'"),
-            ("how, state, value, sync_id", "'follow', 'hint', '1', 's'"),
-        ),
-    ];
-    let mut seen = Vec::new();
-    for (n, (check, (refused, refused_values), (allowed, allowed_values))) in
-        checks.iter().enumerate()
-    {
-        let refusal = insert(&format!("env.R{n}"), refused, refused_values);
-        let names = refusal.as_ref().is_err_and(|error| error.contains(check));
-        let allowed = insert(&format!("env.A{n}"), allowed, allowed_values);
-        seen.push((*check, names, allowed));
-    }
-    let expected: Vec<(&str, bool, Result<(), String>)> = checks
-        .iter()
-        .map(|(check, _, _)| (*check, true, Ok(())))
-        .collect();
-    assert_eq!(seen, expected);
-}
-
-/// The schema as it was before `0011_retire_offers`, with an offered proposal and a
-/// plain one, each with a receipt.
-const BEFORE_RETIRE: &str = "
-    ALTER TABLE config_proposal ADD COLUMN offered TEXT
-        CHECK (offered IS NULL OR number IS NOT NULL);
-    DELETE FROM config_migration
-    WHERE name IN ('0011_retire_offers', '0012_on_merge', '0014_merge_removed_services');
-    INSERT INTO config_proposal (id, organization_id, environment_id, source_environment_id,
-        repository_id, number, source_name, source_revision, first_sync, last_sync, offered)
-    VALUES
-    ('00000000-0000-4000-8000-000000000201', 'org', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000004', NULL, NULL, 'fix-web', 1,
-     '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000101', NULL),
-    ('00000000-0000-4000-8000-000000000202', 'org', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000005', 11, 5, 'pr-5', 1,
-     '00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000102', '{}');
-    INSERT INTO config_sync_receipt
-        (organization_id, sync_id, environment_id, source_environment_id, proposal_id)
-    VALUES
-    ('org', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000201'),
-    ('org', '00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000002',
-     '00000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000202');
-";
-
-#[test]
-fn an_offered_proposal_goes_with_its_receipt_when_offers_retire() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-    }
-    run(&url, BEFORE_RETIRE);
-
-    ConfigStore::open(&url, backend::key()).unwrap();
-    assert_eq!(
-        select(&url, "SELECT id FROM config_proposal"),
-        [["00000000-0000-4000-8000-000000000201".to_owned()]]
-    );
-    assert_eq!(
-        select(&url, "SELECT proposal_id FROM config_sync_receipt"),
-        [["00000000-0000-4000-8000-000000000201".to_owned()]]
-    );
 }
 
 /// The schema as it was before `0015_sealed_variable`: no ledger of seals.
@@ -1100,292 +525,8 @@ fn publish(store: &ConfigStore, who: &Actor) {
         .unwrap();
 }
 
-/// The receiver's own an older Store kept in a Follow's arrival after the Parent
-/// sealed it.
-#[test]
-fn a_plain_value_kept_in_a_follows_arrival_is_gone_after_upgrade() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(uuid(3)).unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("web:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        backend::deploy(&store, &who, "production", 1);
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-        set(
-            &store,
-            &who,
-            "production",
-            &[("web.env.TOKEN", json!("plain-private"))],
-        );
-        backend::deploy(&store, &who, "production", 2);
-        set(
-            &store,
-            &who,
-            "production",
-            &[(
-                "web.env.TOKEN",
-                backend::sealed_secret(&uuid(2), &uuid(3), "TOKEN", 1),
-            )],
-        );
-        backend::deploy(&store, &who, "production", 3);
-        run(
-            &url,
-            &format!(
-                "UPDATE config_sync_arrival \
-                 SET was = '{{\"cell\":{{\"value\":{{\"kind\":\"literal\",\"value\":\"plain-private\"}}}}}}' \
-                 WHERE environment_id = '{}' AND state = 'pending';
-                 DELETE FROM config_migration WHERE name = '0028_unkept_arrival_was';",
-                uuid(9),
-            ),
-        );
-        assert_eq!(
-            backend::tables_holding(&url, "plain-private"),
-            ["config_sync_arrival"]
-        );
-    }
-    let store = ConfigStore::open(&url, backend::key()).unwrap();
-    assert!(backend::tables_holding(&url, "plain-private").is_empty());
-    let incoming: Vec<String> = store
-        .read(
-            &who,
-            &ployz_store::DiffQuery {
-                environment: at("fix-web"),
-            },
-        )
-        .unwrap()
-        .incoming
-        .iter()
-        .map(|change| format!("{} {}", change.at, change.from))
-        .collect();
-    assert_eq!(incoming, ["web.env.TOKEN production"]);
-}
-
-/// What landed that an older Store kept plain in an arrival after its sender sealed it.
-#[test]
-fn a_plain_value_landed_in_an_arrival_is_gone_after_upgrade() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(uuid(3)).unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("web:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        backend::deploy(&store, &who, "production", 1);
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-        set(
-            &store,
-            &who,
-            "production",
-            &[("web.env.TOKEN", json!("plain-private"))],
-        );
-        backend::deploy(&store, &who, "production", 2);
-        set(
-            &store,
-            &who,
-            "production",
-            &[(
-                "web.env.TOKEN",
-                backend::sealed_secret(&uuid(2), &uuid(3), "TOKEN", 1),
-            )],
-        );
-        let (empty, plain) = (
-            r#""kind":"literal","value":"""#,
-            r#""kind":"literal","value":"plain-private""#,
-        );
-        run(
-            &url,
-            &format!(
-                "UPDATE config_sync_arrival SET value = replace(value, '{empty}', '{plain}');
-                 DELETE FROM config_migration WHERE name = '0030_scrub_sealed_arrivals';",
-            ),
-        );
-        assert!(
-            backend::tables_holding(&url, "plain-private")
-                .contains(&"config_sync_arrival".to_owned())
-        );
-    }
-    let _store = ConfigStore::open(&url, backend::key()).unwrap();
-    assert!(
-        !backend::tables_holding(&url, "plain-private").contains(&"config_sync_arrival".to_owned())
-    );
-}
-
-/// The plain value an older Store kept in a Branch's Sync bases after its Parent
-/// sealed it.
-#[test]
-fn a_plain_value_kept_in_a_branchs_sync_bases_is_gone_after_upgrade() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(uuid(3)).unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("web:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        set(
-            &store,
-            &who,
-            "production",
-            &[("web.env.TOKEN", json!("plain-private"))],
-        );
-        backend::deploy(&store, &who, "production", 1);
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-        set(
-            &store,
-            &who,
-            "production",
-            &[(
-                "web.env.TOKEN",
-                backend::sealed_secret(&uuid(2), &uuid(3), "TOKEN", 1),
-            )],
-        );
-        backend::deploy(&store, &who, "production", 2);
-        let (empty, plain) = (
-            r#""kind":"literal","value":"""#,
-            r#""kind":"literal","value":"plain-private""#,
-        );
-        run(
-            &url,
-            &format!(
-                "UPDATE config_environment_branch SET made_with = replace(made_with, '{empty}', '{plain}');
-                 UPDATE config_sync_arrival SET prior = replace(prior, '{empty}', '{plain}');
-                 DELETE FROM config_migration WHERE name = '0029_scrub_sealed_bases';",
-            ),
-        );
-        assert_eq!(
-            backend::tables_holding(&url, "plain-private"),
-            [
-                "config_environment_branch",
-                "config_node_introduction",
-                "config_sync_arrival"
-            ]
-        );
-    }
-    let store = ConfigStore::open(&url, backend::key()).unwrap();
-    assert_eq!(
-        backend::tables_holding(&url, "plain-private"),
-        ["config_node_introduction"]
-    );
-    let incoming: Vec<String> = store
-        .read(
-            &who,
-            &ployz_store::DiffQuery {
-                environment: at("fix-web"),
-            },
-        )
-        .unwrap()
-        .incoming
-        .iter()
-        .map(|change| format!("{} {}", change.at, change.from))
-        .collect();
-    assert_eq!(incoming, ["web.env.TOKEN production"]);
-}
-
-/// The plain value an older Store kept in a Branch's History after the Branch took
-/// its Parent's seal of it and added it again plain.
+/// The plain value an older Store kept in a Branch's History after the Branch sealed
+/// it and added it again plain.
 #[test]
 fn a_plain_value_sealed_then_added_back_is_gone_from_history_after_upgrade() {
     let dir = tempfile::tempdir().unwrap();
@@ -1448,6 +589,27 @@ fn a_plain_value_sealed_then_added_back_is_gone_from_history_after_upgrade() {
             )],
         );
         backend::deploy(&store, &who, "production", 3);
+        let copy = store
+            .read(
+                &who,
+                &ployz_store::ServiceQuery {
+                    environment: at("fix-web"),
+                    service: ServiceName::parse("web").unwrap(),
+                },
+            )
+            .unwrap()
+            .service
+            .service
+            .id;
+        set(
+            &store,
+            &who,
+            "fix-web",
+            &[(
+                "web.env.TOKEN",
+                backend::sealed_secret(&uuid(9), copy.as_str(), "TOKEN", 2),
+            )],
+        );
         store
             .write(
                 &who,
@@ -1979,4 +1141,75 @@ fn every_build_its_deployment_ended_under_is_interrupted_after_upgrade() {
     // Opening the Store again runs nothing more.
     drop(ConfigStore::open(&url, backend::key()).unwrap());
     assert_eq!(builds(), all);
+}
+
+/// The schema as it was before `0063_sync_gone`, with a pair's base, an arrival, a
+/// proposal, a receipt and a Never sync mark stored, one of them holding plain text.
+const BEFORE_SYNC_GONE: &str = "
+    CREATE TABLE config_sync_base (environment_id TEXT, other_id TEXT, organization_id TEXT, base TEXT);
+    CREATE TABLE config_sync_arrival (environment_id TEXT, other_id TEXT, lineage TEXT, at TEXT, value TEXT);
+    CREATE TABLE config_proposal (environment_id TEXT, id TEXT, source_environment_id TEXT);
+    CREATE TABLE config_sync_receipt (sync_id TEXT, organization_id TEXT, receipt TEXT);
+    CREATE TABLE config_never_sync (environment_id TEXT, lineage TEXT, at TEXT);
+    DELETE FROM config_migration WHERE name = '0063_sync_gone';
+";
+
+#[test]
+fn what_sync_remembered_goes_and_every_environment_still_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = backend::fresh_url(&dir);
+    let (store, who) = shop_at(&url);
+    store
+        .write(
+            &who,
+            &CreateBranch {
+                id: EnvironmentId::parse(uuid(9)).unwrap(),
+                from: at("production"),
+                name: EnvironmentName::parse("fix-web").unwrap(),
+                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
+                live: Vec::new(),
+                keep: false,
+                fix: None,
+            },
+        )
+        .unwrap();
+    drop(store);
+    run(&url, BEFORE_SYNC_GONE);
+    run(
+        &url,
+        &format!(
+            "INSERT INTO config_sync_base VALUES ('{a}', '{b}', 'org', 'plain-private');
+             INSERT INTO config_sync_arrival VALUES ('{a}', '{b}', '{c}', 'env.TOKEN', 'plain-private');
+             INSERT INTO config_proposal VALUES ('{a}', '{c}', '{b}');
+             INSERT INTO config_sync_receipt VALUES ('{c}', 'org', '{{}}');
+             INSERT INTO config_never_sync VALUES ('{a}', '{c}', 'env.TOKEN');",
+            a = uuid(2),
+            b = uuid(9),
+            c = uuid(3),
+        ),
+    );
+    assert_eq!(
+        backend::tables_holding(&url, "plain-private"),
+        ["config_sync_arrival", "config_sync_base"]
+    );
+    let store = ConfigStore::open(&url, backend::key()).unwrap();
+    assert!(backend::tables_holding(&url, "plain-private").is_empty());
+    store
+        .read(
+            &who,
+            &BranchQuery {
+                environment: at("fix-web"),
+            },
+        )
+        .unwrap();
+    let compared = store
+        .read(
+            &who,
+            &SyncQuery {
+                from: at("fix-web"),
+                into: at("production"),
+            },
+        )
+        .unwrap();
+    assert!(compared.rows.is_empty(), "{:?}", compared.rows);
 }

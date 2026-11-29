@@ -396,21 +396,12 @@ fn sync_up(store: &ConfigStore, who: &Actor, protects: bool) -> Result<(), RpcEr
 }
 
 fn sync_as(store: &ConfigStore, who: &Actor, trusted: &Trusted) -> Result<(), RpcError> {
-    sync_closing(store, who, trusted, false)
-}
-
-fn sync_closing(
-    store: &ConfigStore,
-    who: &Actor,
-    trusted: &Trusted,
-    close_after: bool,
-) -> Result<(), RpcError> {
     let view = store
         .read(
             who,
             &SyncQuery {
                 from: at("fix-web"),
-                into: Some(at("production")),
+                into: at("production"),
             },
         )
         .unwrap();
@@ -419,13 +410,9 @@ fn sync_closing(
             who,
             &SyncChanges {
                 from: at("fix-web"),
-                into: Some(at("production")),
-                close_after,
-                version: view.version,
-                picks: None,
-                skip: Vec::new(),
+                into: at("production"),
+                rows: view.ticked(),
                 values: BTreeMap::new(),
-                id: None,
             },
             trusted,
         )
@@ -847,10 +834,6 @@ fn a_sync_approval_covers_only_the_changes_it_reviewed() {
     let approval = refused.details["approval"].as_str().unwrap().to_owned();
     assert!(approval.starts_with(&format!("{before}:")), "{approval}");
     let approved = admin_approved(refused, "sync");
-
-    let closing = sync_closing(&store, &who, &approved, true).unwrap_err();
-    assert_eq!(closing.code, RpcErrorCode::from("approval_required"));
-    assert_ne!(closing.details["approval"], json!(approval));
 
     edit(
         &store,

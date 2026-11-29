@@ -141,7 +141,7 @@ fn the_digest_a_human_approves_keeps_its_text() {
 }
 
 const EFFECT_TEXT: &str = r#"{"kind":"removes_service","name":"web","node":"00000000-0000-4000-8000-000000000003","path":"web"}"#;
-const DIFF_TEXT: &str = r#"{"broken":[],"changes":[],"draft_changes":[],"draft_count":0,"effects":[],"environment":{"id":"00000000-0000-4000-8000-000000000002","name":"production","project":"shop","revision":3},"follow_hints":[],"holds_staged":false,"included":[],"incoming":[],"saved":2,"total_count":1,"version":"3:2:0.1"}"#;
+const DIFF_TEXT: &str = r#"{"broken":[],"changes":[],"draft_changes":[],"draft_count":0,"effects":[],"environment":{"id":"00000000-0000-4000-8000-000000000002","name":"production","project":"shop","revision":3},"holds_staged":false,"saved":2,"total_count":1,"version":"3:2:0.1"}"#;
 
 #[test]
 fn a_destructive_kind_names_what_it_does_in_the_words_the_release_tool_lists() {

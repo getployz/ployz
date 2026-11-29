@@ -607,30 +607,6 @@ fn pr_environment(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<bool, RpcError>
     Ok(crate::pr_environment::of(tx, id)?.is_some())
 }
 
-/// The pull request of PR Environment `from` when `into` is one of its Destinations.
-pub(crate) fn destined(
-    tx: &mut dyn Tx,
-    from: &EnvironmentId,
-    into: &EnvironmentId,
-) -> Result<Option<PullRequestRef>, RpcError> {
-    let rows = tx.query(
-        "SELECT e.repository_id, e.number, p.facts, p.merged, p.standing, p.phase \
-         FROM config_pr_environment e \
-         JOIN config_pull_request p ON p.organization_id = e.organization_id \
-         AND p.repository_id = e.repository_id AND p.number = e.number \
-         WHERE e.environment_id = ?1",
-        &[from.as_str().into()],
-    )?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let pr = pull_request_ref(row)?;
-    let facts = Record::read(row, 2)?.facts();
-    let project = scope::project_of(tx, from)?.id;
-    let destinations = destinations_of(tx, &project, pr.repository_id, &facts.target_branch)?;
-    Ok(destinations.contains(into).then_some(pr))
-}
-
 /// The latest facts Cloud reported of a pull request, merged once any event said so:
 /// a merge reported before newer facts still counts.
 pub(crate) fn facts(

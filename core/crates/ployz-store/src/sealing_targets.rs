@@ -29,13 +29,10 @@ pub enum SealingTargetsQuery {
     Sync {
         #[serde(default)]
         from: EnvironmentRef,
-        /// Where they land, in the same Project; omitted, the sender's Parent.
+        /// Where they land, in the same Project.
         #[serde(default)]
-        #[ts(optional = nullable)]
-        into: Option<EnvironmentRef>,
-        /// Refused with `conflict` unless the Sync view is still at this version.
-        version: String,
-        /// The rows given values, each by RowId or by name in either side.
+        into: EnvironmentRef,
+        /// The rows given values, each by RowId or by name.
         rows: Vec<RowRef>,
     },
 }
@@ -156,14 +153,8 @@ pub(crate) fn targets(
                 services,
             })
         }
-        SealingTargetsQuery::Sync {
-            from,
-            into,
-            version,
-            rows,
-        } => {
-            let (into, values) =
-                branch::sealing_targets(tx, who, (from, into.as_ref()), version, rows)?;
+        SealingTargetsQuery::Sync { from, into, rows } => {
+            let (into, values) = branch::sealing_targets(tx, who, (from, into), rows)?;
             Ok(SealingTargetsView::Sync {
                 organization,
                 into,

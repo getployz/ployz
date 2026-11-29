@@ -426,7 +426,7 @@ fn deploy(
         services: &admit.services,
         upload: admit.upload.as_ref().map(|upload| &upload.digest),
     };
-    let (review, _) = review::publish::review_for_save(
+    let review = review::publish::review_for_save(
         tx,
         who,
         &environment,

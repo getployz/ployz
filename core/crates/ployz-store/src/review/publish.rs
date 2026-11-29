@@ -11,7 +11,7 @@ use ployz_core::config::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::id::{EnvironmentId, Revision, VolumeName};
+use crate::id::{Revision, VolumeName};
 use crate::review;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::settings::SettingPath;
@@ -156,39 +156,15 @@ impl WayBack {
     }
 }
 
-/// The Environment's summary once its proposals ended and nothing else moved
-/// its revision: ending them still moves it, so a review taken before is stale.
-/// `None` when `ended` is false.
-fn after_ending(
-    tx: &mut dyn Tx,
-    trusted: &Trusted,
-    id: &EnvironmentId,
-    ended: bool,
-) -> Result<Option<EnvironmentSummary>, RpcError> {
-    if !ended {
-        return Ok(None);
-    }
-    let mut whole = scope::load_by_id(tx, id)?;
-    scope::write_working(
-        tx,
-        Evidence::Caller(trusted),
-        &mut whole,
-        scope::WorkingWrite::Trusted(scope::Reason::Publish),
-    )?;
-    Ok(Some(whole.summary))
-}
-
-/// Review `environment` for a Save that ships `shipping`, then end the draft's
-/// proposals: what they brought is the Save's own now. A stale `version` is refused
-/// with what the fresh review deletes. Returns the review, and whether it ended any
-/// proposal.
+/// Review `environment` for a Save that ships `shipping`. A stale `version` is
+/// refused with what the fresh review deletes.
 pub(crate) fn review_for_save(
     tx: &mut dyn Tx,
     who: &Actor,
     environment: &scope::Environment,
     (shipping, version): (review::Shipping<'_>, Option<&str>),
     trusted: &Trusted,
-) -> Result<(review::Review, bool), RpcError> {
+) -> Result<review::Review, RpcError> {
     let review = review::review(tx, environment)?;
     if let Err(stale) = review::check(&review, version) {
         let target = canonicalize_environment_intent(environment.working.clone());
@@ -204,8 +180,7 @@ pub(crate) fn review_for_save(
         });
         return Err(review::with_loss(stale, probe));
     }
-    let consumed = crate::branch::end_included(tx, &environment.summary.id, None)?;
-    Ok((review, consumed))
+    Ok(review)
 }
 
 /// What a Save that keeps the latest Saved revision, because it holds the same
@@ -324,7 +299,7 @@ pub(crate) fn publish(
     let environment = scope::lock(tx, who, &publish.environment)?;
     trusted.writes(&environment.summary.name)?;
     crate::removal::marked(tx, &environment)?;
-    let (review, consumed) = review_for_save(
+    let review = review_for_save(
         tx,
         who,
         &environment,
@@ -350,10 +325,8 @@ pub(crate) fn publish(
         if let Some(rule) = &publish.rule {
             crate::auto_rule::keep_saved(tx, who, &environment, rule)?;
         }
-        let summary = after_ending(tx, trusted, &environment.summary.id, consumed)?
-            .unwrap_or(environment.summary);
         return Ok(Published {
-            environment: summary,
+            environment: environment.summary,
             saved: None,
             created: false,
         });
@@ -382,11 +355,8 @@ pub(crate) fn publish(
     if let Some(rule) = &publish.rule {
         crate::auto_rule::keep_saved(tx, who, &environment, rule)?;
     }
-    // Saved State already held it.
-    let summary = after_ending(tx, trusted, &environment.summary.id, consumed && !created)?
-        .unwrap_or(environment.summary);
     Ok(Published {
-        environment: summary,
+        environment: environment.summary,
         saved: Some(saved),
         created,
     })
@@ -409,12 +379,7 @@ pub(crate) fn discard(
         discard.path.as_ref(),
         trusted,
     )?;
-    let (mut environment, changed) = prepared.persist(tx, Evidence::Caller(trusted))?;
-    // Discarding the whole draft ends its proposals; a path keeps them.
-    let ended = discard.path.is_none() && crate::branch::end_included(tx, &environment.id, None)?;
-    if let Some(summary) = after_ending(tx, trusted, &environment.id, ended && !changed)? {
-        environment = summary;
-    }
+    let (environment, changed) = prepared.persist(tx, Evidence::Caller(trusted))?;
     let before = reviewed.view.review_changes();
     let region = reviewed.view.region.clone();
     let view = if changed {

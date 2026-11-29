@@ -9,7 +9,7 @@ use serde_json::json;
 use super::*;
 use crate::config::{
     ConfigError, Link, MountKind, SavedConfigIntent, SavedEnvironmentIntent as Intent,
-    SavedServiceIntent, SavedVolumeIntent, ServiceImageCredentials, ServiceSource, ServiceTemplate,
+    SavedServiceIntent, SavedVolumeIntent, ServiceImageCredentials, ServiceSource,
     parse_environment_intent, redact_environment_intent,
 };
 
@@ -23,11 +23,8 @@ pub struct Hostnames {
     pub into: String,
 }
 
-/// The three configurations of one move: changes flow from `from` into `into`, judged
-/// against what the two last shared. No `base` means nothing is shared yet.
+/// The two configurations of one move: changes flow from `from` into `into`.
 pub struct Sides<'intent> {
-    /// What the two last shared.
-    pub base: Option<&'intent Intent>,
     /// The sender.
     pub from: &'intent Intent,
     /// The receiver.
@@ -38,33 +35,18 @@ pub struct Sides<'intent> {
 /// How changes travel; see [`Policy::verdict`] for what each does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Way {
-    /// A person's Sync: removals and the receiver's secrets stay, and a new secret
-    /// arrives needing its value.
+    /// A person's Sync: nothing is removed, the receiver's secrets stay, and a new
+    /// secret arrives needing its value.
     Sync,
-    /// A pull request's merge: a Sync whose removals move too and whose rows land
-    /// even where the receiver changed them since.
-    Merge,
-    /// A Parent's deploy reaching its Branch.
-    Follow,
-    /// Everything as it is: a new Branch, an Own Copy, an Environment's own changes.
+    /// Everything as it is: a new Branch, an Own Copy.
     Copy,
 }
 
 /// The caller's context for a comparison.
 pub struct Policy {
     pub way: Way,
-    pub from_marks: BTreeSet<RowId>,
-    pub into_marks: BTreeSet<RowId>,
     /// Lineages `into` uses live.
     pub live: BTreeSet<String>,
-    /// The sender's own changes when it is not syncing into its own Parent; the other
-    /// rows it only inherited and they start unticked. None when every row is its own.
-    pub own: Option<BTreeSet<RowId>>,
-    /// Rows another proposal included in `into`: shown, never moved.
-    pub held: BTreeSet<RowId>,
-    /// The source cells this proposal last included: the base at these rows, in place
-    /// of what the pair last shared.
-    pub accepted: BTreeMap<RowId, Cell>,
 }
 
 /// Why a row never moves.
@@ -73,8 +55,6 @@ pub struct Policy {
 pub enum Why {
     /// Its node is in use live.
     Live,
-    /// One side removed its node, and removals never move.
-    LeftOut,
     /// Each Environment sizes its own Services.
     Sizing,
     /// Each Environment keeps its own custom domains.
@@ -85,29 +65,16 @@ pub enum Why {
     GitBranch,
     /// A Volume's data stays where it is.
     Data,
-    /// Either side marked it Never sync.
-    NeverSynced,
-    /// Another proposal included it into `into`.
-    Included,
 }
 
 /// Whether a row moves, and how.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// It moves when picked.
-    Moves {
-        /// `into` changed it too since the base.
-        conflict: bool,
-        /// Picked unless someone unticks it.
-        ticked: bool,
-        /// Whether it lands as it is.
-        arrives: Arrives,
-    },
+    /// It moves when picked, landing as `arrives` says.
+    Moves(Arrives),
     /// It differs, but never moves.
     Differs(Why),
-    /// A merge removed a Volume the receiver keeps: its data never leaves with a merge.
-    Kept,
 }
 
 /// How a moving row lands.
@@ -124,8 +91,6 @@ pub enum Arrives {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PlannedRow {
     pub id: RowId,
-    /// What the sides last shared there; redacted.
-    pub base: Cell,
     /// The sender's cell; redacted.
     pub from: Cell,
     /// The receiver's cell; redacted.
@@ -139,7 +104,6 @@ pub struct PlannedRow {
 #[derive(Clone, Debug)]
 pub struct Plan {
     rows: Vec<PlannedRow>,
-    base: Option<Intent>,
     from: Intent,
     into: Intent,
     hostnames: Hostnames,
@@ -148,15 +112,13 @@ pub struct Plan {
     receiver: Option<uuid::Uuid>,
 }
 
-/// `into` after a Plan's picks landed, and the base advanced by exactly them.
+/// `into` after a Plan's picks landed.
 #[derive(Clone, Debug)]
 pub struct Applied {
     /// `into` with the picks landed.
     pub next: Intent,
-    /// Redacted. Creating (no base), `from` minus what `into` uses live.
+    /// What a new Branch is made with: `from` minus what `into` uses live, redacted.
     pub base: Intent,
-    /// Each picked row, as it landed.
-    pub landed: Vec<Landed>,
     /// `NeedsValue` picks that landed without a value.
     pub waiting: Vec<RowId>,
 }
@@ -164,103 +126,49 @@ pub struct Applied {
 /// `into` with every pick landed but node removals, which land last.
 struct PreparedLanding<'plan> {
     next: Intent,
-    base: Option<Intent>,
     removals: Vec<&'plan PlannedRow>,
-    landed: Vec<Landed>,
     waiting: Vec<RowId>,
 }
 
-/// One landed row: what to [`put`] back to rewind the base or undo the landing.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Landed {
-    pub row: RowId,
-    /// What the base held before; redacted.
-    pub prior: Cell,
-    /// `into`'s cell before; a source with its git branch.
-    pub was: SealedCell,
-    /// What arrived; redacted.
-    pub value: Cell,
-}
-
 impl Policy {
-    /// `way` with no marks, nothing live, and every row its own.
+    /// `way` with nothing live.
     #[must_use]
     pub fn new(way: Way) -> Self {
         Self {
             way,
-            from_marks: BTreeSet::new(),
-            into_marks: BTreeSet::new(),
             live: BTreeSet::new(),
-            own: None,
-            held: BTreeSet::new(),
-            accepted: BTreeMap::new(),
         }
     }
 
-    fn marked(&self, row: &RowId) -> bool {
-        match self.way {
-            Way::Sync | Way::Merge => {
-                self.from_marks.contains(row) || self.into_marks.contains(row)
-            }
-            Way::Follow => self.into_marks.contains(row),
-            Way::Copy => false,
-        }
-    }
-
-    /// The policy table, the only place that knows about secrets, removals and marks:
+    /// The policy table, the only place that knows about secrets and removals:
     ///
-    /// | Way    | `from` Absent | secret, `into` has one                      | secret, `into` lacks it | Never sync marks |
-    /// |--------|---------------|---------------------------------------------|-------------------------|------------------|
-    /// | Sync   | no row        | no row                                      | `NeedsValue`            | both sides'      |
-    /// | Merge  | moves         | no row                                      | `NeedsValue`            | both sides'      |
-    /// | Follow | moves         | if `into` = base or `SecretWithoutValue`    | carries                 | receiver's only  |
-    /// | Copy   | moves         | carries                                     | carries                 | ignored          |
+    /// | Way  | `from` Absent | secret, `into` has one | secret, `into` lacks it |
+    /// |------|---------------|------------------------|-------------------------|
+    /// | Sync | no row        | no row                 | `NeedsValue`            |
+    /// | Copy | moves         | carries                | carries                 |
     ///
     /// Settings each Environment owns ([`owned`]) differ and never move, even in a new
     /// node, but for a copy's new node, which starts with them as they are.
-    fn verdict(&self, row: &RowId, base: &Cell, from: &Cell, into: &Cell) -> Option<Verdict> {
+    fn verdict(&self, row: &RowId, from: &Cell, into: &Cell) -> Option<Verdict> {
         match owned(&row.at) {
             Some(why) => (from != into).then_some(Verdict::Differs(why)),
-            None => self.moved(row, base, from, into),
+            None => self.moved(row, from, into),
         }
     }
 
     /// [`Self::verdict`] for a setting no Environment owns.
-    fn moved(&self, row: &RowId, base: &Cell, from: &Cell, into: &Cell) -> Option<Verdict> {
-        let own = self.own.as_ref().is_none_or(|own| own.contains(row));
-        // Before the equal-value elision: a row another proposal holds never moves, and
-        // is disclosed, even when both bring the same value, only as the sender's own.
-        if self.held.contains(row) {
-            return (own && from != base).then_some(Verdict::Differs(Why::Included));
-        }
-        if from == into || from == base {
+    fn moved(&self, _row: &RowId, from: &Cell, into: &Cell) -> Option<Verdict> {
+        if from == into {
             return None;
         }
-        let mut conflict = into != base;
         let secret = from.is_secret() || into.is_secret();
         let held = secret && *into != Cell::Absent;
         let arrives = match self.way {
             Way::Sync if *from == Cell::Absent || held => return None,
-            Way::Merge if *from == Cell::Absent => Arrives::AsIs,
-            Way::Merge if held => return None,
-            Way::Sync | Way::Merge if secret => Arrives::NeedsValue,
-            Way::Follow if held && *into == Cell::SecretWithoutValue => {
-                conflict = false;
-                Arrives::AsIs
-            }
-            Way::Follow if held && conflict => return None,
-            Way::Sync | Way::Merge | Way::Follow | Way::Copy => Arrives::AsIs,
+            Way::Sync if secret => Arrives::NeedsValue,
+            Way::Sync | Way::Copy => Arrives::AsIs,
         };
-        Some(if self.marked(row) {
-            Verdict::Differs(Why::NeverSynced)
-        } else {
-            let overwrites_own = conflict && self.way == Way::Sync;
-            Verdict::Moves {
-                conflict,
-                ticked: own && !overwrites_own,
-                arrives,
-            }
-        })
+        Some(Verdict::Moves(arrives))
     }
 }
 
@@ -276,50 +184,31 @@ fn owned(at: &At) -> Option<Why> {
 #[must_use]
 pub fn plan(sides: Sides, policy: &Policy) -> Plan {
     let Sides {
-        base,
         from,
         into,
         hostnames,
     } = sides;
-    let (base_nodes, from_nodes, into_nodes) = (
-        base.map(nodes).unwrap_or_default(),
-        nodes(from),
-        nodes(into),
-    );
-    let base_cells = base.map(|base| Cells::of(base, &hostnames.into));
+    let (from_nodes, into_nodes) = (nodes(from), nodes(into));
     let from_cells = Cells::of(from, &hostnames.from);
     let into_cells = Cells::of(into, &hostnames.into);
     let mut rows = Vec::new();
-    let mut push = |id: RowId, cells: [Cell; 3], requires: Option<RowId>, verdict| {
-        let [base, from, into] = cells;
+    let mut push = |id: RowId, cells: [Cell; 2], requires: Option<RowId>, verdict| {
+        let [from, into] = cells;
         rows.push(PlannedRow {
             id,
-            base,
             from,
             into,
             requires,
             verdict,
         });
     };
-    let cells_at = |row: &RowId| {
-        [
-            policy.accepted.get(row).unwrap_or_else(|| {
-                base_cells
-                    .as_ref()
-                    .map_or(&Cell::Absent, |cells| cells.at(row))
-            }),
-            from_cells.at(row),
-            into_cells.at(row),
-        ]
-        .map(Cell::clone)
-    };
+    let cells_at = |row: &RowId| [from_cells.at(row), into_cells.at(row)].map(Cell::clone);
     let node_cells = |lineage: &str| cells_at(&RowId::node(lineage));
     for lineage in from_nodes
         .keys()
         .chain(into_nodes.keys())
         .collect::<BTreeSet<_>>()
     {
-        let in_base = base_nodes.contains_key(lineage);
         match (from_nodes.get(lineage), into_nodes.get(lineage)) {
             (Some(&from_node), Some(&into_node)) => {
                 for id in from_cells
@@ -330,19 +219,11 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
                 {
                     let id = id.clone();
                     let sides = cells_at(&id);
-                    let [b, f, i] = &sides;
-                    let Some(verdict) = policy.verdict(&id, b, f, i) else {
+                    let [f, i] = &sides;
+                    let Some(verdict) = policy.verdict(&id, f, i) else {
                         continue;
                     };
-                    // A merge keeps the Volume its sender removed, so it keeps the
-                    // mounts on it too: a Service left without its data loses it all
-                    // the same.
-                    let kept = matches!(&id.at, At::Mount(volume)
-                        if policy.way == Way::Merge
-                            && !from_nodes.contains_key(volume.as_str())
-                            && into_nodes.contains_key(volume.as_str())
-                            && base_nodes.contains_key(volume.as_str()));
-                    push(id, sides, None, if kept { Verdict::Kept } else { verdict });
+                    push(id, sides, None, verdict);
                 }
                 if let (NodeRef::Volume(_), NodeRef::Volume(_)) = (from_node, into_node) {
                     let id = RowId {
@@ -352,20 +233,12 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
                     push(id, node_cells(lineage), None, Verdict::Differs(Why::Data));
                 }
             }
-            (Some(_), None) if !policy.live.contains(*lineage) && !in_base => {
+            (Some(_), None) if !policy.live.contains(*lineage) => {
                 let id = RowId::node(lineage);
                 let node_cells = node_cells(lineage);
-                let Some(mut verdict) =
-                    policy.verdict(&id, &Cell::Absent, &node_cells[1], &Cell::Absent)
-                else {
+                let Some(verdict) = policy.verdict(&id, &node_cells[0], &Cell::Absent) else {
                     continue;
                 };
-                if from_cells
-                    .places(lineage)
-                    .any(|(child, _)| child.at.needed() && policy.marked(child))
-                {
-                    verdict = Verdict::Differs(Why::NeverSynced);
-                }
                 push(id.clone(), node_cells, None, verdict);
                 for (child, cell) in from_cells
                     .places(lineage)
@@ -375,93 +248,28 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
                     let cell = cell.clone();
                     let judge = match policy.way {
                         Way::Copy => Policy::moved,
-                        Way::Sync | Way::Merge | Way::Follow => Policy::verdict,
+                        Way::Sync => Policy::verdict,
                     };
-                    if let Some(verdict) =
-                        judge(policy, &child, &Cell::Absent, &cell, &Cell::Absent)
-                    {
-                        push(
-                            child,
-                            [Cell::Absent, cell, Cell::Absent],
-                            Some(id.clone()),
-                            verdict,
-                        );
+                    if let Some(verdict) = judge(policy, &child, &cell, &Cell::Absent) {
+                        push(child, [cell, Cell::Absent], Some(id.clone()), verdict);
                     }
                 }
             }
             (Some(_), None) => {
-                let why = if policy.live.contains(*lineage) {
-                    Why::Live
-                } else {
-                    Why::LeftOut
-                };
                 push(
                     RowId::node(lineage),
                     node_cells(lineage),
                     None,
-                    Verdict::Differs(why),
+                    Verdict::Differs(Why::Live),
                 );
             }
-            (None, Some(&into_node)) if policy.way == Way::Merge && in_base => {
-                let id = RowId::node(lineage);
-                let verdict = match into_node {
-                    // Protection beats marks: no mark makes a merge delete data.
-                    NodeRef::Volume(_) => Some(Verdict::Kept),
-                    NodeRef::Service(_) | NodeRef::Config(_) if uses(from, lineage) => {
-                        Some(Verdict::Differs(Why::Live))
-                    }
-                    NodeRef::Service(_) | NodeRef::Config(_) => {
-                        let uncelled_changed = match (base_nodes.get(lineage), into_node) {
-                            (Some(NodeRef::Service(base)), NodeRef::Service(into)) => {
-                                Uncelled::of(base) != Uncelled::of(into)
-                            }
-                            _ => false,
-                        };
-                        let [b, f, i] = node_cells(lineage);
-                        policy
-                            .verdict(&id, &b, &f, &i)
-                            .map(|verdict| match verdict {
-                                // The node cell holds only what a new node carries, so a
-                                // removal conflicts on a change to any part of the node.
-                                Verdict::Moves {
-                                    ticked, arrives, ..
-                                } => Verdict::Moves {
-                                    conflict: uncelled_changed
-                                        || std::iter::once(&id)
-                                            .chain(
-                                                base_cells
-                                                    .iter()
-                                                    .flat_map(|c| c.places(lineage))
-                                                    .map(|(row, _)| row),
-                                            )
-                                            .chain(into_cells.places(lineage).map(|(row, _)| row))
-                                            .any(|row| {
-                                                let [base, _, into] = cells_at(row);
-                                                base != into
-                                            }),
-                                    ticked,
-                                    arrives,
-                                },
-                                Verdict::Differs(_) | Verdict::Kept => verdict,
-                            })
-                    }
-                };
-                if let Some(verdict) = verdict {
-                    push(id, node_cells(lineage), None, verdict);
-                }
-            }
-            // A Copy, Follow or Sync of a deleted node shows it as left out.
-            (None, Some(_)) if uses(from, lineage) || in_base => {
-                let why = if uses(from, lineage) {
-                    Why::Live
-                } else {
-                    Why::LeftOut
-                };
+            // A Copy or Sync of a node the receiver uses live shows it as such.
+            (None, Some(_)) if uses(from, lineage) => {
                 push(
                     RowId::node(lineage),
                     node_cells(lineage),
                     None,
-                    Verdict::Differs(why),
+                    Verdict::Differs(Why::Live),
                 );
             }
             (None, Some(_) | None) => {}
@@ -470,7 +278,6 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     Plan {
         rows,
-        base: base.cloned(),
         from: from.clone(),
         into: into.clone(),
         hostnames,
@@ -495,34 +302,6 @@ impl Plan {
         &self.rows
     }
 
-    /// The canonical, id-free rendering of the rows, their verdicts and what is ticked;
-    /// the caller hashes it into the version a person reviewed.
-    #[must_use]
-    pub fn digest(&self) -> String {
-        serde_json::to_string(&self.rows).expect("rows are JSON")
-    }
-
-    /// The most of `picks` that [`Self::apply`] takes with no `values`: each pick in
-    /// landing order, left out when it would fail, and with it the rows of its node.
-    #[must_use]
-    pub fn landable(&self, picks: &BTreeSet<RowId>) -> BTreeSet<RowId> {
-        let none = BTreeMap::new();
-        if self.apply(picks, &none).is_ok() {
-            return picks.clone();
-        }
-        let mut order: Vec<&RowId> = picks.iter().collect();
-        order.sort_by_key(|row| landing_order(&self.from, row));
-        // ponytail: one apply per pick, O(n²) only once something is refused.
-        let mut landable = BTreeSet::new();
-        for pick in order {
-            landable.insert(pick.clone());
-            if self.apply(&landable, &none).is_err() {
-                landable.remove(pick);
-            }
-        }
-        landable
-    }
-
     /// Land `picks` in `into`: [`put`] once per pick, a new node first and a removed node
     /// last. A pick with a cell in `values` lands that cell in place of the sender's; a
     /// `NeedsValue` pick without one lands without its secret and is `waiting`. `values`
@@ -531,7 +310,7 @@ impl Plan {
     /// # Errors
     /// Returns ConfigError for an unknown pick, a pick of a row that differs or whose new
     /// node isn't picked, a value for a node, a name clash, a removed node something
-    /// else still mounts ([`Self::removal_dependents`]), or a `next` that isn't valid.
+    /// else still mounts, or a `next` that isn't valid.
     pub fn apply(
         &self,
         picks: &BTreeSet<RowId>,
@@ -539,9 +318,7 @@ impl Plan {
     ) -> Result<Applied, ConfigError> {
         let PreparedLanding {
             mut next,
-            mut base,
             removals,
-            mut landed,
             waiting,
         } = self.prepare(picks, values)?;
         if let Some((removal, _)) = removal_dependents(&next, &removals).into_iter().next() {
@@ -550,48 +327,18 @@ impl Plan {
                 "Node is still mounted",
             ));
         }
-        let into_cells = Cells::of(&self.into, &self.hostnames.into);
         for row in removals {
             put_into(&mut next, &row.id, &Cell::Absent)?;
-            if let Some(base) = base.as_mut() {
-                put_into(base, &row.id, &Cell::Absent)?;
-            }
-            landed.push(Landed {
-                row: row.id.clone(),
-                prior: row.base.clone(),
-                was: held_cell(&self.into, &into_cells, &row.id),
-                value: Cell::Absent,
-            });
         }
         let next = parse_environment_intent(json!(next))?;
-        let base = base.unwrap_or_else(|| {
-            let mut base = self.from.clone();
-            base.services
-                .retain(|service| !self.live.contains(&service.lineage_id));
-            base
-        });
+        let mut base = self.from.clone();
+        base.services
+            .retain(|service| !self.live.contains(&service.lineage_id));
         Ok(Applied {
             next,
             base: redact_environment_intent(base),
-            landed,
             waiting,
         })
-    }
-
-    /// The rows of other nodes that still mount each node `picks` removes, once
-    /// every other pick has landed with `values`: what [`Self::apply`] refuses. A row
-    /// of a node that is removed too doesn't count. Only removals with a dependent
-    /// are listed.
-    ///
-    /// # Errors
-    /// Returns ConfigError where [`Self::apply`] does before its removals land.
-    pub fn removal_dependents(
-        &self,
-        picks: &BTreeSet<RowId>,
-        values: &BTreeMap<RowId, SealedCell>,
-    ) -> Result<BTreeMap<RowId, Vec<RowId>>, ConfigError> {
-        let prepared = self.prepare(picks, values)?;
-        Ok(removal_dependents(&prepared.next, &prepared.removals))
     }
 
     /// Whether `secret` is sealed in the browser for an Environment other than the
@@ -617,7 +364,7 @@ impl Plan {
                 .iter()
                 .find(|row| row.id == *pick)
                 .ok_or_else(|| refuse("Unknown change"))?;
-            let Verdict::Moves { arrives, .. } = row.verdict else {
+            let Verdict::Moves(arrives) = row.verdict else {
                 return Err(refuse("Change is meant to differ"));
             };
             if row
@@ -640,11 +387,8 @@ impl Plan {
             .partition(|(row, _)| row.id.at == At::Node && row.from == Cell::Absent);
         landing.sort_by_key(|(row, _)| landing_order(&self.from, &row.id));
         let mut next = self.into.clone();
-        let mut base = self.base.clone();
         let mut waiting = Vec::new();
-        let into_cells = Cells::of(&self.into, &self.hostnames.into);
         let from_cells = Cells::of(&self.from, &self.hostnames.from);
-        let mut landed = Vec::new();
         for (row, arrives) in landing {
             let id = &row.id;
             let mut value = match (values.get(id), arrives) {
@@ -661,47 +405,24 @@ impl Plan {
                 waiting.push(id.clone());
                 value = SealedCell::Cell(Cell::SecretWithoutValue);
             }
-            let mut was = held_cell(&self.into, &into_cells, id);
-            // Undo puts the receiver's git branch back with its source; a Sync never moves one.
-            if let (At::Setting(Setting::Source), SealedCell::Cell(Cell::Value(source))) =
-                (&id.at, &mut was)
-                && let Cell::Value(branch) =
-                    into_cells.at(&RowId::of(&id.lineage, At::Setting(Setting::Branch)))
-            {
-                source["branch"] = branch.clone();
-            }
+            let new_variable = matches!(&id.at, At::Variable(key)
+                if service(&self.into, &id.lineage)
+                    .is_none_or(|service| service.variables.iter().all(|v| v.key != *key)));
             if id.at == At::Node {
-                self.introduce(&mut next, base.as_mut(), &id.lineage)?;
+                self.introduce(&mut next, &id.lineage)?;
             } else {
                 put_sealed(&mut next, id, &value)?;
                 if value == SealedCell::Cell(Cell::SecretWithoutValue) {
                     pend(&mut next, &self.from, id);
                 }
-                if let (At::Variable(key), SealedCell::Cell(Cell::Absent)) = (&id.at, &was) {
+                if let (At::Variable(key), true) = (&id.at, new_variable) {
                     self.describe(&mut next, &id.lineage, key);
                 }
-                if let Some(base) = base.as_mut() {
-                    adopt(base, &self.into, id);
-                    put_into(base, id, &row.from)?;
-                    // The base holds what landed, a new variable's description and
-                    // export with it.
-                    if let (At::Variable(key), SealedCell::Cell(Cell::Absent)) = (&id.at, &was) {
-                        self.describe(base, &id.lineage, key);
-                    }
-                }
             }
-            landed.push(Landed {
-                row: id.clone(),
-                prior: row.base.clone(),
-                was,
-                value: value.to_redacted(),
-            });
         }
         Ok(PreparedLanding {
             next,
-            base,
             removals: removals.into_iter().map(|(row, _)| row).collect(),
-            landed,
             waiting,
         })
     }
@@ -711,18 +432,8 @@ impl Plan {
     /// every setting that arrives as a row of its own at its default. A base node it
     /// clashes with goes when neither side holds that node's lineage, as after the Parent
     /// removed and re-added a node of the same name (#1473); no row reads it.
-    fn introduce(
-        &self,
-        next: &mut Intent,
-        base: Option<&mut Intent>,
-        lineage: &str,
-    ) -> Result<(), ConfigError> {
+    fn introduce(&self, next: &mut Intent, lineage: &str) -> Result<(), ConfigError> {
         let clash = || ConfigError::at("picks", "Name or private address is already used");
-        let held: BTreeSet<String> = nodes(&self.from)
-            .into_keys()
-            .chain(nodes(next).into_keys())
-            .map(str::to_owned)
-            .collect();
         if let Some(source) = volume(&self.from, lineage) {
             if next.volumes.iter().any(|v| v.name == source.name) {
                 return Err(clash());
@@ -732,12 +443,6 @@ impl Plan {
                 restored_from: None,
                 ..source.clone()
             };
-            if let Some(base) = base {
-                base.forget_resources(MountKind::Volume, |name, lineage| {
-                    name == copy.name && !held.contains(lineage)
-                });
-                base.volumes.push(copy.clone());
-            }
             next.volumes.push(copy);
             return Ok(());
         }
@@ -750,12 +455,6 @@ impl Plan {
                 files: BTreeMap::new(),
                 ..source.clone()
             };
-            if let Some(base) = base {
-                base.forget_resources(MountKind::Config, |name, lineage| {
-                    name == copy.name.as_str() && !held.contains(lineage)
-                });
-                base.configs.push(copy.clone());
-            }
             next.configs.push(copy);
             return Ok(());
         }
@@ -791,13 +490,6 @@ impl Plan {
         } = &mut config.source
         {
             credential_id.clone_from(&copy.id);
-        }
-        if let Some(base) = base {
-            base.services.retain(|s| {
-                held.contains(&s.lineage_id)
-                    || (s.slug != copy.slug && s.config.private_dns != copy.config.private_dns)
-            });
-            base.services.push(copy.clone());
         }
         next.services.push(copy);
         Ok(())
@@ -840,50 +532,6 @@ impl Plan {
     }
 }
 
-/// Why [`unapply`] refused.
-#[derive(Debug, thiserror::Error)]
-pub enum Unapplied {
-    /// The row holds other than what landed, or it is a new node that holds a row that
-    /// didn't land with it.
-    #[error("{0} changed since it landed")]
-    Changed(RowId),
-    /// What it puts back doesn't hold together.
-    #[error(transparent)]
-    Invalid(#[from] ConfigError),
-}
-
-/// Put back what each of `landed` held before it landed in `intent`, whose generated
-/// addresses end in `suffix`: [`Plan::apply`] in reverse. A new node goes whole.
-///
-/// # Errors
-/// Returns [`Unapplied::Changed`] for a row changed since it landed, and
-/// [`Unapplied::Invalid`] when what it held no longer fits.
-pub fn unapply(intent: &Intent, suffix: &str, landed: &[Landed]) -> Result<Intent, Unapplied> {
-    let cells = Cells::of(intent, suffix);
-    for one in landed {
-        let row = &one.row;
-        if *cells.at(row) != one.value {
-            return Err(Unapplied::Changed(row.clone()));
-        }
-        if row.at != At::Node {
-            continue;
-        }
-        if let Some((child, _)) = cells
-            .places(&row.lineage)
-            .find(|(child, _)| !child.at.needed() && !landed.iter().any(|l| l.row == **child))
-        {
-            return Err(Unapplied::Changed(child.clone()));
-        }
-    }
-    let mut order: Vec<&Landed> = landed.iter().collect();
-    order.sort_by_key(|one| std::cmp::Reverse(landing_order(intent, &one.row)));
-    let mut intent = intent.clone();
-    for one in order {
-        put_sealed(&mut intent, &one.row, &one.was)?;
-    }
-    Ok(intent)
-}
-
 fn landing_order(env: &Intent, row: &RowId) -> u8 {
     match row.at {
         At::Node if volume(env, &row.lineage).is_some() || config(env, &row.lineage).is_some() => 0,
@@ -899,19 +547,6 @@ fn landing_order(env: &Intent, row: &RowId) -> u8 {
     }
 }
 
-/// The marks among `marks` that keep `row` from syncing: its own and, for a node,
-/// those on what it can't arrive without.
-// ponytail: a removed node's row also counts its children's marks; split by the
-// row's sides if unmarking those ever surprises.
-pub fn marks_on<'marks>(
-    row: &RowId,
-    marks: &'marks BTreeSet<RowId>,
-) -> impl Iterator<Item = &'marks RowId> {
-    marks.iter().filter(move |mark| {
-        *mark == row || (row.at == At::Node && mark.lineage == row.lineage && mark.at.needed())
-    })
-}
-
 /// The rows of nodes `removals` keeps in `next` that still mount each removed node.
 fn removal_dependents(next: &Intent, removals: &[&PlannedRow]) -> BTreeMap<RowId, Vec<RowId>> {
     let removed = |lineage: &str| removals.iter().any(|row| row.id.lineage == lineage);
@@ -925,79 +560,6 @@ fn removal_dependents(next: &Intent, removals: &[&PlannedRow]) -> BTreeMap<RowId
             (!rows.is_empty()).then(|| (row.id.clone(), rows))
         })
         .collect()
-}
-
-/// What a Service's cells leave out that its Environment doesn't decide.
-#[derive(PartialEq)]
-struct Uncelled<'service> {
-    /// Each variable's description and whether it is exported, by key.
-    labels: BTreeMap<&'service str, (Option<&'service str>, bool)>,
-    /// Each route's hostname and target port, sorted.
-    ports: Vec<(&'service str, Option<u16>)>,
-    template: Option<&'service ServiceTemplate>,
-}
-
-impl<'service> Uncelled<'service> {
-    fn of(service: &'service SavedServiceIntent) -> Self {
-        Self {
-            labels: service
-                .variables
-                .iter()
-                .map(|v| (v.key.as_str(), (v.description.as_deref(), v.exported)))
-                .collect(),
-            ports: {
-                let mut ports: Vec<_> = service
-                    .config
-                    .routes
-                    .iter()
-                    .map(|route| (route.hostname.as_str(), route.target_port))
-                    .collect();
-                ports.sort_unstable();
-                ports
-            },
-            template: service.config.template.as_ref(),
-        }
-    }
-}
-
-/// Whether `into` holds node `lineage` as `base` does or as it arrived, both with
-/// generated addresses ending in `suffix`: each of its rows holds what `base` holds
-/// there or what `arrived` says landed there last (a secret lands without its
-/// value), and what its cells leave out is as `base` has it (a variable's
-/// description or export, a route's target port, its template, a Volume's shared
-/// writes and restore point).
-#[must_use]
-pub fn unchanged_since(
-    base: &Intent,
-    into: &Intent,
-    suffix: &str,
-    lineage: &str,
-    arrived: &BTreeMap<RowId, Cell>,
-) -> bool {
-    let (base_cells, into_cells) = (Cells::of(base, suffix), Cells::of(into, suffix));
-    let same = |row: &RowId| {
-        let held = into_cells.at(row);
-        base_cells.at(row) == held || arrived.get(row) == Some(held)
-    };
-    let node = RowId::node(lineage);
-    let services_same = match (service(base, lineage), service(into, lineage)) {
-        (Some(base), Some(into)) => Uncelled::of(base) == Uncelled::of(into),
-        (None, None) => true,
-        _ => false,
-    };
-    let volumes_same = match (volume(base, lineage), volume(into, lineage)) {
-        (Some(base), Some(into)) => {
-            (base.shared_writes, &base.restored_from) == (into.shared_writes, &into.restored_from)
-        }
-        (None, None) => true,
-        _ => false,
-    };
-    *into_cells.at(&node) != Cell::Absent
-        && same(&node)
-        && base_cells.places(lineage).all(|(row, _)| same(row))
-        && into_cells.places(lineage).all(|(row, _)| same(row))
-        && services_same
-        && volumes_same
 }
 
 /// Whether `env` references a lineage it does not own, i.e. uses it live.
@@ -1036,38 +598,4 @@ pub fn dependents(env: &Intent, lineage: &str) -> Vec<RowId> {
     rows.sort();
     rows.dedup();
     rows
-}
-
-/// A base that predates a row's node (or the Volume it mounts) starts it from `into`'s.
-fn adopt(base: &mut Intent, into: &Intent, row: &RowId) {
-    let mounted = match &row.at {
-        At::Mount(resource) | At::ConfigMount(resource) => Some(resource.as_str()),
-        At::Node
-        | At::Data
-        | At::Name
-        | At::Storage
-        | At::File(_)
-        | At::Setting(_)
-        | At::Variable(_) => None,
-    };
-    for lineage in [mounted, Some(row.lineage.as_str())].into_iter().flatten() {
-        if nodes(base).contains_key(lineage) {
-            continue;
-        }
-        if let Some(volume) = volume(into, lineage) {
-            base.volumes.push(volume.clone());
-        } else if let Some(config) = config(into, lineage) {
-            base.configs.push(config.clone());
-        } else if let Some(service) = service(into, lineage) {
-            // Mounts on Volumes the base lacks stay out until a mount row lands them.
-            let mut copy = service.clone();
-            for kind in MountKind::ALL {
-                copy.retarget(kind, |resource_id| {
-                    let lineage = into.resource_lineage(kind, resource_id)?;
-                    base.resource_id(kind, lineage).map(str::to_owned)
-                });
-            }
-            base.services.push(copy);
-        }
-    }
 }

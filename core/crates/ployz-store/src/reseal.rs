@@ -4,7 +4,7 @@
 
 use ployz_core::RpcError;
 use ployz_core::config::{
-    EnvironmentNodeType, SavedEnvironmentIntent, SavedServiceIntent, SealedCell, SealedSecret,
+    EnvironmentNodeType, SavedEnvironmentIntent, SavedServiceIntent, SealedSecret,
     SecretCiphertext, VariableValue,
 };
 use serde::{Deserialize, Serialize};
@@ -74,19 +74,6 @@ pub(crate) fn legacy_count(
         &[organization.as_str().into()],
     )? {
         count.history += legacy_in(&row.intent(0, "Saved revision")?);
-    }
-    for (table, column) in [("config_sync_arrival", "was")] {
-        for row in tx.query(
-            &format!(
-                "SELECT {column} FROM {table} WHERE organization_id = ?1 AND {column} IS NOT NULL"
-            ),
-            &[organization.as_str().into()],
-        )? {
-            let cell: SealedCell = row.json(0, "a sealed cell")?;
-            if matches!(cell, SealedCell::Secret(secret) if is_legacy(&secret.value)) {
-                count.history += 1;
-            }
-        }
     }
     Ok(count)
 }
@@ -353,10 +340,7 @@ const fn is_legacy(value: &SecretCiphertext) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ployz_core::config::{
-        Cell, PlainText, SavedVariableIntent, SealedCell, SealedSecret, SecretCiphertext,
-        ValueFingerprint,
-    };
+    use ployz_core::config::{PlainText, SavedVariableIntent, SecretCiphertext, ValueFingerprint};
     use ployz_core::{SealedIdentity, ServiceName};
     use serde_json::json;
     use uuid::Uuid;
@@ -795,32 +779,12 @@ mod tests {
                 .push(secret("OLD", legacy(&store.sealing, "older")));
         });
         plant_saved(&store, 2, |_| {});
-        let was = SealedCell::Secret(SealedSecret {
-            fingerprint: "s1:was".into(),
-            value: legacy(&store.sealing, "was"),
-        });
-        store
-            .storage
-            .write(|tx| {
-                tx.execute(
-                    "INSERT INTO config_sync_arrival (environment_id, other_id, lineage, at, organization_id, how, state, value, source, prior, sync_id, was) \
-                     VALUES (?1, 'other', 'lineage', 'env.A', ?2, 'sync', 'pending', ?3, ?3, ?3, 'sync', ?4)",
-                    &[
-                        environment().as_str().into(),
-                        ORGANIZATION.into(),
-                        serde_json::to_string(&Cell::Absent).unwrap().as_str().into(),
-                        serde_json::to_string(&was).unwrap().as_str().into(),
-                    ],
-                )?;
-                Ok(())
-            })
-            .unwrap();
         let organization = who.organization;
         assert_eq!(
             store.legacy_count(&organization).unwrap(),
             LegacyCount {
                 current: 2,
-                history: 3
+                history: 2
             }
         );
 
@@ -839,7 +803,7 @@ mod tests {
             store.legacy_count(&organization).unwrap(),
             LegacyCount {
                 current: 0,
-                history: 3
+                history: 2
             }
         );
         assert!(store.legacy_organizations().unwrap().is_empty());
