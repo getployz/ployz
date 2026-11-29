@@ -12,8 +12,12 @@ const Posted = Schema.declare<PostedVersion>((value): value is PostedVersion => 
 const isSaved = Schema.is(Schema.Struct({ rule: Schema.Struct({ body: Schema.String }), prior: Schema.NullOr(Schema.Struct({ rule: Schema.String, generation: Schema.Number })) }));
 const Saved = Schema.declare<SavedRule>((value): value is SavedRule => isSaved(value));
 
+/** A passkey's answer, every part unpadded base64url. The decision checks it against the decider's passkey. */
+const Base64url = Schema.String.check(Schema.isMaxLength(16_384), Schema.isPattern(/^[A-Za-z0-9_-]*$/u));
+const Assertion = Schema.Struct({ credential_id: Base64url, authenticator_data: Base64url, client_data_json: Base64url, signature: Base64url });
+
 const Decision = Schema.Union([
-  Schema.Struct({ approve: Schema.Struct({ versions: Schema.optional(Schema.Array(Posted).check(Schema.isMaxLength(256))), rule: Schema.optional(Saved) }) }),
+  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Schema.optional(Schema.Array(Posted).check(Schema.isMaxLength(256))), rule: Schema.optional(Saved) }) }),
   Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))) }) }),
 ]);
 

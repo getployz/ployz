@@ -17,7 +17,8 @@ use super::{
 use crate::{DeviceCode, DeviceKey, separation, value::hex_newtype};
 
 /// What a signature over a statement is for. Each purpose signs under its own prefix,
-/// so a signature made for one statement never verifies as another.
+/// so a signature made for one statement never verifies as another. `proposal` is reserved:
+/// Cloud checks a passkey's answer to a Proposal under it, and no Machine takes one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {

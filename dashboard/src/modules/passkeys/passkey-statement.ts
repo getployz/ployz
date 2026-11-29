@@ -4,14 +4,17 @@
  * browser key is lent and nothing outlives the prompt.
  *
  * Servers take such an answer for an automatic deploy rule, which stands for every future push, for one commit a
- * preview builds, and for a Private Access approval, which names the one sealed key a router may join a tailnet with. Every passkey prompt in the
- * dashboard goes through `passkeyAnswer`.
+ * preview builds, and for a Private Access approval, which names the one sealed key a router may join a tailnet with.
+ * Cloud takes one for a Proposal's approval. Every passkey prompt in the dashboard goes through `passkeyAnswer`.
  */
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
 
-/** What a signature is for, as `keys::Purpose` names it. Each purpose signs under its own prefix. */
-export type Purpose = "workflow" | "rule" | "commit";
+/**
+ * What a signature is for, as `keys::Purpose` names it. Each purpose signs under its own prefix. `proposal` is Cloud's
+ * own, for a Proposal's approval, which no Server takes.
+ */
+export type Purpose = "workflow" | "rule" | "commit" | "proposal";
 
 const encoder = new TextEncoder();
 
@@ -61,4 +64,18 @@ export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: r
  */
 export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[]): Promise<Signed> {
   return { body, signatures: [], assertions: [await passkeyAnswer(await statementChallenge(body, purpose), only)] };
+}
+
+/** `prompt`'s answer, or what to tell a person whose passkey didn't give one. */
+export async function askPasskey<T>(prompt: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: string }> {
+  try {
+    return { ok: true, value: await prompt() };
+  } catch (error) {
+    return {
+      ok: false,
+      problem: error instanceof PasskeyDeclined ? error.message
+        : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
+        : "Your browser couldn't use a passkey here.",
+    };
+  }
 }

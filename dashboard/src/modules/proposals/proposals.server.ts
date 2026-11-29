@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { Change, ConfigCommand, ConfigTrusted, DeploymentStatus, EnvironmentRef, PostedVersion, SavedRule, ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { Change, ConfigCommand, ConfigTrusted, DeploymentStatus, EnvironmentRef, PasskeyAssertion, PostedVersion, SavedRule, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
@@ -44,6 +44,9 @@ import {
   stepService,
 } from "#/modules/proposals/proposal";
 import { RefusedReview } from "#/modules/proposals/proposal-link.server";
+import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
+import { passkeyRefusal } from "#/modules/passkeys/passkey-check.server";
+import { statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { operationProposals } from "#/modules/proposals/tables";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
 import type { ServiceActLeg, ServiceActState } from "#/modules/service-act/service-act";
@@ -658,12 +661,44 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
 });
 
 /**
- * `versions` are what the decider's passkey signed for a Deploy that Servers run only signed, and `rule` the automatic
- * deploy rule the same tap signed as its Source step, for the Services that build from source with no rule that covers them.
+ * `passkey` is the decider's passkey answering the proposal's statement. `versions` are what the decider's passkey
+ * signed for a Deploy that Servers run only signed, and `rule` the automatic deploy rule the same tap signed as its
+ * Source step, for the Services that build from source with no rule that covers them; their bundle carries the
+ * statement as its operation, so it stands for `passkey`.
  */
 export type ProposalDecision =
-  | { readonly approve: { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule } }
+  | { readonly approve: { readonly passkey?: PasskeyAssertion; readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule } }
   | { readonly reject: { readonly reason?: string } };
+
+export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
+export const MISMATCHED_APPROVAL = "This proposal changed since your passkey signed it. Nothing was approved. Check it again.";
+
+const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String })));
+
+/**
+ * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
+ * signed versions or a rule signed one bundle for the Servers, which approves the proposal when its operation is the
+ * statement's. Anything else answers the statement itself. Either way the answer must come from a passkey of the
+ * decider's that a Server trusts.
+ */
+const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider: Decider, row: ProposalRow, approve: Extract<ProposalDecision, { approve: unknown }>["approve"]) {
+  const statement = yield* Effect.promise(() => proposalStatement(row));
+  const carried = [...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule])];
+  const bundle = carried[0]?.proposal;
+  if (carried.length > 0) {
+    if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+    const operation = Option.getOrUndefined(BundleOperation(bundle.body))?.operation;
+    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+  }
+  const signed = bundle === undefined
+    ? { body: statement, purpose: "proposal" as const, assertion: approve.passkey }
+    : { body: bundle.body, purpose: "workflow" as const, assertion: bundle.assertions?.[0] };
+  const { assertion } = signed;
+  if (assertion === undefined) return { ok: false as const, refusal: UNSIGNED_APPROVAL };
+  const challenge = yield* Effect.promise(() => statementChallenge(signed.body, signed.purpose));
+  const refusal = yield* passkeyRefusal(row.organizationId, decider.userId, assertion, challenge, MISMATCHED_APPROVAL);
+  return refusal === null ? { ok: true as const, bundle: { statement, ...signed } } : { ok: false as const, refusal };
+});
 
 type Decider = Actor & { readonly organization: { readonly id: string; readonly slug: string } };
 
@@ -725,6 +760,9 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
     const [denied] = yield* deny(decision.reject.reason?.trim() || null, withdraws);
     return denied === undefined ? settled((yield* readRow(decider.organization.id, id)) ?? row) : { ok: true, proposal: proposalView(denied) } satisfies Decided;
   }
+  // Only the decider's own passkey approves, over exactly the steps they saw: a session or token alone runs nothing.
+  const signature = yield* approvalSigned(decider, row, decision.approve);
+  if (!signature.ok) return { ok: false, message: signature.refusal } satisfies Decided;
   const [first] = row.steps;
   let steps = row.steps;
   if (first !== undefined && isDeploy(first)) {
@@ -736,7 +774,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
     if ("message" in checked) return { ok: false, message: checked.message } satisfies Decided;
     steps = [checked.step];
   }
-  const [approved] = yield* drizzle.update(operationProposals).set({ status: "approved", steps, ...decided })
+  const [approved] = yield* drizzle.update(operationProposals).set({ status: "approved", steps, bundle: signature.bundle, ...decided })
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"))).returning();
   if (approved === undefined) return settled((yield* readRow(decider.organization.id, id)) ?? row);
   const start = yield* runStep(approved, 0);
@@ -749,7 +787,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   // stays halted with why, rather than waiting to run a plan the person never saw.
   if (first !== undefined && (isDeploy(first) || isCall(first))) return { ok: false, message: `It didn't run: ${start.halt.reason}` } satisfies Decided;
   yield* drizzle.update(operationProposals)
-    .set({ status: "presented", halt: null, decidedByUserId: null, decidedAt: null, updatedAt: sql`now()` })
+    .set({ status: "presented", halt: null, bundle: null, decidedByUserId: null, decidedAt: null, updatedAt: sql`now()` })
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "approved")));
   return { ok: false, message: `It didn't run: ${start.halt.reason} It's still waiting for approval.` } satisfies Decided;
 });
