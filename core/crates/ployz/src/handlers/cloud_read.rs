@@ -487,7 +487,7 @@ fn services_metrics(
     let answers = super::runtime()?.block_on(futures_util::future::join_all(
         queries
             .iter()
-            .map(|call| cloud::account::agent_call::<MetricsAnswer>(credential, call, None)),
+            .map(|call| cloud::account::agent_call::<MetricsAnswer>(credential, call)),
     ));
     let mut read = Vec::new();
     for (asked, answer) in asked.into_iter().zip(answers) {
