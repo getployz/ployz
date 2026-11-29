@@ -619,6 +619,18 @@ server: it keeps its place among your servers until it reboots or you remove it.
    services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
    to bring a volume back from its mirror with **Use mirror** before you deploy.
 
+## A command says a server is down
+
+`ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
+`! web-2 is down. If it's gone: ployz server forget web-2 --confirm dead` for a server the
+others have stopped hearing from. They leave its rows out and exit 3, because the answer is
+incomplete. With `--json`, the server is listed under `omitted` with `"reason": "down"`. A server
+that is up but didn't answer in time reads `did not answer` and has `"reason": "unanswered"`.
+
+If the server is coming back, start it again and the line goes away. If it's gone, run the
+command in the line. Before 0.4.0, a down server read `did not answer` like any other, and
+`omitted` listed only server IDs.
+
 ## A server's address changed
 
 Ployz reads a server's public IP and network addresses again each time Ployz starts on it. When a
