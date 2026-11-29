@@ -3739,7 +3739,7 @@ describe("volume runs", () => {
         runEffect(runVolume({ ...caller, via }, { volumeId, environment, kind: "restore", args: { from: "fsn-2" } }, { key: null, approved: null }));
 
       expect(await restore("agent")).toEqual({ ok: false, refusal: {
-        code: "forbidden", message: "This restore of data needs a person. Do it in Ployz Cloud (or run `ployz volume restore data --from fsn-2`).", details: null,
+        code: "forbidden", message: "This restore of data from fsn-2 needs a person. Do it in Ployz Cloud (or run `ployz volume restore data --from fsn-2`).", details: null,
       } });
       expect(await rows()).toEqual([]);
       expect(await restore("cli")).toMatchObject({ ok: true });
@@ -4824,7 +4824,7 @@ describe("volume runs", () => {
 
       expect(await asked("agent")).toEqual({ ok: false, refusal: {
         code: "forbidden",
-        message: "This remove mirror of gone-production_vol-a on fsn-2 needs a person. Do it in Ployz Cloud (or run `ployz volume leftovers rm gone-production_vol-a --on fsn-2 --confirm 1-10-written`).",
+        message: "Removing the mirror of gone-production_vol-a on fsn-2 needs a person. Do it in Ployz Cloud (or run `ployz volume leftovers rm gone-production_vol-a --on fsn-2 --confirm 1-10-written`).",
         details: null,
       } });
       const ask = await asked("cli");

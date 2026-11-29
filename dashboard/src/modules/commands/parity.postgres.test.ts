@@ -207,7 +207,7 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
   }));
 
-it.live("asks before changing a role, removing a member or revoking an invite through ployz, and sends the sidebar to a person, so neither changes the team unseen", () =>
+it.live("asks before changing a role, removing a member or revoking an invite through ployz, and presents the sidebar's for a person, so neither changes the team unseen", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
@@ -231,7 +231,7 @@ it.live("asks before changing a role, removing a member or revoking an invite th
       const asking = chunks.flatMap((chunk) =>
         chunk.type === EventType.RUN_FINISHED && chunk.outcome?.type === "interrupt" ? chunk.outcome.interrupts : []);
       expect(asking, name).toEqual([]);
-      expect(JSON.stringify(chunks), name).toContain("needs a person. Do it in Ployz Cloud");
+      expect(JSON.stringify(chunks), name).toContain("Waiting for approval at");
       expect(yield* team, name).toEqual(before);
     }
   }));
@@ -264,8 +264,8 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
     expect(yield* sidebar("uptime_show", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime_show" } } });
   }));
 
-// Catches an agent changing a role on its own, which only a person may say yes to.
-it.live("an agent's role change is refused with where a person does it, and changes nothing", () =>
+// Catches an agent changing a role on its own, which only a person may approve.
+it.live("an agent's role change waits in a proposal, and changes nothing", () =>
   Effect.gen(function* () {
     const { provided, team, userId } = yield* parity();
     const bob = yield* provided(Effect.gen(function* () {
@@ -280,7 +280,7 @@ it.live("an agent's role change is refused with where a person does it, and chan
     const input = { member: "bob@example.test", role: "member" };
 
     const asked = yield* provided(runAsAgent(agent, { tool: "org_member_role", input, key: "demote-ask", page: { at: "organization" } }));
-    expect(asked).toMatchObject({ outcome: { ok: false, refusal: { code: "forbidden", message: expect.stringContaining("needs a person. Do it in Ployz Cloud (or run `ployz org member role") } } });
+    expect(asked).toMatchObject({ outcome: { ok: true, value: { status: "presented", next: expect.stringContaining("proposal_status") } } });
     expect(yield* roleOf).toBe("owner");
   }));
 

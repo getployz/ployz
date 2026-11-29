@@ -7,7 +7,9 @@ import { organization } from "#/modules/organization/tables";
 import { PROPOSAL_STATUSES, type ProposalHalt, type ProposalStatus, type ProposalStep } from "#/modules/proposals/proposal";
 
 /**
- * An agent's ordered plan of restarts, stops and starts in one Environment, which a person approves at once. Only its asker, through the credential that staged it, adds steps, and each step runs as them.
+ * An agent's ordered plan, which a person approves at once: restarts, stops and starts in one Environment, a Deploy, or
+ * one call that needs a person. A call in no Environment, such as a Server's removal, has no place. Only its asker,
+ * through the credential that staged it, adds steps, and each step runs as them.
  */
 export const operationProposals = pgTable(
   "operation_proposals",
@@ -16,10 +18,10 @@ export const operationProposals = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    environmentId: text("environment_id").notNull(),
-    project: text("project").notNull(),
-    environment: text("environment").notNull(),
-    namespace: text("namespace").notNull(),
+    environmentId: text("environment_id"),
+    project: text("project"),
+    environment: text("environment"),
+    namespace: text("namespace"),
     requestedByUserId: uuid("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
     credentialKind: text("credential_kind").notNull().$type<CredentialKind>(),
     credentialId: text("credential_id").notNull(),
@@ -47,6 +49,7 @@ export const operationProposals = pgTable(
     check("operation_proposals_status_check", sql`${table.status} in (${sqlStringLiterals(PROPOSAL_STATUSES)})`),
     check("operation_proposals_steps_check", sql`jsonb_typeof(${table.steps}) = 'array'`),
     check("operation_proposals_reason_check", sql`${table.reason} is null or length(${table.reason}) between 1 and 1024`),
+    check("operation_proposals_place_check", sql`(${table.environmentId} is null) = (${table.project} is null) and (${table.environmentId} is null) = (${table.environment} is null)`),
     check("operation_proposals_decided_check", sql`(${table.status} in ('approved', 'denied')) = (${table.decidedAt} is not null)`),
   ],
 );

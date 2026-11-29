@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "cf82c382-ae7f-47d3-8e99-98538b115f49",
+  "id": "837e770e-2f00-4a42-934a-74b84e831c3d",
   "prevIds": [
-    "684921b1-724b-4931-ad29-78d06caf9c99",
+    "20d193a4-7fce-4360-9656-8eafb94d2e24",
     "a9a859b4-33ab-4fe2-95c4-592c1c954c27"
   ],
   "ddl": [
@@ -7170,7 +7170,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -7183,7 +7183,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -7196,7 +7196,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -7209,7 +7209,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -15410,6 +15410,13 @@
     {
       "value": "\"reason\" is null or length(\"reason\") between 1 and 1024",
       "name": "operation_proposals_reason_check",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "operation_proposals"
+    },
+    {
+      "value": "(\"environment_id\" is null) = (\"project\" is null) and (\"environment_id\" is null) = (\"environment\" is null)",
+      "name": "operation_proposals_place_check",
       "entityType": "checks",
       "schema": "public",
       "table": "operation_proposals"

@@ -296,7 +296,8 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
 
 const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action }: Act, approved: string | null) {
   const organizationId = caller.organization.id;
-  const call: OperationCall = { key: attempt, approved, loss: lossOf(action) };
+  // An agent's act that needs a person becomes a proposal holding it, without the key it came with.
+  const call: OperationCall = { key: attempt, approved, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }) };
   const admitted = (admission: Admission | null, subject: Subject, what: string, serverName: string | null = null) => Effect.gen(function* () {
     if (admission === null) return noSuch(what);
     if (!admission.ok) return { ok: false, refusal: admission.refusal } as const;

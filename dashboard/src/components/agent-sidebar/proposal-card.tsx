@@ -6,15 +6,25 @@ import { RelativeTime } from "#/components/relative-time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
-import { isDeploy, type StepProgress, stepLoss, stepTitle } from "#/modules/proposals/proposal";
+import { isCall, isDeploy, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals } from "#/modules/proposals/proposals.queries";
 
 const stepsWord = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
 
-/** A card's title: `Deploy shop/production` for a Deploy, else `2 steps in shop/production`. */
-const titleOf = (proposal: ProposalView, place: string) =>
-  proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
+/** The one call a proposal holds, which titles its card; null for a plan of steps. */
+const onlyCall = (proposal: ProposalView) => {
+  const [first] = proposal.steps;
+  return proposal.steps.length === 1 && first !== undefined && isCall(first) ? first : null;
+};
+
+/** A card's title: `Deploy shop/production` for a Deploy, the call's own for one call, else `2 steps in shop/production`. */
+const titleOf = (proposal: ProposalView) => {
+  const call = onlyCall(proposal);
+  if (call !== null) return stepTitle(call);
+  const place = `${proposal.project}/${proposal.environment}`;
+  return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
+};
 
 /**
  * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once; or decided, with where each step got. Drawn from its Cloud row and reread while it waits or runs.
@@ -38,19 +48,18 @@ export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
 }
 
 const PROGRESS = {
-  accepted: "Starting", running: "Running", done: "Done", failed: "Failed", unknown: "Unclear", waiting: "Waiting", not_run: "Not run",
+  accepted: "Starting", running: "Running", done: "Done", failed: "Failed", unknown: "Unclear", waiting: "Waiting", not_run: "Not run", started: "Started",
 } as const satisfies Record<StepProgress, string>;
 
 /** A decided plan and how far it got: each step's state, with why where one failed. */
 function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDismiss?: () => void }) {
-  const place = `${proposal.project}/${proposal.environment}`;
   const approved = proposal.status === "approved";
   const outcome = approved ? "Approved" : proposal.withdrawn ? "Withdrawn" : "Denied";
   return (
-    <Card size="sm" aria-label={`${titleOf(proposal, place)} ${outcome.toLowerCase()}`}>
+    <Card size="sm" aria-label={`${titleOf(proposal)} ${outcome.toLowerCase()}`}>
       <CardHeader className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <CardTitle>{titleOf(proposal, place)}</CardTitle>
+          <CardTitle>{titleOf(proposal)}</CardTitle>
           <CardDescription className="truncate">
             {proposal.asker && <>Asked by {proposal.asker} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
@@ -91,11 +100,8 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const place = `${proposal.project}/${proposal.environment}`;
-  const losses = proposal.steps.flatMap((step, index) => {
-    const loss = stepLoss(step);
-    return loss === null ? [] : [{ key: index, ...loss }];
-  });
+  const call = onlyCall(proposal);
+  const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
 
   const decide = async (decision: Parameters<typeof decideProposal>[2]) => {
@@ -117,10 +123,10 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const withdraws = proposal.mine && !proposal.decides;
 
   return (
-    <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal, place)} need approval`}>
+    <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal)} need approval`}>
       <CardHeader className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <CardTitle>{titleOf(proposal, place)}</CardTitle>
+          <CardTitle>{titleOf(proposal)}</CardTitle>
           <CardDescription className="truncate">
             {proposal.asker && <>Asked by {proposal.asker} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
@@ -128,17 +134,21 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         <Badge variant={destroys ? "destructive" : "secondary"}>Proposal</Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
-        <ol aria-label="Steps" className="flex flex-col gap-1.5 text-xs">
-          {proposal.steps.map((step, index) => (
-            <li key={index} className="flex gap-2">
-              <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{index + 1}.</span>
-              <span className="flex min-w-0 flex-col">
-                <span>{stepTitle(step)}</span>
-                {!isDeploy(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
-              </span>
-            </li>
-          ))}
-        </ol>
+        {call === null ? (
+          <ol aria-label="Steps" className="flex flex-col gap-1.5 text-xs">
+            {proposal.steps.map((step, index) => (
+              <li key={index} className="flex gap-2">
+                <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{index + 1}.</span>
+                <span className="flex min-w-0 flex-col">
+                  <span>{stepTitle(step)}</span>
+                  {!isDeploy(step) && !isCall(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : proposal.project !== null && (
+          <p className="text-xs text-muted-foreground">In {proposal.project}/{proposal.environment}</p>
+        )}
         {destroys && (
           <DestroysList label="Destroys">
             {losses.map((loss) => <DestroyedItem key={loss.key}>{loss.verb} <b>{loss.name}</b>{loss.after}</DestroyedItem>)}
@@ -162,7 +172,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
           </Button>
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
-            Approve all
+            {call === null ? "Approve all" : "Approve"}
           </Button>
         )}
         <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>

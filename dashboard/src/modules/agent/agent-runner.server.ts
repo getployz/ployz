@@ -7,6 +7,7 @@ import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
 import { approvalAsks } from "#/modules/config-store/store-asks";
 import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
+import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
 import { type Called, type Command, inputSchema } from "#/modules/commands/define";
 import { findCommand, runCommand } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
@@ -14,7 +15,7 @@ import { callStore } from "#/modules/config-store/config-store.server";
 import { agentSecretRefusal, holdsSecretText } from "#/modules/agent/agent-secrets";
 import { protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
-import { refused } from "#/lib/refusal";
+import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
@@ -191,19 +192,39 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   const approval = (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
   const call = { operation: "write", command: asked } as const;
   const stored = yield* callStore(caller.organization.id, caller.userId, call, { approval, asks: approvalAsks(caller.via, asked), permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
-  if (!stored.ok && stored.refusal.code === "approval_required") return { result: { ok: false, refusal: needsPerson(asked, stored.refusal) }, nothingDestroyed: false } satisfies Gated;
+  if (!stored.ok && stored.refusal.code === "approval_required") {
+    const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
+    const linked = proposed === null ? null : linkedOf(proposed);
+    return linked === null ? { result: { ok: false, refusal: needsPerson(asked, stored.refusal) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
+  }
   const result = shownTo(caller, call, stored);
   return { result, nothingDestroyed: result.ok && approval === "required" } satisfies Gated;
 });
 
 const LinkedAct = Schema.Struct({ proposal_id: Schema.String, url: Schema.String });
 
-/** A Cloud act as `caller`. A stop or restart a person must approve answers the link to its proposal, as a Deploy does. */
+/** The proposal a refusal names, as a Deploy's link answers it; null for any other refusal. */
+const linkedOf = (refusal: StoreRefusal): DeployLinked | null => {
+  if (refusal.code !== "conflict" || !Schema.is(LinkedAct)(refusal.details)) return null;
+  const { proposal_id, url } = refusal.details;
+  return { proposal_id, status: "presented", url, message: refusal.message };
+};
+
+/** A linked proposal as the model hears it: where it waits, and to follow it rather than call again. */
+const linkedAnswer = (linked: DeployLinked): ToolOutcome =>
+  ({ ok: true, value: { ...linked, next: `Don't call it again. Call proposal_status with proposal ${linked.proposal_id} to follow it.` } });
+
+/** A refusal as the model hears it: the link to follow when it names a proposal. */
+const refusedOrLinked = (refusal: StoreRefusal): ToolOutcome => {
+  const linked = linkedOf(refusal);
+  return linked === null ? { ok: false, refusal } : linkedAnswer(linked);
+};
+
+/** A Cloud act as `caller`. One a person must approve answers the link to its proposal, as a Deploy does. */
 const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCaller, act: Act) {
   const result = yield* callCloud(caller, { act });
-  if (result.ok || result.refusal.code !== "conflict" || !Schema.is(LinkedAct)(result.refusal.details)) return { result };
-  const { proposal_id, url } = result.refusal.details;
-  return { linked: { proposal_id, status: "presented", url, message: result.refusal.message } satisfies DeployLinked };
+  const linked = result.ok ? null : linkedOf(result.refusal);
+  return linked === null ? { result } : { linked };
 });
 
 /** The call to repeat after `command` refused: the fields it takes, so a key the caller made up is not echoed. */
@@ -352,7 +373,8 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   if (published !== undefined) {
     if (!published.agents) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
     const ran = yield* runCommand(caller, published.name, call.input, { approved: null, key: call.key });
-    return done(heard(published, call, ran));
+    const linked = ran.ok ? null : linkedOf(ran.refusal);
+    return done(linked === null ? heard(published, call, ran) : linkedAnswer(linked));
   }
   if (!COMPILED.has(call.tool)) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
   const at = placeOf(caller, call.page, call.tool, call.input);
@@ -370,11 +392,12 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
       Effect.catchTag("StoreRefused", (error) => Effect.succeed({ refused: error.refusal })),
     );
     if ("refused" in unprotect) return done({ ok: false, refusal: unprotect.refused });
-    const { asked, command, environmentId } = unprotect;
+    const { asked, command, place } = unprotect;
     if (asked !== null) {
-      const refused = protectorOnly(caller, environmentId ?? "");
+      const refused = protectorOnly(caller, place.environmentId);
       if (refused !== null) return done({ ok: false, refusal: refused });
       const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` });
+      if (!gated.ok && gated.asksPerson !== undefined) return done(refusedOrLinked(yield* proposeUnprotect(caller, asked, command, place)));
       if (!gated.ok) return done({ ok: false, refusal: gated.refusal });
     }
     const written = yield* storeAnswer(caller, { operation: "write", command });
@@ -382,12 +405,14 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   }
   if (write.at === "store") {
     const gated: Gated = yield* runGated(caller, write.write);
-    if ("linked" in gated) return done({ ok: true, value: { ...gated.linked, next: `Don't deploy again. Call proposal_status with proposal ${gated.linked.proposal_id} to follow it.` } });
+    const deploys = write.write.command === "admit" && write.write.admit === "deploy";
+    if ("linked" in gated && deploys) return done({ ok: true, value: { ...gated.linked, next: `Don't deploy again. Call proposal_status with proposal ${gated.linked.proposal_id} to follow it.` } });
+    if ("linked" in gated) return done(linkedAnswer(gated.linked));
     // A save and a refusal finish in the tool, so they answer as native MCP does. A Deployment's answer stays the Store's: the Run card draws it.
     const outcome = write.write.command === "publish" || !gated.result.ok ? yield* finish(agentResume(state, [answered(gated.result)]), read, agentWrite(caller)) : gated.result;
     return done(outcome.ok && gated.nothingDestroyed ? { ...outcome, nothing_destroyed: true } : outcome);
   }
   const acted = yield* runGatedAct(caller, write.write);
-  if (acted.linked !== undefined) return done({ ok: true, value: { ...acted.linked, next: `Don't call it again. Call proposal_status with proposal ${acted.linked.proposal_id} to follow it.` } });
+  if (acted.linked !== undefined) return done(linkedAnswer(acted.linked));
   return done(yield* finish(agentResume(state, [answered(acted.result)]), read, agentWrite(caller)));
 });
