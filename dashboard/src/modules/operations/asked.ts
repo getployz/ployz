@@ -1,7 +1,4 @@
-import type { DestructiveEffect, JsonValue } from "@ployz/sdk";
-
-/** The operations `ployz` and agents run through Cloud that may need a person's yes. Upgrade and a Service start never do. */
-export type OperationVerb = "drain" | "set" | "clean" | "remove" | "forget" | "release" | "mirror" | "sync" | "remove_mirror" | "stop" | "restart" | "unprotect" | "move" | "restore" | "resize" | "set_cluster_name" | "set_ingress_doors" | "set_private_access";
+import type { DestructiveEffect, JsonValue, OperationVerb } from "@ployz/sdk";
 
 /** An operation as a person says yes to it: what it acts on, its verb and name, and the preview and effects its digest binds. */
 export type OperationAsked = {

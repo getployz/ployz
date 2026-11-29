@@ -1,6 +1,5 @@
+import type { LogLevel } from "@ployz/sdk";
 import { Option, Schema } from "effect";
-
-export type LogLevel = "error" | "warn" | "info" | "debug";
 
 const NAMED = new Map<string, LogLevel>([
   ["error", "error"], ["err", "error"], ["fatal", "error"], ["critical", "error"], ["crit", "error"],
