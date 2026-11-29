@@ -210,8 +210,6 @@ struct CapturedTarget {
     target: ployz_build::Target,
     build_method: BuildMethod,
     retained_tag: String,
-    /// Names of the Sealed values the Build reads.
-    sealed: Vec<String>,
     inputs: BuildInputs,
     /// Whether it builds free: with nothing secret, its image loaded under no name.
     access: ployz_build::Access,
@@ -274,7 +272,7 @@ fn capture_target(
         .filter_map(|(key, value)| Some((key.clone(), value.text()?.to_owned())))
         .collect();
     let name = service.name.to_string();
-    let (build_method, context, dockerfile, secrets, sealed) = match spec.recipe {
+    let (build_method, context, dockerfile, secrets) = match spec.recipe {
         Recipe::Railpack { command } => {
             let sealed = sealed::capture_railpack(service, command.as_deref(), &inputs, opened)?;
             if let Some(command) = command {
@@ -296,13 +294,7 @@ fn capture_target(
                 sealed: sealed.fingerprints,
                 refresh_cache: false,
             })?;
-            (
-                BuildMethod::Railpack,
-                context,
-                None,
-                BTreeMap::new(),
-                sealed.names,
-            )
+            (BuildMethod::Railpack, context, None, BTreeMap::new())
         }
         Recipe::Dockerfile(dockerfile) => {
             let context = inputs.context(&spec.context, &dockerfile)?;
@@ -319,7 +311,6 @@ fn capture_target(
                 inputs.relative(&context),
                 Some(dockerfile),
                 sealed.secrets,
-                sealed.names,
             )
         }
     };
@@ -356,7 +347,6 @@ fn capture_target(
         placement: service.placement.clone(),
         build_method,
         retained_tag,
-        sealed,
         inputs,
         access: ployz_build::Access::Full,
     })
@@ -440,27 +430,6 @@ impl CapturedBuild {
     #[must_use]
     pub fn to_targets(&self) -> Vec<ployz_build::Target> {
         self.targets().cloned().collect()
-    }
-
-    /// How a Build that reads a Sealed value builds, which only a Builder that
-    /// opens them can run, and the names the Builds that way read, sorted.
-    /// Railpack names it first: its refusal explains more.
-    #[must_use]
-    pub fn reads_sealed(&self) -> Option<(BuildMethod, Vec<&str>)> {
-        let reading = self
-            .targets
-            .iter()
-            .filter(|captured| !captured.sealed.is_empty());
-        let method = reading
-            .clone()
-            .find(|captured| captured.build_method == BuildMethod::Railpack)
-            .or_else(|| reading.clone().next())?
-            .build_method;
-        let names: std::collections::BTreeSet<&str> = reading
-            .filter(|captured| captured.build_method == method)
-            .flat_map(|captured| captured.sealed.iter().map(String::as_str))
-            .collect();
-        Some((method, names.into_iter().collect()))
     }
 
     /// Run each Build in order on one resolved Machine over the authenticated

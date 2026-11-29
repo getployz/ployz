@@ -24,6 +24,7 @@ pub(crate) mod device;
 pub(crate) mod docs;
 pub(crate) mod domain;
 pub(crate) mod env;
+mod events;
 pub(crate) mod github;
 mod github_rule;
 pub(crate) mod ingress;

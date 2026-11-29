@@ -976,31 +976,6 @@ async fn a_machine_that_enforces_device_approval_is_rejected_by_saying_so() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn a_sealed_build_no_server_can_open_names_the_servers_behind() {
-    let visible = [machine('a', "builder"), machine('b', "behind")];
-    let behind = crate::sealed_compat::builders(
-        &visible,
-        Some((ployz_core::config::BuildMethod::Dockerfile, vec!["TOKEN"])),
-    )
-    .err()
-    .unwrap();
-    let error = crate::sdk::preparation_error(
-        crate::sdk::prepare::PreparationError::Selection(behind),
-        false,
-    );
-    let recorded = ployz_store::Failure::from(&error);
-    assert_eq!(
-        recorded.reason,
-        "No eligible Build Machine was selected; no build was started."
-    );
-    let cause = recorded.cause.last().expect("a cause names the rejections");
-    assert!(
-        cause.contains("builder, behind cannot open sealed values"),
-        "{cause}"
-    );
-}
-
 #[tokio::test]
 async fn builder_selection_requires_one_worker_for_every_command_target_before_upload() {
     let (root, service, builds) = fixture();

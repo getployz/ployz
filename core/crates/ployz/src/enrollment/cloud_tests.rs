@@ -23,7 +23,6 @@ fn identified(
         &machine_token,
         ployz_core::StorageChoice::None,
         initial_policy.clone(),
-        false,
     );
     Identified {
         details,

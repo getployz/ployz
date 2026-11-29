@@ -161,7 +161,7 @@ it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server
     yield* drizzle.insert(machineEnrollmentToken).values({
       organizationId: ORGANIZATION, createdByUserId: userId, tokenHash: hashEnrollmentToken(`${TOKEN}_2`), expiresAt: new Date(Date.now() + 3_600_000),
     });
-    const enrolled = yield* enrollMachine({ token: `${TOKEN}_2`, identity: { ...identity("1".repeat(32)), recoverySupport: 1 } });
+    const enrolled = yield* enrollMachine({ token: `${TOKEN}_2`, identity: identity("1".repeat(32)) });
     expect(enrolled).toMatchObject({
       kind: "initialize", resumed: false,
       recovery: { kind: "seed", expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob },

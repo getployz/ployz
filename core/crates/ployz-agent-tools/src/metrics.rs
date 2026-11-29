@@ -54,6 +54,10 @@ fn event(event: &MetricEvent) -> Map<String, Value> {
                 shown.insert("exit_code".into(), json!(code));
             }
         }
+        MarkerKind::Health { health } => {
+            shown.insert("kind".into(), json!("health"));
+            shown.insert("health".into(), json!(health.as_str()));
+        }
     }
     shown
 }

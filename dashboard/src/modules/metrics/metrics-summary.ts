@@ -1,9 +1,11 @@
-import type { MetricRow, MetricUnit } from "@ployz/sdk";
+import type { MetricRow, MetricUnit, NamespaceOwner, ServiceUse } from "@ployz/sdk";
 import { bytesText } from "./metric-chart-data";
+import { servicePoints, type MetricRow as StoreRow } from "./metrics-history";
 import type { Gap, Sample, ServerMetrics, ServiceMetrics } from "./metrics-model";
+import type { SeriesWindow } from "./metrics-series";
 
 /** A newest bucket older than this many steps is history, not the current value. */
-const FRESH_STEPS = 3;
+export const FRESH_STEPS = 3;
 
 const show = (unit: MetricUnit, value: number): string => {
   switch (unit) {
@@ -70,6 +72,35 @@ export function serverRows(metrics: ServerMetrics, until: number, silent = false
     { label: "Logs and metrics", unit: "bytes", samples: disk((sample) => sample.logsAndMetrics) },
     { label: "Other", unit: "bytes", samples: disk((sample) => sample.other) },
   ], until, metrics.stepMs, silent);
+}
+
+/** A row of `readMachineServiceRows`: one Service's series on one Server. */
+export type ServiceUseRow = StoreRow & { readonly namespace: string; readonly service: string };
+
+/**
+ * Each Service's newest CPU and memory on one Server, most memory first. A Service with no reading in the last
+ * `FRESH_STEPS` buckets doesn't run there now, so it is left out, and a silent Server has no Service running now.
+ */
+export function serviceUses(
+  rows: readonly ServiceUseRow[], window: SeriesWindow, stepMs: number, silent: boolean, owners: ReadonlyMap<string, NamespaceOwner>,
+): ServiceUse[] {
+  const since = freshSince(window.to, stepMs, silent);
+  const services = new Map<string, { readonly namespace: string; readonly service: string; readonly rows: ServiceUseRow[] }>();
+  for (const row of rows) {
+    const key = `${row.namespace}/${row.service}`;
+    const found = services.get(key) ?? { namespace: row.namespace, service: row.service, rows: [] };
+    found.rows.push(row);
+    services.set(key, found);
+  }
+  const uses = [...services.values()].flatMap(({ namespace, service, rows: serviceRows }): ServiceUse[] => {
+    const fresh = servicePoints(serviceRows, window, stepMs).filter((point) => point.at >= since);
+    const cpu = fresh.filter((point) => point.cpu !== undefined).at(-1)?.cpu ?? null;
+    const memory = fresh.filter((point) => point.memory !== undefined).at(-1)?.memory ?? null;
+    if (cpu === null && memory === null) return [];
+    const owner = owners.get(namespace);
+    return [{ namespace, ...(owner !== undefined && { owner }), service, cpu, memory }];
+  });
+  return uses.sort((left, right) => (right.memory ?? -1) - (left.memory ?? -1) || `${left.namespace}/${left.service}`.localeCompare(`${right.namespace}/${right.service}`));
 }
 
 const span = (ms: number): string => {
