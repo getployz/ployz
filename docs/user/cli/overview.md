@@ -136,8 +136,10 @@ as you in that organization, expires after 365 days, and shows as `agent` under 
 token is revoked or expired, each tool call fails with `Cloud refused the agent token` and names
 `ployz mcp login`; run it again. An agent token can't say yes to anything, so the agent can't approve its own calls through `ployz mcp`.
 `ployz mcp` never reads this computer's [device key](../servers/manage-servers.md#what-needs-an-approved-device), and says so on its first line of stderr.
-An agent that can run commands in your terminal still acts with your sign-in there, so don't let
-it run `ployz` with `--approval` for you. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
+An agent that can run commands in your terminal still acts with your sign-in there, and Ployz
+accepts that: the `--approval` and `--yes` lines a refusal prints work for whoever runs them, so
+such an agent can approve its own calls. The Ployz skill tells it to wait for you instead, but
+nothing enforces that. To keep every yes with a person, give the agent only `ployz mcp`. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
 calls as the agent's.
 
 The tools create
