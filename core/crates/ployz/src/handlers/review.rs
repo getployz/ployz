@@ -125,23 +125,15 @@ pub(super) fn diff(root: &ArgMatches) -> Result<(), Error> {
             let [before, after] = region.sides();
             crate::ui::stream(format_args!("{}: {before} → {after}", SettingPath::REGION));
         }
-        // Where a staged change came from, when another Environment sent it.
-        let from = |row: Option<&ployz_store::RowId>| {
-            view.incoming
-                .iter()
-                .find(|incoming| Some(incoming.at.row()) == row)
-                .map_or_else(String::new, |incoming| format!(" (from {})", incoming.from))
-        };
         for change in &changes {
             crate::ui::stream(format_args!(
-                "{} ({}){}",
+                "{} ({})",
                 change.name,
                 super::store::word(&change.lifecycle),
-                from(Some(&change.row))
             ));
             for row in &change.settings {
                 for line in super::store::changed(row, &change.settings) {
-                    crate::ui::stream(format_args!("  {line}{}", from(row.row.as_ref())));
+                    crate::ui::stream(format_args!("  {line}"));
                 }
             }
             restarts(change);
@@ -154,25 +146,6 @@ pub(super) fn diff(root: &ArgMatches) -> Result<(), Error> {
                 }
                 None => {}
             }
-        }
-        for hint in &view.follow_hints {
-            crate::ui::stream(format_args!(
-                "{} deployed {} = {}, not staged here; use it: {}",
-                hint.from,
-                hint.at,
-                super::store::shown(&hint.value),
-                next(
-                    matches,
-                    &[
-                        "env",
-                        "sync",
-                        "--take",
-                        hint.from.as_str(),
-                        "--only",
-                        &hint.at.to_string()
-                    ]
-                )
-            ));
         }
         for reference in &view.broken {
             crate::ui::stream(format_args!(

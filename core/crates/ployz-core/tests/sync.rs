@@ -585,7 +585,7 @@ fn a_needs_value_pick_lands_the_sealed_value_it_is_given() {
     );
     let picks = BTreeSet::from([new_secret.clone(), start]);
     let values = BTreeMap::from([(
-        new_secret.clone(),
+        new_secret,
         SealedCell::Secret(sealed("given-cipher", "fp-given")),
     )]);
     let applied = plan.apply(&picks, &values).unwrap();
@@ -643,7 +643,6 @@ fn a_sync_into_a_branch_marks_its_live_nodes_live_and_offers_the_rest() {
     let opts = Opts {
         live: vec![WORKER],
         hostnames: Some(("", "-pr-7")),
-        ..Opts::default()
     };
     let plan = compare_with(&parent(), &branch(), Way::Sync, opts);
     assert_eq!(
@@ -869,7 +868,6 @@ fn create(parent: &Value, nodes: &[&str], suffix: &'static str) -> Result<Applie
     let opts = Opts {
         live: vec![WORKER],
         hostnames: Some(("", suffix)),
-        ..Opts::default()
     };
     let plan = compare_with(parent, &empty("pr-7"), Way::Copy, opts);
     let picks: Vec<_> = moves(&plan)
@@ -1109,7 +1107,6 @@ fn a_sync_into_a_branch_introduces_parent_services_with_its_naming() {
         let opts = Opts {
             live,
             hostnames: Some(("", "-pr-7")),
-            ..Opts::default()
         };
         compare_with(&from, &branch(), Way::Sync, opts)
     };

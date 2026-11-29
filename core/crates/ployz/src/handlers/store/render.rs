@@ -146,7 +146,7 @@ fn config_changed(row: &ployz_core::config::ServiceSettingChange) -> Option<Vec<
 }
 
 /// A change to `field` of a Config, as [`changed`] reads a Config row.
-pub(crate) fn config_field_changed(
+fn config_field_changed(
     field: &str,
     before: &serde_json::Value,
     after: &serde_json::Value,

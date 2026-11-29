@@ -132,7 +132,7 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
         ),
         (
             FollowUp::EnvironmentSync { place: staging() },
-            json!("ployz env sync --to ENV --project shop --env staging"),
+            json!("ployz env sync --from ENV --project shop --env staging"),
             fix(DashboardPage::Environments),
         ),
         (

@@ -740,7 +740,7 @@ impl Approvals {
     fn gate(&self, body: &mut Vec<u8>, approval: Option<&str>) -> Option<(u16, Value)> {
         let command: Value = serde_json::from_slice(body).unwrap();
         let deploy = command["command"] == "admit" && command["admit"] == "deploy";
-        let asks = ["publish", "sync", "take", "set_pr_plan", "set_build_order"]
+        let asks = ["publish", "sync", "set_pr_plan", "set_build_order"]
             .iter()
             .any(|asking| command["command"] == *asking)
             || (self.edits && command["command"] == "edit");
@@ -2999,120 +2999,6 @@ fn an_agent_branches_an_environment_without_servers() {
         let unkept = ok(store, &["env", "keep", "--env", "fix-web", "--off"]);
         assert_eq!(unkept["branch"]["kept"], json!(false));
         assert!(unkept.get("next").is_none());
-
-        // A take names the Parent, not an id.
-        failed(
-            store,
-            &["env", "sync", "--undo", "sync", "--only", "web.image"],
-            2,
-        );
-        let take = error(
-            store,
-            &[
-                "env",
-                "sync",
-                "--take",
-                "00000000-0000-4000-8000-000000000099",
-                "--env",
-                "fix-web",
-            ],
-        );
-        assert_eq!(take["code"], json!("invalid_argument"));
-    }
-}
-
-#[test]
-fn an_agent_marks_settings_never_sync_without_servers() {
-    for store in &targets() {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "web", "--image", "web:1"]);
-        ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-        ok(
-            store,
-            &[
-                "set",
-                "--env",
-                "fix-web",
-                "web.image=web:2",
-                "web.env.APP_ENV=fix",
-            ],
-        );
-        let marked = ok(
-            store,
-            &[
-                "env",
-                "never-sync",
-                "web.env.APP_ENV",
-                "web.source",
-                "--env",
-                "fix-web",
-            ],
-        );
-        assert_eq!(marked["environment"]["name"], json!("fix-web"));
-        assert_eq!(
-            labels(&marked["never_synced"]),
-            ["web.env.APP_ENV", "web.source"]
-        );
-        let mut rows: Vec<&str> = marked["never_synced"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["row"].as_str().unwrap())
-            .collect();
-        rows.sort_unstable();
-        assert_eq!(
-            ok(store, &["get", "--env", "fix-web"])["never_synced"],
-            json!(rows)
-        );
-
-        // The plan lists them apart, so there is nothing to sync.
-        let plan = ok(
-            store,
-            &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-        );
-        assert_eq!(plan["rows"], json!([]));
-        assert_eq!(
-            labels(&plan["never_synced"]),
-            ["web.source", "web.env.APP_ENV"]
-        );
-        assert_eq!(
-            plan["never_synced"][0]["marks"][0]["environment"],
-            json!("fix-web")
-        );
-        let nothing = error(store, &["env", "sync", "--to", "--env", "fix-web"]);
-        assert_eq!(nothing["code"], json!("conflict"));
-
-        let again = ok(
-            store,
-            &[
-                "env",
-                "never-sync",
-                "web.source",
-                "--off",
-                "--env",
-                "fix-web",
-            ],
-        );
-        assert_eq!(labels(&again["never_synced"]), ["web.env.APP_ENV"]);
-        let plan = ok(
-            store,
-            &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-        );
-        assert_eq!(label(&plan["rows"][0]), "web.source");
-
-        failed(store, &["env", "never-sync", "--env", "fix-web"], 2);
-        // A node's name marks it and each of its rows, changed, unchanged or at its default.
-        let whole = ok(store, &["env", "never-sync", "web", "--env", "fix-web"]);
-        let whole = labels(&whole["never_synced"]);
-        assert_eq!(whole.len(), 21);
-        for row in ["web", "web.env.APP_ENV", "web.source", "web.startCommand"] {
-            assert!(whole.contains(&row.to_owned()), "{row} in {whole:?}");
-        }
-        let missing = error(
-            store,
-            &["env", "never-sync", "api.env.KEY", "--env", "fix-web"],
-        );
-        assert_eq!(missing["code"], json!("not_found"));
     }
 }
 
@@ -3122,12 +3008,9 @@ fn an_agent_syncs_a_branch_into_its_parent_without_servers() {
         ok(store, &["project", "new", "shop"]);
         ok(store, &["service", "add", "web", "--image", "web:1"]);
         ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-        let plan_next = json!("ployz env sync --to --plan --env fix-web");
-        let nothing = error(store, &["env", "sync", "--to", "--env", "fix-web"]);
-        assert_eq!(nothing["code"], json!("conflict"));
-        assert_eq!(nothing["details"]["next"], plan_next);
-        failed(store, &["env", "sync", "--env", "fix-web"], 2);
-        failed(store, &["env", "sync", "--to", "--plan", "--close"], 2);
+        let nothing = ok(store, &["env", "sync", "--from", "fix-web"]);
+        assert_eq!(nothing["rows"], json!([]));
+        failed(store, &["env", "sync"], 2);
 
         ok(
             store,
@@ -3140,325 +3023,107 @@ fn an_agent_syncs_a_branch_into_its_parent_without_servers() {
                 "web.env.NEW=1",
             ],
         );
-        let plan = ok(
-            store,
-            &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-        );
+        let plan = ok(store, &["env", "sync", "--from", "fix-web", "--plan"]);
         assert_eq!(plan["into"]["name"], json!("production"));
-        let rows = plan["rows"].as_array().unwrap();
         assert_eq!(
             labels(&plan["rows"]),
             ["web.source", "web.env.DEBUG", "web.env.NEW"]
         );
+        let image = &plan["rows"][0];
+        assert_eq!(
+            (&image["text"], &image["ticked"], &image["change"]),
+            (
+                &json!("web source web:1 → web:2"),
+                &json!(true),
+                &json!("edited")
+            )
+        );
+        assert!(image["row"].as_str().unwrap().ends_with(":source"));
         let home = tempfile::tempdir().unwrap();
         let human = store
             .command(home.path())
-            .args(["env", "sync", "--to", "--plan", "--env", "fix-web"])
+            .args(["env", "sync", "--from", "fix-web", "--plan"])
             .output()
             .unwrap();
         assert!(human.status.success());
         let human = String::from_utf8(human.stdout).unwrap();
         assert!(
-            human.contains("\n  web (update)\n    web.image: \"web:1\" → \"web:2\"\n"),
+            human.contains("From fix-web into production:\n  web source web:1 → web:2\n"),
             "{human}"
         );
-        let image = &rows[0];
-        assert_eq!(
-            (
-                &image["node"],
-                &image["from"]["image"],
-                &image["into"]["image"]
-            ),
-            (&json!("web"), &json!("web:2"), &json!("web:1"))
-        );
-        assert_eq!(
-            (&image["ticked"], &image["change"]),
-            (&json!(true), &json!("changed"))
-        );
-        assert!(image["row"].as_str().unwrap().ends_with(":source"));
-        let version = plan["version"].as_str().unwrap();
-        assert_eq!(
-            plan["next"],
-            json!(format!(
-                "ployz env sync --to --version {version} --env fix-web"
-            ))
-        );
 
-        let stale = error(
-            store,
-            &[
-                "env",
-                "sync",
-                "--to",
-                "--env",
-                "fix-web",
-                "--version",
-                "0:0",
-            ],
-        );
-        assert_eq!(stale["code"], json!("conflict"));
-        assert_eq!(stale["details"]["next"], plan_next);
+        // Without a yes it asks, and an agent is told how to say yes.
+        let unasked = error(store, &["env", "sync", "--from", "fix-web"]);
+        assert_eq!(unasked["code"], json!("confirmation_required"));
+        assert_eq!(labels(&unasked["details"]["rows"]).len(), 3);
         let unknown = error(
             store,
-            &["env", "sync", "--to", "--env", "fix-web", "--only", "api"],
+            &["env", "sync", "--from", "fix-web", "--only", "api", "--yes"],
         );
-        assert_eq!(unknown["code"], json!("not_found"));
-        assert_eq!(unknown["details"]["next"], plan_next);
-        let sideways = error(
-            store,
-            &["env", "sync", "--to", "fix-web", "--env", "fix-web"],
-        );
-        assert_eq!(sideways["code"], json!("invalid_argument"));
+        assert_eq!(unknown["code"], json!("invalid_argument"));
+        let itself = error(store, &["env", "sync", "--from", "production", "--yes"]);
+        assert_eq!(itself["code"], json!("invalid_argument"));
 
-        // Everything under web but its DEBUG variable, which is offered again.
+        // Everything under web but its DEBUG variable, which stays offered.
         let synced = ok(
             store,
             &[
                 "env",
                 "sync",
-                "--to",
-                "production",
-                "--env",
+                "--from",
                 "fix-web",
                 "--only",
                 "web",
                 "--skip",
                 "web.env.DEBUG",
-                "--version",
-                version,
+                "--yes",
             ],
         );
-        assert_eq!(
-            (&synced["staged"], &synced["closing"]),
-            (&json!(["web"]), &json!(false))
-        );
-        assert!(synced.get("proposal").is_none());
+        assert_eq!(synced["staged"], json!(["web"]));
+        assert_eq!(labels(&synced["landed"]), ["web.source", "web.env.NEW"]);
+        assert_eq!(synced["clashed"], json!([]));
         assert_eq!(synced["next"], json!("ployz deploy --env production"));
         assert_eq!(
             ok(store, &["get", "web.image"])["settings"][0]["value"],
             json!("web:2")
         );
-        let plan = ok(
-            store,
-            &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-        );
+        let plan = ok(store, &["env", "sync", "--from", "fix-web", "--plan"]);
         assert_eq!(labels(&plan["rows"]), ["web.env.DEBUG"]);
-
-        // --close closes the Branch once it synced; it never ran, so it is gone.
-        let closed = ok(
-            store,
-            &["env", "sync", "--to", "--env", "fix-web", "--close"],
-        );
-        assert_eq!(closed["closing"], json!(true));
-        let listed = ok(store, &["env", "ls"]);
-        assert_eq!(listed["environments"].as_array().unwrap().len(), 1);
     }
 }
 
-/// `env sync --plan` reads as `ployz diff` does: each node under its name and what
-/// happens to it, a Config's files by name, and never a node as raw JSON.
+/// A removed command or flag names what replaced it instead of failing as unknown.
 #[test]
-fn a_sync_plan_reads_new_nodes_and_config_files_as_diff_does() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let from = file.path().to_str().unwrap();
-    for store in &targets() {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "web", "--image", "web:1"]);
-        ok(store, &["config", "add", "app", "--mount", "web:/etc/app"]);
-        ok(store, &["config", "put", "app", "app.yml", "--from", from]);
-        ok(
-            store,
-            &[
-                "env",
-                "branch",
-                "fix-web",
-                "--copy",
-                "web",
-                "--copy",
-                "configs.app",
-            ],
-        );
-        ok(
-            store,
-            &[
-                "config", "put", "app", "new.yml", "--from", from, "--env", "fix-web",
-            ],
-        );
-        ok(
-            store,
-            &[
-                "service", "add", "api", "--image", "api:1", "--env", "fix-web",
-            ],
-        );
-        ok(store, &["volume", "add", "data", "--env", "fix-web"]);
-        ok(store, &["config", "add", "extra", "--env", "fix-web"]);
-
-        let home = tempfile::tempdir().unwrap();
-        let human = store
-            .command(home.path())
-            .args(["env", "sync", "--to", "--plan", "--env", "fix-web"])
-            .output()
-            .unwrap();
-        assert!(human.status.success());
-        let human = String::from_utf8(human.stdout).unwrap();
-        let (_, rows) = human.split_once('\n').unwrap();
-        for block in [
-            "  app (update)\n    files: added new.yml (new)\n",
-            "  data (create)\n",
-            "  api (create)\n    api.image: null → \"api:1\"\n",
-            "  extra (create)\n",
-        ] {
-            assert!(rows.contains(block), "{rows}");
-        }
-        assert_eq!(rows.lines().count(), 6, "{rows}");
-    }
-}
-
-/// Node `name`'s header and rows in `text`, where headers sit at `indent` and rows
-/// two deeper, with that indent taken off.
-fn node_block(text: &str, name: &str, indent: usize) -> Vec<String> {
-    let header = format!("{:indent$}{name} (", "");
-    let row = format!("{:1$}", "", indent + 2);
-    text.lines()
-        .skip_while(|line| !line.starts_with(&header))
-        .enumerate()
-        .take_while(|(at, line)| *at == 0 || line.starts_with(&row))
-        .map(|(_, line)| line[indent..].to_owned())
-        .collect()
-}
-
-/// `fix-web`'s Sync plan into production, the Sync, and production's diff after it.
-fn plan_then_diff(store: &Target) -> (String, String) {
-    let home = tempfile::tempdir().unwrap();
-    let human = |args: &[&str]| {
-        let output = store.command(home.path()).args(args).output().unwrap();
-        assert!(output.status.success(), "{args:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let plan = human(&["env", "sync", "--to", "--plan", "--env", "fix-web"]);
-    let version = ok(
-        store,
-        &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-    )["version"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    ok(
-        store,
-        &[
-            "env",
-            "sync",
-            "--to",
-            "--env",
-            "fix-web",
-            "--version",
-            &version,
-        ],
-    );
-    (plan, human(&["diff"]))
-}
-
-/// A Service a Sync creates plans with the rows `diff` shows for it once it lands: its
-/// repository and the branch it carries apart, never its root directory.
-#[test]
-fn a_sync_plan_reads_a_new_repository_service_as_diff_does() {
-    // Only Cloud reads a repository.
-    let store = &Target::Cloud {
-        url: fake_cloud(),
-        token: "ployz_alice",
-    };
+fn what_the_old_sync_did_names_what_replaced_it() {
+    let store = &Target::Local(tempfile::tempdir().unwrap());
     ok(store, &["project", "new", "shop"]);
-    ok(store, &["service", "add", "web", "--image", "web:1"]);
-    ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-    ok(
-        store,
-        &[
-            "service",
-            "add",
-            "api",
-            "--repo",
-            "acme/web@dev",
-            "--env",
-            "fix-web",
-        ],
-    );
-    let (plan, diff) = plan_then_diff(store);
-    let planned = node_block(&plan, "api", 2);
-    assert_eq!(planned, node_block(&diff, "api", 0), "{plan}\n{diff}");
-    assert!(
-        planned.iter().any(|line| line.contains("api.branch")),
-        "{plan}"
-    );
-}
-
-/// A Config a Sync creates plans as `diff` shows it once it lands: by name alone, its
-/// files part of what it arrives as.
-#[test]
-fn a_sync_plan_reads_a_new_config_with_files_as_diff_does() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let from = file.path().to_str().unwrap();
-    for store in &targets() {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "web", "--image", "web:1"]);
-        ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-        ok(store, &["config", "add", "extra", "--env", "fix-web"]);
-        ok(
-            store,
-            &[
-                "config",
-                "put",
-                "extra",
-                "extra.yml",
-                "--from",
-                from,
-                "--env",
-                "fix-web",
-            ],
-        );
-        let (plan, diff) = plan_then_diff(store);
-        let planned = node_block(&plan, "extra", 2);
-        assert_eq!(planned, node_block(&diff, "extra", 0), "{plan}\n{diff}");
-        assert_eq!(planned, ["extra (create)"], "{plan}");
+    for (args, says) in [
+        (
+            &["env", "never-sync", "web.env.KEY"][..],
+            "--skip web.env.KEY",
+        ),
+        (
+            &["env", "sync", "--to"][..],
+            "ployz env sync --from ENV --env INTO",
+        ),
+        (
+            &["env", "sync", "--take", "production"][..],
+            "ployz env sync --from PARENT",
+        ),
+        (&["env", "sync", "--undo", "x"][..], "ployz discard PATH"),
+        (
+            &["env", "sync", "--from", "x", "--close"][..],
+            "ployz env rm ENV",
+        ),
+        (
+            &["env", "sync", "--from", "x", "--version", "1:1"][..],
+            "keeps out any that moved since",
+        ),
+    ] {
+        let refused = failed(store, args, 2);
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains(says), "{args:?}: {message}");
     }
-}
-
-/// A Service a Sync creates hides its rows, as `diff` does, but never the warnings they
-/// carry: a secret it arrives without is named under it.
-#[test]
-fn a_sync_plan_warns_of_a_new_services_missing_secret() {
-    let store = &cloud_target();
-    ok(store, &["project", "new", "shop"]);
-    ok(store, &["service", "add", "web", "--image", "web:1"]);
-    ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-    ok(
-        store,
-        &[
-            "service", "add", "api", "--image", "api:1", "--env", "fix-web",
-        ],
-    );
-    let (code, set) = ployz_with_stdin(
-        store,
-        &["set", "api.env.API_KEY", "--secret", "--env", "fix-web"],
-        "test-key\n",
-    );
-    assert_eq!(code, Some(0), "{set}");
-    let home = tempfile::tempdir().unwrap();
-    let human = store
-        .command(home.path())
-        .args(["env", "sync", "--to", "--plan", "--env", "fix-web"])
-        .output()
-        .unwrap();
-    assert!(human.status.success());
-    let human = String::from_utf8(human.stdout).unwrap();
-    assert_eq!(
-        node_block(&human, "api", 2),
-        [
-            "api (create)",
-            "  api.image: null → \"api:1\"",
-            "  api.env.API_KEY (production lacks this secret: it arrives Not set)",
-        ],
-        "{human}"
-    );
 }
 
 #[test]
@@ -3469,15 +3134,13 @@ fn an_agent_syncs_between_any_two_environments_of_a_project() {
         ok(store, &["env", "new", "staging"]);
         ok(store, &["env", "branch", "fix-a", "--copy", "web"]);
         ok(store, &["env", "branch", "fix-b", "--copy", "web"]);
-        failed(
-            store,
-            &["env", "sync", "--to", "fix-b", "--from", "fix-a"],
-            2,
-        );
 
         // Sideways, into a sibling.
         ok(store, &["set", "--env", "fix-a", "web.image=web:2"]);
-        let synced = ok(store, &["env", "sync", "--to", "fix-b", "--env", "fix-a"]);
+        let synced = ok(
+            store,
+            &["env", "sync", "--from", "fix-a", "--env", "fix-b", "--yes"],
+        );
         assert_eq!(synced["into"]["name"], json!("fix-b"));
         assert_eq!(synced["next"], json!("ployz deploy --env fix-b"));
         assert_eq!(
@@ -3486,7 +3149,6 @@ fn an_agent_syncs_between_any_two_environments_of_a_project() {
         );
 
         // Between two roots, from where the command runs.
-        let plan_next = json!("ployz env sync --from production --plan --env staging");
         let plan = ok(
             store,
             &[
@@ -3504,27 +3166,7 @@ fn an_agent_syncs_between_any_two_environments_of_a_project() {
             (&json!("production"), &json!("staging"))
         );
         assert_eq!(label(&plan["rows"][0]), "web");
-        let version = plan["version"].as_str().unwrap();
-        assert_eq!(
-            plan["next"],
-            json!(format!(
-                "ployz env sync --from production --version {version} --env staging"
-            ))
-        );
-        let stale = error(
-            store,
-            &[
-                "env",
-                "sync",
-                "--from",
-                "production",
-                "--env",
-                "staging",
-                "--version",
-                "0:0",
-            ],
-        );
-        assert_eq!(stale["details"]["next"], plan_next);
+        assert_eq!(plan["rows"][0]["text"], json!("Service web"));
         let synced = ok(
             store,
             &[
@@ -3534,21 +3176,13 @@ fn an_agent_syncs_between_any_two_environments_of_a_project() {
                 "production",
                 "--env",
                 "staging",
-                "--version",
-                version,
+                "--yes",
             ],
         );
         assert_eq!(synced["staged"], json!(["web"]));
         assert_eq!(
             ok(store, &["get", "web.image", "--env", "staging"])["settings"][0]["value"],
             json!("web:1")
-        );
-
-        // A root names where it syncs.
-        let rootless = error(store, &["env", "sync", "--to"]);
-        assert_eq!(
-            rootless["details"]["next"],
-            json!("ployz env sync --to ENV --project shop --env production")
         );
     }
 }
@@ -5984,20 +5618,18 @@ fn a_synced_secret_arrives_not_set_and_never_blocks_a_deploy() {
         "test-key\n",
     );
     assert_eq!(code, Some(0), "{set}");
-    let plan = ok(
-        store,
-        &["env", "sync", "--to", "--plan", "--env", "fix-web"],
-    );
+    let plan = ok(store, &["env", "sync", "--from", "fix-web", "--plan"]);
     let row = &plan["rows"][0];
     assert_eq!(
-        (label(row), &row["from"], &row["secret"]),
+        (label(row), &row["from"], &row["secret"], &row["text"]),
         (
             "web.env.API_KEY".to_owned(),
             &json!({ "secret": true }),
-            &json!({})
+            &json!(true),
+            &json!("web API_KEY: secret, value not shown")
         )
     );
-    ok(store, &["env", "sync", "--to", "--env", "fix-web"]);
+    ok(store, &["env", "sync", "--from", "fix-web", "--yes"]);
 
     // Not set, it never blocks: production's Deploy is admitted and skips it.
     let (_, deployed) = ployz(Some(store), &["deploy"]);
@@ -6013,7 +5645,7 @@ fn a_synced_secret_arrives_not_set_and_never_blocks_a_deploy() {
     let other = ["set", "web.env.OTHER_KEY", "--secret", "--env", "fix-key"];
     let (code, set) = ployz_with_stdin(store, &other, "branch-key\n");
     assert_eq!(code, Some(0), "{set}");
-    let to = ["env", "sync", "--to", "--env", "fix-key"];
+    let to = ["env", "sync", "--from", "fix-key", "--yes"];
     let (code, short) = ployz_with_stdin(
         store,
         &[
@@ -6396,71 +6028,7 @@ fn applied(store: &Target, environment: &str) {
 }
 
 #[test]
-fn a_branch_follows_its_parent_and_diff_shows_where_changes_came_from_and_the_hints() {
-    fn succeeding(store: &std::sync::Arc<ConfigStore>, written: &Written) {
-        if let Written::Deployment(admitted) = written {
-            succeed(store, &admitted.id);
-        }
-    }
-    let targets = [
-        Target::Local(tempfile::tempdir().unwrap()),
-        Target::Cloud {
-            url: fake_cloud_with_dispatch(succeeding),
-            token: "ployz_alice",
-        },
-    ];
-    for store in &targets {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "web", "--image", "web:1"]);
-        applied(store, "production");
-        ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-        // fix-web's own, undeployed change; production changes it too, and adds one.
-        ok(store, &["set", "web.image=web:mine", "--env", "fix-web"]);
-        ok(store, &["set", "web.image=web:2"]);
-        ok(store, &["set", "web.env.NEW=1"]);
-        applied(store, "production");
-
-        let diff = ok(store, &["diff", "--env", "fix-web"]);
-        assert_eq!(labels(&diff["incoming"]), ["web.env.NEW"], "{diff}");
-        assert_eq!(diff["incoming"][0]["from"], json!("production"));
-        assert_eq!(labels(&diff["follow_hints"]), ["web.source"]);
-        assert_eq!(
-            (
-                &diff["follow_hints"][0]["from"],
-                &diff["follow_hints"][0]["value"]["image"]
-            ),
-            (&json!("production"), &json!("web:2"))
-        );
-        let took = ok(
-            store,
-            &[
-                "env",
-                "sync",
-                "--take",
-                "production",
-                "--only",
-                "web.source",
-                "--env",
-                "fix-web",
-            ],
-        );
-        assert_eq!(took["into"]["name"], json!("fix-web"));
-        assert_eq!(took["next"], json!("ployz deploy --env fix-web"));
-        assert_eq!(
-            ok(store, &["diff", "--env", "fix-web"])["follow_hints"],
-            json!([])
-        );
-        let gone = error(
-            store,
-            &["env", "sync", "--take", "production", "--env", "fix-web"],
-        );
-        assert_eq!(gone["code"], json!("conflict"));
-        assert_eq!(gone["details"]["next"], json!("ployz diff --env fix-web"));
-    }
-}
-
-#[test]
-fn diff_escapes_what_would_steer_the_terminal_in_follow_hints_and_file_names() {
+fn diff_and_sync_escape_what_would_steer_the_terminal() {
     fn succeeding(store: &std::sync::Arc<ConfigStore>, written: &Written) {
         if let Written::Deployment(admitted) = written {
             succeed(store, &admitted.id);
@@ -6481,9 +6049,10 @@ fn diff_escapes_what_would_steer_the_terminal_in_follow_hints_and_file_names() {
         ok(store, &["set", "web.env.MSG=one"]);
         applied(store, "production");
         ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
-        ok(store, &["set", "web.env.MSG=mine", "--env", "fix-web"]);
-        ok(store, &["set", "web.env.MSG=hi\u{202E}evil"]);
-        applied(store, "production");
+        ok(
+            store,
+            &["set", "web.env.MSG=hi\u{202E}evil", "--env", "fix-web"],
+        );
         ok(store, &["config", "add", "cfg", "--env", "fix-web"]);
         for name in ["safe\u{202E}evil.txt", "line\u{2028}break.txt"] {
             ok(
@@ -6503,11 +6072,15 @@ fn diff_escapes_what_would_steer_the_terminal_in_follow_hints_and_file_names() {
         assert!(output.status.success());
         let human = String::from_utf8(output.stdout).unwrap();
         assert!(!human.contains(['\u{202E}', '\u{2028}']), "{human}");
-        assert!(
-            human
-                .contains(r#"production deployed web.env.MSG = "hi\u{202e}evil", not staged here"#),
-            "{human}"
-        );
+        let output = store
+            .command(home.path())
+            .args(["env", "sync", "--from", "fix-web", "--plan"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let plan = String::from_utf8(output.stdout).unwrap();
+        assert!(!plan.contains(['\u{202E}', '\u{2028}']), "{plan}");
+        assert!(plan.contains(r"web MSG one → hi\u{202e}evil"), "{plan}");
         assert!(
             human.contains(r"files: added safe\u{202e}evil.txt"),
             "{human}"
@@ -7240,39 +6813,31 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
         ..Approvals::asking()
     });
     ok(&target, &["env", "branch", "fix-web", "--copy", "web"]);
+    ok(
+        &target,
+        &[
+            "set",
+            "web.image=web:2",
+            "web.env.DEBUG=1",
+            "--env",
+            "fix-web",
+        ],
+    );
     for (args, retry) in [
         (
             &[
                 "env",
                 "sync",
-                "--to",
-                "--env",
+                "--from",
                 "fix-web",
+                "--yes",
                 "--only",
                 "web",
                 "--skip",
                 "web.env.DEBUG",
-                "--close",
             ][..],
-            "ployz --json --why '<REASON>' env sync --env fix-web --only web --skip web.env.DEBUG --close \
-             --approval 3:abc --to",
-        ),
-        (
-            &["env", "sync", "--from", "fix-web", "--version", REVIEWED],
-            "ployz --json --why '<REASON>' env sync --from fix-web --version 3:1:0.1 --approval 3:abc",
-        ),
-        (
-            &[
-                "env",
-                "sync",
-                "--take",
-                "production",
-                "--only",
-                "web",
-                "--env",
-                "fix-web",
-            ],
-            "ployz --json --why '<REASON>' env sync --take production --only web --env fix-web --approval 3:abc",
+            "ployz --json --why '<REASON>' env sync --from fix-web --yes --only web --skip web.env.DEBUG \
+             --approval 3:abc",
         ),
         (
             &[
@@ -7300,17 +6865,12 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
         let again = &again["error"];
         assert_eq!(again["code"], json!("approval_required"), "{again}");
         assert_eq!(again["details"]["retry"], json!(retry), "{retry}");
-        // The retry sends the same request, but for a Sync's receipt, new each run.
+        // The retry sends the same request.
         let gated = approvals.gated.lock().unwrap();
         let [.., first, retried] = gated.as_slice() else {
             panic!("{args:?} didn't reach Cloud twice")
         };
-        let receipt = |command: &Value| {
-            let mut command = command.clone();
-            command.as_object_mut().unwrap().remove("id");
-            command
-        };
-        assert_eq!(receipt(retried), receipt(first), "{args:?}");
+        assert_eq!(retried, first, "{args:?}");
     }
 }
 
@@ -7325,9 +6885,9 @@ fn a_sync_that_gives_a_secret_names_its_row_in_the_retry_and_never_the_value() {
     let sync = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-web",
+        "--yes",
         "--value",
         "web.env.API_KEY",
     ];
@@ -7343,7 +6903,7 @@ fn a_sync_that_gives_a_secret_names_its_row_in_the_retry_and_never_the_value() {
     let retry = refused["error"]["details"]["retry"].as_str().unwrap();
     assert_eq!(
         retry,
-        "ployz --json --why '<REASON>' env sync --env fix-web --value web.env.API_KEY --to"
+        "ployz --json --why '<REASON>' env sync --from fix-web --yes --value web.env.API_KEY"
     );
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(
@@ -8358,9 +7918,9 @@ fn a_patch_or_secret_values_past_the_cli_read_bound_are_refused() {
     let sync = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-key",
+        "--yes",
         "--value",
         "web.env.OTHER_KEY",
     ];
@@ -8608,9 +8168,9 @@ fn stdin_that_is_not_text_is_refused_in_each_readers_own_words() {
     let args = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-key",
+        "--yes",
         "--value",
         "web.env.OTHER_KEY",
     ];
@@ -8958,7 +8518,7 @@ fn env_sync_sealed_values_are_sealed_in_the_cli_for_the_receiver() {
     assert_eq!(code, Some(0), "{set}");
     let branch_sealed = sealed_in_writes(&cloud)["OTHER_KEY"].clone();
 
-    let to = ["env", "sync", "--to", "--env", "fix-key"];
+    let to = ["env", "sync", "--from", "fix-key", "--yes"];
     let (code, synced) = ployz_with_stdin(
         &cloud,
         &[&to[..], &["--value", "web.env.OTHER_KEY"]].concat(),
@@ -9090,9 +8650,9 @@ fn env_sync_refuses_to_seal_a_generator() {
     let args = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-key",
+        "--yes",
         "--value",
         "web.env.OTHER_KEY",
     ];
@@ -9111,9 +8671,9 @@ fn env_sync_refuses_an_empty_value_before_sealing_it() {
     let args = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-key",
+        "--yes",
         "--value",
         "web.env.OTHER_KEY",
     ];
@@ -9129,31 +8689,6 @@ fn env_sync_refuses_an_empty_value_before_sealing_it() {
             .is_some_and(|row| row.ends_with(":variables.OTHER_KEY")),
         "{refused}"
     );
-    assert_eq!(written, 0);
-}
-
-#[test]
-fn env_sync_with_a_value_at_a_stale_version_names_the_plan() {
-    let args = [
-        "env",
-        "sync",
-        "--to",
-        "--env",
-        "fix-key",
-        "--version",
-        "0:0",
-        "--value",
-        "web.env.OTHER_KEY",
-    ];
-    let stdin = "given-key\n";
-    let (code, refused, written, _) = refused_by(branch_with_a_new_secret, &args, stdin);
-    assert_eq!(code, Some(1), "{refused}");
-    assert_eq!(refused["error"]["code"], json!("conflict"), "{refused}");
-    assert_eq!(
-        refused["error"]["details"]["next"],
-        json!("ployz env sync --to --plan --env fix-key")
-    );
-    assert!(refused["error"]["details"]["version"].is_string());
     assert_eq!(written, 0);
 }
 
@@ -9235,9 +8770,9 @@ fn env_sync_with_a_value_for_a_service_the_sync_brings_names_the_set_after_it() 
     let args = [
         "env",
         "sync",
-        "--to",
-        "--env",
+        "--from",
         "fix-key",
+        "--yes",
         "--value",
         "api.env.KEY",
     ];

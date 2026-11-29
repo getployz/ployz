@@ -14,7 +14,7 @@ use ployz_core::{
 };
 use ployz_store::{
     BranchName, EnvironmentName, PlainValue, ProjectName, RegionName, RepositoryName,
-    ReviewVersion, SettingPath, SyncId, VolumeName,
+    ReviewVersion, SettingPath, VolumeName,
 };
 use serde::Serialize;
 use url::Url;
@@ -379,7 +379,6 @@ public!(
     RegionName,
     RepositoryName,
     ReviewVersion,
-    SyncId,
     TrashId,
     VolumeName,
     SettingPath,

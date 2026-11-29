@@ -1,15 +1,12 @@
-//! Branches: create one, sync changes between two Environments of a Project (or undo a
-//! Sync, or take a hint), copy a Live Node into it, keep it.
+//! Branches: create one, sync changes between two Environments of a Project, copy a
+//! Live Node into it, keep it.
 
 use crate::ui::Next;
 use clap::ArgMatches;
-use ployz_core::Hint;
-use ployz_core::config::{ChangeKind, ReviewLifecycleKind, ServiceSettingChange};
 use ployz_store::{
-    Branched, CopyNode, CreateBranch, DeploymentId, DiffQuery, EnvironmentId, EnvironmentName,
-    EnvironmentRef, EnvironmentSummary, HintSource, KeepBranch, NodeName, NotSetVariable,
-    ProjectName, RowRef, ServicesQuery, SourceKind, SyncChange, SyncChanges, SyncId, SyncQuery,
-    SyncRow, SyncView, Synced, Take, Taken, UndoSync, Undone,
+    Branched, CopyNode, CreateBranch, DeploymentId, EnvironmentId, EnvironmentName, EnvironmentRef,
+    EnvironmentSummary, KeepBranch, NotSetVariable, ProjectName, ServicesQuery, SourceKind,
+    SyncChanges, SyncQuery, SyncRow, SyncView, Synced,
 };
 
 use super::super::config::expected;
@@ -66,28 +63,11 @@ fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static str {
     if sourceless { "up" } else { "deploy" }
 }
 
-/// `env sync`: with `--plan` the rows and their version, else the Sync of the rows
-/// `--only` and `--skip` name, at the version read first unless `--version`.
+/// `env sync --from ENV`: compare ENV with this Environment, show the rows it would
+/// bring in, and on a yes stage them here. `--only` and `--skip` narrow the rows;
+/// `--plan` shows them and syncs nothing.
 pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
-    let named = |flag: &str| {
-        matches
-            .get_one::<String>(flag)
-            .map(|name| {
-                Ok::<_, Error>(EnvironmentRef {
-                    project: project(matches)?,
-                    environment: Some(EnvironmentName::parse(name.as_str())?),
-                })
-            })
-            .transpose()
-    };
-    let here = store::environment(matches)?;
-    if let Some(source) = matches.get_one::<String>("take") {
-        return take(root, source, here);
-    }
-    if let Some(sync) = matches.get_one::<String>("undo") {
-        return undo(root, sync);
-    }
     let secrets = !super::super::string_values(matches, "value").is_empty();
     if secrets && matches.get_one::<String>("approval").is_some() {
         return Err(Error::usage(
@@ -95,66 +75,85 @@ pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
              stdin. Run the sync without --approval and without --json: it asks yes or no.",
         ));
     }
-    let query = match named("from")? {
-        Some(from) => SyncQuery {
-            from,
-            into: Some(here),
+    let query = SyncQuery {
+        from: EnvironmentRef {
+            project: project(matches)?,
+            environment: Some(EnvironmentName::parse(required(matches, "from")?)?),
         },
-        None => SyncQuery {
-            from: here,
-            into: named("to")?,
-        },
+        into: store::environment(matches)?,
     };
-    let words = sync_words(matches);
     let store = store(root)?.reads_secrets(secrets);
     let view = store.read(&query)?;
-    if matches.get_flag("plan") {
-        return sync_plan(matches, &words, &view);
+    let rows = picked(matches, &view)?;
+    if matches.get_flag("plan") || rows.is_empty() {
+        return plan_out(&view, &rows);
     }
-    // Names resolve against the rows read now; a stale --version is refused anyway.
-    let plan_next = || store::next(matches, &[words.as_slice(), &["--plan"]].concat());
-    let refs = |flag: &str| -> Vec<RowRef> {
-        super::super::string_values(matches, flag)
-            .iter()
-            .map(|asked| asked.as_str().into())
-            .collect()
-    };
-    let values = secret_values(matches)?
-        .into_iter()
-        .map(|(asked, value)| (asked.as_str().into(), value.into()))
-        .collect();
+    if !matches.get_flag("yes") {
+        if !crate::ui::json() {
+            rows_out(&view, &rows);
+        }
+        let question = format!(
+            "Sync {} from {} into {}?",
+            count(rows.len()),
+            view.from.name,
+            view.into.name
+        );
+        crate::ui::confirm(
+            &question,
+            || {
+                Error::detailed(
+                    ployz_core::RpcErrorCode::ConfirmationRequired,
+                    format!("{question} needs a yes. Nothing changed."),
+                    serde_json::json!({ "rows": rows }),
+                )
+                .hint(crate::cli::Rerun::again(root).switch("yes"))
+            },
+            "Nothing synced.",
+        )?;
+    }
     let request = SyncChanges {
         from: query.from,
         into: query.into,
-        close_after: matches.get_flag("close"),
-        version: matches
-            .get_one::<String>("version")
-            .cloned()
-            .unwrap_or(view.version),
-        picks: Some(refs("only")).filter(|only| !only.is_empty()),
-        skip: refs("skip"),
-        values,
-        // One receipt for this run: a retry of the same request replays, not repeats.
-        id: Some(SyncId::parse(uuid::Uuid::new_v4().to_string())?),
+        rows: rows.iter().map(|row| row.pick()).collect(),
+        values: secret_values(matches)?
+            .into_iter()
+            .map(|(asked, value)| (asked.as_str().into(), value.into()))
+            .collect(),
     };
-    // Stale, nothing to sync, or no such row: the plan shows what there is now.
-    // Sealing resolves the rows and version as the write does, so it fails the same.
-    let fail = |error| {
-        store.fail(store::with_next(
-            error,
-            |refusal| {
-                ployz_store::carries_plan_version(&refusal.details)
-                    || matches!(
-                        refusal.code,
-                        ployz_core::RpcErrorCode::NotFound | ployz_core::RpcErrorCode::Ambiguous
-                    )
-            },
-            plan_next,
-        ))
-    };
+    let fail = |error: StoreCallError| store.fail(error);
     let request = store.seal_sync_values(request, fail)?;
     let synced = store.try_write(&request).map_err(fail)?;
     synced_out(matches, &synced)
+}
+
+/// The rows `--only` names (a row, or every row under a prefix such as `web` or
+/// `web.env`), less those `--skip` names; every row when neither is given.
+fn picked<'view>(
+    matches: &ArgMatches,
+    view: &'view SyncView,
+) -> Result<Vec<&'view SyncRow>, Error> {
+    let only = super::super::string_values(matches, "only");
+    let skip = super::super::string_values(matches, "skip");
+    let names = |row: &SyncRow, asked: &str| {
+        let label = row.at.to_string();
+        label == asked
+            || label.starts_with(&format!("{asked}."))
+            || row.at.row().to_string() == asked
+    };
+    for asked in only.iter().chain(&skip) {
+        if !view.rows.iter().any(|row| names(row, asked)) {
+            return Err(Error::usage(format!(
+                "Nothing to sync is named {asked}. Run `ployz env sync --from {} --plan` to list the rows.",
+                view.from.name
+            )));
+        }
+    }
+    Ok(view
+        .rows
+        .iter()
+        .filter(|row| only.is_empty() || only.iter().any(|asked| names(row, asked)))
+        .filter(|row| !skip.iter().any(|asked| names(row, asked)))
+        .collect())
 }
 
 /// `--value ROW` names, each with its secret value: one line of stdin per name, in
@@ -177,304 +176,105 @@ fn secret_values(matches: &ArgMatches) -> Result<Vec<(String, String)>, Error> {
         .collect()
 }
 
-/// `env sync --undo SYNC`: undo a Sync, or withdraw its offer.
-fn undo(root: &ArgMatches, sync: &str) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let request = UndoSync {
-        sync: SyncId::parse(sync)
-            .map_err(|_| Error::usage("Expected --undo SYNC to be the ID a Sync printed"))?,
-    };
-    let undone: Undone = store(root)?.write(&request)?;
-    let into = &undone.into;
-    let followed = Next::new(
-        &undone,
-        Some(in_project(matches, &["diff", "--env", into.name.as_str()])),
-    );
-    crate::ui::finish(&followed, || {
-        crate::ui::stream(format_args!(
-            "Undid Sync {} in {}/{}.",
-            request.sync, into.project, into.name
-        ));
-        followed.say();
-    })
-}
-
-/// `env sync --take PARENT`: stage the hints (or those `--only` names) that the
-/// Parent named `PARENT` left in `into`.
-fn take(root: &ArgMatches, source: &str, into: EnvironmentRef) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let from = EnvironmentName::parse(source)
-        .map(HintSource::Parent)
-        .map_err(|_| Error::usage("Expected --take PARENT to be the Parent's name"))?;
-    let rows: Vec<RowRef> = super::super::string_values(matches, "only")
-        .iter()
-        .map(|asked| asked.as_str().into())
-        .collect();
-    let store = store(root)?;
-    // The hints were read at this version, else at the diff's now.
-    let version = match matches.get_one::<String>("version") {
-        Some(version) => version.clone(),
-        None => {
-            store
-                .read(&DiffQuery {
-                    environment: into.clone(),
-                })?
-                .version
-        }
-    };
-    let request = Take {
-        from,
-        into: Some(into),
-        rows: (!rows.is_empty()).then_some(rows),
-        version,
-    };
-    let taken = store
-        .try_write(&request)
-        .map_err(|error| store.fail(store::with_refresh_hint(error, matches, "diff")))?;
-    taken_out(matches, &taken)
-}
-
-/// What a take staged, and `deploy` of where it landed.
-fn taken_out(matches: &ArgMatches, taken: &Taken) -> Result<(), Error> {
-    let into = &taken.into;
-    let next = (!taken.staged.is_empty())
-        .then(|| in_project(matches, &["deploy", "--env", into.name.as_str()]));
-    let followed = Next::new(taken, next);
-    crate::ui::finish(&followed, || {
-        let into = into.to_string();
-        crate::ui::stream(format_args!(
-            "Took {}'s value into {into}.",
-            taken.from.name
-        ));
-        if !taken.staged.is_empty() {
-            crate::ui::stream(format_args!(
-                "Staged: {}",
-                crate::handlers::joined(&taken.staged)
-            ));
-        }
-        followed.say();
-    })
-}
-
-/// `env sync --to [ENV]` or `env sync --from ENV`, as given.
-fn sync_words(matches: &ArgMatches) -> Vec<&str> {
-    [&["env", "sync"][..], &sync_target(matches)].concat()
-}
-
-/// `--to [ENV]` or `--from ENV`, as given.
-fn sync_target(matches: &ArgMatches) -> Vec<&str> {
-    match matches.get_one::<String>("from") {
-        Some(from) => vec!["--from", from.as_str()],
-        None => {
-            let mut words = vec!["--to"];
-            words.extend(matches.get_one::<String>("to").map(String::as_str));
-            words
-        }
+/// `1 change`, `3 changes`.
+fn count(rows: usize) -> String {
+    match rows {
+        1 => "1 change".to_owned(),
+        rows => format!("{rows} changes"),
     }
 }
 
-fn sync_plan(matches: &ArgMatches, words: &[&str], view: &SyncView) -> Result<(), Error> {
-    let next = (!view.rows.is_empty()).then(|| {
-        store::next(
-            matches,
-            &[words, &["--version", view.version.as_str()]].concat(),
-        )
-    });
-    crate::ui::finish(&Next::new(view, next), || {
-        crate::ui::stream(format_args!(
-            "{} → {} (version {}):",
-            view.from.name, view.into.name, view.version
-        ));
-        if view.rows.is_empty() {
-            crate::ui::stream(format_args!("  nothing to sync"));
-        }
-        for (node, rows) in by_node(&view.rows) {
-            let whole = rows.iter().find(|row| row.at.name().is_none());
-            let lifecycle = match whole {
-                Some(row) if row.into.is_null() => ReviewLifecycleKind::Create,
-                Some(row) if row.from.is_null() => ReviewLifecycleKind::Delete,
-                _ => ReviewLifecycleKind::Update,
-            };
-            // A node it creates is new throughout, as its header says.
-            let created = lifecycle == ReviewLifecycleKind::Create;
-            crate::ui::stream(format_args!(
-                "  {} ({}){}",
-                node_name(node),
-                store::word(&lifecycle),
-                whole.map_or_else(String::new, |row| sync_notes(view, row, created))
-            ));
-            // A node it creates lands as its introduction, so `diff` shows only its source;
-            // a row in it still names what it warns of.
-            if let (true, Some(whole)) = (created, whole) {
-                for line in created_lines(whole) {
-                    crate::ui::stream(format_args!("    {line}"));
-                }
-                for row in rows.iter().filter(|row| row.at.name().is_some()) {
-                    let notes = sync_notes(view, row, true);
-                    if !notes.is_empty() {
-                        crate::ui::stream(format_args!(
-                            "    {}{notes}",
-                            crate::ui::escaped(&row.at.to_string())
-                        ));
-                    }
-                }
-                continue;
-            }
-            for row in rows.iter().filter(|row| row.at.name().is_some()) {
-                let notes = sync_notes(view, row, false);
-                for line in sync_lines(row) {
-                    crate::ui::stream(format_args!("    {line}{notes}"));
-                }
-            }
-        }
-        for row in &view.never_synced {
-            let sides: std::collections::BTreeSet<_> = row
-                .marks
-                .iter()
-                .map(|mark| mark.environment.as_str())
-                .collect();
-            crate::ui::stream(format_args!(
-                "  {}: never synced (marked in {})",
-                row.at,
-                Vec::from_iter(sides).join(", ")
-            ));
-        }
-    })
-}
-
-/// `rows` under the node each is in, in the order the nodes first appear.
-fn by_node(rows: &[SyncRow]) -> Vec<(&NodeName, Vec<&SyncRow>)> {
-    let mut nodes: Vec<(&NodeName, Vec<&SyncRow>)> = Vec::new();
+/// The rows as the Store words them, one a line, each under its row name.
+fn rows_out(view: &SyncView, rows: &[&SyncRow]) {
+    crate::ui::stream(format_args!(
+        "From {} into {}:",
+        view.from.name, view.into.name
+    ));
     for row in rows {
-        match nodes.iter_mut().find(|(node, _)| *node == row.at.node()) {
-            Some((_, rows)) => rows.push(row),
-            None => nodes.push((row.at.node(), vec![row])),
+        crate::ui::stream(crate::ui::escaped(&format!("  {}", row.text)));
+    }
+}
+
+/// `--plan`, or nothing to sync: the rows, and the sync that brings them in.
+fn plan_out(view: &SyncView, rows: &[&SyncRow]) -> Result<(), Error> {
+    #[derive(serde::Serialize)]
+    struct Plan<'a> {
+        from: &'a EnvironmentSummary,
+        into: &'a EnvironmentSummary,
+        rows: &'a [&'a SyncRow],
+    }
+    let shown = Plan {
+        from: &view.from,
+        into: &view.into,
+        rows,
+    };
+    crate::ui::finish(&shown, || {
+        if rows.is_empty() {
+            crate::ui::stream(format_args!(
+                "{} already has everything {} has to sync.",
+                view.into.name, view.from.name
+            ));
+            return;
         }
-    }
-    nodes
+        rows_out(view, rows);
+    })
 }
 
-/// A node by its name alone, as `diff` heads its changes.
-fn node_name(node: &NodeName) -> String {
-    match node {
-        NodeName::Service(service) => service.to_string(),
-        NodeName::Volume(volume) => volume.to_string(),
-        NodeName::Config(config) => config.to_string(),
-    }
-}
-
-/// What a row's line adds in brackets: whether it syncs, and what it overwrites or lacks.
-fn sync_notes(view: &SyncView, row: &SyncRow, created: bool) -> String {
-    let mut notes = Vec::new();
-    if !row.ticked {
-        notes.push("left out unless picked".to_owned());
-    }
-    match row.change {
-        SyncChange::Conflict => notes.push(format!("{} changed it too", view.into.name)),
-        SyncChange::New if !created => notes.push("new".to_owned()),
-        SyncChange::New | SyncChange::Changed => {}
-    }
-    if row.secret.is_some() {
-        notes.push(format!(
-            "{} lacks this secret: it arrives Not set",
-            view.into.name
-        ));
-    }
-    match notes.is_empty() {
-        true => String::new(),
-        false => format!(" ({})", notes.join(", ")),
-    }
-}
-
-/// A Sync row as `diff` reads the change it stages in the receiver, a Config's fields by name.
-fn sync_lines(row: &SyncRow) -> Vec<String> {
-    match (row.at.node(), row.at.name()) {
-        (NodeName::Config(_), Some(field)) => {
-            vec![store::config_field_changed(field, &row.into, &row.from)]
-        }
-        _ => store::changed(
-            &setting_change(row.at.to_string(), row.into.clone(), row.from.clone()),
-            &[],
-        ),
-    }
-}
-
-/// What `diff` shows under a node a Sync creates once it lands: a Service's source.
-fn created_lines(whole: &SyncRow) -> Vec<String> {
-    let NodeName::Service(service) = whole.at.node() else {
-        return Vec::new();
-    };
-    let lineage = whole.at.row().lineage();
-    let Ok(source) = ployz_core::config::arriving_source(lineage, &whole.from) else {
-        return Vec::new();
-    };
-    ployz_store::introduced_source(service.as_str(), lineage, &source)
-        .iter()
-        .flat_map(|row| store::changed(row, &[]))
-        .collect()
-}
-
-/// The Setting change that moves `before` to `after` at `path`.
-fn setting_change(
-    path: String,
-    before: serde_json::Value,
-    after: serde_json::Value,
-) -> ServiceSettingChange {
-    let kind = match (before.is_null(), after.is_null()) {
-        (true, _) => ChangeKind::Add,
-        (_, true) => ChangeKind::Remove,
-        _ => ChangeKind::Update,
-    };
-    ServiceSettingChange {
-        path,
-        config_name: None,
-        hostnames: None,
-        kind,
-        before,
-        after,
-        can_restore: false,
-        row: None,
-    }
-}
-
-/// [`Synced`] without its proposal: that is the Dashboard's to Remove, while here a
-/// Sync is undone by its id.
-#[derive(serde::Serialize)]
-struct SyncedView<'a> {
-    sync: &'a SyncId,
-    from: &'a EnvironmentSummary,
-    into: &'a EnvironmentSummary,
-    staged: &'a [NodeName],
-    closing: bool,
-}
-
-/// What a Sync did, and `deploy` of where it landed when it staged something.
+/// What landed, what changed since it was shown, and `deploy` of where it landed.
 fn synced_out(matches: &ArgMatches, synced: &Synced) -> Result<(), Error> {
     let into = &synced.into;
-    let next = (!synced.staged.is_empty())
+    let next = (!synced.landed.is_empty())
         .then(|| in_project(matches, &["deploy", "--env", into.name.as_str()]));
-    let view = SyncedView {
-        sync: &synced.sync,
-        from: &synced.from,
-        into,
-        staged: &synced.staged,
-        closing: synced.closing,
-    };
-    let followed = Next::new(&view, next);
+    let followed = Next::new(synced, next);
     crate::ui::finish(&followed, || {
-        let (from, into) = (&synced.from.name, into.to_string());
-        let undo = in_project(matches, &["env", "sync", "--undo", synced.sync.as_str()]);
-        crate::ui::stream(format_args!("Synced {from} → {into}."));
-        if !synced.staged.is_empty() {
+        let from = &synced.from.name;
+        if !synced.landed.is_empty() {
             crate::ui::stream(format_args!(
-                "Staged: {}",
-                crate::handlers::joined(&synced.staged)
+                "Synced {} from {from} into {into}. Nothing is deployed yet:",
+                count(synced.landed.len())
+            ));
+            for row in &synced.landed {
+                crate::ui::stream(crate::ui::escaped(&format!("  {}", row.text)));
+            }
+        }
+        if !synced.clashed.is_empty() {
+            crate::ui::stream(format_args!(
+                "{} changed since you looked, so {} stayed as {} has {}:",
+                count(synced.clashed.len()),
+                if synced.clashed.len() == 1 {
+                    "it"
+                } else {
+                    "they"
+                },
+                into.name,
+                if synced.clashed.len() == 1 {
+                    "it"
+                } else {
+                    "them"
+                },
+            ));
+            for clash in &synced.clashed {
+                let now = clash
+                    .now
+                    .as_ref()
+                    .map_or_else(|| format!("{} (gone)", clash.row), |row| row.text.clone());
+                crate::ui::stream(crate::ui::escaped(&format!("  {now}")));
+            }
+            crate::ui::stream(format_args!(
+                "Run it again to see them as they are now: {}",
+                in_project(
+                    matches,
+                    &[
+                        "env",
+                        "sync",
+                        "--from",
+                        from.as_str(),
+                        "--env",
+                        into.name.as_str()
+                    ]
+                )
             ));
         }
-        if synced.closing {
-            crate::ui::stream(format_args!("Closing {from}."));
-        }
-        crate::ui::hint(&Hint::Undo(undo));
         followed.say();
     })
 }

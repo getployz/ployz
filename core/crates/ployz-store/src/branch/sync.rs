@@ -243,7 +243,13 @@ fn value_words(value: &Value) -> String {
     let text = match value {
         Value::Null => "unset".to_owned(),
         Value::String(text) => text.clone(),
-        other => other.to_string(),
+        // A source by what it runs: its image, or its repository.
+        Value::Object(source) => match (source.get("image"), source.get("repository")) {
+            (Some(Value::String(image)), _) => image.clone(),
+            (_, Some(Value::String(repository))) => repository.clone(),
+            _ => value.to_string(),
+        },
+        Value::Bool(_) | Value::Number(_) | Value::Array(_) => value.to_string(),
     };
     let line = text.lines().next().unwrap_or_default();
     match line.chars().count() > LONGEST || line.len() < text.len() {
