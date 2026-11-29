@@ -41,7 +41,6 @@ mod provisioning;
 mod published;
 mod scope;
 pub mod sdk;
-mod sealed_compat;
 pub mod sealing_backfill;
 mod sealing_pin;
 mod setup_report;

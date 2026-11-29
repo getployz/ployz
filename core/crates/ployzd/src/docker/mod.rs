@@ -71,7 +71,6 @@ use tokio::sync::{Mutex, watch};
 
 use crate::network::DOCKER_NETWORK_NAME;
 use crate::observe::collector::Collector;
-use crate::sealed_compat::LogStore;
 use crate::sealed_env::SealingKeyStore;
 use checks::CheckRecords;
 use error::docker_error;
@@ -375,7 +374,6 @@ struct Settings {
     sealing: SealingKeyStore,
     /// Where Machine paths such as the tunnel token's resolve. `/` outside tests.
     machine_root: PathBuf,
-    log_store: LogStore,
     sink: Option<ObservationSink>,
     collector: Collector,
 }
@@ -400,7 +398,6 @@ impl ContainerRuntime {
             Settings {
                 sealing: SealingKeyStore::default(),
                 machine_root: PathBuf::from("/"),
-                log_store: LogStore::default(),
                 sink: None,
                 collector: Collector::default(),
             },
@@ -429,7 +426,6 @@ impl ContainerRuntime {
             images: images.clone(),
             standing,
             recovery: IngressRecovery::default(),
-            log_store: settings.log_store.clone(),
             collector: settings.collector.clone(),
             departure: lifecycle::Departure::default(),
         };
@@ -509,11 +505,6 @@ impl ContainerRuntime {
     #[must_use]
     pub(crate) fn collector(&self) -> &Collector {
         &self.settings.collector
-    }
-
-    #[must_use]
-    pub(crate) fn with_log_store(self, log_store: LogStore) -> Self {
-        self.configured(|settings| settings.log_store = log_store)
     }
 
     #[cfg(test)]
@@ -1366,8 +1357,6 @@ pub enum Error {
     #[error(transparent)]
     Sealed(#[from] crate::sealed_env::OpenError),
     #[error(transparent)]
-    LogStoreUpgrading(#[from] crate::sealed_compat::LogStoreUpgrading),
-    #[error(transparent)]
     SpecStore(#[from] SpecStoreError),
     #[error(transparent)]
     ReplicatedStore(#[from] crate::corrosion::Error),
@@ -1633,8 +1622,9 @@ impl Error {
             | Self::PeerPull(_)
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
-            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
-            | Self::LogStoreUpgrading(_) => RpcErrorCode::Unavailable,
+            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_)) => {
+                RpcErrorCode::Unavailable
+            }
             Self::Sealed(_) | Self::MissingPreDeployHook
             | Self::EndpointCapacity
             | Self::NoAddress(_)
@@ -3395,13 +3385,8 @@ mod sealed_output_tests {
         cluster: &Cluster,
     ) -> (ContainerRuntime, Machine, ContainerId, Containers) {
         let containers = Containers::default();
-        let (runtime, machine, created) = create_with_env(
-            cluster,
-            LogStore::Unsupervised,
-            fake_docker(&containers),
-            sealed_token(cluster),
-        )
-        .await;
+        let (runtime, machine, created) =
+            create_with_env(cluster, fake_docker(&containers), sealed_token(cluster)).await;
         (runtime, machine, created.unwrap().container_id, containers)
     }
 
@@ -3422,14 +3407,11 @@ mod sealed_output_tests {
 
     async fn create_with_env(
         cluster: &Cluster,
-        log_store: LogStore,
         docker: FakeDocker,
         token: EnvValue,
     ) -> (ContainerRuntime, Machine, Result<ContainerCreated, Error>) {
         let (runtime, _fake) = fake_runtime_with(docker).await;
-        let runtime = runtime
-            .with_sealing_key(cluster.dir.0.clone())
-            .with_log_store(log_store);
+        let runtime = runtime.with_sealing_key(cluster.dir.0.clone());
         let machine = machine();
         let namespace = Namespace::parse("app").unwrap();
         let mut spec = test_support::spec_with_sources(Vec::new());
@@ -3451,41 +3433,14 @@ mod sealed_output_tests {
     }
 
     #[tokio::test]
-    async fn no_sealed_value_opens_while_the_log_store_runs_older_software() {
-        let cluster = Cluster::new();
-        let containers = Containers::default();
-
-        let (_runtime, _machine, created) = create_with_env(
-            &cluster,
-            LogStore::Upgrading,
-            fake_docker(&containers),
-            sealed_token(&cluster),
-        )
-        .await;
-
-        assert!(
-            matches!(created, Err(Error::LogStoreUpgrading(_))),
-            "{created:?}"
-        );
-        let refused = ployz_core::RpcError::from(&created.unwrap_err());
-        assert_eq!(refused.code, RpcErrorCode::Unavailable);
-        assert!(containers.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn a_sealed_value_creates_no_container_without_a_sealing_key() {
         let cluster = Cluster::new();
         let token = sealed_token(&cluster);
         SealingKey::set(&cluster.dir.0, None).unwrap();
         let containers = Containers::default();
 
-        let (_runtime, _machine, created) = create_with_env(
-            &cluster,
-            LogStore::Unsupervised,
-            fake_docker(&containers),
-            token,
-        )
-        .await;
+        let (_runtime, _machine, created) =
+            create_with_env(&cluster, fake_docker(&containers), token).await;
 
         assert!(
             matches!(created, Err(Error::Sealed(OpenError::KeyMissing))),
@@ -3504,13 +3459,8 @@ mod sealed_output_tests {
             "line-one-QX7MARKER\nZq9",
         ));
 
-        let (_runtime, _machine, created) = create_with_env(
-            &cluster,
-            LogStore::Unsupervised,
-            fake_docker(&containers),
-            token,
-        )
-        .await;
+        let (_runtime, _machine, created) =
+            create_with_env(&cluster, fake_docker(&containers), token).await;
 
         assert!(
             matches!(&created, Err(Error::Sealed(OpenError::ShortLine(key))) if key == "TOKEN"),
@@ -3529,7 +3479,6 @@ mod sealed_output_tests {
 
         let (_runtime, _machine, created) = create_with_env(
             &cluster,
-            LogStore::Unsupervised,
             fake_docker(&containers),
             sealed_token(&Cluster::new()),
         )
@@ -3547,13 +3496,8 @@ mod sealed_output_tests {
         let cluster = Cluster::new();
         let docker = fake_docker(&Containers::default());
         let logs = docker.logs.clone();
-        let (runtime, machine, created) = create_with_env(
-            &cluster,
-            LogStore::Unsupervised,
-            docker,
-            sealed_token(&cluster),
-        )
-        .await;
+        let (runtime, machine, created) =
+            create_with_env(&cluster, docker, sealed_token(&cluster)).await;
         let frame = |stream: u8, line: &str| {
             let line = format!("2026-10-23T00:00:00.000000000Z {line}\n");
             let mut frame = vec![stream, 0, 0, 0];
@@ -3592,23 +3536,6 @@ mod sealed_output_tests {
                 LogBody::Stderr(b"rejected [secret TOKEN] twice: [secret TOKEN]\n".to_vec()),
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn text_values_create_while_the_log_store_runs_older_software() {
-        let cluster = Cluster::new();
-        let containers = Containers::default();
-
-        let (_runtime, _machine, created) = create_with_env(
-            &cluster,
-            LogStore::Upgrading,
-            fake_docker(&containers),
-            EnvValue::Text(OPENED.into()),
-        )
-        .await;
-
-        assert!(created.is_ok(), "{created:?}");
-        assert_eq!(containers.lock().unwrap().len(), 1);
     }
 
     async fn printed_by_check(

@@ -158,13 +158,11 @@ where
         let initial_policy =
             asked.settle(existing(&details), |args| plan.reach().rerun(args).line())?;
         let name = machine::machine_name(requested_name, &machine_token);
-        let recovery_supported = cloud::enroll::recovery_compat::supported(client).await?;
         let identity = EnrollIdentity::from_machine_token(
             name.clone(),
             &machine_token,
             requested_storage,
             initial_policy.clone(),
-            recovery_supported,
         );
         progress(EnrollStage::Enrolling);
         let outcome = match cloud::enroll::enroll(&url, token, &identity, progress).await {

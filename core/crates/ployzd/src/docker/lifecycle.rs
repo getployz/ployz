@@ -36,7 +36,6 @@ use super::{
     standing::Standing,
 };
 use crate::observe::collector::Collector;
-use crate::sealed_compat::LogStore;
 use futures_util::StreamExt;
 
 /// Whether a Leave owns this Machine's Containers: set when it starts removing them and
@@ -202,7 +201,6 @@ pub struct Lifecycle {
     pub(super) images: Images,
     pub(super) standing: Standing,
     pub(super) recovery: IngressRecovery,
-    pub(super) log_store: LogStore,
     pub(super) collector: Collector,
     /// Set when a Leave begins removing every managed Container, and cleared only when
     /// that Leave fails, so a committed Leave keeps it set.
@@ -799,9 +797,6 @@ impl Lifecycle {
             spec,
             ..
         } = *creating;
-        if create::holds_sealed(kind, spec) {
-            self.log_store.admit_sealed().await?;
-        }
         let network = match spec.container.network {
             None => CreationNetwork::Bridge,
             Some(ServiceNetwork::IngressHolder) => CreationNetwork::Holder(
