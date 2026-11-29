@@ -567,6 +567,7 @@ pub async fn observe_service_logs(
             .copied()
             .collect(),
         names: MachineNames::of(&machines),
+        machines,
     };
     Ok(LogScope {
         asked,
@@ -796,6 +797,8 @@ pub struct Unanswered {
     pub failures: Vec<ployz_core::MachineFailure<ployz_core::RpcError>>,
     pub omissions: Vec<ployz_core::MachineId>,
     pub names: MachineNames,
+    /// The entry's listing, which tells a down Server from a silent one.
+    pub machines: Vec<MachineObservation>,
 }
 
 pub async fn open_machine_logs(

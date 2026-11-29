@@ -12,8 +12,11 @@ use std::{
     io::{self, IsTerminal, Write},
 };
 
-use ployz_core::{Hint, MachineFailure, MachineId, MachineName, PartialResult, RpcError};
-use serde::Serialize;
+use ployz_core::{
+    Hint, MachineFailure, MachineId, MachineName, MachineObservation, MembershipObservation,
+    PartialResult, RpcError,
+};
+use serde::{Serialize, ser::SerializeStruct};
 
 use super::{Fields, Mode, Table, Tone, escaped_lines};
 use crate::failure::Failure;
@@ -275,16 +278,51 @@ pub(crate) fn emitted() -> bool {
 
 /// Gaps in a fan-out result: Machines whose answer was an error (`failures`) or
 /// never came (`omitted`). Any gap makes the command exit [`Failure::partial`].
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default)]
 pub(crate) struct Gaps {
     pub failures: Vec<MachineFailure<RpcError>>,
     pub omitted: Vec<MachineId>,
     /// How a warning names each Machine; one missing here is named by id.
-    #[serde(skip)]
     names: BTreeMap<MachineId, MachineName>,
     /// Why a Machine that didn't answer couldn't, as the entry's WireGuard sees it.
-    #[serde(skip)]
     dead_links: Vec<crate::deploy::DeadLink>,
+    /// The Machines the entry's membership reads Down, with the command that forgets each.
+    down: BTreeMap<MachineId, String>,
+}
+
+/// Why a Machine is in `omitted`, as JSON gives it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Omission {
+    /// The entry's membership reads it Down, so nothing asked it.
+    Down,
+    Unanswered,
+}
+
+#[derive(Serialize)]
+struct Omitted {
+    machine_id: MachineId,
+    reason: Omission,
+}
+
+impl Serialize for Gaps {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let omitted: Vec<Omitted> = self
+            .omitted
+            .iter()
+            .map(|machine_id| Omitted {
+                machine_id: *machine_id,
+                reason: match self.down.contains_key(machine_id) {
+                    true => Omission::Down,
+                    false => Omission::Unanswered,
+                },
+            })
+            .collect();
+        let mut gaps = serializer.serialize_struct("Gaps", 2)?;
+        gaps.serialize_field("failures", &self.failures)?;
+        gaps.serialize_field("omitted", &omitted)?;
+        gaps.end()
+    }
 }
 
 impl Gaps {
@@ -301,7 +339,35 @@ impl Gaps {
             omitted,
             names: BTreeMap::new(),
             dead_links: Vec::new(),
+            down: BTreeMap::new(),
         }
+    }
+
+    /// Name the Machines in warnings as the entry's listing does, and tell a Machine its
+    /// membership reads Down from one that didn't answer.
+    #[must_use]
+    pub(crate) fn observed(mut self, machines: &[MachineObservation]) -> Self {
+        for observed in machines {
+            let id = observed.machine.id;
+            self.names.insert(id, observed.machine.name.clone());
+            if observed.membership != MembershipObservation::Down {
+                continue;
+            }
+            // One that never joined goes by id: a rerun of its add can reuse the name.
+            let forget = match observed.unarrived() {
+                true => crate::enrollment::output::forget_unarrived(id),
+                false => shell_words::join([
+                    "ployz",
+                    "server",
+                    "forget",
+                    observed.machine.name.as_str(),
+                    "--confirm",
+                    "dead",
+                ]),
+            };
+            self.down.insert(id, forget);
+        }
+        self
     }
 
     /// Say why a Machine didn't answer when the entry's WireGuard sees it down.
@@ -380,10 +446,20 @@ impl Gaps {
             }
         }
         for machine_id in &self.omitted {
-            flag(&unanswered_that(&self.name(machine_id), missing));
+            flag(&self.silence(machine_id, missing));
             if let Some(under) = self.dead_link(machine_id) {
                 under.print();
             }
+        }
+    }
+
+    /// The warning for a Machine that left a gap without answering: down, with the command
+    /// that forgets it, or silent.
+    fn silence(&self, machine_id: &MachineId, missing: &str) -> String {
+        let name = self.name(machine_id);
+        match self.down.get(machine_id) {
+            Some(forget) => format!("{name} is down. If it's gone: {forget}"),
+            None => unanswered_that(&name, missing),
         }
     }
 
@@ -412,6 +488,9 @@ impl Gaps {
         missing: &str,
     ) -> (String, Option<Under>) {
         let name = self.name(&failure.machine_id);
+        if self.down.contains_key(&failure.machine_id) {
+            return (self.silence(&failure.machine_id, missing), None);
+        }
         if let Some(refusal) = failure.error.refusal() {
             return (refusal.naming(name).to_string(), None);
         }
@@ -618,7 +697,10 @@ mod tests {
             serde_json::to_value(&gaps).unwrap(),
             serde_json::json!({
                 "failures": [failure(b), failure(a)],
-                "omitted": [c, a],
+                "omitted": [
+                    { "machine_id": c, "reason": "unanswered" },
+                    { "machine_id": a, "reason": "unanswered" },
+                ],
             })
         );
         assert_eq!(
@@ -843,6 +925,61 @@ mod tests {
                 "machine-4 refused: Only Cloud manages management slots.".to_owned(),
                 None
             )
+        );
+    }
+
+    /// A Server the entry's membership reads Down is said to be down, with the forget that
+    /// clears it, and JSON says why it was left out; one that never joined is forgotten by
+    /// id, and one that is only silent keeps "did not answer".
+    #[test]
+    fn a_down_server_reads_down_with_its_forget() {
+        let observed = |hex: char, membership| {
+            let mut machine = crate::global_fixtures::machine(hex, &format!("q{hex}"));
+            machine.runtime.daemon_version = "0.4.0".into();
+            ployz_core::MachineObservation::new(machine, membership)
+        };
+        let down = observed('3', MembershipObservation::Down);
+        let silent = observed('4', MembershipObservation::Up);
+        let mut joining = observed('5', MembershipObservation::Down);
+        joining.machine.runtime.daemon_version = String::new();
+        let omitted = vec![down.machine.id, silent.machine.id, joining.machine.id];
+        let gaps = Gaps::from_parts(Vec::new(), omitted).observed(&[
+            down.clone(),
+            silent.clone(),
+            joining.clone(),
+        ]);
+
+        assert_eq!(
+            gaps.silence(&down.machine.id, ROWS_MISSING),
+            "q3 is down. If it's gone: ployz server forget q3 --confirm dead"
+        );
+        assert_eq!(
+            gaps.silence(&silent.machine.id, ROWS_MISSING),
+            "q4 did not answer; its rows are missing."
+        );
+        let failed = MachineFailure {
+            machine_id: down.machine.id,
+            error: RpcError::unavailable("Server q3 did not respond".to_owned()),
+        };
+        assert_eq!(
+            gaps.warning(&failed, ROWS_MISSING).0,
+            "q3 is down. If it's gone: ployz server forget q3 --confirm dead",
+            "a read that counts a down Server as failed, as metrics does, says it's down too"
+        );
+        assert_eq!(
+            gaps.silence(&joining.machine.id, ROWS_MISSING),
+            format!(
+                "q5 is down. If it's gone: ployz server forget {} --confirm dead",
+                joining.machine.id
+            )
+        );
+        assert_eq!(
+            serde_json::to_value(&gaps).unwrap().get("omitted"),
+            Some(&serde_json::json!([
+                { "machine_id": down.machine.id, "reason": "down" },
+                { "machine_id": silent.machine.id, "reason": "unanswered" },
+                { "machine_id": joining.machine.id, "reason": "down" },
+            ]))
         );
     }
 }
