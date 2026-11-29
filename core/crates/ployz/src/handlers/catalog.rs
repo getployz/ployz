@@ -6,14 +6,14 @@ use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
 use ployz_core::ServiceName;
 use ployz_core::error_chain;
 use ployz_store::catalog::{self, Explained};
-use ployz_store::{EnvironmentQuery, NodeName, SettingPath};
+use ployz_store::{EnvironmentQuery, SettingPath};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::verbs::{self, Approval, Json, KeepsRunning, Stdin, Surface, Verb};
 use super::{Error, leaf_matches};
 use crate::cli::positional;
-use crate::ui::{self, Fields, Table};
+use crate::ui::{self, Fields};
 
 /// Where agents find the catalog, stated as a fact at the end of `ployz --help`.
 pub(crate) const SIGNPOST: &str = "Settings catalog: `ployz schema --json` lists every command and Setting; `ployz explain SERVICE.SETTING` describes one Setting.";
@@ -30,10 +30,10 @@ pub(super) fn schema_command(command: Command) -> Command {
 
 pub(super) fn explain_command(command: Command) -> Command {
     command
-        .about("Describe one Setting with an example, or list a Service's Settings")
+        .about("Describe one Setting with an example")
         .arg(
             positional("path", true)
-                .help("SERVICE.SETTING, for example web.replicas, or SERVICE")
+                .help("SERVICE.SETTING, for example web.replicas, or a Setting's name alone, such as memLimit")
                 .add(setting_paths()),
         )
 }
@@ -302,42 +302,60 @@ fn arg_type(arg: &Arg) -> ArgType {
 /// One Setting with a command that sets it.
 #[derive(Serialize)]
 struct Explanation {
-    #[serde(flatten)]
-    explained: Explained,
+    path: String,
+    schema: Value,
     example: String,
 }
 
+/// The Service a Setting named alone is explained on; output says `SERVICE` instead.
+const ANY_SERVICE: &str = "service";
+
 pub(super) fn explain(root: &ArgMatches) -> Result<(), Error> {
-    let path = leaf_matches(root)
+    let typed = leaf_matches(root)
         .get_one::<String>("path")
         .expect("path is required");
-    // The canonical path, so `WEB` names Service `web` as `SettingPath` reads it.
-    let node = SettingPath::parse(path).map(|path| NodeName::parse(&path.to_string()));
-    if let Ok(Ok(NodeName::Service(service))) = node {
-        let listing = listing(&service)?;
-        if let Some(setting) = explainable(&service) {
-            ui::note(format_args!(
-                "{service} is also a Setting; `{}` describes it.",
-                shell_words::join(["ployz", "explain", &setting])
-            ));
+    let path = in_catalog_case(typed);
+    let Explained { path, schema } = if path.contains('.') {
+        catalog::explain(&path)?
+    } else {
+        let generic = format!("{ANY_SERVICE}.{path}");
+        catalog::explain(&generic).map_err(|refused| {
+            // A Setting that needs an entry, such as `mounts`: the catalog says how to name one.
+            if SettingPath::parse(&format!("{generic}.entry")).is_ok() {
+                return Error::from(refused);
+            }
+            Error::usage(format!(
+                "{typed:?} is no Setting. Explain one as SERVICE.SETTING, such as web.memLimit; `ployz get SERVICE` lists a Service's Settings"
+            ))
+        })?
+    };
+    let named_alone = !typed.contains('.');
+    let shown = |path: &SettingPath| {
+        let path = path.to_string();
+        match path.strip_prefix(&format!("{ANY_SERVICE}.")) {
+            Some(setting) if named_alone => format!("SERVICE.{setting}"),
+            _ => path,
         }
-        return ui::list(&listing, &listing.table());
-    }
-    let explained = catalog::explain(path)?;
-    let example = match explained.schema.pointer("/examples/0") {
+    };
+    let example = match schema.pointer("/examples/0") {
         Some(Value::String(text)) => text.clone(),
         Some(value) => value.to_string(),
         None => String::new(),
     };
-    let example = match explained.path.domains_of() {
+    let example = match path.domains_of() {
+        Some(_) if named_alone => "ployz domain add SERVICE".to_owned(),
         Some(service) => shell_words::join(["ployz", "domain", "add", service.as_str()]),
-        None => shell_words::join(["ployz", "set", &format!("{}={example}", explained.path)]),
+        None => shell_words::join(["ployz", "set", &format!("{}={example}", shown(&path))]),
     };
-    let explanation = Explanation { explained, example };
-    let schema = &explanation.explained.schema;
+    let explanation = Explanation {
+        path: shown(&path),
+        schema,
+        example,
+    };
+    let schema = &explanation.schema;
     let text = |key: &str| schema.get(key).and_then(Value::as_str).unwrap_or_default();
     let mut record = Fields::new()
-        .field("setting", &explanation.explained.path)
+        .field("setting", &explanation.path)
         .field("title", text("title"))
         .field("description", text("description"))
         .field("type", type_of(schema));
@@ -373,88 +391,31 @@ pub(super) fn explain(root: &ArgMatches) -> Result<(), Error> {
     ui::fields(&explanation, &record)
 }
 
-/// Every Setting a Service takes, with its default, and where its domains are set.
-#[derive(Serialize)]
-struct Listing {
-    service: ServiceName,
-    settings: Vec<Listed>,
-    /// No Setting: `ployz domain add` sets them.
-    domains: Listed,
-}
-
-#[derive(Serialize)]
-struct Listed {
-    path: String,
-    title: String,
-    default: Option<Value>,
-    applies: String,
-}
-
-/// A path `explain` describes for the Setting that Service `service` shares its name
-/// with: `image.image`, or a map's first example entry, `mounts.mounts.data`.
-fn explainable(service: &ServiceName) -> Option<String> {
-    let setting = format!("{service}.{service}");
-    if catalog::explain(&setting).is_ok() {
-        return Some(setting);
-    }
-    let schema = catalog::schema(Some(service.as_str())).ok()?;
-    let key = schema
-        .pointer(&format!("/properties/{service}/examples/0"))?
-        .as_object()?
-        .keys()
-        .next()?;
-    let entry = format!("{setting}.{key}");
-    catalog::explain(&entry).is_ok().then_some(entry)
-}
-
-fn listing(service: &ServiceName) -> Result<Listing, Error> {
-    let schema = catalog::schema(Some(service.as_str()))?;
-    let text = |one: &Value, key: &str| {
-        one.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
+/// `path` with its Setting's name in the catalog's case, so `web.memlimit` and `MEMLIMIT`
+/// name `memLimit`. Paths into volumes, configs and setup are left as typed.
+fn in_catalog_case(path: &str) -> String {
+    let (service, rest) = match path.split_once('.') {
+        Some((service, rest)) => (Some(service), rest),
+        None => (None, path),
     };
-    let settings = schema
-        .get("properties")
-        .and_then(Value::as_object)
+    if matches!(service, Some("setup" | "volumes" | "configs")) || path.starts_with('@') {
+        return path.to_owned();
+    }
+    let (name, tail) = rest
+        .split_once('.')
+        .map_or((rest, None), |(name, tail)| (name, Some(tail)));
+    let Some(known) = catalog::complete(&format!("{ANY_SERVICE}."))
+        .into_iter()
+        .filter_map(|setting| Some(setting.split_once('.')?.1.to_owned()))
+        .find(|setting| setting.eq_ignore_ascii_case(name))
+    else {
+        return path.to_owned();
+    };
+    [service, Some(known.as_str()), tail]
         .into_iter()
         .flatten()
-        .map(|(name, one)| Listed {
-            path: format!("{service}.{name}"),
-            title: text(one, "title"),
-            default: one.get("default").cloned(),
-            applies: text(one, "x-ployz-apply"),
-        })
-        .collect();
-    let add = shell_words::join(["ployz", "domain", "add", service.as_str()]);
-    Ok(Listing {
-        domains: Listed {
-            path: format!("{service}.domains"),
-            title: format!("Domains, set with `{add}`"),
-            default: None,
-            applies: "staged".to_owned(),
-        },
-        service: service.clone(),
-        settings,
-    })
-}
-
-impl Listing {
-    fn table(&self) -> Table {
-        let mut table = Table::new(["SETTING", "DEFAULT", "APPLIES", "TITLE"], "No Settings.");
-        for one in self.settings.iter().chain([&self.domains]) {
-            table.row([
-                one.path.clone(),
-                one.default
-                    .as_ref()
-                    .map_or_else(|| "-".to_owned(), super::store::plain),
-                one.applies.clone(),
-                one.title.clone(),
-            ]);
-        }
-        table
-    }
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// A schema's type, or its alternatives' (`string or object`) when it has several.
@@ -556,45 +517,6 @@ mod tests {
                 "{command}"
             );
         }
-    }
-
-    #[test]
-    fn explain_service_lists_every_setting_with_its_default() {
-        let service = ServiceName::parse("web").unwrap();
-        let listing = listing(&service).unwrap();
-        let schema = catalog::schema(Some("web")).unwrap();
-        let properties = schema.get("properties").and_then(Value::as_object).unwrap();
-        assert_eq!(listing.settings.len(), properties.len());
-        for (name, one) in properties {
-            let listed = listing
-                .settings
-                .iter()
-                .find(|listed| listed.path == format!("web.{name}"))
-                .unwrap_or_else(|| panic!("web.{name} is listed"));
-            assert_eq!(listed.default.as_ref(), one.get("default"), "web.{name}");
-        }
-        let replicas = listing
-            .settings
-            .iter()
-            .find(|one| one.path == "web.replicas")
-            .unwrap();
-        assert_eq!(replicas.default, Some(serde_json::json!(1)));
-        let mut human = Vec::new();
-        listing.table().write(&mut human, false).unwrap();
-        let human = String::from_utf8(human).unwrap();
-        assert!(human.contains("web.domains"), "{human}");
-        assert!(human.contains("ployz domain add web"), "{human}");
-        assert!(!human.contains("managedHostnames"), "{human}");
-        let json = serde_json::to_value(&listing).unwrap();
-        assert_eq!(
-            json.get("domains"),
-            Some(&serde_json::json!({
-                "path": "web.domains",
-                "title": "Domains, set with `ployz domain add web`",
-                "default": null,
-                "applies": "staged",
-            }))
-        );
     }
 
     #[test]

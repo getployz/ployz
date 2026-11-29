@@ -14,9 +14,10 @@ character, such as a right-to-left override, prints as its code, like `\u{202e}`
 reads as stored. A deploy message in `ployz history`, a Config file name in the `ployz config`
 commands, and a name an error message or deploy warning repeats print the same way. `ployz get
 web.domains` prints only the domains; change them with the `ployz domain` commands, not
-`ployz set`. `ployz explain web` lists every setting a service takes, with its default.
-`ployz explain mounts` lists them for a service named `mounts`, and says `ployz explain
-mounts.mounts.data` describes the setting.
+`ployz set`. `ployz get` with no service prints only the settings you changed, and ends by
+saying how many it left out at their default; `ployz get --all` prints those too.
+`ployz explain web.memLimit` describes one setting with an example, and `ployz explain memLimit`
+describes it for any service. Setting names match whatever their case.
 `ployz diff` shows what you staged, and `ployz discard` undoes it.
 
 ## Source

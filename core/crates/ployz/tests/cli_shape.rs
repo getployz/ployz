@@ -1132,36 +1132,29 @@ fn a_non_http_cloud_url_names_where_it_came_from() {
 }
 
 #[test]
-fn explaining_a_setting_name_alone_points_at_the_setting() {
-    let output = human_output(&["explain", "mounts"], &[]);
-    assert_eq!(output.status.code(), Some(0));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("mounts.replicas"), "{stdout}");
-    let output = human_output(&["explain", "web"], &[]);
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-    for setting in ["mounts", "env", "image", "domains"] {
-        let output = human_output(&["explain", setting], &[]);
-        assert_eq!(output.status.code(), Some(0), "{setting}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        let suggested = stderr
-            .strip_prefix(&format!("{setting} is also a Setting; `"))
-            .and_then(|rest| rest.strip_suffix("` describes it.\n"))
-            .unwrap_or_else(|| panic!("{stderr}"));
-        let words = shell_words::split(suggested).unwrap();
-        let (ployz, args) = words.split_first().unwrap();
-        assert_eq!(ployz, "ployz", "{suggested}");
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        let output = human_output(&args, &[]);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{suggested}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+fn explaining_a_setting_name_alone_describes_it_for_any_service() {
+    for typed in ["memLimit", "memlimit", "MEMLIMIT"] {
+        let output = human_output(&["explain", typed], &[]);
+        assert_eq!(output.status.code(), Some(0), "{typed}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("SERVICE.memLimit"), "{stdout}");
     }
+    let output = human_output(&["explain", "web.restartpolicy"], &[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("web.restartPolicy")
+    );
+    let output = human_output(&["explain", "web"], &[]);
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("is no Setting"), "{stderr}");
+    let output = human_output(&["explain", "mounts"], &[]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("SERVICE.mounts.VOLUME"), "{stderr}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_store_url_that_is_not_unicode_is_a_usage_error() {
     use std::os::unix::ffi::OsStrExt;
