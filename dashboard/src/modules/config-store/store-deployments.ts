@@ -23,7 +23,7 @@ export type ChangeRow = {
   kind: ChangeKind;
   /** Its Store path, which Discard takes. */
   path: string;
-  /** The Sync row it falls in: what hints, arrivals and Never sync join it by. */
+  /** The Sync row it falls in: what matches a change across reads. */
   row: RowId | null;
   currentValue: string;
   newValue: string;

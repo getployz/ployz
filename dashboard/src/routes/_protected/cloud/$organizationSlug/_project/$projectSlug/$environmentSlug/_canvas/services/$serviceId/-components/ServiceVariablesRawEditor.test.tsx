@@ -63,7 +63,7 @@ function StoreHarness({ sealing, edits, prepare, variables = [SECRET, LOG_LEVEL]
   const store = asTestDouble<ReturnType<typeof useStoreWriter>>()({
     edit: (edit: StoreEdit) => { edits.push(edit); return Promise.resolve(); },
   });
-  const writer = storeVariableWriter(store, { project: "shop", environment: "production" }, "web", variables, new Map(),
+  const writer = storeVariableWriter(store, { project: "shop", environment: "production" }, "web", variables,
     { prepare, target: { environment: "0e7c2f3a-5b1d-4c8e-9f60-1a2b3c4d5e6f", service: "7d4e9a12-3c5b-4f6e-8a90-b1c2d3e4f5a6" } });
   return <ServiceVariablesRawEditor open={open} onOpenChange={setOpen} variables={variables} sealing={sealing}
     onApply={({ creates, updates, deletes }) => writer.replace([...creates, ...updates], deletes)} />;

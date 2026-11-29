@@ -1,6 +1,6 @@
 # Ployz Cloud
 
-Ployz Cloud is the product and workflow context around creating, connecting, and operating Ployz runtime machines. It hosts each Organization's Config Store; authored-configuration terms (Working State, Saved State, Discard, Branches, Sync) live in the [core glossary](../core/CONTEXT.md). Shared runtime bootstrap terms follow that glossary too and are mirrored here for Cloud product language.
+Ployz Cloud is the product and workflow context around creating, connecting, and operating Ployz runtime machines. It hosts each Organization's Config Store; authored-configuration terms (Working State, Saved State, Discard, Branches) live in the [core glossary](../core/CONTEXT.md). Shared runtime bootstrap terms follow that glossary too and are mirrored here for Cloud product language.
 
 ## Language
 
@@ -149,6 +149,10 @@ _Avoid_: Optimistic UI update, background updater
 **Branch**:
 An Environment made from another, its Parent; see the core glossary. In Cloud, a Branch that isn't a Kept Branch also closes, by teardown, after 7 days without a deploy, unless it was never deployed.
 _Avoid_: Fork, clone, preview; "branch" alone for a Git branch (always "Git branch")
+
+**Sync**:
+Bringing another Environment's changes into this one, done in the receiver: **Sync from** an Environment of the same Project lists each change the Store finds between the two, worded from → to and ticked. What stays ticked is staged in the receiver's Working State; nothing deploys and nothing moves on its own. Unticking a new Service leaves its settings out with it. A change that moved on either side since it was read stays out and shows as it is now; the rest land. A secret comes by name only: a value typed in the dialog is sealed for the receiver in the browser, else it arrives Not set. Sizing, domains, generated addresses, the Git branch, Volume data and Made-for-you passwords never sync. Nothing remembers a Sync afterwards: there is no Undo of one, no Never sync, and nothing follows a Parent's deploys on its own.
+_Avoid_: Merge, promote, push, Follow, Never sync
 
 **PR Environment**:
 A Branch made for one pull request when a member deploys it under its repository's preview rule: a copy of the PR plan's start-from Environment with empty data, its Services running the pull request's commit with one replica each. It closes when the pull request closes. Nothing it changed lands anywhere when the pull request merges; a Sync from it into any Environment stages now.

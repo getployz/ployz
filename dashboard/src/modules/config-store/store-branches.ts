@@ -1,4 +1,4 @@
-import type { JsonValue, LiveNode, NamedRow } from "@ployz/sdk";
+import type { JsonValue, LiveNode } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { asRecord } from "#/lib/json";
 import { settingTitle } from "./catalog";
@@ -95,14 +95,6 @@ export function sourceChange(before: JsonValue, after: JsonValue): [string, stri
   const [was, now] = parts.map(Option.getOrUndefined);
   const onlyPart = was && now && was.from === now.from && was.rest === now.rest && now.part !== "" && was.part !== now.part;
   return [sourceText(before), onlyPart ? now.part : sourceText(after)];
-}
-
-/** A row and the value it offers in words: which setting of which node ("New" for the node itself). */
-export function presentRow(row: NamedRow & { value: JsonValue }) {
-  if (row.node.startsWith("configs.") && row.name?.startsWith("files.")) {
-    return { node: nodeName(row.node), label: row.name.slice("files.".length), after: row.value === null ? "" : "File" };
-  }
-  return { node: nodeName(row.node), label: row.name === null ? "New" : settingName(row.name).name, after: row.name === null ? "" : rowText(row.value, row.name) };
 }
 
 /** A Branch's Live Nodes as the canvas draws them, each with the ids of the Services here the Store says read it. */

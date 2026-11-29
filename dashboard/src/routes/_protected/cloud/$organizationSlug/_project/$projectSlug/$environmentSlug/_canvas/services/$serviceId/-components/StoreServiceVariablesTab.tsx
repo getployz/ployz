@@ -42,8 +42,8 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
   const store = useStoreWriter(organizationSlug);
   const sealing = useSealing(organizationSlug);
   const rows = serviceSettingRows(settings, service.name);
-  const variables = serviceVariables(rows, service.id, changes, new Set(settings.never_synced), brokenVariables(broken, service.name));
-  const writer = storeVariableWriter(store, environment, service.name, variables, rows,
+  const variables = serviceVariables(rows, service.id, changes, brokenVariables(broken, service.name));
+  const writer = storeVariableWriter(store, environment, service.name, variables,
     { prepare: sealing.prepare, target: { environment: settings.environment.id, service: service.id } });
 
   return (
@@ -61,7 +61,6 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
       onSealVariable={(variable) => writer.seal(variable.key, variable.value.value)}
       onSetExported={(variable, exported) => writer.export(variable.key, exported)}
       onApplyRaw={({ creates, updates, deletes }) => writer.replace([...creates, ...updates], deletes)}
-      onNeverSync={(variable, marked) => writer.neverSync(variable.key, marked)}
       onRename={(variable, to, updateReferences) => writer.rename(variable.key, to, updateReferences)}
       referrersOf={(variable) => variableReferrers(settings, service.name, variable.key)}
     />
@@ -70,7 +69,7 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
 
 /** A Service's variables tab: its variables, the raw editor and the variables Ployz adds. */
 function ServiceVariablesView({
-  variables, writer, managed, valueTargets, serviceNames, onCreateVariable, onSealVariable, onSetExported, onApplyRaw, onNeverSync, onRename, referrersOf, sealing,
+  variables, writer, managed, valueTargets, serviceNames, onCreateVariable, onSealVariable, onSetExported, onApplyRaw, onRename, referrersOf, sealing,
 }: {
   variables: VariableRecord[];
   writer: VariableWriter;
@@ -82,7 +81,6 @@ function ServiceVariablesView({
   onSealVariable: (variable: PlainVariableRecord) => Write;
   onSetExported: (variable: VariableRecord, exported: boolean) => void;
   onApplyRaw: (diff: RawEditorDiff) => Write;
-  onNeverSync: (variable: VariableRecord, marked: boolean) => void;
   onRename: (variable: VariableRecord, to: string, updateReferences: boolean) => void;
   referrersOf: (variable: VariableRecord) => readonly string[];
   sealing: SealedControls;
@@ -98,7 +96,6 @@ function ServiceVariablesView({
         onCreateVariable={onCreateVariable}
         onSealVariable={onSealVariable}
         onSetExported={onSetExported}
-        onNeverSync={onNeverSync}
         onRename={onRename}
         referrersOf={referrersOf}
         valueTargets={valueTargets}

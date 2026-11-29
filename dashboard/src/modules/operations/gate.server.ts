@@ -65,7 +65,6 @@ const storeWriteWord = (command: ConfigCommand) => {
       return "removal";
     case "cancel":
     case "sync":
-    case "take":
       return command.command;
     default:
       return "change";

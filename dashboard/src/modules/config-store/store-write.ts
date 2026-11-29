@@ -59,11 +59,7 @@ const SPANS = {
   remove_domain: false,
   create_branch: true,
   sync: true,
-  undo_sync: true,
-  remove_proposal: true,
-  take: true,
   copy_node: true,
-  never_sync: false,
   keep_branch: false,
   set_build_order: false,
   name_region: false,
@@ -111,10 +107,6 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "build_order":
     case "region_named":
     case "synced":
-    case "undone":
-    case "removed":
-    case "taken":
-    case "never_synced":
     case "default_environment":
     case "protected":
     case "removal":

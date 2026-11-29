@@ -1,15 +1,12 @@
-import { AlertTriangleIcon, PinIcon } from "lucide-react";
+import { AlertTriangleIcon } from "lucide-react";
 
 export function VariableRowHeading({
   variableKey,
   exported,
-  neverSynced,
   warnings,
 }: {
   variableKey: string;
   exported: boolean;
-  /** Sync never carries it in or out of this Environment. */
-  neverSynced: boolean;
   warnings: Array<string | null | undefined>;
 }) {
   return (
@@ -18,12 +15,6 @@ export function VariableRowHeading({
         <span className="truncate font-mono text-sm" title={variableKey}>{variableKey}</span>
         {exported ? (
           <span className="shrink-0 text-xs text-muted-foreground">Exported</span>
-        ) : null}
-        {neverSynced ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-            <PinIcon className="size-3" />
-            Never synced
-          </span>
         ) : null}
       </div>
       {warnings.map((message) =>

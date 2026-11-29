@@ -19,8 +19,8 @@ it("refuses a value sealed in a browser wherever a command carries one", () => {
   for (const command of [
     set("web.env.TOKEN", { secret: sealed }),
     patch({ env: { TOKEN: { secret: { ...sealed, value: null } } } }),
-    { command: "sync", from: preview, into: production, picks: [row], values: { [row]: sealed }, version: "1:a", id: "s", close_after: false },
-    { command: "batch", environment: production, commands: [{ command: "never_sync", environment: production, rows: [row], off: false }, { command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.env.TOKEN", value: { secret: sealed } }] }] },
+    { command: "sync", from: preview, into: production, rows: [{ row, fingerprint: "f" }], values: { [row]: sealed } },
+    { command: "batch", environment: production, commands: [{ command: "discard", environment: production, path: null, version: "1:a" }, { command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.env.TOKEN", value: { secret: sealed } }] }] },
   ] satisfies ConfigCommand[]) {
     expect(agentSecretRefusal(command), command.command).toEqual(SEALED);
   }

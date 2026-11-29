@@ -36,7 +36,7 @@ export function approvalSubject(command: string, review: ApprovalReview) {
     return { verb, name: review.operation.name, project: null };
   }
   const verb = command === "publish" ? "Save" : command === "retry" ? (shutsDownAgain(review) ? "Shut down" : rollsBack(review) ? "Roll back" : "Redeploy") : command === "remove" ? "Remove"
-    : command === "shut_down" ? "Shut down" : command === "sync" ? "Sync" : command === "take" ? "Take" : command === "cancel" ? "Cancel" : "Deploy";
+    : command === "shut_down" ? "Shut down" : command === "sync" ? "Sync" : command === "cancel" ? "Cancel" : "Deploy";
   return { verb, name: review.diff.environment.name, project: review.diff.environment.project };
 }
 

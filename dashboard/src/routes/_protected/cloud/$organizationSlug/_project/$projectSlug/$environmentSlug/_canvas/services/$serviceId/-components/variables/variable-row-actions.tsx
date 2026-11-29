@@ -3,8 +3,6 @@ import {
   LockIcon,
   MoreVerticalIcon,
   PencilIcon,
-  PinIcon,
-  PinOffIcon,
   TextCursorInputIcon,
   Share2Icon,
   TrashIcon,
@@ -32,8 +30,6 @@ export function VariableRowActions({
   onOpenSealDialog,
   onSave,
   onToggleExported,
-  neverSynced,
-  onToggleNeverSync,
   onOpenRename,
 }: {
   variableKey: string;
@@ -50,9 +46,6 @@ export function VariableRowActions({
   onOpenSealDialog: () => void;
   onSave: () => void;
   onToggleExported: () => void;
-  /** Whether it is marked Never sync. */
-  neverSynced: boolean;
-  onToggleNeverSync: () => void;
   onOpenRename: () => void;
 }) {
   if (editing) {
@@ -111,10 +104,6 @@ export function VariableRowActions({
           <DropdownMenuItem onClick={onToggleExported}>
             <Share2Icon />
             {exported ? "Stop exporting" : "Export"}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={onToggleNeverSync}>
-            {neverSynced ? <PinOffIcon /> : <PinIcon />}
-            {neverSynced ? "Sync again" : "Never sync"}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={onDelete}>
             <TrashIcon />

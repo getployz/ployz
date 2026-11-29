@@ -57,7 +57,7 @@ it.live("the Store takes a value the browser sealed as its exact ciphertext", ()
           return result.ok ? result.value : assert.fail(JSON.stringify(result));
         })),
       });
-      const variables = storeVariableWriter(writer, production, "web", [], new Map(), { prepare, target });
+      const variables = storeVariableWriter(writer, production, "web", [], { prepare, target });
       const working = Effect.map(
         drizzle.execute<{ working: string }>(sql`select working from config_environment where organization_id = ${ORGANIZATION} and name = 'production'`, "objects"),
         (rows) => rows[0]?.working ?? assert.fail("no Working State"),

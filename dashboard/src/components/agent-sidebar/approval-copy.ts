@@ -8,7 +8,6 @@ const BADGE = new Map([
   ["restart", "Restarts service"],
   ["unprotect", "Unprotects"],
   ["sync", "Syncs"],
-  ["take", "Takes"],
   ["cancel", "Cancels deploy"],
   ["move", "Moves volume"],
   ["restore", "Restores volume"],

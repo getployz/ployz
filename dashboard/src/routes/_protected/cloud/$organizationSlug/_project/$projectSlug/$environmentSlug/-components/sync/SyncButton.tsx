@@ -1,9 +1,7 @@
 import { Suspense, useState } from "react";
-import { useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
-import { toast } from "sonner";
-import type { BranchView, EnvironmentListing, EnvironmentRef, Synced } from "@ployz/sdk";
+import { useLoaderData, useParams } from "@tanstack/react-router";
+import type { BranchView, EnvironmentListing, EnvironmentRef } from "@ployz/sdk";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { type DeletionItem } from "#/modules/config-store/deletion";
 import { Button } from "#/components/ui/button";
@@ -31,8 +29,8 @@ import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 
 /**
- * Sync, at the canvas's top right: it opens the one Sync dialog, which makes a picked place match this one. On a
- * Branch it says what a Sync into its Parent carries and picks the Parent first, and ▾ holds Keep, Shut down and Close.
+ * Sync, at the canvas's top right: it opens "Sync from", which brings a picked Environment's changes into this one. On a
+ * Branch it says what a Sync from its Parent brings in and picks the Parent first, and ▾ holds Keep, Shut down and Close.
  */
 export function SyncButton() {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
@@ -43,44 +41,30 @@ export function SyncButton() {
   return <BranchSync params={params} store={store} branch={branch.value} environments={environments} />;
 }
 
-/** Every other Environment of the Project, in tree order: where a Sync from `name` can go. */
+/** Every other Environment of the Project, in tree order: where a Sync into `name` can come from. */
 function placesFrom(environments: readonly EnvironmentListing[], name: string) {
   return storeEnvironmentTree(environments).map(({ environment }) => environment.name).filter((other) => other !== name);
 }
 
-/** Lands on where the Sync went, and Undo there takes its changes back out. */
-function useSynced(params: EnvironmentRouteParams, from: string) {
-  const writer = useStoreWriter(params.organizationSlug);
-  const navigate = useNavigate();
-  return (to: string, changes: number, sync: Synced) => {
-    const action = { label: "Undo", onClick: () => void writer.commit({ command: "undo_sync", sync: sync.sync }) };
-    void navigate(getDashboardDestination({ kind: "environment", ...params, environmentSlug: to }, "architecture"));
-    toast.success(`Synced ${plural(changes, "change")} from ${from}`, { action });
-  };
-}
-
-/** An Environment that isn't a Branch: Sync alone, with no ▾, picking the first other place. */
+/** An Environment that isn't a Branch: Sync alone, with no ▾, from the first other place. */
 function RootSync({ params, store, environments }: {
   params: EnvironmentRouteParams; store: EnvironmentRef; environments: readonly EnvironmentListing[];
 }) {
-  const [dialogInto, setDialogInto] = useState<string | null>(null);
-  const name = store.environment ?? "";
-  const places = placesFrom(environments, name);
-  const synced = useSynced(params, name);
+  const [open, setOpen] = useState(false);
+  const places = placesFrom(environments, store.environment ?? "");
   const syncing = useStoreBusy(params.organizationSlug, store).has("syncing");
   const [first] = places;
   if (first === undefined) return null;
   return (
     <>
-      <Button variant="outline" className="pointer-events-auto" disabled={syncing} onClick={() => setDialogInto(first)}>
+      <Button variant="outline" className="pointer-events-auto" disabled={syncing} onClick={() => setOpen(true)}>
         {syncing ? <><Spinner data-icon="inline-start" />Syncing…</> : <><GitBranchIcon data-icon="inline-start" />Sync</>}
       </Button>
-      {dialogInto === null ? null : (
+      {open ? (
         <Suspense fallback={null}>
-          <SyncDialog organizationSlug={params.organizationSlug} from={store} into={dialogInto} places={places} closable={() => false}
-            onClose={() => setDialogInto(null)} onSynced={(to, changes, sync) => { setDialogInto(null); synced(to, changes, sync); }} />
+          <SyncDialog organizationSlug={params.organizationSlug} into={store} from={first} places={places} onClose={() => setOpen(false)} />
         </Suspense>
-      )}
+      ) : null}
     </>
   );
 }
@@ -91,21 +75,19 @@ function BranchSync({ params, store, branch, environments }: {
   const writer = useStoreWriter(params.organizationSlug);
   const scope = useCollectionScope();
   const closing = useStoreBranchClose(params, store, branch);
-  const [dialogInto, setDialogInto] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const name = branch.environment.name;
   const me = environments.find((environment) => environment.name === name);
   const removal = me?.removal ?? null;
   const deployment = me ? removalDeployment(me) : null;
   const closed = deployment?.in_flight === true;
-  // Its main half syncs into the Parent.
-  const state = syncButtonState(branch, removal);
-  // Warm the main half's dialog.
-  useCachedStoreView(params.organizationSlug, syncQuery(store, state.into));
+  // Its main half syncs from the Parent; its read warms the dialog.
+  const fromParent = useCachedStoreView(params.organizationSlug, syncQuery({ project: store.project, environment: branch.parent }, name));
+  const state = syncButtonState(branch, removal, fromParent?.ok ? fromParent.value.rows.length : null);
   // The Store closes a Branch only once its own Branches are gone.
   const children = environments.filter((environment) => environment.parent === name).map((environment) => environment.name);
   const shuttable = branch.pull_request !== null;
-  const synced = useSynced(params, name);
   const [kept, holdKept] = useCommitHold(branch.kept);
   const syncing = useStoreBusy(params.organizationSlug, store).has("syncing");
 
@@ -119,7 +101,7 @@ function BranchSync({ params, store, branch, environments }: {
     <>
       <ButtonGroup className="pointer-events-auto">
         <Button variant="outline" aria-label={state.count === null ? state.label : `${state.label} · ${state.count}`}
-          disabled={syncing} onClick={() => setDialogInto(state.into)}>
+          disabled={syncing} onClick={() => setOpen(true)}>
           {syncing ? <><Spinner data-icon="inline-start" />Syncing…</> : <>
             <GitBranchIcon data-icon="inline-start" />
             {state.label}
@@ -158,15 +140,12 @@ function BranchSync({ params, store, branch, environments }: {
           </DropdownMenuContent>
         </DropdownMenu>
       </ButtonGroup>
-      {dialogInto === null ? null : (
+      {open ? (
         <Suspense fallback={null}>
-          <SyncDialog organizationSlug={params.organizationSlug} from={store} into={dialogInto} places={placesFrom(environments, name)}
-            // Closing after syncs only a Branch that isn't kept, and only into its Parent; a PR Environment closes
-            // with its pull request.
-            closable={(to) => to === branch.parent && !kept && !me?.default && !shuttable}
-            onClose={() => setDialogInto(null)} onSynced={(to, changes, sync) => { setDialogInto(null); synced(to, changes, sync); }} />
+          <SyncDialog organizationSlug={params.organizationSlug} into={store} from={state.from} places={placesFrom(environments, name)}
+            onClose={() => setOpen(false)} />
         </Suspense>
-      )}
+      ) : null}
       {closing.dialog}
       {/* Everything that goes, by name, and the user types where: a closed Branch doesn't come back. */}
       <DeletionDialog open={asking} onOpenChange={setAsking} title={`Close ${name}?`} place={`${params.projectSlug}/${name}`}
