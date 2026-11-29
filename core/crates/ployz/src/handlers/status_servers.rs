@@ -12,11 +12,11 @@ use clap::ArgMatches;
 use futures_util::{StreamExt, stream};
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ByteCapacity, ContainerAddress, ContainerId, ContainerObservation, CopyRotation,
-    EnvironmentValues, LiveServices, MachineId, MachineName, MachineObservation, MachineTarget,
-    MembershipObservation, Namespace, QualifiedService, ReadRoutedAddressesRequest,
-    RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
-    ServiceName, ServiceObservation, ServingContainer, Unacked, op, serving_containers,
+    ByteCapacity, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
+    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    QualifiedService, ReadRoutedAddressesRequest, RoutedAddresses, RoutesRead, RpcError,
+    RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation, ServingContainer,
+    Unacked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -217,10 +217,7 @@ async fn observe(
             .collect()
             .await
     };
-    let live = match client
-        .live_services_from(&machines, EnvironmentValues::Redacted)
-        .await
-    {
+    let live = match client.observe_services(&machines).await {
         Ok(live) => live,
         Err(error) => {
             return Ok(Observed {
