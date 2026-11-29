@@ -15,7 +15,8 @@ import {
 import { organizationPairing as schemaOrganizationPairing } from "#/modules/runtime/tables";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
-import { Ployz, type PloyzProviderError, type PloyzSdkError, type PloyzSession, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
+import { Ployz, type PloyzProviderError, type PloyzSdkError, type PloyzSession, ployzVersion, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
+import { compareVersions, releaseLine } from "#/modules/server-upgrade/server-upgrade";
 import { ClusterOutOfTime, clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
 import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, waitForJoinSlot, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
@@ -128,6 +129,35 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
   },
 );
 
+/** How long the dashboard's line waits to read which releases the Servers run before it refuses nothing. */
+const NEWEST_RELEASE_WAIT_MS = 3_000;
+
+/** The newest published release a Server runs, or null when Cloud can't read the Cluster in time. */
+const newestServerRelease = Effect.fn("MachineEnrollment.newestServerRelease")(function* (organizationId: string) {
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return null;
+  const frame = yield* opened.connected.watchFirstFrame(NEWEST_RELEASE_WAIT_MS);
+  return frame.machines
+    .map(({ machine }) => machine.runtime.daemon_version)
+    .filter((release) => releaseLine(release) !== null)
+    .reduce<string | null>((newest, release) => newest === null || (compareVersions(release, newest) ?? 0) > 0 ? release : newest, null);
+}, Effect.scoped, Effect.orElseSucceed(() => null));
+
+/**
+ * The dashboard's line installs the release this Cloud's SDK speaks, so a Cloud older than the newest Server would add
+ * one behind the rest: refused, as the CLI refuses a CLI older than the Cluster.
+ */
+export const refuseBehindCluster = Effect.fn("MachineEnrollment.refuseBehindCluster")(function* (organizationId: string, installs: string) {
+  const newest = yield* newestServerRelease(organizationId);
+  const order = newest === null ? null : compareVersions(installs, newest);
+  if (newest === null || order === null || order >= 0) return;
+  return yield* new Conflict({
+    message: `Your Servers run Ployz ${newest}, and this line would install ${installs}, older than the rest. `
+      + "Add the Server with ployz server add from an up-to-date CLI instead.",
+    userFacing: true,
+  });
+});
+
 const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
   function* (actor: Actor, named: OrganizationRef, source: "cli" | "dashboard", ingressClosed = false) {
     const authorization = yield* authorizeEnrollmentOrganization(actor, named);
@@ -149,6 +179,8 @@ const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
 /** The dashboard's install line: one token for one Server, which joins only under its own approval. */
 export const mintMachineEnrollment = Effect.fn("MachineEnrollment.mint")(
   function* (actor: Actor, input: MintMachineEnrollmentInput) {
+    const { organization } = yield* authorizeEnrollmentOrganization(actor, input);
+    yield* refuseBehindCluster(organization.id, ployzVersion());
     const { token, expiresAt } = yield* issueEnrollmentToken(actor, input, "dashboard", input.ingressClosed);
     return { token, expiresAt: expiresAt.toISOString(), ingressClosed: input.ingressClosed };
   },
