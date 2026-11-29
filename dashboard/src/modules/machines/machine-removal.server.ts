@@ -138,15 +138,12 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
   },
 );
 
-export class LeavingServerUnanswered extends Data.TaggedError("LeavingServerUnanswered")<{ readonly machineId: MachineId }> {}
-
 /**
- * A Server that reads suspect, down or unknown counts as gone, so removing a dying Server is not blocked. One that reads
- * up but does not answer fails the step, and on the step's last try writes nothing, as a Server whose pool is unusable
- * holds no writer. The last try counts the step's attempts, so earlier tries may have failed for another reason.
+ * The leaving Server's name and the Volumes it writes, read once. A Server whose copies don't answer writes nothing,
+ * whatever its membership reads, so removing a dying Server never waits on it.
  */
 export const observeLeavingServerActivity = Effect.fn("MachineRemoval.observeLeaving")(function* (input: {
-  organizationId: string; machineId: MachineId; lastTry: boolean;
+  organizationId: string; machineId: MachineId;
 }, observe: typeof observeOrganization = observeOrganization) {
   const id = input.machineId;
   const runtime = yield* OrganizationRuntime;
@@ -157,11 +154,6 @@ export const observeLeavingServerActivity = Effect.fn("MachineRemoval.observeLea
   const { machines } = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS);
   const leaving = machines.find(({ machine }) => machine.id === id);
   const observed = yield* observe(input.organizationId);
-  const mayStillWrite = leaving?.membership === "up" && observed.unanswered.includes(id);
-  if (mayStillWrite) {
-    if (!input.lastTry) return yield* new LeavingServerUnanswered({ machineId: id });
-    yield* Effect.logWarning("Taking the leaving Server as writing no Volumes on the step's last try: it reads up, but its copies did not answer.", { machineId: id });
-  }
   const writes = observed.copies.flatMap((copy) => copy.machine_id === id && copy.role === "writer" ? [copy.name] : []);
   return { machine: { id, name: leaving?.machine.name ?? null }, writes };
 }, Effect.scoped);

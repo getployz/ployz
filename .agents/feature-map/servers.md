@@ -509,7 +509,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-57 Forget a dead server from the CLI
 - **Surface:** CLI
 - **Reach:** `ployz server forget web-2 --confirm dead [--json]`; also MCP `server_forget`
-- **Proof:** prints `Forgot Server web-2.`; offline takes seconds, up-but-silent about 12 minutes with a progress line each minute; a Server that answers is forgotten too, its sole-copy Volumes confirmed with `--accept-volume-loss`; `--confirm not-this` on a silent Server asks for `dead`
+- **Proof:** prints `Forgot Server web-2.`; offline or up-but-silent takes seconds; a Server that answers is forgotten too, its sole-copy Volumes confirmed with `--accept-volume-loss`; `--confirm not-this` on a silent Server asks for `dead`
 - **Needs:** 2 Machines (one powered off, or management ports dropped per verify-server "Running but unreachable to forget") · Volumes: Managed (ZFS) · Cloud: local Cloud and Standalone
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** CLI→Cloud, Server↔Server: a forgotten Server on 0.3.9 or earlier can put itself back on the list

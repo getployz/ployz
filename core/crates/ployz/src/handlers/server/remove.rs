@@ -197,8 +197,8 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
             .call::<op::DescribeContract>(DescribeContractRequest {}, Call::read())
             .await?
             .machine_id;
-        // A Server forgets another only for a Full caller, so the CLI drives the removal
-        // itself as a Device.
+        // Another Server forgets this one. The CLI asks it as a Device, so only the last
+        // Server goes through Cloud.
         let by_device = machines.len() > 1;
         let mut switched = false;
         if by_device {

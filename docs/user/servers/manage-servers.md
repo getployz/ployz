@@ -1081,32 +1081,30 @@ any `ployz` command on the server starts Ployz again through it. Your services, 
 the private network and the server's place among your servers keep running until the server reboots or
 you remove it.
 
-When Ployz Cloud manages the server, `ployz server rm` and `ployz server forget` always show what
-they take out and ask yes or no first (see
+There is one way to take a server out while others remain: another server forgets it, so it's
+never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
+(see [What needs an approved device](#what-needs-an-approved-device)), and confirming with `--confirm` is your yes. The
+**Remove server** and **Forget server** dialogs do it through Ployz Cloud, and confirming the
+dialog is your yes. Either way it takes seconds. If none of the other servers answers Ployz Cloud,
+the dashboard's removal fails, names them and changes nothing: bring one back online, or forget the
+ones that are gone, then remove the server again.
+
+Removing your last server goes through Ployz Cloud, which asks yes or no first (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)). An
-agent can't remove or forget one. The **Remove server** and **Forget server** dialogs don't ask:
-confirming one is your yes. An [agent sandbox](../account/try-without-an-account.md) that no person
-has claimed yet doesn't ask either, since no one could answer. One yes removes the server once, and
-a yes to a forget doesn't cover a removal.
+agent can't remove or forget a server through Ployz Cloud. An
+[agent sandbox](../account/try-without-an-account.md) that no person has claimed yet doesn't ask,
+since no one could answer. One yes removes the server once, and a yes to a forget doesn't cover a
+removal.
 
 If a volume's other copy goes while you confirm, so that the server now holds its only copy, the
 removal stops and changes nothing; confirm it again.
 
-Removing or forgetting a server Ployz Cloud manages always goes through Ployz Cloud, even with
-`--context` or `--connect`: Cloud keeps a record of each server it manages, and removing one behind
-its back would leave that record behind.
-While other servers are listed, one of them forgets the server, since a server can't forget itself.
-If none of the others answers Ployz Cloud, the removal fails on its first try, names them, and
-changes nothing: bring one back online, or forget the ones that are gone, then remove the server
-again.
-Ctrl-C stops following the removal but doesn't stop it: it keeps running in Ployz Cloud, and the
-server stays listed, since the removal can still fail.
-
-If Ployz Cloud runs out of retries, `ployz server rm` and the **Remove** dialog show the failure.
-Check `ployz server ls`: if the server is still listed, remove it again. While Ployz Cloud works,
-`ployz server rm` and `ployz server forget` say why after 30 seconds, then print a line each minute.
-They stop following a removal after 20 minutes, or after one minute when a coding agent runs them or
-`PLOYZ_NO_PROMPT=1` is set. They then say the removal keeps running in Ployz Cloud.
+While Ployz Cloud removes a last server, Ctrl-C stops following the removal but doesn't stop it:
+it keeps running in Ployz Cloud. If it fails, `ployz server rm` and the **Remove** dialog show the
+failure. Check `ployz server ls`: if the server is still listed, remove it again. `ployz server rm`
+and `ployz server forget` say why after 30 seconds, then print a line each minute. They stop
+following after 20 minutes, or after one minute when a coding agent runs them or
+`PLOYZ_NO_PROMPT=1` is set, and say the removal keeps running in Ployz Cloud.
 
 Ployz stays installed on a removed server, and its containers keep running. To stop them and remove
 Ployz itself, run `sudo ployz-uninstall` on the server. Docker, your images and your volume data
@@ -1134,11 +1132,8 @@ What Ployz Cloud shows before you say yes names the server and each volume whose
 it, as those are lost with it. A volume with a mirror or a writer on another server isn't listed.
 Without Ployz Cloud, `--accept-volume-loss` names those volumes, as with `ployz server rm`.
 
-Once you say yes, forgetting an offline server takes seconds. Forgetting one that is still up but
-doesn't answer takes Ployz Cloud about 12 minutes, even when the server holds only mirrors.
-Ployz Cloud can't tell which volumes a server writes until it answers, so it retries the server
-first in case it still writes one. `ployz server forget` says why after 30 seconds, then prints a
-line each minute so you can follow along, and says `Forgot Server web-2.` once it's done.
+Once you say yes, forgetting a server that doesn't answer takes seconds, whether it shows as
+offline or still up. `ployz server forget` says `Forgot Server web-2.` once it's done.
 
 `ployz server rm` on a server that doesn't answer stops before it changes anything and asks you to
 type `dead`. When Ployz Cloud itself doesn't answer, it says to run `ployz server rm` again instead.
