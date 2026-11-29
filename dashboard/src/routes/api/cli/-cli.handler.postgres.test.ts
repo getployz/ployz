@@ -1549,7 +1549,7 @@ it.live(
 );
 
 it.live(
-  "a Server that didn't answer Cloud's dial isn't dialed again for a minute, unless the CLI asks Cloud to check its holders",
+  "a Server that didn't answer Cloud's dial isn't dialed again for a minute",
   () =>
     Effect.gen(function* () {
       const fake = fakeServers();
@@ -1588,13 +1588,6 @@ it.live(
         const back = (yield* cli("POST", "server-access", alice).pipe(runLater(61_000))).json;
         assert.deepStrictEqual(back.connections?.map((row: { machine_id: string }) => row.machine_id).sort(), [held, fresh].sort());
         assert.deepStrictEqual(back.unreachable, []);
-
-        // Asked to check its holders, Cloud dials a Server it took as silent at once.
-        fake.servers.set(fresh, { online: false, slots: new Map() });
-        yield* cli("POST", "server-access", alice, { check_holders: true }).pipe(runLater(122_000));
-        const before = fake.attempts(fresh);
-        yield* cli("POST", "server-access", alice, { check_holders: true }).pipe(runLater(122_000));
-        assert.isAbove(fake.attempts(fresh) - before, 0);
       }).pipe(Effect.provide(layer));
     }),
   60_000,

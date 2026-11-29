@@ -179,7 +179,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       eq(serverAccess.machineId, machineId),
     );
     const memo = unansweredKey(caller.organization.id, machineId);
-    const silent = !checkHolders && (yield* recentlyUnanswered(memo));
+    const silent = yield* recentlyUnanswered(memo);
     const stored = held.get(machineId);
     // A Server that didn't answer a moment ago keeps its holder, as one that doesn't answer the check below does, and
     // one without a holder is unreachable, as its dial would say.
