@@ -4,10 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MachineId } from "@ployz/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import * as functions from "#/modules/proposals/proposals.functions";
+import * as statement from "#/modules/proposals/proposal-statement";
 import { ProposalCard } from "./proposal-card";
 import type { ProposalView } from "#/modules/proposals/proposals.queries";
 
 const decide = vi.spyOn(functions, "decideProposalServerFn");
+const passkey = { credential_id: "c", authenticator_data: "a", client_data_json: "d", signature: "s" };
+vi.spyOn(statement, "signProposal").mockResolvedValue({ passkey });
 afterEach(() => { cleanup(); decide.mockReset(); });
 
 const stop = { verb: "stop" as const, service: "web", only: null, namespace: "shop-prod-a1b2", runtime: "web" };
@@ -55,8 +58,8 @@ it("lists every step in order, each on the servers' name for it, and what the pl
 it("approves every step, then shows how far the plan got", async () => {
   const progress = proposal.progress.map((step, index) => ({ ...step, state: index === 0 ? "accepted" as const : "waiting" as const }));
   decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved", progress, decided_at: "2026-11-08T12:01:00.000Z" } } as never);
-  fireEvent.click(within(show(proposal)).getByRole("button", { name: "Approve all" }));
-  await waitFor(() => expect(decide).toHaveBeenCalledWith({ data: { organizationSlug: "acme", id: "p1", decision: { approve: {} } } }));
+  fireEvent.click(within(show(proposal)).getByRole("button", { name: "Approve all with passkey" }));
+  await waitFor(() => expect(decide).toHaveBeenCalledWith({ data: { organizationSlug: "acme", id: "p1", decision: { approve: { passkey } } } }));
   const approved = await screen.findByLabelText("3 steps in shop/production approved");
   expect(within(approved).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1.Stop webStarting", "2.Restart db on fra-1Waiting", "3.Start webWaiting"]);
 });
@@ -115,9 +118,9 @@ it("denies with the reason typed, and shows it once Cloud takes it", async () =>
 it("shows Cloud's refusal and keeps waiting", async () => {
   decide.mockResolvedValueOnce({ ok: false, message: "It didn't run: fra-1 needs a newer Ployz to stop it. It's still waiting for approval." } as never);
   const card = show(proposal);
-  fireEvent.click(within(card).getByRole("button", { name: "Approve all" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Approve all with passkey" }));
   expect((await within(card).findByRole("alert")).textContent).toBe("It didn't run: fra-1 needs a newer Ployz to stop it. It's still waiting for approval.");
-  expect(within(card).getByRole("button", { name: "Approve all" })).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "Approve all with passkey" })).toBeTruthy();
 });
 
 // Catches the member who asked, waiting on an owner or admin, being offered only buttons Cloud refuses them.
