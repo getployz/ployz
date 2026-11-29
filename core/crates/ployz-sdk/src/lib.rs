@@ -32,6 +32,21 @@ pub struct PendingConnection {
     expect: Option<ployz::connect::ClusterExpectation>,
 }
 
+/// The stack each of the SDK's tokio threads gets, as the CLI's runner thread does: a
+/// debug build's Deploy outgrows tokio's default 2 MiB once it stops an old copy, and
+/// the overflow kills Cloud's worker mid-Deploy.
+const THREAD_STACK: usize = 16 * 1024 * 1024;
+
+#[napi::module_init]
+fn init() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build()
+        .expect("the SDK's tokio runtime builds");
+    napi::bindgen_prelude::create_custom_tokio_runtime(runtime);
+}
+
 static DIAL_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn dial_sample_rate() -> u64 {
