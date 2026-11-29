@@ -22,7 +22,6 @@ export const privateAccessUse = defineCommand({
   kind: "read",
   agents: true,
   openWorld: false,
-  typed: null,
   positional: ["to"],
   input: Schema.Struct({ to: To }),
   output: Schema.Struct({ to: To, routers: Schema.Number }),

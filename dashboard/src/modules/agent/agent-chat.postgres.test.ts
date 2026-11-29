@@ -15,7 +15,6 @@ import type { PageContext } from "#/modules/agent/page-context";
 import { FAILURES } from "#/modules/agent/provider-error";
 import { PostHog, type PostHogService } from "#/modules/analytics/posthog.server";
 import { agentPersistence } from "#/modules/agent/persistence.server";
-import { pendingApprovals } from "#/modules/approvals/approvals.server";
 import { serviceAct } from "#/modules/service-act/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
@@ -110,7 +109,6 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
   const resume = (status: RunAgentResumeItem["status"], forwardedProps: Forwarded = {}, model?: AnyTextAdapter) =>
     waiting.pipe(Effect.flatMap((interruptId) => answer(interruptId, status, forwardedProps, model)));
   const watchWrites = () => vi.spyOn(store, "write");
-  const pending = provided(pendingApprovals(ORGANIZATION));
   const deployments = provided(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     const rows = yield* drizzle.execute<{ id: string }>(sql`select id from config_deployment where id <> ${DEPLOYMENT}`, "objects");
@@ -128,7 +126,7 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
     const { drizzle } = yield* Database;
     yield* drizzle.execute(sql`update agent_interrupts set claimed_at = now() - interval '6 minutes' where interrupt_id = ${interruptId}`);
   }));
-  return { provided, write, store, caller, decider, userId, persistence, say, waiting, answer, resume, watchWrites, pending, deployments, rewind, ageClaim };
+  return { provided, write, store, caller, decider, userId, persistence, say, waiting, answer, resume, watchWrites, deployments, rewind, ageClaim };
 });
 
 it.live("a read tool answers straight from the Store", () =>
@@ -472,12 +470,11 @@ it.live.each(["cancelled", "resolved"] as const)("an older approval card, %s, en
 
 it.live("a Save that destroys nothing runs without an interrupt", () =>
   Effect.gen(function* () {
-    const { write, say, pending } = yield* sidebar({ removeWeb: false });
+    const { write, say } = yield* sidebar({ removeWeb: false });
     yield* write({ command: "create_service", id: "00000000-0000-4000-8000-0000000a6102", environment: here, name: "cache", image: "redis:7" });
     const answered = yield* say("save");
     expect(answered.interrupts).toEqual([]);
     expect(answered.results).toMatchObject([{ ok: true, value: { saved: { created: true } }, nothing_destroyed: true }]);
-    expect(yield* pending).toEqual([]);
   }));
 
 const githubDeploy = [

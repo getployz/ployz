@@ -12,7 +12,6 @@ import { configDeploymentAdmitted } from "#/modules/config-store/config-store.ev
 import { serviceActRequested } from "#/modules/service-act/service-act.events";
 import { createActService } from "#/modules/service-act/service-act.inngest";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
-import { decideApproval, pendingApprovals } from "#/modules/approvals/approvals.server";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { Database } from "#/server/database.server";
@@ -128,7 +127,7 @@ export const evalFixture = Effect.fn("Eval.fixture")(function* (scenario?: Fleet
     return { dispatched: [...dispatched], ledger: fleet === null ? [] : yield* fleet.ledger };
   });
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "acme" }, credential: { kind: "session", id: "session-eval" }, role: "owner", support: null, via: "dashboard" };
-  /** One sidebar thread of the fixture's member: each turn's stream, and the approval its last turn waits on. */
+  /** One sidebar thread of the fixture's member: each turn's stream, and the interrupt its last turn waits on. */
   const conversation = (model: AnyTextAdapter, thread: string) => {
     let runs = 0;
     const run = (request: Omit<Parameters<typeof agentChat>[1], "threadId" | "runId">) =>
@@ -137,16 +136,12 @@ export const evalFixture = Effect.fn("Eval.fixture")(function* (scenario?: Fleet
     const waiting = provided(Effect.gen(function* () {
       const persistence = yield* agentPersistence({ organizationId: ORGANIZATION, userId });
       const [interrupt] = yield* Effect.promise(() => persistence.stores.interrupts.listPending(thread));
-      const [approval] = yield* pendingApprovals(ORGANIZATION);
-      return interrupt === undefined || approval === undefined ? null : { interruptId: interrupt.interruptId, approval };
+      return interrupt === undefined ? null : { interruptId: interrupt.interruptId };
     }));
-    /** Answer the waiting approval as a human would in the sidebar, then resume the turn that asked. */
+    /** Answer the waiting interrupt as the sidebar does: Ployz keeps no approvals, so a yes only resumes the turn, and a no cancels it. */
     const answer = (decision: { approve: true } | { deny: string }) => Effect.gen(function* () {
-      const asked = (yield* waiting) ?? (yield* Effect.die("nothing is waiting on an approval"));
-      yield* provided(decideApproval(caller, asked.approval.id, "approve" in decision
-        ? { approve: { digest: asked.approval.digest } }
-        : { reject: { reason: decision.deny } }));
-      return yield* run({ messages: [], resume: [{ interruptId: asked.interruptId, status: "resolved", payload: {} }] });
+      const asked = (yield* waiting) ?? (yield* Effect.die("nothing is waiting"));
+      return yield* run({ messages: [], resume: [{ interruptId: asked.interruptId, ...("approve" in decision ? { status: "resolved", payload: {} } : { status: "cancelled" }) }] });
     });
     return { say, answer, waiting };
   };

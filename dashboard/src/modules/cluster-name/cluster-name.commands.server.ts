@@ -26,7 +26,6 @@ export const clusterRename = defineCommand({
   },
   agents: true,
   openWorld: false,
-  typed: null,
   positional: ["name"],
   input: Schema.Struct({ name: ClusterName.annotate({ description: "The new name, e.g. acme" }) }),
   output: Schema.Struct({ name: Schema.String }),

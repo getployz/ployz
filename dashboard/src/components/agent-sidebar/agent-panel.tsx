@@ -30,16 +30,10 @@ import { type PageContext, typedText } from "#/modules/agent/page-context";
 import { chatTitle } from "#/modules/agent/thread-title";
 import type { ThreadSummary } from "#/modules/agent/persistence.server";
 import type { Failure } from "#/modules/agent/provider-error";
-import { ApprovalCard } from "./approval-card";
-import { answeredBy, pendingApprovalsOptions, waitsOnYou } from "#/modules/approvals/approvals.queries";
 import { ProposalCard } from "./proposal-card";
 import { pendingProposalsOptions } from "#/modules/proposals/proposals.queries";
 import { agentThreadsOptions, refetchAgentThreads } from "./threads.queries";
 import { ToolCard, toolOutcome, ToolStep } from "./tool-row";
-
-const askedKey = (threadId: string) => `ployz.agent.asked.${threadId}`;
-const Asked = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
-type Asked = typeof Asked.Type;
 
 /** The proposals this browser decided, newest first, so their cards stay to show how each step went. */
 const decidedKey = (organizationSlug: string) => `ployz.agent.decided.${organizationSlug}`;
@@ -148,22 +142,15 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
   }, [chat.isLoading, queryClient, organizationSlug]);
   const { data: threads } = useQuery(agentThreadsOptions(organizationSlug));
   const title = titleOf(threads, threadId, chat.messages);
-  const bound = chat.interrupts.flatMap((interrupt) =>
-    interrupt.kind === "generic" && "definitionId" in interrupt && interrupt.definitionId === approvalInterrupt.id && interrupt.payload
-      ? [{ key: interrupt.key, approvalId: interrupt.payload.approvalId, interrupt }]
-      : []);
+  // A chat paused on an approval card from before Ployz kept none: answering it lets the server tell the agent to call again.
+  useEffect(() => {
+    for (const interrupt of chat.interrupts) {
+      if (interrupt.kind === "generic" && "definitionId" in interrupt && interrupt.definitionId === approvalInterrupt.id
+        && interrupt.canResolve && interrupt.status === "pending") interrupt.resolveInterrupt({});
+    }
+  }, [chat.interrupts]);
 
-  const [asked, setAsked] = useStoredState(askedKey(threadId), Asked, {});
-  const unseen = bound.filter(({ key, approvalId }) => asked[key] !== approvalId);
-  if (unseen.length > 0) setAsked({ ...asked, ...Object.fromEntries(unseen.map(({ key, approvalId }) => [key, approvalId])) });
-
-  const { data: pending } = useQuery(pendingApprovalsOptions(organizationSlug));
   const { data: proposals } = useQuery(pendingProposalsOptions(organizationSlug));
-  const ours = new Set(Object.values(asked));
-  const waiting = (pending ?? []).filter((approval) => !ours.has(approval.id));
-  // Whose answer this chat waits on: the member's own, unless every Approval it asked for is one they can't answer.
-  const asks = (pending ?? []).filter((approval) => bound.some(({ approvalId }) => approvalId === approval.id));
-  const asking = chat.interrupts.length === 0 ? null : answeredBy(asks);
   const proposed = proposals ?? [];
   const [decided, setDecided] = useStoredState<readonly string[]>(decidedKey(organizationSlug), Decided, []);
   const pendingIds = new Set(proposed.map((proposal) => proposal.id));
@@ -190,19 +177,14 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
       <MessageScroller className="flex-1">
         <MessageScrollerViewport>
           <MessageScrollerContent aria-busy={chat.isLoading} className="gap-3 p-3">
-            {[
-              { heading: "Waiting on you", approvals: waiting.filter(waitsOnYou), proposals: proposed },
-              { heading: "Requested", approvals: waiting.filter((approval) => !waitsOnYou(approval)), proposals: [] },
-            ]
-              .filter(({ approvals, proposals }) => approvals.length + proposals.length > 0).map(({ heading, approvals, proposals }) => (
-                <MessageScrollerItem key={heading}>
-                  <section aria-label={heading} className="flex flex-col gap-2">
-                    <h3 className="text-xs font-medium text-muted-foreground">{heading}</h3>
-                    {proposals.map((proposal) => <ProposalCard key={proposal.id} organizationSlug={organizationSlug} id={proposal.id} seed={proposal} />)}
-                    {approvals.map((approval) => <ApprovalCard key={approval.id} organizationSlug={organizationSlug} id={approval.id} seed={approval} />)}
-                  </section>
-                </MessageScrollerItem>
-              ))}
+            {proposed.length > 0 && (
+              <MessageScrollerItem>
+                <section aria-label="Waiting on you" className="flex flex-col gap-2">
+                  <h3 className="text-xs font-medium text-muted-foreground">Waiting on you</h3>
+                  {proposed.map((proposal) => <ProposalCard key={proposal.id} organizationSlug={organizationSlug} id={proposal.id} seed={proposal} />)}
+                </section>
+              </MessageScrollerItem>
+            )}
             {recent.length > 0 && (
               <MessageScrollerItem>
                 <section aria-label="Recent" className="flex flex-col gap-2">
@@ -211,7 +193,7 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
                 </section>
               </MessageScrollerItem>
             )}
-            {chat.messages.length === 0 && waiting.length === 0 && proposed.length === 0 && !chat.isHydrating && !chat.error && (
+            {chat.messages.length === 0 && proposed.length === 0 && !chat.isHydrating && !chat.error && (
               <MessageScrollerItem>
                 <Empty>
                   <EmptyHeader>
@@ -222,7 +204,7 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
             )}
             {chat.messages.map((message) => (
               <MessageScrollerItem key={message.id} messageId={message.id}>
-                <Turn organizationSlug={organizationSlug} scope={scope} message={message} asked={asked} bound={bound} />
+                <Turn organizationSlug={organizationSlug} scope={scope} message={message} />
               </MessageScrollerItem>
             ))}
             {chat.isLoading && !replying(chat.messages) && (
@@ -260,7 +242,7 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
       </MessageScroller>
       <div className="flex shrink-0 flex-col gap-2 border-t p-2">
         <div ref={dock} className="empty:hidden" />
-        <Composer busy={chat.isLoading} asking={asking} onSend={(text) => void chat.sendMessage(text)} onStop={chat.stop} />
+        <Composer busy={chat.isLoading} held={chat.interrupts.length > 0} onSend={(text) => void chat.sendMessage(text)} onStop={chat.stop} />
       </div>
     </MessageScrollerProvider>
   );
@@ -317,15 +299,11 @@ const shows = (part: Part) =>
 const replying = (messages: readonly UIMessage[]) =>
   messages.slice(messages.map(({ role }) => role).lastIndexOf("user") + 1).some(({ parts }) => parts.some(shows));
 
-type Bound = { key: string; approvalId: string; interrupt: { canResolve: boolean; status: string; resolveInterrupt: (response: Record<string, never>) => void } };
-
-/** One turn of the conversation. A call a human denied says so once, on its approval card. */
-export function Turn({ organizationSlug, scope, message, asked, bound }: {
+/** One turn of the conversation. */
+export function Turn({ organizationSlug, scope, message }: {
   organizationSlug: string;
   scope: CollectionScope;
   message: UIMessage;
-  asked: Asked;
-  bound: readonly Bound[];
 }) {
   if (message.role === "user") {
     const text = typedText(message.parts, "\n");
@@ -354,29 +332,17 @@ export function Turn({ organizationSlug, scope, message, asked, bound }: {
       ) }];
     }
     if (part.type !== "tool-call") return [];
-    const waitingOn = bound.find(({ key }) => key === part.id);
-    const approvalId = waitingOn?.approvalId ?? asked[part.id];
     const outcome = toolOutcome(part, results.get(part.id));
-    const deniedOnCard = approvalId !== undefined
-      && Option.exists(outcome, (answer) => "refusal" in answer && answer.refusal.code === "approval_denied");
-    const settle = waitingOn && (() => {
-      if (waitingOn.interrupt.canResolve && waitingOn.interrupt.status === "pending") waitingOn.interrupt.resolveInterrupt({});
-    });
     const done = part.state === "complete" || results.has(part.id);
     const ended = Option.match(outcome, {
       onNone: () => done ? "ran" : "running",
       onSome: (answer) => "refusal" in answer ? "refused" : "cancelled" in answer ? "cancelled" : "ran",
     }) satisfies CallState;
-    return [
-      ...(approvalId ? [{ kind: "block", key: `a${part.id}`, node: (
-        <ApprovalCard organizationSlug={organizationSlug} id={approvalId} onSettled={settle} />
-      ) } as const] : []),
-      ...((!approvalId || Option.isSome(outcome)) && !deniedOnCard ? [{
-        kind: "step", key: part.id, call: ended,
-        node: <ToolStep name={part.name} outcome={outcome} done={done} />,
-        card: <ToolCard organizationSlug={organizationSlug} scope={scope} outcome={outcome} />,
-      } as const] : []),
-    ];
+    return [{
+      kind: "step", key: part.id, call: ended,
+      node: <ToolStep name={part.name} outcome={outcome} done={done} />,
+      card: <ToolCard organizationSlug={organizationSlug} scope={scope} outcome={outcome} />,
+    } as const];
   });
   const runs: (Block | Steps)[] = [];
   for (const piece of pieces) {
@@ -432,16 +398,15 @@ function StepGroup({ steps }: { steps: Steps }) {
 }
 
 /**
- * `asking`: an Approval waits in this chat, on this member (`you`) or on an owner or admin (`others`). The client
- * refuses a message until it is answered, so the draft stays and Send waits.
+ * `held`: the chat is settling an answer, so Send waits and the draft stays.
  */
-function Composer({ busy, asking, onSend, onStop }: { busy: boolean; asking: "you" | "others" | null; onSend: (text: string) => void; onStop: () => void }) {
+function Composer({ busy, held, onSend, onStop }: { busy: boolean; held: boolean; onSend: (text: string) => void; onStop: () => void }) {
   const [draft, setDraft] = useState("");
   const { scrollToEnd } = useMessageScroller();
   const send = (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || busy || asking !== null) return;
+    if (!text || busy || held) return;
     onSend(text);
     setDraft("");
     // Sending from further up the chat brings the new turn into view, and following resumes from there.
@@ -452,13 +417,8 @@ function Composer({ busy, asking, onSend, onStop }: { busy: boolean; asking: "yo
   };
   return (
     <form onSubmit={send} className="flex flex-col gap-2">
-      {asking !== null && (
-        <p id="composer-asking" className="text-xs text-muted-foreground">
-          {asking === "you" ? "Approve or deny to send a message." : "You can send a message once an owner or admin answers."}
-        </p>
-      )}
       <InputGroup>
-        <InputGroupTextarea aria-label="Message the agent" aria-describedby={asking === null ? undefined : "composer-asking"}
+        <InputGroupTextarea aria-label="Message the agent"
           placeholder="Ask about your servers…" rows={1} value={draft}
           onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown} className="max-h-40 min-h-9" />
         <InputGroupAddon align="block-end">
@@ -468,7 +428,7 @@ function Composer({ busy, asking, onSend, onStop }: { busy: boolean; asking: "yo
               <span className="sr-only">Stop</span>
             </InputGroupButton>
           ) : (
-            <InputGroupButton type="submit" size="icon-sm" variant="default" className="ml-auto" disabled={!draft.trim() || asking !== null}>
+            <InputGroupButton type="submit" size="icon-sm" variant="default" className="ml-auto" disabled={!draft.trim() || held}>
               <ArrowUpIcon />
               <span className="sr-only">Send</span>
             </InputGroupButton>

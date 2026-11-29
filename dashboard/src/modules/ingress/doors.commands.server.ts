@@ -38,7 +38,6 @@ export const webTrafficUse = defineCommand({
   },
   agents: true,
   openWorld: false,
-  typed: null,
   positional: ["to"],
   input: Schema.Struct({ to: Where }),
   output: Schema.Struct({ to: Where, state: Schema.String }),

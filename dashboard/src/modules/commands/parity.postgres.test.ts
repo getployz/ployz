@@ -2,14 +2,12 @@ import { it } from "@effect/vitest";
 import type { JsonValue } from "@ployz/sdk";
 import type { JsonObject } from "#/db/tables";
 import { EventType, type StreamChunk } from "@tanstack/ai";
-import { asc, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { expect, vi } from "vitest";
 import { asRecord } from "#/lib/json";
-import { asTestDouble } from "#/lib/test-double";
 import { agentChat } from "#/modules/agent/agent-chat.server";
 import { runAsAgent, scriptedAgent } from "#/test/agent-call";
-import { operationApprovals } from "#/modules/approvals/tables";
 import { manifest } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -43,7 +41,7 @@ const Heard = Schema.fromJsonString(Schema.Union([
 ]));
 
 /**
- * Shop with two approvals an older ployz asked for, which no longer wait on anyone, Service web answering its uptime check with 500 and an incident open, Ada in her
+ * Shop with Service web answering its uptime check with 500 and an incident open, Ada in her
  * sidebar, and an Organization Token of hers for the route. `route` and `sidebar` call one command the way `ployz` and
  * the agent do; `rows` is everything a published command can change. `checker` answers each probe request the way the
  * uptime checker does, with a triggered 500 from eu-west.
@@ -56,16 +54,6 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
   if (billing === "production") yield* provided(holdProduction(ORGANIZATION));
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "dashboard" };
   const { secret } = yield* provided(createOrganizationToken(caller, { name: "parity", expiresInDays: 1 }));
-  const approvals = yield* provided(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    return yield* drizzle.insert(operationApprovals).values(["volume:data", "volume:logs"].map((subject) => ({
-      organizationId: ORGANIZATION, subject, via: "cli" as const, credentialKind: "session" as const, credentialId: "device", command: "release", digest: `release:${subject}`, status: "superseded" as const,
-      review: asTestDouble<typeof operationApprovals.$inferInsert.review>()({
-        effects: [{ kind: "deletes_volume", name: subject.slice("volume:".length) }],
-        operation: { verb: "release", name: subject.slice("volume:".length), preview: null },
-      }),
-    }))).returning({ id: operationApprovals.id });
-  }));
   const store = yield* provided(cloudStore);
   const here = { project: null, environment: null };
   yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT }));
@@ -144,11 +132,9 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
     const { drizzle } = yield* Database;
     const upgrades = yield* drizzle.select({ channel: organizationServerUpgrades.channel, automatic: organizationServerUpgrades.automatic })
       .from(organizationServerUpgrades).where(eq(organizationServerUpgrades.organizationId, ORGANIZATION));
-    const decided = yield* drizzle.select({ id: operationApprovals.id, status: operationApprovals.status, reason: operationApprovals.reason, by: operationApprovals.decidedByUserId })
-      .from(operationApprovals).where(eq(operationApprovals.organizationId, ORGANIZATION)).orderBy(asc(operationApprovals.subject));
     const checks = yield* drizzle.select({ url: uptimeCheck.url, interval: uptimeCheck.intervalSeconds, timeout: uptimeCheck.timeoutMs, enabled: uptimeCheck.enabled })
       .from(uptimeCheck).where(eq(uptimeCheck.organizationId, ORGANIZATION));
-    return { upgrades, decided, checks };
+    return { upgrades, checks };
   }));
 
   const probesAsked = provided(Effect.gen(function* () {
@@ -170,7 +156,7 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
     return { members, invites };
   }));
 
-  return { route, sidebar, converse, listed, rows, probesAsked, team, provided, restore, checker, approvals: approvals.map(({ id }) => id), userId };
+  return { route, sidebar, converse, listed, rows, probesAsked, team, provided, restore, checker, userId };
 });
 
 const withoutIntent = (schema: JsonObject | null): JsonObject | null => {
@@ -195,13 +181,10 @@ it.live("lists each agent command in the sidebar with the manifest's input schem
 
 it.live("gives the same answer and leaves the same rows through ployz and the sidebar, so the agent and the CLI never disagree about one command", () =>
   Effect.gen(function* () {
-    const { route, sidebar, rows, restore, approvals } = yield* parity();
-    const [first] = approvals;
+    const { route, sidebar, rows, restore } = yield* parity();
     const fixtures: ReadonlyArray<readonly [string, JsonValue]> = [
       ["server_upgrade_policy_show", {}],
       ["server_upgrade_policy_set", { channel: "beta" }],
-      ["org_approval_ls", {}],
-      ["org_approval_show", { id: first ?? "" }],
       ["org_member_ls", {}],
       ["org_invite_ls", {}],
       ["uptime_show", { service: "web" }],
@@ -307,26 +290,6 @@ it.live("a sidebar call that names an approval in its input does not pass the ga
     const heard = yield* sidebar("org_member_role", { member: "ada@example.test", role: "admin", approval: "00000000-0000-4000-8000-0000000000aa" });
     expect(heard).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none" } });
     expect(JSON.stringify(heard)).not.toContain("Only an owner or admin");
-  }));
-
-// Catches a row an older ployz left pending turning into permission to run once someone approves it.
-it.live("never lets a pending approval from an older ployz be approved, through ployz or the sidebar", () =>
-  Effect.gen(function* () {
-    const { route, sidebar, rows, approvals, provided } = yield* parity();
-    const [data] = approvals;
-    yield* provided(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      yield* drizzle.update(operationApprovals).set({ status: "pending" }).where(eq(operationApprovals.id, data ?? ""));
-    }));
-    expect(yield* sidebar("org_approval_approve", { id: data ?? "" })).toEqual({ error: "Unknown tool: org_approval_approve" });
-    expect(yield* route("org_approval_approve", { id: data ?? "" })).toMatchObject({
-      status: 409,
-      body: { error: { code: "conflict", message: "Nothing waits on this any more. Whoever asked runs the command again." } },
-    });
-    expect((yield* rows).decided.map(({ status, by }) => ({ status, by }))).toEqual([
-      { status: "superseded", by: null },
-      { status: "superseded", by: null },
-    ]);
   }));
 
 it.live("shows a Service's 500s and open incident by name over a short range or a long one, so an agent diagnosing it hears what the check got back", () =>

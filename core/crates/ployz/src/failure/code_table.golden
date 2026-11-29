@@ -200,7 +200,5 @@ publish/cloud | unauthenticated | null
 publish/malformed | internal | null
 publish/runtime | internal | null
 publish/gone | not_found | null
-publish/needs-terminal | confirmation_required | null
-publish/agent-refused | forbidden | null
 publish/other-cloud | conflict | null
 publish/slow | unavailable | null

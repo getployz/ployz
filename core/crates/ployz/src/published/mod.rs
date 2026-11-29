@@ -57,7 +57,6 @@ pub(crate) struct PublishedCommand {
     pub(crate) requires: Option<String>,
     /// Whether `ployz mcp` lists it.
     pub(crate) agents: bool,
-    pub(crate) typed: Option<Typed>,
     pub(crate) args: Vec<PublishedArg>,
     /// The input JSON Schema as published; `ployz mcp` lists it unchanged.
     pub(crate) input: Value,
@@ -73,12 +72,6 @@ pub(crate) enum Effect {
         ask: bool,
         removes: bool,
     },
-}
-
-/// A name the user types before the command runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Typed {
-    Organization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,12 +138,6 @@ pub(crate) enum PublishError {
     /// Cloud answered `unknown_command`: the entry is gone from the manifest.
     #[error("Ployz Cloud no longer has the command ployz {path}")]
     Gone { path: String },
-    /// The command asks for a typed name and there is no terminal to type it on.
-    #[error("ployz {path} asks for the Organization's name on a terminal")]
-    NeedsTerminal { path: String },
-    /// An agent token ran a command Cloud keeps for people, so ployz never asks for the name.
-    #[error("an agent token can't run ployz {path}; a person has to")]
-    AgentRefused { path: String },
     /// The commands were read from one Cloud and the credential acts in another.
     #[error(
         "the published commands came from Ployz Cloud at {published}, but ployz acts in {acting}"
@@ -171,8 +158,6 @@ impl Coded for PublishError {
                 RpcErrorCode::Internal
             }
             Self::Gone { .. } => RpcErrorCode::NotFound,
-            Self::NeedsTerminal { .. } => RpcErrorCode::ConfirmationRequired,
-            Self::AgentRefused { .. } => RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
             Self::OtherCloud { .. } => RpcErrorCode::Conflict,
             Self::Slow { .. } => RpcErrorCode::Unavailable,
         }
@@ -505,9 +490,6 @@ impl PublishedCommand {
             open_world: entry.open_world.unwrap_or(false),
             requires: entry.requires,
             agents: entry.agents,
-            typed: entry.typed.map(|typed| match typed {
-                wire::Typed::Organization => Typed::Organization,
-            }),
             args,
             input: entry.input,
             output: entry.output,

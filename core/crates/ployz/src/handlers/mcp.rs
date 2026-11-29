@@ -551,14 +551,6 @@ impl Server {
         {
             return Ok(refused(error.to_string()).into());
         }
-        if command.typed.is_some() {
-            return Ok(refused(format!(
-                "`{tool}` asks a human to type the Organization's name first; run `ployz {}` \
-                 on a terminal instead.",
-                command.path()
-            ))
-            .into());
-        }
         let key = RequestKey::effective(None, &(self.keys)(&self.session, &context.id, tool));
         let retry = tools::Call::new(tool, Value::Object(repeat(&command, &input)));
         let run = published::run_on(

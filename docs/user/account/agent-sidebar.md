@@ -122,8 +122,7 @@ A member's deploy, stop or restart in a
 [Protected environment](../environments/environments.md#protect-an-environment) also appears under
 **Waiting on you**, for owners and admins. The card says who asked, like **Asked by Linus**.
 Approving it runs it as the member who asked. Only an owner or admin who didn't ask can approve or
-deny it. The member who asked finds their card under **Requested**, marked **Waiting on an owner or
-admin.**, with no **Approve** or **Deny**, and it doesn't count on the **Agent** button.
+deny it.
 
 ## Approve several steps at once
 

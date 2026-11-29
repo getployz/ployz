@@ -8,7 +8,6 @@ import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { createScheduleAnonymousSweep, createTearDownAnonymousOrganization } from "#/modules/sandbox/teardown.inngest";
-import { operationApprovals } from "#/modules/approvals/tables";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { claimSecretFor, hashClaimSecret } from "#/modules/sandbox/claim-required.server";
 import { claimOrganization } from "#/modules/sandbox/claim.server";
@@ -420,8 +419,6 @@ it.live("removes a Project whose Services are on a Server without asking anyone'
     expect(run.ctx.step.sendEvent).not.toHaveBeenCalled();
     expect(yield* runnerFails(store)).toBe(1);
     expect(yield* projects(store)).toEqual(["shop"]);
-    const { drizzle } = yield* Database;
-    expect(yield* drizzle.select().from(operationApprovals)).toEqual([]);
   }).pipe(Effect.provide(services));
 }), 60_000);
 

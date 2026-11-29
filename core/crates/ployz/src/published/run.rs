@@ -10,7 +10,7 @@ use reqwest::Method;
 use serde_json::{Map, Value};
 
 use super::wire::Ran;
-use super::{ArgKind, PublishError, PublishedCommand, Render, Setup, Typed, UNKNOWN_COMMAND};
+use super::{ArgKind, PublishError, PublishedCommand, Render, Setup, UNKNOWN_COMMAND};
 use crate::cli::{Rerun, leaf_matches};
 use crate::cloud;
 use crate::cloud::account::StoreCallError;
@@ -44,33 +44,6 @@ pub(crate) fn run(
         .map_err(Failure::from)?
         .ok_or_else(|| Failure::from(crate::cloud::login::LoginError::SignedOut))?;
     setup.acts_with(&credential).map_err(Failure::command)?;
-    if command.typed == Some(Typed::Organization) {
-        let needs_terminal = || {
-            Failure::command(PublishError::NeedsTerminal {
-                path: command.path(),
-            })
-            .hint(Hint::Next(format!("{}/", setup.cloud)))
-        };
-        // A command agents may run needs no word from Cloud to refuse for want of a terminal.
-        // One kept for people asks first, so an agent hears `forbidden` in every mode.
-        if command.agents && !ui::can_prompt() {
-            return Err(needs_terminal());
-        }
-        let acting = runtime
-            .block_on(cloud::account::acting_as(&credential))
-            .map_err(Failure::from)?;
-        if acting.agent && !command.agents {
-            return Err(Failure::command(PublishError::AgentRefused {
-                path: command.path(),
-            })
-            .hint(Hint::Next(format!("{}/", setup.cloud))));
-        }
-        ui::confirm_name(
-            &acting.organization.slug,
-            needs_terminal,
-            "Cancelled. Nothing changed.",
-        )?;
-    }
     let mut approval = approval;
     let mut said_yes = approval.is_some();
     // One key for the command, so the resend after a yes is the same request.
@@ -450,8 +423,8 @@ mod tests {
         }
     }
 
-    /// The fixture manifest, with `org member invite`, `org approval deny` and
-    /// `uptime show` behind approval so a gated entry takes named flags too, `--env`
+    /// The fixture manifest, with `org member invite` and `uptime show` behind
+    /// approval so a gated entry takes named flags too, `--env`
     /// among them.
     fn gated() -> crate::published::Published {
         let mut published = crate::published::Published::parse(include_bytes!(
@@ -459,9 +432,7 @@ mod tests {
         ))
         .unwrap();
         for command in &mut published.commands {
-            if ["org member invite", "org approval deny", "uptime show"]
-                .contains(&command.path().as_str())
-            {
+            if ["org member invite", "uptime show"].contains(&command.path().as_str()) {
                 command.effect = crate::published::Effect::Write {
                     ask: true,
                     removes: false,
@@ -522,16 +493,8 @@ mod tests {
                 "ployz uptime show web --env staging --approval a7e572f3",
             ),
             (
-                &[
-                    "ployz",
-                    "org",
-                    "approval",
-                    "deny",
-                    "--reason=-no",
-                    "--",
-                    "-a7",
-                ],
-                "ployz org approval deny --reason '<REASON>' --approval a7e572f3 -- -a7",
+                &["ployz", "uptime", "show", "--from=-no", "--", "-a7"],
+                "ployz uptime show --from '<FROM>' '<SERVICE>' --approval a7e572f3",
             ),
         ] {
             let root = parsed(&published, argv);

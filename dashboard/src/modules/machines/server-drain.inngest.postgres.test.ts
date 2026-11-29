@@ -392,7 +392,6 @@ describe("drain-server", () => {
     await request();
     await drain();
 
-    expect((await harness.pool.query(`select count(*)::int as n from operation_approvals`)).rows).toEqual([{ n: 0 }]);
     expect((await harness.pool.query(`select targets, approval_id from server_drain_attempt`)).rows)
       .toEqual([{ targets: ["shop-production/api"], approval_id: null }]);
     expect(drainCalls).toEqual([[machineId, { scope: "services", services: ["shop-production/api"] }]]);

@@ -56,7 +56,7 @@ beforeEach(async () => {
   named.length = 0;
   session = { status: "no_connection" };
   await harness.pool.query(`
-    truncate table operation_outbox, operation_approvals, organization_pairing, "user", organization cascade;
+    truncate table operation_outbox, organization_pairing, "user", organization cascade;
     insert into organization (id, name, slug) values ('${ORG}', 'Acme', '${SLUG}');
     insert into "user" (id, email, name) values ('${ADA}', 'ada@example.test', 'Ada');
     insert into member (id, organization_id, user_id, role, created_at) values (gen_random_uuid(), '${ORG}', '${ADA}', 'owner', now());

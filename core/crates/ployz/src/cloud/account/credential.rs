@@ -1,7 +1,7 @@
 //! What a Cloud call acts with: `PLOYZ_TOKEN` when set, else this device's approved
 //! sign-in; and the Cloud and Organization it acts in.
 
-use super::{org::listed, token::TokenKind};
+use super::org::listed;
 use crate::cloud;
 use crate::cloud::login::{CredentialStore, LoginError, Organization, Secret, SignedIn};
 use crate::cloud::origin::CloudOrigin;
@@ -134,44 +134,18 @@ pub(crate) async fn from_env(store: &CredentialStore) -> Result<Credential, Logi
 ///
 /// Returns a Cloud failure.
 pub(crate) async fn acting_in(credential: &Credential) -> Result<Organization, LoginError> {
-    Ok(acting_as(credential).await?.organization)
-}
-
-/// Who `credential` acts as.
-pub(crate) struct Acting {
-    pub(crate) organization: Organization,
-    /// Cloud hears it as an agent: an agent token, which can't answer for a person.
-    pub(crate) agent: bool,
-}
-
-/// [`acting_in`], and whether Cloud hears `credential` as an agent. A device is
-/// never one; a token's kind is Cloud's to say.
-///
-/// # Errors
-///
-/// Returns a Cloud failure.
-pub(crate) async fn acting_as(credential: &Credential) -> Result<Acting, LoginError> {
     match credential {
-        Credential::Device(signed_in) => Ok(Acting {
-            organization: signed_in.organization.clone(),
-            agent: false,
-        }),
-        Credential::Token { .. } => {
-            let listed = listed(credential).await?;
-            let organization = listed
-                .organizations
-                .into_iter()
-                .find(|entry| entry.current)
-                .map(|entry| Organization {
-                    id: entry.id,
-                    slug: entry.slug,
-                })
-                .ok_or_else(|| credential.token_refused())?;
-            Ok(Acting {
-                organization,
-                agent: listed.via.as_deref() == Some(TokenKind::Agent.as_str()),
+        Credential::Device(signed_in) => Ok(signed_in.organization.clone()),
+        Credential::Token { .. } => listed(credential)
+            .await?
+            .organizations
+            .into_iter()
+            .find(|entry| entry.current)
+            .map(|entry| Organization {
+                id: entry.id,
+                slug: entry.slug,
             })
-        }
+            .ok_or_else(|| credential.token_refused()),
     }
 }
 

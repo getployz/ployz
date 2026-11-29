@@ -2,12 +2,11 @@ import "@tanstack/react-start/server-only";
 import type { PrivateAccessOn } from "@ployz/sdk";
 import { Data, Effect } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
-import { approveKeyed, type Decider } from "#/modules/approvals/approvals.server";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { type PrivateAccessChanged, privateAccessObservation, routerProblem } from "#/modules/private-access/private-access";
 import { firstRuntimeFrame, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
-import { Conflict, Validation } from "#/server/public-error";
+import { Validation } from "#/server/public-error";
 
 const ROUTER_SETTLE_MS = 45_000;
 const SET_LIMIT_MS = 2 * ROUTER_SETTLE_MS;
@@ -46,20 +45,3 @@ const send = (session: PloyzSession, on: PrivateAccessOn | null) => session.setP
 /** Turn Private Access on with a key the browser sealed and the person approved, or off with `null`. */
 export const setPrivateAccess = (organizationId: string, on: PrivateAccessOn | null) =>
   Effect.flatMap(connectedSession(organizationId), (session) => send(session, on)).pipe(Effect.scoped);
-
-/** What a Connect that approved its Approval got from the Servers: their answer, or why Cloud has none. */
-export type KeyedSent = PrivateAccessChanged | { readonly problem: string };
-
-/** Approve the Approval with `approveKeyed`, then turn Private Access on with the key the approver sealed and approved. */
-export const approvePrivateAccess = Effect.fn("PrivateAccess.approve")(function* (
-  decider: Decider,
-  input: { readonly id: string; readonly digest: string; readonly on: PrivateAccessOn },
-) {
-  const session = yield* connectedSession(decider.organization.id);
-  const decided = yield* approveKeyed(decider, input);
-  if (!decided.ok) return yield* new Conflict({ userFacing: true, message: decided.refusal.message });
-  const sent: KeyedSent = yield* send(session, input.on).pipe(
-    Effect.catchTag("Validation", (problem) => Effect.succeed({ problem: problem.message })),
-  );
-  return { approval: decided.approval, sent };
-}, Effect.scoped);
