@@ -323,6 +323,52 @@ pub struct ParsedTemplate {
     pub malformed: bool,
 }
 
+/// One `${{` construct in display text, as [`template_tokens`] finds it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TemplateToken<'a> {
+    /// `$${{`, a literal `${{`.
+    Escape,
+    /// `${{ KEY }}` (no owner) or `${{ name.KEY }}`, a removed Service's token included.
+    Ref {
+        owner: Option<&'a str>,
+        key: &'a str,
+    },
+    /// A `${{` that opens no reference; `closed` when a `}}` comes after it.
+    Stray { closed: bool },
+}
+
+/// Every `${{` construct in `text` with its byte range, in order. Text between them is
+/// literal. The one reader of the reference grammar: the Store, the CLI and the dashboard
+/// (through the config WASM) all scan with it.
+#[must_use]
+pub fn template_tokens(text: &str) -> Vec<(std::ops::Range<usize>, TemplateToken<'_>)> {
+    let mut tokens = Vec::new();
+    let last_close = text.rfind("}}");
+    let mut at = 0;
+    while let Some((before, from_open)) = text.get(at..).and_then(|rest| rest.split_once("${{")) {
+        let open = at + before.len();
+        if before.ends_with('$') {
+            tokens.push((open - 1..open + 3, TemplateToken::Escape));
+            at = open + 3;
+            continue;
+        }
+        let inner = open + 3;
+        match template_token(from_open) {
+            Some((owner, key, rest)) => {
+                let end = text.len() - rest.len();
+                tokens.push((open..end, TemplateToken::Ref { owner, key }));
+                at = end;
+            }
+            None => {
+                let closed = last_close.is_some_and(|close| close >= inner);
+                tokens.push((open..inner, TemplateToken::Stray { closed }));
+                at = inner;
+            }
+        }
+    }
+    tokens
+}
+
 /// Parse display text into template parts: `${{ KEY }}` reads the owner's own
 /// variable, `${{ name.KEY }}` Service `name`'s (by the lineage `lineage` returns
 /// for `name` and `KEY`, a removed Service's token included), and `$${{` is a literal
@@ -337,27 +383,22 @@ pub fn parse_variable_template(
     let mut unterminated = false;
     let mut malformed = false;
     let mut pending = String::new();
-    let mut rest = text;
-    let last_close = text.rfind("}}");
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("$${{") {
-            pending.push_str("${{");
-            rest = after;
-            continue;
-        }
-        let Some(after) = rest.strip_prefix("${{") else {
-            let mut chars = rest.chars();
-            pending.extend(chars.next());
-            rest = chars.as_str();
-            continue;
-        };
-        let Some((owner, key, after)) = template_token(after) else {
-            let closed = last_close.is_some_and(|at| at >= text.len() - after.len());
-            unterminated |= !closed;
-            malformed |= closed;
-            pending.push_str("${{");
-            rest = after;
-            continue;
+    let mut at = 0;
+    for (span, token) in template_tokens(text) {
+        pending.push_str(text.get(at..span.start).unwrap_or_default());
+        at = span.end;
+        let (owner, key) = match token {
+            TemplateToken::Escape => {
+                pending.push_str("${{");
+                continue;
+            }
+            TemplateToken::Stray { closed } => {
+                unterminated |= !closed;
+                malformed |= closed;
+                pending.push_str("${{");
+                continue;
+            }
+            TemplateToken::Ref { owner, key } => (owner, key),
         };
         let resolved = match owner {
             None => Some(ValuePartOwner::Self_),
@@ -365,25 +406,22 @@ pub fn parse_variable_template(
                 lineage(name, key).map(|lineage_id| ValuePartOwner::Service { lineage_id })
             }
         };
-        match (resolved, owner) {
-            (Some(owner), _) => {
-                if !pending.is_empty() {
-                    parts.push(ValuePart::Text {
-                        value: std::mem::take(&mut pending),
-                    });
-                }
-                parts.push(ValuePart::Ref {
-                    owner,
-                    key: key.to_owned(),
-                });
-            }
-            (None, name) => {
-                unresolved.extend(name.map(str::to_owned));
-                pending.push_str(rest.get(..rest.len() - after.len()).unwrap_or_default());
-            }
+        let Some(owner_part) = resolved else {
+            unresolved.extend(owner.map(str::to_owned));
+            pending.push_str(text.get(span).unwrap_or_default());
+            continue;
+        };
+        if !pending.is_empty() {
+            parts.push(ValuePart::Text {
+                value: std::mem::take(&mut pending),
+            });
         }
-        rest = after;
+        parts.push(ValuePart::Ref {
+            owner: owner_part,
+            key: key.to_owned(),
+        });
     }
+    pending.push_str(text.get(at..).unwrap_or_default());
     if !pending.is_empty() {
         parts.push(ValuePart::Text { value: pending });
     }
