@@ -33,9 +33,7 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
     let credential = with_lister(root, no_processes, |client| {
         Box::pin(async move {
             let machines = client.machines().await?;
-            let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
-                .await?;
+            let live = client.observe_services(&machines).await?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
