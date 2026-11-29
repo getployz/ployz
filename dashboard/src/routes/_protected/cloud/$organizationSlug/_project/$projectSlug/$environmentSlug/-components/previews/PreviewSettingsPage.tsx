@@ -259,8 +259,7 @@ function SaveButton({ view, params, draft, servers, ruleView, resigns, settings,
   return (
     <Button disabled={unchanged} onClick={() => {
       void writer.commit({
-        command: "set_pr_plan", project: params.projectSlug, repository: view.repository, enabled: null, start_from: null, copy: null,
-        setup: null, remove_on_close: null, include_bots: null, preview_cap: draft.limit,
+        command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_cap: draft.limit,
       }).then(() => { void invalidatePreviews(queryClient, params.organizationSlug); toast.success("Saved"); }, () => undefined);
       onSaved();
     }}>
@@ -314,8 +313,7 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
   };
   const save = async (rule: Signed) => {
     const write = writer.commit({
-      command: "set_pr_plan", project: params.projectSlug, repository: view.repository, enabled: null, start_from: startFrom, copy: null,
-      setup: null, remove_on_close: null, include_bots: null, preview_rule: rule, preview_cap: limit,
+      command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: startFrom, preview_rule: rule, preview_cap: limit,
     });
     showRefusalInline(write);
     await write;
@@ -371,8 +369,7 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
     try {
       const rule = await signPreviewEnd(params.organizationSlug, ruleView);
       const write = writer.commit({
-        command: "set_pr_plan", project: params.projectSlug, repository: view.repository, enabled: null, start_from: null, copy: null,
-        setup: null, remove_on_close: null, include_bots: null, preview_rule: rule,
+        command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_rule: rule,
       });
       showRefusalInline(write);
       await write;

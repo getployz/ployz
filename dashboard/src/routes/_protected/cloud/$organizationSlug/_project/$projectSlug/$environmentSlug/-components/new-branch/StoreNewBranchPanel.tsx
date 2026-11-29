@@ -8,21 +8,18 @@ import { FieldDescription, FieldGroup, FieldLegend, FieldSet } from "#/component
 import { Item, ItemContent, ItemMedia, ItemTitle } from "#/components/ui/item";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
-import { branchSetupCommands, ownLineages } from "#/modules/config-store/branch-picks";
+import { ownLineages } from "#/modules/config-store/branch-picks";
 import { nodeName } from "#/modules/config-store/store-branches";
 import { dnsLabelError, uniqueName } from "#/modules/config-store/store-services";
-import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
-import { branchPlanQuery, environmentsQuery, useBranchPlan, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
+import { branchPlanQuery, environmentsQuery, useBranchPlan, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
-import type { SetupCommand } from "#/modules/config-store/branch-picks";
 import { CanvasInspectorHeader } from "../CanvasInspectorHeader";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { PickingViewProvider, usePickingView, type PickingView } from "./branch-picking";
 import { NameSection } from "./NameSection";
 import { ServicesSection } from "./ServicesSection";
-import { SetupSection } from "./SetupSection";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 
@@ -91,13 +88,6 @@ export function StoreNewBranchPanel({ focus, fix }: { focus: string | null; fix:
   const taken = new Set(listing.ok ? listing.value.environments.map((environment) => environment.name) : []);
   const [name, setName] = useState<string | null>(null);
   const [keep, setKeep] = useState(false);
-  // Until edited, this Environment's Branch setup, else what the Project's PR plans run in its Branches: they seed the
-  // same data.
-  const [edited, setSetupCommands] = useState<SetupCommand[] | null>(null);
-  const plans = useCachedStoreView(params.organizationSlug, prPlansQuery(params.projectSlug));
-  const saved = listing.ok ? listing.value.environments.find((environment) => environment.name === params.environmentSlug)?.branch_setup ?? [] : [];
-  const defaults = saved.length ? saved : plans?.ok ? plans.value.plans.flatMap((plan) => plan.start_from === params.environmentSlug ? plan.setup : []) : [];
-  const setupCommands = edited ?? defaults.map((setup) => ({ lineageId: setup.service, command: setup.command }));
   const [pending, setPending] = useState<"deploy" | "create" | null>(null);
   // With no Server nothing can run a Deploy: create only, and the way on is adding one.
   const { noServers } = useRuntimeLens(params.organizationSlug);
@@ -122,10 +112,7 @@ export function StoreNewBranchPanel({ focus, fix }: { focus: string | null; fix:
     try {
       // Awaited: Cloud opens the Branch's canvas once the Store has it.
       await writer.commit({
-        command: "create_branch", id: crypto.randomUUID(), from: store, name: branch.environment, copy: own, live: [], keep,
-        // A Setup Command runs in an Own Copy, and only while the Branch copies data.
-        setup: branchSetupCommands(plan, setupCommands).map((setup) => ({ service: setup.lineageId, command: setup.command })),
-        fix,
+        command: "create_branch", id: crypto.randomUUID(), from: store, name: branch.environment, copy: own, live: [], keep, fix,
       });
       // The writer or the sheet says why a Deploy wasn't sent; the Branch is made either way. A Deploy the person signs
       // waits for the sheet here, which leaves with this panel.
@@ -150,7 +137,6 @@ export function StoreNewBranchPanel({ focus, fix }: { focus: string | null; fix:
         <FieldDescription>A copy of {parent.name} to change things in without touching it. Its secrets start Not set: set them in its Variables.</FieldDescription>
         <NameSection name={branchName} onName={setName} error={nameError} addresses={[]} />
         <ServicesSection picking={picking} nameOf={nameOf} target={branchName || "this branch"} who="This branch" />
-        <SetupSection plan={plan} nameOf={nameOf} setupCommands={setupCommands} onSetupCommands={setSetupCommands} />
         <FieldSet>
           <FieldLegend>After syncing</FieldLegend>
           <FieldDescription>Otherwise it can close once its changes sync into {parent.name}, and closes after a week idle.</FieldDescription>

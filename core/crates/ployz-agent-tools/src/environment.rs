@@ -11,14 +11,12 @@ use super::cloud::{GithubAnswer, ServersAnswer};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal, Writes, from_store};
-use super::schema::REPOSITORY;
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage, Gate};
 use ployz_core::Region;
 use ployz_store::{
     Change, ConfigsQuery, DeploymentsQuery, DiffQuery, DomainName, DomainRow, DomainsQuery, Edit,
-    PrPlansQuery, ProjectsQuery, RepositoryName, ServicesQuery, SetEnvironmentProtected, SetPrPlan,
-    SettingPath, SourceKind, VolumesQuery,
+    ProjectsQuery, ServicesQuery, SetEnvironmentProtected, SettingPath, SourceKind, VolumesQuery,
 };
 
 tool_input! {
@@ -139,93 +137,6 @@ pub(crate) fn domain_label(name: &DomainName) -> String {
         } => hostname.clone(),
         DomainName::Generated { prefix, .. } => prefix.clone(),
         DomainName::Custom { hostname } => hostname.to_string(),
-    }
-}
-
-tool_input! {
-    pub(crate) struct EnvironmentPr {
-        /// `true` to give each pull request its own Environment, `false` to stop.
-        enabled: bool,
-        /// GitHub repository whose pull requests get Environments, e.g. `acme/api`. Optional when the Project's Services deploy from only one.
-        #[serde(default)]
-        #[schemars(with = "Option<String>", pattern(REPOSITORY))]
-        repository: Option<RepositoryName>,
-        @revision,
-        @place(named),
-    }
-}
-
-impl Tool for EnvironmentPr {
-    const NAME: &'static str = "environment_pr";
-    const TITLE: &'static str = "Turn PR Environments on or off";
-    const DESCRIPTION: &'static str = "Turn PR Environments on or off. When on, each pull request to a GitHub repository gets its own Branch of this Environment. Takes effect right away.";
-    const EFFECT: Effect = Effect::Change { idempotent: true };
-
-    fn example() -> Value {
-        json!({ "enabled": true, "repository": "acme/api" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let scope = cx.scope(&self);
-        let mut answers = cx
-            .read(vec![
-                store(&PrPlansQuery {
-                    project: scope.project.clone(),
-                })?,
-                store(&ServicesQuery { environment: scope })?,
-            ])?
-            .into_iter();
-        let plans = cx.view::<PrPlansQuery>(answers.next())?;
-        let services = cx.view::<ServicesQuery>(answers.next())?;
-        cx.fresh(&services.environment, self.expect_revision)?;
-        let repository = match (self.repository, plans.plans.as_slice()) {
-            (Some(repository), _) => repository,
-            (None, [only]) => only.repository.clone(),
-            (None, []) if !self.enabled => {
-                return Ok(json!({
-                    "at": services.environment.to_string(),
-                    "pull_request_environments": false,
-                }));
-            }
-            (None, []) => {
-                return Err(Refusal::invalid(
-                    "No repository is connected to this Project yet",
-                    "repository",
-                )
-                .with_next(Call::to(ToolId::GithubConnect, json!({})))
-                .into());
-            }
-            (None, plans) => {
-                return Err(Refusal::invalid(
-                    "This Project has several repositories; name one",
-                    "repository",
-                )
-                .with_valid(plans.iter().map(|plan| plan.repository.as_str()))
-                .into());
-            }
-        };
-        let written = cx.write(&SetPrPlan {
-            project: Some(services.environment.project.clone()),
-            repository: repository.clone(),
-            enabled: Some(self.enabled),
-            start_from: Some(services.environment.name.clone()),
-            copy: None,
-            setup: None,
-            remove_on_close: None,
-            include_bots: None,
-            preview_rule: None,
-            preview_cap: None,
-        })?;
-        let enabled = written
-            .plans
-            .iter()
-            .find(|plan| plan.repository == repository)
-            .is_some_and(|plan| plan.enabled);
-        Ok(json!({
-            "at": services.environment.to_string(),
-            "pull_request_environments": enabled,
-            "repository": repository,
-        }))
     }
 }
 

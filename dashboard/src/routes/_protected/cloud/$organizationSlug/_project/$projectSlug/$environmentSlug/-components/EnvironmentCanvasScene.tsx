@@ -32,7 +32,6 @@ import { serviceChangeCount, serviceChanges, serviceSettingRows, settingText } f
 import { notSetVariables } from "#/modules/config-store/store-variables";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { StorePickingProvider } from "./new-branch/StoreNewBranchPanel";
-import { StorePrPickingProvider } from "./pr-environments/StorePrPlanPanel";
 import { RuntimeLensProvider } from "./canvas/RuntimeLensProvider";
 import { StoreRenameLock } from "./StoreRenameLock";
 
@@ -157,19 +156,17 @@ export function EnvironmentCanvasScene() {
     from: ENVIRONMENT_ROUTE_FROM,
   });
   const canvasKey = `${organizationSlug}/${projectSlug}/${environmentSlug}`;
-  const { selectedNodeId, selectedServiceId, newBranch, prPlan } = useCanvasInspectorSelection();
+  const { selectedNodeId, selectedServiceId, newBranch } = useCanvasInspectorSelection();
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
 
   return (
     <BottomBarSlot.Provider value={bottomBarSlot}>
     <StorePickingProvider newBranch={newBranch}>
-    <StorePrPickingProvider prPlan={prPlan}>
     <CanvasInspectorOverlay
       selection={selectedNodeId ? {
         key: `${canvasKey}/${selectedServiceId ? "service" : "resource"}/${selectedNodeId}`,
         nodeId: selectedNodeId,
-      } : newBranch ? { key: `${canvasKey}/new-branch`, nodeId: "new-branch", picking: true }
-        : prPlan ? { key: `${canvasKey}/pr-plan`, nodeId: "pr-plan", picking: true } : null}
+      } : newBranch ? { key: `${canvasKey}/new-branch`, nodeId: "new-branch", picking: true } : null}
       canvas={<>
         <Suspense fallback={<PendingCanvas />}>
           <RuntimeLensProvider organizationSlug={organizationSlug}>
@@ -181,7 +178,6 @@ export function EnvironmentCanvasScene() {
     >
       <StoreRenameLock className="h-full"><Outlet /></StoreRenameLock>
     </CanvasInspectorOverlay>
-    </StorePrPickingProvider>
     </StorePickingProvider>
     </BottomBarSlot.Provider>
   );

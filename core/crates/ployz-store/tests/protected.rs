@@ -12,18 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use ployz_core::config::ServiceGitAccess;
 use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Approval, ApprovalDigest, AuthorizedRepository, Automated, Change, ConfigStore,
-    CreateBranch, CreateEnvironment, CreateGitService, CreateProject, CreateService, DiffQuery,
-    Edit, EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery, OrganizationId,
-    Permission, Principal, ProjectId, ProjectName, Publish, Published, PullRequest, SeenProtection,
-    ServiceLineageId, SetDefaultEnvironment, SetEnvironmentProtected, SetPrPlan, SettingPath,
-    SyncChanges, SyncQuery, SystemEvent, Trusted, Written,
+    Actor, Approval, ApprovalDigest, AuthorizedRepository, Change, ConfigStore, CreateBranch,
+    CreateEnvironment, CreateGitService, CreateProject, CreateService, DiffQuery, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery, OrganizationId, Permission,
+    Principal, ProjectId, ProjectName, Publish, Published, SeenProtection, ServiceLineageId,
+    SetDefaultEnvironment, SetEnvironmentProtected, SettingPath, SyncChanges, SyncQuery, Trusted,
+    Written,
 };
 use serde_json::{Value, json};
 
 use ployz_store::testing::backend;
-
-const HEAD: &str = "1111111111111111111111111111111111111111";
 
 fn uuid(n: u8) -> String {
     format!("00000000-0000-4000-8000-0000000000{n:02}")
@@ -268,7 +266,6 @@ fn a_branch_cannot_be_protected() {
                 name: EnvironmentName::parse("fix-web").unwrap(),
                 copy: vec![ployz_store::NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },
@@ -291,63 +288,6 @@ fn a_branch_cannot_be_protected() {
             .iter()
             .all(|(name, protected)| name != "fix-web" || !protected)
     );
-}
-
-#[test]
-fn a_pr_environment_cannot_be_protected() {
-    let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &SetPrPlan {
-                project: None,
-                repository: backend::repo_name("acme/web"),
-                enabled: Some(true),
-                start_from: Some(EnvironmentName::parse("production").unwrap()),
-                copy: None,
-                setup: None,
-                remove_on_close: None,
-                include_bots: None,
-                preview_rule: None,
-                preview_cap: None,
-            },
-        )
-        .unwrap();
-    let Written::Automated(Automated { .. }) = store
-        .system(
-            &who.organization,
-            &SystemEvent::PullRequest(PullRequest {
-                repository_id: backend::repo_id(11),
-                number: backend::pr_number(5),
-                title: "Add search".into(),
-                author: "ada".into(),
-                author_id: Some(backend::ada()),
-                bot: false,
-                head_branch: backend::git_branch("search"),
-                head_repository_id: Some(backend::repo_id(11)),
-                head: backend::sha(HEAD),
-                target_branch: backend::git_branch("main"),
-                commits: 1,
-                open: true,
-                merge_commit: None,
-                target_head: None,
-                updated: ployz_store::GithubTimestamp::parse("2026-09-29T10:00:01Z").unwrap(),
-            }),
-            &backend::members(),
-        )
-        .unwrap()
-    else {
-        panic!("a pull request writes Automated")
-    };
-
-    let error = store.write(&who, &set("pr-5", true)).unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::Unsupported);
-    assert_eq!(
-        error.message,
-        "pr-5 is a PR Environment: only a Project's own Environments can be Protected"
-    );
-    assert!(protection(&store, &who).contains(&("pr-5".into(), false)));
 }
 
 // Catches a protected member's Device signing an automatic deploy rule into a Deploy that
@@ -392,7 +332,6 @@ fn fix_web(store: &ConfigStore, who: &Actor) {
                 name: EnvironmentName::parse("fix-web").unwrap(),
                 copy: vec![ployz_store::NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },

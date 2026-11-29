@@ -68,13 +68,11 @@ const SPANS = {
   set_build_order: false,
   name_region: false,
   set_default_environment: true,
-  set_branch_setup: true,
   set_environment_protected: true,
   remove: false,
   cancel_removal: false,
   set_pr_plan: false,
   approve_rule: false,
-  approve_pull_request: false,
   deploy_preview: false,
   close_preview: false,
   batch: false,
@@ -118,7 +116,6 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "taken":
     case "never_synced":
     case "default_environment":
-    case "branch_setup":
     case "protected":
     case "removal":
     case "removal_cancelled":

@@ -107,26 +107,12 @@ fn a_refusal_repeats_no_value_that_did_not_parse_as_its_kind() {
             "exec web -- '<COMMAND>'",
         ),
         (
-            &[
-                "env",
-                "branch",
-                "fix",
-                "--setup",
-                "web=curl -H 'Bearer SENTINEL'",
-            ],
-            "env branch fix --setup '<SERVICE=COMMAND>'",
-        ),
-        (
             &["set", "web.startCommand=serve --token SENTINEL"],
             "set 'web.startCommand=<VALUE>'",
         ),
         (
             &["set", "web.preDeployCommand=migrate --password SENTINEL"],
             "set 'web.preDeployCommand=<VALUE>'",
-        ),
-        (
-            &["set", "setup.web=seed SENTINEL"],
-            "set 'setup.web=<VALUE>'",
         ),
         (
             &["set", "web.env.KEY=SENTINEL"],

@@ -1,5 +1,4 @@
 use super::*;
-use ployz_store::followup::SetupLeft;
 use ployz_store::{EnvironmentName, ProjectName};
 
 fn store_error(code: RpcErrorCode, message: &str, details: Value) -> RpcError {
@@ -137,33 +136,6 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
             fix(DashboardPage::Environments),
         ),
         (
-            FollowUp::EnvironmentSetup {
-                place: staging(),
-                left: SetupLeft::One,
-            },
-            json!("ployz env setup --clear --env staging --project shop"),
-            fix(DashboardPage::Environments),
-        ),
-        (
-            FollowUp::EnvironmentSetup {
-                place: staging(),
-                left: SetupLeft::Several,
-            },
-            json!("ployz env setup --setup SERVICE=COMMAND --env staging --project shop"),
-            fix(DashboardPage::Environments),
-        ),
-        (
-            FollowUp::EnvironmentPr {
-                repository: "acme/api".into(),
-                project: project(),
-            },
-            json!("ployz env pr acme/api --from ENV --project shop"),
-            call(
-                "environment_pr",
-                json!({ "repository": "acme/api", "enabled": true, "project": "shop" }),
-            ),
-        ),
-        (
             FollowUp::GithubList {
                 repository: "acme/api".into(),
             },
@@ -211,14 +183,6 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
                 "ployz domain rm a --project shop --env staging && ployz domain rm b --project shop --env staging"
             ),
             nothing.clone(),
-        ),
-        (
-            FollowUp::RenameSetupService { place: staging() },
-            json!("ployz service rename setup NAME --env staging --project shop"),
-            call(
-                "service_rename",
-                json!({ "service": "setup", "environment": "staging", "project": "shop" }),
-            ),
         ),
         (
             FollowUp::VolumeInspect {

@@ -17,20 +17,6 @@ pub(crate) fn rows(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Vec<R
     )
 }
 
-/// The ID of each node `environment` holds.
-pub(crate) fn node_ids(
-    tx: &mut dyn Tx,
-    environment: &EnvironmentId,
-) -> Result<Vec<String>, RpcError> {
-    tx.query(
-        "SELECT node_id FROM config_applied WHERE environment_id = ?1",
-        &[environment.as_str().into()],
-    )?
-    .iter()
-    .map(|row| row.text(0).map(str::to_owned))
-    .collect()
-}
-
 /// The document of node `node_id`, if a Deploy put it there.
 pub(crate) fn node(
     tx: &mut dyn Tx,

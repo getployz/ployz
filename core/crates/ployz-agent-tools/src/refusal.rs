@@ -365,7 +365,6 @@ fn told(follow_up: FollowUp) -> Told {
         FollowUp::EnvironmentNew { .. }
         | FollowUp::EnvironmentBranch { .. }
         | FollowUp::EnvironmentSync { .. }
-        | FollowUp::EnvironmentSetup { .. }
         // Unprotecting is a person's call, made where they can see what it guards.
         | FollowUp::UnprotectEnvironment { .. } => open(DashboardPage::Environments),
         FollowUp::ProjectNew => Told::Call(Call::to(ToolId::ProjectCreate, json!({}))),
@@ -376,13 +375,6 @@ fn told(follow_up: FollowUp) -> Told {
         FollowUp::ShowEnvironment { place: at } | FollowUp::VolumeInspect { place: at, .. } => {
             Told::Call(Call::to(ToolId::EnvironmentShow, place(&at)))
         }
-        FollowUp::EnvironmentPr {
-            repository,
-            project,
-        } => Told::Call(Call::to(
-            ToolId::EnvironmentPr,
-            json!({ "project": project, "repository": repository, "enabled": true }),
-        )),
         FollowUp::GithubList { repository } => Told::Call(Call::to(
             ToolId::GithubLs,
             json!({ "repository": repository }),
@@ -396,14 +388,6 @@ fn told(follow_up: FollowUp) -> Told {
         FollowUp::DomainAdd { service } => Told::Call(Call::to(
             ToolId::DomainAdd,
             json!({ "service": service }),
-        )),
-        FollowUp::RenameSetupService { place: at } => Told::Call(Call::to(
-            ToolId::ServiceRename,
-            json!({
-                "project": at.project,
-                "environment": at.environment,
-                "service": "setup",
-            }),
         )),
         FollowUp::VolumeAllowSharedWrites { volume, place: at } => Told::Call(Call::to(
             ToolId::VolumeUpdate,

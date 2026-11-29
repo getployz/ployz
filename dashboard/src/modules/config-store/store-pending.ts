@@ -1,5 +1,5 @@
 import { useMutationState, type Mutation, type MutationFilters, type QueryClient } from "@tanstack/react-query";
-import type { BatchCommand, Change, ConfigCommand, ConfigView, DiscardTarget, EnvironmentRef, EnvironmentView, RowId, SetPrPlan } from "@ployz/sdk";
+import type { BatchCommand, Change, ConfigCommand, ConfigView, DiscardTarget, EnvironmentRef, EnvironmentView, RowId } from "@ployz/sdk";
 import { Schema } from "effect";
 import { storedHostname } from "./store-hostname";
 import { commandEnvironments } from "./store.contract";
@@ -12,12 +12,6 @@ export type NodeKind = "service" | "volume" | "config" | "domain";
 type Scope = { path: string | null; target: DiscardTarget } | { node: NodeKind; name: string };
 export type Busy = "saving" | "restoring" | "syncing" | "discarding" | "deploying";
 
-const PLAN_FIELDS = ["enabled", "start_from", "copy", "setup", "remove_on_close", "include_bots"] as const;
-type PlanField = (typeof PLAN_FIELDS)[number];
-
-/** The fields a pending PR plan write sets, as it names them. */
-export type PrPlanChange = { [K in PlanField]?: NonNullable<SetPrPlan[K]> };
-
 /** What a pending command says outright about the views it moves: a closed vocabulary, never a Store row. */
 export type Mark =
   | { mark: "value"; environment: EnvironmentRef; path: string; value: Extract<Change, { op: "set" }>["value"] }
@@ -29,12 +23,7 @@ export type Mark =
   | { mark: "busy"; environment: EnvironmentRef; why: Busy }
   | { mark: "never_sync"; environment: EnvironmentRef; rows: readonly string[]; off: boolean }
   | { mark: "domain"; environment: EnvironmentRef; service: string; name: string | null }
-  | { mark: "cancel"; deployment: string }
-  | { mark: "pr_plan"; project: string | null; repository: string; change: PrPlanChange };
-
-function setFields(command: SetPrPlan): PrPlanChange {
-  return Object.fromEntries(PLAN_FIELDS.flatMap((field) => command[field] === null ? [] : [[field, command[field]]]));
-}
+  | { mark: "cancel"; deployment: string };
 
 const changeMarks = (environment: EnvironmentRef, changes: readonly Change[]): Mark[] => changes.flatMap((change): Mark[] => {
   switch (change.op) {
@@ -77,9 +66,9 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     }
     case "set_generated_domain": return [{ mark: "domain", environment: command.environment, service: command.service, name: command.domain ?? command.prefix }];
     case "cancel": return [{ mark: "cancel", deployment: command.deployment }];
-    case "set_pr_plan": return [{ mark: "pr_plan", project: command.project, repository: command.repository, change: setFields(command) }];
     case "admit": return command.admit === "deploy" ? [{ mark: "busy", environment: command.environment, why: "deploying" }] : [];
     // A mount or a Config file carries no id the Store gave it; its row arrives with the answer.
+    case "set_pr_plan":
     case "undo_sync":
     case "attach_config":
     case "detach_config":
@@ -97,11 +86,9 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "set_build_order":
     case "name_region":
     case "set_default_environment":
-    case "set_branch_setup":
     case "set_environment_protected":
     case "remove":
     case "cancel_removal":
-    case "approve_pull_request":
     case "deploy_preview":
     case "close_preview":
     case "approve_rule": return [];
@@ -175,13 +162,11 @@ const KEEPS_REVIEW = {
   set_build_order: false,
   name_region: false,
   set_default_environment: false,
-  set_branch_setup: false,
   set_environment_protected: false,
   remove: false,
   cancel_removal: false,
   set_pr_plan: false,
   approve_rule: false,
-  approve_pull_request: false,
   deploy_preview: false,
   close_preview: false,
   batch: false,
@@ -297,12 +282,6 @@ export function useStorePendingDomains(organizationSlug: string, environment: En
 /** Whether a Cancel of the Deployment is pending: it reads Cancelling until the Store answers. */
 export function useStoreCancelling(organizationSlug: string, deployment: string): boolean {
   return usePendingMarks(organizationSlug).some((mark) => mark.mark === "cancel" && mark.deployment === deployment);
-}
-
-/** What pending writes set on a repository's PR plan, the newest last: the panel shows it until the answer. */
-export function useStorePrPlanPending(organizationSlug: string, project: string | null, repository: string): PrPlanChange {
-  return usePendingMarks(organizationSlug).reduce((shown: PrPlanChange, mark) => mark.mark === "pr_plan"
-    && (mark.project ?? "") === (project ?? "") && mark.repository === repository ? { ...shown, ...mark.change } : shown, {});
 }
 
 /** The edit a mark echoes on an Environment view's rows, if any. */

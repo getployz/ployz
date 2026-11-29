@@ -110,7 +110,6 @@ fn planted() -> Planted {
                 name: EnvironmentName::parse("feature").unwrap(),
                 copy: vec![NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },

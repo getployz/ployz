@@ -90,43 +90,6 @@ pub(crate) fn create_branch(
             ));
         }
     }
-    // None named: the Parent's defaults, each where the Branch copies its Service.
-    let defaults = match create.setup.is_empty() {
-        true => branch_setup(tx, &parent.summary.id)?
-            .into_iter()
-            .filter(|setup| {
-                working.services.iter().any(|service| {
-                    service.slug == setup.service.as_str() && own.contains(&service.lineage_id)
-                })
-            })
-            .collect(),
-        false => Vec::new(),
-    };
-    let setup = create
-        .setup
-        .iter()
-        .chain(&defaults)
-        .map(|setup| {
-            let service = working
-                .services
-                .iter()
-                .find(|service| service.slug == setup.service.as_str())
-                .filter(|service| own.contains(&service.lineage_id))
-                .ok_or_else(|| {
-                    error::invalid(
-                        format!(
-                            "{}: a Setup Command runs in one of the Branch's own Services",
-                            setup.service
-                        ),
-                        json!({ "service": setup.service }),
-                    )
-                })?;
-            Ok(Setup {
-                lineage: service.lineage_id.clone(),
-                command: setup_command(setup)?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
 
     // A fix: each failed Service it copies stands in for the Parent's; the Parent stays as it is.
     let fixed: Vec<SavedServiceIntent> = failed
@@ -217,7 +180,6 @@ pub(crate) fn create_branch(
         &parent.summary.id,
         create.keep,
         &made_with,
-        &setup,
     )?;
     share(tx, (&create.id, &parent.summary.id), &base)?;
     let carried = Carried::of(tx, &parent.summary.id, &from)?;
@@ -419,19 +381,4 @@ pub(super) fn failed_services(
                 && !applied.services.contains(service)
         })
         .collect())
-}
-
-/// A Setup Command's command, trimmed, or why it is refused.
-pub(crate) fn setup_command(setup: &SetupCommand) -> Result<String, RpcError> {
-    parse_service_setting(json!({ "field": "command", "value": setup.command }))
-        .map(|command| command.as_str().expect("a command is text").to_owned())
-        .map_err(|error| {
-            error::invalid(
-                format!(
-                    "{}: invalid Setup Command: {}",
-                    setup.service, error.message
-                ),
-                json!({ "service": setup.service }),
-            )
-        })
 }

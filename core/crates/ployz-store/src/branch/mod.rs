@@ -13,7 +13,6 @@ mod never_sync;
 mod pair;
 mod proposal;
 pub(crate) mod rows;
-mod setup;
 mod sync;
 pub(crate) use create::*;
 pub use follow::{FollowHint, IncomingChange};
@@ -28,11 +27,6 @@ pub use proposal::{Included, ProposalSource, RemoveProposal, Removed};
 pub(crate) use proposal::{Owners, release_changed};
 pub(crate) use proposal::{end_included, included};
 pub(crate) use rows::{Row, parent_and_made_with, parent_of, row};
-pub use setup::SetBranchSetup;
-pub(crate) use setup::{
-    Own, Setup, branch_setup, refuse_service_named_setup, set_branch_setup, set_own,
-    setup_is_not_staged,
-};
 pub use sync::{
     Mark, SecretRow, SyncChange, SyncChanges, SyncQuery, SyncRow, SyncView, Synced, UndoSync,
     Undone,
@@ -48,8 +42,7 @@ use ployz_core::config::{
     SavedServiceIntent, SavedVariableProducer, SealedCell, SealedSecret, ServiceImageCredentials,
     ServiceSource, Setting, Sides, Unapplied, ValuePart, ValuePartOwner, VariableValue, Verdict,
     Way, Why, canonicalize_environment_intent, compile_environment_intent, dependents, live_values,
-    marks_on, parse_service_setting, plan, plan_branch, put_back, referenced_by_others, unapply,
-    unchanged_since,
+    marks_on, plan, plan_branch, put_back, referenced_by_others, unapply, unchanged_since,
 };
 use ployz_core::{Namespace, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
@@ -89,10 +82,6 @@ pub struct CreateBranch {
     /// Nodes the Branch must use live, by name: refused unless the plan agrees.
     #[serde(default)]
     pub live: Vec<NodeName>,
-    /// Commands to run in an Own Copy before it first deploys, such as seeding the
-    /// copy of a database.
-    #[serde(default)]
-    pub setup: Vec<SetupCommand>,
     /// Keep it after it syncs into its Parent, and never close it for being idle.
     #[serde(default)]
     pub keep: bool,
@@ -102,15 +91,6 @@ pub struct CreateBranch {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fix: Option<DeploymentId>,
-}
-
-/// A command to run in one of a Branch's own Services before it first deploys.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SetupCommand {
-    pub service: ServiceName,
-    /// A shell command.
-    pub command: String,
 }
 
 /// Stage the hints left in a Branch: a Parent's deployed values that followed into it
@@ -463,8 +443,6 @@ pub struct BranchView {
     pub parent: EnvironmentName,
     /// Whether it stays after syncing into its Parent and never closes for being idle.
     pub kept: bool,
-    /// What runs in each Own Copy before it first deploys.
-    pub setup: Vec<SetupCommand>,
     /// The nodes it uses live.
     pub live: Vec<LiveNode>,
     /// How many changes a Sync into its Parent carries: the Sync view's rows

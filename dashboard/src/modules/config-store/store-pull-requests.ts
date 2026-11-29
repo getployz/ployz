@@ -1,5 +1,4 @@
-import type { NamedRow, PrPlan, PrPlansQuery, PullRequestQuery, PullRequestRef, RowId } from "@ployz/sdk";
-import { listNames } from "#/lib/plural";
+import type { NamedRow, PrPlansQuery, PullRequestQuery, PullRequestRef, RowId } from "@ployz/sdk";
 
 /** A Project's PR plans: one per repository its Services deploy from through the GitHub App. */
 export function prPlansQuery(project: string): { query: "pr_plans" } & PrPlansQuery {
@@ -9,16 +8,6 @@ export function prPlansQuery(project: string): { query: "pr_plans" } & PrPlansQu
 /** A pull request's PR Environments and previews. */
 export function pullRequestQuery(pullRequest: PullRequestRef): { query: "pull_request" } & PullRequestQuery {
   return { query: "pull_request", repository_id: pullRequest.repository_id, number: pullRequest.number };
-}
-
-/** A plan in words: "On · from staging · db copied · then php artisan migrate". */
-export function planSummary(plan: PrPlan) {
-  if (!plan.enabled) return "Off";
-  if (!plan.start_from) return "On · pick an environment to start from";
-  const parts = ["On", `from ${plan.start_from}`];
-  if (plan.copy.length) parts.push(`${listNames(plan.copy)} copied`);
-  if (plan.setup.length) parts.push(`then ${plan.setup.map((setup) => setup.command).join(", ")}`);
-  return parts.join(" · ");
 }
 
 /**

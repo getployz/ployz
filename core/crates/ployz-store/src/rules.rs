@@ -2,10 +2,9 @@
 //! single Setting can check alone: a Volume without Shared Writes has one writer
 //! and no Service that updates start-first mounts it, a Service that mounts a
 //! Volume counts its replicas in one region, variables never reference each other
-//! in a cycle, and a Setup Command runs in a Service there is. A Config takes no
-//! part in cycles: nothing references a Config.
+//! in a cycle. A Config takes no part in cycles: nothing references a Config.
 //!
-//! Every write of Working State, and of an Environment's Setup Commands, passes
+//! Every write of Working State passes
 //! [`check_write`]. It refuses only a problem the write adds: an Environment that
 //! already breaks a rule — saved before the rule existed, or copied from a Parent
 //! that does — keeps editing and deploying, and a Deploy never re-checks.
@@ -24,9 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
 
-use crate::SetupCommand;
 use crate::error;
-use crate::followup::{FollowUp, Place, SetupLeft, Storage};
+use crate::followup::{FollowUp, Place, Storage};
 use crate::scope::{Environment, EnvironmentSummary};
 use crate::storage::Tx;
 
@@ -186,21 +184,18 @@ pub(crate) struct Facts<'a> {
     pub(crate) working: &'a SavedEnvironmentIntent,
     /// The name of each node it uses live, by lineage.
     pub(crate) live: &'a BTreeMap<String, String>,
-    /// The Setup Commands it hands each new Branch.
-    pub(crate) setup: &'a [SetupCommand],
 }
 
 /// Refuse a write that turns `before` into `after` if `after` breaks a rule that
 /// neither `before` nor `inherited` already broke. `inherited` is what the write
 /// copies or restores — the Parent a Branch is made from, the other side of a
-/// Sync or Follow, the Head a Discard returns to — read with `after`'s Live Nodes
-/// and Setup Commands, so what it brings along is not new.
+/// Sync or Follow, the Head a Discard returns to — read with `after`'s Live Nodes,
+/// so what it brings along is not new.
 ///
 /// # Errors
 /// The first problem the write adds, naming what breaks the rule and how to fix
-/// it: `conflict` for a second writer of a Volume, replicas in two regions on one, or
-/// a Setup Command's Service the write removed; `invalid_argument` for a reference cycle; `not_found` for a Setup
-/// Command naming no Service.
+/// it: `conflict` for a second writer of a Volume, or replicas in two regions on one;
+/// `invalid_argument` for a reference cycle.
 pub(crate) fn check_write(
     environment: &EnvironmentSummary,
     before: Facts<'_>,
@@ -228,7 +223,6 @@ pub(crate) fn check_write(
         Problem::StartFirst { service, volume } => refusing.start_first(service, volume),
         Problem::Regions { service, volume } => refusing.regions(service, volume),
         Problem::Cycle(members) => refusing.cycle(members),
-        Problem::NoSetupService(service) => refusing.setup(service),
     })
 }
 
@@ -246,8 +240,6 @@ enum Problem {
     /// Variables, as (Service lineage, key), that reference each other in a cycle:
     /// one strongly connected group, so an unrelated edit finds the same one.
     Cycle(BTreeSet<(String, String)>),
-    /// A Setup Command runs in this Service name, which no Service has.
-    NoSetupService(ServiceName),
 }
 
 /// A reference in Working State to what isn't there.
@@ -292,7 +284,7 @@ impl Problem {
 
 /// Every rule `facts` breaks.
 fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
-    let Facts { working, setup, .. } = facts;
+    let Facts { working, .. } = facts;
     let mut found = BTreeSet::new();
     for volume in working
         .volumes
@@ -346,15 +338,6 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
         }
     }
     found.extend(cycles(working).into_iter().map(Problem::Cycle));
-    for command in setup {
-        if !working
-            .services
-            .iter()
-            .any(|service| service.slug == command.service.as_str())
-        {
-            found.insert(Problem::NoSetupService(command.service.clone()));
-        }
-    }
     found
 }
 
@@ -714,45 +697,6 @@ impl<'a> Refusing<'a> {
         };
         error::invalid(message, json!({ "cycle": names }))
     }
-
-    /// A Setup Command runs in `service`, which no Service has: `conflict` once the
-    /// write removed or renamed it, else `not_found` like any unknown Service name.
-    fn setup(&self, service: &ServiceName) -> RpcError {
-        let had = self
-            .before
-            .working
-            .services
-            .iter()
-            .any(|old| old.slug == service.as_str());
-        if !had {
-            return error::choices(
-                format!(
-                    "No Service named {service} in Environment {} to run a Setup Command",
-                    self.environment.name
-                ),
-                service.as_str(),
-                self.after
-                    .working
-                    .services
-                    .iter()
-                    .map(|service| service.slug.as_str()),
-            );
-        }
-        let left = match self.after.setup {
-            [_] => SetupLeft::One,
-            _ => SetupLeft::Several,
-        };
-        error::conflict(
-            format!(
-                "New Branches run a Setup Command in {service}; set the Setup Commands without it first"
-            ),
-            FollowUp::EnvironmentSetup {
-                place: self.place(),
-                left,
-            }
-            .within(json!({ "service": service })),
-        )
-    }
 }
 
 #[cfg(test)]
@@ -771,8 +715,7 @@ pub(crate) mod tests {
     use crate::{
         Actor, Change, ConfigStore, CreateBranch, CreateProject, CreateService, CreateVolume, Edit,
         EnvironmentId, EnvironmentName, EnvironmentRef, Mount, OrganizationId, ProjectId,
-        ProjectName, RemoveService, ServiceLineageId, SetBranchSetup, SettingPath, SetupCommand,
-        VolumeId, VolumeName,
+        ProjectName, RemoveService, ServiceLineageId, SettingPath, VolumeId, VolumeName,
     };
 
     fn uuid(n: u8) -> String {
@@ -887,18 +830,6 @@ pub(crate) mod tests {
             .map(drop)
     }
 
-    fn remove(store: &ConfigStore, who: &Actor, service: &str) -> Result<(), RpcError> {
-        store
-            .write(
-                who,
-                &RemoveService {
-                    environment: EnvironmentRef::default(),
-                    service: ServiceName::parse(service).unwrap(),
-                },
-            )
-            .map(drop)
-    }
-
     /// A Branch of production copying `copy`.
     fn branch(store: &ConfigStore, who: &Actor, copy: &[&str]) -> Result<(), RpcError> {
         store
@@ -913,27 +844,8 @@ pub(crate) mod tests {
                         .map(|name| crate::NodeName::parse(name).unwrap())
                         .collect(),
                     live: Vec::new(),
-                    setup: Vec::new(),
                     keep: false,
                     fix: None,
-                },
-            )
-            .map(drop)
-    }
-
-    fn setup(store: &ConfigStore, who: &Actor, services: &[&str]) -> Result<(), RpcError> {
-        store
-            .write(
-                who,
-                &SetBranchSetup {
-                    environment: EnvironmentRef::default(),
-                    setup: services
-                        .iter()
-                        .map(|service| SetupCommand {
-                            service: ServiceName::parse(*service).unwrap(),
-                            command: "seed".into(),
-                        })
-                        .collect(),
                 },
             )
             .map(drop)
@@ -1196,45 +1108,5 @@ pub(crate) mod tests {
             ("redis.env.OTHER", json!("${{ SELF }}")),
         ];
         set(&store, &who, &wider).unwrap_err();
-    }
-
-    #[test]
-    fn several_setup_commands_say_to_set_them_all() {
-        let (store, who) = shop();
-        setup(&store, &who, &["db", "redis"]).unwrap();
-        let refused = remove(&store, &who, "db").unwrap_err();
-        assert_eq!(
-            refused.details["next"],
-            "ployz env setup --setup SERVICE=COMMAND --env production --project shop"
-        );
-    }
-
-    #[test]
-    fn a_setup_command_runs_in_a_service_there_is() {
-        let (store, who) = shop();
-        let refused = setup(&store, &who, &["nosuch"]).unwrap_err();
-        assert_eq!(refused.code, RpcErrorCode::NotFound);
-        assert_eq!(
-            refused.message,
-            "No Service named nosuch in Environment production to run a Setup Command"
-        );
-        setup(&store, &who, &["db"]).unwrap();
-        let refused = remove(&store, &who, "db").unwrap_err();
-        assert_eq!(refused.code, RpcErrorCode::Conflict);
-        assert_eq!(
-            refused.message,
-            "New Branches run a Setup Command in db; set the Setup Commands without it first"
-        );
-        assert_eq!(
-            refused.details["next"],
-            "ployz env setup --clear --env production --project shop"
-        );
-
-        // Saved with db gone, production keeps editing and changing its other Setup Commands.
-        seed(&store, &who, |working| {
-            working.services.retain(|service| service.slug != "db");
-        });
-        unrelated(&store, &who).unwrap();
-        setup(&store, &who, &["db", "redis"]).unwrap();
     }
 }

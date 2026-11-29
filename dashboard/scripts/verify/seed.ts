@@ -42,7 +42,7 @@ import { organizationPairing } from "#/modules/runtime/tables";
 import { Database } from "#/server/database.server";
 import { AppRuntime } from "#/server/runtime.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
-import { sealed, secretKey } from "./seed-sealed";
+import { secretKey } from "./seed-sealed";
 
 const BOB_PASSWORD = "verify-bob-password";
 const ADA_GITHUB_ID = 9001;
@@ -225,7 +225,7 @@ const seed = Effect.gen(function* () {
   // A Branch with its own edits to save back; production then moves on, leaving unpublished edits on its canvas.
   yield* write("branch fix-api", {
     command: "create_branch", id: randomUUID(), from: at("production"), name: "fix-api",
-    copy: ["api", "web"], live: [], setup: [], keep: false,
+    copy: ["api", "web"], live: [], keep: false,
   });
   yield* edit("fix-api edits", "fix-api", [
     { op: "set", path: "api.env.LOG_LEVEL", value: "debug" },
@@ -239,11 +239,11 @@ const seed = Effect.gen(function* () {
   // staging includes search's changes, overrides one of them, and search moves on.
   yield* write("branch staging", {
     command: "create_branch", id: randomUUID(), from: at("production"), name: "staging",
-    copy: ["api", "worker"], live: [], setup: [], keep: true,
+    copy: ["api", "worker"], live: [], keep: true,
   });
   yield* write("branch search", {
     command: "create_branch", id: randomUUID(), from: at("staging"), name: "search",
-    copy: ["api", "worker"], live: [], setup: [], keep: false,
+    copy: ["api", "worker"], live: [], keep: false,
   });
   yield* edit("search edits", "search", [
     { op: "set", path: "api.env.FEATURE_SEARCH", value: "on" },
@@ -277,8 +277,7 @@ const seed = Effect.gen(function* () {
   );
   yield* write("blog publish", { command: "publish", environment: blog("production"), version: null });
   yield* write("blog previews", {
-    command: "set_pr_plan", project: "blog", repository: "acme/blog", enabled: true, start_from: "production",
-    copy: null, setup: null, remove_on_close: null, include_bots: null,
+    command: "set_pr_plan", project: "blog", repository: "acme/blog", start_from: "production",
   });
   const pullRequest = (number: number, second: number, facts: Partial<PullRequest> = {}): PullRequest => ({
     repository_id: 4242, number, title: `Change ${number}`, author: "ada", author_id: ADA_GITHUB_ID, bot: false,
@@ -290,26 +289,18 @@ const seed = Effect.gen(function* () {
     Effect.as("ok"), Effect.catchTag("StoreRefused", (refused) => Effect.succeed(`refused: ${refused.code} ${refused.message}`)),
     Effect.tap((outcome) => Effect.sync(() => { writes[label] = outcome; })),
   );
-  // The Store opens a PR Environment only when a Server could run it.
+  // Pull requests only: a preview deploys when a member asks, so none opens here.
   if (process.env["VERIFY_REAL_SERVERS"] === "1") {
-    skipped.push("blog pull requests: no Server has enrolled yet, so no PR Environment opens");
+    skipped.push("blog pull requests: no Server has enrolled yet");
   } else {
-    const token = (environment: string) => sealed(organizationId, ada.id, blog(environment), "web", "TOKEN", "preview-token").pipe(
-      Effect.flatMap((value) => value === null ? Effect.die("the fake Server's Cluster has no Sealing Key") : Effect.succeed(value)),
-    );
     const numbers = [140, 141, 142, 143, 144] as const;
-    for (const number of numbers) {
-      yield* observe(`blog #${number} opens`, pullRequest(number, 0));
-      const changes: Change[] = [{ op: "set", path: `web.env.CHANGE_${number}`, value: "on" }];
-      if (number === 140) changes.push({ op: "set", path: "web.env.TOKEN", value: yield* token("pr-140") });
-      yield* write(`blog pr-${number} edits`, { command: "edit", environment: blog(`pr-${number}`), expect: null, changes });
-    }
+    for (const number of numbers) yield* observe(`blog #${number} opens`, pullRequest(number, 0));
     yield* observe("blog #142 merges", pullRequest(142, 1, { open: false, merge_commit: "4".repeat(40) }));
     yield* observe("blog #143 closes", pullRequest(143, 1, { open: false }));
     yield* observe("blog #144 retargets", pullRequest(144, 1, { target_branch: "dev" }));
     yield* observe("blog #144 merges into dev", pullRequest(144, 2, { open: false, target_branch: "dev", merge_commit: "5".repeat(40) }));
 
-    // #146: production's values, then the pull request, then production moves on under it.
+    // #146: production's values, then the pull request, then production moves on.
     const production = (label: string, changes: Change[]) => Effect.gen(function* () {
       yield* write(`blog production ${label}`, { command: "edit", environment: blog("production"), expect: null, changes });
       yield* write(`blog production ${label} publish`, { command: "publish", environment: blog("production"), version: null });
@@ -321,15 +312,8 @@ const seed = Effect.gen(function* () {
     ]);
     yield* observe("blog #146 opens", pullRequest(146, 0));
     yield* production("CACHE_TTL", [{ op: "set", path: "web.env.CACHE_TTL", value: "45" }]);
-    yield* write("blog pr-146 edits", { command: "edit", environment: blog("pr-146"), expect: null, changes: [
-      { op: "set", path: "web.env.API_URL", value: "http://b" },
-      { op: "set", path: "web.env.CACHE_TTL", value: "60" },
-      { op: "set", path: "web.env.LOG_LEVEL", value: "debug" },
-      { op: "set", path: "web.env.TOKEN", value: yield* token("pr-146") },
-    ] });
-    yield* write("blog pr-146 excludes LOG_LEVEL", { command: "never_sync", environment: blog("pr-146"), rows: ["web.env.LOG_LEVEL"] });
 
-    // Wait for CI: production holds a push to main whose checks haven't reported, pr-141 one whose checks failed.
+    // Wait for CI: production holds a push to main whose checks haven't reported, and change-141's checks fail.
     const system = (label: string, event: SystemEvent) => storeSystem(organizationId, event).pipe(
       Effect.as("ok"), Effect.catchTag("StoreRefused", (refused) => Effect.succeed(`refused: ${refused.code} ${refused.message}`)),
       Effect.tap((outcome) => Effect.sync(() => { writes[label] = outcome; })),
@@ -346,11 +330,9 @@ const seed = Effect.gen(function* () {
         Effect.tap((outcome) => Effect.sync(() => { writes[label] = outcome; })),
       );
     };
-    for (const environment of ["production", "pr-141"]) {
-      yield* write(`blog ${environment} waits for CI`, {
-        command: "edit", environment: blog(environment), expect: null, changes: [{ op: "set", path: "web.waitForCi", value: true }],
-      });
-    }
+    yield* write("blog production waits for CI", {
+      command: "edit", environment: blog("production"), expect: null, changes: [{ op: "set", path: "web.waitForCi", value: true }],
+    });
     yield* push("blog main push waits for CI", "main", "a1b2c3d".repeat(6).slice(0, 40));
     const failing = "f00dfeed".repeat(5);
     yield* push("blog change-141 push waits for CI", "change-141", failing);

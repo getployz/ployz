@@ -177,7 +177,6 @@ describe("everything support reads, with every switch off", () => {
     asTestDouble<ConfigWritten>()({ written: "deployment", ...summary }),
     asTestDouble<ConfigWritten>()({ written: "batch", results: [{ written: "deployment", ...summary }] }),
     asTestDouble<ConfigWritten>()({ written: "default_environment", environments: [{ removal: { kind: "deployment", ...summary } }] }),
-    asTestDouble<ConfigWritten>()({ written: "branch_setup", environments: [{ removal: { kind: "deployment", ...summary } }] }),
     asTestDouble<ConfigWritten>()({ written: "removal", removal: "removing", left: [{ deployment: summary }], waiting_on: [] }),
     asTestDouble<ConfigWritten>()({ written: "automated", admitted: [{ environment: "e1", deployment: summary }] }),
   ];

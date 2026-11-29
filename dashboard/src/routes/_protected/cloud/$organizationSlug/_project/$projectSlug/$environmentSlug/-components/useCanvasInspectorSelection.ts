@@ -7,8 +7,6 @@ const NEW_BRANCH_ROUTE_ID =
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/new-branch";
 const LIVE_NODE_ROUTE_ID =
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/live/$lineageId";
-const PR_PLAN_ROUTE_ID =
-  "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/pr-environments/$repositoryId";
 const ENVIRONMENT_RESOURCE_ROUTE_ID =
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId";
 
@@ -21,8 +19,6 @@ export type CanvasInspectorSelection = {
   selectedNodeId: string | null;
   /** The New branch panel is open over the Parent's canvas, opened on `focus` (a lineage) if anything. */
   newBranch: { focus: string | null } | null;
-  /** A repository's PR Environments plan page is open over its start-from Environment's canvas. */
-  prPlan: { repositoryId: number } | null;
   isInspectorOpen: boolean;
 };
 
@@ -50,10 +46,6 @@ export function useCanvasInspectorSelection(): CanvasInspectorSelection {
     from: LIVE_NODE_ROUTE_ID,
     shouldThrow: false,
   });
-  const prPlanMatch = useMatch({
-    from: PR_PLAN_ROUTE_ID,
-    shouldThrow: false,
-  });
   const selectedServiceId = serviceMatch?.params.serviceId ?? null;
   const selectedLiveLineageId = liveMatch?.params.lineageId ?? null;
   const selectedResourceId = resourceMatch?.params.resourceId ?? null;
@@ -65,7 +57,6 @@ export function useCanvasInspectorSelection(): CanvasInspectorSelection {
     selectedLiveLineageId,
     selectedNodeId,
     newBranch: newBranchMatch ? { focus: newBranchMatch.search.focus ?? null } : null,
-    prPlan: prPlanMatch ? { repositoryId: Number(prPlanMatch.params.repositoryId) } : null,
     isInspectorOpen: selectedNodeId != null,
   };
 }
