@@ -4802,10 +4802,14 @@ mod set_volume_copy {
 
     /// A Deploy, a release and a requeued move observe the Volume first, so an inspect
     /// that waited on a cut's drain would time out and fail them.
+    ///
+    /// The holder keeps an inbound connection open until the inspect answers, so the
+    /// drain cannot end before it on its own: an inspect that waited on the drain would
+    /// answer only once the drain's full length had passed and the holder left draining.
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn an_inspect_answers_the_root_while_a_cut_drains() {
-        let (data_dir, _store, service, fake) =
+        let (data_dir, _store, mut service, fake) =
             fake_docker_service("ployzd-copy-inspect-drain").await;
         let plugin = cutting_plugin();
         plugin.reply(
@@ -4813,15 +4817,43 @@ mod set_volume_copy {
             json!({"Ok": {"copy": writer_root(0, None)["Ok"]}}),
         );
         let (socket, server) = plugin.serve(&data_dir);
+        service.local = service.local.with_proc_root(data_dir.join("proc"));
         let service = service.with_volume_plugin(socket);
         let holder = running_holder(&service, &fake).await;
+        let net = data_dir.join("proc/4242/net");
+        std::fs::create_dir_all(&net).unwrap();
+        let header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+        let inbound = "   0: 0A010005:1F90 0A010002:C350 01 00000000:00000000 02:000AFC7E 00000000     0        0 1 1 0000000000000000 20 4 30 10 -1\n";
+        std::fs::write(net.join("tcp"), format!("{header}{inbound}")).unwrap();
+        std::fs::write(net.join("tcp6"), header).unwrap();
+        for container in fake
+            .named_containers
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter(|container| container["Id"] == holder.to_string().as_str())
+        {
+            container["State"]["Pid"] = json!(4242);
+        }
 
-        let (cut, during) = tokio::join!(set_copy(&service, at_gen(draining_cut(400), 1)), async {
-            drain_started(&service, &holder).await;
-            tokio::time::timeout(std::time::Duration::from_millis(200), inspect(&service))
-                .await
-                .expect("the inspect waited on the draining cut")
-        });
+        let (cut, during) =
+            tokio::join!(set_copy(&service, at_gen(draining_cut(10_000), 1)), async {
+                drain_started(&service, &holder).await;
+                let during = inspect(&service).await;
+                assert!(
+                    service
+                        .local()
+                        .containers()
+                        .unwrap()
+                        .stopping_ids_for_test()
+                        .contains(&holder),
+                    "the inspect waited on the draining cut"
+                );
+                std::fs::write(net.join("tcp"), header).unwrap();
+                during
+            });
         assert_eq!(
             serde_json::to_value(during).unwrap(),
             json!({"copy": writer_root(0, None)["Ok"]})
