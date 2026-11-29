@@ -57,6 +57,10 @@ pub struct EnvironmentListing {
     /// Its removal from the Servers: asked and waiting for the sweep, or its
     /// latest Deployment when that removes it. None when neither.
     pub removal: Option<EnvironmentRemoval>,
+    /// The pull request it previews, when it is a PR Environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pull_request: Option<crate::PullRequestRef>,
     /// Whether it is a PR Environment whose pull request merged.
     pub merged: bool,
     /// Whether it refuses removal until it is unprotected.
@@ -173,12 +177,14 @@ pub(crate) fn environments(
     for row in rows {
         let id = row.parse::<EnvironmentId>(0, "Environment")?;
         let copied_from = row.parse_optional::<EnvironmentName>(2, "Environment")?;
+        let pull_request = crate::pr_environment::of(tx, &id)?;
         environments.push(EnvironmentListing {
             default: id == project.default_environment,
             name: row.parse::<EnvironmentName>(1, "Environment")?,
             copied_from,
             removal: crate::removal::listed(tx, &id)?,
-            merged: merged(tx, who, &id)?,
+            merged: merged(tx, who, pull_request.as_ref())?,
+            pull_request,
             protected: row.int(3)? != 0,
             protections: u32::try_from(row.int(4)?).map_err(|_| error::corrupt("Environment"))?,
             id,
@@ -193,9 +199,13 @@ pub(crate) fn environments(
     })
 }
 
-/// Whether `id` is a PR Environment whose pull request merged.
-fn merged(tx: &mut dyn Tx, who: &Actor, id: &EnvironmentId) -> Result<bool, RpcError> {
-    let Some(pull_request) = crate::pr_environment::of(tx, id)? else {
+/// Whether `pull_request`, a PR Environment's, merged.
+fn merged(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    pull_request: Option<&crate::PullRequestRef>,
+) -> Result<bool, RpcError> {
+    let Some(pull_request) = pull_request else {
         return Ok(false);
     };
     Ok(
