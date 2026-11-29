@@ -455,6 +455,21 @@ mod tests {
         );
     }
 
+    /// The names of the Sealed values a captured Dockerfile Build is given.
+    fn read_names(captured: &super::super::CapturedTarget) -> Vec<String> {
+        let Ok(file) = fs::read(captured.inputs.root().join("private/sealed.json")) else {
+            return Vec::new();
+        };
+        let private: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        private
+            .get("values")
+            .and_then(serde_json::Value::as_object)
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// A Builder that can't open Sealed values builds it, as it did before #3302.
     #[test]
     fn a_dockerfile_that_reads_no_sealed_value_captures_what_it_always_did() {
@@ -471,7 +486,7 @@ mod tests {
             let [with, without] = [&sealed, &plain].map(|intent| {
                 let captured =
                     capture_one(intent, dockerfile_spec(root.path(), dockerfile)).unwrap();
-                assert!(captured.sealed.is_empty(), "{dockerfile}");
+                assert!(read_names(&captured).is_empty(), "{dockerfile}");
                 assert!(!captured.inputs.root().join("private/sealed.json").exists());
                 fs::read_to_string(captured.inputs.root().join("compose.yaml"))
                     .unwrap()
@@ -551,7 +566,7 @@ mod tests {
             ),
         ] {
             let captured = capture_one(&intent, dockerfile_spec(root.path(), dockerfile)).unwrap();
-            assert_eq!(captured.sealed, read, "{dockerfile}");
+            assert_eq!(read_names(&captured), read, "{dockerfile}");
             let private: serde_json::Value = serde_json::from_slice(
                 &fs::read(captured.inputs.root().join("private/sealed.json")).unwrap(),
             )
@@ -579,7 +594,7 @@ mod tests {
         with_sealed(&mut intent, "GIT_AUTH_HEADER.git.test", 9);
         let captured = capture_one(&intent, dockerfile_spec(root.path(), plain)).unwrap();
         assert_eq!(
-            captured.sealed,
+            read_names(&captured),
             ["GIT_AUTH_HEADER.git.test", "GIT_AUTH_TOKEN"]
         );
         let (mut intent, _) = sealed_intent(7);
@@ -595,7 +610,7 @@ mod tests {
                 .environment
                 .insert("BUILDKIT_SYNTAX".into(), syntax);
             let captured = capture_one(&intent, dockerfile_spec(root.path(), plain)).unwrap();
-            assert_eq!(!captured.sealed.is_empty(), read);
+            assert_eq!(!read_names(&captured).is_empty(), read);
         }
     }
 

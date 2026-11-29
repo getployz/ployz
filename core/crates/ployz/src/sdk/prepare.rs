@@ -464,8 +464,12 @@ pub(super) async fn build_images(
     }
     // Only the targets reuse left decide whether the Builder must run a Free Build.
     let builds_free: Vec<_> = build.free().cloned().collect();
-    let builders = crate::sealed_compat::builders(&machines, build.reads_sealed())
-        .and_then(|builders| crate::build::free_builders(&builds_free, builders))
+    let arrived: Vec<_> = machines
+        .iter()
+        .filter(|machine| !machine.unarrived())
+        .cloned()
+        .collect();
+    let builders = crate::build::free_builders(&builds_free, std::borrow::Cow::Owned(arrived))
         .map_err(PreparationError::Selection)?;
     let selected = read(cancellation, async {
         select_build_machine(

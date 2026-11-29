@@ -96,3 +96,14 @@ export const pruneCrashEvents = Effect.fn("CrashMail.prune")(function* (now: Dat
     returning id`, "objects");
   return deleted.length;
 });
+
+export const pruneHealthEvents = Effect.fn("CrashMail.pruneHealth")(function* (now: Date) {
+  const { drizzle } = yield* Database;
+  const deleted = yield* drizzle.execute<{ id: string }>(sql`
+    delete from health_event where id in (
+      select id from health_event
+      where occurred_at < ${now.toISOString()}::timestamptz - ${RETAIN}::interval
+      limit ${PRUNE_BATCH_ROWS})
+    returning id`, "objects");
+  return deleted.length;
+});

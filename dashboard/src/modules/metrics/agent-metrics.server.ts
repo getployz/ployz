@@ -1,13 +1,14 @@
 import "@tanstack/react-start/server-only";
-import type { MachineId, MetricEvent, MetricsAnswer, MetricsQuery } from "@ployz/sdk";
+import type { MachineId, MetricEvent, MetricsAnswer, MetricsQuery, NamespaceOwner } from "@ployz/sdk";
 import { Effect } from "effect";
+import { owners } from "#/modules/config-store/store-lookup.server";
 import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
 import { serverNames } from "#/modules/operations/operation-history.server";
 import { hostHistory, serviceHistory, type CrashEvent } from "./metrics-history";
 import { serverMetrics, serviceMetrics } from "./metrics-model";
 import { silentSince, stepFor } from "./metrics-series";
-import { gapNotes, serverRows, serviceRows } from "./metrics-summary";
-import { countCrashEvents, readCrashEvents, readHostReadings, readServiceReadings } from "./metrics-store.server";
+import { FRESH_STEPS, gapNotes, serverRows, serviceRows, serviceUses } from "./metrics-summary";
+import { countCrashEvents, readCrashEvents, readHostReadings, readMachineServiceRows, readServiceReadings } from "./metrics-store.server";
 
 /** What the agent hears: the answer, or that Cloud keeps no metrics. */
 export type AgentMetrics = { readonly type: "not_configured" } | { readonly type: "answered"; readonly answer: MetricsAnswer };
@@ -29,7 +30,8 @@ const eventOf = (crash: CrashEvent, names: ReadonlyMap<string, string>): MetricE
 
 /**
  * Answers the agent's `metrics` question from Cloud's ClickHouse, in Cloud's name and the Organization's rows only.
- * `readable` bounds the Namespaces of the crash events it lists; the caller has already checked the permission.
+ * `readable` bounds the Namespaces of the crash events and a Server's Services it lists; a row of any other Namespace is
+ * dropped, never named. The caller has already checked the permission.
  */
 export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
   organizationId: string, query: MetricsQuery, now: number, readable: ReadonlyArray<string> | null,
@@ -49,6 +51,7 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
   const [crashes, counted] = yield* Effect.all([readCrashEvents(organizationId, range, crashFilter), countCrashEvents(organizationId, range, crashFilter)]);
   const notes: string[] = [];
   let metrics: MetricsAnswer["metrics"] = [];
+  let services: MetricsAnswer["services"];
   if (subject.kind === "service") {
     const { rows, latest } = yield* readServiceReadings(organizationId, range, subject.namespace, subject.service);
     const history = serviceHistory(rows, crashes, reading);
@@ -69,6 +72,11 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
       metrics = serverRows(charts, window.to, silent !== undefined);
       notes.push(...gapNotes(charts.gaps));
     }
+    // Only the newest buckets can be a Service's reading of now, so the read starts there.
+    const recent = { window: { from: Math.max(window.from, window.to - FRESH_STEPS * range.stepMs), to: window.to }, stepMs: range.stepMs };
+    const [serviceRowsHere, owned] = yield* Effect.all([readMachineServiceRows(organizationId, recent, machine, readable), owners(organizationId)]);
+    const named = new Map(owned.map((row): [string, NamespaceOwner] => [row.namespace, { project: row.project, environment: row.environment }]));
+    services = serviceUses(serviceRowsHere, recent.window, range.stepMs, silent !== undefined, named);
   }
   if (metrics.length === 0 && notes.length === 0) notes.push("No readings in this range.");
   if (query.deployment !== null) notes.push("Metrics and crash events aren’t split by Deployment, so these cover every Deployment.");
@@ -87,6 +95,7 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     events: newest.slice(0, listed).map((crash) => eventOf(crash, names)),
     notes,
     seen: { seen_by: null, observed_at: until, read_at: until, age_seconds: 0, from: "cloud_cache", unanswered: [] },
+    ...(services !== undefined && { services }),
   };
   // `ployz` up to 0.4.0-beta.3 refuses a metrics answer without `restarts`, so it still gets the field. Cloud records no
   // restarts; newer CLIs ignore it and the answer type no longer has it.

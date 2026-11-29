@@ -81,6 +81,7 @@ const organizationOwnedWithoutChangeLog = {
   uptime_result_hourly: "Hourly probe rollups, read as a Remote Read; growing history that would flood the change log.",
   observe_ingest_cursor: "The last observe push each Machine stream delivered, read to refuse a replay and, by its push time, no view reads it, so it needs no change log.",
   crash_event: "Crashes a Machine reported through its logs, read only by the crash mailer; growing history no view reads, so it needs no change log.",
+  health_event: "Healthcheck changes a Machine reported through its logs; growing history read as a Remote Read, so it needs no change log.",
   cluster_sealing_key: "Each pairing's Sealing public key, read only by enrollment completion to keep the first one; no view reads it, so it needs no change log.",
   cluster_sealing_key_generator: "The Machine each pairing chose to generate its Sealing Key, read only by the Sealing Key backfill; no view reads it, so it needs no change log.",
   organization_sealing_key: "The Organization's Sealing public key and its recovery backup, read only by enrollment, to check each Server's reported key and to seed and record a founder's recovery, by the Sealing Key backfill, and by the CLI's recover and rotate routes; no view reads it, so it needs no change log.",

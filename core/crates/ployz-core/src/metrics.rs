@@ -48,6 +48,31 @@ pub enum MarkerKind {
     },
     /// Docker started the container again after it exited.
     Restart,
+    /// The container's healthcheck result changed.
+    Health { health: HealthChange },
+}
+
+/// What a container's healthcheck says after a change, worded as the live
+/// read words it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthChange {
+    Healthy,
+    /// It passed since its current start and fails now.
+    Failing,
+    /// It has not passed since its current start.
+    Unhealthy,
+}
+
+impl HealthChange {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Failing => "failing",
+            Self::Unhealthy => "unhealthy",
+        }
+    }
 }
 
 impl MetricMarker {
@@ -62,7 +87,7 @@ impl MetricMarker {
                 oom,
                 stopped,
             } => oom || (exit_code.is_some_and(|code| code != 0) && !stopped),
-            MarkerKind::Oom | MarkerKind::Restart => false,
+            MarkerKind::Oom | MarkerKind::Restart | MarkerKind::Health { .. } => false,
         }
     }
 }

@@ -163,6 +163,33 @@ pub struct MetricsAnswer {
     /// Spans with no readings, and why a Server did not answer.
     pub notes: Vec<String>,
     pub seen: Freshness,
+    /// For a Server: each Service with a recent reading there, in the Namespaces the
+    /// credential may read. Absent for a Service, and from a Cloud from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub services: Option<Vec<ServiceUse>>,
+}
+
+/// What one Service's containers on a Server use now, together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServiceUse {
+    pub namespace: Namespace,
+    /// Absent when the Config Store names no Environment for `namespace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<NamespaceOwner>,
+    pub service: ServiceName,
+    /// vCPUs in use. Absent when there is no recent reading.
+    pub cpu: Option<f64>,
+    /// Bytes in use. Absent when there is no recent reading.
+    pub memory: Option<f64>,
+}
+
+/// The Project and Environment that own a Namespace.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct NamespaceOwner {
+    pub project: ployz_store::ProjectName,
+    pub environment: ployz_store::EnvironmentName,
 }
 
 /// One metric over the range. A metric with no reading has none of the three.
@@ -214,6 +241,41 @@ pub struct MetricEvent {
     #[serde(flatten)]
     #[ts(flatten)]
     pub kind: MarkerKind,
+}
+
+/// The answer to `CloudQuery::Events`: Activity, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct EventsAnswer {
+    pub events: Vec<ActivityEvent>,
+    /// The `before` that reads the rows older than these. Absent on the last page.
+    pub next: Option<String>,
+}
+
+/// One row of Activity: when, what, and who or where.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ActivityEvent {
+    pub at: Timestamp,
+    pub kind: ActivityKind,
+    /// A short sentence, such as `Out of memory`.
+    pub text: String,
+    /// The Server that saw it, or that joined or left.
+    pub server: Option<String>,
+    /// `project/environment`.
+    pub environment: Option<String>,
+    pub service: Option<String>,
+    /// The Deployment's number in its Environment.
+    pub deployment: Option<u64>,
+    /// Who started the Deployment, on its start row, when Cloud knows.
+    pub actor: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Crash,
+    Health,
+    Deployment,
+    Server,
 }
 
 /// The answer to `CloudQuery::Copies`.

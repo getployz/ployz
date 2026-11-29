@@ -23,7 +23,6 @@ import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LE
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import { readOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
-import { supportsSealingRecovery } from "#/modules/sealing/sealing-recovery-compat.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -560,11 +559,8 @@ const queueBeforeLocking = Effect.fn("MachineEnrollment.queueBeforeLocking")(
   },
 );
 
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (
-  organizationId: string, recoverySupport: 1 | undefined,
-) {
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
   const organizationKey = yield* readOrganizationSealingKey(organizationId);
-  if (!(yield* supportsSealingRecovery(recoverySupport, organizationKey !== undefined))) return undefined;
   // Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key.
   return organizationKey?.recoveryBlob == null
     ? { kind: "back_up" as const }
@@ -590,7 +586,6 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
     publicKey: string;
     machineId: MachineId;
     name: MachineName;
-    recoverySupport: 1 | undefined;
   }) {
     const database = yield* Database;
     const encryption = yield* SecretEncryption;
@@ -618,7 +613,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: false,
             pairing: { secret },
-            recovery: yield* foundingRecovery(input.organizationId, input.recoverySupport),
+            recovery: yield* foundingRecovery(input.organizationId),
           };
         }
 
@@ -644,7 +639,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: true,
             pairing,
-            recovery: yield* foundingRecovery(input.organizationId, input.recoverySupport),
+            recovery: yield* foundingRecovery(input.organizationId),
           };
         }
         if (current.founderMachineId) {
@@ -686,7 +681,6 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       publicKey: input.identity.publicKey,
       machineId: input.identity.machineId,
       name: input.identity.name,
-      recoverySupport: input.identity.recoverySupport,
     };
     const early = yield* queueBeforeLocking(claim);
     const state = early ? { kind: "queued" as const, material: early } : yield* claimOrLoadEnrollment(claim);

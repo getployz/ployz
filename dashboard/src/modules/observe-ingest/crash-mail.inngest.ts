@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { PloyzInngest } from "#/modules/inngest/client";
 import { observeCrashReceived } from "#/modules/observe-ingest/observe.events";
 import { pruneInBatches } from "#/modules/inngest/prune";
-import { claimCrashMail, pruneCrashEvents } from "#/modules/observe-ingest/crash-mail.server";
+import { claimCrashMail, pruneCrashEvents, pruneHealthEvents } from "#/modules/observe-ingest/crash-mail.server";
 import { observeServerNames } from "#/modules/server-upgrade/server-upgrade.server";
 import { runInngestEffect } from "#/modules/inngest/run.server";
 
@@ -43,7 +43,10 @@ const createPruneCrashEvents = (inngest: PloyzInngest) =>
       triggers: [{ cron: "TZ=UTC 40 3 * * *" }],
       concurrency: [{ limit: 1 }],
     },
-    async ({ step }) => pruneInBatches(step, "prune", () => runInngestEffect(pruneCrashEvents(new Date()))),
+    async ({ step }) => {
+      await pruneInBatches(step, "prune", () => runInngestEffect(pruneCrashEvents(new Date())));
+      await pruneInBatches(step, "prune-health", () => runInngestEffect(pruneHealthEvents(new Date())));
+    },
   );
 
 export const createCrashMailFunctions = (inngest: PloyzInngest) => [

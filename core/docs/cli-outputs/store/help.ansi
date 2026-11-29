@@ -38,7 +38,7 @@ Run Services on your Servers: deploy, inspect and manage them
   [1mlogout[0m          End this device's Ployz Cloud sign-in
   [1mlogs[0m            Show Service logs; every Service of the Environment when none is named
   [1mmcp[0m             Serve the agent tools to a coding agent as MCP tools over stdio
-  [1mmetrics[0m         Show CPU, memory, network and disk for a Service or a Server
+  [1mmetrics[0m         Show CPU, memory, network and disk for Services or a Server
   [1mprivate-access[0m  Show which Servers run the Private Access router
   [1mps[0m              List the Environment's containers across Servers
   [1mrecover[0m         Open the Sealing Key with a recovery code
@@ -123,7 +123,7 @@ Run Services on your Servers: deploy, inspect and manage them
   [1mlogout[0m          End this device's Ployz Cloud sign-in
   [1mlogs[0m            Show Service logs; every Service of the Environment when none is named
   [1mmcp[0m             Serve the agent tools to a coding agent as MCP tools over stdio
-  [1mmetrics[0m         Show CPU, memory, network and disk for a Service or a Server
+  [1mmetrics[0m         Show CPU, memory, network and disk for Services or a Server
   [1mprivate-access[0m  Show which Servers run the Private Access router
   [1mps[0m              List the Environment's containers across Servers
   [1mrecover[0m         Open the Sealing Key with a recovery code
@@ -186,7 +186,7 @@ Run Services on your Servers: deploy, inspect and manage them
   [1mlogout[0m          End this device's Ployz Cloud sign-in
   [1mlogs[0m            Show Service logs; every Service of the Environment when none is named
   [1mmcp[0m             Serve the agent tools to a coding agent as MCP tools over stdio
-  [1mmetrics[0m         Show CPU, memory, network and disk for a Service or a Server
+  [1mmetrics[0m         Show CPU, memory, network and disk for Services or a Server
   [1mprivate-access[0m  Show which Servers run the Private Access router
   [1mps[0m              List the Environment's containers across Servers
   [1mrecover[0m         Open the Sealing Key with a recovery code

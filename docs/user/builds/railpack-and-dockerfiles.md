@@ -103,14 +103,9 @@ secret mount, or one built by a custom frontend (a `# syntax=` line or a `BUILDK
 variable), gets every sealed value. A sealed `GIT_AUTH_TOKEN` or `GIT_AUTH_HEADER` always reaches
 the build, for an `ADD` of a private Git repository.
 
-Your servers open a sealed value for a build only from Ployz 0.3.5. A build that gets one needs a
-server on 0.3.5 or later, and it won't start until you upgrade one. The refusal names the sealed
-values the build reads, so you can instead stop reading them in the build.
-
 Railpack gives the build every variable, so a Railpack build reads every sealed value, even one
-only your app uses at runtime. A Railpack service with any sealed value needs a server on 0.3.5
-or later to build. To build one on older servers, switch it to a Dockerfile with no secret mount,
-no custom frontend, and no `ARG` for the value.
+only your app uses at runtime. To keep a runtime-only value out of the build, switch the service to
+a Dockerfile with no secret mount, no custom frontend, and no `ARG` for the value.
 
 A changed sealed value doesn't rerun a cached secret mount step. To rerun it, add
 `ARG PLOYZ_SEALED_HASH` right above it.

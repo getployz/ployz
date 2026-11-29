@@ -12,6 +12,7 @@ import { clusterExpectation, countOrganizationMachines, loadOrganizationConnecti
 
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { answerMetrics } from "#/modules/metrics/agent-metrics.server";
+import { readActivity } from "#/modules/activity/activity.server";
 import { admittedAt, type Admission } from "#/modules/operations/keyed.server";
 import { dashedAttempt, operationsOn, serverNames, settledDrain } from "#/modules/operations/operation-history.server";
 import {
@@ -239,6 +240,8 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       return yield* runtimeRead(caller, query, "servers:read", query.namespace);
     case "metrics":
       return yield* metricsRead(caller, query);
+    case "events":
+      return yield* readActivity(caller, query);
     case "copies":
       return yield* copies(caller, query.namespace, query.volume);
     case "operations": {
