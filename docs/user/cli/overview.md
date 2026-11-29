@@ -163,7 +163,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (`--json`, `CI`, `TERM=dumb`, or stderr not a terminal) refuses with exit code 2
+  can't prompt (`--json`, `CI`, `TERM=dumb`, `PLOYZ_NO_PROMPT=1`, a coding agent, or stderr not a terminal) refuses with exit code 2
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -312,8 +312,9 @@ Waiting for approval… approved.
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, or on a computer that has a device
-key or `PLOYZ_KEY`, it returns the link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
+stops with the reason given. With `--json` or `--detach`, when a coding agent runs it or
+`PLOYZ_NO_PROMPT=1` is set, or on a computer that has a device key or `PLOYZ_KEY`, it returns the
+link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
 kept for a day, so approving it after that deploys nothing. See
 [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
@@ -618,8 +619,8 @@ run it again. With `--json` the error's `details` says `"writes": "unknown"`. Wh
 can't be reached at all, the error says `Could not reach Cloud` and nothing changed.
 
 A command that deletes something, such as `ployz project rm shop`, shows what goes and asks you
-to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, or with
-`--json` it never asks: it exits 2 and prints the command to run instead, which passes the name
+to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, with
+`--json`, or when nobody is there to answer it never asks: it exits 2 and prints the command to run instead, which passes the name
 with `--confirm`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
 a name or the storage choice in `ployz server add`, work the same way. A `deploy`, with or without
 `--skip-deploy`, that removes something asks yes or no in a terminal. Without one it changes
@@ -649,7 +650,17 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
+one.
+
+### When nobody is there to answer
+
+When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
+for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
+command that answers it, a deploy waiting on a passkey and `ployz github connect` print their link
+and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
+leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
+`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any
+other unattended run. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.
 
