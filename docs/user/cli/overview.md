@@ -407,7 +407,7 @@ even after `ployz login`: run `unset PLOYZ_TOKEN && ployz login` before you make
 one made with `ployz token new`, `agent` for the one `ployz mcp login` made. It also lists each
 computer where you ran `ployz login` as KIND `device`, named for the day it signed in, such as
 `ployz login 2026-10-18`. `ployz token rm ID` signs that computer out. An agent token can't
-answer approvals, and a token's kind never changes. A token you make outlives the login you made it
+approve an agent's request, and a token's kind never changes. A token you make outlives the login you made it
 with: `ployz logout` doesn't revoke it.
 
 When a command fails, Ployz prints what went wrong, then a `cause:` line with the underlying
