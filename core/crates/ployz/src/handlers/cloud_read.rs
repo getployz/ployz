@@ -9,7 +9,7 @@ use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Timestamp,
     cloud::{
         ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
-        MetricsAnswer, ServersAnswer,
+        MetricRow, MetricsAnswer, ServersAnswer,
     },
 };
 use ployz_core::metrics::MarkerKind;
@@ -307,15 +307,17 @@ pub(super) struct Stored {
     pub(super) missing: Vec<ServiceName>,
 }
 
-/// `metrics` for a Service, by its runtime name, or a Server, by name.
+/// `metrics` for Services, by their runtime names, or a Server, by name.
 pub(super) enum MetricsAsked {
-    Service {
-        service: QualifiedService,
-        /// The refusal to give when nothing answers for a Service the Environment
-        /// does not have now.
-        unknown: Option<Error>,
-    },
+    Services(Vec<AskedService>),
     Server(String),
+}
+
+pub(super) struct AskedService {
+    pub(super) service: QualifiedService,
+    /// The refusal to give when nothing answers for a Service the Environment does not
+    /// have now.
+    pub(super) unknown: Option<Error>,
 }
 
 /// A Cloud that answers no CLI route has no history to read, so the Servers answer instead.
@@ -333,102 +335,117 @@ pub(super) enum CloudMetrics {
 /// The newest OOM kills `metrics` lists under its table; --json has every one Cloud sent.
 const OOMS_SHOWN: usize = 10;
 
+/// Cloud's metrics answer, or the refusal of a Cloud that keeps none.
+fn metrics_answer(
+    answer: Result<MetricsAnswer, StoreCallError>,
+) -> Result<Result<MetricsAnswer, Error>, Error> {
+    match answer {
+        Ok(answer) => Ok(Ok(answer)),
+        Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::Conflict => {
+            Ok(Err(StoreCallError::Refused(refused).into()))
+        }
+        Err(error) if offers_no_cli_access(&error) => Ok(Err(error.into())),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn metrics_query(subject: MetricsSubject, since_seconds: i64) -> CloudQuery {
+    CloudQuery::Metrics(MetricsQuery {
+        subject,
+        since: MetricsSince::At {
+            at: Timestamp(since_seconds),
+        },
+        deployment: None,
+    })
+}
+
+/// The METRIC, NOW, AVG and PEAK of each row, `-` for a value Cloud has no reading of.
+fn metric_cells(row: &MetricRow) -> [String; 4] {
+    let dash = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+    [
+        row.metric.clone(),
+        dash(&row.now),
+        dash(&row.avg),
+        dash(&row.peak),
+    ]
+}
+
 pub(super) fn metrics(
     credential: &Credential,
     asked: MetricsAsked,
     since_seconds: i64,
 ) -> Result<CloudMetrics, Error> {
-    let (subject, name, unknown) = match asked {
-        MetricsAsked::Service { service, unknown } => (
-            MetricsSubject::Service {
-                namespace: service.namespace.clone(),
-                service: service.name.clone(),
-            },
-            service.name.to_string(),
-            unknown,
-        ),
-        MetricsAsked::Server(named) => {
-            let only = MachineName::parse(named.as_str())
-                .map_err(|refused| Error::usage(refused.to_string()))?;
-            let servers: ServersAnswer = match refusable(
-                credential,
-                CloudQuery::Servers {
-                    only: Some(only.clone()),
-                },
-            )? {
-                Ok(answer) => answer,
-                Err(error) if offers_no_cli_access(&error) => {
-                    return Ok(CloudMetrics::NotEnabled(error.into()));
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let server = match servers.servers.as_slice() {
-                [] => return Err(Error::usage(format!("No Server is named {only}"))),
-                [server] => server,
-                [_, _, ..] => {
-                    return Err(Error::usage(format!(
-                        "More than one Server is named {only}"
-                    )));
-                }
-            };
-            (
-                MetricsSubject::Server {
-                    server: server.reference(),
-                },
-                named,
-                None,
-            )
-        }
+    let named = match asked {
+        MetricsAsked::Services(asked) => return services_metrics(credential, asked, since_seconds),
+        MetricsAsked::Server(named) => named,
     };
-    let of_service = matches!(subject, MetricsSubject::Service { .. });
-    let answer: MetricsAnswer = match refusable(
+    let only =
+        MachineName::parse(named.as_str()).map_err(|refused| Error::usage(refused.to_string()))?;
+    let servers: ServersAnswer = match refusable(
         credential,
-        CloudQuery::Metrics(MetricsQuery {
-            subject,
-            since: MetricsSince::At {
-                at: Timestamp(since_seconds),
-            },
-            deployment: None,
-        }),
+        CloudQuery::Servers {
+            only: Some(only.clone()),
+        },
     )? {
         Ok(answer) => answer,
-        Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::Conflict => {
-            return Ok(CloudMetrics::NotEnabled(
-                StoreCallError::Refused(refused).into(),
-            ));
-        }
         Err(error) if offers_no_cli_access(&error) => {
             return Ok(CloudMetrics::NotEnabled(error.into()));
         }
         Err(error) => return Err(error.into()),
     };
-    if let Some(refusal) = unknown
-        && answer.metrics.is_empty()
-        && answer.seen.unanswered.is_empty()
-    {
-        return Err(refusal);
-    }
+    let server = match servers.servers.as_slice() {
+        [] => return Err(Error::usage(format!("No Server is named {only}"))),
+        [server] => server,
+        [_, _, ..] => {
+            return Err(Error::usage(format!(
+                "More than one Server is named {only}"
+            )));
+        }
+    };
+    let subject = MetricsSubject::Server {
+        server: server.reference(),
+    };
+    let answer = match metrics_answer(refusable(
+        credential,
+        metrics_query(subject, since_seconds),
+    )?)? {
+        Ok(answer) => answer,
+        Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal)),
+    };
     let mut table = Table::new(
         ["METRIC", "NOW", "AVG", "PEAK"],
         "No Server reported a reading in this range.",
     );
-    let dash = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
     for row in &answer.metrics {
-        table.row([
-            row.metric.clone(),
-            dash(&row.now),
-            dash(&row.avg),
-            dash(&row.peak),
-        ]);
+        table.row(metric_cells(row));
+    }
+    let mut services = Table::new(["PROJECT/ENV", "SERVICE", "CPU", "MEM"], "");
+    for used in answer.services.iter().flatten() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "display rounding of a byte count"
+        )]
+        let [cpu, memory] =
+            super::metrics::report::use_cells(used.cpu, used.memory.map(|bytes| bytes as u64));
+        let owner = used.owner.as_ref().map_or_else(
+            || used.namespace.to_string(),
+            |owner| format!("{}/{}", owner.project, owner.environment),
+        );
+        services.row([owner, used.service.to_string(), cpu, memory]);
     }
     ui::finish(&json!({ "metrics": answer }), || {
-        ui::stream(&name);
+        ui::stream(&named);
         ui::rows(&table);
+        if !services.is_empty() {
+            ui::stream("");
+            ui::rows(&services);
+        }
         ui::note(format_args!(
             "{} OOM kills, {} exits",
             answer.oom_kills, answer.exits
         ));
-        for line in oom_lines(&answer.events, of_service) {
+        for line in oom_lines(&answer.events, false) {
             ui::note(line);
         }
         for note in &answer.notes {
@@ -436,6 +453,137 @@ pub(super) fn metrics(
         }
     })?;
     ui::unanswered(&answer.seen.unanswered).map(|()| CloudMetrics::Shown)
+}
+
+/// One of several Services' history, as `--json` lists them.
+#[derive(Serialize)]
+struct ServiceHistory<'a> {
+    service: &'a ServiceName,
+    #[serde(flatten)]
+    metrics: &'a MetricsAnswer,
+}
+
+/// `metrics` for each of `asked`, read at once. One Service prints as it always has;
+/// several print one table with a SERVICE column.
+fn services_metrics(
+    credential: &Credential,
+    asked: Vec<AskedService>,
+    since_seconds: i64,
+) -> Result<CloudMetrics, Error> {
+    let queries: Vec<cloud::account::CloudCall> = asked
+        .iter()
+        .map(|asked| {
+            cloud::account::CloudCall::Ask(metrics_query(
+                MetricsSubject::Service {
+                    namespace: asked.service.namespace.clone(),
+                    service: asked.service.name.clone(),
+                },
+                since_seconds,
+            ))
+        })
+        .collect();
+    let answers = super::runtime()?.block_on(futures_util::future::join_all(
+        queries
+            .iter()
+            .map(|call| cloud::account::agent_call::<MetricsAnswer>(credential, call, None)),
+    ));
+    let mut read = Vec::new();
+    for (asked, answer) in asked.into_iter().zip(answers) {
+        match metrics_answer(answer)? {
+            Ok(answer) => read.push((asked, answer)),
+            Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal)),
+        }
+    }
+    let mut refusals = Vec::new();
+    for (asked, answer) in &mut read {
+        if answer.metrics.is_empty()
+            && answer.seen.unanswered.is_empty()
+            && let Some(refusal) = asked.unknown.take()
+        {
+            refusals.push(refusal);
+        }
+    }
+    let mut refusals = refusals.into_iter();
+    if refusals.len() == read.len()
+        && let Some(refusal) = refusals.next()
+    {
+        return Err(refusal);
+    }
+    let unanswered: BTreeSet<&MachineName> = read
+        .iter()
+        .flat_map(|(_, answer)| &answer.seen.unanswered)
+        .collect();
+    if let [(asked, answer)] = read.as_slice() {
+        let mut table = Table::new(
+            ["METRIC", "NOW", "AVG", "PEAK"],
+            "No Server reported a reading in this range.",
+        );
+        for row in &answer.metrics {
+            table.row(metric_cells(row));
+        }
+        ui::finish(&json!({ "metrics": answer }), || {
+            ui::stream(&asked.service.name);
+            ui::rows(&table);
+            ui::note(format_args!(
+                "{} OOM kills, {} exits",
+                answer.oom_kills, answer.exits
+            ));
+            for line in oom_lines(&answer.events, true) {
+                ui::note(line);
+            }
+            for note in &answer.notes {
+                ui::note(note);
+            }
+        })?;
+        return ui::unanswered(unanswered).map(|()| CloudMetrics::Shown);
+    }
+    let mut table = Table::new(["SERVICE", "METRIC", "NOW", "AVG", "PEAK"], "");
+    for (asked, answer) in &read {
+        let service = asked.service.name.to_string();
+        if answer.metrics.is_empty() {
+            table.row([
+                service.clone(),
+                "-".to_owned(),
+                "-".to_owned(),
+                "-".to_owned(),
+                "-".to_owned(),
+            ]);
+        }
+        for row in &answer.metrics {
+            let [metric, now, avg, peak] = metric_cells(row);
+            table.row([service.clone(), metric, now, avg, peak]);
+        }
+    }
+    let shown: Vec<ServiceHistory<'_>> = read
+        .iter()
+        .map(|(asked, answer)| ServiceHistory {
+            service: &asked.service.name,
+            metrics: answer,
+        })
+        .collect();
+    ui::finish(&json!({ "metrics": shown }), || {
+        ui::rows(&table);
+        let mut notes = Vec::new();
+        for (asked, answer) in &read {
+            ui::note(format_args!(
+                "{}: {} OOM kills, {} exits",
+                asked.service.name, answer.oom_kills, answer.exits
+            ));
+            for line in oom_lines(&answer.events, false) {
+                ui::note(line);
+            }
+            for note in &answer.notes {
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
+        }
+        for note in notes {
+            ui::note(note);
+        }
+    })?;
+    ui::unanswered(unanswered)?;
+    refusals.next().map_or(Ok(CloudMetrics::Shown), Err)
 }
 
 /// The newest [`OOMS_SHOWN`] OOM kills, each with its Server and time, and how many older
