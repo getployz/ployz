@@ -163,6 +163,33 @@ pub struct MetricsAnswer {
     /// Spans with no readings, and why a Server did not answer.
     pub notes: Vec<String>,
     pub seen: Freshness,
+    /// For a Server: each Service with a recent reading there, in the Namespaces the
+    /// credential may read. Absent for a Service, and from a Cloud from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub services: Option<Vec<ServiceUse>>,
+}
+
+/// What one Service's containers on a Server use now, together.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServiceUse {
+    pub namespace: Namespace,
+    /// Absent when the Config Store names no Environment for `namespace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<NamespaceOwner>,
+    pub service: ServiceName,
+    /// vCPUs in use. Absent when there is no recent reading.
+    pub cpu: Option<f64>,
+    /// Bytes in use. Absent when there is no recent reading.
+    pub memory: Option<f64>,
+}
+
+/// The Project and Environment that own a Namespace.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct NamespaceOwner {
+    pub project: ployz_store::ProjectName,
+    pub environment: ployz_store::EnvironmentName,
 }
 
 /// One metric over the range. A metric with no reading has none of the three.

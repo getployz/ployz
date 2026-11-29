@@ -44,7 +44,11 @@ A counter that starts over, as when a replica restarts, never draws a dip below 
 
 ```sh
 ployz metrics web
+ployz metrics web worker db
 ```
+
+Name several services to see them in one table, with a **SERVICE** column. With `--json`, one
+service prints as before, and several print a list under `metrics` with each entry's `service`.
 
 Without Cloud, `ployz metrics` reads Docker on your servers and prints the numbers right now:
 how many containers the service runs, its CPU and memory, and the bytes its containers have read,
@@ -92,7 +96,12 @@ report their usage every minute.
 ployz metrics --server web-1
 ```
 
-Without Cloud, this prints the server's live numbers only.
+Below the server's own numbers, a table lists each service running on it now, across every
+project, with its CPU and memory and the heaviest first. Each service's replicas on that server
+add up to one row. With Cloud, the first column names the project and environment, as in
+`shop/production`, and a token held to some environments lists only their services. Without Cloud,
+it names the namespace, and the numbers are live ones, with no history. With `--json`, Cloud's reply
+carries them in `services`, and the live reply lists each container with its service.
 
 ## Ask an agent
 
