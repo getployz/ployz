@@ -90,6 +90,7 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
   };
   // `ployz` up to 0.4.0-beta.3 refuses a metrics answer without `restarts`, so it still gets the field. Cloud records no
   // restarts; newer CLIs ignore it and the answer type no longer has it.
+  // TODO(0.4 GA): drop `released` once 0.4.0 ships; the CLIs that need it are then pre-release.
   const released = { restarts: 0 };
   return { type: "answered", answer: { ...answer, ...released } } satisfies AgentMetrics;
 });
