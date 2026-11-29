@@ -566,7 +566,7 @@ impl Tool for ServerRemove {
     const NAME: &'static str = "server_remove";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Remove a Server";
-    const DESCRIPTION: &'static str = "Remove a Server from the Organization right away and reset it. This deletes its containers and volumes with their data, and cannot be undone. Services there stop, and the next deploy places them on other Servers, except those whose Volume was there.";
+    const DESCRIPTION: &'static str = "Take a Server out of the Organization: another Server forgets it, and nothing is sent to it. Its containers keep running and its disk keeps its data, but Volumes whose only copy was there are lost to the Organization, which cannot be undone. The next deploy places its Services on other Servers, except those whose Volume was there. Removing the last Server lets go of the Cluster instead.";
     const GATE: Gate = Gate::Cloud;
     // Once removed, no Server has the name and the same call is refused.
     const EFFECT: Effect = Effect::Remove { idempotent: true };
@@ -610,7 +610,7 @@ impl Tool for ServerForget {
     const NAME: &'static str = "server_forget";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Forget a gone Server";
-    const DESCRIPTION: &'static str = "Drop a gone Server from the Organization right away, without resetting it. Volumes whose only copy was there are lost, which cannot be undone. Refused while the Server answers and holds a Volume copy. To reset it too, use `server_remove`.";
+    const DESCRIPTION: &'static str = "Take a gone Server out of the Organization, as `server_remove` does, without naming its Volumes first: the yes covers every Volume whose only copy was there, and those are lost, which cannot be undone. Nothing is sent to the Server.";
     const GATE: Gate = Gate::Cloud;
     // Once forgotten, no Server has the name and the same call is refused.
     const EFFECT: Effect = Effect::Remove { idempotent: true };

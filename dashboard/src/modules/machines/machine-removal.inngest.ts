@@ -23,12 +23,10 @@ export async function executeProcessMachineRemove({
   event,
   step,
   runId,
-  attempt: stepAttempt,
 }: {
   event: { data: unknown };
   step: StepTools<"run" | "sendEvent">;
   runId: string;
-  attempt: number;
 }, runEffect: EffectRunner, observe: typeof observeOrganization) {
   const requested = eventData(machineRemoveRequested)(event);
   if (Option.isNone(requested)) {
@@ -62,7 +60,6 @@ export async function executeProcessMachineRemove({
     runEffect(observeLeavingServerActivity({
       organizationId: attempt.organizationId,
       machineId: attempt.machineId,
-      lastTry: stepAttempt >= MACHINE_REMOVE_RETRIES,
     }, observe)),
   );
   const removed = await step.run("remove-machine", () =>
