@@ -740,7 +740,11 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"))).returning();
   if (approved === undefined) return settled((yield* readRow(decider.organization.id, id)) ?? row);
   const start = yield* runStep(approved, 0);
-  if (!("halt" in start)) return { ok: true, proposal: proposalView(approved, yield* actsOf(approved)) } satisfies Decided;
+  if (!("halt" in start)) {
+    // A call records that it started on the row, so the answer reads the row as the step left it.
+    const now = (yield* readRow(decider.organization.id, id)) ?? approved;
+    return { ok: true, proposal: proposalView(now, yield* actsOf(now)) } satisfies Decided;
+  }
   // A Deploy that can't go is denied, not left waiting: its signed versions would outlive the plan they signed. A call
   // stays halted with why, rather than waiting to run a plan the person never saw.
   if (first !== undefined && (isDeploy(first) || isCall(first))) return { ok: false, message: `It didn't run: ${start.halt.reason}` } satisfies Decided;

@@ -25,6 +25,9 @@ import { operationsOn } from "#/modules/operations/operation-history.server";
 import { operationRequest } from "#/modules/operations/tables";
 import { serviceAct } from "#/modules/service-act/tables";
 import { operationProposals } from "#/modules/proposals/tables";
+import { decideProposal } from "#/modules/proposals/proposals.server";
+import { OPERATION_MOVED } from "#/modules/operations/gate.server";
+import { session } from "#/modules/identity/tables";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
@@ -872,6 +875,53 @@ describe("callCloud", () => {
       const started = yield* callCloud(caller, { act: act("start", "3") }).pipe(Effect.provide(services));
       expect(started).toEqual({ ok: true, value: expect.objectContaining({ state: "accepted" }) });
       expect((yield* drizzle.select().from(serviceAct)).map((row) => row.verb)).toEqual(["start"]);
+      expect(send).toHaveBeenCalledTimes(1);
+    }));
+
+  // Catches an agent forgetting a Server, losing the Volumes only it holds, with no person; or a person's approval
+  // forgetting it after it came to hold a Volume the card never showed.
+  it.live("makes an agent's Forget a proposal that runs as its member once approved, and only while the Server loses what the card showed", () =>
+    Effect.gen(function* () {
+      const inngest = new Inngest({ id: "call-cloud-test" });
+      const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+      const services = yield* storeTestCloud({ inngest });
+      const userId = yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
+      yield* enrollStoreServer(ORGANIZATION, { secret: "ppair_fixture_store", server: MACHINE }).pipe(Effect.provide(services));
+      const { drizzle } = yield* Database.pipe(Effect.provide(services));
+      const [signedIn] = yield* drizzle.insert(session).values({ userId, token: "agent-session", expiresAt: new Date(Date.now() + 86_400_000) }).returning();
+      const agent: Caller = { ...member, userId, credential: { kind: "session", id: signedIn?.id ?? expect.fail("no session") } };
+      const person = { userId, organization: agent.organization };
+      let volumes: RuntimeWatchView["volumes"] = [];
+      const cluster = runtime({
+        status: "connected",
+        connected: asTestDouble<PloyzSession>()({
+          watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
+            unanswered: [],
+            machines: [{ membership: "up", machine: { id: MACHINE, name: "fra-1", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
+            services: [],
+            volumes,
+          })),
+        }),
+      }, []);
+      const forget = (attempt: string): Act => ({ attempt: attempt.repeat(32), digest: "d".repeat(64), action: { action: "forget_server", server: { machine: MACHINE, name: "fra-1" } } });
+      const proposalOf = (answer: Effect.Success<ReturnType<typeof callCloud>>) =>
+        Schema.decodeUnknownSync(Schema.Struct({ proposal_id: Schema.String }))(answer.ok ? null : answer.refusal.details).proposal_id;
+      const removals = drizzle.select().from(machineRemoveAttempt);
+
+      const moved = proposalOf(yield* callCloud(agent, { act: forget("1") }).pipe(cluster, Effect.provide(services)));
+      const [row] = yield* drizzle.select().from(operationProposals);
+      expect(row).toMatchObject({ environmentId: null, project: null, steps: [{ verb: "call", title: "Forget fra-1", effects: [{ kind: "removes_server", name: "fra-1" }] }] });
+      expect(yield* removals).toEqual([]);
+
+      volumes = [asTestDouble<RuntimeWatchView["volumes"][number]>()({ id: { machine_id: MACHINE, name: "orders_data" }, storage: { kind: "docker" } })];
+      const halted = yield* decideProposal(person, moved, { approve: {} }).pipe(cluster, Effect.provide(services));
+      expect(halted).toEqual({ ok: false, message: `It didn't run: ${OPERATION_MOVED}` });
+      expect(yield* removals).toEqual([]);
+
+      const shown = proposalOf(yield* callCloud(agent, { act: forget("2") }).pipe(cluster, Effect.provide(services)));
+      const approved = yield* decideProposal(person, shown, { approve: {} }).pipe(cluster, Effect.provide(services));
+      expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
+      expect(yield* removals).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
       expect(send).toHaveBeenCalledTimes(1);
     }));
 

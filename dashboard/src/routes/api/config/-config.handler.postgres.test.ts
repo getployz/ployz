@@ -9,6 +9,8 @@ import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import { handleConfigRequest } from "#/routes/api/config/-config.handler";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
+import { OPERATION_MOVED } from "#/modules/operations/gate.server";
+import { decideProposal } from "#/modules/proposals/proposals.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 
@@ -165,14 +167,13 @@ it.live("a generated secret waits for a Server, then is sealed to the Cluster's 
 const save: ConfigCommand = { command: "publish", environment: here, version: null, accept_volume_loss: [] };
 
 // Catches an agent token running a Save that stops web by resending the digest the Store asked a `ployz` user to say yes to.
-it.live("an agent's Save that stops a Service is refused with where a person does it, and a person's digest changes nothing", () =>
+it.live("an agent's Save that stops a Service waits in a proposal, and a person's digest changes nothing", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const { send, webDeployedThenRemoved, saved, userId } = yield* shop("agent");
       yield* webDeployedThenRemoved;
-      const remedy = { error: { code: "forbidden", message: "This save needs a person. Do it in Ployz Cloud (or with ployz).", details: null } };
       const asked = yield* send("write", save);
-      assert.deepStrictEqual([asked.status, asked.json], [403, remedy]);
+      assert.deepStrictEqual([asked.status, "error" in asked.json && asked.json.error.code], [409, "conflict"]);
 
       const { secret } = yield* mintOrganizationTokenUnchecked({
         organizationId: ORGANIZATION, userId, name: "person", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000),
@@ -197,6 +198,33 @@ it.live("an agent's Save that stops a Service is refused with where a person doe
       const yes = yield* person(digest);
       assert.strictEqual(yes.status, 200, yes.text);
       assert.deepStrictEqual(yield* saved, [], "the person's yes saves it");
+    }).pipe(Effect.provide(yield* cloud));
+  }), 60_000);
+
+const proposalOf = (answer: { readonly json: unknown }) =>
+  Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ details: Schema.Struct({ proposal_id: Schema.String }) }) }))(answer.json).error.details.proposal_id;
+
+// Catches an agent's Save that stops web running unseen, or running a plan that moved after the person saw it.
+it.live("an agent's Save that stops a Service runs as the agent's member once approved, and only the plan the card showed", () =>
+  Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const { send, webDeployedThenRemoved, webKept, saved, userId } = yield* shop("agent");
+      const person = { userId, organization: { id: ORGANIZATION, slug: "shop" } };
+      yield* webDeployedThenRemoved;
+      const moved = proposalOf(yield* send("write", save));
+      assert.strictEqual(proposalOf(yield* send("write", save)), moved, "asking again finds the proposal still waiting");
+      // Kept and removed again: the same loss, at a version the card never showed.
+      yield* webKept;
+      assert.strictEqual((yield* send("write", { command: "remove_service", environment: here, service: "web" })).status, 200);
+      const halted = yield* decideProposal(person, moved, { approve: {} });
+      assert.deepStrictEqual(halted, { ok: false, message: `It didn't run: ${OPERATION_MOVED}` });
+      assert.deepStrictEqual(yield* saved, [SERVICE], "a plan that moved since it was shown saves nothing");
+
+      const shown = proposalOf(yield* send("write", save));
+      assert.notStrictEqual(shown, moved);
+      const approved = yield* decideProposal(person, shown, { approve: {} });
+      assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
+      assert.deepStrictEqual(yield* saved, [], "the approved Save stops web");
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);
 
