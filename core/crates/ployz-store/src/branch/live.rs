@@ -118,13 +118,11 @@ pub(crate) fn branch_plan(
 }
 
 /// What deploying a Branch adds to lowering: the values of the Live Nodes it
-/// reads, from where they run, and the Setup Commands of Own Copies never deployed.
+/// reads, from where they run.
 #[derive(Default)]
 pub(crate) struct Lowering {
     /// Producers of the Live Nodes' values, rescoped to their owners' Namespaces.
     pub(crate) live: Vec<SavedVariableProducer>,
-    /// Setup Commands by Service ID.
-    pub(crate) setup: BTreeMap<String, Vec<String>>,
     /// The name of each Live Node, by lineage, as [`live_names`] finds it.
     pub(crate) names: BTreeMap<String, String>,
 }
@@ -138,24 +136,8 @@ pub(crate) fn lowering(
     let Some(row) = row(tx, id)? else {
         return Ok(Lowering::default());
     };
-    let deployed = super::setup::deployed(tx, id)?;
-    let setup = saved
-        .services
-        .iter()
-        .filter(|service| !deployed.contains(&service.id))
-        .filter_map(|service| {
-            let commands: Vec<String> = row
-                .setup
-                .iter()
-                .filter(|setup| setup.lineage == service.lineage_id)
-                .map(|setup| setup.command.clone())
-                .collect();
-            (!commands.is_empty()).then(|| (service.id.clone(), commands))
-        })
-        .collect();
     Ok(Lowering {
         live: live_producers(tx, &row.parent, &used_live(saved))?,
-        setup,
         names: live_names(tx, id, saved)?,
     })
 }
@@ -271,26 +253,10 @@ pub(crate) fn view(tx: &mut dyn Tx, branch: &Environment) -> Result<BranchView, 
         })
         .collect();
     let to_parent = changes_into(tx, branch, &parent.environment)?;
-    let setup = row
-        .setup
-        .iter()
-        .filter_map(|setup| {
-            let service = branch
-                .working
-                .services
-                .iter()
-                .find(|service| service.lineage_id == setup.lineage)?;
-            Some(SetupCommand {
-                service: ServiceName::parse(service.slug.as_str()).ok()?,
-                command: setup.command.clone(),
-            })
-        })
-        .collect();
     Ok(BranchView {
         environment: branch.summary.clone(),
         parent: parent.environment.summary.name.clone(),
         kept: row.kept,
-        setup,
         live,
         to_parent,
         closes_at: super::idle::closes_at(tx, &branch.summary.id)?,

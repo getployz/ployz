@@ -151,7 +151,7 @@ An Environment made from another, its Parent; see the core glossary. In Cloud, a
 _Avoid_: Fork, clone, preview; "branch" alone for a Git branch (always "Git branch")
 
 **PR Environment**:
-A Branch made automatically for one pull request from a Git branch of the same repository. Its Own Copies of the repository's Services run the pull request's code with one replica each, and it closes when the pull request closes. Nothing it changed lands anywhere when the pull request merges; a Sync from it into any Environment stages now.
+A Branch made for one pull request when a member deploys it under its repository's preview rule: a copy of the PR plan's start-from Environment with empty data, its Services running the pull request's commit with one replica each. It closes when the pull request closes. Nothing it changed lands anywhere when the pull request merges; a Sync from it into any Environment stages now.
 _Avoid_: Preview, preview deployment, review app. Exception: the public site calls it a preview environment, the phrase its readers use.
 
 **Not set**:
@@ -159,7 +159,7 @@ A secret with no value in this Environment. Nothing blocks on it: deploys skip i
 _Avoid_: Needs a value, missing secret, blocked
 
 **Off**:
-An Environment shut down with its settings kept: its services and their data are gone from the servers, while its Working and Saved State, its Branch and its pull request stay. Deploy, or the next push admitted for it, deploys the same Environment again: Own Copies start empty and Setup Commands run again. It is Off once its shutdown has removed them; a shutdown that fails leaves it on, and Shut down runs again. Only PR Environments shut down, from the Sync button's menu at any time; one whose pull request closes is removed as a running one is.
+An Environment shut down with its settings kept: its services and their data are gone from the servers, while its Working and Saved State, its Branch and its pull request stay. Deploy, or the next push admitted for it, deploys the same Environment again: Own Copies start empty. It is Off once its shutdown has removed them; a shutdown that fails leaves it on, and Shut down runs again. Only PR Environments shut down, from the Sync button's menu at any time; one whose pull request closes is removed as a running one is.
 _Avoid_: Paused, stopped, sleeping, scaled to zero
 
 **Cloud Deployment Stage**:

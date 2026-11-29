@@ -439,27 +439,6 @@ pub(crate) fn record(
 /// Why a Deployment waiting for CI that nothing it deploys follows any more ends.
 const IDLE: &str = "Nothing it deploys follows this branch any more";
 
-/// Deploy pull request `event`'s head into its PR Environment `environment`, as a
-/// push of it would.
-pub(crate) fn deploy_head(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    environment: &EnvironmentId,
-    event: &crate::PullRequest,
-    trusted: &Trusted,
-    automated: &mut Automated,
-) -> Result<(), RpcError> {
-    deploy(
-        tx,
-        who,
-        environment,
-        &event.head_push(),
-        Select::Changed(None),
-        trusted,
-        automated,
-    )
-}
-
 /// What an automatic Deploy into one Environment came to.
 pub(crate) enum Deploy {
     Admitted(Box<DeploymentSummary>),

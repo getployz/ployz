@@ -7,8 +7,9 @@ use std::{collections::BTreeSet, time::Duration};
 use chrono::Utc;
 use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Timestamp,
-    cloud::{ContainersAnswer, LogsAnswer, MetricsAnswer, ServersAnswer},
+    cloud::{ContainersAnswer, LogsAnswer, MetricEvent, MetricsAnswer, ServersAnswer},
 };
+use ployz_core::metrics::MarkerKind;
 use ployz_core::{MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -286,6 +287,9 @@ pub(super) enum CloudMetrics {
     NotEnabled(Error),
 }
 
+/// The newest OOM kills `metrics` lists under its table; --json has every one Cloud sent.
+const OOMS_SHOWN: usize = 10;
+
 pub(super) fn metrics(
     credential: &Credential,
     asked: MetricsAsked,
@@ -333,6 +337,7 @@ pub(super) fn metrics(
             )
         }
     };
+    let of_service = matches!(subject, MetricsSubject::Service { .. });
     let answer: MetricsAnswer = match refusable(
         credential,
         CloudQuery::Metrics(MetricsQuery {
@@ -380,11 +385,45 @@ pub(super) fn metrics(
             "{} OOM kills, {} exits, {} restarts",
             answer.oom_kills, answer.exits, answer.restarts
         ));
+        for line in oom_lines(&answer.events, of_service) {
+            ui::note(line);
+        }
         for note in &answer.notes {
             ui::note(note);
         }
     })?;
     ui::unanswered(&answer.seen.unanswered).map(|()| CloudMetrics::Shown)
+}
+
+/// The newest [`OOMS_SHOWN`] OOM kills, each with its Server and time, and how many older
+/// ones `--json` holds. A Server's lines also name the Service killed.
+fn oom_lines(events: &[MetricEvent], of_service: bool) -> Vec<String> {
+    let ooms: Vec<&MetricEvent> = events
+        .iter()
+        .filter(|event| event.kind == MarkerKind::Oom)
+        .collect();
+    let mut lines: Vec<String> = ooms
+        .iter()
+        .take(OOMS_SHOWN)
+        .map(|event| {
+            let at = chrono::DateTime::from_timestamp(event.at.0, 0).map_or_else(
+                || event.at.0.to_string(),
+                |at| at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            );
+            if of_service {
+                format!("OOM kill on {} at {at}", event.server)
+            } else {
+                format!("OOM kill of {} on {} at {at}", event.service, event.server)
+            }
+        })
+        .collect();
+    if ooms.len() > OOMS_SHOWN {
+        lines.push(format!(
+            "{} older OOM kills are in --json.",
+            ooms.len() - OOMS_SHOWN
+        ));
+    }
+    lines
 }
 
 pub(super) fn processes(
@@ -444,6 +483,46 @@ fn word<T: Serialize>(value: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metrics_lists_each_oom_kill_with_its_server_and_time() {
+        let event = |at: i64, kind: MarkerKind| MetricEvent {
+            at: Timestamp(at),
+            server: ployz_agent_tools::ServerName::parse("np1").unwrap(),
+            namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+            service: ServiceName::parse("mysql").unwrap(),
+            deployment: None,
+            kind,
+        };
+        let exit = MarkerKind::Exit {
+            exit_code: Some(1),
+            oom: false,
+            stopped: false,
+        };
+        let events = [
+            event(1_800_000_060, MarkerKind::Oom),
+            event(1_800_000_030, exit),
+            event(1_800_000_000, MarkerKind::Oom),
+        ];
+        assert_eq!(
+            oom_lines(&events, true),
+            [
+                "OOM kill on np1 at 2027-01-15 08:01:00 UTC",
+                "OOM kill on np1 at 2027-01-15 08:00:00 UTC"
+            ]
+        );
+        assert_eq!(
+            oom_lines(&events[..1], false),
+            ["OOM kill of mysql on np1 at 2027-01-15 08:01:00 UTC"]
+        );
+        let many: Vec<MetricEvent> = (0..12)
+            .map(|n| event(1_800_000_000 - n, MarkerKind::Oom))
+            .collect();
+        assert_eq!(
+            oom_lines(&many, true).last().map(String::as_str),
+            Some("2 older OOM kills are in --json.")
+        );
+    }
 
     #[test]
     fn a_tail_is_held_to_one_cloud_read() {

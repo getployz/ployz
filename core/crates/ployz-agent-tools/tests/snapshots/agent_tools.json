@@ -1905,52 +1905,6 @@
       "title": "Cancel a Deployment"
     },
     {
-      "description": "Turn PR Environments on or off. When on, each pull request to a GitHub repository gets its own Branch of this Environment. Takes effect right away.",
-      "destructive": false,
-      "gate": "never",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "enabled": {
-            "description": "`true` to give each pull request its own Environment, `false` to stop.",
-            "type": "boolean"
-          },
-          "environment": {
-            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "expect_revision": {
-            "description": "The revision from your last read. Fails if the Environment changed since.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "project": {
-            "description": "Project name. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "repository": {
-            "description": "GitHub repository whose pull requests get Environments, e.g. `acme/api`. Optional when the Project's Services deploy from only one.",
-            "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "type": "object"
-      },
-      "name": "environment_pr",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": false,
-      "title": "Turn PR Environments on or off"
-    },
-    {
       "description": "Protect an Environment so it can't be removed, or unprotect it. Takes effect right away. Unprotecting asks a human to approve, and Branches and PR Environments can't be Protected. May need a person.",
       "destructive": false,
       "gate": "cloud",

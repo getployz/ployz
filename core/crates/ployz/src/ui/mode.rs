@@ -20,6 +20,7 @@ pub struct Surroundings {
     pub stderr_is_terminal: bool,
     pub term_is_dumb: bool,
     pub ci: bool,
+    pub unattended: bool,
 }
 
 impl Surroundings {
@@ -30,8 +31,19 @@ impl Surroundings {
             stderr_is_terminal: super::stream::stderr_is_terminal(),
             term_is_dumb: std::env::var_os("TERM").is_some_and(|term| term == "dumb"),
             ci: std::env::var_os("CI").is_some(),
+            unattended: unattended(),
         }
     }
+}
+
+/// Whether nobody is there to answer: a coding agent drives this process, or
+/// `PLOYZ_NO_PROMPT` is set to anything but `0`. Nothing then prompts, and nothing waits
+/// for a person.
+#[must_use]
+pub(crate) fn unattended() -> bool {
+    crate::agent_call::agent_name().is_some()
+        || std::env::var_os("PLOYZ_NO_PROMPT")
+            .is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 impl Mode {
@@ -39,7 +51,11 @@ impl Mode {
     pub const fn resolve(around: Surroundings) -> Self {
         if around.json {
             Self::Json
-        } else if around.stderr_is_terminal && !around.term_is_dumb && !around.ci {
+        } else if around.stderr_is_terminal
+            && !around.term_is_dumb
+            && !around.ci
+            && !around.unattended
+        {
             Self::Interactive
         } else {
             Self::Plain
@@ -86,6 +102,7 @@ mod tests {
         stderr_is_terminal: true,
         term_is_dumb: false,
         ci: false,
+        unattended: false,
     };
 
     #[test]
@@ -110,5 +127,10 @@ mod tests {
         };
         assert_eq!(resolve(dumb), Mode::Plain);
         assert_eq!(resolve(Surroundings { ci: true, ..PERSON }), Mode::Plain);
+        let agent = Surroundings {
+            unattended: true,
+            ..PERSON
+        };
+        assert_eq!(resolve(agent), Mode::Plain);
     }
 }

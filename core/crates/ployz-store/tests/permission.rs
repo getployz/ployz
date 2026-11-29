@@ -309,12 +309,7 @@ fn the_build_order_a_project_rename_and_a_pr_plan_name_their_own_permissions() {
             &SetPrPlan {
                 project: None,
                 repository: backend::repo_name("acme/web"),
-                enabled: Some(true),
                 start_from: None,
-                copy: None,
-                setup: None,
-                remove_on_close: None,
-                include_bots: None,
                 preview_rule: None,
                 preview_cap: None,
             },

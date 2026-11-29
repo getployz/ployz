@@ -11,7 +11,7 @@ import * as functions from "./store.functions";
 import type { StoreResult } from "./store.contract";
 import { diffQuery, environmentSettingsQuery, environmentsQuery, refetchStoreViews, storeViewOptions, useStoreView } from "./store-view.queries";
 import {
-  useStoreBusy, useStoreCancelling, useStorePendingDomains, useStorePrPlanPending, useStoreRenamePending,
+  useStoreBusy, useStoreCancelling, useStorePendingDomains, useStoreRenamePending,
   withPendingChanges,
 } from "./store-pending";
 import { showRefusalInline, useStoreWriter, type StoreEdit } from "./store-write";
@@ -527,7 +527,7 @@ it("leaves a refusal its control shows beside the field untoasted, still undoing
 });
 
 const into = { project: "shop", environment: "staging" };
-type Mark = ReturnType<typeof useStorePrPlanPending> | ReturnType<typeof useStorePendingDomains> | boolean;
+type Mark = ReturnType<typeof useStorePendingDomains> | boolean;
 const marked: { name: string; command: ConfigCommand; shown: () => Mark; idle: Mark; busy: Mark }[] = [
   { name: "Save", command: { command: "publish", environment: ref, version: null }, shown: () => [...useStoreBusy("acme", ref)], idle: [], busy: ["saving"] },
   { name: "Deploy", command: { command: "admit", admit: "deploy", id: "dep_1", environment: ref }, shown: () => [...useStoreBusy("acme", ref)], idle: [], busy: ["deploying"] },
@@ -537,8 +537,6 @@ const marked: { name: string; command: ConfigCommand; shown: () => Mark; idle: M
   { name: "Cancel", command: { command: "cancel", deployment: "dep_1" }, shown: () => useStoreCancelling("acme", "dep_1"), idle: false, busy: true },
   { name: "domain", command: { command: "add_domain", environment: ref, service: "web", hostname: "shop.example.com", port: null },
     shown: () => useStorePendingDomains("acme", ref, "web"), idle: [], busy: ["shop.example.com"] },
-  { name: "PR plan", command: { command: "set_pr_plan", project: "shop", repository: "acme/web", enabled: false, start_from: null, copy: null,
-    setup: null, remove_on_close: null, include_bots: null }, shown: () => useStorePrPlanPending("acme", "shop", "acme/web"), idle: {}, busy: { enabled: false } },
 ];
 
 it.each(marked)("marks a $name until the Store answers it, and clears the mark when the Store refuses it", async ({ command, shown, idle, busy }) => {

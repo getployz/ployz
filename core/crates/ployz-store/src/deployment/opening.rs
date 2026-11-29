@@ -4,7 +4,7 @@
 //! covers every preview of the Parent: each node lowers under the Parent's ID with the
 //! Parent's settings and Sealed values, sealed for the Parent; only its source is the
 //! preview's. Each Volume is the preview's own, born empty, each generated domain names the
-//! preview, and custom domains, extra replicas and Setup Commands stay behind. Every Server
+//! preview, and custom domains and extra replicas stay behind. Every Server
 //! checks all of it against the rule; nothing here admits a Container.
 
 use std::collections::{BTreeMap, BTreeSet};

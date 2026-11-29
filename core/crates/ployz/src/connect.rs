@@ -66,6 +66,15 @@ pub(crate) fn target_read_timeout() -> Duration {
     crate::env::seconds(crate::env::TARGET_READ_TIMEOUT_SECONDS).unwrap_or(TARGET_RPC_TIMEOUT)
 }
 
+/// [`target_read_timeout`] for a read that only shows what runs, such as `ps`: a Server
+/// that just died holds the answer this long, not 10 s. Deploys, drains and removals act
+/// on what they read, so they keep the longer wait.
+pub(crate) fn observe_read_timeout() -> Duration {
+    crate::env::seconds(crate::env::TARGET_READ_TIMEOUT_SECONDS).unwrap_or(OBSERVE_READ_TIMEOUT)
+}
+
+const OBSERVE_READ_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// While a call is open, the client pings the entry daemon after this long without a
 /// read, and fails an open call within interval + timeout of its last read: an entry
 /// that lost power or its network ends a Deploy instead of hanging it.

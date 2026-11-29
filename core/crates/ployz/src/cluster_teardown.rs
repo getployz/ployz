@@ -24,11 +24,7 @@ impl Client {
         &mut self,
     ) -> Result<(Vec<ployz_core::NamespaceObservation>, Gaps), RpcError> {
         let machines = self.machines().await.map_err(RpcError::from)?;
-        let mut gaps = Gaps::default().named(
-            machines
-                .iter()
-                .map(|observed| (observed.machine.id, &observed.machine.name)),
-        );
+        let mut gaps = Gaps::default().observed(&machines);
         let snapshot = self
             .deploy_snapshot(machines)
             .await

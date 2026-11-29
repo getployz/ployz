@@ -663,14 +663,7 @@ fn open_one(
             (live, trusted),
             asked.as_ref(),
         )?;
-        create(
-            tx,
-            who,
-            &start,
-            plan,
-            (event, trusted, Some(&namespace)),
-            approval,
-        )
+        create(tx, who, &start, (event, trusted, &namespace), approval)
     })?;
     *live = self::live(tx, who)?;
     automation::record(&start.summary.id, Ok(deployed), automated)?;

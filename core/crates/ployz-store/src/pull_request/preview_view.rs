@@ -405,7 +405,7 @@ pub(crate) fn previews(
         ));
     };
     let repository_id = repository.id;
-    let plan = load(tx, &project.id, repository_id)?.unwrap_or_else(off);
+    let plan = load(tx, &project.id, repository_id)?.unwrap_or_default();
     let board = Board::of(tx, who, (&project.id, repository_id), &plan)?;
     let rows = tx.query(
         &format!(

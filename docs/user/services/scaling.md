@@ -89,6 +89,8 @@ still be sent to the offline server. Services that ran only there are down.
 If `ployz exec -T db -- true` cannot find a running container while a server is not answering,
 it names the missing servers and exits 3. The service may still run there, so an incomplete
 answer does not mean it is gone. `ployz ps` and `ployz logs` also name servers that did not answer.
+They and `ployz status` give each server 3 seconds to answer, so a server that just went down
+delays them about 3 seconds, not 10. Before 0.4.0 they waited 10 seconds.
 
 To bring services back:
 

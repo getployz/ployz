@@ -117,11 +117,7 @@ pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
                 }
             };
             let live = metrics_live(client, subject, &machines).await;
-            let mut gaps = Gaps::default().named(
-                machines
-                    .iter()
-                    .map(|observed| (observed.machine.id, &observed.machine.name)),
-            );
+            let mut gaps = Gaps::default().observed(&machines);
             gaps.extend(&live.unanswered, &[]);
             let table = report(&live, &name);
             if let Some(refusal) = unknown

@@ -475,7 +475,7 @@ it.live(
         const production = { project: null, environment: "production" };
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
           command: "create_branch", id: "00000000-0000-4000-8000-000000000005", from: production, name: "fix-web",
-          copy: ["web"], live: [], setup: [], keep: false,
+          copy: ["web"], live: [], keep: false,
         })).ok);
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
           command: "edit", environment: fixWeb, expect: null, changes: [{ op: "set", path: "web.repository", value: "acme/docs" }],
@@ -977,7 +977,7 @@ it.live(
         const production = { project: null, environment: "production" };
         assert.strictEqual((yield* request("write", alice, {
           command: "create_branch", id: "00000000-0000-4000-8000-000000000005", from: production, name: "fix-web",
-          copy: ["web"], live: [], setup: [], keep: false,
+          copy: ["web"], live: [], keep: false,
         })).status, 200);
         assert.strictEqual((yield* request("write", alice, {
           command: "edit", environment: fixWeb, expect: null, changes: [{ op: "set", path: "web.image", value: "web:2" }],
@@ -1391,7 +1391,7 @@ it.live(
         yield* db.update(organizationClusterDomain).set({ name: long });
         const branched = yield* request("write", alice, {
           command: "create_branch", id: "00000000-0000-4000-8000-000000000105", from: { project: null, environment: "production" },
-          name: "fixit", copy: ["web"], live: [], setup: [], keep: false,
+          name: "fixit", copy: ["web"], live: [], keep: false,
         });
         yield* db.update(organizationClusterDomain).set({ name: reservedName });
         assert.strictEqual(branched.json.error?.code, "invalid_argument");

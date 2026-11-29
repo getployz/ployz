@@ -156,7 +156,6 @@ impl Db {
                         .map(|node| ployz_store::NodeName::parse(node).unwrap())
                         .collect(),
                     live: Vec::new(),
-                    setup: Vec::new(),
                     keep: false,
                     fix: None,
                 },

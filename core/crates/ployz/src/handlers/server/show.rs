@@ -58,11 +58,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
         }
         let listed = machines.iter().map(observation_json).collect::<Vec<_>>();
         let mut gaps = Gaps::default()
-            .named(
-                machines
-                    .iter()
-                    .map(|observed| (observed.machine.id, &observed.machine.name)),
-            )
+            .observed(&machines)
             .explained(crate::deploy::dead_links(&machines, entry));
         gaps.extend(&storage.failures, &storage.omissions);
         let mut table = Table::new(

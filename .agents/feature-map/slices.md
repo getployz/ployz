@@ -8,19 +8,19 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | --- | --- | --- |
 | [S1](#s1) | CLI plumbing and output | 26 |
 | [S2](#s2) | Service lifecycle and settings from the CLI | 23 |
-| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 21 |
+| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 20 |
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
 | [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, fence | 18 |
 | [S8](#s8) | Server lifecycle without Cloud: keys, devices, drain, remove, forget, mesh | 24 |
-| [S9](#s9) | Install paths on bare hosts | 20 |
+| [S9](#s9) | Install paths on bare hosts | 19 |
 | [C1](#c1) | Sign-in, account, Organizations, members and tokens | 28 |
 | [C2](#c2) | Approvals, billing, deleting an Organization, sandboxes, uptime | 14 |
 | [C3](#c3) | Agents: `ployz mcp`, remote MCP, the Agent sidebar | 26 |
 | [C4](#c4) | Canvas, services, variables, configs and Volumes in the dashboard | 20 |
-| [C5](#c5) | Projects, Environments, Branches and Sync | 22 |
-| [C6](#c6) | GitHub, Git builds, deploy on push and PR Environments | 30 |
+| [C5](#c5) | Projects, Environments, Branches and Sync | 21 |
+| [C6](#c6) | GitHub, Git builds, deploy on push and previews | 27 |
 | [C7](#c7) | Deploys, approvals and history through Cloud | 28 |
 | [C8](#c8) | Enrollment and joins through Cloud | 27 |
 | [C9](#c9) | Server management, upgrades and removal through Cloud | 25 |
@@ -110,7 +110,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-25](environments.md#env-25-set-an-environments-region) Set an environment's region
 - [ENV-26](environments.md#env-26-a-new-environment-runs-in-the-first-servers-region) A new environment runs in the first server's region
 - [ENV-09](environments.md#env-09-branch-to-fix-a-failed-deployment) Branch to fix a failed deployment
-- [ENV-11](environments.md#env-11-a-setup-command-seeds-a-new-branch) A setup command seeds a new branch
 - [ENV-17](environments.md#env-17-secrets-and-generated-values-never-sync) Secrets and generated values never sync
 - [ENV-20](environments.md#env-20-productions-deploys-follow-into-a-branch) Production's deploys follow into a branch
 
@@ -388,7 +387,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-07](environments.md#env-07-start-an-empty-environment) Start an empty environment
 - [ENV-08](environments.md#env-08-branch-an-environment-choosing-what-to-copy) Branch an environment, choosing what to copy
 - [ENV-10](environments.md#env-10-a-branch-starts-with-its-secrets-not-set) A branch starts with its secrets Not set
-- [ENV-12](environments.md#env-12-give-every-new-branch-the-same-setup-commands) Give every new branch the same setup commands
 - [ENV-13](environments.md#env-13-a-branch-gets-its-own-generated-address) A branch gets its own generated address
 - [ENV-14](environments.md#env-14-make-a-shared-service-separate-in-a-branch) Make a shared service separate in a branch
 - [ENV-15](environments.md#env-15-sync-a-branchs-changes-into-its-parent) Sync a branch's changes into its parent
@@ -404,7 +402,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C6
 
-**GitHub, Git builds, deploy on push and PR Environments.** Setup: verify-dashboard `FAKE_GITHUB=1 SERVERS=2 scripts/verify/up.sh`. Drive: verify-dashboard; verify-build-handoff.
+**GitHub, Git builds, deploy on push and previews.** Setup: verify-dashboard `FAKE_GITHUB=1 SERVERS=2 scripts/verify/up.sh`. Drive: verify-dashboard; verify-build-handoff.
 
 - [BLD-02](builds.md#bld-02-change-the-build-and-start-commands) Change the build and start commands
 - [BLD-03](builds.md#bld-03-build-with-your-own-dockerfile) Build with your own Dockerfile
@@ -429,8 +427,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [DEP-56](deploy.md#dep-56-wait-for-ci-before-a-push-deploys) Wait for CI before a push deploys
 - [DEP-57](deploy.md#dep-57-deploy-only-when-watched-paths-change) Deploy only when watched paths change
 - [DEP-58](deploy.md#dep-58-deploy-one-app-of-a-monorepo) Deploy one app of a monorepo
-- [ENV-29](environments.md#env-29-turn-on-pr-environments-for-a-repository) Turn on PR environments for a repository
-- [ENV-30](environments.md#env-30-approve-an-outside-pull-requests-preview) Approve an outside pull request's preview
+- [ENV-29](environments.md#env-29-turn-on-previews-for-a-repository) Turn on previews for a repository
 - [ENV-31](environments.md#env-31-a-previews-build-is-refused-in-this-version) A preview's build is refused in this version
 - [ENV-32](environments.md#env-32-what-each-pull-requests-preview-gets) What each pull request's preview gets
 - [SVC-21](services.md#svc-21-deploy-on-push-settings-take-effect-at-once) Deploy-on-push settings take effect at once

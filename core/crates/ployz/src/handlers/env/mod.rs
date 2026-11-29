@@ -83,24 +83,6 @@ pub(super) fn region_command(command: Command) -> Command {
     .arg(expect())
 }
 
-pub(super) fn setup_command(command: Command) -> Command {
-    store::scoped(
-        command
-            .about("Set the Setup Commands a new Branch of an Environment runs when it names none"),
-    )
-    .arg(
-        repeated("setup")
-            .value_name("SERVICE=COMMAND")
-            .required_unless_present("clear")
-            .help("Run COMMAND in the Branch's copy of SERVICE; repeatable"),
-    )
-    .arg(
-        switch("clear", None)
-            .conflicts_with("setup")
-            .help("Run none by default"),
-    )
-}
-
 pub(super) fn rm_command(command: Command) -> Command {
     deploy::following(
         base(
@@ -147,11 +129,6 @@ pub(super) fn branch_command(command: Command) -> Command {
             repeated("live")
                 .value_name("NODE")
                 .help("A node the Branch must use live from its Parent; repeatable"),
-        )
-        .arg(
-            repeated("setup")
-                .value_name("SERVICE=COMMAND")
-                .help("Run COMMAND in a copied Service before it first deploys; get, set or unset it later at setup.SERVICE"),
         )
         .arg(switch("keep", None).help("Keep it after syncing into its Parent"))
         .arg(
@@ -295,71 +272,24 @@ pub(super) fn shutdown_command(command: Command) -> Command {
 
 pub(super) fn pr_command(command: Command) -> Command {
     command
-        .about("Show or change PR Environments for a repository")
+        .about("Show or change the Environment a repository's previews copy")
         .long_about(
-            "Show the Project's PR plans, or change one. With PR Environments on, \
-                     each pull request of the repository gets a Branch of the start-from \
-                     Environment named pr-NUMBER, with its own copies of the repository's \
-                     Services tracking the pull request's branch. A pull request from the \
-                     repository itself by a member deploys on open and on each push; any \
-                     other waits until a member approves its head. Only the flags given \
-                     change.",
+            "Show the Project's PR plans, or change one. A pull request's preview is a copy \
+                     of the start-from Environment with empty data, running the pull \
+                     request's commit. Turn previews on and deploy them from Pull requests in \
+                     Ployz Cloud.",
         )
-        .args_conflicts_with_subcommands(true)
         .arg(
             positional("repository", false)
                 .help("The repository, like acme/app [default: the Project's only one]"),
         )
         .arg(project_arg())
-        .arg(switch("on", None).help("Give its pull requests PR Environments"))
-        .arg(
-            switch("off", None)
-                .conflicts_with("on")
-                .help("Stop making PR Environments"),
-        )
         .arg(
             value("from", None)
                 .value_name("ENV")
-                .help("The Environment each PR Environment is a Branch of"),
-        )
-        .arg(
-            repeated("copy")
-                .value_name("NODE")
-                .help("Also copy this Service or Volume; repeatable, replaces the list"),
-        )
-        .arg(repeated("setup").value_name("SERVICE=COMMAND").help(
-            "Run COMMAND in a copied Service before it first deploys; repeatable, \
-                     replaces the list",
-        ))
-        .arg(
-            value("remove-on-close", None)
-                .value_name("BOOL")
-                .value_parser(clap::value_parser!(bool))
-                .help("Remove a PR Environment when its pull request closes"),
-        )
-        .arg(
-            value("bots", None)
-                .value_name("BOOL")
-                .value_parser(clap::value_parser!(bool))
-                .help("Make PR Environments for bots' pull requests too"),
+                .help("The Environment its previews copy"),
         )
         .arg(crate::cli::approval())
-}
-
-pub(super) fn pr_approve_command(command: Command) -> Command {
-    command
-        .about("Let a pull request's current head deploy with its Environment's secrets")
-        .arg(
-            positional("number", true)
-                .value_parser(clap::value_parser!(u64))
-                .help("The pull request's number"),
-        )
-        .arg(
-            value("repository", None)
-                .value_name("REPOSITORY")
-                .help("The repository, like acme/app [default: the one with that pull request]"),
-        )
-        .arg(project_arg())
 }
 
 pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
@@ -444,16 +374,6 @@ pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn setup(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let set = ployz_store::SetBranchSetup {
-        environment: store::environment(matches)?,
-        setup: branch::setups(&super::string_values(matches, "setup"))?,
-    };
-    let listed = store(root)?.write(&set)?;
-    crate::ui::list(&listed, &environments(&listed))
-}
-
 fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
     use crate::ui::{Cell, Tone};
     let mut table = crate::ui::Table::new(
@@ -463,7 +383,6 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             "PROTECTED",
             "BRANCH OF",
             "REMOVAL",
-            "BRANCH SETUP",
         ],
         format!("No Environments in {} yet.", listed.project.name),
     );
@@ -496,14 +415,6 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
                         }
                     })
                     .unwrap_or_default(),
-            ),
-            Cell::from(
-                environment
-                    .branch_setup
-                    .iter()
-                    .map(|setup| format!("{}: {}", setup.service, setup.command))
-                    .collect::<Vec<_>>()
-                    .join("; "),
             ),
         ]);
     }
@@ -641,7 +552,6 @@ mod tests {
                 "parent": "production",
                 "removal": { "kind": "pending", "because": "synced", "since": 1_760_000_000 },
                 "merged": false,
-                "branch_setup": [],
                 "protected": false,
                 "protections": 0,
             }],
@@ -651,7 +561,7 @@ mod tests {
         environments(&listed).write(&mut out, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap().lines().nth(1),
-            Some("feat3\t-\t-\tproduction\tpending (synced)\t-")
+            Some("feat3\t-\t-\tproduction\tpending (synced)")
         );
     }
 }

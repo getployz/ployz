@@ -94,24 +94,6 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Compat:** none
 - **Docs:** environments/environments.md#create-staging
 
-### ENV-11 A setup command seeds a new branch
-- **Surface:** CLI
-- **Reach:** `ployz env branch staging2 --copy web --copy postgres --setup 'web=sh -c "echo seeded > /tmp/s"'`; `ployz get setup.web --env staging2`, `ployz set setup.web='…' --env staging2`, `ployz unset setup.web --env staging2`; also the New branch panel **Add a command**
-- **Proof:** the command runs before `web` first starts and again each deploy until `web` deploys successfully; `ployz set setup.web` takes effect at once and `ployz diff` shows it until then; a failing command fails the deploy and a fixed one passes the next; a service named `setup` is refused
-- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** environments/environments.md#create-staging
-
-### ENV-12 Give every new branch the same setup commands
-- **Surface:** dashboard
-- **Reach:** `/cloud/ada/shop/production/settings` → **Environment** → **Branch setup** → **Add command** (Command, service); also CLI `ployz env setup --env production --setup 'web=pnpm db:seed'`, `ployz env setup --env production --clear`
-- **Proof:** a reload keeps the row; a Branch created after it with no `--setup` shows `ployz get setup.web --env <branch>` set to that command; with no services the section reads **Add a service first.**
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard
-- **Compat:** none
-- **Docs:** environments/environments.md#create-staging
-
 ### ENV-13 A branch gets its own generated address
 - **Surface:** daemon
 - **Reach:** production's `web` with a generated domain; branch `staging2 --copy web`, deploy it
@@ -256,27 +238,17 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Compat:** Cloud→Server: removal Deployment
 - **Docs:** environments/preview-environments.md#shut-down-a-preview
 
-### ENV-29 Turn on PR environments for a repository
+### ENV-29 Turn on previews for a repository
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/shop/production/settings` → **Project** → **PR environments** → repository (`pr-environments/<repositoryId>`) → **Enable PR environments**, **Start from**, **Services**, **Setup command**, **Delete when the PR closes**, **Enable bot PR environments**; also CLI `ployz env pr acme/web --on --from production --copy postgres --setup 'web=pnpm db:seed' --remove-on-close true --bots false`; MCP `environment_pr`
-- **Proof:** the panel saves as it goes and a reload keeps each switch; `ployz env pr` shows the plan; an uncopied database shows **production's** in amber; with no GitHub-deployed service the section is absent; without the app's permissions the repository reads **Needs permissions approved on GitHub**
+- **Reach:** `/cloud/ada/shop/production/previews/<repositoryId>/settings` → **Set up previews** → **Start from**, **Limit**, **Who can deploy**, **Where previews run**; also CLI `ployz env pr acme/web --from production` for the start-from alone
+- **Proof:** Save asks for a passkey once and a reload reads **Previews are on**; `ployz env pr` lists the repository with **PREVIEWS on** and its start-from; with no GitHub-deployed service there's nothing to set up
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 covers the connection)
 - **Drive:** verify-dashboard (FAKE_GITHUB=1)
 - **Compat:** none
 - **Docs:** environments/preview-environments.md#turn-on-preview-environments
-
-### ENV-30 Approve an outside pull request's preview
-- **Surface:** CLI
-- **Reach:** a pull request from a fork or a non-member; `ployz env pr` then `ployz env pr approve 142 --repository acme/web`; also **Approve deploy** under **Open now**
-- **Proof:** `ployz env pr` lists `#142 needs approval a1b2c3d` and a member's PR as `#140 deploys`; approval covers that commit only, and a new push reads **Needs approval** again; approving after a newer push is refused with **This pull request has a newer commit. Approve that one.**; with no Servers the PR stays under **Open now**
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: GitHub pull requests from two accounts (FAKE_GITHUB=1 if it can open them)
-- **Drive:** verify-dashboard (FAKE_GITHUB=1)
-- **Compat:** none
-- **Docs:** environments/preview-environments.md#who-deploys-automatically
-
 ### ENV-31 A preview's build is refused in this version
 - **Surface:** daemon
-- **Reach:** PR Environments on (ENV-29) with Servers; open a member's pull request
+- **Reach:** previews on (ENV-29) with Servers; deploy a member's pull request from **Pull requests**
 - **Proof:** the preview `pr-142` exists with its settings and check, but its Deployment fails at the build with `This server runs only builds an approved device starts.`; an image-only preview fails like a dashboard deploy with no passkey
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 if it can open a pull request)
 - **Drive:** verify-dashboard (SERVERS=1, FAKE_GITHUB=1)
@@ -285,7 +257,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-32 What each pull request's preview gets
 - **Surface:** dashboard
-- **Reach:** open `/cloud/ada/shop/pr-142` after a pull request opens; environment switcher under production
+- **Reach:** open `/cloud/ada/shop/pr-142` after a member deploys pull request 142 as a preview; environment switcher under production
 - **Proof:** the preview is a Branch named `pr-142` listed under its start-from Environment and **Open now**; every service plans one replica (in the region with the most for per-region counts); a generated address reads `web-pr-142.<cluster domain>`; custom domains aren't copied; sealed variables read **Not set**; a copied database refuses the automatic deploy until a dashboard Deploy makes its password
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 if it can open a pull request)
 - **Drive:** verify-dashboard (SERVERS=1, FAKE_GITHUB=1)

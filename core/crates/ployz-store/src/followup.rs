@@ -44,14 +44,6 @@ impl Place {
     }
 }
 
-/// Whether the Setup Commands left name one Service or several.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SetupLeft {
-    One,
-    Several,
-}
-
 /// How a Volume a command line adds is stored.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,14 +108,6 @@ pub enum FollowUp {
     EnvironmentSync {
         place: Place,
     },
-    EnvironmentSetup {
-        place: Place,
-        left: SetupLeft,
-    },
-    EnvironmentPr {
-        repository: String,
-        project: ProjectName,
-    },
     GithubList {
         repository: String,
     },
@@ -143,9 +127,6 @@ pub enum FollowUp {
     /// Remove each generated domain, by its prefix.
     DomainRemove {
         prefixes: Vec<String>,
-        place: Place,
-    },
-    RenameSetupService {
         place: Place,
     },
     VolumeInspect {
@@ -283,26 +264,6 @@ impl FollowUp {
                 "ployz env sync --to ENV --project {} --env {}",
                 place.project, place.environment
             )),
-            Self::EnvironmentSetup {
-                place,
-                left: SetupLeft::One,
-            } => line(format!(
-                "ployz env setup --clear {}",
-                place.environment_first()
-            )),
-            Self::EnvironmentSetup {
-                place,
-                left: SetupLeft::Several,
-            } => line(format!(
-                "ployz env setup --setup SERVICE=COMMAND {}",
-                place.environment_first()
-            )),
-            Self::EnvironmentPr {
-                repository,
-                project,
-            } => line(format!(
-                "ployz env pr {repository} --from ENV --project {project}"
-            )),
             Self::GithubList { repository } => line(format!("ployz github ls {repository}")),
             Self::GithubConnect => line("ployz github connect".into()),
             Self::Deploy { no_prune: false } => line("ployz deploy".into()),
@@ -319,10 +280,6 @@ impl FollowUp {
                     .collect::<Vec<_>>()
                     .join(" && "),
             ),
-            Self::RenameSetupService { place } => line(format!(
-                "ployz service rename setup NAME {}",
-                place.environment_first()
-            )),
             Self::VolumeInspect { volume, place } => line(format!(
                 "ployz volume inspect {volume} {}",
                 place.environment_first()
