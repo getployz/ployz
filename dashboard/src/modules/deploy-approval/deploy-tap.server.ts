@@ -11,7 +11,7 @@ import { environmentProtected } from "#/modules/config-store/store-lookup.server
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyRequest } from "#/modules/passkeys/tables";
-import { codeOfPasskeyKey } from "#/modules/passkeys/passkey-key";
+import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
 import { firstRuntimeFrame, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
@@ -235,7 +235,7 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
     .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.userId, userId)));
   const trusted = answers.find(({ id }) => id === keyed.id)?.keys;
   if (trusted === null || trusted === undefined) return refused(UNREACHED);
-  const passkeys = (own ?? []).filter((row) => lists.every((held) => held?.some(({ trusted }) => codeOfPasskeyKey(trusted.passkey.public_key) === row.code)));
+  const passkeys = (own ?? []).filter((row) => lists.every((held) => held?.some(({ trusted }) => passkeyCode(trusted.passkey.public_key) === row.code)));
   if (own !== null && passkeys.length === 0) return refused("Your servers don't trust your passkey. Add it under Account, Passkeys, or run ployz deploy.");
   // Every paired Server, and any the frame, the trust read or the listing knew of, by name, that didn't list its own
   // Containers. A later source's name wins; a paired Server no source named reads as its ID.

@@ -12,7 +12,8 @@ import type { Actor } from "#/modules/identity/actor";
 import { user, verification } from "#/modules/identity/tables";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { codeOfPasskeyKey, passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
+import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
+import { passkeyCode } from "@ployz/sdk/authority";
 import { passkeyRequest } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
@@ -183,7 +184,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
   const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.orElseSucceed(() => null));
   const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
   const listed = (details: MachineDetails) => ({
-    passkeys: (details.passkeys ?? []).map((trusted) => ({ code: codeOfPasskeyKey(trusted.passkey.public_key), trusted })),
+    passkeys: (details.passkeys ?? []).map((trusted) => ({ code: passkeyCode(trusted.passkey.public_key), trusted })),
     keys: { devices: details.devices, passkeys: details.passkeys, grants: details.grants },
   });
   return yield* Effect.scoped(Effect.gen(function* () {
