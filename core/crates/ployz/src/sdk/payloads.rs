@@ -203,6 +203,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::CopiesAnswer>();
     declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();
+    declarations.add::<ployz_agent_tools::cloud::EventsAnswer>();
 
     let mut out = String::from(HEADER);
     for declaration in declarations.by_name.values() {

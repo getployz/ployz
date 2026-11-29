@@ -69,6 +69,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 - [Logs](observe/logs.md): service logs and deployment logs
 - [Metrics](observe/metrics.md): CPU, memory, network and disk per service and server
+- [Activity](observe/activity.md): deploys, crashes, healthcheck changes and servers joining or leaving, in one list
 - [Uptime](observe/uptime.md): whether visitors can reach each service, checks after each deploy and on demand. Part of Production
 - [Analytics](observe/analytics.md): visitors, pages, sources and goals per Environment, without cookies. Part of Production
 

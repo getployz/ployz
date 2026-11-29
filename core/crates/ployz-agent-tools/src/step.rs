@@ -117,6 +117,25 @@ pub enum CloudQuery {
         volume: Option<VolumeName>,
     },
     Operations(OperationsQuery),
+    Events(EventsQuery),
+}
+
+/// A page of Activity: the crashes, healthcheck changes, Deployments and Servers joining
+/// or leaving that Cloud keeps, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct EventsQuery {
+    /// Keep only this Environment's rows. Servers belong to no Environment, so it leaves
+    /// them out.
+    pub namespace: Option<Namespace>,
+    /// Keep only this Service's crashes and healthcheck changes, by the runtime name its
+    /// containers carry, beside its Environment's Deployments. Needs `namespace`.
+    pub service: Option<ServiceName>,
+    pub since: Option<Timestamp>,
+    /// The `next` of the page before, for the rows older than it.
+    pub before: Option<String>,
+    /// At most 200.
+    pub limit: u8,
 }
 
 /// Log lines of one Service's containers.

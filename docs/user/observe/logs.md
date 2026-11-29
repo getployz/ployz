@@ -51,6 +51,17 @@ and prints them oldest first. Without Cloud, it says the service's logs are not 
 with code 1. Connect the servers to Cloud to keep them; see
 [Logs sent to Ployz Cloud](#logs-sent-to-ployz-cloud).
 
+`ployz logs --history` reads Cloud's log history instead of your servers, for a service that's
+running or removed, or the whole environment when you name none. Add `--grep TEXT` to keep only
+lines holding TEXT, ignoring case; Cloud searches every line it kept, up to 30 days, so the
+match doesn't depend on what Docker still has on disk. `--machine`, `--since`, `--until`,
+`--tail` and `--json` work as they do for live logs, and lines print oldest first. It needs
+your CLI signed in to Ployz Cloud, and it refuses `--follow`, `--deployment` and a container.
+`--machine` takes a server's name, which Cloud looks up on your servers, or its ID, which works
+even while every server is down.
+`ployz logs web --history --grep timeout --since 2d` finds every timeout in two days. When
+nothing matches, it says so on stderr and exits with code 0.
+
 Read from your servers, `ployz logs` prints each line on the stream your app wrote it to, as
 `docker logs` does: what it wrote to stdout goes to stdout, and what it wrote to stderr goes to
 stderr. Many images, nginx among them, log to stderr, so add `2>&1` to pipe or save every line, as
@@ -97,7 +108,7 @@ Live output always streams from your servers. Older lines and search come from P
 history. The Logs page says when Cloud has none, and a service's **Logs** tab says the rest:
 
 - **Log history isn’t set up.** This Cloud has no ClickHouse. On
-  [self-hosted](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional) Cloud, set
+  [self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, set
   `CLICKHOUSE_PASSWORD` and start with `--profile observe`. Live output still works, and search
   covers only the lines loaded in the page.
 - **This service isn’t sending logs yet.** A container started before this release still uses

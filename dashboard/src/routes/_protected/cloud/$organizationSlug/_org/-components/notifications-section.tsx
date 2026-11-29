@@ -11,7 +11,7 @@ import { SettingsRow, SettingsSection } from "#/components/settings/settings-sec
 import { docsUrl } from "#/lib/docs";
 
 export const EMAIL_SETUP_DOCS = docsUrl("/docs/self-hosting#2-configure");
-export const LOG_SHIPPING_DOCS = docsUrl("/docs/self-hosting#keep-logs-metrics-and-traces-in-cloud-optional");
+export const LOG_SHIPPING_DOCS = docsUrl("/docs/self-hosting#keep-logs-and-metrics-in-cloud-optional");
 
 const LINK = "underline underline-offset-4 hover:text-foreground";
 

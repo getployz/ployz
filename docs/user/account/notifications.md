@@ -45,5 +45,5 @@ sets it up. Until then the rows show your choices but can't be changed, and the 
 
 Crash emails also need the `observe` profile, which makes Cloud keep logs. Without it the
 **Crashed services** row stays and says **Crash emails need Cloud log shipping**. Turn the
-profile on as [Keep logs, metrics and traces in Cloud](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional)
+profile on as [Keep logs and metrics in Cloud](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional)
 describes, and a server's crashes email you from then on.

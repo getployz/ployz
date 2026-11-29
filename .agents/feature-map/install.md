@@ -191,11 +191,11 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Compat:** Cloud self-host, upgrade
 - **Docs:** self-hosting.md#upgrading-from-v034-or-earlier
 
-### INS-23 Keep logs, metrics and traces in self-hosted Cloud
+### INS-23 Keep logs and metrics in self-hosted Cloud
 - **Surface:** install
 - **Reach:** set `CLICKHOUSE_PASSWORD`, `docker compose --profile observe up -d`
 - **Proof:** `docker compose --profile observe ps` lists ClickHouse and the Collector, neither publishing a port; the Logs page reads history instead of **Log history isn’t set up**; without the profile a Server sending to Cloud gets `503` and keeps its batch; a Collector restart loses nothing (`observe-collector-queue` volume)
 - **Needs:** 1 Machine · Volumes: none · Cloud: self-hosted (or the `--cloud` lab Cloud with the observe stack)
 - **Drive:** verify-server `--cloud`; see observe.md for what the pages show
 - **Compat:** Cloud→Server: 0.3 Servers run no Collector, so they show no history in main Cloud
-- **Docs:** self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional
+- **Docs:** self-hosting.md#keep-logs-and-metrics-in-cloud-optional

@@ -1,4 +1,4 @@
-//! The SDK's WASM ABI for Node and the browser: config rules, the preview rule and turning
+//! The SDK's WASM ABI for Node and the browser: config rules, the `${{ }}` reference grammar, the preview rule and turning
 //! an automatic deploy rule off, a commit approved for one preview, Private Access approval, join and versions a passkey answers, and the key an install line
 //! carries.
 //! All policy lives in ployz-core.
@@ -8,7 +8,9 @@ use ployz_core::authority::{
     PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms,
     version_draft, version_draft::VersionsAsked,
 };
-use ployz_core::config::{ConfigError, Generator, parse_env_file, parse_service_setting};
+use ployz_core::config::{
+    ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
+};
 use ployz_core::first_key::LineKey;
 use ployz_core::{JoinedServer, MachineSubnet, Region};
 use wasm_bindgen::prelude::*;
@@ -22,6 +24,7 @@ enum ConfigRequest {
     ParseRegionName { value: String },
     FirstServerRegion { servers: Vec<ServerRegion> },
     ParseGenerator { value: String },
+    TemplateTokens { text: String },
 }
 
 /// A Server's Machine Subnet, when its join was approved and its `region` label value, as a
@@ -91,7 +94,31 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
             Ok(None) => Err(refused("generated", "Expected a secret(…) call.")),
             Err(error) => Err(refused("generated", &error.to_string())),
         },
+        ConfigRequest::TemplateTokens { text } => Ok(references(&text)),
     }
+}
+
+/// The escapes and references in `text` at UTF-16 offsets, as a browser string counts them.
+fn references(text: &str) -> serde_json::Value {
+    let utf16 = |byte: usize| {
+        text.get(..byte)
+            .map_or(0, |head| head.encode_utf16().count())
+    };
+    template_tokens(text)
+        .into_iter()
+        .filter_map(|(span, token)| {
+            let (from, to) = (utf16(span.start), utf16(span.end));
+            match token {
+                TemplateToken::Escape => {
+                    Some(serde_json::json!({ "from": from, "to": to, "kind": "escape" }))
+                }
+                TemplateToken::Ref { owner, key } => Some(serde_json::json!({
+                    "from": from, "to": to, "kind": "ref", "service": owner, "key": key,
+                })),
+                TemplateToken::Stray { .. } => None,
+            }
+        })
+        .collect()
 }
 
 fn refused(path: &str, message: &str) -> ConfigError {

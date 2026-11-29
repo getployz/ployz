@@ -9,7 +9,7 @@ charts and keeps the history for 30 days. Nothing to install on your services.
 
 Metrics need Ployz Cloud with the `observe` profile on. Without it, the charts say **Metrics
 aren't enabled on this Service**, and `ployz metrics` shows live numbers only. See
-[Keep logs, metrics and traces in Cloud](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional).
+[Keep logs and metrics in Cloud](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional).
 
 ## See a service's metrics
 
@@ -20,7 +20,7 @@ A service with a public address leads with its [uptime](uptime.md) and **Respons
 Organization has [Production](../account/organizations.md#billing). Then come **CPU**, **Memory**, **Network** and **Disk**, all on one time axis, so hovering one chart
 moves the cursor on every chart. **CPU** reads as a share of one core, so 100% is one full
 core. A dashed line on **CPU** and **Memory** marks the service's limit. A vertical rule marks
-each deploy, and a marker shows each OOM kill and exit. A service with a managed volume ends with a **Managed volume** row that names the volume and its
+each deploy, and a marker shows each OOM kill and exit. [Activity](activity.md) lists the same crashes beside deploys and healthcheck changes, for every service at once. A service with a managed volume ends with a **Managed volume** row that names the volume and its
 size limit.
 
 The charts cover the last hour. Pick a range from 5 minutes to 30 days with the same picker as
@@ -44,7 +44,11 @@ A counter that starts over, as when a replica restarts, never draws a dip below 
 
 ```sh
 ployz metrics web
+ployz metrics web worker db
 ```
+
+Name several services to see them in one table, with a **SERVICE** column. With `--json`, one
+service prints as before, and several print a list under `metrics` with each entry's `service`.
 
 Without Cloud, `ployz metrics` reads Docker on your servers and prints the numbers right now:
 how many containers the service runs, its CPU and memory, and the bytes its containers have read,
@@ -92,7 +96,12 @@ report their usage every minute.
 ployz metrics --server web-1
 ```
 
-Without Cloud, this prints the server's live numbers only.
+Below the server's own numbers, a table lists each service running on it now, across every
+project, with its CPU and memory and the heaviest first. Each service's replicas on that server
+add up to one row. With Cloud, the first column names the project and environment, as in
+`shop/production`, and a token held to some environments lists only their services. Without Cloud,
+it names the namespace, and the numbers are live ones, with no history. With `--json`, Cloud's reply
+carries them in `services`, and the live reply lists each container with its service.
 
 ## Ask an agent
 
@@ -110,7 +119,7 @@ Every metrics view says why it has nothing to show:
 
 - **Metrics aren't enabled on this Service** (or **Server**). Cloud has no ClickHouse. Start the
   `observe` profile and set `OBSERVE_CLICKHOUSE_URL`, as
-  [self-hosting](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional) describes.
+  [self-hosting](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) describes.
 - **web-1 isn't reporting.** No numbers have arrived in the last minute. The charts still show
   what arrived before. Check that the server runs this release and can reach Cloud.
 - **No readings.** The range holds no numbers at all, as for a service deployed seconds ago.

@@ -1,6 +1,9 @@
+import { templateTokens } from "@ployz/sdk/config";
+
 /**
- * The `${{ }}` reference grammar, shared by the client (autocomplete, add form, display) and the server, so it must
- * not import anything `server-only`. References name a Service by its name, as the Store shows them.
+ * `${{ }}` references as the client (autocomplete, add form, display) and the server use them, so this must not import
+ * anything `server-only`. The Engine's grammar reads them, through `templateTokens`. References name a Service by its
+ * name, as the Store shows them.
  *
  *  - `${{ KEY }}`            a variable of the Service the text belongs to
  *  - `${{ name.KEY }}`       the exported `KEY` of Service `name`
@@ -14,14 +17,7 @@ type ValuePart =
   | { kind: "text"; value: string }
   | { kind: "ref"; owner: string | null; key: string };
 
-export const KEY_SRC = "[A-Za-z_][A-Za-z0-9_]*";
-export const SLUG_SRC = "[A-Za-z0-9][A-Za-z0-9_-]*";
-
-const DELETED_SRC = `<deleted(?: (?:${SLUG_SRC}(?:#[1-9][0-9]*)?|#[0-9a-f]{8}))?>`;
-
-const TOKEN_AT_START = new RegExp(
-  `^\\$\\{\\{\\s*(?:(${SLUG_SRC}|${DELETED_SRC})\\.)?(${KEY_SRC})\\s*\\}\\}`,
-);
+const SLUG_SRC = "[A-Za-z0-9][A-Za-z0-9_-]*";
 
 type ParseDisplayResult = {
   parts: ValuePart[];
@@ -40,10 +36,8 @@ export type CaretToken = {
   ownerSlug: string | null;
 };
 
-const DELETED_REF = new RegExp(`(?<!\\$)\\$\\{\\{\\s*${DELETED_SRC}\\.`);
-
 export function referencesDeletedOwner(displayValue: string): boolean {
-  return DELETED_REF.test(displayValue);
+  return templateTokens(displayValue).some((token) => token.kind === "ref" && token.service?.startsWith("<deleted") === true);
 }
 
 /** Render parts into the `${{ name.KEY }}` text; a literal `${{` is escaped as `$${{`. */
@@ -62,52 +56,25 @@ export function parseDisplayToParts(
   const parts: ValuePart[] = [];
   const unresolved: string[] = [];
   let pending = "";
-  let i = 0;
-
-  const flush = () => {
-    if (pending) {
-      parts.push({ kind: "text", value: pending });
-      pending = "";
-    }
-  };
-
-  while (i < text.length) {
-    if (text.startsWith("$${{", i)) {
+  let at = 0;
+  for (const token of templateTokens(text)) {
+    pending += text.slice(at, token.from);
+    at = token.to;
+    if (token.kind === "escape") {
       pending += "${{";
-      i += 4;
       continue;
     }
-    if (text.startsWith("${{", i)) {
-      const match = TOKEN_AT_START.exec(text.slice(i));
-      if (match) {
-        const [raw, slug, key] = match;
-        if (!key) {
-          pending += raw;
-          i += raw.length;
-          continue;
-        }
-        if (slug === undefined) {
-          flush();
-          parts.push({ kind: "ref", owner: null, key });
-        } else if (isKnown(slug)) {
-          flush();
-          parts.push({ kind: "ref", owner: slug, key });
-        } else {
-          unresolved.push(slug);
-          pending += raw;
-        }
-        i += raw.length;
-        continue;
-      }
-      pending += "${{";
-      i += 3;
+    if (token.service !== null && !isKnown(token.service)) {
+      unresolved.push(token.service);
+      pending += text.slice(token.from, token.to);
       continue;
     }
-    pending += text[i];
-    i += 1;
+    if (pending) parts.push({ kind: "text", value: pending });
+    pending = "";
+    parts.push({ kind: "ref", owner: token.service, key: token.key });
   }
-
-  flush();
+  pending += text.slice(at);
+  if (pending) parts.push({ kind: "text", value: pending });
   return { parts, unresolved };
 }
 

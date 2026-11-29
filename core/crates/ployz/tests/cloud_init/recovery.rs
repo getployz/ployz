@@ -99,33 +99,6 @@ fn code_lines(stdout: &str) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn recovery_support_follows_the_daemon_contract() {
-    for (recovery_rpcs, expected) in [(true, Some(json!(1))), (false, None)] {
-        let enroll = EnrollListen::script([initialize(None)]).await;
-        let mut daemon = founder_daemon();
-        if recovery_rpcs {
-            daemon = daemon.with_recovery_rpcs();
-        }
-        let machine_addr = serve_machine(daemon.clone()).await;
-
-        let output = found(&machine_addr, &enroll.url, false, false).await;
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{recovery_rpcs}: {stdout}");
-        assert_eq!(
-            enroll.posts().first().unwrap().get("recoverySupport"),
-            expected.as_ref(),
-            "{recovery_rpcs}"
-        );
-        assert!(stdout.contains("Initialised Server founder;"), "{stdout}");
-        assert!(code_lines(&stdout).is_empty(), "{stdout}");
-        assert_eq!(enroll.callbacks(), [plain_callback()]);
-        assert_eq!(daemon.wrap_calls(), 0);
-        assert_eq!(daemon.recovery_seeds(), []);
-    }
-}
-
-#[tokio::test]
 async fn seed_enrolls_for_recovery_and_prints_no_code() {
     let expected_public_key = SealingPublicKey::from_bytes([9; 32]);
     let backup = SealingKeyBackup::from_bytes(b"seed backup".to_vec());

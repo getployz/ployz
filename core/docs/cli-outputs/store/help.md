@@ -50,7 +50,7 @@ Commands:
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
-  metrics         Show CPU, memory, network and disk for a Service or a Server
+  metrics         Show CPU, memory, network and disk for Services or a Server
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code
@@ -144,7 +144,7 @@ Commands:
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
-  metrics         Show CPU, memory, network and disk for a Service or a Server
+  metrics         Show CPU, memory, network and disk for Services or a Server
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code
@@ -216,7 +216,7 @@ Commands:
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
-  metrics         Show CPU, memory, network and disk for a Service or a Server
+  metrics         Show CPU, memory, network and disk for Services or a Server
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code

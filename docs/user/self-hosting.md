@@ -138,7 +138,7 @@ separate OAuth App, a sign-in token only reads the person's profile and email ad
    and `docker compose logs web worker` names each variable to fix.
    To turn on the [Ployz agent](account/agent-sidebar.md), set `ANTHROPIC_API_KEY`. To count
    visits on an environment's [Analytics](observe/analytics.md) page, set `ANALYTICS_ENABLED=true`
-   and run the [`observe` profile](#keep-logs-metrics-and-traces-in-cloud-optional), which keeps
+   and run the [`observe` profile](#keep-logs-and-metrics-in-cloud-optional), which keeps
    the requests Analytics reads.
    Email is optional too. Ployz Cloud sends none while `POSTSHIBA_API_KEY`, `POSTSHIBA_TEAM_ID`,
    `POSTSHIBA_CLUSTER_ID`, and `MAIL_FROM` are unset. Set all four to send through
@@ -224,12 +224,12 @@ store the URL and print it.
 In CI, set `PLOYZ_CLOUD_URL` next to `PLOYZ_TOKEN`; see
 [Make an organization token](cli/overview.md#make-an-organization-token).
 
-## Keep logs, metrics and traces in Cloud (optional)
+## Keep logs and metrics in Cloud (optional)
 
 By default your servers keep their own logs, and Ployz Cloud keeps no logs and no metrics, so
 charts say **Metrics aren't enabled**. Servers keep no metrics history at all. The
-`observe` profile adds ClickHouse and a Collector, so Cloud can keep a copy of the logs and
-traces, and the only copy of the metrics, that a server sends to it over the address it already uses. Neither is published on a port.
+`observe` profile adds ClickHouse and a Collector, so Cloud can keep a copy of the logs, and
+the only copy of the metrics, that a server sends to it over the address it already uses. Neither is published on a port.
 Servers don't send them yet, so turning the profile on prepares Cloud and collects nothing until
 they do.
 

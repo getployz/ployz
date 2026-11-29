@@ -1,5 +1,5 @@
 import { Effect, Result } from "effect";
-import { recordCrashEventsOf } from "#/modules/observe-ingest/crash-ledger.server";
+import { recordContainerEventsOf } from "#/modules/observe-ingest/crash-ledger.server";
 import { authenticateObservePush, observePushCredentials, recordSaltFetch } from "#/modules/observe-ingest/ingest.server";
 import { authenticateMachineToken, forwardOtlp, type OtlpSignal } from "#/modules/observe-ingest/otlp.server";
 import { ackSalts } from "#/modules/web-analytics/salts.server";
@@ -22,7 +22,7 @@ export function handleMachineOtlp(request: Request, signal: OtlpSignal) {
     const forwarded = yield* Effect.result(forwardOtlp(sender.success, signal, request.headers, body));
     if (Result.isFailure(forwarded)) return machineErrorResponse(forwarded.failure);
     if (signal !== "logs" || !forwarded.success.ok) return forwarded.success;
-    const recorded = yield* Effect.result(recordCrashEventsOf(sender.success, request.headers, body));
+    const recorded = yield* Effect.result(recordContainerEventsOf(sender.success, request.headers, body));
     return Result.isFailure(recorded) ? machineErrorResponse(recorded.failure) : forwarded.success;
   });
 }

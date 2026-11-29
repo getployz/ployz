@@ -61,7 +61,7 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { OBS
   const post = (
     authorization: string | undefined,
     headers: Record<string, string> = {},
-    signal: "logs" | "metrics" | "traces" = "logs",
+    signal: "logs" | "metrics" = "logs",
     payload: string | Uint8Array<ArrayBuffer> = body,
   ) => {
     const sent = new Headers({ "content-type": "application/json", ...headers });
@@ -109,11 +109,11 @@ afterEach(() => vi.restoreAllMocks());
 
 it.live("a verified Machine's batch reaches the Collector stamped with its Organization, whatever the sender claims", () => Effect.gen(function* () {
   const { post, collector } = yield* setup();
-  const answer = yield* post(mint(), { "x-ployz-org": "someone-else", "x-ployz-retention-days": "9999", "x-ployz-machine": "spoof" }, "traces");
+  const answer = yield* post(mint(), { "x-ployz-org": "someone-else", "x-ployz-retention-days": "9999", "x-ployz-machine": "spoof" }, "metrics");
   expect(answer.status).toBe(200);
   expect(collector).toHaveBeenCalledOnce();
   const [url, init] = collector.mock.calls[0] ?? [];
-  expect(url).toBe(`${COLLECTOR}/v1/traces`);
+  expect(url).toBe(`${COLLECTOR}/v1/metrics`);
   expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
     "content-type": "application/json",
     "x-ployz-org": ORGANIZATION,

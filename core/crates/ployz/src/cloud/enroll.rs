@@ -14,8 +14,6 @@ use crate::coded::Coded;
 
 pub(crate) use ployz_core::EnrollStage;
 
-pub(crate) mod recovery_compat;
-
 const DEFAULT_RETRY_AFTER: u64 = 2;
 const PROTOCOL_VERSION: u8 = 1;
 const RECOVERY_SUPPORT: u8 = 1;
@@ -216,8 +214,7 @@ pub(crate) struct EnrollIdentity {
     memory_total_bytes: Option<u64>,
     disk_total_bytes: Option<u64>,
     disk_available_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    recovery_support: Option<u8>,
+    recovery_support: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     join_confirmation: Option<ployz_core::authority::join::JoinConfirmation>,
     /// What this client honors when it runs the joiner's catch-up. Cloud relays it in
@@ -246,7 +243,6 @@ impl EnrollIdentity {
         token: &MachineToken,
         requested_storage: StorageChoice,
         initial_policy: ployz_core::InitialMachinePolicy,
-        recovery_supported: bool,
     ) -> Self {
         Self {
             machine_id: token.id,
@@ -260,7 +256,7 @@ impl EnrollIdentity {
             memory_total_bytes: token.memory_total_bytes,
             disk_total_bytes: token.disk_total_bytes,
             disk_available_bytes: token.disk_available_bytes,
-            recovery_support: recovery_supported.then_some(RECOVERY_SUPPORT),
+            recovery_support: RECOVERY_SUPPORT,
             join_confirmation: None,
             capabilities: crate::enrollment::claims(&token.runtime),
             first_key: token.first_key,
@@ -1589,7 +1585,6 @@ mod tests {
             },
             StorageChoice::None,
             Default::default(),
-            false,
         )
     }
 
@@ -2433,7 +2428,6 @@ mod tests {
             },
             StorageChoice::Zfs,
             Default::default(),
-            false,
         );
         let json = serde_json::to_value(&identity).unwrap();
         assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(1)));

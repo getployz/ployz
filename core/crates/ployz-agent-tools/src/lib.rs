@@ -39,10 +39,10 @@ pub use refusal::{Call, NOT_SETTINGS, Refusal, ToolResult, Writes};
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{
-    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage, Fix,
-    Freshness, Gate, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, OperationsQuery,
-    RequestKey, ServerLogsQuery, ServerName, ServerRef, ServiceVerb, Source, Step, Subject,
-    Timestamp, VolumeRun, Write, WriteSlot,
+    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage,
+    EventsQuery, Fix, Freshness, Gate, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject,
+    OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef, ServiceVerb, Source, Step,
+    Subject, Timestamp, VolumeRun, Write, WriteSlot,
 };
 
 use machine::{Effect, Entry, Tool, entry};
