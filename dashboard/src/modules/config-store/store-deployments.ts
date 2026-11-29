@@ -4,12 +4,7 @@ import type {
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
-import { settingTitle } from "./catalog";
-import { healthcheckOf } from "./healthcheck";
-import { replicaChange } from "./replica-rows";
-import { branchText, sourceChange } from "./store-branches";
-import { volumeStorageText } from "./store-volumes";
-import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
+import { envKeyOf, isEnvSetting, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
 
 /** A Config file in a change. `content` is missing where the reader may not see it: Ployz support, unless the Organization shows it. */
 const reviewFile = Schema.Struct({ content: Schema.optional(Schema.String), mode: Schema.String, uid: Schema.Number, gid: Schema.Number });
@@ -63,30 +58,11 @@ export type ChangeGroup = {
   comesBack?: true;
 };
 
-/** A Setting the catalog doesn't title: a variable, a mount, a route, or a Volume's own. */
-function untitledLabel(nodeType: NodeChange["type"], setting: string) {
-  if (nodeType === "volume") return setting === "node" ? "Volume" : setting === "name" ? "Name" : setting;
-  if (nodeType === "config") return setting === "name" ? "Name" : setting.startsWith("files.") ? setting.slice("files.".length) : setting;
-  if (isEnvSetting(setting)) return `Environment variable ${envKeyOf(setting)}`;
-  if (isMountSetting(setting)) return `Volume mount ${mountVolumeOf(setting)}`;
-  if (isConfigSetting(setting)) return `Config mount ${configSettingOf(setting)}`;
-  if (setting.startsWith("routes.") || setting.startsWith("domains.")) return "Custom domain";
-  if (setting === "managedHostnames") return "Generated domain";
-  if (setting === "source") return "Source";
-  return setting;
-}
-
-/** The Environment's region on each side of a comparison: before it, then after. A bare replica count runs in them. */
-export type Homes = readonly [before: string, after: string];
-
-export const homesOf = (change: DiffView["region"], home: string | null): Homes =>
-  change ? [regionName(change.before), regionName(change.after)] : [regionName(home), regionName(home)];
-
 /**
  * The Store's changes as the bottom bar's Details groups them: one group per changed node, one row per changed Setting.
  * Rows discard by their Store path (`web.replicas`), a Service by its name, a Volume by `volumes.VOLUME`.
  */
-export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[], homes: Homes = [DEFAULT_REGION, DEFAULT_REGION]): ChangeGroup[] {
+export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[]): ChangeGroup[] {
   return diff.changes.map((node) => ({
     owner: "store",
     nodeType: node.type,
@@ -101,17 +77,10 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
     serviceSourceType: services.find((service) => service.id === node.id)?.source,
     rows: node.settings.map((row) => {
       const setting = settingWithin(node, row.path);
-      const title = settingTitle(setting);
-      const label = row.configName ? `Config mount ${row.configName}`
-        : isConfigMountSetting(setting) ? "Config mount"
-        : setting === "name" ? "Name" : setting === "source.branch" ? "Branch" : title ?? untitledLabel(node.type, setting);
+      // The Store words every row of a review; the dashboard only lays the words out.
+      const { words } = row;
+      if (!words) throw new Error(`The Store sent ${row.path} without its words.`);
       const variable = node.type === "service" && isEnvSetting(setting);
-      const [before, after] = setting === "source" ? sourceChange(row.before, row.after)
-        : setting === "source.branch" ? [branchText(row.before), branchText(row.after)]
-        : setting === "memLimit" ? [memorySize(row.before), memorySize(row.after)]
-        : setting === "cpuLimit" ? [cpuCount(row.before), cpuCount(row.after)]
-        : node.type === "service" && setting === "replicas" ? replicaChange(row.before, row.after, homes)
-        : [shownValue(row.before), shownValue(row.after)];
       const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
         () => new Error(`Could not read Config file comparison for ${row.path}.`));
       const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
@@ -120,11 +89,11 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
         path: row.path,
         row: row.row,
         kind: row.kind,
-        label,
-        name: variable ? envKeyOf(setting) : label,
+        label: words.label,
+        name: variable ? envKeyOf(setting) : words.label,
         variable,
-        currentValue: configFile ? configFile.before === null ? "" : "File" : before,
-        newValue: configFile ? configFile.after === null ? "" : "File" : after,
+        currentValue: words.before,
+        newValue: words.after,
         configFile,
         // Whether Discard takes this path alone is the Store's to say.
         canDiscard: row.canRestore,
@@ -150,13 +119,11 @@ function regionGroups(diff: DiffView): ChangeGroup[] {
 }
 
 /**
- * Runtime changes, the staged region and draft reversals in one review, with each row's Discard baseline. `home` is the
- * Environment's region as the next Deploy has it. A runtime row compares with the deployed region, a draft row with the
- * one the latest Save holds.
+ * Runtime changes, the staged region and draft reversals in one review, with each row's Discard baseline.
  */
-export function reviewGroups(diff: DiffView, services: readonly ServiceListing[], home: string | null = null): ChangeGroup[] {
-  const groups = [...regionGroups(diff), ...changeGroups(diff, services, homesOf(diff.region, home)).map((group) => ({ ...group, rows: [...group.rows] }))];
-  const drafts = changeGroups({ changes: diff.draft_changes ?? [] }, services, homesOf(diff.draft_region, home));
+export function reviewGroups(diff: DiffView, services: readonly ServiceListing[]): ChangeGroup[] {
+  const groups = [...regionGroups(diff), ...changeGroups(diff, services).map((group) => ({ ...group, rows: [...group.rows] }))];
+  const drafts = changeGroups({ changes: diff.draft_changes ?? [] }, services);
   for (const draft of drafts) {
     draft.discardTarget = "saved";
     draft.rows = draft.rows.map((row) => ({ ...row, discardTarget: "saved" }));
@@ -196,49 +163,6 @@ function sameReviewRow(left: ChangeRow, right: ChangeRow): boolean {
   }
   if (left.row.endsWith(":routes")) return left.path.slice(left.path.indexOf(".")) === right.path.slice(right.path.indexOf("."));
   return true;
-}
-
-/** The diff values a cell words: text, a sealed value (the Store never sends its plaintext) or one still unset, a route. */
-const decodeShown = Schema.decodeUnknownOption(Schema.Union([
-  Schema.String, Schema.Struct({ secret: Schema.Boolean }), Schema.Struct({ hostname: Schema.String }),
-  Schema.Array(Schema.Struct({ prefix: Schema.String, targetPort: Schema.NullOr(Schema.Number) })),
-  // A Volume's storage.
-  Schema.Struct({ kind: Schema.Literal("provisioned"), maximumBytes: Schema.Number }), Schema.Struct({ kind: Schema.Literal("docker") }),
-]));
-
-/** A memory limit in GB as people read it, in the unit it was likely given: `192 MiB`, `1 GiB`, `0.5 GB`. */
-function memorySize(value: JsonValue): string {
-  if (!Schema.is(Schema.Number)(value)) return shownValue(value);
-  const bytes = Math.round(value * 1e9);
-  const [amount, unit] = bytes % 2 ** 30 === 0 ? [bytes / 2 ** 30, "GiB"] : bytes % 2 ** 20 === 0 ? [bytes / 2 ** 20, "MiB"] : [bytes / 1e9, "GB"];
-  return `${amount} ${unit}`;
-}
-
-/** A CPU limit in vCPUs, as the drawer's field takes it: `0.5 vCPUs`, `1 vCPU`. */
-function cpuCount(value: JsonValue): string {
-  if (!Schema.is(Schema.Number)(value)) return shownValue(value);
-  return `${value} ${value === 1 ? "vCPU" : "vCPUs"}`;
-}
-
-/**
- * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
- * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
- * else its JSON.
- */
-export function shownValue(value: JsonValue): string {
-  if (value === null) return "";
-  const check = healthcheckOf(value);
-  if (check) return `${check.text} within ${check.timeoutSeconds}s`;
-  return Option.match(decodeShown(value), {
-    onNone: () => JSON.stringify(value),
-    onSome: (shown) => {
-      if (Schema.is(Schema.String)(shown)) return shown;
-      if ("hostname" in shown) return shown.hostname;
-      if ("secret" in shown) return shown.secret ? "Sealed" : "Not set";
-      if ("kind" in shown) return volumeStorageText(shown);
-      return shown.map(({ prefix, targetPort }) => targetPort === null ? prefix : `${prefix} → port ${targetPort}`).join(", ");
-    },
-  });
 }
 
 /** The Deployment as a Cancel the Store hasn't answered shows it: Cancelling, while it still runs or waits. */

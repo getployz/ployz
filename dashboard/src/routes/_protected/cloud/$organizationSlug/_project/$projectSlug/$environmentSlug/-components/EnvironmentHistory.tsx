@@ -13,7 +13,7 @@ import { Empty, EmptyDescription } from "#/components/ui/empty";
 import { Spinner } from "#/components/ui/spinner";
 import { listNames, plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
-import { type ChangeGroup, changeGroups, homesOf } from "#/modules/config-store/store-deployments";
+import { type ChangeGroup, changeGroups } from "#/modules/config-store/store-deployments";
 import { useStoreBusy } from "#/modules/config-store/store-pending";
 import { StoreRefused } from "#/lib/refusal";
 import { diffQuery, historyPreviewQuery, historyQuery, requireView, storeViewOptions, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -160,7 +160,7 @@ export function EnvironmentHistory({ revision: picked }: { revision?: number }) 
         {!history.revisions.length ? <Empty variant="placeholder"><EmptyDescription>No saved versions yet</EmptyDescription></Empty> : null}
         <ol className="flex flex-col gap-3" aria-label="Saved versions">
           {history.revisions.map((revision) => {
-            const changes = lines(changeGroups(revision, [], homesOf(revision.region, null)));
+            const changes = lines(changeGroups(revision, []));
             const latest = revision.revision === diff.saved;
             const after = later(history.revisions, revision.revision);
             const open = unfolded.has(revision.revision);

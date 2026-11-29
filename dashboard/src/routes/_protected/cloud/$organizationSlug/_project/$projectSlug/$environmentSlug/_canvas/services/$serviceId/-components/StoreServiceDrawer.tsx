@@ -20,7 +20,6 @@ import { Input } from "#/components/ui/input";
 import { FieldError } from "#/components/ui/field";
 import { Switch } from "#/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
-import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { scalarSetting, serviceSetting, settingChange, settingError, type ServiceSettingName, type SettingSchema } from "#/modules/config-store/catalog";
@@ -603,7 +602,7 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
   const [value, hold] = useCommitHold(settingText(state.rows.get(kind)?.value));
   const change = state.changes.get(kind);
   // Its parts change as one row, so what was deployed is the whole source.
-  const deployed = `Deployed: ${sourceText(state.changes.get("source")?.before ?? null) || "none"}`;
+  const deployed = `Deployed: ${state.changes.get("source")?.words?.before || "none"}`;
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
   const locked = useSourceLock(state.organizationSlug, state.environment);
 

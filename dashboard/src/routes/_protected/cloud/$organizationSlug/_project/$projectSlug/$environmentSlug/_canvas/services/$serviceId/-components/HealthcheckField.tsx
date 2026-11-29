@@ -11,7 +11,6 @@ import { SettingsDisclosure } from "./settings-disclosure";
 import { SettingsField, SettingsGroup } from "#/components/settings/settings-group";
 import { serviceSetting, settingError } from "#/modules/config-store/catalog";
 import { healthcheckOf, healthcheckValue, type Healthcheck, type HealthcheckKind } from "#/modules/config-store/healthcheck";
-import { shownValue } from "#/modules/config-store/store-deployments";
 import { changedProps } from "#/modules/config-store/store-services";
 import type { Write } from "#/modules/config-store/store-write";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
@@ -30,7 +29,8 @@ const KINDS = {
   },
 } satisfies Record<HealthcheckKind, { add: string; label: string; field: string; chip: ReactNode; validate: (raw: string) => string | null }>;
 
-const shown = (value: JsonValue) => shownValue(value) || "off";
+/** What is deployed, in the Store's words. */
+const deployed = (change: ServiceSettingChange) => change.words?.before || "off";
 
 type Draft = { kind: HealthcheckKind; text: string; error: string | null };
 
@@ -94,7 +94,7 @@ function HealthcheckFields({ check, change, set, label = "Healthcheck", descript
         ) : (
           <ConfirmableInput aria-label={KINDS[kind].label} aria-invalid={draft?.error ? true : undefined} error={draft?.error}
             isChanged={change !== undefined} isDirty={isDirty} autoFocus={check === null}
-            title={change ? `Deployed: ${shown(change.before)}` : undefined}
+            title={change ? `Deployed: ${deployed(change)}` : undefined}
             startAddon={<Badge variant="secondary">{KINDS[kind].chip}</Badge>}
             endAddon={check && !isDirty ? (
               <InputGroupButton size="icon-xs" variant="ghost" aria-label="Remove healthcheck" onClick={() => set(null)}>
@@ -110,7 +110,7 @@ function HealthcheckFields({ check, change, set, label = "Healthcheck", descript
           <FieldContent><FieldLabel>Healthcheck timeout</FieldLabel></FieldContent>
           <div className="@md/field-group:basis-56 @md/field-group:shrink-0">
             <ServiceSettingInput ariaLabel="Healthcheck timeout" inputMode="numeric" suffix="seconds" placeholder={String(timeoutSeconds.default)}
-              value={String(check.timeoutSeconds)} {...changedProps(change, shown)}
+              value={String(check.timeoutSeconds)} {...changedProps(change && { before: deployed(change) })}
               validate={(raw) => settingError({ ...timeoutSeconds, title: "timeout", description: "", type: "integer" }, raw)}
               onCommit={(raw) => set(healthcheckValue({ ...check, timeoutSeconds: raw === "" ? timeoutSeconds.default : Number(raw) }))} />
           </div>
@@ -172,7 +172,7 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
       <SettingsField label={KINDS[kind].field} commit="confirm" control={
         // A kind picked on the toggle mounts a fresh field with focus, so leaving it blank blurs back to the stored check.
         <ConfirmableInput key={kind} autoFocus={draft !== null} aria-label={KINDS[kind].label} aria-invalid={draft?.error ? true : undefined} error={draft?.error}
-          isChanged={change !== undefined} isDirty={isDirty} title={change ? `Deployed: ${shown(change.before)}` : undefined}
+          isChanged={change !== undefined} isDirty={isDirty} title={change ? `Deployed: ${deployed(change)}` : undefined}
           placeholder={kind === "path" ? "/health" : "pg_isready"}
           value={text} onValueChange={(next) => setDraft({ kind, text: next, error: null })}
           onCancel={() => setDraft(null)} onConfirm={confirm} />
@@ -180,7 +180,7 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
       {check ? (
         <SettingsField label="Timeout" commit="confirm" control={
           <ServiceSettingInput ariaLabel="Healthcheck timeout" inputMode="numeric" suffix="seconds" placeholder={String(timeoutSeconds.default)}
-            value={String(check.timeoutSeconds)} {...changedProps(change, shown)}
+            value={String(check.timeoutSeconds)} {...changedProps(change && { before: deployed(change) })}
             validate={(raw) => settingError({ ...timeoutSeconds, title: "timeout", description: "", type: "integer" }, raw)}
             onCommit={(raw) => set(healthcheckValue({ ...check, timeoutSeconds: raw === "" ? timeoutSeconds.default : Number(raw) }))} />
         } />

@@ -49,9 +49,13 @@ function redactions(shows: SupportShows) {
     const kind = holds(row.row, row.path);
     return { ...row, value: cell(row.value, kind), default: cell(row.default, kind) };
   };
+  /** A row's words hold a variable's value too: one hidden reads as the Store words a sealed one. A file's never hold its text. */
   const change = (row: ServiceSettingChange): ServiceSettingChange => {
     const kind = holds(row.row, row.path);
-    return { ...row, before: cell(row.before, kind), after: cell(row.after, kind) };
+    const shown = { ...row, before: cell(row.before, kind), after: cell(row.after, kind) };
+    const word = (value: JsonValue, hidden: JsonValue, said: string) => kind !== "variable" || value === hidden ? said : "Sealed";
+    if (row.words) shown.words = { ...row.words, before: word(row.before, shown.before, row.words.before), after: word(row.after, shown.after, row.words.after) };
+    return shown;
   };
   const node = (row: NodeChange): NodeChange => ({ ...row, settings: row.settings.map(change) });
   /** A Service's `values`: `env` maps each key to its value, or to `{ exported, value }`. */

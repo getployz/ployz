@@ -1,4 +1,4 @@
-import type { DiffView, NodeChange } from "@ployz/sdk";
+import type { DiffView, NodeChange, ServiceSettingChange } from "@ployz/sdk";
 import { Schema } from "effect";
 import { holds } from "#/modules/support-access/support-view";
 
@@ -10,10 +10,15 @@ const isSealed = Schema.is(Schema.Struct({ secret: Schema.Boolean }));
  * so a review without changes passes through as it is.
  */
 export function withoutSealedBefore<T extends DiffView>(diff: T): T {
+  const sealed = (row: ServiceSettingChange): ServiceSettingChange => {
+    const shown: ServiceSettingChange = { ...row, before: { secret: true } };
+    if (row.words) shown.words = { ...row.words, before: "Sealed" };
+    return shown;
+  };
   const node = (change: NodeChange): NodeChange => ({
     ...change,
     settings: change.settings.map((row) =>
-      holds(row.row, row.path) === "variable" && isSealed(row.after) && row.before !== null && !isSealed(row.before) ? { ...row, before: { secret: true } } : row),
+      holds(row.row, row.path) === "variable" && isSealed(row.after) && row.before !== null && !isSealed(row.before) ? sealed(row) : row),
   });
   const nodes = (changes: NodeChange[] | undefined) => changes?.map(node);
   const shown = { ...diff };

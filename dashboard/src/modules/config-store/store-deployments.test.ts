@@ -4,10 +4,21 @@ import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import {
   buildInterrupted, showCancelling,
-  changeGroups, deploymentWarningText, deploymentActions, deploymentByline, deploymentLight, deploymentStatusLabel, deploysLabel, missingDeployLogs, outcomeReason, waitingServices,
-  deploymentLabel, freshRollback, nodeLight, nodeStatusLabels, reviewGroups, rollbackConfirm, shippedService, shownNodeStatus, shownValue,
+  changeGroups as storeChangeGroups, deploymentWarningText, deploymentActions, deploymentByline, deploymentLight, deploymentStatusLabel, deploysLabel, missingDeployLogs, outcomeReason, waitingServices,
+  deploymentLabel, freshRollback, nodeLight, nodeStatusLabels, reviewGroups as storeReviewGroups, rollbackConfirm, shippedService, shownNodeStatus,
   uploadLabel, warnedService, deployWarningNotices,
 } from "./store-deployments";
+
+/** `view` as the Store sends it: each row worded, here by its path and its values' JSON. */
+const worded = <V extends { changes: DiffView["changes"]; draft_changes?: DiffView["changes"] }>(view: V): V => {
+  const word = (changes: DiffView["changes"]) => changes.map((node) => ({ ...node, settings: node.settings.map((row) =>
+    ({ ...row, words: { label: row.path, before: JSON.stringify(row.before), after: JSON.stringify(row.after) } })) }));
+  const shown = { ...view, changes: word(view.changes) };
+  if (view.draft_changes) shown.draft_changes = word(view.draft_changes);
+  return shown;
+};
+const changeGroups = (view: Pick<DiffView, "changes">, listed: readonly ServiceListing[]) => storeChangeGroups(worded(view), listed);
+const reviewGroups = (view: DiffView, listed: readonly ServiceListing[]) => storeReviewGroups(worded(view), listed);
 
 // The grouping reads only the changes and each Service's id and source.
 const diff = asTestDouble<DiffView>()({
@@ -35,22 +46,17 @@ it("keeps atomic Config files, literal paths and restart facts in the review", (
     { path: "configs.@c.files.old.conf", kind: "remove", before, after: null, canRestore: true, row: null },
   ];
   const restarts = ["web", "worker"];
-  const [config, web] = changeGroups({ ...diff, changes: [
+  const [config] = changeGroups({ ...diff, changes: [
     { type: "config", id: "c", row: "c:node" as RowId, name: "sentry", lifecycle: "update", comparison: "head", data: null, restarts, settings: rows },
     { type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [],
       settings: [{ path: "web.configs.@c", configName: "sentry", kind: "add", before: null, after: "/etc/sentry", canRestore: true, row: null }] },
   ] }, services);
   expect(config).toMatchObject({ discardPath: "configs.@c", changeCount: 3, restarts });
   expect(config?.restarts).toBe(restarts);
-  expect(config?.rows.map((row) => [row.path, row.label, row.currentValue, row.newValue, row.canDiscard])).toEqual([
-    [rows[0]?.path, "nested/app.conf", "File", "File", true],
-    [rows[1]?.path, "empty.conf", "", "File", false],
-    [rows[2]?.path, "old.conf", "File", "", true],
-  ]);
+  expect(config?.rows.map((row) => [row.path, row.canDiscard])).toEqual([[rows[0]?.path, true], [rows[1]?.path, false], [rows[2]?.path, true]]);
   expect(config?.rows[0]).toMatchObject({ row: rows[0]?.row, configFile: { before, after } });
   expect(config?.rows[1]?.configFile).toEqual({ before: null, after: { ...before, content: "" } });
   expect(config?.rows[2]?.configFile).toEqual({ before, after: null });
-  expect(web?.rows[0]?.label).toBe("Config mount sentry");
 });
 
 const malformedFiles: JsonValue[] = [{ content: "private" }, "private", { content: "private", mode: "0444", uid: "0", gid: 0 }];
@@ -65,13 +71,13 @@ it.each(malformedFiles)(
   },
 );
 
-it("groups the Store's review by node, labelling rows from the catalog; a whole node, a Setting, a variable or a mount discards", () => {
+it("groups the Store's review by node; a whole node, a Setting, a variable or a mount discards", () => {
   const [web, volume] = changeGroups(diff, services);
   expect(web).toMatchObject({ nodeType: "service", nodeName: "web", lifecycle: "update", canDiscard: true, serviceSourceType: "image", changeCount: 3 });
-  expect(web?.rows.map((row) => [row.path, row.label, row.currentValue, row.newValue, row.canDiscard])).toEqual([
-    ["web.replicas", "Replicas", "default 1", "default 2", true],
-    ["web.env.TOKEN", "Environment variable TOKEN", "", "abc", true],
-    ["web.mounts.pg-data", "Volume mount pg-data", "/data", "", true],
+  expect(web?.rows.map((row) => [row.path, row.name, row.variable, row.canDiscard])).toEqual([
+    ["web.replicas", "web.replicas", false, true],
+    ["web.env.TOKEN", "TOKEN", true, true],
+    ["web.mounts.pg-data", "web.mounts.pg-data", false, true],
   ]);
   // A Volume discards by `volumes.NAME`.
   expect(volume).toMatchObject({ nodeType: "volume", lifecycle: "create", canDiscard: true, discardPath: "volumes.pg-data", changeCount: 1, rows: [] });
@@ -83,65 +89,6 @@ it("lets a deployed Volume's row discard alone when the Store can restore it", (
     { path: "volumes.store.storage", kind: "update", before: null, after: { kind: "docker" }, canRestore: false, row: null },
   ] }] }, services);
   expect(volume?.rows.map((row) => [row.path, row.canDiscard])).toEqual([["volumes.store.name", true], ["volumes.store.storage", false]]);
-});
-
-it("words a branch change as the branch, not its stored object", () => {
-  const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
-    { path: "web.source.branch", kind: "update", before: { type: "connected", name: "main" }, after: { type: "connected", name: "release" }, canRestore: true, row: null },
-  ] }] }, services);
-  expect(web?.rows.map((row) => [row.label, row.currentValue, row.newValue])).toEqual([["Branch", "main", "release"]]);
-});
-
-it("words a source change readably, repeating only the tag when that is all that moved", () => {
-  // A row's cell, as core's `source_cell` writes it: credentials by presence, the branch on its own row.
-  const source = (before: JsonValue, after: JsonValue) => ({ path: "web.source", kind: "update" as const, before, after, canRestore: true, row: null });
-  const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
-    source({ type: "git", repository: "acme/web", rootDir: "/" }, { type: "git", repository: "acme/web", rootDir: "apps/web" }),
-    source({ type: "image", image: "web:2", credentials: false }, { type: "image", image: "web:2", credentials: true }),
-    source({ type: "image", image: "ghcr.io/acme/api:1.4", credentials: false }, { type: "image", image: "ghcr.io/acme/api:1.5", credentials: false }),
-  ] }] }, services);
-  expect(web?.rows.map((row) => [row.label, row.currentValue, row.newValue])).toEqual([
-    ["Source", "acme/web", "acme/web in apps/web"],
-    ["Source", "web:2", "web:2 with credentials"],
-    ["Source", "ghcr.io/acme/api:1.4", "1.5"],
-  ]);
-});
-
-it("words a healthcheck by its path or command and timeout", () => {
-  expect(shownValue({ path: "/up", timeoutSeconds: 30 })).toBe("/up within 30s");
-  expect(shownValue({ command: "pg_isready -h 127.0.0.1", timeoutSeconds: 300 })).toBe("pg_isready -h 127.0.0.1 within 300s");
-});
-
-it("words a secret as Sealed, or as needing a value until it has one", () => {
-  expect(shownValue({ secret: true })).toBe("Sealed");
-  expect(shownValue({ secret: false })).toBe("Not set");
-});
-
-it("words a memory limit in the unit it was likely given", () => {
-  const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
-    { path: "web.memLimit", kind: "update", before: 0.201326592, after: 0.5, canRestore: true, row: null },
-    { path: "web.memLimit", kind: "add", before: null, after: 1.073741824, canRestore: true, row: null },
-  ] }] }, services);
-  expect(web?.rows.map((row) => [row.label, row.currentValue, row.newValue])).toEqual([
-    ["Memory limit", "192 MiB", "0.5 GB"],
-    ["Memory limit", "", "1 GiB"],
-  ]);
-});
-
-it("words a CPU limit in vCPUs", () => {
-  const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
-    { path: "web.cpuLimit", kind: "update", before: 0.5, after: 2, canRestore: true, row: null },
-    { path: "web.cpuLimit", kind: "add", before: null, after: 1, canRestore: true, row: null },
-  ] }] }, services);
-  expect(web?.rows.map((row) => [row.currentValue, row.newValue])).toEqual([
-    ["0.5 vCPUs", "2 vCPUs"],
-    ["", "1 vCPU"],
-  ]);
-});
-
-it("words a Volume's storage by its limit", () => {
-  expect(shownValue({ kind: "provisioned", maximumBytes: 4_100_000_000 })).toBe("4.1 GB limit");
-  expect(shownValue({ kind: "docker" })).toBe("Docker volume");
 });
 
 it("reads a pending node as its Deployment does, and a vanished runner's node as Unknown, never Failed", () => {
@@ -385,9 +332,9 @@ it("gives same-name Configs separate whole and file discard targets", () => {
     name: "sentry", lifecycle: "update", comparison: null, data: null, restarts: [], settings: [
       { path: `configs.@${id}.files.app.conf`, kind: "update", before: file, after: file, canRestore: true, row: null },
     ] })) }, []);
-  expect(groups.map((group) => [group.discardPath, group.rows[0]?.path, group.rows[0]?.label])).toEqual([
-    ["configs.@old", "configs.@old.files.app.conf", "app.conf"],
-    ["configs.@new", "configs.@new.files.app.conf", "app.conf"],
+  expect(groups.map((group) => [group.discardPath, group.rows[0]?.path])).toEqual([
+    ["configs.@old", "configs.@old.files.app.conf"],
+    ["configs.@new", "configs.@new.files.app.conf"],
   ]);
 });
 
@@ -601,27 +548,4 @@ it("reads a build as interrupted only when it failed and the Store marked it", (
   expect(buildInterrupted({ status: "failed" })).toBe(false);
   expect(buildInterrupted({ status: "failed", interrupted: false })).toBe(false);
   expect(buildInterrupted({ status: "building", interrupted: true })).toBe(false);
-});
-
-const replicas = (before: JsonValue, after: JsonValue, comparison: "head" | "saved" = "head") => asTestDouble<DiffView["changes"][number]>()({
-  type: "service", id: "s1", name: "web", lifecycle: "update", comparison, data: null, restarts: [],
-  settings: [{ path: "web.replicas", kind: "update", before, after, canRestore: true, row: null }],
-});
-const production = { ...diff, environment: { id: "e1", name: "production", project: "shop", revision: 3 } };
-const sides = (groups: ReturnType<typeof reviewGroups>) => groups.flatMap((group) => group.rows.map((row) => [row.currentValue, row.newValue]));
-
-it("words a replica change with the region on both sides, as the Environment's region was and is", () => {
-  expect(sides(changeGroups({ changes: [replicas(2, { fsn: 2, syd: 1 })] }, services, ["fsn", "fsn"]))).toEqual([["fsn 2", "fsn 2 · syd 1"]]);
-  expect(sides(changeGroups({ changes: [replicas(1, 2)] }, services, ["fsn", "syd"]))).toEqual([["fsn 1", "syd 2"]]);
-  const moved = reviewGroups({ ...production, changes: [replicas(1, 2)], region: { before: "fsn", after: "syd" } }, services, "syd");
-  expect(sides(moved.filter((group) => group.nodeName === "web"))).toEqual([["fsn 1", "syd 2"]]);
-});
-
-it("words an unsaved edit over a Save with the region that Save holds, not the deployed one", () => {
-  // Deployed fsn 1. Saved without deploying: syd 2. Now edited back to 1.
-  const saved = { ...production, changes: [], region: { before: "fsn", after: "syd" }, draft_changes: [replicas(2, 1, "saved")] };
-  expect(sides(reviewGroups(saved, services, "syd").filter((group) => group.nodeName === "web"))).toEqual([["syd 2", "syd 1"]]);
-  // The region itself isn't saved yet either: the Save holds fsn.
-  const unsaved = { ...saved, draft_region: { before: "fsn", after: "syd" } };
-  expect(sides(reviewGroups(unsaved, services, "syd").filter((group) => group.nodeName === "web"))).toEqual([["fsn 2", "syd 1"]]);
 });

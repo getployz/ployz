@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desiredReplicas, replicaChange, replicaRows, replicaValue } from "./replica-rows";
+import { desiredReplicas, replicaRows, replicaValue } from "./replica-rows";
 
 describe("replica rows", () => {
   it("starts a bare count in the Environment's region", () => {
@@ -41,16 +41,6 @@ describe("replica rows", () => {
   it("totals every region, which a Volume's writers count by", () => {
     expect(desiredReplicas({ fsn: 2, syd: 1 })).toBe(3);
     expect(desiredReplicas(2)).toBe(2);
-  });
-
-  it("words a change for Details with the regions it runs in on both sides", () => {
-    expect(replicaChange(2, { fsn: 2, syd: 1 }, ["fsn", "fsn"])).toEqual(["fsn 2", "fsn 2 · syd 1"]);
-    expect(replicaChange(1, 2, ["fsn", "syd"])).toEqual(["fsn 1", "syd 2"]);
-    expect(replicaChange(null, { fsn: 2 }, ["fsn", "fsn"])).toEqual(["", "fsn 2"]);
-  });
-
-  it("says a count now names its region when both sides would read the same", () => {
-    expect(replicaChange(2, { fsn: 2 }, ["fsn", "fsn"])).toEqual(["2", "fsn 2"]);
   });
 
   it("counts every region of a map as what the Service asks for, and nothing for a value it can't read", () => {

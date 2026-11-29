@@ -229,7 +229,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const { noServers } = use(RuntimeLensContext);
   const { machines, volumeCopies } = useRuntimeLens(params.organizationSlug);
   const storage = useStorageSteps(params.organizationSlug);
-  const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
+  const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service));
   const waits = deployWaits({
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,

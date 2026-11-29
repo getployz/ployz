@@ -59,20 +59,3 @@ export function desiredReplicas(value: JsonValue | undefined): number | null {
   if (isCount(value)) return value;
   return namedRows(value)?.reduce((sum, row) => sum + row.count, 0) ?? null;
 }
-
-/** The value as Details words it: `fsn 2`, or `fsn 2 · syd 1`. A bare count names the Environment's region. */
-function replicaText(value: JsonValue, home: string): string {
-  if (value === null) return "";
-  return replicaRows(value, home).map(({ region, count }) => `${region} ${count}`).join(" · ");
-}
-
-/**
- * A change of `replicas` as Details and Versions word it, each side in the Environment's region as it was then
- * (`homes`): `fsn 2 → fsn 2 · syd 1`. Where a bare count came to name the region it already ran in, both sides would
- * read the same, so the count stays bare: `2 → fsn 2`.
- */
-export function replicaChange(before: JsonValue, after: JsonValue, homes: readonly [string, string]): [string, string] {
-  const [was, now] = [replicaText(before, homes[0]), replicaText(after, homes[1])];
-  if (was !== now || before === null || after === null) return [was, now];
-  return [isCount(before) ? String(before) : was, isCount(after) ? String(after) : now];
-}

@@ -134,8 +134,11 @@ describe("everything support reads, with every switch off", () => {
   const LOG = "LOG-MARKER";
   const MARKERS = [VARIABLE, FILE, CHECK, LOG];
 
-  const variable = { after: VARIABLE, before: `${VARIABLE}-before`, canRestore: true, kind: "change", path: "api.env.LOG_LEVEL", row: `${API}:variables.LOG_LEVEL` };
-  const unrowed = { after: VARIABLE, before: null, canRestore: true, kind: "add", path: "api.variables.LOG_LEVEL", row: null };
+  const variable = {
+    after: VARIABLE, before: `${VARIABLE}-before`, canRestore: true, kind: "change", path: "api.env.LOG_LEVEL", row: `${API}:variables.LOG_LEVEL`,
+    words: { label: "Environment variable LOG_LEVEL", before: `${VARIABLE}-before`, after: VARIABLE },
+  };
+  const unrowed = { after: VARIABLE, before: null, canRestore: true, kind: "add", path: "api.variables.LOG_LEVEL", row: null, words: { label: "LOG_LEVEL", before: "", after: VARIABLE } };
   const file = { after: { content: FILE, mode: "0444" }, before: null, canRestore: true, kind: "add", path: "configs.@8aa5.files.config.yml", row: "8aa5:files.config.yml" };
   const changes = [{ name: "api", settings: [variable, unrowed, file] }];
   const diff = { changes, draft_changes: changes, version: "v9" };
