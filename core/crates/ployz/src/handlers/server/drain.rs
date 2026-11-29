@@ -13,7 +13,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::target;
-use crate::approval;
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::deploy::Approvals;
@@ -22,7 +21,6 @@ use crate::drain::{
     Remaining, ServiceDrain, ServicesRole, StayReason, Stop, Unconfirmed,
 };
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
-use ployz_store::OperationVerb;
 
 /// How long `server drain` follows its drain: Cloud lets one run for a day after it
 /// starts, moving Volumes all that time, and one may wait its turn first.
@@ -37,7 +35,7 @@ pub(in crate::handlers) fn drain(root: &ArgMatches) -> Result<(), Error> {
     let runtime = runtime()?;
     if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
         let machine = super::cloud_machine(&runtime, matches, selector)?;
-        let report = through_cloud(&runtime, root, &credential, &machine)?;
+        let report = through_cloud(&runtime, &credential, &machine)?;
         let server = &report.server;
         show(DrainStep::ServicesOff {
             server,
@@ -82,28 +80,17 @@ pub(in crate::handlers) fn drain(root: &ArgMatches) -> Result<(), Error> {
 
 fn through_cloud(
     runtime: &tokio::runtime::Runtime,
-    root: &ArgMatches,
     credential: &Credential,
     machine: &Machine,
 ) -> Result<DrainReport, Error> {
     let key = uuid::Uuid::new_v4().to_string();
-    let id = approval::approved(
-        runtime,
-        OperationVerb::Drain,
-        leaf_matches(root).get_one::<String>("approval").cloned(),
-        &crate::cli::Rerun::again(root),
-        async |approval| {
-            cloud::account::start_run(
-                credential,
-                Method::POST,
-                &format!("servers/{}/drain", machine.id),
-                &json!({ "server_name": machine.name }),
-                approval,
-                Some(&key),
-            )
-            .await
-        },
-    )?;
+    let id = runtime.block_on(cloud::account::start_run(
+        credential,
+        Method::POST,
+        &format!("servers/{}/drain", machine.id),
+        &json!({ "server_name": machine.name }),
+        Some(&key),
+    ))?;
     #[derive(Deserialize)]
     struct Finished {
         report: DrainReport,

@@ -24,7 +24,7 @@ mod transcript_tests;
 
 pub use calls::CloudCall;
 pub(crate) use calls::{
-    Settled, agent_call, approved_answer, call, follow_operation, follow_operation_for, follow_run,
+    Settled, agent_call, call, cli_answer, follow_operation, follow_operation_for, follow_run,
     keyed_reply, read_answer, refusable, refusable_operation, start_run,
 };
 pub(crate) use credential::{

@@ -79,14 +79,14 @@ impl StoreClient<'_> {
                 .map_err(StoreCallError::Refused),
             Self::Cloud(credential, via) => {
                 let view: View =
-                    config_store(credential, via, Operation::Read, &query.to_query(), None).await?;
+                    config_store(credential, via, Operation::Read, &query.to_query()).await?;
                 Q::view(view).map_err(StoreCallError::Refused)
             }
         }
     }
 
     /// Apply `command` as its own result. `trusted` is what this CLI observed, which only
-    /// the in-process Store takes; `approval` answers Cloud's ask for one.
+    /// the in-process Store takes.
     ///
     /// # Errors
     ///
@@ -95,21 +95,14 @@ impl StoreClient<'_> {
         self,
         command: &C,
         trusted: &Trusted,
-        approval: Option<&str>,
     ) -> Result<C::Written, StoreCallError> {
         match self {
             Self::Local(store, who) => store
                 .write_trusted(who, command, trusted)
                 .map_err(StoreCallError::Refused),
             Self::Cloud(credential, via) => {
-                let written: Written = config_store(
-                    credential,
-                    via,
-                    Operation::Write,
-                    &command.to_command(),
-                    approval,
-                )
-                .await?;
+                let written: Written =
+                    config_store(credential, via, Operation::Write, &command.to_command()).await?;
                 C::written(written).map_err(StoreCallError::Refused)
             }
         }
@@ -128,7 +121,7 @@ impl StoreClient<'_> {
                 .and_then(|view| json(&view))
                 .map_err(StoreCallError::Refused),
             Self::Cloud(credential, via) => {
-                config_store(credential, via, Operation::Read, query, None).await
+                config_store(credential, via, Operation::Read, query).await
             }
         }
     }
@@ -138,18 +131,14 @@ impl StoreClient<'_> {
     /// # Errors
     ///
     /// As [`Self::write`].
-    pub(crate) async fn write_json(
-        self,
-        command: &Command,
-        approval: Option<&str>,
-    ) -> Result<Value, StoreCallError> {
+    pub(crate) async fn write_json(self, command: &Command) -> Result<Value, StoreCallError> {
         match self {
             Self::Local(store, who) => store
                 .write(who, command)
                 .and_then(|written| json(&written))
                 .map_err(StoreCallError::Refused),
             Self::Cloud(credential, via) => {
-                config_store(credential, via, Operation::Write, command, approval).await
+                config_store(credential, via, Operation::Write, command).await
             }
         }
     }
@@ -185,9 +174,8 @@ pub(super) async fn config_store<T: DeserializeOwned>(
     via: Via,
     operation: Operation,
     body: &impl Serialize,
-    approval: Option<&str>,
 ) -> Result<T, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body, approval).await?;
+    let reply = config_exchange(credential, via, operation, body).await?;
     stored(credential, reply.status, &reply.body)
 }
 
@@ -204,7 +192,7 @@ pub(super) async fn config_store_if_routed<T: DeserializeOwned>(
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<Option<T>, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body, None).await?;
+    let reply = config_exchange(credential, via, operation, body).await?;
     let unrouted = reply.status == StatusCode::NOT_FOUND
         && refusal(&reply.body).is_none()
         && crate::cloud::reply::public_error(&reply.body)
@@ -222,15 +210,13 @@ async fn config_exchange(
     via: Via,
     operation: Operation,
     body: &impl Serialize,
-    approval: Option<&str>,
 ) -> Result<Reply, StoreCallError> {
     let body = serde_json::to_value(body).map_err(|error| LoginError::Reply(error.to_string()))?;
     if matches!(operation, Operation::Write) {
         refuse_unsealed_logins(&body)?;
     }
     let url = format!("{}/api/config/{}", credential.cloud(), operation.path());
-    let request =
-        http::approved_request(credential, via, Method::POST, &url, &body, approval, None)?;
+    let request = http::keyed_request(credential, via, Method::POST, &url, &body, None)?;
     Ok(http::exchange(credential.cloud(), request, operation.effect()).await?)
 }
 

@@ -10,7 +10,6 @@ use super::super::route::Reached;
 use super::super::runtime;
 use super::forget::{already_forgotten, cloud_forgot, no_cloud_row};
 use super::{ConnectionOptions, target};
-use crate::approval;
 use crate::cli::Rerun;
 use crate::cloud::account::{Credential, Release, StoreCallError};
 use crate::cloud::login::{CredentialStore, LoginError};
@@ -24,7 +23,6 @@ use crate::handlers::{
     leaf_matches, store,
 };
 use ployz_core::{DataLoss, EnvironmentValues};
-use ployz_store::OperationVerb;
 use ployz_store::{EnvironmentRef, NamespacesQuery, VolumesQuery, docker_volume};
 use serde_json::json;
 
@@ -59,13 +57,6 @@ impl Removal {
         match self {
             Self::Remove => "removing",
             Self::Forget => "forgetting",
-        }
-    }
-
-    fn verb(self) -> OperationVerb {
-        match self {
-            Self::Remove => OperationVerb::Remove,
-            Self::Forget => OperationVerb::Forget,
         }
     }
 }
@@ -231,7 +222,7 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
     warn_before(matches, &chosen, &surveyed);
     // The Store reads block on their own runtime, so they run between the two.
     let confirmed = confirm(removal, root, &client, &chosen, &surveyed)?;
-    let started = start(removal, &runtime, matches, &chosen, &surveyed, &confirmed)?;
+    let started = start(removal, &runtime, &chosen, &surveyed, &confirmed)?;
     let run = match started {
         Started::Run(run) => run,
         Started::CloudHasNone(refused) => {
@@ -309,9 +300,6 @@ async fn survey(
 
 fn warn_before(matches: &ArgMatches, chosen: &Chosen, surveyed: &Surveyed) {
     let selected = &chosen.selected;
-    if surveyed.cloud.is_none() && matches.get_one::<String>("approval").is_some() {
-        crate::ui::warn("--approval applies only when Ployz Cloud manages the Server.");
-    }
     if let Some((warning, drain)) = running_services(
         selected.name.as_str(),
         &surveyed.movable,
@@ -418,11 +406,10 @@ fn confirm(
     })
 }
 
-/// Cloud's removal, once a human approves it when the Organization wants that.
+/// Cloud's removal.
 fn start(
     removal: Removal,
     runtime: &tokio::runtime::Runtime,
-    matches: &ArgMatches,
     chosen: &Chosen,
     surveyed: &Surveyed,
     confirmed: &Confirmed,
@@ -432,31 +419,20 @@ fn start(
         return Ok(Started::Run(None));
     };
     let key = uuid::Uuid::new_v4().to_string();
-    let started = approval::approved(
-        runtime,
-        removal.verb(),
-        matches.get_one::<String>("approval").cloned(),
-        &confirmed.accepting,
-        async |approval| match removal {
-            Removal::Remove => cloud::account::start_removal(
-                credential,
-                selected,
-                &confirmed.confirmation,
-                approval,
-                &key,
-            )
-            .await
-            .map(Ok),
-            Removal::Forget => {
-                match cloud::account::start_forget(credential, selected, approval, &key).await {
-                    Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => {
-                        Ok(Err(refused))
-                    }
-                    started => started.map(Ok),
-                }
+    let started = runtime.block_on(async {
+        match removal {
+            Removal::Remove => {
+                cloud::account::start_removal(credential, selected, &confirmed.confirmation, &key)
+                    .await
+                    .map(Ok)
             }
-        },
-    )?;
+            Removal::Forget => match cloud::account::start_forget(credential, selected, &key).await
+            {
+                Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => Ok(Err(refused)),
+                started => started.map(Ok),
+            },
+        }
+    })?;
     Ok(match started {
         Ok(id) => Started::Run(Some(id)),
         Err(refused) => Started::CloudHasNone(refused),

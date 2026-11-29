@@ -350,7 +350,7 @@ pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command,
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, env::pr::pr).needs(Permission::ProjectEdit);
 pub(crate) const ENV_PROTECT: Verb =
-    Verb::cloud("env protect", Never, env::protect_command, env::protect)
+    Verb::cloud("env protect", Depends, env::protect_command, env::protect)
         .docs("environments/environments.md")
         .needs(Permission::EnvironmentsProtect);
 pub(crate) const ENV_REGION: Verb =
@@ -778,7 +778,7 @@ pub(crate) const VOLUME_MOVE: Verb = Verb::cloud(
 .docs("services/move-a-volume.md");
 pub(crate) const VOLUME_RELEASE: Verb = Verb::cloud(
     "volume release",
-    Never,
+    Always,
     volume::run::release_command,
     volume::run::release,
 )

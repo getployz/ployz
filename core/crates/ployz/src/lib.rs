@@ -6,7 +6,6 @@
 )]
 
 mod agent_call;
-mod approval;
 mod atomic_file;
 pub mod build;
 mod cancellation;
@@ -32,6 +31,7 @@ mod global_fixtures;
 mod global_slot;
 pub mod handlers;
 pub(crate) mod image;
+mod yes;
 pub use image::{PinError, pin_public};
 pub(crate) mod ingress;
 pub mod namespace;

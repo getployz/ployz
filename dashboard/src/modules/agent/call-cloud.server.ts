@@ -2,7 +2,6 @@ import "@tanstack/react-start/server-only";
 import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Subject, VolumeRun } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
-import { olderApproval } from "#/modules/operations/gate.server";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
@@ -363,8 +362,6 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
       const quickSync = action.run.run === "sync" && !action.run.full;
       const lacking = unpermitted(caller, quickSync ? OPERATIONS["volume.sync"].requires : VOLUME_OPERATIONS[volumeRunInput(action.run, "").kind].requires);
       if (lacking !== null) return lacking;
-      const carried = quickSync ? olderApproval(approved) : null;
-      if (carried !== null) return { ok: false, refusal: carried } as const;
       const found = yield* beforeWrite(findVolume(organizationId, action.volume));
       if (found === null) return noSuch("Volume");
       if (quickSync) {

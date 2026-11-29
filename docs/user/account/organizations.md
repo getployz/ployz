@@ -113,60 +113,56 @@ else you can, including a value it can't read, but it can't delete the organizat
 
 ## Destructive actions ask first
 
-Some changes remove things: a save or deploy that removes a running service, deletes a volume and
-its data, detaches a volume or removes a domain. So do removing a server, renaming the
-cluster, cleaning up what a deleted environment left on your servers, removing a project, an
-environment or the organization, forgetting every server, and turning an environment's protection
-off. Before one runs, Ployz shows what it removes and a person says yes. Every organization works
-this way, and no setting turns it off. The one exception is an
-[Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could answer there,
-so nothing asks until someone keeps it.
+Some changes destroy things: a save or deploy that deletes a volume and its data, removing a
+server, renaming the cluster, cleaning up what a deleted environment left on your servers,
+removing a mirror, releasing or restoring a volume, deleting what a volume left behind, removing a
+project, an environment or the organization, forgetting every server, and turning an
+environment's protection off. Before one runs, Ployz shows what it destroys and you confirm it
+where you are. Ployz Cloud doesn't ask you a second time. Every organization works this way, and
+no setting turns it off. The one exception is an [Agent sandbox](try-without-an-account.md)
+nobody has claimed yet: no person could answer there, so nothing asks until someone keeps it.
 
-How you say yes depends on where the change starts:
+How you confirm depends on where the change starts:
 
-- **In a terminal**, the command lists what it removes and asks `Go ahead with …? [y/N]`. Say yes
-  and it runs. Anything else, or Ctrl-C, changes nothing. A redeploy's list names the deploy it
-  ships again, such as `This redeploy of #4:`, and the later deploys it rolls back.
-- **Without a terminal**, such as in a script, it prints the same list, changes nothing, and names
-  the command to run again with `--approval DIGEST`.
-- **With `--json`**, it never asks. It exits with `approval_required`, and `details.retry` is the
-  same command with `--approval DIGEST`. Run that to go ahead. The one exception is
-  `ployz env sync --value ROW`, which refuses `--approval`, since a yes can't carry secrets given
-  again on stdin. Run that sync without `--json` and answer the question.
+- **In a terminal**, the command lists what it destroys and asks yes or no, such as
+  `Delete the data of pg-data? [y/N]`. Say yes and it runs. Anything else, or Ctrl-C, changes
+  nothing. Commands that delete something by name, such as `ployz project rm shop` or
+  `ployz server rm fra-1`, ask you to type that name instead.
+- **Without a terminal**, such as in a script, with `--json` or with `PLOYZ_NO_PROMPT=1`, it never
+  asks. It changes nothing, exits with `confirmation_required`, and names the command to run again
+  with `--yes`, or with `--confirm NAME` for a command that asks for a name. Pass `--yes` up front
+  to go ahead without the question.
 - **In the dashboard**, confirming a dialog is your yes.
-- **From an agent**, a deploy comes back as a link where you review it and approve it with your
-  passkey. A stop or restart comes back as a link you approve or deny. Anything else that removes
-  something, and any volume restore, is refused with where to do it: `needs a person. Do it in
-  Ployz Cloud`, plus the `ployz` command when there is one. An agent can't send a yes. This holds for the [Ployz agent](agent-sidebar.md),
-  `ployz mcp` and an agent you [connected to Ployz Cloud](connect-an-agent.md).
-
-The digest names exactly what you saw. If the change moved on before it runs, such as another
-deploy landing in between, the yes no longer fits. Nothing runs, and the command says
-`It changed after your yes`. Run it again to see what it does now.
+- **From an agent**, a change that destroys something waits for you as a link or a
+  **Proposal** card that lists what it destroys. Approve it and it runs exactly as the card shows
+  it; if what it would do changed since, nothing runs. An agent can't say yes itself. This holds
+  for the [Ployz agent](agent-sidebar.md), `ployz mcp` and an agent you
+  [connected to Ployz Cloud](connect-an-agent.md).
 
 Which commands ask:
 
-- `ployz deploy` and `ployz deploy --skip-deploy` ask only when the change removes something
-  that's running. Rolling out a new image or changing variables never asks. Redeploying never
-  asks, except when it takes something off: redeploying a `ployz env shutdown`, or rolling back to
-  a deploy from before a service was added, asks as a deploy that removes the same would.
+- `ployz deploy`, `ployz deploy --skip-deploy`, `ployz up` and `ployz deployment redeploy` ask
+  only when the change deletes a volume's data. Rolling out a new image, changing variables, or
+  removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
+  that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm`, `ployz server forget` with no server named and
-  `ployz env protect --off` always ask.
-- Removing or forgetting a server Ployz Cloud manages with `ployz server rm` or
-  `ployz server forget SERVER` always asks. `ployz server clean` asks when it would stop a service
-  or delete volume data. `ployz server drain` and `ployz server upgrade` never ask.
+  off the servers. `ployz org rm`, `ployz server forget` with no server named,
+  `ployz cluster rename` and `ployz env protect --off` always ask.
+- `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
+  would stop a service or delete volume data. `ployz volume mirror rm`, `ployz volume release` and
+  `ployz volume restore` always ask. `ployz server drain`, `ployz server upgrade`, `ployz volume
+  move` and `ployz volume resize` never ask.
 - `ployz service stop`, `ployz service restart` and starting a service don't ask.
-- In a [Protected environment](../environments/environments.md#protect-an-environment), a
-  member's deploy, and their stop or restart from the dashboard or an agent, wait for an owner or
-  admin, and anything else only they can do is refused. See
-  [Permissions](permissions.md#protect-production).
+- In a [Protected environment](../environments/environments.md#protect-an-environment), only an
+  owner or admin can do what destroys something, and a member's deploy, stop or restart waits for
+  one. See [Permissions](permissions.md#protect-production).
 
-A yes runs its command once. The CLI sends the same request again with the same request key, so
-a resend that crosses a lost reply runs nothing new.
+A deploy you said yes to deletes only the volumes it listed. If another deploy lands while you
+answer and it would now delete something else, it asks again.
 
-An older `ployz` that sends an approval ID is refused with the update to run. Update `ployz` and
-run the command again.
+An older `ployz` that still sends a yes from Ployz Cloud keeps working: Cloud ignores it and runs
+the command, since you already ran it yourself. `--approval`, `--accept-volume-loss` and
+`--expect-version` still work as `--yes` for scripts written for an older `ployz`.
 
 An agent's own sandbox doesn't ask. While only the agent owns it, nobody could answer, so its
 deploys and removals go ahead. Once a person keeps it, the agent asks like anywhere else.

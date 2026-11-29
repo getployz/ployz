@@ -3,7 +3,7 @@ import { callerOrganizations } from "#/modules/identity/caller.server";
 import { removeOrganization } from "#/modules/organization-teardown/organization-removal.server";
 import { CreateOrganization } from "#/modules/organization/organization-state";
 import { createOrganizationForSession } from "#/modules/organization/organization-state.server";
-import { approvalCarried, decodeBody, gated, type CliRoutes } from "#/modules/commands/cli-call.server";
+import { decodeBody, gated, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse } from "#/server/public-error";
 import { slugifySegment } from "#/utils/slug";
 
@@ -37,11 +37,9 @@ export const organizationCliRoutes = {
       }
       return { organization: yield* createOrganizationForSession(caller.userId, caller.credential.id, input) };
     }),
-  "DELETE organizations/:id": ({ caller, request, id }) =>
+  "DELETE organizations/:id": ({ caller, id }) =>
     Effect.gen(function* () {
-      const carried = approvalCarried(request);
-      if (carried !== null) return carried;
-      const removal = yield* removeOrganization(caller, decodeURIComponent(id ?? ""), { gate: gated(caller, request) });
+      const removal = yield* removeOrganization(caller, decodeURIComponent(id ?? ""), { gate: gated(caller) });
       return removal.ok ? removal.value : cliRefusalResponse(removal.refusal);
     }),
 } satisfies CliRoutes;

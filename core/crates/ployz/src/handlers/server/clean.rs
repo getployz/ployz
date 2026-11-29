@@ -7,13 +7,11 @@ use serde_json::json;
 
 use super::super::shared::confirm::confirm;
 use super::super::{Error, leaf_matches, runtime, store};
-use crate::approval;
 use crate::cli::{Rerun, base, value};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::deploy::VolumeFate;
 use crate::ui::{Table, Tree};
-use ployz_store::OperationVerb;
 
 pub(crate) fn command(command: Command) -> Command {
     base(command, "Remove a Namespace on your Servers that isn't in any Project; lists them without --namespace",
@@ -24,8 +22,7 @@ pub(crate) fn command(command: Command) -> Command {
          --namespace, lists those Namespaces. Type the Namespace with --confirm, or in a \
          terminal when it asks; elsewhere it fails with confirmation_required, naming the \
          Volumes whose data goes. Signed in to Cloud without --context or --connect, Cloud \
-         removes it after the same typed confirmation, asking a human first when the \
-         Organization wants that.",
+         removes it after the same typed confirmation.",
     )
     .arg(
         value("namespace", None)
@@ -92,7 +89,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         let runtime = runtime()?;
         if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
             confirm_in_cloud(&runtime, root, &credential, namespace)?;
-            return through_cloud(&runtime, root, &credential, namespace);
+            return through_cloud(&runtime, &credential, namespace);
         }
     }
     let store = store::store(root)?;
@@ -303,29 +300,18 @@ fn confirm_in_cloud(
 
 fn through_cloud(
     runtime: &tokio::runtime::Runtime,
-    root: &ArgMatches,
     credential: &Credential,
     namespace: &Namespace,
 ) -> Result<(), Error> {
     let body = json!({});
     let key = uuid::Uuid::new_v4().to_string();
-    let id = approval::approved(
-        runtime,
-        OperationVerb::Clean,
-        leaf_matches(root).get_one::<String>("approval").cloned(),
-        &retry(root, namespace),
-        async |approval| {
-            cloud::account::start_run(
-                credential,
-                Method::POST,
-                &format!("namespaces/{namespace}/clean"),
-                &body,
-                approval,
-                Some(&key),
-            )
-            .await
-        },
-    )?;
+    let id = runtime.block_on(cloud::account::start_run(
+        credential,
+        Method::POST,
+        &format!("namespaces/{namespace}/clean"),
+        &body,
+        Some(&key),
+    ))?;
     #[derive(Deserialize)]
     struct Finished {
         volumes: Vec<String>,

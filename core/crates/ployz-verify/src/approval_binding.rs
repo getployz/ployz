@@ -12,8 +12,11 @@
 //!
 //! The actors:
 //!
-//! - **The asker** is folded into the start: the person saw `Plan::Asked` in an ask and said
-//!   yes, so the request carries that plan's digest. `Signer` says who carries it.
+//! - **The asker** is folded into the start: the person saw `Plan::Asked` in an agent's
+//!   Proposal and approved it, so the Proposal's step carries that plan's digest. `Signer`
+//!   says who carries it. A person acting for themselves carries no digest: the dashboard
+//!   confirms in its own dialog, `ployz` asks yes or no in their terminal, and Cloud asks
+//!   them nothing.
 //! - **The editor** changes the plan once, at any step before the request ends: a
 //!   collaborator edits or discards the draft, a Deployment lands so a retry or a cancel
 //!   reads another version, every Server leaves, or the drained Server leaves the frame
@@ -46,8 +49,8 @@
 //! skipped the digest comparison as a `Broken` flag that restores it:
 //!
 //! - Cloud's Config API (`dashboard/src/routes/api/config/-config.handler.ts`,
-//!   `handleConfigRequest`) refuses an agent carrying a yes, then sends a person's yes into
-//!   the Store's write (`Store` commands).
+//!   `handleConfigRequest`) refuses an agent carrying a yes, and sends the yes of an approved
+//!   Proposal's step into the Store's write (`Store` commands).
 //! - The Store weighs the yes inside that write, under the Environment's lock, so the
 //!   editor's write lands before or after it and never inside (`Write`, each naming its
 //!   gate in `ployz-store`).
@@ -68,8 +71,8 @@
 //!   `holderSwapped` in `volume-run.inngest.ts`) a Container other than the one it chose
 //!   (`Command::Drain`). A Global that replaced the holder is a new Container, so either
 //!   refuses it; the model folds them into one holder check.
-//!   The carried yes's ask shows the Drain's effects and no preview (`yesRequired`'s
-//!   `previewed`), so it names no Volume forecast, and the model checks no move against one.
+//!   The Proposal for a Drain shows its effects and no preview, so it names no Volume
+//!   forecast, and the model checks no move against one.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd/src/machine/local_machine.rs`), in `admit_installation`
 //!   (`ployzd/src/machine/local_machine/turns.rs`). `finish_mutation` and `finish_shared`
@@ -108,7 +111,7 @@ use std::fmt::Write as _;
 
 use stateright::{Model, Property};
 
-/// A Store write a CLI sends through Cloud's Config API, each with the gate the Store runs
+/// A Store write sent through Cloud's Config API or an approved Proposal's step, each with the gate the Store runs
 /// for it inside the write.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Write {

@@ -431,18 +431,14 @@ it.live(
 );
 
 it.live(
-  "the CLI's write skips the dashboard's role check, a Protected Environment's source and protection still need an owner or admin, and its unprotect runs on a yes",
+  "the CLI's write skips the dashboard's role check, a Protected Environment's source and protection still need an owner or admin, and an admin's unprotect runs at once",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
         const { bob, organizationId, slug, protection, role } = yield* protectedShop();
         yield* activeIn(bob.userId, organizationId, slug);
-        const write = (command: ConfigCommand, approval?: string) => {
-          const headers = signedIn(bob.session);
-          if (approval !== undefined) headers.set("x-ployz-approval", approval);
-          return send("write", headers, command);
-        };
+        const write = (command: ConfigCommand) => send("write", signedIn(bob.session), command);
         const cli = (command: ConfigCommand) =>
           write(command).pipe(Effect.map(({ status, json }) => [status, json.error?.code, json.error?.message]));
 
@@ -451,11 +447,7 @@ it.live(
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
 
         yield* role("admin");
-        const asked = yield* write(protect(false));
-        assert.strictEqual(asked.json.error?.code, "approval_required", "an admin's unprotect from the CLI asks first");
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        const digest = asked.json.error?.details?.approval ?? assert.fail("no approval digest");
-        assert.strictEqual((yield* write(protect(false), digest)).status, 200, "an admin unprotects production from the CLI on a yes");
+        assert.strictEqual((yield* write(protect(false))).status, 200, "an admin unprotects production from the CLI, which asked them yes or no");
         assert.deepStrictEqual(yield* protection(), [["production", false]]);
       }).pipe(Effect.provide(cloud));
     }),
@@ -717,7 +709,7 @@ const protectedEnvironment = Effect.fn(function* (organizationId: string, id: st
 });
 
 it.live(
-  "a yes to unprotect the default from the CLI is refused when another Environment became the default before it lands",
+  "an unprotect of the default from the CLI is refused when another Environment became the default before it lands",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
@@ -736,20 +728,12 @@ it.live(
           await store.write(organizationId, { command: "set_default_environment", environment: { project: "shop", environment } }, owner);
         };
 
-        const unprotect = (approval: string | null) => {
-          const headers = signedIn(session);
-          if (approval !== null) headers.set("x-ployz-approval", approval);
-          return send("write", headers, { command: "set_environment_protected", environment: here, protected: false });
-        };
-
-        // Asked to unprotect the default, production, the person says yes; staging becomes the default before it lands.
+        // The person unprotects the default, production; staging becomes the default after Cloud read it, before the write lands.
         yield* Effect.promise(toDefault("production"));
-        const asked = yield* unprotect(null);
-        expect(asked.json.error).toMatchObject({ code: "approval_required", details: { operation: { verb: "unprotect", name: "shop/production" } } });
         const moved = yield* afterListing(toDefault("staging"));
-        const resent = yield* unprotect(asked.json.error?.details?.approval ?? assert.fail("no approval digest"));
-        // The write names the default, now staging, which the yes to production doesn't cover.
-        assert.deepStrictEqual([resent.json.error?.code, resent.json.error?.message], ["conflict", "staging isn't the Environment this was decided on; read it and ask again"]);
+        const raced = yield* send("write", signedIn(session), { command: "set_environment_protected", environment: here, protected: false });
+        // The write names the default, now staging, which Cloud didn't decide on.
+        assert.deepStrictEqual([raced.json.error?.code, raced.json.error?.message], ["conflict", "staging isn't the Environment this was decided on; read it and ask again"]);
         assert.isTrue(moved());
         vi.restoreAllMocks();
         assert.deepStrictEqual(yield* listing(), [["production", false, true], ["staging", true, true]]);
@@ -1838,7 +1822,7 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
 const ceilingCloud = storeTestCloudWith(AuthLive);
 const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
-it.live("a token that may protect only staging protects staging, asks before it unprotects it, and production refuses", () =>
+it.live("a token that may protect only staging protects and unprotects staging, and production refuses", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "cli");
@@ -1848,9 +1832,8 @@ it.live("a token that may protect only staging protects staging, asks before it 
       }
       assert.strictEqual((yield* send("write", headers, protectIn("staging", true))).status, 200);
       assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
-      const asked = yield* send("write", headers, protectIn("staging", false));
-      assert.deepStrictEqual([asked.status, asked.json.error?.code], [409, "approval_required"]);
-      assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
+      assert.strictEqual((yield* send("write", headers, protectIn("staging", false))).status, 200);
+      assert.deepStrictEqual(yield* state, [["production", true], ["staging", false]]);
     }).pipe(Effect.provide(yield* ceilingCloud));
   }), 60_000);
 

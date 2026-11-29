@@ -166,43 +166,31 @@ it.live("a generated secret waits for a Server, then is sealed to the Cluster's 
 
 const save: ConfigCommand = { command: "publish", environment: here, version: null, accept_volume_loss: [] };
 
-// Catches an agent token running a Save that stops web by resending the digest the Store asked a `ployz` user to say yes to.
-it.live("an agent's Save that stops a Service waits in a proposal, and a person's digest changes nothing", () =>
+const proposalOf = (answer: { readonly json: unknown }) =>
+  Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ details: Schema.Struct({ proposal_id: Schema.String }) }) }))(answer.json).error.details.proposal_id;
+
+// Catches an agent token running a Save that stops web by sending a digest, and a person's `ployz` being asked
+// Cloud's yes again, which an older ployz still answers with a digest.
+it.live("an agent's Save that stops a Service waits in a proposal whatever it carries, and a person's runs at once", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const { send, webDeployedThenRemoved, saved, userId } = yield* shop("agent");
       yield* webDeployedThenRemoved;
       const asked = yield* send("write", save);
       assert.deepStrictEqual([asked.status, "error" in asked.json && asked.json.error.code], [409, "conflict"]);
+      const carried = yield* send("write", save, "1:2:0.1:feedface");
+      assert.deepStrictEqual([carried.status, proposalOf(carried)], [409, proposalOf(asked)]);
+      assert.deepStrictEqual(yield* saved, [SERVICE], "nothing the agent sent was saved");
 
       const { secret } = yield* mintOrganizationTokenUnchecked({
         organizationId: ORGANIZATION, userId, name: "person", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000),
       });
-      const person = (approval?: string) => Effect.gen(function* () {
-        const headers = new Headers({ authorization: `Bearer ${secret}`, "content-type": "application/json" });
-        if (approval !== undefined) headers.set("x-ployz-approval", approval);
-        const response = yield* handleConfigRequest(new Request("http://localhost:3000/api/config/write", { method: "POST", headers, body: JSON.stringify(save) }));
-        return { status: response.status, text: yield* Effect.promise(() => response.text()) };
-      });
-      const ask = yield* person().pipe(Effect.map(({ text }) => ({ json: decodeAnswer(text) })));
-      if (!("error" in ask.json) || ask.json.error.code !== "approval_required") assert.fail(`no ask: ${JSON.stringify(ask.json)}`);
-      assert.isTrue(ask.json.error.message.endsWith(". If ployz didn't ask yes or no, update it."), ask.json.error.message);
-      const digest = Schema.decodeUnknownSync(Schema.Struct({ approval: Schema.String }))(ask.json.error.details).approval;
-
-      const resent = yield* send("write", save, digest);
-      assert.deepStrictEqual([resent.status, resent.json], [403, {
-        error: { code: "forbidden", message: "An agent can't say yes. Do it in Ployz Cloud (or with ployz).", details: null },
-      }]);
-      assert.deepStrictEqual(yield* saved, [SERVICE], "nothing the agent sent was saved");
-
-      const yes = yield* person(digest);
-      assert.strictEqual(yes.status, 200, yes.text);
-      assert.deepStrictEqual(yield* saved, [], "the person's yes saves it");
+      const headers = new Headers({ authorization: `Bearer ${secret}`, "content-type": "application/json", "x-ployz-approval": "1:2:0.1:feedface" });
+      const response = yield* handleConfigRequest(new Request("http://localhost:3000/api/config/write", { method: "POST", headers, body: JSON.stringify(save) }));
+      assert.strictEqual(response.status, 200, yield* Effect.promise(() => response.text()));
+      assert.deepStrictEqual(yield* saved, [], "the person's save stops web");
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);
-
-const proposalOf = (answer: { readonly json: unknown }) =>
-  Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ details: Schema.Struct({ proposal_id: Schema.String }) }) }))(answer.json).error.details.proposal_id;
 
 // Catches an agent's Save that stops web running unseen, or running a plan that moved after the person saw it.
 it.live("an agent's Save that stops a Service runs as the agent's member once approved, and only the plan the card showed", () =>
@@ -225,30 +213,5 @@ it.live("an agent's Save that stops a Service runs as the agent's member once ap
       const approved = yield* approveSigned(person, shown);
       assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
       assert.deepStrictEqual(yield* saved, [], "the approved Save stops web");
-    }).pipe(Effect.provide(yield* cloud));
-  }), 60_000);
-
-// Catches a yes to stopping web publishing whatever was staged after the ask, once that plan stops nothing.
-it.live("a person's yes to a Save that has changed since the ask asks again and saves nothing", () =>
-  Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { send, webDeployedThenRemoved, webKept, saved } = yield* shop();
-      yield* webDeployedThenRemoved;
-      const ask = yield* send("write", save);
-      if (!("error" in ask.json) || ask.json.error.code !== "approval_required") assert.fail(`no ask: ${JSON.stringify(ask.json)}`);
-      const digest = Schema.decodeUnknownSync(Schema.Struct({ approval: Schema.String }))(ask.json.error.details).approval;
-
-      yield* webKept;
-      const staged = yield* send("write", set("MODE", "fast"));
-      assert.strictEqual(staged.status, 200);
-      const stale = yield* send("write", save, digest);
-      if (!("error" in stale.json) || stale.json.error.code !== "approval_required") assert.fail(`no new ask: ${JSON.stringify(stale.json)}`);
-      const fresh = Schema.decodeUnknownSync(Schema.Struct({ approval: Schema.String, effects: Schema.Array(Schema.Unknown) }))(stale.json.error.details);
-      assert.notStrictEqual(fresh.approval, digest);
-      assert.deepStrictEqual(fresh.effects, []);
-      assert.deepStrictEqual(yield* saved, [SERVICE], "the changed plan was not saved");
-
-      const yes = yield* send("write", save, fresh.approval);
-      assert.deepStrictEqual([yes.status, "created" in yes.json && yes.json.created], [200, true]);
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);

@@ -13,7 +13,6 @@ import { cleanNamespace, drainServer, forgetServer, removeServer } from "#/modul
 import {
   accepted,
   admitted,
-  approvalCarried,
   decodeBody,
   gated,
   keyedCall,
@@ -130,9 +129,7 @@ export const serversCliRoutes = {
           details: { next: `ployz org use ${input.organization}` },
         });
       }
-      const carried = approvalCarried(request);
-      if (carried !== null) return carried;
-      const forgotten = yield* forgetServers(forgetter(caller), (checked) => gated(caller, request)(forgetServersAsked(caller.organization, checked)));
+      const forgotten = yield* forgetServers(forgetter(caller), (checked) => gated(caller)(forgetServersAsked(caller.organization, checked)));
       return forgotten.ok ? { organization: caller.organization.slug, ...forgotten.value } : cliRefusalResponse(forgotten.refusal);
     }),
   "POST server-access": ({ caller, request }) =>

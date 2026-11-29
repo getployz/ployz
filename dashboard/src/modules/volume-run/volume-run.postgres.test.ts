@@ -4511,20 +4511,26 @@ describe("volume runs", () => {
   describe("admission", () => {
     const run = admit;
 
-    it("a Mirror Remove of the last copy asks first, names the copy it deletes, and writes no run", async () => {
+    // Catches a Volume's last copy deleted without its typed name, or by an agent with no person.
+    it("a Mirror Remove of the last copy needs its typed name, waits on a person for an agent, and with the name starts at once for ployz", async () => {
       machines = [
         { name: "fsn-1", pool: true, copy: null },
         { name: "fsn-2", pool: true, copy: slotCopy(base) },
       ];
+      const removal = { kind: "delete_mirror", args: { slot: null, confirmed_name: "data", role: "any" } } as const;
 
-      const admitted = await run({ kind: "delete_mirror", args: { slot: null, confirmed_name: "data", role: "any" } });
-
-      expect(admitted).toMatchObject({
-        ok: false,
-        refusal: { code: "approval_required", details: { effects: [{ kind: "deletes_volume", node: `${idOf("fsn-2")}/${dockerVolume}` }] } },
-      });
+      const unconfirmed = await run({ ...removal, args: { ...removal.args, confirmed_name: null } });
+      expect(unconfirmed).toMatchObject({ ok: false, refusal: { message: "data-fsn-2 is data's only copy; volume mirror rm data-fsn-2 --confirm data" } });
+      const byAgent = await runEffect(runVolume({ ...caller, via: "agent" }, { volumeId, environment, ...removal }, { key: null, approved: null }));
+      expect(byAgent).toMatchObject({ ok: false, refusal: { code: "forbidden", message: expect.stringContaining("needs a person") } });
       expect(await rows()).toEqual([]);
       expect(send).not.toHaveBeenCalled();
+
+      const admitted = await run(removal);
+
+      expect(admitted).toMatchObject({ ok: true });
+      expect((await harness.pool.query("select kind, state, args from volume_run")).rows)
+        .toMatchObject([{ kind: "delete_mirror", state: "requested", args: { slot: null, confirmed_name: "data" } }]);
     });
 
     it("mirror rm --if-old-copy is refused once its old copy became the mirror, and writes no run", async () => {
@@ -4621,14 +4627,8 @@ describe("volume runs", () => {
         ];
         containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false }];
       };
-      const release = (approved: string | null = null) =>
-        runEffect(runVolume(caller, { volumeId, environment, kind: "release", args: {} }, { key: null, approved }));
-      const approve = async (asked: Awaited<ReturnType<typeof release>>) => {
-        if (asked.ok || asked.refusal.code !== "approval_required") throw new Error(`expected an ask, got ${JSON.stringify(asked)}`);
-        // SAFETY: an approval_required refusal carries the digest the person says yes to.
-        const { approval } = asked.refusal.details as { approval: string };
-        return release(approval);
-      };
+      const release = (by: Caller = caller) =>
+        runEffect(runVolume(by, { volumeId, environment, kind: "release", args: {} }, { key: null, approved: null }));
       const admittedId = (admitted: Awaited<ReturnType<typeof release>>) => {
         if (!admitted.ok) throw new Error(admitted.refusal.message);
         return admitted.id;
@@ -4636,20 +4636,17 @@ describe("volume runs", () => {
       const changed = (holder: string) =>
         `data's copies changed since this release was planned; nothing was forgotten and data's Service stays stopped on ${holder}. Run ployz volume release data again`;
 
-      it("whose kept-source read times out asks for every slot it may forget, and the approved run forgets only the copy beside the source", async () => {
+      // Catches an agent's Release forgetting copies with no person, or ployz's forgetting the copy beside the source
+      // when its kept-source read timed out.
+      it("whose kept-source read times out waits on a person for an agent, and ployz's run forgets only the copy beside the source", async () => {
         slots();
         frameFault = (read) => read % 2 === 0;
 
-        const asked = await release();
-
-        expect(asked).toMatchObject({
-          ok: false,
-          refusal: { code: "approval_required", details: { effects: [{ node: `${idOf("fsn-1")}/${dockerVolume}` }, { node: `${idOf("fsn-2")}/${dockerVolume}` }] } },
-        });
+        expect(await release({ ...caller, via: "agent" })).toMatchObject({ ok: false, refusal: { code: "forbidden", message: expect.stringContaining("needs a person") } });
         expect(await rows()).toEqual([]);
         expect(send).not.toHaveBeenCalled();
 
-        const id = admittedId(await approve(asked));
+        const id = admittedId(await release());
         frameFault = null;
         const output = await execute(id);
 
@@ -4672,9 +4669,9 @@ describe("volume runs", () => {
         expect(await rows()).toMatchObject([{ state: "failed", message: changed("fsn-1") }]);
       });
 
-      it("approved to keep fsn-1 fails rather than forget fsn-1 when fsn-2 holds the stopped Container instead", async () => {
+      it("planned to keep fsn-1 fails rather than forget fsn-1 when fsn-2 holds the stopped Container instead", async () => {
         slots();
-        const id = admittedId(await approve(await release()));
+        const id = admittedId(await release());
         containers = [{ machine: "fsn-2", id: "web-fsn-2", running: false }];
 
         const output = await execute(id);
@@ -4815,35 +4812,28 @@ describe("volume runs", () => {
       expect(await rows()).toMatchObject([{ state: "done", orphan: true }]);
     });
 
-    it("deletes a kept copy for an agent only with a person's yes, and for ployz only with the yes to this copy", async () => {
+    // Catches an agent deleting a kept copy with no person, or ployz deleting a copy other than the one its confirm names.
+    it("deletes a kept copy for an agent only with a person's yes, and for ployz only with the confirm of this copy", async () => {
       machines = [{ name: "fsn-1", pool: true, copy: null }, { name: "fsn-2", pool: true, copy: writtenSlot(base) }];
-      const asked = (via: Caller["via"], approved: string | null = null) => runEffect(deleteLeftover(
+      const deleted = (via: Caller["via"]) => runEffect(deleteLeftover(
         { userId, organizationId }, { dockerVolume: "gone-production_vol-a", server: "fsn-2", confirm: "1-10-written" },
-        (operation) => gateOperation({ ...leftoverCaller, via }, approved, operation),
+        (operation) => gateOperation({ ...leftoverCaller, via }, null, operation),
       ));
 
-      expect(await asked("agent")).toEqual({ ok: false, refusal: {
+      expect(await deleted("agent")).toEqual({ ok: false, refusal: {
         code: "forbidden",
         message: "Removing the mirror of gone-production_vol-a on fsn-2 needs a person. Do it in Ployz Cloud (or run `ployz volume leftovers rm gone-production_vol-a --on fsn-2 --confirm 1-10-written`).",
         details: null,
       } });
-      const ask = await asked("cli");
-      if (ask.ok || ask.refusal.code !== "approval_required") throw new Error("ployz was not asked for a yes");
-      // SAFETY: an approval_required refusal carries its digest.
-      const { approval } = ask.refusal.details as { approval: string };
       expect(await rows()).toEqual([]);
 
-      // The copy is replaced after the yes: the yes covers the copy the person saw, so it asks again.
+      // The copy is replaced after the person confirmed it: the confirm names the copy they saw, so nothing is deleted.
       machines[1] = { name: "fsn-2", pool: true, copy: writtenSlot(snap("12")) };
-      const moved = await runEffect(deleteLeftover(
-        { userId, organizationId }, { dockerVolume: "gone-production_vol-a", server: "fsn-2", confirm: "1-12-written" },
-        (operation) => gateOperation(leftoverCaller, approval, operation),
-      ));
-      expect(moved).toMatchObject({ ok: false, refusal: { code: "approval_required" } });
+      expect(await deleted("cli")).toMatchObject({ ok: false, refusal: { message: expect.stringContaining("It changed since you looked.") } });
       expect(await rows()).toEqual([]);
 
       machines[1] = { name: "fsn-2", pool: true, copy: writtenSlot(base) };
-      expect(await asked("cli", approval)).toMatchObject({ ok: true });
+      expect(await deleted("cli")).toMatchObject({ ok: true });
       expect(await rows()).toMatchObject([{ kind: "delete_mirror", orphan: true }]);
     });
 

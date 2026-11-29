@@ -21,8 +21,6 @@ pub const UPLOAD_LIMIT: usize = 95 * 1024 * 1024;
 pub const REVISION_HEADER: &str = "x-ployz-manifest";
 /// The request header that marks a call made through a coding agent.
 pub const VIA_HEADER: &str = "x-ployz-via";
-/// The request header that carries a Device's approval for the call.
-pub const APPROVAL_HEADER: &str = "x-ployz-approval";
 /// The request header that lets Cloud answer a retried call once.
 pub const REQUEST_KEY_HEADER: &str = "x-ployz-request-key";
 /// The request header that names a detected coding agent, for telemetry only.

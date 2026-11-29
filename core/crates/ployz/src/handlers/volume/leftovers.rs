@@ -3,7 +3,6 @@
 //! deletes that, after seeing it.
 
 use clap::{ArgMatches, Command};
-use ployz_store::OperationVerb;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -11,9 +10,7 @@ use super::super::shared::disk::size;
 use super::super::store;
 use super::super::{Error, leaf_matches};
 use super::run::{self, OneRun, Pacing};
-use crate::approval::{self, Asked};
 use crate::cli::{approval as approval_arg, positional, value};
-use crate::cloud::account::StoreCallError;
 use crate::ui::{Cell, Table, Tone};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +61,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
         .arg(value("confirm", None).value_name("COPY").help(
             "The CONFIRM value `ployz volume leftovers` shows for the copy",
         ))
+        .arg(crate::cli::yes("Delete without asking"))
         .arg(approval_arg())
         .arg(run::wait_flag())
 }
@@ -131,30 +129,21 @@ pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
         None => serde_json::json!({ "server": server }),
     };
     let path = format!("volume-leftovers/{volume}/rm");
-    // Cloud asks a person before it deletes the copy. Only that ask leaves the outer
-    // result; every other refusal comes back inner, with the store's hints.
-    let asked = approval::approved(
-        runtime,
-        OperationVerb::RemoveMirror,
-        matches.get_one::<String>("approval").cloned(),
-        &crate::cli::Rerun::again(root),
-        async |approval| {
-            let answer = crate::cloud::account::approved_answer::<OneRun>(
-                credential,
-                Method::POST,
-                &path,
-                &body,
-                approval,
-            )
-            .await;
-            match answer {
-                Err(StoreCallError::Refused(refusal)) if Asked::of(&refusal).is_some() => {
-                    Err(StoreCallError::Refused(refusal))
-                }
-                other => Ok(other),
-            }
-        },
-    )?;
+    if confirm.is_none() {
+        crate::yes::ask(
+            matches,
+            &[format!("Its data on {server} will be lost.")],
+            &format!("Delete {volume}'s copy on {server}?"),
+            "Nothing deleted.",
+            crate::cli::Rerun::again(root),
+        )?;
+    }
+    let asked = runtime.block_on(crate::cloud::account::cli_answer::<OneRun>(
+        credential,
+        Method::POST,
+        &path,
+        &body,
+    ));
     let run = asked.map_err(|error| store.fail(error))?.run;
     let started = format!("delete of {volume}'s copy on {server}");
     let follow = store::next(matches, &["volume", "leftovers"]);

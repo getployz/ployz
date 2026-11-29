@@ -386,10 +386,13 @@ fn review_version(version: &str) -> Result<String, &'static str> {
 const MALFORMED_VERSION: &str =
     "Use the version ployz diff --json or a refusal gave, such as 3:1:0.1";
 
+/// `--approval DIGEST`, which older scripts pass after Cloud asked: it means `--yes` for
+/// one more release, and Cloud ignores the digest.
 pub(crate) fn approval() -> Arg {
     value("approval", None)
         .value_name("DIGEST")
-        .help("Go ahead with what you said yes to; the refusal that asks names it")
+        .hide(true)
+        .help("Same as --yes; kept for older scripts")
 }
 
 pub(crate) const VOLUME_ACCEPTANCE: &str =

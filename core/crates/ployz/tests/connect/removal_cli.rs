@@ -268,26 +268,24 @@ async fn last_cloud_managed_server_asks_for_cloud_before_any_confirmation() {
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }
 
-type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+/// Each removal or forget Cloud took: its request line, its body, and whether it
+/// carried an `x-ployz-approval`, which Cloud ignores.
+type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value, bool)>>>;
 type Reads = std::sync::Arc<tokio::sync::Notify>;
 
-const ASKED: &str = r#"{"error":{"code":"approval_required","message":"A human must approve this first: this removal takes Server two out","details":{"approval":"remove:abc","effects":[{"kind":"removes_server","name":"two","node":"b","path":"servers/b"}],"operation":{"verb":"remove","name":"two"}}}}"#;
-const ASKED_FORGET: &str = r#"{"error":{"code":"approval_required","message":"A human must approve this first: this forget takes Server two out","details":{"approval":"forget:abc","effects":[{"kind":"removes_server","name":"two","node":"b","path":"servers/b"}],"operation":{"verb":"forget","name":"two"}}}}"#;
-fn fake_cloud(settled: &'static str, gated: bool) -> (String, Asked, Reads) {
-    fake_cloud_settling("200 OK", settled, gated)
+fn fake_cloud(settled: &'static str) -> (String, Asked, Reads) {
+    fake_cloud_settling("200 OK", settled)
 }
 
 /// [`fake_cloud`] whose removal reads answer `status`, as Cloud refuses a removal that ended without succeeding.
-fn fake_cloud_settling(
-    status: &'static str,
-    settled: &'static str,
-    gated: bool,
-) -> (String, Asked, Reads) {
+fn fake_cloud_settling(status: &'static str, settled: &'static str) -> (String, Asked, Reads) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let cloud = format!("http://{}", listener.local_addr().unwrap());
-    let asked = std::sync::Arc::new(std::sync::Mutex::new(
-        Vec::<(String, serde_json::Value)>::new(),
-    ));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(
+        String,
+        serde_json::Value,
+        bool,
+    )>::new()));
     let seen = asked.clone();
     let reads = Reads::default();
     let read = reads.clone();
@@ -317,13 +315,10 @@ fn fake_cloud_settling(
                 || (line.starts_with("POST /api/cli/servers/") && line.contains("/forget "));
             let (status, reply) = if starts {
                 let body = serde_json::from_slice(&body).unwrap();
-                seen.lock().unwrap().push((line.trim().to_owned(), body));
-                if gated && !approved {
-                    let forgets = line.contains("/forget ");
-                    ("409 Conflict", if forgets { ASKED_FORGET } else { ASKED })
-                } else {
-                    ("200 OK", r#"{"id":"r1"}"#)
-                }
+                seen.lock()
+                    .unwrap()
+                    .push((line.trim().to_owned(), body, approved));
+                ("200 OK", r#"{"id":"r1"}"#)
             } else if line.starts_with("GET /api/cli/server-removals/r1 ") {
                 read.notify_one();
                 (status, settled)
@@ -344,10 +339,7 @@ fn fake_cloud_settling(
 
 #[tokio::test]
 async fn cloud_removes_its_last_server_for_the_cli() {
-    let (cloud, asked, _) = fake_cloud(
-        r#"{"state":"succeeded","release":{"kind":"released"}}"#,
-        false,
-    );
+    let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let (output, service) = remove_last_cloud_server(
         &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
@@ -358,9 +350,10 @@ async fn cloud_removes_its_last_server_for_the_cli() {
     assert!(service.reset_machines.lock().unwrap().is_empty());
     assert!(service.removed_machines.lock().unwrap().is_empty());
     let asked = asked.lock().unwrap();
-    let [(line, body)] = asked.as_slice() else {
+    let [(line, body, approved)] = asked.as_slice() else {
         panic!("Cloud was asked {asked:?}");
     };
+    assert!(!approved, "{line}");
     assert!(
         line.starts_with(&format!("DELETE /api/cli/servers/{} ", machine_id('a'))),
         "{line}"
@@ -389,7 +382,7 @@ async fn cloud_removes_its_last_server_for_the_cli() {
 /// `server rm` of the last Server whose Cloud removal ended `failed / retry_exhausted`, as
 /// Cloud refuses it on `GET server-removals/:id`. Its error, after a failed exit.
 async fn removal_ran_out(refusal: &'static str) -> serde_json::Value {
-    let (cloud, _, _) = fake_cloud_settling("503 Service Unavailable", refusal, false);
+    let (cloud, _, _) = fake_cloud_settling("503 Service Unavailable", refusal);
     let (output, _) = remove_last_cloud_server(
         &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
@@ -446,12 +439,11 @@ async fn a_cloud_removal_that_sent_nothing_says_only_its_failure() {
     assert_eq!(error.pointer("/error/details/next"), None, "{error}");
 }
 
+/// Catches `--context` sending a removal Cloud manages straight to the Servers, or the
+/// removal waiting on a yes Cloud no longer asks a person for.
 #[tokio::test]
-async fn a_context_still_removes_a_server_cloud_manages_through_cloud_and_its_digest() {
-    let (cloud, asked, _) = fake_cloud(
-        r#"{"state":"succeeded","release":{"kind":"released"}}"#,
-        true,
-    );
+async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
+    let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let service = DiscoveryService::new(test_description());
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
@@ -463,24 +455,12 @@ async fn a_context_still_removes_a_server_cloud_manages_through_cloud_and_its_di
         &["--confirm", "one", "--accept-volume-loss", "data"],
     )
     .await;
-    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        error.pointer("/error/code"),
-        Some(&json!("approval_required")),
-        "{error}"
-    );
-    let retry = error
-        .pointer("/error/details/retry")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    assert!(
-        retry.contains("--context lab") && retry.ends_with(" --approval remove:abc"),
-        "{retry}"
-    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     let asked = asked.lock().unwrap();
-    let [(line, body)] = asked.as_slice() else {
+    let [(line, body, approved)] = asked.as_slice() else {
         panic!("Cloud was asked {asked:?}");
     };
+    assert!(!approved, "{line}");
     assert!(
         line.starts_with(&format!("DELETE /api/cli/servers/{} ", machine_id('a'))),
         "{line}"
@@ -495,10 +475,7 @@ async fn a_context_still_removes_a_server_cloud_manages_through_cloud_and_its_di
 
 #[tokio::test]
 async fn a_context_removes_a_server_cloud_does_not_manage_without_cloud() {
-    let (cloud, removals, _) = fake_cloud(
-        r#"{"state":"succeeded","release":{"kind":"released"}}"#,
-        true,
-    );
+    let (cloud, removals, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let service = DiscoveryService::new(test_description());
     let output = remove_server(
         &service,
@@ -602,7 +579,7 @@ async fn an_entry_server_dialled_alone_names_connecting_through_another() {
 
 #[tokio::test]
 async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
-    let (cloud, _, reads) = fake_cloud(r#"{"state":"running"}"#, false);
+    let (cloud, _, reads) = fake_cloud(r#"{"state":"running"}"#);
     let service = DiscoveryService::new(test_description());
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
@@ -673,10 +650,7 @@ async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
 #[tokio::test]
 async fn at_a_terminal_a_managed_removal_dialled_directly_shows_what_cloud_loses() {
     use tokio::io::AsyncWriteExt;
-    let (cloud, asked, _) = fake_cloud(
-        r#"{"state":"succeeded","release":{"kind":"released"}}"#,
-        false,
-    );
+    let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let service = DiscoveryService::new(test_description());
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
@@ -1028,8 +1002,10 @@ async fn server_rm_without_volumes_explains_unneeded_acceptance() {
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }
 
+/// Catches an older script's `--approval`, now a hidden yes, failing a removal of a
+/// Server Cloud doesn't manage.
 #[tokio::test]
-async fn server_rm_warns_when_approval_does_not_apply() {
+async fn an_older_scripts_approval_still_removes_a_server_cloud_does_not_manage() {
     let mut service = DiscoveryService::new(test_description());
     service.machines = vec![machine('a', "machine-1")];
     let output = remove_server(
@@ -1050,14 +1026,5 @@ async fn server_rm_warns_when_approval_does_not_apply() {
     cli_transcript(&output);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{json}");
-    assert!(
-        json.get("warnings")
-            .and_then(serde_json::Value::as_array)
-            .unwrap()
-            .iter()
-            .any(|warning| warning.as_str()
-                == Some("--approval applies only when Ployz Cloud manages the Server.")),
-        "{json}"
-    );
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }

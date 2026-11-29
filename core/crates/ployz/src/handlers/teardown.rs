@@ -594,7 +594,7 @@ fn ask(
 fn said(effects: &[DestructiveEffect]) -> String {
     effects
         .iter()
-        .map(crate::approval::line)
+        .map(crate::yes::line)
         .collect::<Vec<_>>()
         .join(", ")
 }

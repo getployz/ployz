@@ -18,6 +18,6 @@ export const handleAgentRequest = Effect.fn("Agent.handleCli")(function* (reques
     const message = Result.isFailure(given) ? given.failure : `Expected an \`${part}\`.`;
     return cliRefusalResponse({ code: "invalid_argument", message, details: null });
   }
-  const answer = yield* callCloud(caller, given.success, request.headers.get("x-ployz-approval"));
+  const answer = yield* callCloud(caller, given.success, null);
   return answer.ok ? Response.json(answer.value, { headers: { "cache-control": "no-store" } }) : cliRefusalResponse(answer.refusal);
 });

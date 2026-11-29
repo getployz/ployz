@@ -102,23 +102,18 @@ pub(crate) fn operation_request(
 }
 
 /// [`request`] with a JSON body that waits [`OPERATION_TIMEOUT`], heard as `via`, and
-/// carrying `approval` when Cloud asked for one and `request_key` so a retried command
-/// runs once.
-pub(crate) fn approved_request(
+/// carrying `request_key` so a retried command runs once.
+pub(crate) fn keyed_request(
     credential: &Credential,
     via: Via,
     method: Method,
     url: &str,
     body: &serde_json::Value,
-    approval: Option<&str>,
     request_key: Option<&str>,
 ) -> Result<reqwest::RequestBuilder, LoginError> {
     let mut request = request(credential, method, url, Some(body))?.timeout(OPERATION_TIMEOUT);
     if via == Via::Agent {
         request = request.header(cloud_contract::VIA_HEADER, "agent");
-    }
-    if let Some(approval) = approval {
-        request = request.header(cloud_contract::APPROVAL_HEADER, approval);
     }
     if let Some(key) = request_key {
         request = request.header(cloud_contract::REQUEST_KEY_HEADER, key);

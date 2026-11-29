@@ -1,6 +1,6 @@
 ---
 name: verify-approval-binding
-description: Model-check that a person's yes (a carried approval digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: Approval::carried in ployz-store's trusted.rs; Gate, approve, approve_retry, approve_shut_down, approve_cancel, move_asks or approve_move in ployz-store's review/approval.rs; publish's early return in review/publish.rs; gate, guard, remove or cancel in removal/mod.rs; shut_down or ask_taking_off in removal/due.rs; the Admit::Retry arm in deployment/admit.rs; forgettable or cancel in deployment/lifecycle.rs; head's token in deployment/history.rs; handleConfigRequest in dashboard/src/routes/api/config/-config.handler.ts; gateOperation in dashboard/src/modules/operations/gate.server.ts; drainServer in operations.server.ts, stillCovered and executeDrainOnce in machines/server-drain.server.ts, drainPlan or drainRefusal in machines/server-operations.server.ts, planDrainVolumes or admitDrainVolume in machines/server-drain-volumes.server.ts, dataCheck in machines/server-drain-volumes.ts, holderOn in volume-run/volume-run.cluster.server.ts, or holderSwapped in volume-run/volume-run.inngest.ts; the Engine drain's preflight, services_off or chosen_on in ployz/src/drain.rs; or ployzd's admission turns (turns.rs finish_*, exclusive_turn, admit_installation, require_management_access) and the work that takes exclusive_turn itself in machine/local_machine/container.rs.
+description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: Approval::carried in ployz-store's trusted.rs; Gate, approve, approve_retry, approve_shut_down, approve_cancel, move_asks or approve_move in ployz-store's review/approval.rs; publish's early return in review/publish.rs; gate, guard, remove or cancel in removal/mod.rs; shut_down or ask_taking_off in removal/due.rs; the Admit::Retry arm in deployment/admit.rs; forgettable or cancel in deployment/lifecycle.rs; head's token in deployment/history.rs; handleConfigRequest in dashboard/src/routes/api/config/-config.handler.ts; gateOperation in dashboard/src/modules/operations/gate.server.ts; drainServer in operations.server.ts, stillCovered and executeDrainOnce in machines/server-drain.server.ts, drainPlan or drainRefusal in machines/server-operations.server.ts, planDrainVolumes or admitDrainVolume in machines/server-drain-volumes.server.ts, dataCheck in machines/server-drain-volumes.ts, holderOn in volume-run/volume-run.cluster.server.ts, or holderSwapped in volume-run/volume-run.inngest.ts; the Engine drain's preflight, services_off or chosen_on in ployz/src/drain.rs; or ployzd's admission turns (turns.rs finish_*, exclusive_turn, admit_installation, require_management_access) and the work that takes exclusive_turn itself in machine/local_machine/container.rs.
 ---
 
 # Verify approval binding
@@ -83,7 +83,7 @@ A Drain retires no Global. Up to #4567 it retired a user Global's copy on the dr
 
 ### Outside the property
 
-The carried yes's ask for a Drain shows its effects and no preview (`yesRequired` sends a preview only for `previewed` verbs), so it names no Volume forecast and no move breaks it. The forecast is shown only in the dashboard's Drain dialog (`previewServerDrain`), a dashboard confirm that binds `stops` and nothing of `data`:
+An agent's Proposal for a Drain shows its effects and no preview, so it names no Volume forecast and no move breaks it. The forecast is shown only in the dashboard's Drain dialog (`previewServerDrain`), a dashboard confirm that binds `stops` and nothing of `data`:
 
 | Issue | What runs | F | S |
 |---|---|---|---|
@@ -108,7 +108,7 @@ Out of scope: the Drain dialog's forecast (above); a late change that narrows a 
 
 ## Paths that weigh a yes
 
-The model covers the Store writes, the Drain and the Machine routes above. These other paths take a carried yes and are not modelled. Every Cloud one weighs it in `gateOperation`, the same function the Drain's gate copies, so `gate_skips_yes` already replays 1c93248b9b for all of them. What runs after the gate differs per path, which is why none was added.
+The model covers the Store writes, the Drain and the Machine routes above. These other paths take a carried yes, an approved Proposal's step for an agent's call, and are not modelled. A person's own call carries none: Cloud runs it after the dashboard's dialog or `ployz`'s own yes or no. Every Cloud one weighs it in `gateOperation`, the same function the Drain's gate copies, so `gate_skips_yes` already replays 1c93248b9b for all of them. What runs after the gate differs per path, which is why none was added.
 
 | Path | Modelled | Why not, and what covers it |
 |---|---|---|
@@ -117,7 +117,7 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 | Volume Runs (`runVolume`) | no | Gated once when the run interrupts a Protected Environment; each step after is a Machine's admission. `verify-volume-runs`. |
 | Service stop and restart (`actService`) | no | `interrupts` binds the Service, and the Server with `only`, never its copies. `claimServiceAct` reads the copies when its run claims, so a replica that appears after the gate is stopped or restarted too. That is the Service the ask named, so the yes covers it (F2, S1; not filed). `service-act.inngest.postgres.test.ts`. |
 | Bulk Server forget (`forgetServers`) | no | The Drain's compare-then-recheck shape: `forgetCluster` refuses when the Servers changed since `check`, inside one Cloud write. `forget-servers.server.postgres.test.ts`. |
-| Organization removal (`removeOrganization`) | no | Gated through the CLI's `gated`, then one Cloud teardown. `organization-removal.server.postgres.test.ts`. |
+| Organization removal (`removeOrganization`) | no | Gated through `gateOperation`, then one Cloud teardown. `organization-removal.server.postgres.test.ts`. |
 | Cluster rename (`renameAsked`) | no | `alwaysAsks` with no effects; the run writes the name the request asked for. `cluster-name.server.postgres.test.ts`. |
 | Ingress Door switch (`switchAsked`) | no | Its run moves the hostnames it reads later, the Drain's late-read shape (#4556). Not checked against this model; the next one to add. `doors.server.postgres.test.ts`. |
 | Member role change, member removal, invite revocation | no | `defineCommand` runs `gateOperation`, then `run` in the same request, not in one transaction. `members.functions.postgres.test.ts`, `invitation.server.postgres.test.ts`. |
@@ -135,7 +135,7 @@ Reread these when a diff touches them:
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `forgettable`, `cancel`.
 - `core/crates/ployz-store/src/deployment/history.rs`: `head`'s token.
 - `dashboard/src/routes/api/config/-config.handler.ts`: `handleConfigRequest`'s agent refusal and its one Store call.
-- `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`, `yesRequired`'s `previewed`.
+- `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.
 - `dashboard/src/modules/operations/operations.server.ts`: `drainServer`.
 - `dashboard/src/modules/machines/server-drain.server.ts`: `stillCovered`, `executeDrainOnce`, `requestServerDrain`, `previewServerDrain`.
 - `dashboard/src/modules/machines/server-operations.server.ts`: `drainPlan`, `drainRefusal`, `unseenDrain`.

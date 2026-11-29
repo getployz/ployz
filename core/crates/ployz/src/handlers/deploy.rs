@@ -81,8 +81,9 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 .hide(true),
         )
         .arg(crate::cli::yes(
-            "Sign without asking. Signs only --image changes to the last version a person \
-             approved, and prints what it signs",
+            "Sign without asking, and delete the data of any Volume this deploy deletes. \
+             Signs only --image changes to the last version a person approved, and prints \
+             what it signs",
         ))
         .arg(
             crate::cli::repeated("image")
@@ -105,7 +106,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
                      again",
                 ),
         )
-        .arg(crate::cli::reviewed_version())
+        .arg(crate::cli::reviewed_version().hide(true))
         .arg(crate::cli::approval())
         .arg(
             value("message", None)
@@ -121,7 +122,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
             .hide(true)
             .help("Build Services without a source of their own from DIR"),
     )
-    .arg(crate::cli::volume_acceptance())
+    .arg(crate::cli::volume_acceptance().hide(true))
 }
 
 /// `--events` and `--detach`, for every command that queues a Deployment and follows it.
@@ -183,19 +184,15 @@ pub(super) fn redeploy_command(command: Command) -> Command {
         "Deploy an ended Deployment's commit and settings again, and follow it. Redeploying \
          one older than a Deployment that ran rolls that back until the next deploy, so it \
          asks first. On Servers that enforce Device approval it also asks you to approve each \
-         commit. --yes skips both asks. Outside a terminal without --yes it fails with \
-         confirmation_required. A rollback that deletes Volume data needs \
-         --accept-volume-loss.",
+         commit. A rollback that deletes Volume data asks too. --yes skips every ask. \
+         Outside a terminal without --yes it fails with confirmation_required.",
     )))
     .arg(id())
     .arg(crate::cli::yes(
-        "Roll back and approve the commits without asking",
+        "Roll back, approve the commits and delete Volume data without asking",
     ))
-    .arg(crate::cli::volume_acceptance().help(format!(
-        "{}; --yes cannot bypass this",
-        crate::cli::VOLUME_ACCEPTANCE
-    )))
-    .arg(crate::cli::reviewed_version())
+    .arg(crate::cli::volume_acceptance().hide(true))
+    .arg(crate::cli::reviewed_version().hide(true))
     .arg(crate::cli::approval())
 }
 
@@ -275,16 +272,23 @@ fn recreates(
 
 /// `deploy --skip-deploy`: save everything staged for the next deploy.
 fn save(matches: &ArgMatches, store: &Store) -> Result<(), Error> {
-    let saving = Publish {
-        id: None,
-        environment: environment(matches)?,
-        version: matches.get_one::<String>("expect-version").cloned(),
-        message: matches.get_one::<String>("message").cloned(),
-        accept_volume_loss: super::shared::accepted::accepted(matches)?,
-        rule: None,
-    };
+    let environment = environment(matches)?;
+    let message = matches.get_one::<String>("message").cloned();
+    let accepted = (
+        super::shared::accepted::accepted(matches)?,
+        matches.get_one::<String>("expect-version").cloned(),
+    );
     let saved = store
-        .publish(&saving)
+        .confirming(accepted, |accept_volume_loss, version| {
+            store.publish(&Publish {
+                id: None,
+                environment: environment.clone(),
+                version,
+                message: message.clone(),
+                accept_volume_loss,
+                rule: None,
+            })
+        })
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let where_ = saved.environment.to_string();
     let Some(version) = saved.saved else {
@@ -386,27 +390,30 @@ pub(super) fn upload_and_ship(
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
-        .admit(&Admit::Deploy(Deploy {
-            copies: Vec::new(),
-            id: id.clone(),
-            environment,
-            services,
-            version,
-            upload,
-            accept_volume_loss: accept,
-            message,
-            prune: false,
-            no_prune,
-            versions: device
-                .as_ref()
-                .map(|device| device.versions.clone())
-                .unwrap_or_default(),
-            recreate,
-            rule: (device.as_ref())
-                .and_then(|device| device.rule.clone())
-                .map(Box::new),
-        }))
-        .or_else(|refused| linked::admitted(store, refused, &id, approval))
+        .confirming((accept, version), |accept_volume_loss, version| {
+            store
+                .admit(&Admit::Deploy(Deploy {
+                    copies: Vec::new(),
+                    id: id.clone(),
+                    environment: environment.clone(),
+                    services: services.clone(),
+                    version,
+                    upload: upload.clone(),
+                    accept_volume_loss,
+                    message: message.clone(),
+                    prune: false,
+                    no_prune,
+                    versions: device
+                        .as_ref()
+                        .map(|device| device.versions.clone())
+                        .unwrap_or_default(),
+                    recreate: recreate.clone(),
+                    rule: (device.as_ref())
+                        .and_then(|device| device.rule.clone())
+                        .map(Box::new),
+                }))
+                .or_else(|refused| linked::admitted(store, refused, &id, approval))
+        })
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
@@ -1868,17 +1875,23 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
         false => Some(confirm_rollback(&store, &source)?),
     };
     let events = open_events(matches)?;
-    let accept = super::shared::accepted::accepted(matches)?;
+    let accepted = (
+        super::shared::accepted::accepted(matches)?,
+        matches.get_one::<String>("expect-version").cloned(),
+    );
+    let id = DeploymentId::parse(mint())?;
     let admitted = store
-        .admit(&Admit::Retry(ployz_store::Retry {
-            id: DeploymentId::parse(mint())?,
-            deployment: source.clone(),
-            rolls_back,
-            version: matches.get_one::<String>("expect-version").cloned(),
-            accept_volume_loss: accept,
-            versions: Vec::new(),
-            copies: Vec::new(),
-        }))
+        .confirming(accepted, |accept_volume_loss, version| {
+            store.admit(&Admit::Retry(ployz_store::Retry {
+                id: id.clone(),
+                deployment: source.clone(),
+                rolls_back: rolls_back.clone(),
+                version,
+                accept_volume_loss,
+                versions: Vec::new(),
+                copies: Vec::new(),
+            }))
+        })
         .map_err(|error| {
             let asks = matches!(&error, StoreCallError::Refused(refusal)
                 if refusal.code == RpcErrorCode::ConfirmationRequired);
@@ -1894,7 +1907,7 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
 /// Returns what the person confirmed it rolls back.
 fn confirm_rollback(store: &Store, source: &DeploymentId) -> Result<Vec<u64>, Error> {
     let view = store.read(&ployz_store::DeploymentQuery { id: source.clone() })?;
-    let Some(undoes) = crate::approval::deployments(&view.rolls_back) else {
+    let Some(undoes) = crate::yes::deployments(&view.rolls_back) else {
         return Ok(Vec::new());
     };
     // Only a Deployment that ran can be rolled back to, and every one that ran is numbered.

@@ -8,13 +8,11 @@ use ployz_core::{Machine, RpcError, RpcErrorCode};
 use serde_json::json;
 
 use super::super::{Error, config_path, leaf_matches, runtime};
-use crate::approval;
 use crate::cli::{Rerun, base, positional, value, volume_acceptance};
 use crate::cloud::account::{Credential, ForgetCheck, ObservedServer, ServersForgotten};
 use crate::cloud::login::CredentialStore;
 use crate::connect::Client;
 use ployz_core::Hint;
-use ployz_store::OperationVerb;
 
 pub(crate) fn command(command: Command) -> Command {
     base(command, "Forget a Server, or every Server when they were deleted",
@@ -24,7 +22,7 @@ pub(crate) fn command(command: Command) -> Command {
          rm does. Type the Server's name with --confirm, or dead for a Server that does not \
          answer within ten seconds, and name each Volume only that Server holds with \
          --accept-volume-loss. When Cloud manages the Server, Cloud forgets it even with \
-         --context or --connect, asking a human first when the Organization wants that.\n\n\
+         --context or --connect.\n\n\
          Without a Server, forget every Server of the Organization when they were \
          deleted. Cloud tries each Server first, waiting up to ten seconds for it, and \
          refuses while any answers. Projects, settings and Deployment history stay; \
@@ -32,7 +30,6 @@ pub(crate) fn command(command: Command) -> Command {
          enrollment tokens are deleted. The next ployz server add \
          starts over, and Environments with a saved or deployed revision deploy to it. Type the Organization's \
          slug with --confirm.\n\n\
-         A human approves it in Ployz Cloud first.\n\n\
          Without --confirm outside a terminal, either form fails with \
          confirmation_required, naming what goes and the exact command to retry.",
     )
@@ -71,7 +68,7 @@ fn forget_all(root: &ArgMatches) -> Result<(), Error> {
         };
         Ok::<_, Error>((credential, typed))
     })?;
-    forget_through_cloud(&runtime, root, &credential, typed, &Rerun::again(root))
+    forget_through_cloud(&runtime, &credential, typed)
 }
 
 /// `server forget <server>` when no Server answers, so no Cluster can take it out: Cloud
@@ -85,30 +82,19 @@ pub(super) fn forget_unanswered(
 ) -> Result<(), Error> {
     let dead = Rerun::again(root).set("confirm", "dead");
     let organization = runtime.block_on(unanswered(root, credential, selector, &dead))?;
-    forget_through_cloud(runtime, root, credential, &organization, &dead)
+    forget_through_cloud(runtime, credential, &organization)
 }
 
-/// Cloud's forget, once a human approves it, which tries every Server again before it
-/// forgets them. `confirmed` is the command that reruns it, confirmed.
+/// Cloud's forget, which tries every Server again before it forgets them.
 fn forget_through_cloud(
     runtime: &tokio::runtime::Runtime,
-    root: &ArgMatches,
     credential: &Credential,
     organization: &str,
-    confirmed: &Rerun,
 ) -> Result<(), Error> {
-    let forgotten = approval::approved(
-        runtime,
-        OperationVerb::Forget,
-        leaf_matches(root).get_one::<String>("approval").cloned(),
-        confirmed,
-        async |approval| {
-            if !crate::ui::json() {
-                crate::ui::note("Asking Cloud to forget the Servers…");
-            }
-            cloud::account::forget_servers(credential, organization, approval).await
-        },
-    )?;
+    if !crate::ui::json() {
+        crate::ui::note("Asking Cloud to forget the Servers…");
+    }
+    let forgotten = runtime.block_on(cloud::account::forget_servers(credential, organization))?;
     finished(&forgotten)
 }
 
@@ -343,7 +329,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(organization, "acme");
-        let forgotten = cloud::account::forget_servers(&credential, &organization, None)
+        let forgotten = cloud::account::forget_servers(&credential, &organization)
             .await
             .unwrap();
         assert_eq!(

@@ -202,7 +202,7 @@ type Observe = fn(&StoreCommand) -> Trusted;
 
 fn cloud(
     worker: Worker,
-    approvals: std::sync::Arc<Approvals>,
+    seen: std::sync::Arc<Seen>,
     observe: Observe,
     sealing: Option<SealingState>,
 ) -> String {
@@ -216,14 +216,7 @@ fn cloud(
     );
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            match serve(
-                &store,
-                &approvals,
-                stream.unwrap(),
-                worker,
-                observe,
-                &sealing,
-            ) {
+            match serve(&store, &seen, stream.unwrap(), worker, observe, &sealing) {
                 Ok(()) => {}
                 // A CLI stopped by Ctrl-C hangs up mid-request.
                 Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
@@ -257,7 +250,7 @@ fn dispatch(store: &std::sync::Arc<ConfigStore>, written: &Written) {
 
 fn serve(
     store: &std::sync::Arc<ConfigStore>,
-    approvals: &Approvals,
+    seen: &Seen,
     mut stream: TcpStream,
     worker: Worker,
     observe: Observe,
@@ -268,7 +261,7 @@ fn serve(
     reader.read_line(&mut request)?;
     let method = request.split(' ').next().unwrap_or_default().to_owned();
     let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-    let (mut length, mut organization, mut approval, mut key) = (0, None, None, None);
+    let (mut length, mut organization, mut key) = (0, None, None);
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -280,7 +273,7 @@ fn serve(
             length = value.trim().parse().unwrap();
         }
         if let Some(value) = header.strip_prefix("x-ployz-approval:") {
-            approval = Some(value.trim().to_owned());
+            seen.carried.lock().unwrap().push(value.trim().to_owned());
         }
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
@@ -307,9 +300,7 @@ fn serve(
             &serde_json::from_slice::<ployz_store::Query>(&body).unwrap(),
             &evidence(),
         )),
-        (Some(_), "/api/config/write")
-            if let Some(refused) = approvals.gate(&mut body, approval.as_deref()) =>
-        {
+        (Some(_), "/api/config/write") if let Some(refused) = seen.refuse_loss(&mut body) => {
             refused
         }
         (Some(who), "/api/config/write") => {
@@ -461,7 +452,7 @@ fn serve(
         (Some(_), "/api/cli/agent/ask") => (200, servers_read(&body)),
         (Some(_), "/api/logs/read") => (200, stored_lines(&body)),
         (Some(_), route) if let Some(route) = route.strip_prefix("/api/cli/") => {
-            approvals.run(&method, route, &body, approval.as_deref(), key.as_deref())
+            seen.run(&method, route, &body, key.as_deref())
         }
         (Some(_), _) => (404, json!({ "code": "NOT_FOUND" })),
     };
@@ -718,79 +709,63 @@ fn github() -> Trusted {
     }
 }
 
-/// What the fake Cloud asks a yes for, and what it ran.
+/// What the fake Cloud took and ran. Like Cloud, it runs a person's CLI call at once:
+/// it asks no yes, and only records an `x-ployz-approval` a request carried.
 #[derive(Default)]
-struct Approvals {
-    /// Whether a destructive write or operation asks a yes at all.
-    asks: bool,
-    /// Whether the plan moves once Cloud has asked, so a yes to what it showed no longer
-    /// matches its digest.
-    moves: bool,
-    /// Whether Cloud asks even a request that carries the digest, as a plan that moves on
-    /// every read does.
-    asks_every_time: bool,
+struct Seen {
+    /// The Volume whose data a Deploy deletes. As the Store does, Cloud refuses the
+    /// Deploy until it accepts that loss at the version the refusal named.
     deletes_volume: Option<&'static str>,
-    /// Whether staging an edit asks too.
-    edits: bool,
-    /// How many times Cloud asked.
-    asked: std::sync::Mutex<usize>,
+    /// Whether the plan moves once Cloud refused it, so the version a person said yes
+    /// to no longer matches and the next refusal names [`MOVED`].
+    moves: bool,
+    /// How many times Cloud refused a Deploy for the data it deletes.
+    refused: std::sync::Mutex<usize>,
+    /// Every `x-ployz-approval` a request carried.
+    carried: std::sync::Mutex<Vec<String>>,
     runs: std::sync::Mutex<Vec<String>>,
     /// The request key each run carried, in the order of `runs`.
     keys: std::sync::Mutex<Vec<Option<String>>>,
     bodies: std::sync::Mutex<Vec<Value>>,
-    /// Each Store command the gate weighed, as Cloud received it.
-    gated: std::sync::Mutex<Vec<Value>>,
+    /// Each Store command Cloud took, as it received it.
+    writes: std::sync::Mutex<Vec<Value>>,
     ran: std::sync::Condvar,
 }
 
-impl Approvals {
-    fn asking() -> Self {
-        Self {
-            asks: true,
-            ..Self::default()
-        }
-    }
-
-    /// The digest of what `verb` would do now.
-    fn plan(&self, verb: &str) -> String {
-        let moved = self.moves && *self.asked.lock().unwrap() > 0;
-        format!("{verb}:{}", if moved { "moved" } else { "abc" })
-    }
-
-    /// Whether `approval` is a yes to what `verb` would do now; asks when it isn't.
-    fn said_yes(&self, verb: &str, approval: Option<&str>) -> Result<(), String> {
-        let plan = self.plan(verb);
-        if !self.asks || (approval == Some(plan.as_str()) && !self.asks_every_time) {
-            return Ok(());
-        }
-        *self.asked.lock().unwrap() += 1;
-        Err(plan)
-    }
-
-    fn gate(&self, body: &mut Vec<u8>, approval: Option<&str>) -> Option<(u16, Value)> {
+impl Seen {
+    /// Cloud's refusal of a Deploy that deletes [`Self::deletes_volume`]'s data without
+    /// accepting it at the version Cloud would deploy now.
+    fn refuse_loss(&self, body: &mut Vec<u8>) -> Option<(u16, Value)> {
         let command: Value = serde_json::from_slice(body).unwrap();
+        self.writes.lock().unwrap().push(command.clone());
         let deploy = command["command"] == "admit" && command["admit"] == "deploy";
-        let asks = ["publish", "sync", "set_pr_plan", "set_build_order"]
-            .iter()
-            .any(|asking| command["command"] == *asking)
-            || (self.edits && command["command"] == "edit");
-        if !self.asks || !(deploy || asks) {
-            return None;
+        let volume = self.deletes_volume.filter(|_| deploy)?;
+        let mut refused = self.refused.lock().unwrap();
+        let version = if self.moves && *refused > 0 {
+            MOVED
+        } else {
+            REVIEWED
+        };
+        if command["accept_volume_loss"] != json!([volume]) || command["version"] != version {
+            *refused += 1;
+            let error = json!({
+                "code": "confirmation_required",
+                "message": format!("This Deploy deletes the data of {volume}"),
+                "details": { "accept": [volume], "version": version },
+            });
+            return Some((409, json!({ "error": error })));
         }
-        self.gated.lock().unwrap().push(command.clone());
-        if let (Some(volume), true) = (self.deletes_volume, deploy) {
-            if command["accept_volume_loss"] != json!([volume]) || command["version"] != REVIEWED {
-                let error = json!({
-                    "code": "confirmation_required",
-                    "message": format!("This Deploy deletes the data of {volume}"),
-                    "details": { "accept": [volume], "version": REVIEWED },
-                });
-                return Some((409, json!({ "error": error })));
-            }
-            *body = without_accepted_loss(command);
-        }
-        let digest = self.said_yes("3", approval).err()?;
-        Some((409, json!({ "error": asked(&digest) })))
+        *body = without_accepted_loss(command);
+        None
+    }
+
+    fn carried(&self) -> Vec<String> {
+        self.carried.lock().unwrap().clone()
+    }
+
+    /// The Store commands Cloud took, from the `skip`th on.
+    fn writes(&self, skip: usize) -> Vec<Value> {
+        self.writes.lock().unwrap()[skip..].to_vec()
     }
 
     fn runs(&self) -> Vec<String> {
@@ -816,23 +791,10 @@ impl Approvals {
         assert!(!waited.timed_out(), "never ran {run}: {runs:?}");
     }
 
-    fn run(
-        &self,
-        method: &str,
-        route: &str,
-        body: &[u8],
-        approval: Option<&str>,
-        key: Option<&str>,
-    ) -> (u16, Value) {
-        let carried = approval
-            .map(|digest| format!(" with {digest}"))
-            .unwrap_or_default();
+    fn run(&self, method: &str, route: &str, body: &[u8], key: Option<&str>) -> (u16, Value) {
         // Every run reports itself; the runs under test are the command's own.
         if route != "agent/calls" {
-            self.runs
-                .lock()
-                .unwrap()
-                .push(format!("{method} {route}{carried}"));
+            self.runs.lock().unwrap().push(format!("{method} {route}"));
             self.keys.lock().unwrap().push(key.map(str::to_owned));
         }
         self.ran.notify_all();
@@ -842,12 +804,7 @@ impl Approvals {
         match (method, segments.as_slice()) {
             ("POST", ["servers", BUSY_SERVER, "drain"]) => (202, json!({ "id": "drn_running" })),
             ("GET", ["server-drains", "drn_running"]) => (200, json!({ "state": "running" })),
-            ("POST", ["servers", server, "drain"]) => self.operation(
-                approval,
-                json!({ "verb": "drain", "name": server }),
-                json!({ "kind": "removes_service", "name": "shop/worker", "node": "svc_1", "path": "worker" }),
-                "drn_1",
-            ),
+            ("POST", ["servers", _, "drain"]) => (202, json!({ "id": "drn_1" })),
             ("GET", ["server-drains", "drn_1"]) => {
                 let report = json!({
                     "server": cloud_server(),
@@ -867,7 +824,10 @@ impl Approvals {
             }
             ("POST", ["servers", OFFLINE_SERVER, "upgrade"]) => {
                 let message = "This Server isn't online and idle, so it can't take an Upgrade now.";
-                (503, json!({ "error": { "code": "unavailable", "message": message } }))
+                (
+                    503,
+                    json!({ "error": { "code": "unavailable", "message": message } }),
+                )
             }
             ("POST", ["servers", OLD_CLOUD_SERVER, "upgrade"]) => (
                 409,
@@ -899,68 +859,19 @@ impl Approvals {
             }
             ("POST", ["namespaces", "slow", "clean"]) => (202, json!({ "id": "cln_slow" })),
             ("GET", ["namespace-cleanups", "cln_slow"]) => (200, json!({ "state": "running" })),
-            ("POST", ["namespaces", namespace, "clean"]) => self.operation(
-                approval,
-                json!({ "verb": "clean", "name": namespace }),
-                json!({ "kind": "deletes_volume", "name": "data", "node": "a/data", "path": "volumes/a/data" }),
-                "cln_1",
-            ),
+            ("POST", ["namespaces", _, "clean"]) => (202, json!({ "id": "cln_1" })),
             ("GET", ["namespace-cleanups", "cln_1"]) => {
                 (200, json!({ "state": "finished", "volumes": ["data"] }))
             }
             _ => (404, json!({ "code": "NOT_FOUND" })),
         }
     }
-
-    fn operation(
-        &self,
-        approval: Option<&str>,
-        operation: Value,
-        effect: Value,
-        started: &str,
-    ) -> (u16, Value) {
-        let Err(digest) = self.said_yes(operation["verb"].as_str().unwrap(), approval) else {
-            return (202, json!({ "id": started }));
-        };
-        let error = json!({
-            "code": "approval_required",
-            "message": format!("This {} of {} needs a yes.", operation["verb"].as_str().unwrap(), operation["name"].as_str().unwrap()),
-            "details": {
-                "approval": digest,
-                "effects": [effect],
-                "operation": operation,
-            },
-        });
-        (409, json!({ "error": error }))
-    }
 }
 
-/// Cloud's ask before a save, naming `digest` as what it would do.
-fn asked(digest: &str) -> Value {
-    json!({
-        "code": "approval_required",
-        "message": "This save removes Service worker.",
-        "details": {
-            "approval": digest,
-            "effects": [{ "kind": "removes_service", "name": "worker", "node": "svc_1", "path": "worker" }],
-            "diff": {
-                "environment": {
-                    "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-                    "project": "shop",
-                    "name": "production",
-                    "revision": 3,
-                },
-                "version": "3:abc",
-                "saved": 2,
-                "holds_staged": false,
-                "changes": [],
-                "total_count": 3,
-            },
-        },
-    })
-}
-
+/// The version a Deploy that deletes Volume data is first refused at.
 const REVIEWED: &str = "3:1:0.1";
+/// The version a [`Seen::moves`] plan is refused at once it moved.
+const MOVED: &str = "3:2:0.1";
 
 /// `command` as the real Store must see it: the fake Cloud already confirmed the
 /// loss, and the Store has no Applied State that deletes a Volume.
@@ -970,24 +881,26 @@ fn without_accepted_loss(mut command: Value) -> Vec<u8> {
     serde_json::to_vec(&command).unwrap()
 }
 
-fn approving() -> (Target, std::sync::Arc<Approvals>) {
-    serving(Approvals::asking())
+/// A Cloud that saw `seen`, holding Project shop with Service web.
+fn serving(seen: Seen) -> (Target, std::sync::Arc<Seen>) {
+    let (target, seen) = cloud_seeing(seen);
+    ok(&target, &["project", "new", "shop"]);
+    ok(&target, &["service", "add", "web", "--image", "nginx:1"]);
+    (target, seen)
 }
 
-fn serving(approvals: Approvals) -> (Target, std::sync::Arc<Approvals>) {
-    let approvals = std::sync::Arc::new(approvals);
+fn cloud_seeing(seen: Seen) -> (Target, std::sync::Arc<Seen>) {
+    let seen = std::sync::Arc::new(seen);
     let target = Target::Cloud {
         url: cloud(
             dispatch,
-            std::sync::Arc::clone(&approvals),
+            std::sync::Arc::clone(&seen),
             |_| evidence(),
             ready(),
         ),
         token: "ployz_alice",
     };
-    ok(&target, &["project", "new", "shop"]);
-    ok(&target, &["service", "add", "web", "--image", "nginx:1"]);
-    (target, approvals)
+    (target, seen)
 }
 const CLOUD_SERVER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OFFLINE_SERVER: &str = "cccccccccccccccccccccccccccccccc";
@@ -1039,21 +952,8 @@ fn cloud_server() -> ployz_core::Machine {
     }
 }
 
-fn running(asks: bool) -> (Target, std::sync::Arc<Approvals>) {
-    let approvals = std::sync::Arc::new(Approvals {
-        asks,
-        ..Approvals::default()
-    });
-    let target = Target::Cloud {
-        url: cloud(
-            dispatch,
-            std::sync::Arc::clone(&approvals),
-            |_| evidence(),
-            ready(),
-        ),
-        token: "ployz_alice",
-    };
-    (target, approvals)
+fn running() -> (Target, std::sync::Arc<Seen>) {
+    cloud_seeing(Seen::default())
 }
 
 fn person(target: &Target, home: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {
@@ -2689,7 +2589,14 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
             protected["details"]["next"],
             json!("ployz env protect production --off --project shop")
         );
-        let unprotected = ok(store, &["env", "protect", "production", "--off"]);
+        // Unprotecting asks yes or no; without a terminal, --yes answers.
+        let asked = error(store, &["env", "protect", "production", "--off"]);
+        assert_eq!(asked["code"], json!("confirmation_required"), "{asked}");
+        assert_eq!(
+            asked["details"]["retry"],
+            json!("ployz --json --why '<REASON>' env protect production --off --yes")
+        );
+        let unprotected = ok(store, &["env", "protect", "production", "--off", "--yes"]);
         assert_eq!(unprotected["environments"][0]["protected"], json!(false));
         // Nothing of production ever ran, so it goes without a Server.
         let removed = ok(
@@ -3914,7 +3821,7 @@ fn the_catalog_describes_settings_without_a_store() {
     ] {
         assert_eq!(classified(&format!("config {action}")), ("never", "cloud"));
     }
-    assert_eq!(classified("volume release"), ("never", "cloud"));
+    assert_eq!(classified("volume release"), ("always", "cloud"));
     // A move asks before a Device signs it, when the Servers enforce device approval.
     assert_eq!(classified("volume move"), ("depends", "cloud"));
     assert_eq!(classified("volume mirror"), ("never", "cloud"));
@@ -6873,12 +6780,6 @@ fn a_bare_discard_names_every_change_it_drops() {
     assert_eq!(dropped, ["api", "web.env.MINE"], "{discarded}");
 }
 
-/// `ployz ARGS` fed `input` on stdin: its exit code, stdout and stderr.
-fn ployz_fed(target: &Target, args: &[&str], input: &str) -> (Option<i32>, String, String) {
-    fed(target, true, args, input)
-}
-
-/// `retry` as it reads, `input` on stdin; returns (exit code, stdout, stderr).
 /// The words of `retry` as an agent runs it: with its reason given.
 fn as_an_agent_runs(retry: &str) -> Vec<String> {
     shell_words::split(retry)
@@ -6891,26 +6792,11 @@ fn as_an_agent_runs(retry: &str) -> Vec<String> {
         .collect()
 }
 
-fn retried_fed(target: &Target, retry: &str, input: &str) -> (Option<i32>, String, String) {
-    let words = as_an_agent_runs(retry);
-    assert_eq!(words[0], "ployz", "{retry}");
-    let words: Vec<&str> = words[1..].iter().map(String::as_str).collect();
-    fed(target, false, &words, input)
-}
-
-fn fed(
-    target: &Target,
-    explain: bool,
-    args: &[&str],
-    input: &str,
-) -> (Option<i32>, String, String) {
+/// `ployz ARGS` fed `input` on stdin: its exit code, stdout and stderr.
+fn ployz_fed(target: &Target, args: &[&str], input: &str) -> (Option<i32>, String, String) {
     let home = tempfile::tempdir().unwrap();
-    let mut command = if explain {
-        target.command(home.path())
-    } else {
-        target.retrying(home.path())
-    };
-    let mut child = command
+    let mut child = target
+        .command(home.path())
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -6928,12 +6814,15 @@ fn fed(
     )
 }
 
+/// Catches a person's sync, PR plan or build order waiting on a yes Cloud no longer asks
+/// for, or reaching Cloud more than once.
 #[test]
-fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest() {
-    let (target, approvals) = serving(Approvals {
-        asks_every_time: true,
-        ..Approvals::asking()
-    });
+fn a_persons_sync_pr_plan_and_build_order_each_save_in_one_request() {
+    let (target, seen) = serving(Seen::default());
+    ok(
+        &target,
+        &["service", "add", "app", "--repo", "acme/web@dev"],
+    );
     ok(&target, &["env", "new", "fix-web", "--from", "production"]);
     ok(
         &target,
@@ -6945,7 +6834,7 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
             "fix-web",
         ],
     );
-    for (args, retry) in [
+    for (args, command) in [
         (
             &[
                 "env",
@@ -6958,8 +6847,7 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
                 "--skip",
                 "web.env.DEBUG",
             ][..],
-            "ployz --json --why '<REASON>' env sync --from fix-web --yes --only web --skip web.env.DEBUG \
-             --approval 3:abc",
+            "sync",
         ),
         (
             &[
@@ -6971,39 +6859,29 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
                 "--project",
                 "shop",
             ],
-            "ployz --json --why '<REASON>' env pr acme/web --from production --project shop \
-             --approval 3:abc",
+            "set_pr_plan",
         ),
-        (
-            &["org", "build-order", "servers-only"],
-            "ployz --json --why '<REASON>' org build-order servers-only --approval 3:abc",
-        ),
+        (&["org", "build-order", "servers-only"], "set_build_order"),
     ] {
-        let refused = error(&target, args);
-        assert_eq!(refused["code"], json!("approval_required"), "{refused}");
-        assert_eq!(refused["details"]["retry"], json!(retry), "{args:?}");
-        // The retry parses, and Cloud weighs it again.
-        let (_, again) = retried(&target, retry);
-        let again = &again["error"];
-        assert_eq!(again["code"], json!("approval_required"), "{again}");
-        assert_eq!(again["details"]["retry"], json!(retry), "{retry}");
-        // The retry sends the same request.
-        let gated = approvals.gated.lock().unwrap();
-        let [.., first, retried] = gated.as_slice() else {
-            panic!("{args:?} didn't reach Cloud twice")
-        };
-        assert_eq!(retried, first, "{args:?}");
+        let before = seen.writes(0).len();
+        ok(&target, args);
+        let sent = seen.writes(before);
+        assert_eq!(
+            sent.iter()
+                .filter(|sent| sent["command"] == command)
+                .count(),
+            1,
+            "{args:?}: {sent:?}"
+        );
     }
+    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
+/// Catches a sync that gives a secret on stdin showing it, sending it to Cloud
+/// unsealed, or refusing an older script's `--approval` beside `--value`.
 #[test]
-fn a_sync_that_gives_a_secret_names_its_row_in_the_retry_and_never_the_value() {
+fn a_sync_that_gives_a_secret_saves_at_once_and_never_shows_the_value() {
     const SECRET: &str = "s3cret-sync-value";
-    let (target, _) = approving();
-    ok(&target, &["env", "new", "fix-web", "--from", "production"]);
-    let secret = ["set", "web.env.API_KEY", "--secret", "--env", "fix-web"];
-    let (code, set) = ployz_with_stdin(&target, &secret, "branch-key\n");
-    assert_eq!(code, Some(0), "{set}");
     let sync = [
         "env",
         "sync",
@@ -7013,136 +6891,92 @@ fn a_sync_that_gives_a_secret_names_its_row_in_the_retry_and_never_the_value() {
         "--value",
         "web.env.API_KEY",
     ];
-    let fed = format!("{SECRET}\n");
-
-    let (code, stdout, stderr) = ployz_fed(&target, &[&["--json"][..], &sync].concat(), &fed);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(
-        !stdout.contains(SECRET) && !stderr.contains(SECRET),
-        "{stdout}{stderr}"
-    );
-    let refused: Value = serde_json::from_str(&stdout).unwrap();
-    let retry = refused["error"]["details"]["retry"].as_str().unwrap();
-    assert_eq!(
-        retry,
-        "ployz --json --why '<REASON>' env sync --from fix-web --yes --value web.env.API_KEY"
-    );
-    let message = refused["error"]["message"].as_str().unwrap();
-    assert!(
-        message.ends_with(
-            ". --approval can't go with --value, so the retry reads each --value from stdin \
-             again. To finish in one run, run it without --json: it asks yes or no."
-        ),
-        "{message}"
-    );
-
-    // A yes never rides along with secrets.
-    let approved = [&sync[..], &["--approval", "3:abc"]].concat();
-    let (code, stdout, stderr) = ployz_fed(&target, &[&["--json"][..], &approved].concat(), &fed);
-    assert_eq!(code, Some(2), "{stdout}{stderr}");
-    assert!(
-        !stdout.contains(SECRET) && !stderr.contains(SECRET),
-        "{stdout}{stderr}"
-    );
-    let refused: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(
-        refused["error"]["code"],
-        json!("invalid_argument"),
-        "{refused}"
-    );
-    assert_eq!(
-        refused["error"]["message"],
-        json!(
-            "Expected --approval without --value: a yes can't carry secrets given again on \
-             stdin. Run the sync without --approval and without --json: it asks yes or no."
-        )
-    );
-
-    // The retry, its value on stdin again, asks again and names itself again.
-    let (code, stdout, stderr) = retried_fed(&target, retry, &fed);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(
-        !stdout.contains(SECRET) && !stderr.contains(SECRET),
-        "{stdout}{stderr}"
-    );
-    let again: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(
-        again["error"]["code"],
-        json!("approval_required"),
-        "{again}"
-    );
-    assert_eq!(again["error"]["details"]["retry"], json!(retry));
-
-    // A person without a terminal can't say yes, and sees no secret either.
-    let (code, stdout, stderr) = ployz_fed(&target, &sync, &fed);
-    assert_eq!(code, Some(2), "{stdout}{stderr}");
-    assert!(stderr.contains("Saying yes needs a terminal."), "{stderr}");
-    assert!(
-        !stdout.contains(SECRET) && !stderr.contains(SECRET),
-        "{stdout}{stderr}"
-    );
+    let older = [&sync[..], &["--approval", "3:abc"]].concat();
+    for args in [
+        [&["--json"][..], &sync].concat(),
+        [&["--json"][..], &older].concat(),
+        // A person without a terminal, as a script runs it.
+        sync.to_vec(),
+    ] {
+        let (target, seen) = serving(Seen::default());
+        ok(&target, &["env", "new", "fix-web", "--from", "production"]);
+        let secret = ["set", "web.env.API_KEY", "--secret", "--env", "fix-web"];
+        let (code, set) = ployz_with_stdin(&target, &secret, "branch-key\n");
+        assert_eq!(code, Some(0), "{set}");
+        let before = seen.writes(0).len();
+        let (code, stdout, stderr) = ployz_fed(&target, &args, &format!("{SECRET}\n"));
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+        assert!(
+            !stdout.contains(SECRET) && !stderr.contains(SECRET),
+            "{stdout}{stderr}"
+        );
+        let synced = seen.writes(before);
+        assert_eq!(
+            synced
+                .iter()
+                .filter(|sent| sent["command"] == "sync")
+                .count(),
+            1,
+            "{args:?}: {synced:?}"
+        );
+        cloud_never_saw(&target, SECRET);
+        assert_eq!(seen.carried(), Vec::<String>::new());
+    }
 }
 
+/// Catches a save that removes a Service waiting on a yes Cloud no longer asks a person
+/// for, or reaching Cloud twice.
 #[test]
-fn under_json_a_save_names_its_digest_and_the_retry_saves() {
-    let (target, approvals) = approving();
-    let refused = error(&target, &["deploy", "--skip-deploy"]);
-    assert_eq!(refused["code"], json!("approval_required"), "{refused}");
-    assert_eq!(refused["details"]["approval"], json!("3:abc"));
-    assert_eq!(
-        refused["details"]["retry"],
-        json!("ployz --json --why '<REASON>' deploy --skip-deploy --approval 3:abc"),
-        "{refused}"
+fn a_save_that_removes_a_service_saves_in_one_request() {
+    let (target, seen) = serving(Seen::default());
+    ok(
+        &target,
+        &["service", "add", "worker", "--image", "busybox:1"],
     );
-    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(false));
-    ok(&target, &["deploy", "--skip-deploy", "--approval", "3:abc"]);
+    ok(&target, &["deploy", "--skip-deploy"]);
+    ok(&target, &["service", "rm", "worker"]);
+    let before = seen.writes(0).len();
+    let saved = ok(&target, &["deploy", "--skip-deploy"]);
+    assert_eq!(seen.writes(before).len(), 1, "{saved}");
+    assert_eq!(seen.carried(), Vec::<String>::new());
     assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
-    assert_eq!(approvals.gated.lock().unwrap().len(), 2);
 }
 
+/// Catches a person's `set --patch` waiting on a yes Cloud no longer asks for.
 #[test]
-fn a_patch_that_asks_retries_as_set() {
-    let (target, _) = serving(Approvals {
-        edits: true,
-        ..Approvals::asking()
-    });
-    let refused = error(&target, &["set", "web", "--patch", r#"{"replicas":3}"#]);
-    assert_eq!(refused["code"], json!("approval_required"), "{refused}");
-    let retry = refused["details"]["retry"].as_str().unwrap();
+fn a_persons_patch_saves_at_once() {
+    let (target, seen) = serving(Seen::default());
+    let before = seen.writes(0).len();
+    ok(&target, &["set", "web", "--patch", r#"{"replicas":3}"#]);
+    let sent = seen.writes(before);
     assert_eq!(
-        retry,
-        r#"ployz --json --why '<REASON>' set web --patch '{"replicas":3}'"#
+        sent.iter().filter(|sent| sent["command"] == "edit").count(),
+        1,
+        "{sent:?}"
     );
+    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
+/// Catches a save without a terminal refusing with "Saying yes needs a terminal" for a
+/// yes nobody asks a person for anymore.
 #[test]
-fn without_a_terminal_a_save_shows_what_it_destroys_and_saves_nothing() {
-    let (target, _) = approving();
+fn without_a_terminal_a_save_that_deletes_no_data_saves() {
+    let (target, _) = serving(Seen::default());
     let home = tempfile::tempdir().unwrap();
     let (code, stderr) = person(&target, home.path(), &["deploy", "--skip-deploy"]);
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains(
-            "The next deploy after this save destroys 1 thing:\n  \u{2715} removes Service worker\n  + 2 other changes"
-        ),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("Nothing saved. Saying yes needs a terminal."),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("retry: ployz --why '<REASON>' deploy --skip-deploy --approval 3:abc"),
-        "{stderr}"
-    );
-    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(false));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.contains("Saying yes"), "{stderr}");
+    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
 }
 
+/// Catches an agent that follows each retry deploying what deletes a Volume's data
+/// without naming its loss and the version it was shown at, or a retry that no longer
+/// gets there.
 #[test]
 fn an_agent_following_each_retry_deploys_what_deletes_a_volume() {
-    let (target, _) = serving(Approvals {
+    let (target, seen) = serving(Seen {
         deletes_volume: Some("data"),
-        ..Approvals::asking()
+        ..Seen::default()
     });
     let mut retry: Option<String> = None;
     let mut refused = Vec::new();
@@ -7159,15 +6993,50 @@ fn an_agent_following_each_retry_deploys_what_deletes_a_volume() {
         assert!(refused.len() <= 2, "{refused:?}, then {json}");
         retry = Some(error["details"]["retry"].as_str().unwrap().to_owned());
     };
-    assert_eq!(refused, ["confirmation_required", "approval_required"]);
+    assert_eq!(refused, ["confirmation_required"]);
     assert_eq!(
         retry.unwrap(),
         format!(
             "ployz --json --why '<REASON>' deploy --detach --accept-volume-loss data \
-             --expect-version {REVIEWED} --approval 3:abc"
-        )
+             --expect-version {REVIEWED}"
+        ),
+        "the retry names the loss and the version the agent was shown"
     );
     assert_eq!(deployed["number"], json!(1), "admitted: {deployed}");
+    assert_eq!(seen.carried(), Vec::<String>::new());
+}
+
+/// Catches an accepted loss at one version deleting data at a plan that moved since:
+/// what was accepted is no longer what deploys, so nothing deploys and the refusal
+/// names the new version.
+#[test]
+fn an_accepted_loss_at_a_version_that_moved_deploys_nothing() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        moves: true,
+        ..Seen::default()
+    });
+    // The plan moves once Cloud refused it.
+    error(&target, &["deploy", "--detach"]);
+    let refused = error(
+        &target,
+        &[
+            "deploy",
+            "--detach",
+            "--accept-volume-loss",
+            "data",
+            "--expect-version",
+            REVIEWED,
+        ],
+    );
+    assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
+    assert_eq!(*seen.refused.lock().unwrap(), 2);
+    let accepted = seen
+        .writes(0)
+        .into_iter()
+        .filter(|sent| sent["version"] == MOVED)
+        .count();
+    assert_eq!(accepted, 0, "nothing accepted the moved plan");
 }
 
 /// Undo what makes ployz skip its prompts: CI, or a terminal that can't show them.
@@ -7205,84 +7074,104 @@ fn at_a_terminal(target: &Target, args: &str, typed: &str) -> (Option<i32>, Stri
     (output.status.code(), screen)
 }
 
+/// Catches a no to deleting a Volume's data at a terminal still deploying, or a
+/// Deploy that deletes data with no question asked.
 #[cfg(target_os = "linux")]
 #[test]
-fn at_a_terminal_a_no_saves_nothing() {
-    let (target, approvals) = approving();
-    let (code, screen) = at_a_terminal(&target, "deploy --skip-deploy", "n\n");
+fn at_a_terminal_a_no_to_deleting_data_deploys_nothing() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal(&target, "deploy --detach", "n\n");
     assert_eq!(code, Some(130), "{screen}");
     assert!(
-        screen.contains("removes Service worker") && screen.contains("Go ahead with"),
+        screen.contains("This Deploy deletes the data of data")
+            && screen.contains("Delete the data of data?"),
         "{screen}"
     );
-    assert!(screen.contains("Nothing saved."), "{screen}");
-    assert_eq!(approvals.gated.lock().unwrap().len(), 1, "asked once");
-    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(false));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn at_a_terminal_a_yes_saves_once() {
-    let (target, approvals) = approving();
-    let (code, screen) = at_a_terminal(&target, "deploy --skip-deploy", "y\n");
-    assert_eq!(code, Some(0), "{screen}");
-    assert!(screen.contains("Go ahead with"), "{screen}");
+    assert!(screen.contains("Nothing deleted."), "{screen}");
     assert_eq!(
-        approvals.gated.lock().unwrap().len(),
-        2,
-        "the ask, then the resend with its digest"
-    );
-    assert_eq!(*approvals.asked.lock().unwrap(), 1, "{screen}");
-    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
-}
-
-/// The yes names the plan that was shown. Cloud's plan moved before the resend, so
-/// nothing saves, and the CLI asks for no second yes on its own.
-#[cfg(target_os = "linux")]
-#[test]
-fn at_a_terminal_a_yes_to_a_plan_that_moved_saves_nothing() {
-    let (target, approvals) = serving(Approvals {
-        moves: true,
-        ..Approvals::asking()
-    });
-    let (code, screen) = at_a_terminal(&target, "deploy --skip-deploy", "y\ny\n");
-    assert_eq!(code, Some(1), "{screen}");
-    assert!(
-        screen.contains(
-            "It changed after your yes, so nothing saved. Run it again to see what it does now."
-        ),
-        "{screen}"
-    );
-    assert_eq!(
-        screen
-            .matches("The next deploy after this save destroys 1 thing:")
-            .count(),
+        seen.writes(before).len(),
         1,
-        "shown once: {screen}"
+        "only the refused Deploy: {screen}"
     );
-    assert_eq!(approvals.gated.lock().unwrap().len(), 2);
-    assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(false));
+}
+
+/// Catches a yes at a terminal deploying without accepting the loss it was shown, at
+/// the version it was shown at, or deploying twice.
+#[cfg(target_os = "linux")]
+#[test]
+fn at_a_terminal_a_yes_to_deleting_data_deploys_once() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal(&target, "deploy --detach", "y\n");
+    assert_eq!(code, Some(0), "{screen}");
+    assert!(screen.contains("Delete the data of data?"), "{screen}");
+    let sent = seen.writes(before);
+    let [refused, accepted] = sent.as_slice() else {
+        panic!("the refusal, then the resend accepting the loss: {sent:?}");
+    };
+    assert_eq!(refused["accept_volume_loss"], json!([]), "{refused}");
+    assert_eq!(
+        accepted["accept_volume_loss"],
+        json!(["data"]),
+        "{accepted}"
+    );
+    assert_eq!(accepted["version"], json!(REVIEWED), "{accepted}");
+    assert_eq!(seen.carried(), Vec::<String>::new());
+}
+
+/// Catches a yes to deleting data at one version being spent on a plan that moved
+/// since: the CLI must ask again, and a no then deploys nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn at_a_terminal_a_yes_to_deleting_data_whose_plan_moved_asks_again() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        moves: true,
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal(&target, "deploy --detach", "y\nn\n");
+    assert_eq!(code, Some(130), "{screen}");
+    assert_eq!(
+        screen.matches("Delete the data of data? [y/N]").count(),
+        2,
+        "asked again: {screen}"
+    );
+    assert!(screen.contains("Nothing deleted."), "{screen}");
+    let sent = seen.writes(before);
+    let [_, yes] = sent.as_slice() else {
+        panic!("the refusal, then the yes to what it showed: {sent:?}");
+    };
+    assert_eq!(yes["version"], json!(REVIEWED), "{yes}");
+    assert_eq!(*seen.refused.lock().unwrap(), 2, "both refused: {screen}");
 }
 
 #[test]
 fn signed_in_a_drain_runs_in_cloud() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let drained = ok(&target, &["server", "drain", CLOUD_SERVER]);
     assert_eq!(drained["services_role"], json!("turned_off"), "{drained}");
     assert_eq!(drained["server"]["name"], json!("web-1"), "{drained}");
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
             format!("POST servers/{CLOUD_SERVER}/drain"),
             "GET server-drains/drn_1".to_owned(),
         ]
     );
-    assert_eq!(approvals.bodies()[0], json!({ "server_name": "web-1" }));
+    assert_eq!(seen.bodies()[0], json!({ "server_name": "web-1" }));
 }
 
 #[test]
 fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let upgraded = ok(&target, &["server", "upgrade", "stable", CLOUD_SERVER]);
     assert_eq!(
         upgraded["attempts"][0]["outcome"],
@@ -7292,14 +7181,14 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
     assert_eq!(upgraded["attempts"][0]["target_version"], json!("0.3.0"));
     assert_eq!(upgraded["unattempted"], json!([]));
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
             format!("POST servers/{CLOUD_SERVER}/upgrade"),
             "GET server-upgrades/upg_1".to_owned(),
         ]
     );
     assert_eq!(
-        approvals.bodies()[0],
+        seen.bodies()[0],
         json!({ "channel": "stable", "server_name": "web-1" })
     );
 
@@ -7316,16 +7205,12 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
 
     let exact = error(&target, &["server", "upgrade", "0.3.1", CLOUD_SERVER]);
     assert_eq!(exact["code"], json!("invalid_argument"), "{exact}");
-    assert_eq!(
-        approvals.runs().len(),
-        3,
-        "an exact version never reaches Cloud"
-    );
+    assert_eq!(seen.runs().len(), 3, "an exact version never reaches Cloud");
 }
 
 #[test]
 fn a_cloud_upgrade_skips_an_offline_or_busy_server_by_name_and_upgrades_the_rest() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let (code, upgraded) = ployz(
         Some(&target),
         &[
@@ -7368,7 +7253,7 @@ fn a_cloud_upgrade_skips_an_offline_or_busy_server_by_name_and_upgrades_the_rest
         ))
     );
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
             format!("POST servers/{OFFLINE_SERVER}/upgrade"),
             format!("POST servers/{CLOUD_SERVER}/upgrade"),
@@ -7398,7 +7283,7 @@ fn said(output: &std::process::Output) -> String {
 
 #[test]
 fn a_cloud_upgrade_chosen_by_id_names_the_server_not_its_id() {
-    let (target, _) = running(false);
+    let (target, _) = running();
     let home = tempfile::tempdir().unwrap();
     let output = target
         .command(home.path())
@@ -7415,7 +7300,7 @@ fn a_cloud_upgrade_chosen_by_id_names_the_server_not_its_id() {
 
 #[test]
 fn stopping_a_cloud_drain_chosen_by_id_names_the_server_not_its_id() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let child = target
         .command(home.path())
@@ -7425,7 +7310,7 @@ fn stopping_a_cloud_drain_chosen_by_id_names_the_server_not_its_id() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    approvals.wait_for_run("GET server-drains/drn_running");
+    seen.wait_for_run("GET server-drains/drn_running");
     let pid = rustix::process::Pid::from_raw(child.id().try_into().unwrap()).unwrap();
     rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
     let output = child.wait_with_output().unwrap();
@@ -7438,38 +7323,11 @@ fn stopping_a_cloud_drain_chosen_by_id_names_the_server_not_its_id() {
     assert!(!said.contains(BUSY_SERVER), "ids are machinery: {said}");
 }
 
+/// Catches an older script's `--approval` on a cleanup failing, starting a second run,
+/// or still reaching Cloud as an approval; and a Docker Volume name in what it says.
 #[test]
-fn under_json_a_cleanup_names_the_retry_that_carries_its_digest() {
-    let (target, approvals) = running(true);
-    let refused = error(
-        &target,
-        &[
-            "server",
-            "clean",
-            "--namespace",
-            "stray",
-            "--confirm",
-            "stray",
-        ],
-    );
-    assert_eq!(refused["code"], json!("approval_required"), "{refused}");
-    assert_eq!(
-        refused["details"]["operation"],
-        json!({ "verb": "clean", "name": "stray" })
-    );
-    assert_eq!(
-        refused["details"]["retry"],
-        json!(
-            "ployz --json --why '<REASON>' server clean --namespace stray --confirm stray --approval clean:abc"
-        ),
-        "{refused}"
-    );
-    assert_eq!(approvals.runs(), ["POST namespaces/stray/clean"]);
-}
-
-#[test]
-fn a_cleanup_resent_with_its_digest_runs_once_and_names_no_docker_volume() {
-    let (target, approvals) = running(true);
+fn an_older_scripts_approval_runs_a_cleanup_once_and_names_no_docker_volume() {
+    let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let output = target
         .command(home.path())
@@ -7494,17 +7352,18 @@ fn a_cleanup_resent_with_its_digest_runs_once_and_names_no_docker_volume() {
         "names no Docker Volume"
     );
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
-            "POST namespaces/stray/clean with clean:abc",
+            "POST namespaces/stray/clean",
             "GET namespace-cleanups/cln_1",
         ]
     );
+    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 #[test]
 fn signed_in_a_cleanup_takes_the_typed_namespace_even_when_nobody_must_approve() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let refused = error(&target, &["server", "clean", "--namespace", "stray"]);
     assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
     assert!(
@@ -7518,7 +7377,7 @@ fn signed_in_a_cleanup_takes_the_typed_namespace_even_when_nobody_must_approve()
         refused["details"]["volumes"],
         json!([{ "machine_id": CLOUD_SERVER, "name": "stray_data", "label": "used by web at /data on web-1" }])
     );
-    assert_eq!(approvals.runs(), ["GET namespaces/stray/clean"]);
+    assert_eq!(seen.runs(), ["GET namespaces/stray/clean"]);
 
     let cleaned = ok(
         &target,
@@ -7533,7 +7392,7 @@ fn signed_in_a_cleanup_takes_the_typed_namespace_even_when_nobody_must_approve()
     );
     assert_eq!(cleaned["volumes"], json!(["data"]), "{cleaned}");
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
             "GET namespaces/stray/clean",
             "POST namespaces/stray/clean",
@@ -7545,7 +7404,7 @@ fn signed_in_a_cleanup_takes_the_typed_namespace_even_when_nobody_must_approve()
 #[cfg(unix)]
 #[test]
 fn ctrl_c_stops_following_a_cleanup_cloud_keeps_running() {
-    let (target, approvals) = running(false);
+    let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let mut child = target
         .command(home.path())
@@ -7561,7 +7420,7 @@ fn ctrl_c_stops_following_a_cleanup_cloud_keeps_running() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    approvals.wait_for_run("GET namespace-cleanups/cln_slow");
+    seen.wait_for_run("GET namespace-cleanups/cln_slow");
     let pid = child.id().to_string();
     assert!(
         Command::new("kill")
@@ -7575,7 +7434,7 @@ fn ctrl_c_stops_following_a_cleanup_cloud_keeps_running() {
     std::thread::spawn(move || exited.send(child.wait().unwrap()));
     let Ok(status) = exit.recv_timeout(std::time::Duration::from_secs(5)) else {
         Command::new("kill").args(["-KILL", &pid]).status().unwrap();
-        panic!("still following 5s after Ctrl-C: {:?}", approvals.runs());
+        panic!("still following 5s after Ctrl-C: {:?}", seen.runs());
     };
     let mut stderr = String::new();
     child_stderr.read_to_string(&mut stderr).unwrap();
@@ -7587,54 +7446,36 @@ fn ctrl_c_stops_following_a_cleanup_cloud_keeps_running() {
         "{stderr}"
     );
     assert!(
-        approvals
-            .runs()
-            .iter()
-            .all(|run| !run.starts_with("DELETE")),
+        seen.runs().iter().all(|run| !run.starts_with("DELETE")),
         "nothing cancels the run: {:?}",
-        approvals.runs()
+        seen.runs()
     );
 }
 
+/// Catches a person's drain without a terminal refusing with "Saying yes needs a
+/// terminal" for a yes nobody asks a person for anymore, or starting twice.
 #[test]
-fn a_drain_asks_and_without_a_terminal_starts_nothing() {
-    let (target, approvals) = running(true);
-    let refused = error(&target, &["server", "drain", CLOUD_SERVER]);
-    assert_eq!(refused["code"], json!("approval_required"), "{refused}");
-    assert_eq!(
-        refused["details"]["operation"],
-        json!({ "verb": "drain", "name": CLOUD_SERVER })
-    );
-    assert_eq!(
-        refused["details"]["retry"],
-        json!(format!(
-            "ployz --json --why '<REASON>' server drain {CLOUD_SERVER} --approval drain:abc"
-        )),
-        "{refused}"
-    );
-
+fn without_a_terminal_a_persons_drain_runs_at_once() {
+    let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let (code, stderr) = person(&target, home.path(), &["server", "drain", CLOUD_SERVER]);
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains("removes Service shop/worker")
-            && stderr.contains("Nothing drained. Saying yes needs a terminal."),
-        "{stderr}"
-    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.contains("Saying yes"), "{stderr}");
     assert_eq!(
-        approvals.runs(),
+        seen.runs(),
         [
             format!("POST servers/{CLOUD_SERVER}/drain"),
-            format!("POST servers/{CLOUD_SERVER}/drain"),
+            "GET server-drains/drn_1".to_owned(),
         ]
     );
+    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
-/// The ask and the yes are one command, so they carry one request key: Cloud starts
-/// at most one run however many times either is sent.
+/// Catches a drain or a cleanup at a terminal starting more than one run, or sending
+/// its start without the request key that lets Cloud start it once across lost replies.
 #[cfg(target_os = "linux")]
 #[test]
-fn at_a_terminal_the_ask_and_the_yes_carry_one_request_key() {
+fn at_a_terminal_a_drain_and_a_cleanup_start_one_run_with_a_request_key() {
     for (args, route) in [
         (
             format!("server drain {CLOUD_SERVER}"),
@@ -7645,61 +7486,48 @@ fn at_a_terminal_the_ask_and_the_yes_carry_one_request_key() {
             "POST namespaces/a/clean".to_owned(),
         ),
     ] {
-        let (target, approvals) = running(true);
-        let (code, screen) = at_a_terminal(&target, &args, "y\n");
+        let (target, seen) = running();
+        let (code, screen) = at_a_terminal(&target, &args, "");
         assert_eq!(code, Some(0), "{args}: {screen}");
-        let sent: Vec<_> = approvals
+        let sent: Vec<_> = seen
             .runs()
             .into_iter()
-            .zip(approvals.keys())
-            .filter(|(run, _)| run.starts_with(&route))
+            .zip(seen.keys())
+            .filter(|(run, _)| *run == route)
             .collect();
-        assert_eq!(sent.len(), 2, "{args}: {sent:?}");
-        let (asked, yes) = (&sent[0].1, &sent[1].1);
-        assert!(asked.is_some(), "{args}: {sent:?}");
-        assert_eq!(asked, yes, "{args}: {sent:?}");
+        let [(_, key)] = sent.as_slice() else {
+            panic!("{args}: {sent:?}");
+        };
+        assert!(key.is_some(), "{args}: {sent:?}");
+        assert_eq!(seen.carried(), Vec::<String>::new(), "{args}");
     }
 }
 
-/// A yes to a drain whose plan moved since starts nothing and asks no second yes.
+/// Catches an older script's `--approval` on a drain failing, starting a second run, or
+/// still reaching Cloud as an approval.
 #[test]
-fn a_drain_whose_plan_moved_after_the_yes_starts_nothing() {
-    let approvals = std::sync::Arc::new(Approvals {
-        moves: true,
-        ..Approvals::asking()
-    });
-    let target = Target::Cloud {
-        url: cloud(
-            dispatch,
-            std::sync::Arc::clone(&approvals),
-            |_| evidence(),
-            ready(),
-        ),
-        token: "ployz_alice",
-    };
-    let first = error(&target, &["server", "drain", CLOUD_SERVER]);
-    assert_eq!(first["details"]["approval"], json!("drain:abc"), "{first}");
+fn an_older_scripts_approval_on_a_drain_runs_it_once() {
+    let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let (code, stderr) = person(
         &target,
         home.path(),
         &["server", "drain", CLOUD_SERVER, "--approval", "drain:abc"],
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("It changed after your yes, so nothing drained."),
-        "{stderr}"
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        seen.runs(),
+        [
+            format!("POST servers/{CLOUD_SERVER}/drain"),
+            "GET server-drains/drn_1".to_owned(),
+        ]
     );
-    let followed = approvals
-        .runs()
-        .into_iter()
-        .any(|run| run.starts_with("GET server-drains"));
-    assert!(!followed, "{:?}", approvals.runs());
+    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 #[test]
 fn with_a_context_a_signed_in_command_dials_directly() {
-    let (target, approvals) = running(true);
+    let (target, seen) = running();
     for args in [
         &["server", "drain", CLOUD_SERVER, "--context", "lab"][..],
         &[
@@ -7722,7 +7550,7 @@ fn with_a_context_a_signed_in_command_dials_directly() {
         let (code, json) = ployz(Some(&target), args);
         assert_ne!(code, Some(0), "{args:?}: no context lab to dial: {json}");
     }
-    assert!(approvals.runs().is_empty(), "{:?}", approvals.runs());
+    assert!(seen.runs().is_empty(), "{:?}", seen.runs());
 }
 
 #[test]

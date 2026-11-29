@@ -487,7 +487,7 @@ fn naming_the_cluster_signed_in_asks_cloud_and_with_a_context_skips_it() {
     let cloud = fake_cloud(routes.clone(), FakeCloud::default());
     let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
-    run_json_with(&["cluster", "name", "beta", "--json"], &token);
+    run_json_with(&["cluster", "name", "beta", "--yes", "--json"], &token);
     assert_eq!(
         routes.lock().unwrap().drain(..).collect::<Vec<_>>(),
         [r#"POST /api/cli/run/cluster_rename {"input":{"name":"beta"}}"#]

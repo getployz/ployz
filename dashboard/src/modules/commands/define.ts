@@ -4,7 +4,7 @@ import { Effect, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, olderApproval, operationDigest } from "#/modules/operations/gate.server";
+import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
 import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
@@ -146,8 +146,6 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       // Every published write lands in the Organization (none names an Environment), so a token limited to Environments can't make one.
       const lacking = lacks(caller, def.requires, kind === "read" ? "reads" : "organization");
       if (lacking !== null) return refused("forbidden", lacking);
-      const older = olderApproval(call.approved);
-      if (older !== null) return { ok: false, refusal: older } as const;
       if (gate !== "never") {
         const asked = yield* gate.asked(caller, decoded.success);
         const gated = yield* gateOperation(caller, call.approved, { ployz: `ployz ${def.path.join(" ")}`, ...asked });

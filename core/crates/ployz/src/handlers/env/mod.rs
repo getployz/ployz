@@ -68,6 +68,7 @@ pub(super) fn protect_command(command: Command) -> Command {
         .arg(positional("name", true).help("The Environment to protect"))
         .arg(switch("off", None).help("Unprotect it, so it can be removed and anyone who can stage can change its repository or deploy branch"))
         .arg(project_arg())
+        .arg(crate::cli::yes("Unprotect without asking").requires("off"))
         .arg(crate::cli::approval().requires("off"))
 }
 
@@ -270,6 +271,17 @@ pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let (name, environment) = named_environment(matches, "name")?;
     let protected = !matches.get_flag("off");
+    if !protected {
+        crate::yes::ask(
+            matches,
+            &[format!(
+                "Anyone who can stage can then remove {name} or change its repository or deploy branch."
+            )],
+            &format!("Unprotect {name}?"),
+            "Nothing changed.",
+            crate::cli::Rerun::again(root),
+        )?;
+    }
     let set = SetEnvironmentProtected {
         environment,
         protected,
