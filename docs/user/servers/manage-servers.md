@@ -1105,8 +1105,8 @@ server stays listed, since the removal can still fail.
 If Ployz Cloud runs out of retries, `ployz server rm` and the **Remove** dialog show the failure.
 Check `ployz server ls`: if the server is still listed, remove it again. While Ployz Cloud works,
 `ployz server rm` and `ployz server forget` say why after 30 seconds, then print a line each minute.
-They stop following a removal after 20 minutes. They then say the removal keeps running in Ployz
-Cloud.
+They stop following a removal after 20 minutes, or after one minute when a coding agent runs them or
+`PLOYZ_NO_PROMPT=1` is set. They then say the removal keeps running in Ployz Cloud.
 
 Ployz stays installed on a removed server, and its containers keep running. To stop them and remove
 Ployz itself, run `sudo ployz-uninstall` on the server. Docker, your images and your volume data

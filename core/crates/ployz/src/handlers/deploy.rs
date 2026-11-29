@@ -378,7 +378,11 @@ pub(super) fn upload_and_ship(
             .upload(&id, dir, listing)
             .map_err(|error| staged.unstage(store, error))?;
     }
-    let approval = linked::Approval::of(ui::json(), detaches(matches), approve::keyed(matches));
+    let approval = linked::Approval::of(
+        ui::json() || ui::unattended(),
+        detaches(matches),
+        approve::keyed(matches),
+    );
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
