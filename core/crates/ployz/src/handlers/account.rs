@@ -10,7 +10,6 @@ use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::{Rerun, positional, switch, value};
 use ployz_core::RpcErrorCode;
 
-use crate::approval;
 use crate::cloud::account::{Credential, PresetKind, ServerClears, TokenKind, TokenPreset};
 use crate::cloud::login::{CredentialStore, LoginError};
 use crate::ui::{self, Cell, Table, Tone};
@@ -121,7 +120,7 @@ pub(super) fn org_remove_command(command: Command) -> Command {
                      (ployz project rm). Every Server is unpaired: Cloud's key and every \
                      device key are cleared on it. A Server that doesn't confirm keeps the \
                      Organization, disabled, until the same command confirms it. Type its \
-                     slug with --confirm. A human approves it in Ployz Cloud first.",
+                     slug with --confirm.",
         )
         .arg(positional("organization", true).help("Organization, from ployz org ls"))
         .arg(
@@ -449,16 +448,9 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
         // Cloud leaves the Organization named here, not the session's active one, which a
         // browser may have moved since this device last acted.
         let input = serde_json::json!({ "organization": organization.id });
-        crate::published::run_on(
-            &credential,
-            cloud::http::Via::Cli,
-            "org_leave",
-            input,
-            None,
-            &key,
-        )
-        .await
-        .0?;
+        crate::published::run_on(&credential, cloud::http::Via::Cli, "org_leave", input, &key)
+            .await
+            .0?;
         let acting = move_to_first(&store, &credential, &others).await;
         Ok::<_, Error>((acting, organization.slug))
     })?;
@@ -571,26 +563,13 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
         };
         Ok::<_, Error>((credential, removing, others))
     })?;
-    let mut approved = None;
-    let removal = approval::approved(
-        &runtime,
-        ployz_store::OperationVerb::Remove,
-        matches.get_one::<String>("approval").cloned(),
-        &retry,
-        async |approval| {
-            approved = approval.map(str::to_owned);
-            cloud::account::remove_organization(&credential, &removing, approval).await
-        },
-    )?;
+    let removal = runtime.block_on(cloud::account::remove_organization(&credential, &removing))?;
     let acting = if removal.removed {
         runtime.block_on(move_to_first(&store, &credential, &others))
     } else {
         None
     };
-    let next = (!removal.removed).then(|| match &approved {
-        Some(id) => retry.set("approval", id),
-        None => retry,
-    });
+    let next = (!removal.removed).then_some(retry);
     let value = serde_json::json!({
             "organization": removal.organization,
             "removed": removal.removed,

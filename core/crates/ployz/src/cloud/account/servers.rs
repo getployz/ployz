@@ -9,7 +9,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    calls::{approved_answer, follow_run, refusable_operation, start_run},
+    calls::{cli_answer, follow_run, refusable_operation, start_run},
     credential::Credential,
     reply::{StoreCallError, answer, refusal},
 };
@@ -132,14 +132,13 @@ pub(crate) async fn check_forget_servers(
 /// # Errors
 ///
 /// As [`check_forget_servers`], `invalid_argument` for another Organization than the
-/// credential's, and `approval_required` until a human approves it.
+/// credential's.
 pub(crate) async fn forget_servers(
     credential: &Credential,
     organization: &str,
-    approval: Option<&str>,
 ) -> Result<ServersForgotten, StoreCallError> {
     let body = serde_json::json!({ "organization": organization });
-    approved_answer(credential, Method::POST, "forget-servers", &body, approval).await
+    cli_answer(credential, Method::POST, "forget-servers", &body).await
 }
 
 /// What Cloud's removal of a Server did.
@@ -178,18 +177,16 @@ const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_s
 /// Have Cloud remove Server `machine` of the credential's Organization, accepting
 /// exactly `confirmation`'s Data Loss. It is the same durable removal the
 /// dashboard starts, which Cloud runs under its own connection; [`follow_removal`]
-/// waits for it. The run keeps `machine`'s name, the one the CLI showed. `approval` is
-/// the id of the human's approval, when Cloud asked for one.
+/// waits for it. The run keeps `machine`'s name, the one the CLI showed.
 ///
 /// # Errors
 ///
 /// Returns Cloud's refusal (`not_found` for a Server it doesn't reach, `invalid_argument`
-/// when the confirmation misses fresh Data Loss, `approval_required`), or a Cloud failure.
+/// when the confirmation misses fresh Data Loss), or a Cloud failure.
 pub(crate) async fn start_removal(
     credential: &Credential,
     machine: &ployz_core::Machine,
     confirmation: &ployz_core::DataLossConfirmation,
-    approval: Option<&str>,
     request_key: &str,
 ) -> Result<String, StoreCallError> {
     start_run(
@@ -197,7 +194,6 @@ pub(crate) async fn start_removal(
         Method::DELETE,
         &format!("servers/{}", machine.id),
         &serde_json::json!({ "confirm_data_loss": confirmation, "server_name": machine.name }),
-        approval,
         Some(request_key),
     )
     .await
@@ -206,16 +202,15 @@ pub(crate) async fn start_removal(
 /// Have Cloud forget Server `machine` of the credential's Organization: take it out of
 /// the Cluster and revoke its keys, as a removal does. Cloud runs it as the same durable removal
 /// [`follow_removal`] waits for, and it keeps `machine`'s name, the one the CLI
-/// showed. `approval` is the id of the human's approval, when Cloud asked for one.
+/// showed.
 ///
 /// # Errors
 ///
-/// Returns Cloud's refusal (`not_found` for a Server it doesn't reach,
-/// `approval_required`), or a Cloud failure.
+/// Returns Cloud's refusal (`not_found` for a Server it doesn't reach), or a Cloud
+/// failure.
 pub(crate) async fn start_forget(
     credential: &Credential,
     machine: &ployz_core::Machine,
-    approval: Option<&str>,
     request_key: &str,
 ) -> Result<String, StoreCallError> {
     start_run(
@@ -223,7 +218,6 @@ pub(crate) async fn start_forget(
         Method::POST,
         &format!("servers/{}/forget", machine.id),
         &serde_json::json!({ "server_name": machine.name }),
-        approval,
         Some(request_key),
     )
     .await

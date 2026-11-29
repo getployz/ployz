@@ -229,18 +229,11 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
             .await,
         ),
         Entry::ConfigRead => shown(
-            config_store::<serde_json::Value>(credential, Via::Cli, Operation::Read, &body, None)
-                .await,
+            config_store::<serde_json::Value>(credential, Via::Cli, Operation::Read, &body).await,
         ),
         Entry::ConfigWrite => shown(
-            config_store::<serde_json::Value>(
-                credential,
-                Via::Agent,
-                Operation::Write,
-                &write,
-                Some("ap1"),
-            )
-            .await,
+            config_store::<serde_json::Value>(credential, Via::Agent, Operation::Write, &write)
+                .await,
         ),
         Entry::ConfigIfRoutedRead => shown(
             config_store_if_routed::<serde_json::Value>(
@@ -269,23 +262,14 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
                 Method::POST,
                 "servers/x/forget",
                 &body,
-                Some("ap1"),
                 Some("key1"),
             )
             .await;
             format!("{} | revision {revision:?}", shown(result))
         }
-        Entry::StartRun => shown(
-            start_run(
-                credential,
-                Method::DELETE,
-                "servers/x",
-                &body,
-                Some("ap1"),
-                None,
-            )
-            .await,
-        ),
+        Entry::StartRun => {
+            shown(start_run(credential, Method::DELETE, "servers/x", &body, None).await)
+        }
         Entry::FollowRun => shown(
             follow_run::<Settled<serde_json::Value>>(
                 credential,
@@ -314,10 +298,8 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
                 .map(|made| (made.id, made.secret, made.scope)),
         ),
         Entry::CheckForget => shown(check_forget_servers(credential).await),
-        Entry::ForgetServers => shown(forget_servers(credential, "acme", Some("ap1")).await),
-        Entry::RemoveOrganization => {
-            shown(remove_organization(credential, "o1", Some("ap1")).await)
-        }
+        Entry::ForgetServers => shown(forget_servers(credential, "acme").await),
+        Entry::RemoveOrganization => shown(remove_organization(credential, "o1").await),
     }
 }
 

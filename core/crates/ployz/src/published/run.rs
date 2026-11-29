@@ -30,11 +30,6 @@ pub(crate) fn run(
     let leaf = leaf_matches(root);
     let mut input = input(leaf, command);
     scope(&mut input, command, &setup.config)?;
-    let approval = leaf
-        .try_get_one::<String>("approval")
-        .ok()
-        .flatten()
-        .cloned();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -44,45 +39,27 @@ pub(crate) fn run(
         .map_err(Failure::from)?
         .ok_or_else(|| Failure::from(crate::cloud::login::LoginError::SignedOut))?;
     setup.acts_with(&credential).map_err(Failure::command)?;
-    let mut approval = approval;
-    let mut said_yes = approval.is_some();
-    // One key for the command, so the resend after a yes is the same request.
+    if command.asks() {
+        let again = retry(root, setup);
+        crate::yes::ask(
+            leaf,
+            &[again.line()],
+            &format!("{}?", command.about.trim_end_matches('.')),
+            "Nothing changed.",
+            again,
+        )?;
+    }
     let key = uuid::Uuid::new_v4().to_string();
-    let ran = loop {
-        let ran = runtime
-            .block_on(run_on(
-                &credential,
-                cloud::http::Via::Cli,
-                &command.name,
-                Value::Object(input.clone()),
-                approval.as_deref(),
-                &key,
-            ))
-            .0;
-        let (asked, refusal) = match ran {
-            Err(StoreCallError::Refused(refusal)) if !ui::json() => {
-                match crate::approval::Asked::of(&refusal) {
-                    Some(asked) => (asked, refusal),
-                    None => {
-                        return Err(refused(
-                            StoreCallError::Refused(refusal),
-                            root,
-                            command,
-                            setup,
-                        ));
-                    }
-                }
-            }
-            ran => break ran.map_err(|error| refused(error, root, command, setup))?,
-        };
-        if said_yes {
-            return Err(crate::approval::moved(asked.verb(None), refusal));
-        }
-        let retry = retry(root, setup, asked.digest());
-        approval =
-            Some(crate::approval::settle(asked.verb(None), &asked, retry).map_err(Failure::from)?);
-        said_yes = true;
-    };
+    let ran = runtime
+        .block_on(run_on(
+            &credential,
+            cloud::http::Via::Cli,
+            &command.name,
+            Value::Object(input),
+            &key,
+        ))
+        .0
+        .map_err(|error| refused(error, command, setup))?;
     print(command, ran.output, ran.message)
 }
 
@@ -93,7 +70,6 @@ pub(crate) async fn run_on(
     via: cloud::http::Via,
     name: &str,
     input: Value,
-    approval: Option<&str>,
     key: &str,
 ) -> (Result<Ran, StoreCallError>, Option<String>) {
     cloud::account::keyed_reply(
@@ -102,18 +78,12 @@ pub(crate) async fn run_on(
         Method::POST,
         &format!("run/{name}"),
         &serde_json::json!({ "input": input }),
-        approval,
         Some(key),
     )
     .await
 }
 
-fn refused(
-    error: StoreCallError,
-    root: &ArgMatches,
-    command: &PublishedCommand,
-    setup: &Setup,
-) -> Failure {
+fn refused(error: StoreCallError, command: &PublishedCommand, setup: &Setup) -> Failure {
     match error {
         StoreCallError::Refused(RpcError { code, .. }) if code.as_str() == UNKNOWN_COMMAND => {
             setup.evict(&command.name);
@@ -128,27 +98,19 @@ fn refused(
         {
             Failure::from(refusal).hint(Hint::Next("ployz link --project PROJECT".to_owned()))
         }
-        StoreCallError::Refused(refusal) => match crate::approval::Asked::of(&refusal) {
-            Some(asked) => Failure::from(refusal).hint(retry(root, setup, asked.digest())),
-            None => StoreCallError::Refused(refusal).into(),
-        },
+        StoreCallError::Refused(refusal) => StoreCallError::Refused(refusal).into(),
         error @ (StoreCallError::Cloud(_) | StoreCallError::Stopped(_)) => error.into(),
     }
 }
 
-/// This command again as typed, carrying `id`, the digest of the yes it needs.
-fn retry(root: &ArgMatches, setup: &Setup, id: &str) -> Rerun {
+/// This command again as typed.
+fn retry(root: &ArgMatches, setup: &Setup) -> Rerun {
     let compiled = crate::cli::compiled();
     let tree = match setup.cached() {
         Some(published) => super::attach(compiled, &published),
         None => compiled,
     };
-    again(tree, root, id)
-}
-
-/// The command line `tree` parsed into `root` again, carrying `id`.
-fn again(tree: clap::Command, root: &ArgMatches, id: &str) -> Rerun {
-    Rerun::again_in(tree, root).set("approval", id)
+    Rerun::again_in(tree, root)
 }
 
 /// The entry's input from what was typed, as its schema shapes it. An argument left
@@ -423,9 +385,8 @@ mod tests {
         }
     }
 
-    /// The fixture manifest, with `org member invite` and `uptime show` behind
-    /// approval so a gated entry takes named flags too, `--env`
-    /// among them.
+    /// The fixture manifest, with `org member invite` and `uptime show` asking yes or
+    /// no, so an entry that asks takes named flags too, `--env` among them.
     fn gated() -> crate::published::Published {
         let mut published = crate::published::Published::parse(include_bytes!(
             "../../tests/fixtures/published-manifest.json"
@@ -448,16 +409,16 @@ mod tests {
             .unwrap_or_else(|error| panic!("{argv:?}: {error}"))
     }
 
-    /// An approval's retry is the command again with its yes: the flags of the run, each
+    /// A refused ask's retry is the command again with `--yes`: the flags of the run, each
     /// choice, and each value that parses as its kind, as typed; anything else, such as a
     /// member or a reason, as its placeholder.
     #[test]
-    fn an_approval_retry_keeps_what_parses_and_withholds_free_text() {
+    fn a_yes_retry_keeps_what_parses_and_withholds_free_text() {
         let published = gated();
         for (argv, line) in [
             (
                 &["ployz", "org", "member", "role", "Linus Torvalds", "admin"][..],
-                "ployz org member role '<MEMBER>' admin --approval a7e572f3",
+                "ployz org member role '<MEMBER>' admin",
             ),
             (
                 &[
@@ -471,36 +432,35 @@ mod tests {
                     "--role",
                     "admin",
                 ],
-                "ployz --ployz-config '<PLOYZ_CONFIG>' org member invite '<EMAIL>' --role admin \
-                 --approval a7e572f3",
+                "ployz --ployz-config '<PLOYZ_CONFIG>' org member invite '<EMAIL>' --role admin",
             ),
             (
                 &["ployz", "--json", "org", "member", "role", "Linus", "admin"],
-                "ployz --json org member role '<MEMBER>' admin --approval a7e572f3",
+                "ployz --json org member role '<MEMBER>' admin",
             ),
             (
                 &[
                     "ployz", "org", "member", "role", "Linus", "admin", "--color", "always",
                 ],
-                "ployz --color always org member role '<MEMBER>' admin --approval a7e572f3",
+                "ployz --color always org member role '<MEMBER>' admin",
             ),
             (
                 &["ployz", "org", "member", "rm", "--", "--json"],
-                "ployz org member rm '<MEMBER>' --approval a7e572f3",
+                "ployz org member rm '<MEMBER>'",
             ),
             (
                 &["ployz", "uptime", "show", "web", "--env", "staging"],
-                "ployz uptime show web --env staging --approval a7e572f3",
+                "ployz uptime show web --env staging",
             ),
             (
                 &["ployz", "uptime", "show", "--from=-no", "--", "-a7"],
-                "ployz uptime show --from '<FROM>' '<SERVICE>' --approval a7e572f3",
+                "ployz uptime show --from '<FROM>' '<SERVICE>'",
             ),
         ] {
             let root = parsed(&published, argv);
             let tree = crate::published::attach(crate::cli::compiled(), &published);
-            let again = again(tree, &root, "a7e572f3").line();
-            assert_eq!(again, line, "{argv:?}");
+            let again = Rerun::again_in(tree, &root).switch("yes").line();
+            assert_eq!(again, format!("{line} --yes"), "{argv:?}");
             let words = shell_words::split(&again).unwrap();
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             parsed(&published, &words);

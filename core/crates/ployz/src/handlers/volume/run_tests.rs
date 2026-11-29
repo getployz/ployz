@@ -184,19 +184,17 @@ fn a_mirror_name_splits_at_the_one_volume_it_starts_with() {
 }
 
 #[test]
-fn each_ask_names_its_run_and_its_verb() {
+fn each_ask_names_its_run() {
     let data = VolumeName::parse("data").unwrap();
     let web = |name: &str| MachineName::parse(name).unwrap();
     let asks = [
         (
             RunAsk::Mirror { to: web("web-2") },
             "Mirror of Volume data onto web-2",
-            OperationVerb::Mirror,
         ),
         (
             RunAsk::Sync { full: Full },
             "full Sync of Volume data's Mirror",
-            OperationVerb::Sync,
         ),
         (
             RunAsk::DeleteMirror {
@@ -204,7 +202,6 @@ fn each_ask_names_its_run_and_its_verb() {
                 confirm: Some("data".to_owned()),
             },
             "deletion of Mirror data-web-2",
-            OperationVerb::RemoveMirror,
         ),
         (
             RunAsk::DeleteOldCopy {
@@ -212,34 +209,25 @@ fn each_ask_names_its_run_and_its_verb() {
                 confirm: None,
             },
             "deletion of Mirror data-web-1",
-            OperationVerb::RemoveMirror,
         ),
         (
             RunAsk::Move { to: web("web-2") },
             "Move of Volume data onto web-2",
-            OperationVerb::Move,
         ),
-        (
-            RunAsk::Release,
-            "Release of Volume data",
-            OperationVerb::Release,
-        ),
+        (RunAsk::Release, "Release of Volume data"),
         (
             RunAsk::Restore { from: web("web-2") },
             "Restore of Volume data from web-2",
-            OperationVerb::Restore,
         ),
         (
             RunAsk::Resize {
                 maximum_bytes: twenty_gb(),
             },
             "resize of Volume data to 20 GB",
-            OperationVerb::Resize,
         ),
     ];
-    for (ask, started, verb) in asks {
+    for (ask, started) in asks {
         assert_eq!(ask.started(&data), started);
-        assert_eq!(ask.verb(), verb);
     }
 }
 
@@ -433,9 +421,7 @@ async fn each_kind_posts_only_its_own_fields() {
             assert_eq!(sent, expected);
             (200, json!({ "run": reply.clone() }))
         });
-        let started = start(&token(&cloud), &volume(), &request, None)
-            .await
-            .unwrap();
+        let started = start(&token(&cloud), &volume(), &request).await.unwrap();
         assert_eq!(started.id.as_str(), RUN);
         assert_eq!(started.state, MaybeKnown::Known(VolumeRunState::Requested));
         assert_eq!(serde_json::to_value(started.kind).unwrap(), json!(kind));
@@ -482,7 +468,7 @@ async fn an_old_copy_delete_fails_closed_on_a_cloud_from_before_if_old_copy() {
         environment: named(),
         ask: flagged,
     };
-    let error = start(&token(&cloud), &volume(), &request, None)
+    let error = start(&token(&cloud), &volume(), &request)
         .await
         .unwrap_err();
     let refused = predates_if_old_copy(&request.ask, &error)
@@ -507,7 +493,7 @@ async fn an_old_copy_delete_fails_closed_on_a_cloud_from_before_if_old_copy() {
             confirm: None,
         },
     };
-    assert!(start(&token(&cloud), &volume(), &bare, None).await.is_ok());
+    assert!(start(&token(&cloud), &volume(), &bare).await.is_ok());
 }
 
 #[tokio::test]
@@ -522,7 +508,7 @@ async fn a_refused_run_keeps_cloud_s_refusal() {
         environment: named(),
         ask: RunAsk::Sync { full: Full },
     };
-    let error = start(&token(&cloud), &volume(), &request, None)
+    let error = start(&token(&cloud), &volume(), &request)
         .await
         .unwrap_err();
     assert!(
@@ -822,7 +808,7 @@ async fn a_release_cloud_plans_for_20_seconds_still_starts() {
         environment: named(),
         ask: RunAsk::Release,
     };
-    let started = start(&token(&cloud), &volume(), &release, None).await;
+    let started = start(&token(&cloud), &volume(), &release).await;
     server.await.unwrap();
     assert_eq!(started.unwrap().id.as_str(), RUN);
 }

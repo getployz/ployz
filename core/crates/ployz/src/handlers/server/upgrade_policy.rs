@@ -60,7 +60,6 @@ pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
                 Via::Cli,
                 "server_upgrade_policy_set",
                 Value::Object(input),
-                None,
                 &uuid::Uuid::new_v4().to_string(),
             ))
             .0?;

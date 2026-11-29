@@ -487,7 +487,7 @@ fn naming_the_cluster_signed_in_asks_cloud_and_with_a_context_skips_it() {
     let cloud = fake_cloud(routes.clone(), FakeCloud::default());
     let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
-    run_json_with(&["cluster", "name", "beta", "--json"], &token);
+    run_json_with(&["cluster", "name", "beta", "--yes", "--json"], &token);
     assert_eq!(
         routes.lock().unwrap().drain(..).collect::<Vec<_>>(),
         [r#"POST /api/cli/run/cluster_rename {"input":{"name":"beta"}}"#]
@@ -1850,19 +1850,11 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "output of a command run on the Server over SSH",
     ),
     (
-        "PublishError::AgentRefused.path",
-        "a command path Cloud published",
-    ),
-    (
         "PublishError::Cache.path",
         "a file Ployz keeps beside its config",
     ),
     ("PublishError::Gone.path", "a command path Cloud published"),
     ("PublishError::Malformed.reason", "text Cloud sent"),
-    (
-        "PublishError::NeedsTerminal.path",
-        "a command path Cloud published",
-    ),
     ("PublishError::Unavailable.0", "text Cloud sent"),
     (
         "PushError::BuildIncomplete.image",

@@ -41,8 +41,12 @@ pub(super) fn command(command: Command) -> Command {
              them by default",
         ),
     )
-    .arg(crate::cli::volume_acceptance())
-    .arg(crate::cli::reviewed_version())
+    .arg(crate::cli::yes(
+        "Sign without asking, as deploy --yes does, and delete the data of any Volume this \
+         deploy deletes",
+    ))
+    .arg(crate::cli::volume_acceptance().hide(true))
+    .arg(crate::cli::reviewed_version().hide(true))
     .arg(crate::cli::approval())
 }
 

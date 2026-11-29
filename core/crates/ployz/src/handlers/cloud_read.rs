@@ -50,7 +50,6 @@ fn refusable<T: DeserializeOwned>(
     Ok(super::runtime()?.block_on(cloud::account::agent_call(
         credential,
         &cloud::account::CloudCall::Ask(query),
-        None,
     )))
 }
 

@@ -32,7 +32,6 @@ use ployz_store::{
 };
 
 use super::{Error, config_path, leaf_matches, required, runtime};
-use crate::approval::{self, Asked};
 use crate::cloud;
 use crate::cloud::account::{Credential, StoreCallError, StoreClient};
 pub(crate) use crate::cloud::account::{LOCAL_ORGANIZATION, local_mode};
@@ -103,13 +102,8 @@ impl Backend {
         }
     }
 
-    fn write<C: Tell>(
-        &self,
-        command: &C,
-        trusted: &Trusted,
-        approval: Option<&str>,
-    ) -> Result<C::Written, StoreCallError> {
-        self.call(self.client().write(command, trusted, approval))
+    fn write<C: Tell>(&self, command: &C, trusted: &Trusted) -> Result<C::Written, StoreCallError> {
+        self.call(self.client().write(command, trusted))
     }
 }
 
@@ -121,8 +115,6 @@ pub(crate) struct Store<'m> {
     matches: &'m ArgMatches,
     /// What this command's retry gives beyond its command line, as `--confirm NAME`.
     retry_sets: Vec<(&'static str, String)>,
-    /// This run reads secrets from stdin, so its approval retry asks for a new approval.
-    secrets: bool,
 }
 
 impl<'m> Store<'m> {
@@ -133,20 +125,12 @@ impl<'m> Store<'m> {
             root,
             matches: leaf_matches(root),
             retry_sets: Vec::new(),
-            secrets: false,
         }
     }
 
     /// The subcommand words of this command, `deploy`.
     pub(crate) fn command_path(&self) -> String {
         crate::cli::command_path(self.root)
-    }
-
-    /// Mark this run as reading secrets from stdin (`env sync --value`): a retry can't
-    /// repeat them, so its approval retry names no approval and asks for a new one.
-    pub(crate) const fn reads_secrets(mut self, secrets: bool) -> Self {
-        self.secrets = secrets;
-        self
     }
 
     /// Have this command's retry give `id` the value `value`, as a `--confirm` the
@@ -197,7 +181,7 @@ impl<'m> Store<'m> {
         command: &C,
         check: &[&str],
     ) -> Result<C::Written, StoreCallError> {
-        self.approved(command, &Trusted::default(), Some(check))
+        self.applied(command, &Trusted::default(), Some(check))
     }
 
     pub(crate) fn try_edit(&self, edit: &Edit) -> Result<Edited, StoreCallError> {
@@ -215,52 +199,84 @@ impl<'m> Store<'m> {
             regions,
             ..Trusted::default()
         };
-        self.approved(edit, &trusted, Some(&["diff"]))
+        self.applied(edit, &trusted, Some(&["diff"]))
     }
 
-    /// Apply `command`, asking for approval when Cloud does. A write Cloud took but
-    /// never answered names `check`, the read that shows whether it applied.
-    fn approved<C: Tell>(
+    /// Apply `command`. A write Cloud took but never answered names `check`, the read
+    /// that shows whether it applied.
+    fn applied<C: Tell>(
         &self,
         command: &C,
         trusted: &Trusted,
         check: Option<&[&str]>,
     ) -> Result<C::Written, StoreCallError> {
-        let mut approval = self
-            .matches
-            .try_get_one::<String>("approval")
-            .ok()
-            .flatten()
-            .cloned();
-        let mut said_yes = approval.is_some();
+        match self.backend.write(command, trusted) {
+            Err(StoreCallError::Cloud(error @ LoginError::Unanswered { .. })) => {
+                let check = check.map(|check| Hint::Inspect(next(self.matches, check)));
+                Err(StoreCallError::Stopped(Error::from(error).hint(check)))
+            }
+            written => written,
+        }
+    }
+
+    /// Run `write` accepting the loss of `accepted`'s Volumes at its version. When the
+    /// Store refuses to delete Volume data nobody accepted, a person says yes to exactly
+    /// what it lists: at the prompt, or with `--yes`, and the write runs again accepting
+    /// that, at the version the Store showed it at. A plan that moved since asks again.
+    /// What `--accept-volume-loss` and `--expect-version` name binds the yes to those
+    /// Volumes and that version, so a plan that moved past them is refused. Without a
+    /// yes, the refusal names the command with the loss and version it showed.
+    pub(crate) fn confirming<T>(
+        &self,
+        mut accepted: (Vec<ployz_store::VolumeName>, Option<String>),
+        mut write: impl FnMut(Vec<ployz_store::VolumeName>, Option<String>) -> Result<T, StoreCallError>,
+    ) -> Result<T, StoreCallError> {
+        let named = accepted.clone();
         loop {
-            let refused = match self.backend.write(command, trusted, approval.as_deref()) {
-                Err(StoreCallError::Refused(refused)) => refused,
-                Err(StoreCallError::Cloud(error @ LoginError::Unanswered { .. })) => {
-                    let check = check.map(|check| Hint::Inspect(next(self.matches, check)));
-                    return Err(StoreCallError::Stopped(Error::from(error).hint(check)));
+            let refused = match write(accepted.0, accepted.1.clone()) {
+                Err(StoreCallError::Refused(refused))
+                    if refused.code == ployz_core::RpcErrorCode::ConfirmationRequired =>
+                {
+                    refused
                 }
                 written => return written,
             };
-            let (Backend::Cloud(..), Some(asked), false) =
-                (&self.backend, Asked::of(&refused), crate::ui::json())
+            let confirmation = ployz_agent_tools::Confirmation::of(&refused.details);
+            let names: Vec<ployz_store::VolumeName> = refusal::accepted_names(&confirmation)
+                .iter()
+                .filter_map(|name| ployz_store::VolumeName::parse(name).ok())
+                .collect();
+            let Some(version) = confirmation
+                .version
+                .filter(|version| !names.is_empty() && accepted.1.as_ref() != Some(version))
             else {
                 return Err(StoreCallError::Refused(refused));
             };
-            let verb = asked.verb(
-                ployz_store::Command::decode(command.to_command())
-                    .ok()
-                    .as_ref(),
-            );
-            if said_yes {
-                return Err(StoreCallError::Stopped(approval::moved(verb, refused)));
+            let bound = !named.0.is_empty() || named.1.is_some();
+            let covered = named.1.is_none() && names.iter().all(|name| named.0.contains(name));
+            if bound {
+                if !covered || accepted.1.is_some() {
+                    return Err(StoreCallError::Refused(refused));
+                }
+            } else if !crate::yes::said(self.matches) {
+                if !crate::ui::can_prompt() {
+                    return Err(StoreCallError::Refused(refused));
+                }
+                let listed = names
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                crate::yes::ask(
+                    self.matches,
+                    std::slice::from_ref(&refused.message),
+                    &format!("Delete the data of {listed}?"),
+                    "Nothing deleted.",
+                    self.again(),
+                )
+                .map_err(StoreCallError::Stopped)?;
             }
-            approval = Some(approval::settle(
-                verb,
-                &asked,
-                self.approving(asked.digest()),
-            )?);
-            said_yes = true;
+            accepted = (names, Some(version));
         }
     }
 
@@ -274,7 +290,7 @@ impl<'m> Store<'m> {
             }])?,
             Backend::Cloud(..) => None,
         };
-        self.approved(
+        self.applied(
             publish,
             &Trusted {
                 volumes,
@@ -309,7 +325,7 @@ impl<'m> Store<'m> {
             }])?,
             _ => None,
         };
-        self.approved(
+        self.applied(
             admit,
             &Trusted {
                 volumes,
@@ -336,7 +352,7 @@ impl<'m> Store<'m> {
             }
             Backend::Cloud(..) => None,
         };
-        self.approved(
+        self.applied(
             remove,
             &Trusted {
                 volumes,
@@ -581,7 +597,6 @@ pub(crate) fn reachable(root: &ArgMatches) -> Result<Option<Store<'_>>, Error> {
         root,
         matches,
         retry_sets: Vec::new(),
-        secrets: false,
     }))
 }
 

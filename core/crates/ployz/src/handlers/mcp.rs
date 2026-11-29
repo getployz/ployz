@@ -278,19 +278,17 @@ impl Backend<'_> {
             (_, Ask::Store(query)) => called(self.client().read_json(query).await),
             (Self::Local(..), Ask::Cloud(_)) => Err(cloud_only()),
             (Self::Cloud(cloud), Ask::Cloud(query)) => called(
-                cloud::account::agent_call(&cloud.credential, &CloudCall::Ask(query.clone()), None)
-                    .await,
+                cloud::account::agent_call(&cloud.credential, &CloudCall::Ask(query.clone())).await,
             ),
         }
     }
 
     async fn write(&self, write: &Write) -> Result<Value, RpcError> {
         match (self, write) {
-            (_, Write::Store(command)) => written(self.client().write_json(command, None).await),
+            (_, Write::Store(command)) => written(self.client().write_json(command).await),
             (Self::Local(..), Write::Act(_)) => Err(cloud_only()),
             (Self::Cloud(cloud), Write::Act(act)) => written(
-                cloud::account::agent_call(&cloud.credential, &CloudCall::Act(act.clone()), None)
-                    .await,
+                cloud::account::agent_call(&cloud.credential, &CloudCall::Act(act.clone())).await,
             ),
         }
     }
@@ -558,7 +556,6 @@ impl Server {
             Via::Agent,
             tool,
             Value::Object(input),
-            None,
             key.as_str(),
         );
         let until = Instant::now() + self.deadline;

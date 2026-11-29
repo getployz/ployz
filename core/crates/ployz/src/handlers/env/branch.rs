@@ -68,13 +68,6 @@ fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static str {
 /// `--plan` shows them and syncs nothing.
 pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
-    let secrets = !super::super::string_values(matches, "value").is_empty();
-    if secrets && matches.get_one::<String>("approval").is_some() {
-        return Err(Error::usage(
-            "Expected --approval without --value: a yes can't carry secrets given again on \
-             stdin. Run the sync without --approval and without --json: it asks yes or no.",
-        ));
-    }
     let query = SyncQuery {
         from: EnvironmentRef {
             project: project(matches)?,
@@ -82,7 +75,7 @@ pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
         },
         into: store::environment(matches)?,
     };
-    let store = store(root)?.reads_secrets(secrets);
+    let store = store(root)?;
     let view = store.read(&query)?;
     let rows = picked(matches, &view)?;
     if matches.get_flag("plan") || rows.is_empty() {

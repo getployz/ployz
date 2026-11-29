@@ -52,11 +52,6 @@ const CLOUD_CONTRACT: &[(&str, &str, &str)] = &[
     ),
     ("VIA_HEADER", "\"x-ployz-via\"", "\"x-ployz-via\""),
     (
-        "APPROVAL_HEADER",
-        "\"x-ployz-approval\"",
-        "\"x-ployz-approval\"",
-    ),
-    (
         "REQUEST_KEY_HEADER",
         "\"x-ployz-request-key\"",
         "\"x-ployz-request-key\"",

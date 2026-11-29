@@ -289,7 +289,7 @@ fn expected_args(entry: &Value) -> Vec<String> {
         })
         .collect();
     if entry["gate"] == "ask" {
-        args.push("--approval".to_owned());
+        args.push("--yes".to_owned());
     }
     args.sort();
     args

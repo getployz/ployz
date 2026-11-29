@@ -267,7 +267,6 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
         ("UPLOAD_LIMIT", Number(contract::UPLOAD_LIMIT as i128)),
         ("REVISION_HEADER", Text(contract::REVISION_HEADER)),
         ("VIA_HEADER", Text(contract::VIA_HEADER)),
-        ("APPROVAL_HEADER", Text(contract::APPROVAL_HEADER)),
         ("REQUEST_KEY_HEADER", Text(contract::REQUEST_KEY_HEADER)),
         ("AGENT_HEADER", Text(contract::AGENT_HEADER)),
         ("ERROR_CODE_HEADER", Text(contract::ERROR_CODE_HEADER)),

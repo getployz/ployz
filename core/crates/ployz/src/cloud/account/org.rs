@@ -5,7 +5,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    calls::{approved_answer, call},
+    calls::{call, cli_answer},
     credential::Credential,
     reply::{StoreCallError, answer},
     token::ServerClears,
@@ -145,22 +145,13 @@ pub(crate) struct OrganizationRemoval {
 /// # Errors
 ///
 /// Returns Cloud's refusal (`conflict` while it has a Project, `invalid_argument`
-/// for another Organization than the credential's, `approval_required` until a human
-/// approves it), or a Cloud failure.
+/// for another Organization than the credential's), or a Cloud failure.
 pub(crate) async fn remove_organization(
     credential: &Credential,
     id: &str,
-    approval: Option<&str>,
 ) -> Result<OrganizationRemoval, StoreCallError> {
     let path = format!("organizations/{id}");
-    approved_answer(
-        credential,
-        Method::DELETE,
-        &path,
-        &serde_json::json!({}),
-        approval,
-    )
-    .await
+    cli_answer(credential, Method::DELETE, &path, &serde_json::json!({})).await
 }
 
 #[cfg(test)]

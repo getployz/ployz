@@ -232,12 +232,6 @@ impl Rerun {
         self
     }
 
-    /// Whether the command line parses: a change clap's rules refuse, such as a flag that
-    /// conflicts with one given, leaves a line no one can run.
-    pub(crate) fn parses(&self) -> bool {
-        self.tree.clone().try_get_matches_from(self.words()).is_ok()
-    }
-
     /// The command line, quoted to paste into a shell.
     pub(crate) fn line(&self) -> String {
         let words = self.words();

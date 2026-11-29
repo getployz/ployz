@@ -4,14 +4,12 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{Error, leaf_matches, route, runtime};
-use crate::approval;
 use crate::cli::{base, positional};
 use crate::cloud::account::Credential;
 use crate::cloud::http::Via;
 use crate::cluster::name::{parse, read, set};
 use crate::published;
 use crate::ui;
-use ployz_store::OperationVerb;
 
 pub(crate) fn group(command: Command) -> Command {
     command.about("Name the Cluster")
@@ -19,13 +17,14 @@ pub(crate) fn group(command: Command) -> Command {
 
 pub(crate) fn name_command(command: Command) -> Command {
     base(command, "Show or set the Cluster's name")
-        .long_about("Show or set the Cluster's name. A rename changes every Service's long private address, such as db.prod.acme.ployz.internal. Through Ployz Cloud, a rename asks for an Approval first.")
+        .long_about("Show or set the Cluster's name. A rename changes every Service's long private address, such as db.prod.acme.ployz.internal. Through Ployz Cloud, a rename asks yes or no first; --yes skips the ask.")
         .after_help(concat!(
             "Examples:\n",
             "  ployz cluster name\n",
             "  ployz cluster name acme"
         ))
         .arg(positional("name", false).help("The new name, such as acme"))
+        .arg(crate::cli::yes("Rename without asking"))
         .arg(crate::cli::approval())
 }
 
@@ -79,26 +78,28 @@ fn through_cloud(
     credential: &Credential,
     name: &ClusterName,
 ) -> Result<(), Error> {
-    let ran = approval::approved(
-        runtime,
-        OperationVerb::SetClusterName,
-        leaf_matches(root).get_one::<String>("approval").cloned(),
-        &crate::cli::Rerun::again(root),
-        async |approval| {
-            let key = uuid::Uuid::new_v4().to_string();
-            let input = json!({ "name": name.as_str() });
-            published::run_on(
-                credential,
-                Via::Cli,
-                "cluster_rename",
-                input,
-                approval,
-                &key,
-            )
-            .await
-            .0
-        },
+    crate::yes::ask(
+        leaf_matches(root),
+        &[format!(
+            "Private addresses change to {}. The old ones stop working.",
+            ployz_core::domain::private_dns::alias_wildcard(name.as_str())
+        )],
+        &format!("Rename the Cluster to {name}?"),
+        "Nothing renamed.",
+        crate::cli::Rerun::again(root),
     )?;
+    let key = uuid::Uuid::new_v4().to_string();
+    let input = json!({ "name": name.as_str() });
+    let ran = runtime
+        .block_on(published::run_on(
+            credential,
+            Via::Cli,
+            "cluster_rename",
+            input,
+            &key,
+        ))
+        .0
+        .map_err(Error::from)?;
     let named = Named {
         cluster: ClusterNamed {
             name: Some(name.clone()),

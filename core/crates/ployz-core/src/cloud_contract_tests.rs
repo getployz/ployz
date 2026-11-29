@@ -7,7 +7,6 @@ fn every_value_is_frozen_by_release() {
     assert_eq!(UPLOAD_LIMIT, 99_614_720);
     assert_eq!(REVISION_HEADER, "x-ployz-manifest");
     assert_eq!(VIA_HEADER, "x-ployz-via");
-    assert_eq!(APPROVAL_HEADER, "x-ployz-approval");
     assert_eq!(REQUEST_KEY_HEADER, "x-ployz-request-key");
     assert_eq!(AGENT_HEADER, "x-ployz-agent");
     assert_eq!(ERROR_CODE_HEADER, "Ployz-Error-Code");

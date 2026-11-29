@@ -10,16 +10,15 @@ use std::time::Duration;
 use clap::{ArgMatches, Command};
 use ployz_core::{Hint, MachineName, ProvisionedVolumeMaximumBytes, RpcErrorCode};
 use ployz_store::{
-    EnvironmentId, EnvironmentName, EnvironmentSummary, OperationVerb, ProjectName, VolumeId,
-    VolumeName, VolumeQuery, VolumeView, VolumesQuery,
+    EnvironmentId, EnvironmentName, EnvironmentSummary, ProjectName, VolumeId, VolumeName,
+    VolumeQuery, VolumeView, VolumesQuery,
 };
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
 use super::super::store::{self, Backend};
 use super::super::{Error, leaf_matches};
-use crate::approval::{self, Asked};
-use crate::cli::{Rerun, approval as approval_arg, positional, switch, value};
+use crate::cli::{approval as approval_arg, positional, switch, value};
 use crate::cloud::account::{Credential, StoreCallError};
 use crate::ui::{Cell, Fields, Table, Tone};
 
@@ -242,16 +241,25 @@ impl RunAsk {
         }
     }
 
-    /// The approval's verb and the command that asks again for this run, up to `--approval`.
-    fn verb(&self) -> OperationVerb {
+    /// What a person says yes to before a run that can delete data or writes starts:
+    /// what it does, then the question. None for a run that only copies or grows.
+    fn asks(&self, volume: &VolumeName) -> Option<(String, String)> {
         match self {
-            Self::DeleteMirror { .. } | Self::DeleteOldCopy { .. } => OperationVerb::RemoveMirror,
-            Self::Release => OperationVerb::Release,
-            Self::Move { .. } => OperationVerb::Move,
-            Self::Restore { .. } => OperationVerb::Restore,
-            Self::Resize { .. } => OperationVerb::Resize,
-            Self::Mirror { .. } => OperationVerb::Mirror,
-            Self::Sync { .. } => OperationVerb::Sync,
+            Self::DeleteMirror { slot, .. } | Self::DeleteOldCopy { slot, .. } => Some((
+                format!("Its data on {slot} will be lost."),
+                format!("Delete Mirror {}?", MirrorName::new(volume, slot)),
+            )),
+            Self::Release => Some((
+                "What uses it restarts, and a copy it no longer needs is deleted.".to_owned(),
+                format!("Release Volume {volume}?"),
+            )),
+            Self::Restore { from } => Some((
+                format!("Writes since {from}'s last sync will be lost."),
+                format!("Restore Volume {volume} from {from}?"),
+            )),
+            Self::Mirror { .. } | Self::Sync { .. } | Self::Move { .. } | Self::Resize { .. } => {
+                None
+            }
         }
     }
 }
@@ -334,21 +342,19 @@ pub(crate) struct Runs {
     pub(crate) runs: Vec<VolumeRun>,
 }
 
-/// Have Cloud start `request` on Volume `volume`, carrying `approval` when Cloud asked for one.
+/// Have Cloud start `request` on Volume `volume`.
 pub(crate) async fn start(
     credential: &Credential,
     volume: &VolumeId,
     request: &RunRequest,
-    approval: Option<&str>,
 ) -> Result<VolumeRun, StoreCallError> {
     let body = serde_json::to_value(request)
         .map_err(|error| crate::cloud::login::LoginError::Reply(error.to_string()))?;
-    let started: OneRun = cloud::account::approved_answer(
+    let started: OneRun = cloud::account::cli_answer(
         credential,
         Method::POST,
         &format!("volumes/{volume}/runs"),
         &body,
-        approval,
     )
     .await?;
     Ok(started.run)
@@ -453,6 +459,7 @@ pub(crate) fn remove_mirror_command(command: Command) -> Command {
         .arg(switch("if-old-copy", None).help(
             "Delete it only while it is an old copy a move left; refused once it is the live Mirror",
         ))
+        .arg(crate::cli::yes("Delete without asking"))
         .arg(approval_arg())
         .arg(wait_flag())
 }
@@ -487,6 +494,7 @@ pub(crate) fn release_command(command: Command) -> Command {
             .about("Stop what runs on a Volume and start its Service again where it was; a Move past its handover finishes there (Ployz Cloud)"),
     )
     .arg(positional("volume", true).help("Volume name"))
+    .arg(crate::cli::yes("Release without asking"))
     .arg(approval_arg())
     .arg(wait_flag())
 }
@@ -502,6 +510,7 @@ pub(crate) fn restore_command(command: Command) -> Command {
             .required(true)
             .help("The Server whose copy becomes the writer; it must hold the Volume's only copy"),
     )
+    .arg(crate::cli::yes("Restore without asking"))
     .arg(approval_arg())
     .arg(wait_flag())
 }
@@ -716,6 +725,15 @@ fn request(
     let matches = leaf_matches(root);
     let (runtime, credential) = cloud(store.backend())?;
     let started = ask.started(volume);
+    if let Some((does, question)) = ask.asks(volume) {
+        crate::yes::ask(
+            matches,
+            &[does],
+            &question,
+            "Nothing started.",
+            store.again(),
+        )?;
+    }
     let asked = RunRequest {
         environment: RunEnvironment {
             project: found.environment.project,
@@ -723,14 +741,7 @@ fn request(
         },
         ask,
     };
-    let run = match approved(
-        runtime,
-        credential,
-        matches,
-        &found.volume_id,
-        &asked,
-        &store.again(),
-    )? {
+    let run = match runtime.block_on(start(credential, &found.volume_id, &asked)) {
         Ok(run) => run,
         Err(error) => {
             return Err(predates_if_old_copy(&asked.ask, &error)
@@ -763,30 +774,6 @@ fn request(
 #[derive(Serialize)]
 pub(super) struct Started<'a> {
     pub(super) run: &'a VolumeRun,
-}
-
-/// Start `asked`, settling an approval Cloud asks for first. Only `approval_required` leaves
-/// the outer result; every other refusal comes back inner, for this command's own hints.
-fn approved(
-    runtime: &tokio::runtime::Runtime,
-    credential: &Credential,
-    matches: &ArgMatches,
-    volume_id: &VolumeId,
-    asked: &RunRequest,
-    again: &Rerun,
-) -> Result<Result<VolumeRun, StoreCallError>, Error> {
-    approval::approved(
-        runtime,
-        asked.ask.verb(),
-        matches.get_one::<String>("approval").cloned(),
-        again,
-        async |approval| match start(credential, volume_id, asked, approval).await {
-            Err(StoreCallError::Refused(refusal)) if Asked::of(&refusal).is_some() => {
-                Err(StoreCallError::Refused(refusal))
-            }
-            other => Ok(other),
-        },
-    )
 }
 
 pub(super) fn ended(run: &VolumeRun, started: &str, follow: String) -> Result<(), Error> {
