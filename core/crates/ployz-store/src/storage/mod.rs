@@ -160,11 +160,13 @@ const MIGRATIONS: &[(&str, Step)] = &[
     ),
     (
         "0029_scrub_sealed_bases",
-        Step::Rust(|tx, _| crate::seal_scrub::backfill::scrub_every_base(tx).map(|()| None)),
+        // What Branches were made with went with 0064_environments_stand_alone.
+        Step::Rust(|_, _| Ok(None)),
     ),
     (
         "0030_scrub_sealed_arrivals",
-        Step::Rust(|tx, _| crate::seal_scrub::backfill::scrub_every_base(tx).map(|()| None)),
+        // What Branches were made with went with 0064_environments_stand_alone.
+        Step::Rust(|_, _| Ok(None)),
     ),
     (
         "0031_scrub_sealed_history",
@@ -404,6 +406,17 @@ const MIGRATIONS: &[(&str, Step)] = &[
     (
         "0063_sync_gone",
         Step::Sql(include_str!("migrations/0063_sync_gone.sql")),
+    ),
+    (
+        // Every Branch stands alone: it remembers its Parent's name as `copied_from`, a
+        // preview its start-from, and each Live Node it read becomes a staged plain
+        // value. Then the Branch table and Own Copies' sources go.
+        "0064_environments_stand_alone",
+        Step::Rust(|tx, _| {
+            crate::stand_alone::migrate(tx)?;
+            tx.batch(include_str!("migrations/0064_environments_stand_alone.sql"))?;
+            Ok(None)
+        }),
     ),
 ];
 

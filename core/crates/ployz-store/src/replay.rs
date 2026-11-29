@@ -11,8 +11,8 @@ use crate::error::conflict;
 use crate::id::ProjectId;
 use crate::storage::Tx;
 use crate::{
-    Actor, Branched, CreateBranch, CreateEnvironment, DeploymentSummary, EnvironmentCreated,
-    EnvironmentId, EnvironmentRef, RpcError, scope,
+    Actor, CreateEnvironment, DeploymentSummary, EnvironmentCreated, EnvironmentId, EnvironmentRef,
+    RpcError, scope,
 };
 use ployz_core::RpcErrorCode;
 
@@ -88,18 +88,6 @@ pub(crate) fn admit(
         Admit::Retry(_) => return Ok(()),
     };
     environment(tx, who, at, Some(&first.environment_id), id)
-}
-
-/// The Branch must still hang off the Environment `from` names now, while it is open.
-pub(crate) fn branch(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    c: &CreateBranch,
-    first: &Branched,
-    id: &str,
-) -> Result<(), RpcError> {
-    let parent = crate::branch::row(tx, &first.branch.environment.id)?.map(|row| row.parent);
-    environment(tx, who, &c.from, parent.as_ref(), id)
 }
 
 pub(crate) fn project(

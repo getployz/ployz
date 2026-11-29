@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ployz_core::config::{
     Applied, Arrives, Cell, Cells, ConfigError, EncryptedSecretValue, Hostnames, NodeRef, Plan,
     PlannedRow, Policy, RowId, SavedEnvironmentIntent, SealedCell, SealedSecret, SecretCiphertext,
-    Sides, Verdict, Way, Why, name_of, parse_environment_intent, plan, put,
+    Sides, Verdict, Way, name_of, parse_environment_intent, plan, put,
 };
 use serde_json::{Value, json};
 
@@ -132,7 +132,7 @@ fn reid(mut env: Value, seed: u32) -> Value {
     env
 }
 
-/// An Own Copy of api, web and the Volume, using worker live and leaving cache out.
+/// A copy of api, web and the Volume, leaving worker and cache out.
 fn branch() -> Value {
     let mut env = reid(parent(), 0xc000_0000);
     env["environmentSlug"] = json!("pr-7");
@@ -193,7 +193,6 @@ fn ids(rows: &[String]) -> BTreeSet<RowId> {
 
 #[derive(Default)]
 struct Opts {
-    live: Vec<&'static str>,
     /// Defaults to a Branch (`-pr-7`) syncing into its Parent.
     hostnames: Option<(&'static str, &'static str)>,
 }
@@ -209,10 +208,7 @@ fn compare_with(from: &Value, into: &Value, way: Way, opts: Opts) -> Plan {
                 into: suffix_into.to_owned(),
             },
         },
-        &Policy {
-            way,
-            live: opts.live.iter().map(|l| (*l).to_owned()).collect(),
-        },
+        &Policy::new(way),
     )
 }
 
@@ -360,7 +356,6 @@ fn own_copy_with_fresh_ids_has_only_meant_to_differ_rows() {
         summary(&plan),
         [
             format!("{API}:routes differ custom_domain"),
-            format!("{WORKER}:node differ live"),
             format!("{DATA}:data differ data"),
         ]
     );
@@ -442,14 +437,14 @@ fn the_policy_table_per_way() {
     let start = "startCommand AsIs";
     // Sync: removals and the receiver's secrets stay; a new secret needs its value.
     assert_eq!(verdicts(Way::Sync), [start, "variables.NEW NeedsValue"]);
-    // Copy: everything as it is, over the receiver's secret too.
+    // Copy: everything as it is, but a secret arrives without its value.
     assert_eq!(
         verdicts(Way::Copy),
         [
             start,
-            "variables.NEW AsIs",
+            "variables.NEW NeedsValue",
             "variables.PLAIN AsIs",
-            "variables.TOKEN AsIs"
+            "variables.TOKEN NeedsValue"
         ]
     );
 }
@@ -638,24 +633,6 @@ fn a_copy_sees_a_secret_lose_or_get_its_value() {
     }
 }
 
-#[test]
-fn a_sync_into_a_branch_marks_its_live_nodes_live_and_offers_the_rest() {
-    let opts = Opts {
-        live: vec![WORKER],
-        hostnames: Some(("", "-pr-7")),
-    };
-    let plan = compare_with(&parent(), &branch(), Way::Sync, opts);
-    assert_eq!(
-        summary(&plan),
-        [
-            format!("{API}:routes differ custom_domain"),
-            format!("{WORKER}:node differ live"),
-            format!("{CACHE}:node move"),
-            format!("{DATA}:data differ data"),
-        ]
-    );
-}
-
 /// `from` with setting, mount, Volume and variable changes for the pick table.
 fn changed_branch() -> Value {
     let mut from = branch();
@@ -739,11 +716,6 @@ fn a_sync_lands_its_picks_and_advances_the_base_by_exactly_them() {
     );
     assert_eq!(next["services"].as_array().unwrap().len(), 4);
 
-    let base = json_of(&applied.base);
-    assert!(
-        !base.to_string().contains("cipher"),
-        "base holds sealed material"
-    );
     let again = summary(&compare(&from, &next, Way::Sync));
     for settled in [
         "startCommand",
@@ -769,8 +741,8 @@ fn a_sync_lands_its_picks_and_advances_the_base_by_exactly_them() {
 
     let mut carried = next_of(&compare(&from, &into, Way::Copy), &table_picks());
     assert_eq!(
-        var(&mut carried, API, "NEW_SECRET")["value"]["encryptedValue"]["ciphertext"],
-        "branch-cipher"
+        var(&mut carried, API, "NEW_SECRET")["value"],
+        json!({"kind": "secret_without_value"})
     );
 }
 
@@ -781,7 +753,7 @@ fn bad_picks_are_refused() {
         (format!("{API}:cpuLimit"), "Unknown change"),
         (format!("{API}:routes"), "Change is meant to differ"),
         (format!("{DATA}:data"), "Change is meant to differ"),
-        (format!("{WORKER}:node"), "Change is meant to differ"),
+        (format!("{WORKER}:node"), "Unknown change"),
     ] {
         let error = land(&plan, std::slice::from_ref(&pick)).unwrap_err();
         assert_eq!(
@@ -866,7 +838,6 @@ fn a_source_of_another_kind_switches_the_source() {
 /// Each picked node with every row under it, as the Store creates a Branch.
 fn create(parent: &Value, nodes: &[&str], suffix: &'static str) -> Result<Applied, ConfigError> {
     let opts = Opts {
-        live: vec![WORKER],
         hostnames: Some(("", suffix)),
     };
     let plan = compare_with(parent, &empty("pr-7"), Way::Copy, opts);
@@ -882,7 +853,7 @@ fn create(parent: &Value, nodes: &[&str], suffix: &'static str) -> Result<Applie
 }
 
 #[test]
-fn create_copies_picked_nodes_with_fresh_ids_and_the_branch_naming() {
+fn a_copy_lands_picked_nodes_with_fresh_ids_its_naming_and_no_sealed_bytes() {
     let parent = parent();
     let applied = create(&parent, &[API, WEB, DATA], "-pr-7").unwrap();
     let next = json_of(&applied.next);
@@ -915,7 +886,7 @@ fn create_copies_picked_nodes_with_fresh_ids_and_the_branch_naming() {
     assert_eq!(
         next["services"].as_array().unwrap().len(),
         2,
-        "worker is live, cache left out"
+        "worker and cache left out"
     );
     assert_eq!(api["config"]["routes"], json!([]));
     assert_eq!(api["config"]["managedHostnames"][0]["prefix"], "api-pr-7");
@@ -929,25 +900,17 @@ fn create_copies_picked_nodes_with_fresh_ids_and_the_branch_naming() {
     );
     let token = find(&api["variables"], "key", "TOKEN");
     assert_eq!(
-        token["value"]["encryptedValue"]["ciphertext"],
-        "parent-cipher"
+        token["value"],
+        json!({"kind": "secret_without_value"}),
+        "a copy never carries a sealed value's bytes"
+    );
+    assert!(!next.to_string().contains("parent-cipher"));
+    assert_eq!(
+        applied.waiting,
+        [format!("{API}:variables.TOKEN").parse().unwrap()]
     );
     let url = find(&api["variables"], "key", "WORKER_URL");
     assert_eq!(url["value"]["parts"][0]["owner"]["lineageId"], WORKER);
-
-    let base = json_of(&applied.base);
-    let lineages: Vec<_> = base["services"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["lineageId"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        lineages,
-        [API, WEB, CACHE],
-        "the Parent minus what the Branch uses live"
-    );
-    assert!(!base.to_string().contains("cipher"));
 
     let again = create(&parent, &[API, WEB, DATA], "-pr-7");
     assert_ne!(
@@ -957,16 +920,9 @@ fn create_copies_picked_nodes_with_fresh_ids_and_the_branch_naming() {
 }
 
 #[test]
-fn empty_picks_apply_nothing_but_still_create_the_base() {
+fn empty_picks_apply_nothing() {
     let applied = create(&parent(), &[], "-pr-7").unwrap();
     assert!(applied.next.services.is_empty());
-    let lineages: Vec<_> = applied
-        .base
-        .services
-        .iter()
-        .map(|s| s.lineage_id.as_str())
-        .collect();
-    assert_eq!(lineages, [API, WEB, CACHE]);
 }
 
 #[test]
@@ -1103,27 +1059,17 @@ fn a_sync_into_a_branch_introduces_parent_services_with_its_naming() {
     let mut mail = image(0xb000_0000, 60, JOBS, "mail");
     mail["config"]["managedHostnames"] = json!([{"prefix": "mail", "targetPort": null}]);
     from["services"].as_array_mut().unwrap().push(mail);
-    let sync = |live: Vec<&'static str>| {
-        let opts = Opts {
-            live,
-            hostnames: Some(("", "-pr-7")),
-        };
-        compare_with(&from, &branch(), Way::Sync, opts)
+    let opts = Opts {
+        hostnames: Some(("", "-pr-7")),
     };
-    let plan = sync(vec![WORKER]);
+    let plan = compare_with(&from, &branch(), Way::Sync, opts);
     let next = next_of(&plan, &[format!("{JOBS}:node")]);
     let mail = find(&next["services"], "lineageId", JOBS);
     assert_eq!(mail["config"]["managedHostnames"][0]["prefix"], "mail-pr-7");
     assert_has(
         &summary(&plan),
-        &[
-            format!("{CACHE}:node move"),
-            format!("{WORKER}:node differ live"),
-        ],
+        &[format!("{CACHE}:node move"), format!("{WORKER}:node move")],
     );
-    // A lineage no longer used live is offered as an introduction.
-    let plan = sync(vec![]);
-    assert!(summary(&plan).contains(&format!("{WORKER}:node move")));
     let next = next_of(&plan, &[format!("{WORKER}:node")]);
     find(&next["services"], "lineageId", WORKER);
 }
@@ -1252,11 +1198,12 @@ fn without(mut env: Value, lineage: &str) -> Value {
 }
 
 #[test]
-fn a_removed_node_the_sender_still_uses_differs_as_live() {
+fn a_sync_never_removes_a_node_the_sender_lacks() {
     let from = without(production(), WORKER);
     let plan = compare(&from, &production(), Way::Sync);
-    assert_eq!(
-        row(&plan, &format!("{WORKER}:node")).verdict,
-        Verdict::Differs(Why::Live)
+    assert!(
+        !summary(&plan)
+            .iter()
+            .any(|row| row.starts_with(&format!("{WORKER}:node")))
     );
 }

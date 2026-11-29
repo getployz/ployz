@@ -57,7 +57,7 @@ pub struct RenameProject {
     pub name: ProjectName,
 }
 
-/// Create an empty Environment in a Project.
+/// Create an Environment in a Project: a Copy of another of its Environments, or Empty.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CreateEnvironment {
@@ -74,12 +74,32 @@ pub struct CreateEnvironment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
     pub region: Option<Region>,
+    /// Copy this Environment of the Project: its Services, Volumes, Configs, settings
+    /// and plain variables arrive as staged changes to review and deploy, and each
+    /// sealed variable arrives Not set. The new one keeps its name only as a label,
+    /// and runs its own Services with empty data. Omitted makes it Empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<EnvironmentName>,
 }
 
-/// The new, empty Environment.
+/// The new Environment, and what a Copy staged in it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct EnvironmentCreated {
     pub environment: EnvironmentSummary,
+    /// The Environment it was copied from; none for an Empty one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub copied_from: Option<EnvironmentName>,
+    /// The nodes a Copy staged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::NodeName>>", optional)]
+    pub staged: Vec<crate::NodeName>,
+    /// Its sealed variables that arrived Not set: a Deploy leaves each out until
+    /// someone sets it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::review::history::NotSetVariable>>", optional)]
+    pub not_set: Vec<crate::review::history::NotSetVariable>,
 }
 
 /// Refuse `name` when another Project of the Organization has it.
@@ -176,15 +196,71 @@ pub(crate) fn create_environment(
         ));
     }
     refuse_unseen_region(create.region.as_ref(), trusted)?;
-    let environment = insert_environment(
-        tx,
-        who,
-        &project,
-        &create.id,
-        create.name.clone(),
-        create.region.clone(),
+    let source = match &create.from {
+        Some(from) => {
+            let source = scope::lock(
+                tx,
+                who,
+                &scope::EnvironmentRef {
+                    project: Some(project.name.clone()),
+                    environment: Some(from.clone()),
+                },
+            )?;
+            crate::removal::marked(tx, &source)?;
+            Some(source)
+        }
+        None => None,
+    };
+    match source {
+        Some(source) => copy_into(
+            tx,
+            who,
+            &project,
+            &source,
+            (&create.id, &create.name),
+            trusted,
+        ),
+        None => Ok(EnvironmentCreated {
+            environment: insert_environment(
+                tx,
+                who,
+                &project,
+                &create.id,
+                create.name.clone(),
+                create.region.clone(),
+            )?,
+            copied_from: None,
+            staged: Vec::new(),
+            not_set: Vec::new(),
+        }),
+    }
+}
+
+/// Make Environment `id` named `name` in `project`, a Copy of `source`, which the
+/// caller locked: its Working State lands staged, its sealed values Not set.
+pub(crate) fn copy_into(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    project: &Project,
+    source: &scope::Environment,
+    (id, name): (&EnvironmentId, &EnvironmentName),
+    trusted: &Trusted,
+) -> Result<EnvironmentCreated, RpcError> {
+    let region = source.working.region.clone();
+    insert_environment(tx, who, project, id, name.clone(), region)?;
+    tx.execute(
+        "UPDATE config_environment SET copied_from = ?2 WHERE id = ?1",
+        &[id.as_str().into(), source.summary.name.as_str().into()],
     )?;
-    Ok(EnvironmentCreated { environment })
+    let mut copy = scope::load_by_id(tx, id)?;
+    copy.removed = source.removed.clone();
+    let staged = crate::branch::copy(tx, who, source, &mut copy, trusted)?;
+    Ok(EnvironmentCreated {
+        environment: copy.summary,
+        copied_from: Some(source.summary.name.clone()),
+        staged,
+        not_set: crate::branch::not_set(&copy.working)?,
+    })
 }
 
 pub(crate) fn insert_environment(

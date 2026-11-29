@@ -30,7 +30,7 @@ pub(crate) fn view(
 
 /// Where a merge into `target` lands: each Environment of the Project, other than
 /// PR Environments, whose latest Saved State has a Service from the repository
-/// tracking `target`, with none above it tracking it too.
+/// tracking `target`.
 pub(crate) fn destinations_of(
     tx: &mut dyn Tx,
     project: &crate::id::ProjectId,
@@ -56,12 +56,5 @@ pub(crate) fn destinations_of(
             tracking.insert(id);
         }
     }
-    let mut destinations = Vec::new();
-    for id in &tracking {
-        let above = branch::ancestors(tx, id)?;
-        if !above.iter().any(|ancestor| tracking.contains(ancestor)) {
-            destinations.push(id.clone());
-        }
-    }
-    Ok(destinations)
+    Ok(tracking.into_iter().collect())
 }

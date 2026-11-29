@@ -827,7 +827,7 @@ fn refuse_too_long(
 
 /// Refuses copying the new Services `picks` names when a suffix makes a generated
 /// domain's subdomain longer than a DNS label's 63 characters, which no hostname can
-/// carry. A Branch adds its name to the prefixes it copies.
+/// carry. A Copy adds its name to the prefixes it copies.
 pub(crate) fn refuse_long_subdomains(
     plan: &ployz_core::config::Plan,
     picks: &std::collections::BTreeSet<ployz_core::config::RowId>,
@@ -839,7 +839,7 @@ pub(crate) fn refuse_long_subdomains(
     {
         Some(prefix) => Err(error::invalid(
             format!(
-                "{prefix} is {} characters, over a subdomain's {DNS_LABEL_MAX}: choose a shorter branch name",
+                "{prefix} is {} characters, over a subdomain's {DNS_LABEL_MAX}: choose a shorter Environment name",
                 prefix.len()
             ),
             json!({ "prefix": prefix }),
@@ -849,8 +849,8 @@ pub(crate) fn refuse_long_subdomains(
 }
 
 /// Refuse each generated prefix `after` gives a Service that `before` didn't, when the
-/// hostname it makes is too long. A Branch adds its name to the prefixes it copies, so a
-/// hostname that fits its Parent can be too long on the Branch.
+/// hostname it makes is too long. A Copy adds its name to the prefixes it copies, so a
+/// hostname that fits its source can be too long in the Copy.
 pub(crate) fn refuse_too_long_copies(
     cluster: Option<&Hostname>,
     (before, after): (&SavedEnvironmentIntent, &SavedEnvironmentIntent),
@@ -879,7 +879,7 @@ pub(crate) fn refuse_too_long_copies(
         })
         .collect();
     new.into_iter()
-        .try_for_each(|prefix| refuse_too_long(prefix, cluster, "branch name"))
+        .try_for_each(|prefix| refuse_too_long(prefix, cluster, "Environment name"))
 }
 
 /// The Cluster Domain a write checks generated names under.

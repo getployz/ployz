@@ -456,6 +456,7 @@ fn a_replayed_create_refuses_once_the_default_environment_moved() {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();

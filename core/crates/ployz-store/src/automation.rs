@@ -672,8 +672,8 @@ fn admit(
     // first Deploy does when it opens and deploys at once.
     let cluster_domain = match deployment::cluster_domain(tx, id)? {
         Some(domain) => Some(domain),
-        None => match crate::branch::row(tx, id)? {
-            Some(branch) => deployment::cluster_domain(tx, &branch.parent)?,
+        None => match crate::pr_environment::start_from(tx, id)? {
+            Some(start) => deployment::cluster_domain(tx, &start)?,
             None => None,
         },
     };

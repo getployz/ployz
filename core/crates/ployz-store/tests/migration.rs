@@ -4,7 +4,7 @@
 
 use ployz_core::ServiceName;
 use ployz_store::{
-    Actor, BranchQuery, Change, ConfigStore, CreateBranch, CreateProject, CreateService, Edit,
+    Actor, Change, ConfigStore, CreateEnvironment, CreateProject, CreateService, Edit,
     EnvironmentId, EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName,
     ServiceLineageId, SettingPath, SyncQuery,
 };
@@ -525,8 +525,8 @@ fn publish(store: &ConfigStore, who: &Actor) {
         .unwrap();
 }
 
-/// The plain value an older Store kept in a Branch's History after the Branch sealed
-/// it and added it again plain.
+/// The plain value an older Store kept in a copy's History after the copy sealed it and
+/// added it again plain.
 #[test]
 fn a_plain_value_sealed_then_added_back_is_gone_from_history_after_upgrade() {
     let dir = tempfile::tempdir().unwrap();
@@ -567,14 +567,12 @@ fn a_plain_value_sealed_then_added_back_is_gone_from_history_after_upgrade() {
         store
             .write(
                 &who,
-                &CreateBranch {
+                &CreateEnvironment {
                     id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: at("production"),
+                    project: None,
                     name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
+                    region: None,
+                    from: Some(EnvironmentName::parse("production").unwrap()),
                 },
             )
             .unwrap();
@@ -651,124 +649,6 @@ fn a_plain_value_sealed_then_added_back_is_gone_from_history_after_upgrade() {
     let _store = ConfigStore::open(&url, backend::key()).unwrap();
     assert!(!backend::tables_holding(&url, "plain-private").contains(&"config_saved".to_owned()));
     assert!(backend::tables_holding(&url, "plain-new").contains(&"config_saved".to_owned()));
-}
-
-/// A Branch made before `0032_node_copied_from` makes its Own Copy after it, and
-/// the owner's later seal of a variable it deleted from the copy reads sealed.
-#[test]
-fn an_own_copy_made_after_upgrade_never_shows_a_value_its_owner_sealed_since() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    {
-        let store = ConfigStore::open(&url, backend::key()).unwrap();
-        store
-            .write(
-                &who,
-                &CreateProject {
-                    id: ProjectId::parse(uuid(1)).unwrap(),
-                    name: ProjectName::parse("shop").unwrap(),
-                    default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
-                    region: None,
-                },
-            )
-            .unwrap();
-        for (n, name) in [(3, "web"), (4, "db")] {
-            store
-                .write(
-                    &who,
-                    &CreateService {
-                        id: ServiceLineageId::parse(uuid(n)).unwrap(),
-                        environment: EnvironmentRef::default(),
-                        name: ServiceName::parse(name).unwrap(),
-                        image: Some(format!("{name}:1")),
-                        template: None,
-                    },
-                )
-                .unwrap();
-        }
-        set(
-            &store,
-            &who,
-            "production",
-            &[
-                ("web.env.DB_URL", json!("${{ db.PLOYZ_PRIVATE_DOMAIN }}")),
-                ("db.env.TOKEN", json!("plain-private")),
-            ],
-        );
-        backend::deploy(&store, &who, "production", 1);
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: at("production"),
-                    name: EnvironmentName::parse("fix-web").unwrap(),
-                    copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                    live: vec![ployz_store::NodeName::parse("db").unwrap()],
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-        backend::deploy(&store, &who, "fix-web", 2);
-        run(
-            &url,
-            "DROP TABLE config_node_copied_from;
-             DELETE FROM config_migration WHERE name = '0032_node_copied_from';",
-        );
-    }
-    let store = ConfigStore::open(&url, backend::key()).unwrap();
-    store
-        .write(
-            &who,
-            &ployz_store::CopyNode {
-                environment: at("fix-web"),
-                node: ServiceName::parse("db").unwrap(),
-                expect: None,
-            },
-        )
-        .unwrap();
-    store
-        .write(
-            &who,
-            &Edit {
-                environment: at("fix-web"),
-                expect: None,
-                changes: vec![Change::Unset {
-                    path: SettingPath::parse("db.env.TOKEN").unwrap(),
-                }],
-            },
-        )
-        .unwrap();
-    set(
-        &store,
-        &who,
-        "production",
-        &[(
-            "db.env.TOKEN",
-            backend::sealed_secret(&uuid(2), &uuid(4), "TOKEN", 1),
-        )],
-    );
-    backend::deploy(&store, &who, "production", 3);
-    let review = store
-        .read(
-            &who,
-            &ployz_store::DiffQuery {
-                environment: at("fix-web"),
-            },
-        )
-        .unwrap();
-    let token = review
-        .changes
-        .iter()
-        .flat_map(|change| &change.settings)
-        .find(|setting| setting.path == "db.env.TOKEN")
-        .unwrap();
-    assert_eq!(
-        (token.before.clone(), token.after.clone()),
-        (json!({ "secret": true }), Value::Null)
-    );
 }
 
 /// Each Deployment a Store from before `0034_deployment_ended` took out of flight
@@ -1162,14 +1042,12 @@ fn what_sync_remembered_goes_and_every_environment_still_reads() {
     store
         .write(
             &who,
-            &CreateBranch {
+            &CreateEnvironment {
                 id: EnvironmentId::parse(uuid(9)).unwrap(),
-                from: at("production"),
+                project: None,
                 name: EnvironmentName::parse("fix-web").unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse("production").unwrap()),
             },
         )
         .unwrap();
@@ -1194,14 +1072,6 @@ fn what_sync_remembered_goes_and_every_environment_still_reads() {
     );
     let store = ConfigStore::open(&url, backend::key()).unwrap();
     assert!(backend::tables_holding(&url, "plain-private").is_empty());
-    store
-        .read(
-            &who,
-            &BranchQuery {
-                environment: at("fix-web"),
-            },
-        )
-        .unwrap();
     let compared = store
         .read(
             &who,
@@ -1212,4 +1082,184 @@ fn what_sync_remembered_goes_and_every_environment_still_reads() {
         )
         .unwrap();
     assert!(compared.rows.is_empty(), "{:?}", compared.rows);
+}
+
+/// What 0064 found: Branches, with no copied-from label and no preview start-from.
+const BEFORE_STAND_ALONE: &str = "
+    ALTER TABLE config_environment DROP COLUMN copied_from;
+    ALTER TABLE config_pr_environment DROP COLUMN start_from_id;
+    CREATE TABLE config_environment_branch (
+        environment_id TEXT PRIMARY KEY REFERENCES config_environment (id) ON DELETE CASCADE,
+        organization_id TEXT NOT NULL,
+        parent_id TEXT NOT NULL REFERENCES config_environment (id) ON DELETE CASCADE,
+        kept BIGINT NOT NULL,
+        made_with TEXT NOT NULL
+    );
+    CREATE TABLE config_node_copied_from (environment_id TEXT, node_id TEXT, source_id TEXT,
+        source_node_id TEXT, variable_id TEXT, key TEXT);
+    DELETE FROM config_migration WHERE name = '0064_environments_stand_alone';
+";
+
+/// A Branch `fix-web` using production's `db` live (its private address, a plain
+/// value and a sealed one) and a kept Branch `kept` upgrade to Environments that stand
+/// alone: each remembers production as where it was copied from, the live references
+/// become staged values, a sealed one Not set, and nothing deploys or is deleted.
+#[test]
+fn branches_stand_alone_after_upgrade_and_nothing_deploys_or_is_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = backend::fresh_url(&dir);
+    let (store, who) = shop_at(&url);
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(4)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("db").unwrap(),
+                image: Some("postgres:17".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    set(
+        &store,
+        &who,
+        "production",
+        &[
+            ("db.env.USER", json!("app")),
+            (
+                "db.env.PASSWORD",
+                backend::sealed_secret(&uuid(2), &uuid(4), "PASSWORD", 1),
+            ),
+            ("web.env.DB_HOST", json!("${{ db.PLOYZ_PRIVATE_DOMAIN }}")),
+            ("web.env.DB_USER", json!("${{ db.USER }}")),
+            ("web.env.DB_PASS", json!("${{ db.PASSWORD }}")),
+        ],
+    );
+    backend::deploy(&store, &who, "production", 1);
+    for (n, name) in [(9, "fix-web"), (10, "kept")] {
+        store
+            .write(
+                &who,
+                &CreateEnvironment {
+                    id: EnvironmentId::parse(uuid(n)).unwrap(),
+                    project: None,
+                    name: EnvironmentName::parse(name).unwrap(),
+                    region: None,
+                    from: Some(EnvironmentName::parse("production").unwrap()),
+                },
+            )
+            .unwrap();
+    }
+    // fix-web runs only its own web: db is production's, used live.
+    store
+        .write(
+            &who,
+            &ployz_store::RemoveService {
+                environment: at("fix-web"),
+                service: ServiceName::parse("db").unwrap(),
+            },
+        )
+        .unwrap();
+    backend::deploy(&store, &who, "fix-web", 2);
+    drop(store);
+    run(&url, BEFORE_STAND_ALONE);
+    run(
+        &url,
+        &format!(
+            "INSERT INTO config_environment_branch VALUES ('{fix}', 'org', '{production}', 0, '{{}}');
+             INSERT INTO config_environment_branch VALUES ('{kept}', 'org', '{production}', 1, '{{}}');",
+            fix = uuid(9),
+            kept = uuid(10),
+            production = uuid(2),
+        ),
+    );
+    let deployments = backend::count(&url, "SELECT COUNT(*) FROM config_deployment");
+    let applied = backend::count(&url, "SELECT COUNT(*) FROM config_applied");
+    let revision = |url: &str| {
+        backend::count(
+            url,
+            &format!(
+                "SELECT working_revision FROM config_environment WHERE id = '{}'",
+                uuid(9)
+            ),
+        )
+    };
+    let before = revision(&url);
+    let sealed = backend::tables_holding(&url, &backend::ciphertext(1));
+
+    let store = ConfigStore::open(&url, backend::key()).unwrap();
+    let listed: Vec<(String, Option<String>)> = store
+        .read(&who, &ployz_store::EnvironmentsQuery::default())
+        .unwrap()
+        .environments
+        .into_iter()
+        .map(|listing| {
+            (
+                listing.name.to_string(),
+                listing.copied_from.map(|from| from.to_string()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("fix-web".into(), Some("production".into())),
+            ("kept".into(), Some("production".into())),
+            ("production".into(), None),
+        ]
+    );
+    assert_eq!(revision(&url), before + 1);
+    let web = store
+        .read(
+            &who,
+            &ployz_store::ServiceQuery {
+                environment: at("fix-web"),
+                service: ServiceName::parse("web").unwrap(),
+            },
+        )
+        .unwrap();
+    let env = serde_json::to_value(&web).unwrap().to_string();
+    assert!(env.contains("app"), "{env}");
+    let review = store
+        .read(
+            &who,
+            &ployz_store::DiffQuery {
+                environment: at("fix-web"),
+            },
+        )
+        .unwrap();
+    let after = |path: &str| {
+        review
+            .changes
+            .iter()
+            .flat_map(|change| &change.settings)
+            .find(|setting| setting.path == path)
+            .unwrap_or_else(|| panic!("{path} isn't staged: {:?}", review.changes))
+            .after
+            .clone()
+    };
+    let host = after("web.env.DB_HOST");
+    assert!(
+        host.as_str()
+            .is_some_and(|host| host.starts_with("db.") && host.ends_with(".internal")),
+        "{host}"
+    );
+    assert_eq!(after("web.env.DB_USER"), json!("app"));
+    assert_eq!(after("web.env.DB_PASS"), json!({ "secret": false }));
+    assert!(review.broken.is_empty(), "{:?}", review.broken);
+    // Nothing deployed, and nothing a Server holds was touched.
+    assert_eq!(
+        backend::count(&url, "SELECT COUNT(*) FROM config_deployment"),
+        deployments
+    );
+    assert_eq!(
+        backend::count(&url, "SELECT COUNT(*) FROM config_applied"),
+        applied
+    );
+    // No sealed value's bytes landed anywhere new.
+    assert_eq!(
+        backend::tables_holding(&url, &backend::ciphertext(1)),
+        sealed
+    );
 }

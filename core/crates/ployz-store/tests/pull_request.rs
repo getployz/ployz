@@ -8,19 +8,14 @@
 use ployz_core::config::ServiceGitAccess;
 use ployz_core::{DeployOutcome, DeployPreview, RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Admit, AdmitRemoval, AuthorizedRepository, Automated, CreateBranch, CreateGitService,
-    CreateProject, Deploy, DeploymentId, EnvironmentId, EnvironmentName, EnvironmentRef,
-    EnvironmentsQuery, OrganizationId, PrPlansQuery, ProjectId, ProjectName, RunEvidence, RunnerId,
-    ServiceLineageId, SetPrPlan, Sweep, SystemEvent, Trusted, Written,
+    Actor, Admit, AuthorizedRepository, Automated, CreateGitService, CreateProject, Deploy,
+    DeploymentId, EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery,
+    OrganizationId, PrPlansQuery, ProjectId, ProjectName, RunEvidence, RunnerId, ServiceLineageId,
+    SetPrPlan, Sweep, SystemEvent, Trusted, Written,
 };
 use serde_json::json;
 
 use ployz_store::testing::backend;
-
-/// A node by its name: `SERVICE`, or `volumes.VOLUME`.
-fn node(name: &str) -> ployz_store::NodeName {
-    ployz_store::NodeName::parse(name).unwrap()
-}
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -135,15 +130,15 @@ fn now() -> i64 {
     .unwrap()
 }
 
-/// Each Environment's name, `<` naming its Parent.
+/// Each Environment's name, `<` naming the one it was copied from.
 fn listed(store: &ConfigStore, who: &Actor) -> Vec<String> {
     store
         .read(who, &EnvironmentsQuery::default())
         .unwrap()
         .environments
         .into_iter()
-        .map(|listing| match listing.parent {
-            Some(parent) => format!("{}<{parent}", listing.name),
+        .map(|listing| match listing.copied_from {
+            Some(from) => format!("{}<{from}", listing.name),
             None => listing.name.to_string(),
         })
         .collect()
@@ -190,148 +185,32 @@ fn run(store: &ConfigStore, id: &DeploymentId, services: &[&str]) {
         .unwrap();
 }
 
-/// Admit the removal Deployment the Store's close marked `environment` for, as Cloud does.
-fn remove(store: &ConfigStore, who: &Actor, environment: &str) -> DeploymentId {
-    let id = DeploymentId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
-    store
-        .write_trusted(
-            who,
-            &Admit::Remove(AdmitRemoval {
-                id: id.clone(),
-                environment: at(environment),
-            }),
-            &Trusted::default(),
-        )
-        .unwrap();
-    id
-}
-
 #[test]
-fn idle_branches_close_after_a_week_unless_kept() {
+fn nothing_closes_an_environment_for_sitting_idle() {
     let (store, who) = shop();
-    for (n, name, keep) in [
-        (20, "idle", false),
-        (21, "kept", true),
-        (22, "fresh", false),
-    ] {
+    for (n, name) in [(20, "idle"), (21, "fresh")] {
         store
             .write(
                 &who,
-                &CreateBranch {
+                &ployz_store::CreateEnvironment {
                     id: EnvironmentId::parse(uuid(n)).unwrap(),
-                    from: EnvironmentRef::default(),
+                    project: None,
                     name: EnvironmentName::parse(name).unwrap(),
-                    copy: vec![node("web")],
-                    live: Vec::new(),
-                    keep,
-                    fix: None,
+                    region: None,
+                    from: Some(EnvironmentName::parse("production").unwrap()),
                 },
             )
             .unwrap();
     }
-    for name in ["idle", "kept"] {
-        let id = DeploymentId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
-        store
-            .write_trusted(
-                &who,
-                &Admit::Deploy(Deploy {
-                    id: id.clone(),
-                    environment: at(name),
-                    services: Vec::new(),
-                    version: None,
-                    upload: None,
-                    accept_volume_loss: Vec::new(),
-                    message: None,
-                    prune: false,
-                    no_prune: false,
-                    versions: Vec::new(),
-                    copies: Vec::new(),
-                    recreate: Vec::new(),
-                    rule: None,
-                }),
-                &Trusted::default(),
-            )
-            .unwrap();
-        run(&store, &id, &["web"]);
-    }
-    // The Branch view says when: a week after its Deploy, and never for the others.
-    let closes_at = |name: &str| {
-        store
-            .read(
-                &who,
-                &ployz_store::BranchQuery {
-                    environment: at(name),
-                },
-            )
-            .unwrap()
-            .closes_at
-    };
-    let idle = closes_at("idle").unwrap();
-    assert!((now() + 7 * DAY - idle).abs() < 60);
-    assert_eq!((closes_at("kept"), closes_at("fresh")), (None, None));
-    // Six days on, nothing; eight days on, the idle one closes. `fresh` never deployed.
-    let early = sweep(&store, &who, now() + 6 * DAY);
-    assert!(early.closing.is_empty() && early.removed.is_empty());
-    let late = sweep(&store, &who, now() + 8 * DAY);
-    assert_eq!(
-        late.closing
-            .iter()
-            .map(|summary| summary.name.to_string())
-            .collect::<Vec<_>>(),
-        ["idle"]
-    );
-    // Asked again, it's still closing until Cloud's removal applied.
-    let again = sweep(&store, &who, now() + 8 * DAY);
-    assert_eq!(again.closing.len(), 1);
-    let removal = remove(&store, &who, "idle");
-    run(&store, &removal, &[]);
-    sweep(&store, &who, now() + 8 * DAY);
-    assert_eq!(
-        listed(&store, &who),
-        ["fresh<production", "kept<production", "production"]
-    );
-}
-
-#[test]
-fn a_deployed_branch_with_a_branch_below_it_never_closes_for_sitting_idle() {
-    let (store, who) = shop();
-    for (n, name, from) in [(20, "mid", "production"), (21, "leaf", "mid")] {
-        store
-            .write(
-                &who,
-                &CreateBranch {
-                    id: EnvironmentId::parse(uuid(n)).unwrap(),
-                    from: at(from),
-                    name: EnvironmentName::parse(name).unwrap(),
-                    copy: vec![node("web")],
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
-                },
-            )
-            .unwrap();
-    }
-    deploy(&store, &who, "mid", &["web"]);
-    let closes_at = |name: &str| {
-        store
-            .read(
-                &who,
-                &ployz_store::BranchQuery {
-                    environment: at(name),
-                },
-            )
-            .unwrap()
-            .closes_at
-    };
-    assert_eq!((closes_at("mid"), closes_at("leaf")), (None, None));
-    let late = sweep(&store, &who, now() + 8 * DAY);
+    deploy(&store, &who, "idle", &["web"]);
+    let late = sweep(&store, &who, now() + 30 * DAY);
     assert!(
         late.closing.is_empty() && late.removed.is_empty(),
         "{late:?}"
     );
     assert_eq!(
         listed(&store, &who),
-        ["leaf<mid", "mid<production", "production"]
+        ["fresh<production", "idle<production", "production"]
     );
 }
 

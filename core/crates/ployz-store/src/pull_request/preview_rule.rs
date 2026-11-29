@@ -96,9 +96,9 @@ pub(crate) fn view(
             json!({ "start_from": q.start_from }),
         ));
     }
-    if branch::rows::parent_of(tx, id.as_str())?.is_some() {
+    if crate::pr_environment::of(tx, id)?.is_some() {
         return Err(error::invalid(
-            "Previews start from an Environment that isn't a Branch",
+            "Previews never start from a preview",
             json!({ "start_from": q.start_from }),
         ));
     }

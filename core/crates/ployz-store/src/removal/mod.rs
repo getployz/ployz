@@ -4,8 +4,8 @@
 //! [`Remove`] reviews once what the removal deletes, asks once, and writes a mark.
 //! The mark is the authority from then on: [`due`] lists what to take off the
 //! Servers next, `Admit::Remove` takes it off under the mark without asking again,
-//! and the sweep deletes the target once nothing of it runs. Branches come off
-//! before their Parents, and a Project's Default Environment last.
+//! and the sweep deletes the target once nothing of it runs. A Project's Default
+//! Environment comes off last.
 //!
 //! A removal with nothing new to try reports stalled with its reason; nothing
 //! retries it on a timer.
@@ -1000,34 +1000,16 @@ pub(crate) fn listed(
     )
 }
 
-/// Refuse to take an Environment off the Servers while a Branch of it may still
-/// run there, using it live; or, for the Default Environment, while any other
-/// Environment of its Project but its Parents may. So the Default comes off last.
+/// Refuse to take the Default Environment off the Servers while any other Environment
+/// of its Project may still run there. So the Default comes off last.
 pub(crate) fn guard_removal(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
     let summary = &environment.summary;
     let project = scope::project_of(tx, &summary.id)?;
-    let members = scope::members(tx, &project.id)?;
-    let branches = members
-        .iter()
-        .filter(|member| member.parent.as_ref() == Some(&summary.id));
-    let running = still_running(tx, branches)?;
-    if let Some(first) = running.first() {
-        return Err(error::conflict(
-            format!(
-                "{} has Branches that may still run ({}): they come off first",
-                summary.name,
-                names(&running)
-            ),
-            show(&summary.project, first).within(GoesFirst::branches(&running)),
-        ));
-    }
     if summary.id != project.default_environment {
         return Ok(());
     }
-    let parents = scope::ancestors_among(&members, &summary.id);
-    let others = members
-        .iter()
-        .filter(|member| member.id != summary.id && !parents.contains(&member.id));
+    let members = scope::members(tx, &project.id)?;
+    let others = members.iter().filter(|member| member.id != summary.id);
     let running = still_running(tx, others)?;
     if let Some(first) = running.first() {
         return Err(error::conflict(
@@ -1042,24 +1024,17 @@ pub(crate) fn guard_removal(tx: &mut dyn Tx, environment: &Environment) -> Resul
     Ok(())
 }
 
-const BRANCHES: &str = "branches";
 const PROTECTED: &str = "protected";
 
 /// What goes before an Environment the Store won't remove alone, as its refusal's
-/// `details` name it. A refusal naming neither is about a Default Environment.
+/// `details` name it. A refusal naming none is about a Default Environment.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GoesFirst {
-    /// Its first Branch.
-    Branch(EnvironmentName),
     /// Its protection.
     Protection(EnvironmentName),
 }
 
 impl GoesFirst {
-    fn branches(branches: &[EnvironmentName]) -> Value {
-        json!({ BRANCHES: branches })
-    }
-
     fn protection(environment: &EnvironmentName) -> Value {
         json!({ PROTECTED: environment })
     }
@@ -1072,9 +1047,7 @@ impl GoesFirst {
                 .and_then(Value::as_str)
                 .and_then(|name| EnvironmentName::parse(name).ok())
         };
-        name(details.get(BRANCHES).and_then(|branches| branches.get(0)))
-            .map(Self::Branch)
-            .or_else(|| name(details.get(PROTECTED)).map(Self::Protection))
+        name(details.get(PROTECTED)).map(Self::Protection)
     }
 }
 
@@ -1099,8 +1072,8 @@ fn still_running<'a>(
     Ok(running)
 }
 
-/// Refuse to remove the Default Environment, a Protected one, or one with Branches,
-/// on its own: Branches use it live, and the Default goes with its Project.
+/// Refuse to remove the Default Environment or a Protected one on its own: the
+/// Default goes with its Project.
 pub(crate) fn guard(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
     let summary = &environment.summary;
     let default = tx.query(
@@ -1123,26 +1096,6 @@ pub(crate) fn guard(tx: &mut dyn Tx, environment: &Environment) -> Result<(), Rp
                 place: Place::of(summary),
             }
             .within(GoesFirst::protection(&summary.name)),
-        ));
-    }
-    let branches = tx
-        .query(
-            "SELECT e.name FROM config_environment_branch b \
-             JOIN config_environment e ON e.id = b.environment_id \
-             WHERE b.parent_id = ?1 ORDER BY e.name",
-            &[summary.id.as_str().into()],
-        )?
-        .iter()
-        .map(|row| row.parse::<EnvironmentName>(0, "Environment"))
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(first) = branches.first() {
-        return Err(error::unsupported(
-            format!(
-                "{} has Branches ({}): remove them first",
-                summary.name,
-                names(&branches)
-            ),
-            show(&summary.project, first).within(GoesFirst::branches(&branches)),
         ));
     }
     Ok(())
@@ -1174,26 +1127,13 @@ fn protected_in(tx: &mut dyn Tx, project: &ProjectId) -> Result<Option<Value>, R
     Ok(Some(json!({ "protected": protected })))
 }
 
-/// The order a Project's Environments come off the Servers: Branches before their
-/// Parents, and the Default after every other but its own Parents.
+/// The order a Project's Environments come off the Servers: the Default after every
+/// other.
 pub(crate) fn teardown_order<'a>(
     members: &'a [scope::Member],
     default: &EnvironmentId,
 ) -> Vec<&'a scope::Member> {
-    let parents = scope::ancestors_among(members, default);
     let mut order: Vec<&scope::Member> = members.iter().collect();
-    order.sort_by_key(|member| {
-        let class = if &member.id == default {
-            1
-        } else if parents.contains(&member.id) {
-            2
-        } else {
-            0
-        };
-        (
-            class,
-            std::cmp::Reverse(scope::ancestors_among(members, &member.id).len()),
-        )
-    });
+    order.sort_by_key(|member| &member.id == default);
     order
 }

@@ -101,10 +101,6 @@ pub enum FollowUp {
         name: EnvironmentName,
         project: ProjectName,
     },
-    EnvironmentBranch {
-        from: EnvironmentName,
-        project: ProjectName,
-    },
     EnvironmentSync {
         place: Place,
     },
@@ -159,9 +155,6 @@ pub enum FollowUp {
         project: ProjectName,
     },
     UnprotectEnvironment {
-        place: Place,
-    },
-    StopKeepingBranch {
         place: Place,
     },
     Remove {
@@ -257,9 +250,6 @@ impl FollowUp {
             Self::EnvironmentNew { name, project } => {
                 line(format!("ployz env new {name} --project {project}"))
             }
-            Self::EnvironmentBranch { from, project } => line(format!(
-                "ployz env branch NAME --from {from} --project {project}"
-            )),
             Self::EnvironmentSync { place } => line(format!(
                 "ployz env sync --from ENV --project {} --env {}",
                 place.project, place.environment
@@ -333,16 +323,6 @@ impl FollowUp {
                     "project": place.project,
                     "environment": place.environment,
                     "protected": false,
-                }),
-            ),
-            Self::StopKeepingBranch { place } => Cli::Tool(
-                "keep_branch",
-                json!({
-                    "environment": {
-                        "project": place.project,
-                        "environment": place.environment,
-                    },
-                    "kept": false,
                 }),
             ),
             Self::Remove {
