@@ -111,6 +111,33 @@ fn a_reader_older_than_the_stop_mark_reads_a_stopped_copy_as_exited_with_its_cod
     assert_eq!(old.exit_code, Some(1));
 }
 
+#[test]
+fn a_cloud_read_reports_restarts_and_when_a_running_copy_started() {
+    let server = machine('a', "alpha");
+    let mut looping = running_on(&server, '2');
+    looping
+        .try_update(|parts| {
+            parts.run = Some(ployz_core::ContainerRun {
+                restart_count: 5,
+                started_at_unix_nanos: 1_800_000_000_500_000_000,
+            });
+        })
+        .unwrap();
+    let reported = report(&looping, &server.name);
+    assert_eq!(reported.restarts, Some(5));
+    assert_eq!(
+        reported.started_at,
+        Some(ployz_agent_tools::Timestamp(1_800_000_000))
+    );
+
+    looping
+        .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 137 })
+        .unwrap();
+    let reported = report(&looping, &server.name);
+    assert_eq!(reported.restarts, Some(5));
+    assert_eq!(reported.started_at, None, "an exited copy has no uptime");
+}
+
 async fn acted<T, F: std::future::Future<Output = Result<T, RpcError>>>(
     service: support::DeployService,
     act: impl FnOnce(crate::sdk::Session, ployz_core::MachineId) -> F,

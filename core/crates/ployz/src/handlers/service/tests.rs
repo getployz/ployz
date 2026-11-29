@@ -88,16 +88,22 @@ fn ps_names_servers_and_shows_container_ids_on_every_row_once_two_rows_read_the_
     let name = MachineName::parse("machine-1").unwrap();
     let names = HashMap::from([(MachineId::parse("b".repeat(32)).unwrap(), &name)]);
     let mut out = Vec::new();
-    process_table(&containers, Some(&scoped(&[])), &names, &HashSet::new())
-        .write(&mut out, false)
-        .unwrap();
+    process_table(
+        &containers,
+        Some(&scoped(&[])),
+        &names,
+        &HashSet::new(),
+        chrono::Utc::now(),
+    )
+    .write(&mut out, false)
+    .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         format!(
-            "SERVICE\tKIND\tSERVER\tSTATE\tCONTAINER\n\
-             web\tservice\tmachine-1\trunning\taaaaaaaaaaaa\n\
-             web\tservice\tmachine-1\trunning\tcccccccccccc\n\
-             api\tservice\t{}\trunning\tdddddddddddd\n",
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\tCONTAINER\n\
+             web\tmachine-1\trunning\t-\t-\taaaaaaaaaaaa\n\
+             web\tmachine-1\trunning\t-\t-\tcccccccccccc\n\
+             api\t{}\trunning\t-\t-\tdddddddddddd\n",
             "e".repeat(12)
         )
     );
@@ -108,15 +114,16 @@ fn ps_names_servers_and_shows_container_ids_on_every_row_once_two_rows_read_the_
         Some(&scoped(&[])),
         &names,
         &HashSet::new(),
+        chrono::Utc::now(),
     )
     .write(&mut out, false)
     .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         format!(
-            "SERVICE\tKIND\tSERVER\tSTATE\n\
-             web\tservice\tmachine-1\trunning\n\
-             api\tservice\t{}\trunning\n",
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
+             web\tmachine-1\trunning\t-\t-\n\
+             api\t{}\trunning\t-\t-\n",
             "e".repeat(12)
         )
     );
@@ -138,14 +145,58 @@ fn ps_reads_a_run_its_machine_stopped_as_stopped_and_any_other_exit_by_its_code(
     let name = MachineName::parse("machine-1").unwrap();
     let names = HashMap::from([(MachineId::parse("b".repeat(32)).unwrap(), &name)]);
     let mut out = Vec::new();
-    process_table(&containers, Some(&scoped(&[])), &names, &HashSet::new())
-        .write(&mut out, false)
-        .unwrap();
+    process_table(
+        &containers,
+        Some(&scoped(&[])),
+        &names,
+        &HashSet::new(),
+        chrono::Utc::now(),
+    )
+    .write(&mut out, false)
+    .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "SERVICE\tKIND\tSERVER\tSTATE\n\
-         web\tservice\tmachine-1\tstopped\n\
-         api\tservice\tmachine-1\texited with code 1\n"
+        "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
+         web\tmachine-1\tstopped\t-\t-\n\
+         api\tmachine-1\texited with code 1\t-\t-\n"
+    );
+}
+
+#[test]
+fn ps_shows_a_crash_loop_as_restarts_and_a_short_uptime() {
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let mut parts = observation(
+        'a',
+        'b',
+        "db",
+        ContainerRuntimeObservation::Running {
+            health: HealthObservation::NotConfigured,
+        },
+    )
+    .into_parts();
+    parts.run = Some(ployz_core::ContainerRun {
+        restart_count: 5,
+        started_at_unix_nanos: (now.timestamp() - 180) * 1_000_000_000,
+    });
+    let looping =
+        ServiceContainer::try_from(ployz_core::ContainerObservation::try_from(parts).unwrap())
+            .unwrap();
+    let name = MachineName::parse("machine-1").unwrap();
+    let names = HashMap::from([(MachineId::parse("b".repeat(32)).unwrap(), &name)]);
+    let mut out = Vec::new();
+    process_table(
+        &[ContainerRef::Service(&looping)],
+        Some(&scoped(&[])),
+        &names,
+        &HashSet::new(),
+        now,
+    )
+    .write(&mut out, false)
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
+         db\tmachine-1\trunning\t5\t3m\n"
     );
 }
 
@@ -165,14 +216,15 @@ fn ps_names_a_renamed_service_by_its_name_now_not_its_private_name() {
         Some(&scoped(&[("box2", "box"), ("web", "web")])),
         &names,
         &HashSet::new(),
+        chrono::Utc::now(),
     )
     .write(&mut out, false)
     .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "SERVICE\tKIND\tSERVER\tSTATE\n\
-         box2\tservice\tmachine-1\trunning\n\
-         web\tservice\tmachine-1\trunning\n"
+        "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
+         box2\tmachine-1\trunning\t-\t-\n\
+         web\tmachine-1\trunning\t-\t-\n"
     );
 }
 
@@ -201,9 +253,15 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
     };
     let render = |retiring: &HashSet<ContainerId>| {
         let mut out = Vec::new();
-        process_table(&containers, Some(&scoped(&[])), &names, retiring)
-            .write(&mut out, false)
-            .unwrap();
+        process_table(
+            &containers,
+            Some(&scoped(&[])),
+            &names,
+            retiring,
+            chrono::Utc::now(),
+        )
+        .write(&mut out, false)
+        .unwrap();
         let json = serde_json::to_value(process_rows(&containers, retiring)).unwrap();
         let draining = json
             .as_array()
@@ -221,12 +279,12 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
     assert_eq!(
         render(&superseded(&[])),
         (
-            "SERVICE\tKIND\tSERVER\tSTATE\tCONTAINER\n\
-             web\tservice\tmachine-1\trunning\taaaaaaaaaaaa\n\
-             web\tservice\tmachine-1\trunning\tbbbbbbbbbbbb\n\
-             web\tservice\tmachine-1\trunning\tcccccccccccc\n\
-             web\tservice\tmachine-1\trunning\tdddddddddddd\n\
-             web\tservice\tmachine-1\texited with code 0\teeeeeeeeeeee\n"
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\tCONTAINER\n\
+             web\tmachine-1\trunning\t-\t-\taaaaaaaaaaaa\n\
+             web\tmachine-1\trunning\t-\t-\tbbbbbbbbbbbb\n\
+             web\tmachine-1\trunning\t-\t-\tcccccccccccc\n\
+             web\tmachine-1\trunning\t-\t-\tdddddddddddd\n\
+             web\tmachine-1\texited with code 0\t-\t-\teeeeeeeeeeee\n"
                 .into(),
             vec![None; 5]
         )
@@ -234,12 +292,12 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
     assert_eq!(
         render(&superseded(&['b', 'e'])),
         (
-            "SERVICE\tKIND\tSERVER\tSTATE\tCONTAINER\n\
-             web\tservice\tmachine-1\trunning\taaaaaaaaaaaa\n\
-             web\tservice\tmachine-1\tdraining 1\t-\n\
-             web\tservice\tmachine-1\trunning\tcccccccccccc\n\
-             web\tservice\tmachine-1\trunning\tdddddddddddd\n\
-             web\tservice\tmachine-1\texited with code 0\teeeeeeeeeeee\n"
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\tCONTAINER\n\
+             web\tmachine-1\trunning\t-\t-\taaaaaaaaaaaa\n\
+             web\tmachine-1\tdraining 1\t-\t-\t-\n\
+             web\tmachine-1\trunning\t-\t-\tcccccccccccc\n\
+             web\tmachine-1\trunning\t-\t-\tdddddddddddd\n\
+             web\tmachine-1\texited with code 0\t-\t-\teeeeeeeeeeee\n"
                 .into(),
             vec![None, yes.clone(), None, None, None]
         )
@@ -247,10 +305,10 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
     assert_eq!(
         render(&superseded(&['a', 'b', 'c'])),
         (
-            "SERVICE\tKIND\tSERVER\tSTATE\tCONTAINER\n\
-             web\tservice\tmachine-1\tdraining 3\t-\n\
-             web\tservice\tmachine-1\trunning\tdddddddddddd\n\
-             web\tservice\tmachine-1\texited with code 0\teeeeeeeeeeee\n"
+            "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\tCONTAINER\n\
+             web\tmachine-1\tdraining 3\t-\t-\t-\n\
+             web\tmachine-1\trunning\t-\t-\tdddddddddddd\n\
+             web\tmachine-1\texited with code 0\t-\t-\teeeeeeeeeeee\n"
                 .into(),
             vec![yes.clone(), yes.clone(), yes, None, None]
         )

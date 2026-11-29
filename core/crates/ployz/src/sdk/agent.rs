@@ -662,7 +662,16 @@ fn report(container: &ContainerObservation, server: &ServerName) -> ContainerRep
         exit_code,
         stopped: container.stopped,
         health,
-        restarts: None,
+        restarts: container
+            .run
+            .as_ref()
+            .and_then(|run| u32::try_from(run.restart_count).ok()),
+        started_at: container
+            .runtime
+            .is_running()
+            .then_some(container.run.as_ref())
+            .flatten()
+            .map(|run| Timestamp(run.started_at_unix_nanos.div_euclid(1_000_000_000))),
         image: container.resolved_spec.container.image.clone(),
         deployment: container
             .deployment_label()

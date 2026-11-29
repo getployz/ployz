@@ -259,6 +259,12 @@ device key. It prints every setting it signs and asks first; a script or CI job 
 device adds `--yes`. See
 [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
 
+`ployz ps` prints one table whichever way it reads: SERVICE, SERVER, STATE, RESTARTS and UP.
+STATE reads like `running, unhealthy` or `exited with code 137`. RESTARTS counts the restarts
+Docker's restart policy made since Ployz last started the replica, so a crash loop shows as a
+climbing count and a short UP, which is read on the replica's own server's clock. A `-` means
+the server didn't say. A CONTAINER column appears when two rows would otherwise read the same.
+
 `logs`, `ps` and `metrics` work for anyone who can read logs and metrics, including members and
 `read` and `deploy` tokens. Without server access they read through Ployz Cloud instead: `logs`
 shows each server's newest 200 lines at most, with sealed variables scrubbed, and can't use `--follow`,
