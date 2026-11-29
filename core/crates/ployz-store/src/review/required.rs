@@ -8,8 +8,8 @@ use ts_rs::TS;
 use crate::review::DestructiveEffect;
 
 /// The operations Cloud gates with a human's approval, named as Cloud names them. An
-/// operation this list lacks leaves its refusal unasked, so adding one here and to
-/// Cloud's `OperationVerb` comes first.
+/// operation this list lacks leaves its refusal unasked, so adding one here comes first:
+/// Cloud imports this enum from the SDK.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum OperationVerb {

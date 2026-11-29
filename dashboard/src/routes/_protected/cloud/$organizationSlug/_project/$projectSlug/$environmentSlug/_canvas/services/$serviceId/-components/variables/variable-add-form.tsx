@@ -8,7 +8,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from "#/components/ui/input";
 import { VariableValueInput } from "./VariableValueInput";
 import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
-import { sealedValueProblem, warmSealing } from "#/modules/sealing/seal-value";
+import { sealedValueProblem } from "@ployz/sdk/authority";
 import { getSealedVariableCollisionMessage } from "#/modules/variables/variable-raw-editor";
 import { parseDisplayToParts } from "#/modules/variables/variable-template";
 import { variableKeyError, type VariableRecord } from "#/modules/variables/variables";
@@ -202,7 +202,6 @@ export function VariableAddForm({
                 // A Sealed draft back from a refusal can still be unticked.
                 disabled={sealing.state === "no_server" && !state.sealed}
                 onCheckedChange={(checked) => {
-                  warmSealing();
                   dispatch({
                     type: "sealedChanged",
                     checked: Boolean(checked),

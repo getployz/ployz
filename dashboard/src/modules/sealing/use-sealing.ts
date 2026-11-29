@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ClientSealedValue, SecretValue } from "@ployz/sdk";
+import { sealedValueProblem, sealValue } from "@ployz/sdk/authority";
 import { freshSealing, sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { SealError } from "#/modules/sealing/seal-error";
-import { sealValue } from "./seal-value";
 
 /** A Sealed value to send: its plaintext, and the variable it goes to. */
 export type SealItem = {
@@ -44,16 +44,14 @@ async function sealer(queryClient: QueryClient, organizationSlug: string): Promi
   const fresh = await freshSealing(queryClient, organizationSlug, () => new SealError(UNREAD));
   const { sealing, organizationId } = fresh;
   if (sealing.state === "no_server") throw new SealError(NO_SERVER);
-  const recipient = { organizationId, publicKey: sealing.publicKey };
-  const seal = async ({ key, value, target }: SealItem): Promise<ClientSealedValue> =>
-    ({ sealedFor: target.environment, value: { sealed: await sealed(recipient, target, key, value), scope: { service: target.service }, key } });
+  const seal = async ({ key, value, target }: SealItem): Promise<ClientSealedValue> => {
+    const problem = sealedValueProblem(key, value);
+    if (problem !== null) throw new SealError(problem);
+    try {
+      return sealValue(sealing.publicKey, { organization: organizationId, ...target }, key, value);
+    } catch {
+      throw new SealError(UNREAD);
+    }
+  };
   return Object.assign(seal, { publicKey: sealing.publicKey });
-}
-
-async function sealed(...input: Parameters<typeof sealValue>) {
-  try {
-    return await sealValue(...input);
-  } catch (error) {
-    throw error instanceof SealError ? error : new SealError(UNREAD);
-  }
 }

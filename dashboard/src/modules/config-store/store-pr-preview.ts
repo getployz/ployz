@@ -1,28 +1,10 @@
-import { Option, Schema } from "effect";
-
-const outcomeSchema = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("not_deployed"), why: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.String }))) }),
-  Schema.Struct({ state: Schema.Literal("deploying") }),
-  Schema.Struct({ state: Schema.Literal("live"), address: Schema.optional(Schema.NullOr(Schema.String)), newer: Schema.optional(Schema.NullOr(Schema.String)) }),
-  Schema.Struct({ state: Schema.Literal("closed") }),
-]);
-const linkSchema = Schema.Struct({ project: Schema.String, outcome: outcomeSchema });
-
-/** One Project's preview of a pull request, as `PullRequestView.previews` lists it. */
-export type PreviewLink = typeof linkSchema.Type;
+import type { PreviewLink } from "@ployz/sdk";
 
 /** What the comment reads of a Store's `pull_request` view: whether the pull request is open, and its previews. */
-export type PreviewsView = { readonly pull_request: { readonly open: boolean } | null; readonly previews?: unknown };
+export type PreviewsView = { readonly pull_request: { readonly open: boolean } | null; readonly previews?: readonly PreviewLink[] };
 
-/**
- * The preview links a Store's view lists, each read on its own: a view without the field, or a link Cloud can't read,
- * says nothing.
- */
-export function previewLinks(view: PreviewsView): PreviewLink[] {
-  const listed = view.previews;
-  if (!Array.isArray(listed)) return [];
-  return listed.flatMap((link) => Option.toArray(Schema.decodeUnknownOption(linkSchema)(link)));
-}
+/** The preview links a Store's view lists: none from a view without the field. */
+export const previewLinks = (view: PreviewsView): readonly PreviewLink[] => view.previews ?? [];
 
 /** What the pull request's one comment says about one Project's preview: its words, where they lead, and as Markdown. */
 export type PreviewCall = { text: string; url: string | null; markdown: string };

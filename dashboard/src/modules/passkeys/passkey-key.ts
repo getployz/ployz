@@ -1,5 +1,5 @@
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { codeOfKeyBytes } from "#/modules/devices/device-code";
+import { passkeyCode } from "@ployz/sdk/authority";
 
 /**
  * A passkey's public key as a Server stores it: an ES256 key as its SEC1 uncompressed point, an EdDSA key as its 32 raw
@@ -9,7 +9,7 @@ export type PasskeyKey = { readonly algorithm: "es256" | "eddsa"; readonly key: 
 
 const COSE = { kty: 1, alg: 3, crv: -1, x: -2, y: -3 } as const;
 
-/** The key and its code from a COSE_Key, or null for any key but P-256 ES256 or Ed25519 EdDSA. */
+/** The key and its code from a COSE_Key, or null for any key but a valid P-256 ES256 or Ed25519 EdDSA one. */
 export function passkeyKeyOf(cose: Uint8Array): (PasskeyKey & { readonly code: string }) | null {
   let map: Map<number, unknown>;
   try {
@@ -34,9 +34,10 @@ export function passkeyKeyOf(cose: Uint8Array): (PasskeyKey & { readonly code: s
   return null;
 }
 
-/** The code a person reads out for a key in a Server's form, as the Engine's `PasskeyPublicKey::code` computes it. */
-export function codeOfPasskeyKey(key: PasskeyKey) {
-  return codeOfKeyBytes(Buffer.from(key.key, "base64url"));
-}
-
-const withCode = (key: PasskeyKey) => ({ ...key, code: codeOfPasskeyKey(key) });
+const withCode = (key: PasskeyKey) => {
+  try {
+    return { ...key, code: passkeyCode(key) };
+  } catch {
+    return null;
+  }
+};

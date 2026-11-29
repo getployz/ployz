@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use crate::separation;
 use crate::value::base64_newtype;
-#[cfg(not(target_arch = "wasm32"))]
 pub use sealer::*;
 
 /// What a value Ployz seals to a Cluster is for. A value sealed for one purpose
@@ -240,12 +239,37 @@ base64_newtype!(
     AtLeast(MIN_CIPHERTEXT_LEN)
 );
 
+/// The longest `KEY=value` string Linux passes a program, with its closing NUL:
+/// `MAX_ARG_STRLEN`. A Container given a longer one never starts.
+pub const MAX_ENV_STRING: usize = 128 * 1024;
+
+/// Why `value` can't be sealed as variable `key`, or `None`: what the Store checks
+/// of a value it can read, and a Server of one it opens. Ciphertext hides most of it
+/// from the Store, so a client checks it before sealing.
+#[must_use]
+pub fn sealed_value_problem(key: &str, value: &str) -> Option<&'static str> {
+    if key == "PORT" {
+        Some("PORT can't be sealed: Ployz reads it to route traffic.")
+    } else if value.is_empty() {
+        Some("A sealed value can't be empty.")
+    } else if value.contains('\0') {
+        Some("A value can't hold a null character.")
+    } else if value.contains("${{") {
+        Some("A sealed value is stored as-is. Untick Sealed to use a reference.")
+    } else if crate::scrub::has_short_row(value) {
+        Some("Each line of a multiline sealed value needs at least 6 characters.")
+    } else if key.len() + value.len() + 2 > MAX_ENV_STRING {
+        Some("Too long: a variable holds at most 128 KiB, name included.")
+    } else {
+        None
+    }
+}
+
 /// Seals a value to a Cluster's Sealing Key the way a Machine opens it: HPKE base
 /// mode over X25519, HKDF-SHA256 and ChaCha20-Poly1305, bound by
 /// [`SealedValue::associated_data`] to the variable, Service, Environment and
-/// Organization it was authored as. The CLI and the Store seal with this; ployzd
-/// opens.
-#[cfg(not(target_arch = "wasm32"))]
+/// Organization it was authored as. The CLI, the Store and the dashboard (through
+/// WASM) seal with this; ployzd opens.
 mod sealer {
     use thiserror::Error;
     #[cfg(any(test, feature = "test-keypair"))]
