@@ -51,6 +51,7 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -1168,10 +1169,10 @@ fn a_generated_hostname_longer_than_a_hostname_is_refused_when_its_prefix_is_cho
     );
 }
 
-/// A Branch adds its name to each generated prefix it copies, so a hostname that fits
-/// the Parent can be too long on the Branch: refused when the Branch is made, not at Deploy.
+/// A Copy adds its name to each generated prefix it copies, so a hostname that fits
+/// its source can be too long in the Copy: refused when the Copy is made, not at Deploy.
 #[test]
-fn a_branch_whose_name_makes_a_generated_hostname_too_long_is_refused() {
+fn a_copy_whose_name_makes_a_generated_hostname_too_long_is_refused() {
     let (store, who) = shop();
     let mut trusted = cloud();
     // 245 characters: `web.` fits under it, `web-fixit.` makes 255.
@@ -1186,79 +1187,71 @@ fn a_branch_whose_name_makes_a_generated_hostname_too_long_is_refused() {
     store
         .write_trusted(&who, &add(None, None), &trusted)
         .unwrap();
-    let branch = |name: &str| ployz_store::CreateBranch {
+    let copy = |name: &str| ployz_store::CreateEnvironment {
         id: EnvironmentId::parse(
             uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes()).to_string(),
         )
         .unwrap(),
-        from: at(None),
+        project: None,
         name: EnvironmentName::parse(name).unwrap(),
-        copy: vec![ployz_store::NodeName::Service(
-            ServiceName::parse("web").unwrap(),
-        )],
-        live: Vec::new(),
-        keep: false,
-        fix: None,
+        region: None,
+        from: Some(EnvironmentName::parse("production").unwrap()),
     };
 
     let refused = store
-        .write_trusted(&who, &branch("fixit"), &trusted)
+        .write_trusted(&who, &copy("fixit"), &trusted)
         .unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
     assert!(refused.message.contains("253"), "{refused:?}");
     assert!(
-        refused.message.contains("shorter branch name"),
+        refused.message.contains("shorter Environment name"),
         "{refused:?}"
     );
     assert_eq!(refused.details["hostname"], format!("web-fixit.{cluster}"));
 
-    store.write_trusted(&who, &branch("fix"), &trusted).unwrap();
-    store.write(&who, &branch("fixit")).unwrap();
+    store.write_trusted(&who, &copy("fix"), &trusted).unwrap();
+    store.write(&who, &copy("fixit")).unwrap();
 }
 
-/// A Branch's name can make a copied subdomain longer than a DNS label: refused with
+/// A Copy's name can make a copied subdomain longer than a DNS label: refused with
 /// the subdomain and what to shorten, not as an invalid prefix.
 #[test]
-fn a_branch_whose_name_makes_a_generated_subdomain_too_long_is_refused() {
+fn a_copy_whose_name_makes_a_generated_subdomain_too_long_is_refused() {
     let (store, who) = shop();
     store
         .write_trusted(&who, &add_prefix("abcdefghijkl"), &cloud())
         .unwrap();
-    let branch = |name: &str| ployz_store::CreateBranch {
+    let copy = |name: &str| ployz_store::CreateEnvironment {
         id: EnvironmentId::parse(
             uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes()).to_string(),
         )
         .unwrap(),
-        from: at(None),
+        project: None,
         name: EnvironmentName::parse(name).unwrap(),
-        copy: vec![ployz_store::NodeName::Service(
-            ServiceName::parse("web").unwrap(),
-        )],
-        live: Vec::new(),
-        keep: false,
-        fix: None,
+        region: None,
+        from: Some(EnvironmentName::parse("production").unwrap()),
     };
 
     // `abcdefghijkl-` and 51 characters make 64.
     let long = "n".repeat(51);
-    let refused = store.write(&who, &branch(&long)).unwrap_err();
+    let refused = store.write(&who, &copy(&long)).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
     assert_eq!(
         refused.message,
         format!(
-            "abcdefghijkl-{long} is 64 characters, over a subdomain's 63: choose a shorter branch name"
+            "abcdefghijkl-{long} is 64 characters, over a subdomain's 63: choose a shorter Environment name"
         )
     );
     assert_eq!(refused.details["prefix"], format!("abcdefghijkl-{long}"));
 
-    store.write(&who, &branch(&"n".repeat(50))).unwrap();
+    store.write(&who, &copy(&"n".repeat(50))).unwrap();
 }
 
-/// A Branch adds its name to each generated prefix it copies, so the hostname it makes
-/// can be a custom domain another Service holds: refused when the Branch is made, as
+/// A Copy adds its name to each generated prefix it copies, so the hostname it makes
+/// can be a custom domain another Service holds: refused when the Copy is made, as
 /// adding that prefix would be.
 #[test]
-fn a_branch_whose_name_makes_a_generated_hostname_a_custom_domain_is_refused() {
+fn a_copy_whose_name_makes_a_generated_hostname_a_custom_domain_is_refused() {
     let (store, who) = shop();
     let mut trusted = cloud();
     trusted.domains.cluster_domain.as_mut().unwrap().name = host("acme-apps.com");
@@ -1274,23 +1267,19 @@ fn a_branch_whose_name_makes_a_generated_hostname_a_custom_domain_is_refused() {
         ..add(Some("web-feature.acme-apps.com"), None)
     };
     store.write_trusted(&who, &staging, &trusted).unwrap();
-    let branch = |name: &str| ployz_store::CreateBranch {
+    let copy = |name: &str| ployz_store::CreateEnvironment {
         id: EnvironmentId::parse(
             uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes()).to_string(),
         )
         .unwrap(),
-        from: at(None),
+        project: None,
         name: EnvironmentName::parse(name).unwrap(),
-        copy: vec![ployz_store::NodeName::Service(
-            ServiceName::parse("web").unwrap(),
-        )],
-        live: Vec::new(),
-        keep: false,
-        fix: None,
+        region: None,
+        from: Some(EnvironmentName::parse("production").unwrap()),
     };
 
     let refused = store
-        .write_trusted(&who, &branch("feature"), &trusted)
+        .write_trusted(&who, &copy("feature"), &trusted)
         .unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
     assert_eq!(
@@ -1299,7 +1288,7 @@ fn a_branch_whose_name_makes_a_generated_hostname_a_custom_domain_is_refused() {
     );
     assert_eq!(refused.details["hostname"], "web-feature.acme-apps.com");
 
-    store.write_trusted(&who, &branch("fix"), &trusted).unwrap();
+    store.write_trusted(&who, &copy("fix"), &trusted).unwrap();
 }
 
 /// The Namespace view says what produced each hostname Applied State serves, so a

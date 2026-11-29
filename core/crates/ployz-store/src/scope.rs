@@ -1,7 +1,7 @@
 //! Resolving which Project and Environment a request means, and loading and saving
 //! an Environment's Working State document.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use ployz_core::config::{
     EnvironmentNodeType, SavedConfigIntent, SavedEnvironmentIntent, SavedServiceIntent,
@@ -81,15 +81,9 @@ pub(crate) struct Project {
 pub(crate) struct Environment {
     pub(crate) summary: EnvironmentSummary,
     pub(crate) working: SavedEnvironmentIntent,
-    /// The name of each node a Branch uses live, by lineage: its variables
-    /// reference them by these names.
-    pub(crate) live: BTreeMap<String, String>,
     /// Every Service that ever left its Working State, by lineage. Only grows, so
     /// how a reference shows a removed Service never changes under an edit.
     pub(crate) removed: RemovedServices,
-    /// Each Service it reads that left an ancestor and that `removed` lacks, as the
-    /// nearest ancestor recording it has it.
-    pub(crate) inherited: RemovedServices,
 }
 
 /// A Service that left an Environment's Working State: its name when it left, if
@@ -122,21 +116,8 @@ impl RemovedServices {
     /// Record that `lineage` left, called `name`. One recorded already stays as it
     /// was first recorded.
     pub(crate) fn record(&mut self, lineage: &str, name: Option<&str>) {
-        self.record_beside(lineage, name, &Self::default());
-    }
-
-    /// [`Self::record`], numbered past each label `beside` shows other Services by.
-    pub(crate) fn record_beside(&mut self, lineage: &str, name: Option<&str>, beside: &Self) {
         if !self.0.contains_key(lineage) {
-            let mut removed = self.next(name);
-            let taken: BTreeSet<String> = beside
-                .labels()
-                .filter(|(other, _)| *other != lineage)
-                .map(|(_, label)| label)
-                .collect();
-            while name.is_some() && taken.contains(&removed.label(lineage)) {
-                removed.nth += 1;
-            }
+            let removed = self.next(name);
             self.0.insert(lineage.to_owned(), removed);
         }
     }
@@ -167,11 +148,6 @@ impl RemovedServices {
                 );
             }
         }
-    }
-
-    /// Whether `lineage` is recorded.
-    pub(crate) fn contains(&self, lineage: &str) -> bool {
-        self.0.contains_key(lineage)
     }
 
     /// The last name of each removed Service that has one, by lineage.
@@ -209,33 +185,16 @@ impl RemovedServices {
     }
 
     /// `names`; then each Service this records, by the label it was recorded with,
-    /// such as `<deleted redis#2>`; then each `inherited` records, by its label there
-    /// unless another Service shows so; then the rest of `referenced`, by lineage,
+    /// such as `<deleted redis#2>`; then the rest of `referenced`, by lineage,
     /// such as `<deleted #3f2a9c01>`. Every label comes from records that only grow,
     /// so a shown name always means the same Service.
     pub(crate) fn shown(
         &self,
         mut names: BTreeMap<String, String>,
-        inherited: &Self,
         referenced: impl IntoIterator<Item = String>,
     ) -> BTreeMap<String, String> {
-        let own: BTreeSet<String> = self.labels().map(|(_, label)| label).collect();
-        let mut alike: BTreeMap<String, usize> = BTreeMap::new();
-        for (_, label) in inherited.labels() {
-            *alike.entry(label).or_default() += 1;
-        }
         for (lineage, label) in self.labels() {
             names.entry(lineage.clone()).or_insert(label);
-        }
-        for (lineage, label) in inherited.labels() {
-            let clashes = own.contains(&label) || alike.get(&label) > Some(&1);
-            names.entry(lineage.clone()).or_insert_with(|| {
-                if clashes {
-                    ployz_core::config::deleted_lineage(lineage)
-                } else {
-                    label
-                }
-            });
         }
         for lineage in referenced {
             let label = ployz_core::config::deleted_lineage(&lineage);
@@ -246,35 +205,27 @@ impl RemovedServices {
 }
 
 impl Environment {
-    /// Every Service name a variable may reference, by lineage: its own Services
-    /// and the nodes it uses live.
+    /// Every Service name a variable may reference, by lineage: its own Services.
     pub(crate) fn names(&self) -> BTreeMap<String, String> {
-        let mut names = self.live.clone();
-        names.extend(
-            self.working
-                .services
-                .iter()
-                .map(|service| (service.lineage_id.clone(), service.slug.clone())),
-        );
-        names
+        self.working
+            .services
+            .iter()
+            .map(|service| (service.lineage_id.clone(), service.slug.clone()))
+            .collect()
     }
 
     /// [`Self::names`], and each removed Service as reads show it: one name per
     /// Service, so an edit reads each back as the Service it was.
     pub(crate) fn shown_names(&self) -> BTreeMap<String, String> {
-        self.removed.shown(
-            self.names(),
-            &self.inherited,
-            crate::rules::removed_lineages(&self.working, &self.live),
-        )
+        self.removed
+            .shown(self.names(), crate::rules::removed_lineages(&self.working))
     }
 
-    /// The name each removed Service it records or inherits was last called, by
-    /// lineage, where a record has one; its own record first.
+    /// The name each removed Service it records was last called, by lineage, where a
+    /// record has one.
     pub(crate) fn removed_names(&self) -> BTreeMap<String, String> {
-        self.inherited
+        self.removed
             .names()
-            .chain(self.removed.names())
             .map(|(lineage, name)| (lineage.clone(), name.clone()))
             .collect()
     }
@@ -764,10 +715,6 @@ fn load(
         &[id.as_str().into()],
     )?;
     let row = rows.first().ok_or_else(|| error::corrupt("Environment"))?;
-    let working = row.intent(2, "Working State")?;
-    let live = crate::branch::live_names(tx, id, &working)?;
-    let removed = row.json(3, "removed Services")?;
-    let inherited = inherited(tx, id, &working, &live, &removed)?;
     Ok(Environment {
         summary: EnvironmentSummary {
             id: id.clone(),
@@ -775,45 +722,14 @@ fn load(
             name: row.parse::<EnvironmentName>(0, "identity")?,
             revision: Revision(row.number(1, "revision")?),
         },
-        working,
-        live,
-        removed,
-        inherited,
+        working: row.intent(2, "Working State")?,
+        removed: row.json(3, "removed Services")?,
     })
-}
-
-/// The removal of each Service `working` reads that is neither in it, nor in `live`,
-/// nor recorded in `removed`, as the nearest ancestor of `id` recording it has it.
-fn inherited(
-    tx: &mut dyn Tx,
-    id: &EnvironmentId,
-    working: &SavedEnvironmentIntent,
-    live: &BTreeMap<String, String>,
-    removed: &RemovedServices,
-) -> Result<RemovedServices, RpcError> {
-    let mut wanted = crate::rules::removed_lineages(working, live);
-    wanted.retain(|lineage| !removed.contains(lineage));
-    let mut inherited = RemovedServices::default();
-    for ancestor in crate::branch::ancestors(tx, id)? {
-        if wanted.is_empty() {
-            break;
-        }
-        let theirs = removed_of(tx, &ancestor)?;
-        wanted.retain(|lineage| match theirs.0.get(lineage) {
-            Some(removal) => {
-                inherited.0.insert(lineage.clone(), removal.clone());
-                false
-            }
-            None => true,
-        });
-    }
-    Ok(inherited)
 }
 
 /// Persist changed Working State as the next revision. The document is validated
 /// whole first, so the Store never holds one it cannot read back, and must break no
-/// rule of [`crate::rules`] that the Working State it replaces didn't. Refreshes
-/// `environment.live` for the new Working State. `trusted` carries the Cluster Domain
+/// rule of [`crate::rules`] that the Working State it replaces didn't. `trusted` carries the Cluster Domain
 /// the names it introduces are checked under.
 pub(crate) fn save_working(
     tx: &mut dyn Tx,
@@ -933,11 +849,7 @@ fn persist_working(
     };
     for service in &before.services {
         if !stays(&service.lineage_id) {
-            removed.record_beside(
-                &service.lineage_id,
-                Some(&service.slug),
-                &environment.inherited,
-            );
+            removed.record(&service.lineage_id, Some(&service.slug));
         }
     }
     environment.removed = removed;
@@ -959,7 +871,6 @@ fn persist_working(
     crate::seal_scrub::write::after_working_write(
         tx,
         environment.summary.id.as_str(),
-        &before,
         &environment.working,
     )
 }
@@ -1026,15 +937,7 @@ pub(crate) fn validate_and_refresh_working_from(
         (&before, &environment.working),
     )?;
     crate::client_sealed::refuse_port(&environment.working)?;
-    let (working, live) = checked(
-        tx,
-        &environment.summary,
-        &before,
-        from,
-        &environment.working,
-    )?;
-    environment.working = working;
-    environment.live = live;
+    environment.working = checked(&environment.summary, &before, from, &environment.working)?;
     if let Some(rule) = write.storage {
         crate::volume::check_storage(
             tx,
@@ -1043,7 +946,7 @@ pub(crate) fn validate_and_refresh_working_from(
             rule,
         )?;
     }
-    let read = crate::rules::removed_lineages(&environment.working, &environment.live);
+    let read = crate::rules::removed_lineages(&environment.working);
     for service in from.into_iter().flat_map(|from| &from.services) {
         if read.contains(&service.lineage_id) {
             environment
@@ -1051,45 +954,28 @@ pub(crate) fn validate_and_refresh_working_from(
                 .record(&service.lineage_id, Some(&service.slug));
         }
     }
-    environment.inherited = inherited(
-        tx,
-        &environment.summary.id,
-        &environment.working,
-        &environment.live,
-        &environment.removed,
-    )?;
     Ok(())
 }
 
 /// `after`, parsed and checked against the rules as a write that replaces `before` in
-/// `environment`, with the live names it gives. What `from` already breaks is not new.
+/// `environment`. What `from` already breaks is not new.
 pub(crate) fn checked(
-    tx: &mut dyn Tx,
     environment: &EnvironmentSummary,
     before: &SavedEnvironmentIntent,
     from: Option<&SavedEnvironmentIntent>,
     after: &SavedEnvironmentIntent,
-) -> Result<(SavedEnvironmentIntent, BTreeMap<String, String>), RpcError> {
+) -> Result<SavedEnvironmentIntent, RpcError> {
     crate::volume::refuse_new_mounts(before, from, after)?;
     let document = serde_json::to_value(after).expect("an intent is JSON");
     let after = parse_environment_intent(document)
         .map_err(|error| error::invalid(error.message, json!({ "path": error.path })))?;
-    let id = &environment.id;
-    let live_before = crate::branch::live_names(tx, id, before)?;
-    let live = crate::branch::live_names(tx, id, &after)?;
     crate::rules::check_write(
         environment,
-        crate::rules::Facts {
-            working: before,
-            live: &live_before,
-        },
+        crate::rules::Facts { working: before },
         from,
-        crate::rules::Facts {
-            working: &after,
-            live: &live,
-        },
+        crate::rules::Facts { working: &after },
     )?;
-    Ok((after, live))
+    Ok(after)
 }
 
 pub(crate) fn revision_param(revision: Revision) -> Result<i64, RpcError> {
@@ -1117,15 +1003,12 @@ pub(crate) fn empty(name: &str) -> SavedEnvironmentIntent {
 pub(crate) struct Member {
     pub(crate) id: EnvironmentId,
     pub(crate) name: EnvironmentName,
-    pub(crate) parent: Option<EnvironmentId>,
 }
 
-/// A Project's Environments with their Parents, in ID order.
+/// A Project's Environments, in ID order.
 pub(crate) fn members(tx: &mut dyn Tx, project: &ProjectId) -> Result<Vec<Member>, RpcError> {
     let rows = tx.query(
-        "SELECT e.id, e.name, b.parent_id FROM config_environment e \
-         LEFT JOIN config_environment_branch b ON b.environment_id = e.id \
-         WHERE e.project_id = ?1 ORDER BY e.id",
+        "SELECT id, name FROM config_environment WHERE project_id = ?1 ORDER BY id",
         &[project.as_str().into()],
     )?;
     rows.iter()
@@ -1133,37 +1016,13 @@ pub(crate) fn members(tx: &mut dyn Tx, project: &ProjectId) -> Result<Vec<Member
             Ok(Member {
                 id: row.parse::<EnvironmentId>(0, "Environment")?,
                 name: row.parse::<EnvironmentName>(1, "Environment")?,
-                parent: row.parse_optional::<EnvironmentId>(2, "Environment")?,
             })
         })
         .collect()
 }
 
-/// The Parent of `environment`, its Parent's Parent, and so on.
-pub(crate) fn ancestors_among(
-    members: &[Member],
-    environment: &EnvironmentId,
-) -> Vec<EnvironmentId> {
-    let mut chain = Vec::new();
-    let mut at = environment;
-    while let Some(parent) = members
-        .iter()
-        .find(|member| &member.id == at)
-        .and_then(|member| member.parent.as_ref())
-        .filter(|parent| !chain.contains(*parent))
-    {
-        chain.push(parent.clone());
-        at = parent;
-    }
-    chain
-}
-
 /// Delete `environment` and everything it owns: its rows go with it.
 pub(crate) fn purge(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<(), RpcError> {
-    tx.execute(
-        "DELETE FROM config_environment_branch WHERE environment_id = ?1 OR parent_id = ?1",
-        &[environment.as_str().into()],
-    )?;
     ranked::take(Lock::environment(environment));
     tx.execute(
         "DELETE FROM config_environment WHERE id = ?1",

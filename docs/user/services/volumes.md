@@ -384,7 +384,7 @@ can read. It exits with code 2, or 3 while an entry it can't read remains.
 
 ## Good to know
 
-- **A branch gets an empty volume.** A [branch](../environments/environments.md) that copies
-  a volume starts with no data, not a copy of yours.
+- **A copy gets an empty volume.** A [copy](../environments/environments.md) of an environment
+  starts each volume with no data, not a copy of yours.
 - **Deleting a service keeps its volumes.** The exception is a [database](databases.md)
   deleted from the dashboard, which takes its volume with it.

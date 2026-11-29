@@ -1,20 +1,18 @@
-//! PR Environments and the lifecycle of Branches the system closes.
+//! PR Environments and the lifecycle of the previews the system closes.
 //!
 //! A Project's PR plan for a GitHub repository says whether each pull request gets
-//! a PR Environment: a Branch of the plan's start-from Environment holding Own
-//! Copies of the repository's Services (and whatever else the plan copies), which
-//! track the pull request's head branch and run one replica each. Cloud observes
+//! a PR Environment: a Copy of the plan's start-from Environment, whose copies of
+//! the repository's Services track the pull request's head branch and run one replica each. Cloud observes
 //! each pull request and passes its current facts in as a system event; the Store
 //! decides. An older read never replaces a newer one: facts are ordered by GitHub's
 //! `updated_at`. Opening makes the PR Environment and deploys it; renaming the head
 //! branch retracks it; closing or merging closes it, unless the plan keeps it.
 //! Nothing it changed lands anywhere when it merges.
 //!
-//! Closing a Branch, for its pull request or for sitting idle a week, removes it
-//! as the Store ([`crate::removal::close`]): Cloud admits its removal from the
-//! Servers under the mark (`Admit::Remove`) and the sweep deletes it once that
-//! applied. Cancelling that removal leaves the Branch be until it is reopened or
-//! pushed to.
+//! Closing a PR Environment for its pull request removes it as the Store
+//! ([`crate::removal::close`]): Cloud admits its removal from the Servers under the
+//! mark (`Admit::Remove`) and the sweep deletes it once that applied. Cancelling that
+//! removal leaves it be until it is reopened or pushed to.
 
 mod page;
 mod plan;
@@ -51,8 +49,6 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::automation::{self, Automated};
-use crate::branch::idle::Deadline;
-use crate::branch::{self, CreateBranch};
 use crate::deployment::{self, DeploymentSummary};
 use crate::error;
 use crate::id::{EnvironmentId, EnvironmentName, ProjectName};
@@ -61,7 +57,6 @@ use crate::project::ProjectSummary;
 use crate::removal::mark;
 use crate::review::history::NotSetVariable;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
-use crate::settings::NodeName;
 use crate::storage::Tx;
 use crate::storage::ranked::{self, Lock};
 use crate::trusted::Evidence;
@@ -118,8 +113,8 @@ impl PullRequest {
     }
 }
 
-/// Close what is due: Branches idle for a week, and closing Branches whose removal
-/// from the Servers applied, or never needed one.
+/// Settle what is due: closing Environments whose removal from the Servers applied,
+/// or never needed one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Sweep {
@@ -629,9 +624,8 @@ pub(crate) fn project_checks(
             "SELECT DISTINCT p.repository_id, p.number FROM config_pr_environment p \
              JOIN config_environment e ON e.id = p.environment_id \
              JOIN config_environment s ON s.project_id = e.project_id \
-             JOIN config_environment_branch b ON b.environment_id = p.environment_id \
              WHERE s.id = ?1 AND {} ORDER BY p.repository_id, p.number",
-            mark::unmarked("b.environment_id")
+            mark::unmarked("p.environment_id")
         ),
         &[environment.as_str().into()],
     )?;
@@ -964,10 +958,9 @@ fn current(
         &format!(
             "SELECT p.environment_id, e.project_id FROM config_pr_environment p \
              JOIN config_environment e ON e.id = p.environment_id \
-             JOIN config_environment_branch b ON b.environment_id = p.environment_id \
              WHERE p.organization_id = ?1 AND p.repository_id = ?2 AND p.number = ?3 \
              AND {} ORDER BY p.environment_id",
-            mark::unmarked("b.environment_id")
+            mark::unmarked("p.environment_id")
         ),
         &[
             who.organization.as_str().into(),
@@ -1095,48 +1088,16 @@ fn make(
     {
         return Ok(None);
     }
-    // A preview copies all of it, so nothing it runs reads the start-from's own data,
-    // and seeds nothing: its databases start empty.
-    let lineages = (working.services.iter().map(|service| &service.lineage_id))
-        .chain(
-            working
-                .volumes
-                .iter()
-                .map(|volume| &volume.resource_lineage_id),
-        )
-        .chain(
-            working
-                .configs
-                .iter()
-                .map(|config| &config.resource_lineage_id),
-        );
-    let copy: Vec<NodeName> = lineages
-        .filter_map(|lineage| branch::node_of(working, lineage))
-        .collect();
+    // A preview is a Copy of all of it, so nothing it runs reads the start-from's own
+    // data, and seeds nothing: its databases start empty.
     // Generated domains expand under the Cluster Domain of the start-from's last
     // Deploy. A PR Environment that Cluster Domain can't serve, or that its Deploy
     // refuses, isn't made: the caller rolls it back.
     let cluster_domain = deployment::cluster_domain(tx, &start.summary.id)?;
     let name = free_name(tx, start, event.number)?;
     let id = EnvironmentId::fresh();
-    let from = EnvironmentRef {
-        project: Some(start.summary.project.clone()),
-        environment: Some(start.summary.name.clone()),
-    };
-    branch::create_branch(
-        tx,
-        who,
-        &CreateBranch {
-            id: id.clone(),
-            from,
-            name,
-            copy,
-            live: Vec::new(),
-            keep: false,
-            fix: None,
-        },
-        trusted,
-    )?;
+    let project = scope::project(tx, who, Some(&start.summary.project))?;
+    crate::project::copy_into(tx, who, &project, start, (&id, &name), trusted)?;
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
@@ -1156,13 +1117,15 @@ fn make(
         }
     }
     tx.execute(
-        "INSERT INTO config_pr_environment (environment_id, organization_id, repository_id, number) \
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO config_pr_environment \
+         (environment_id, organization_id, repository_id, number, start_from_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         &[
             id.as_str().into(),
             who.organization.as_str().into(),
             event.repository_id.into(),
             event.number.into(),
+            start.summary.id.as_str().into(),
         ],
     )?;
     // It deploys what it saves first: all of it, the repository's Services at the head
@@ -1254,14 +1217,13 @@ fn retrack(
     Ok(())
 }
 
-/// Move every removal on, then close each Branch idle past its deadline.
+/// Move every removal on, and every preview.
 pub(crate) fn sweep(
     tx: &mut dyn Tx,
     who: &Actor,
-    sweep: &Sweep,
+    _: &Sweep,
     trusted: &Trusted,
 ) -> Result<Automated, RpcError> {
-    let due = |closes_at: Option<i64>| closes_at.is_some_and(|at| sweep.now >= at);
     // The Projects of the removals it settles first, as settling one may delete its
     // Project; then every plan.
     let settling = crate::removal::settling(tx, who)?;
@@ -1269,25 +1231,12 @@ pub(crate) fn sweep(
         scope::lock_project(tx, project)?;
     }
     let plans = preview::lock_plans(tx, who, None)?;
-    // Read under the plans. A preview never comes due.
-    let mut idle = Vec::new();
-    for deadline in branch::idle::deadlines(tx, &who.organization)? {
-        let Deadline {
-            environment: id,
-            closes_at,
-        } = deadline?;
-        idle.push((id, closes_at));
-    }
     // What it closes, settles and moves previews under, locked then and in
     // ID order, as news of a pull request locks it.
     let previews = preview::Locked::of(tx, who, plans)?;
-    let closing = idle
-        .iter()
-        .filter(|(_, closes_at)| due(*closes_at))
-        .map(|(id, _)| id.clone());
     let settled = settling.members(tx, who)?;
-    scope::lock_all(tx, previews.ids().chain(closing).chain(settled))?;
-    let mut automated = crate::removal::sweep(tx, who, sweep.now, &settling, &idle)?;
+    scope::lock_all(tx, previews.ids().chain(settled))?;
+    let mut automated = crate::removal::sweep(tx, who, &settling)?;
     preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
     Ok(automated)
 }
@@ -1330,12 +1279,11 @@ pub(crate) fn awaiting_merge(
         &format!(
             "SELECT DISTINCT p.number, r.facts, r.merged, r.standing, r.phase \
              FROM config_pr_environment p \
-             JOIN config_environment_branch b ON b.environment_id = p.environment_id \
              JOIN config_pull_request r ON r.organization_id = p.organization_id \
              AND r.repository_id = p.repository_id AND r.number = p.number \
              WHERE p.organization_id = ?1 AND p.repository_id = ?2 \
              AND {} AND r.merged IS NULL ORDER BY p.number",
-            mark::unmarked("b.environment_id")
+            mark::unmarked("p.environment_id")
         ),
         &[who.organization.as_str().into(), repository_id.into()],
     )?;

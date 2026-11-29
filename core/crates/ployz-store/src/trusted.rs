@@ -15,7 +15,7 @@ use crate::command::{Answer, Touched};
 use crate::domain::DomainEvidence;
 use crate::followup::FollowUp;
 use crate::git::AuthorizedRepository;
-use crate::id::{ApprovalDigest, EnvironmentName, GithubUserId, Hostname};
+use crate::id::{ApprovalDigest, EnvironmentId, GithubUserId, Hostname};
 use crate::permission::Permission;
 use crate::storage::Tx;
 
@@ -78,11 +78,12 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub protector: bool,
-    /// The Environments the caller's token may write, by name: a write to any other is
-    /// refused. None when its grant names none, so it may write any it has permission to.
+    /// The one Environment the caller's token may write, by ID: a write to any other,
+    /// in this Project or another, is refused. None when its grant names none, so it may
+    /// write any it has permission to.
     #[serde(default)]
     #[ts(optional)]
-    pub environments: Option<BTreeSet<EnvironmentName>>,
+    pub environment: Option<EnvironmentId>,
     /// The user Cloud authenticated, by their immutable id, a token by its owner's: what
     /// makes a Deployment someone's own. A name may repeat; this never does. None for
     /// Cloud's own automation and the hidden local Store.
@@ -315,10 +316,9 @@ impl Trusted {
     /// names none is refused too: what touched no Environment belongs to none of them.
     pub(crate) fn refuse_written_outside_environments(
         &self,
-        tx: &mut dyn Tx,
         answer: &impl Answer,
     ) -> Result<(), RpcError> {
-        let Some(allowed) = &self.environments else {
+        let Some(allowed) = &self.environment else {
             return Ok(());
         };
         let touched = answer.touched();
@@ -327,37 +327,28 @@ impl Trusted {
         }
         for touched in touched {
             let (Touched::Config(id) | Touched::Protection(id)) = touched;
-            let name = crate::scope::load_by_id(tx, id)?.summary.name;
-            if !allowed.contains(&name) {
+            if id != allowed {
                 return Err(outside(allowed));
             }
         }
         Ok(())
     }
 
-    /// Refuse a write to Environment `name` outside this token's Environments before
-    /// it asks a human to approve anything there.
-    pub(crate) fn writes(&self, name: &EnvironmentName) -> Result<(), RpcError> {
-        match &self.environments {
-            Some(allowed) if !allowed.contains(name) => Err(outside(allowed)),
+    /// Refuse a write to Environment `id` outside this token's Environment before it
+    /// asks a human to approve anything there.
+    pub(crate) fn writes(&self, id: &EnvironmentId) -> Result<(), RpcError> {
+        match &self.environment {
+            Some(allowed) if allowed != id => Err(outside(allowed)),
             _ => Ok(()),
         }
     }
 }
 
-fn outside(allowed: &BTreeSet<EnvironmentName>) -> RpcError {
+fn outside(allowed: &EnvironmentId) -> RpcError {
     crate::error::forbidden(
-        format!("This token can deploy only to {}.", listed(allowed)),
-        serde_json::json!({ "environments": allowed }),
+        "This token can deploy only to the Environment it was made for.",
+        serde_json::json!({ "environment": allowed }),
     )
-}
-
-fn listed(names: &BTreeSet<EnvironmentName>) -> String {
-    let names: Vec<&str> = names.iter().map(EnvironmentName::as_str).collect();
-    match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => names.concat(),
-    }
 }
 
 /// Why nothing deploys in an Organization without Servers, worded as Cloud's

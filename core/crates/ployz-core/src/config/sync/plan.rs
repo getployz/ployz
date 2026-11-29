@@ -10,7 +10,7 @@ use super::*;
 use crate::config::{
     ConfigError, Link, MountKind, SavedConfigIntent, SavedEnvironmentIntent as Intent,
     SavedServiceIntent, SavedVolumeIntent, ServiceImageCredentials, ServiceSource,
-    parse_environment_intent, redact_environment_intent,
+    parse_environment_intent,
 };
 
 /// Each side's generated-address suffix, appended to managed hostname prefixes.
@@ -38,23 +38,19 @@ pub enum Way {
     /// A person's Sync: nothing is removed, the receiver's secrets stay, and a new
     /// secret arrives needing its value.
     Sync,
-    /// Everything as it is: a new Branch, an Own Copy.
+    /// Everything as it is: a new Environment copied from another.
     Copy,
 }
 
 /// The caller's context for a comparison.
 pub struct Policy {
     pub way: Way,
-    /// Lineages `into` uses live.
-    pub live: BTreeSet<String>,
 }
 
 /// Why a row never moves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
-    /// Its node is in use live.
-    Live,
     /// Each Environment sizes its own Services.
     Sizing,
     /// Each Environment keeps its own custom domains.
@@ -107,7 +103,6 @@ pub struct Plan {
     from: Intent,
     into: Intent,
     hostnames: Hostnames,
-    live: BTreeSet<String>,
     /// The Environment `into` is; see [`Self::receiving`].
     receiver: Option<uuid::Uuid>,
 }
@@ -117,8 +112,6 @@ pub struct Plan {
 pub struct Applied {
     /// `into` with the picks landed.
     pub next: Intent,
-    /// What a new Branch is made with: `from` minus what `into` uses live, redacted.
-    pub base: Intent,
     /// `NeedsValue` picks that landed without a value.
     pub waiting: Vec<RowId>,
 }
@@ -131,13 +124,9 @@ struct PreparedLanding<'plan> {
 }
 
 impl Policy {
-    /// `way` with nothing live.
     #[must_use]
-    pub fn new(way: Way) -> Self {
-        Self {
-            way,
-            live: BTreeSet::new(),
-        }
+    pub const fn new(way: Way) -> Self {
+        Self { way }
     }
 
     /// The policy table, the only place that knows about secrets and removals:
@@ -145,7 +134,9 @@ impl Policy {
     /// | Way  | `from` Absent | secret, `into` has one | secret, `into` lacks it |
     /// |------|---------------|------------------------|-------------------------|
     /// | Sync | no row        | no row                 | `NeedsValue`            |
-    /// | Copy | moves         | carries                | carries                 |
+    /// | Copy | moves         | `NeedsValue`           | `NeedsValue`            |
+    ///
+    /// No way carries a sealed value's bytes: each Environment holds its own.
     ///
     /// Settings each Environment owns ([`owned`]) differ and never move, even in a new
     /// node, but for a copy's new node, which starts with them as they are.
@@ -166,6 +157,7 @@ impl Policy {
         let arrives = match self.way {
             Way::Sync if *from == Cell::Absent || held => return None,
             Way::Sync if secret => Arrives::NeedsValue,
+            Way::Copy if from.is_secret() => Arrives::NeedsValue,
             Way::Sync | Way::Copy => Arrives::AsIs,
         };
         Some(Verdict::Moves(arrives))
@@ -233,7 +225,7 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
                     push(id, node_cells(lineage), None, Verdict::Differs(Why::Data));
                 }
             }
-            (Some(_), None) if !policy.live.contains(*lineage) => {
+            (Some(_), None) => {
                 let id = RowId::node(lineage);
                 let node_cells = node_cells(lineage);
                 let Some(verdict) = policy.verdict(&id, &node_cells[0], &Cell::Absent) else {
@@ -255,23 +247,6 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
                     }
                 }
             }
-            (Some(_), None) => {
-                push(
-                    RowId::node(lineage),
-                    node_cells(lineage),
-                    None,
-                    Verdict::Differs(Why::Live),
-                );
-            }
-            // A Copy or Sync of a node the receiver uses live shows it as such.
-            (None, Some(_)) if uses(from, lineage) => {
-                push(
-                    RowId::node(lineage),
-                    node_cells(lineage),
-                    None,
-                    Verdict::Differs(Why::Live),
-                );
-            }
             (None, Some(_) | None) => {}
         }
     }
@@ -281,7 +256,6 @@ pub fn plan(sides: Sides, policy: &Policy) -> Plan {
         from: from.clone(),
         into: into.clone(),
         hostnames,
-        live: policy.live.clone(),
         receiver: None,
     }
 }
@@ -331,14 +305,7 @@ impl Plan {
             put_into(&mut next, &row.id, &Cell::Absent)?;
         }
         let next = parse_environment_intent(json!(next))?;
-        let mut base = self.from.clone();
-        base.services
-            .retain(|service| !self.live.contains(&service.lineage_id));
-        Ok(Applied {
-            next,
-            base: redact_environment_intent(base),
-            waiting,
-        })
+        Ok(Applied { next, waiting })
     }
 
     /// Whether `secret` is sealed in the browser for an Environment other than the
@@ -560,13 +527,6 @@ fn removal_dependents(next: &Intent, removals: &[&PlannedRow]) -> BTreeMap<RowId
             (!rows.is_empty()).then(|| (row.id.clone(), rows))
         })
         .collect()
-}
-
-/// Whether `env` references a lineage it does not own, i.e. uses it live.
-fn uses(env: &Intent, lineage: &str) -> bool {
-    env.edges()
-        .iter()
-        .any(|edge| edge.link == Link::Reads && edge.used == lineage)
 }
 
 /// Whether a variable or Config file of another node in `env` references `lineage`.

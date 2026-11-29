@@ -270,11 +270,11 @@ A Service's name. Renaming it is a staged change to its slug in Working State, s
 _Avoid_: Deployable name, DNS alias
 
 **Typed Address**:
-Another Service's private address written into a variable's text instead of referenced: `NAME.internal` anywhere, or a bare `NAME` where only a host can stand, a URL's host or the whole value of a host key such as `DB_HOST`. It reaches the same place in this Environment, but nothing links the two Services, so a Branch that doesn't copy the other can't reach it and a Deploy doesn't order them. An edit that writes one keeps it as typed and answers with the reference to set instead; nothing refuses or rewrites it.
+Another Service's private address written into a variable's text instead of referenced: `NAME.internal` anywhere, or a bare `NAME` where only a host can stand, a URL's host or the whole value of a host key such as `DB_HOST`. It reaches the same place in this Environment, but nothing links the two Services, so a Deploy doesn't order them. An edit that writes one keeps it as typed and answers with the reference to set instead; nothing refuses or rewrites it.
 _Avoid_: Hardcoded host, literal link
 
 **Broken Reference**:
-A reference in a variable or Config file to a Service or variable the Environment doesn't have, because it was removed, unset, or never existed. No write refuses one: removing a Service, Discard, History, Sync and merges all stage it. Diff, status and `service rm` list each, and a Deploy leaves the variable out, with every variable that reads it, or leaves the reference empty in a Config file, and warns. A reference to a Service the Environment's Parent holds is not broken; it reads the Parent's live. Naming an unknown Service when writing a reference is still refused.
+A reference in a variable or Config file to a Service or variable the Environment doesn't have, because it was removed, unset, or never existed. No write refuses one: removing a Service, Discard, History, Sync and merges all stage it. Diff, status and `service rm` list each, and a Deploy leaves the variable out, with every variable that reads it, or leaves the reference empty in a Config file, and warns. Naming an unknown Service when writing a reference is still refused.
 _Avoid_: Dangling reference, missing dependency
 
 **Volume Kind**:
@@ -363,36 +363,20 @@ At runtime lowering, Core supplies `PORT=8080` only when resolved authored varia
 Authoring and runtime both require 1–50 replicas; zero is refused by the Setting validator.
 _Avoid_: Saved Service config, copied consumer snapshot, second source of truth
 
-**Branch**:
-An Environment made from another, its Parent, and deployed to its own Namespace. Its nodes keep their Parent's lineage. It runs Own Copies of the nodes picked, and uses what those need from its Parent's Namespace as Live Nodes. Unless it is a Kept Branch, it closes on its own a week after its latest Deployment. Branching rules are pure authored-configuration rules, the same for every client.
-_Avoid_: Fork, clone, preview; "branch" alone for a Git branch
+**Copy**:
+An Environment made from another and standing alone. It starts with the source's Services, Volumes, Configs and plain variables as staged changes, not deployed, and runs its own copy of each in its own Namespace. Its sealed values start Not set, its Volumes start empty, and each Generated Value gets a new value. Nothing ties it to its source afterwards; only Sync moves changes between them.
+_Avoid_: Branch, fork, clone, Parent
 
-**Parent**:
-The Environment a Branch was made from, whose Namespace lends the Branch its Live Nodes. An Environment without one, such as production, is a root.
-_Avoid_: Base, upstream
+**Copied From**:
+The name of the Environment a Copy was made from, as it was called then. It is a label only: it outlives that Environment and changes nothing about the Copy.
+_Avoid_: Parent, upstream, base
 
 **Generated Value**:
-A plain variable value the Config Store makes from `${{ secret(LENGTH, "CHARSET") }}`, written as the whole value. Each Environment holds its own: an Own Copy or a Sync carries only the generator, and the receiver makes its value when it saves. Deploys, History and Discard never make a new one; asking again for the same generator, or setting back the value reads show, keeps it. It is not sealed.
+A plain variable value the Config Store makes from `${{ secret(LENGTH, "CHARSET") }}`, written as the whole value. Each Environment holds its own: a Copy or a Sync carries only the generator, and the receiver makes its value when it saves. Deploys, History and Discard never make a new one; asking again for the same generator, or setting back the value reads show, keeps it. It is not sealed.
 _Avoid_: Generated secret (that is a sealed value the Store makes), random variable
 
-**Own Copy**:
-A node a Branch deploys in its own Namespace, made from its Parent's configuration with the same lineage. An Own Copy of a Volume starts empty. A Generated Value in an Own Copy gets a new value. A Config that an Own Copy mounts is always an Own Copy too, never a Live Node.
-_Avoid_: Clone (a copy of data)
-
-**Live Node**:
-A node a Branch uses without deploying it. It is reached in the Namespace that runs it as `{service}.{namespace}.internal`, with the values it has there.
-_Avoid_: Portal, shared node, borrowed node
-
-**Kept Branch**:
-A Branch that stays after syncing into its Parent and never closes on its own, such as staging.
-_Avoid_: Long-lived environment, permanent branch
-
-**Starting point**:
-A Branch that was never deployed, kept as the recipe other Branches copy from. Its nodes stay staged until it deploys once.
-_Avoid_: Template, draft branch
-
 **Destination**:
-Where a Branch syncs its changes by default: its Parent, or for a PR Environment, each Environment that deploys the pull request's target Git branch with nothing in its Parent chain deploying that Git branch too. Environments below a Destination that deploy the same Git branch get the merged code but not the settings; they catch up by Sync. A pull request whose target Git branch nothing deploys has no Destination.
+Where a merge into a pull request's target Git branch lands: each Environment of the Project, other than PR Environments, that deploys that Git branch. They get the merged code but not the settings; settings move by Sync. A pull request whose target Git branch nothing deploys has no Destination.
 _Avoid_: Target, sync target
 
 **Sync**:
@@ -638,7 +622,7 @@ _Avoid_: latest, nightly, dev channel
 
 **Upgrade**:
 Moving a Machine's daemon to another published release in one durable attempt the Machine runs itself, ending as succeeded, failed, or interrupted. When a failed Upgrade had already replaced the daemon, Replacement Compensation restores the prior release on the same line.
-_Avoid_: Update (that is Branch staging), self-update
+_Avoid_: Update, self-update
 
 **Hosted DNS**:
 The Ployz-run service that grants Cluster Domains and serves their public records. Only Cloud calls it (see `dashboard/CONTEXT.md`); the daemon, SDK and CLI make no Hosted DNS calls, and a Cluster stores no reservation.

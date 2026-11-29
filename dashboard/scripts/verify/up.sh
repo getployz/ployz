@@ -265,7 +265,7 @@ Ployz Cloud verify: $base  (billing $([ "${BILLING:-0}" = 1 ] && echo on || echo
   session $name, postgres 127.0.0.1:$pg_port, hosted DNS $hosted_dns, log $run/vite.log, evidence $dash/.verify/evidence, stop: scripts/verify/down.sh
   projects    $base/cloud/$org/~
   production  $base/cloud/$org/shop/production
-  branch      $base/cloud/$org/shop/fix-api
+  copy        $base/cloud/$org/shop/fix-api
   servers     $base/cloud/$org/~/servers
 uptime: seeding in the background for the Monitoring tab; wait with: until [ -s $run/uptime ]; do sleep 1; done; cat $run/uptime
 browser:

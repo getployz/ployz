@@ -213,14 +213,25 @@ fn listed(tx: &mut dyn Tx, environment: &scope::Environment) -> Result<Vec<Liste
 }
 
 /// The Services of `intent` that `node` reads, in `intent`'s order, itself included when it
-/// names itself; a lineage `intent` doesn't hold, a node a Branch uses live, is left out.
+/// names itself; a lineage `intent` doesn't hold is left out.
 fn references(
     intent: &SavedEnvironmentIntent,
     node: &SavedServiceIntent,
 ) -> Result<Vec<ServiceReference>, RpcError> {
     let mut read: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (lineage, key) in crate::branch::parts_read(intent, node).filter_map(ValuePart::service_ref)
-    {
+    let files = node.config_attachments.iter().flat_map(|attachment| {
+        intent
+            .config_of(attachment)
+            .into_iter()
+            .flat_map(|config| config.files.values())
+            .flat_map(|file| &file.content)
+    });
+    let parts = node
+        .variables
+        .iter()
+        .flat_map(|variable| variable.value.parts())
+        .chain(files);
+    for (lineage, key) in parts.filter_map(ValuePart::service_ref) {
         read.entry(lineage).or_default().insert(key);
     }
     intent

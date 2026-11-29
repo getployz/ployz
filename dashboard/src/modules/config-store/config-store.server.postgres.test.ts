@@ -420,7 +420,7 @@ it.live(
         });
 
         assert.deepInclude(yield* minted(bob.session), {
-          _tag: "Validation", message: "production is Protected; only an owner or admin can make a Deploy token for it.",
+          _tag: "Validation", message: "shop/production is Protected; only an owner or admin can make a Deploy token for it.",
         });
         assert.strictEqual(yield* minted(session), "minted");
         yield* role("admin");
@@ -455,7 +455,7 @@ it.live(
 );
 
 it.live(
-  "a repository a member changes in a Branch syncs into Protected production only for an owner or admin",
+  "a repository a member changes in a Copy syncs into Protected production only for an owner or admin",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
@@ -469,12 +469,11 @@ it.live(
         const fixWeb = { project: null, environment: "fix-web" };
         const production = { project: null, environment: "production" };
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
-          command: "create_branch", id: "00000000-0000-4000-8000-000000000005", from: production, name: "fix-web",
-          copy: ["web"], live: [], keep: false,
+          command: "create_environment", id: "00000000-0000-4000-8000-000000000005", project: null, name: "fix-web", from: "production",
         })).ok);
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
           command: "edit", environment: fixWeb, expect: null, changes: [{ op: "set", path: "web.repository", value: "acme/docs" }],
-        })).ok, "a member changes the repository in an unprotected Branch");
+        })).ok, "a member changes the repository in an unprotected Environment");
         const sync = yield* callStoreAsMember(bob, slug, { operation: "read", query: { query: "sync", from: fixWeb, into: production } });
         const rows = sync.ok && sync.value.view === "sync" ? sync.value.rows.map(({ row, fingerprint }) => ({ row, fingerprint })) : assert.fail("no sync");
         const syncUp: ConfigCommand = { command: "sync", from: fixWeb, into: production, rows };
@@ -1340,18 +1339,17 @@ it.live(
         assert.strictEqual((yield* request("write", alice, generate)).json.domain?.hostname, hostname);
         assert.strictEqual(reservations(), before, "re-staging reserves nothing more");
 
-        // Before anything deployed, only Cloud's evidence knows the Cluster Domain a Branch's copies land under.
+        // Before anything deployed, only Cloud's evidence knows the Cluster Domain a Copy's Services land under.
         const { drizzle: db } = yield* Database;
         const long = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(53)}`;
         const reservedName = hostname.slice("web.".length);
         yield* db.update(organizationClusterDomain).set({ name: long });
-        const branched = yield* request("write", alice, {
-          command: "create_branch", id: "00000000-0000-4000-8000-000000000105", from: { project: null, environment: "production" },
-          name: "fixit", copy: ["web"], live: [], keep: false,
+        const copied = yield* request("write", alice, {
+          command: "create_environment", id: "00000000-0000-4000-8000-000000000105", project: null, name: "fixit", from: "production",
         });
         yield* db.update(organizationClusterDomain).set({ name: reservedName });
-        assert.strictEqual(branched.json.error?.code, "invalid_argument");
-        assert.include(branched.json.error?.message, "over a hostname's 253: choose a shorter branch name");
+        assert.strictEqual(copied.json.error?.code, "invalid_argument");
+        assert.include(copied.json.error?.message, "over a hostname's 253");
 
         const admit: ConfigCommand = {
           command: "admit", admit: "deploy", id: "00000000-0000-4000-8000-000000000101", environment: here, services: [], version: null,
@@ -1734,7 +1732,7 @@ it.live(
         const memberId = linus?.id ?? assert.fail("no member");
         yield* drizzle.insert(member).values({ userId: memberId, organizationId, role: "member" });
         const organization = { id: organizationId, slug: "shop" };
-        const by = (userId: string, role: "owner" | "member"): Access => ({ kind: "member", userId, role, organization, permissions: permissionsOf(role), environments: undefined });
+        const by = (userId: string, role: "owner" | "member"): Access => ({ kind: "member", userId, role, organization, permissions: permissionsOf(role), environment: undefined });
         const buildOrder = write({ command: "set_build_order", build_order: "servers-then-github" });
 
         // A user's write with no permissions named is Cloud's defect, never a grant.
@@ -1752,28 +1750,44 @@ it.live(
 );
 
 it.live(
-  "a Deploy staging token deploys staging, and the Store refuses it production without writing",
+  "a Deploy token for one Project's staging writes it, and the Store refuses it production and another Project's staging without writing",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
         const staging = { project: "shop", environment: "staging" };
-        for (const command of [shop, web, { command: "create_environment", id: "00000000-0000-4000-8000-000000000004", project: "shop", name: "staging" } as const]) {
+        const blogStaging = { project: "blog", environment: "staging" };
+        for (const command of [
+          shop, web, { command: "create_environment", id: "00000000-0000-4000-8000-000000000004", project: "shop", name: "staging" },
+          { command: "create_project", id: "00000000-0000-4000-8000-000000000006", name: "blog", default_environment: "00000000-0000-4000-8000-000000000007" },
+          { command: "create_environment", id: "00000000-0000-4000-8000-000000000008", project: "blog", name: "staging" },
+        ] satisfies ConfigCommand[]) {
           assert.strictEqual((yield* request("write", alice, command)).status, 200);
         }
-        assert.strictEqual((yield* request("write", alice, { command: "create_service", id: "00000000-0000-4000-8000-000000000005", environment: staging, name: "web", image: "nginx:1" })).status, 200);
-        const { secret, scope } = yield* createOrganizationToken(yield* resolveCaller(signedIn(alice)), {
-          name: "ci", expiresInDays: 1, preset: { preset: "deploy", environment: "staging" },
-        });
-        assert.strictEqual(scope, "Deploy staging");
-        const replicas = (environment: typeof here | typeof staging) => request("read", alice, { query: "environment", environment, path: "web.replicas", all: false });
-        const before = (yield* replicas(here)).json;
+        for (const environment of [staging, blogStaging]) {
+          assert.strictEqual((yield* request("write", alice, { command: "create_service", id: crypto.randomUUID(), environment, name: "web", image: "nginx:1" })).status, 200);
+        }
+        const caller = yield* resolveCaller(signedIn(alice));
+        const ambiguous = yield* Effect.flip(knownEnvironment(caller, { preset: "deploy", environment: "staging" }));
+        expect(ambiguous.message).toBe("Several Projects have an Environment named staging; pass `--project` to pick one.");
+        const { preset, place } = yield* knownEnvironment(caller, { preset: "deploy", environment: "staging", project: "shop" });
+        assert.deepStrictEqual(preset, { preset: "deploy", environmentId: "00000000-0000-4000-8000-000000000004" });
+        const { secret, scope } = yield* createOrganizationToken(caller, { name: "ci", expiresInDays: 1, preset, place });
+        assert.strictEqual(scope, "Deploy shop/staging");
+        const blogBefore = (yield* request("read", alice, { query: "environment", environment: blogStaging, path: "web.replicas", all: false })).json;
+        const elsewhere = yield* request("write", secret, { command: "edit", environment: blogStaging, expect: null, changes: [{ op: "set", path: "web.replicas", value: "3" }] });
+        assert.strictEqual(elsewhere.status, 403);
+        expect(elsewhere.json.error).toMatchObject({ code: "forbidden", message: "This token can deploy only to the Environment it was made for." });
+        const production = { project: "shop", environment: "production" };
+        const replicas = (environment: typeof staging) => request("read", alice, { query: "environment", environment, path: "web.replicas", all: false });
+        const before = (yield* replicas(production)).json;
 
-        const refused = yield* request("write", secret, { command: "edit", environment: here, expect: null, changes: [{ op: "set", path: "web.replicas", value: "3" }] });
+        const refused = yield* request("write", secret, { command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: "3" }] });
         assert.strictEqual(refused.status, 403);
-        expect(refused.json.error).toMatchObject({ code: "forbidden", message: "This token can deploy only to staging." });
-        assert.deepStrictEqual((yield* replicas(here)).json, before);
+        expect(refused.json.error).toMatchObject({ code: "forbidden", message: "This token can deploy only to the Environment it was made for." });
+        assert.deepStrictEqual((yield* replicas(production)).json, before);
+        assert.deepStrictEqual((yield* replicas(blogStaging)).json, blogBefore);
 
         const landed = yield* request("write", secret, { command: "edit", environment: staging, expect: null, changes: [{ op: "set", path: "web.replicas", value: "3" }] });
         assert.strictEqual(landed.status, 200);
@@ -1806,12 +1820,12 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
   return { secret, headers, state };
 });
 const ceilingCloud = storeTestCloudWith(AuthLive);
-const stagingOnly = "This token can deploy only to staging.";
+const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
 it.live("a token that may protect only staging protects and unprotects staging, and production refuses", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environments: ["staging"] }, "cli");
+      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "cli");
       for (const on of [false, true]) {
         const refused = yield* send("write", headers, protectIn("production", on));
         assert.deepStrictEqual([refused.status, refused.json.error?.code, refused.json.error?.message], [403, "forbidden", stagingOnly]);
@@ -1826,7 +1840,7 @@ it.live("a token that may protect only staging protects and unprotects staging, 
 it.live("an agent token's unprotect outside its Environments is refused naming its Environments, on the config API and the sidebar", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environments: ["staging"] }, "agent");
+      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "agent");
       const mcp = yield* send("write", headers, protectIn("production", false));
       assert.deepStrictEqual([mcp.status, mcp.json.error?.code, mcp.json.error?.message], [403, "forbidden", stagingOnly]);
       const caller = yield* resolveCaller(headers);
@@ -1834,7 +1848,7 @@ it.live("an agent token's unprotect outside its Environments is refused naming i
         tool: "environment_protect", input: { protected: false }, key: "ceiling",
         page: { at: "here", project: "shop", environment: "production" },
       });
-      assert.deepStrictEqual(sidebar, { outcome: { ok: false, refusal: { code: "forbidden", message: stagingOnly, details: { environments: ["staging"] } } } });
+      assert.deepStrictEqual(sidebar, { outcome: { ok: false, refusal: { code: "forbidden", message: stagingOnly, details: { environment: "00000000-0000-4000-8000-000000004404" } } } });
       assert.deepStrictEqual(yield* state, [["production", true], ["staging", false]]);
     }).pipe(Effect.provide(yield* ceilingCloud));
   }), 60_000);

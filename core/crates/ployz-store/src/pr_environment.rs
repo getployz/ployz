@@ -1,6 +1,7 @@
 //! `config_pr_environment`: which Environment is the PR Environment of which pull
-//! request. A leaf below `branch` and `pull_request`, so a Branch can name its pull
-//! request without reaching into the lifecycle that makes and closes them.
+//! request, and which Environment it was copied from. A leaf below `pull_request`, so
+//! a reader can name a pull request without reaching into the lifecycle that makes
+//! and closes them.
 
 use ployz_core::RpcError;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,23 @@ pub(crate) fn of(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Option<PullReque
         &[id.as_str().into()],
     )?;
     rows.first().map(pull_request_ref).transpose()
+}
+
+/// The Environment PR Environment `id` was copied from, its plan's start-from when it
+/// opened: the one whose Sealed values its Deployments open. None for any other
+/// Environment.
+pub(crate) fn start_from(
+    tx: &mut dyn Tx,
+    id: &EnvironmentId,
+) -> Result<Option<EnvironmentId>, RpcError> {
+    tx.query(
+        "SELECT start_from_id FROM config_pr_environment WHERE environment_id = ?1",
+        &[id.as_str().into()],
+    )?
+    .first()
+    .map(|row| row.parse_optional::<EnvironmentId>(0, "start-from"))
+    .transpose()
+    .map(Option::flatten)
 }
 
 /// A pull request's repository and number, the first two columns of `row`.

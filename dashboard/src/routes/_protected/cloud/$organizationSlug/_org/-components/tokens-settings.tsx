@@ -14,7 +14,6 @@ import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select"
 import { Spinner } from "#/components/ui/spinner";
 import { useExclusiveMutation } from "#/hooks/use-exclusive-mutation";
 import { toErrorMessage } from "#/lib/error-message";
-import { listNames } from "#/lib/plural";
 import { projectsQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { createTokenServerFn } from "#/modules/identity/organization-token.functions";
 import { organizationTokensQueryOptions, useRefreshOrganizationTokens, useRevokeOrganizationToken } from "#/modules/identity/organization-token.queries";
@@ -101,19 +100,19 @@ function NewTokenDialog({ organizationSlug, onMade, onOpenChange }: {
   onOpenChange: (open: boolean) => void;
 }) {
   const projects = requireView(useStoreView(organizationSlug, projectsQuery())).projects;
-  // A Deploy token names an Environment, not a project, so it reaches that Environment in every project that has one.
-  const projectsWith = (environment: string) => projects.filter((project) => project.environments.includes(environment)).map((project) => project.name).sort();
-  const environments = [...new Set(projects.flatMap((project) => project.environments))].sort();
+  // A Deploy token reaches one Environment of one project, named here as PROJECT/ENV.
+  const places = projects.flatMap((project) => project.environments.map((environment) => `${project.name}/${environment}`)).sort();
   const [name, setName] = useState("");
-  const [choice, setChoice] = useState<Choice>(environments.length > 0 ? "deploy" : "read");
-  const [picked, setEnvironment] = useState<string | null>(null);
-  const environment = picked !== null && environments.includes(picked) ? picked : environments.includes("staging") ? "staging" : (environments[0] ?? "");
-  const preset: TokenPreset = choice === "deploy" ? { preset: "deploy", environment } : { preset: choice };
+  const [choice, setChoice] = useState<Choice>(places.length > 0 ? "deploy" : "read");
+  const [picked, setPlace] = useState<string | null>(null);
+  const place = picked !== null && places.includes(picked) ? picked : (places.find((candidate) => candidate.endsWith("/staging")) ?? places[0] ?? "");
+  const [project = "", environment = ""] = place.split("/");
+  const preset: TokenPreset = choice === "deploy" ? { preset: "deploy", environment, project } : { preset: choice };
   const make = useExclusiveMutation({
     mutationFn: () => createTokenServerFn({ data: { organizationSlug, name: name.trim(), expiresInDays: 90, preset } }),
     onSuccess: onMade,
   });
-  const ready = name.trim() !== "" && (choice !== "deploy" || environment !== "");
+  const ready = name.trim() !== "" && (choice !== "deploy" || place !== "");
   useBlocker({ shouldBlockFn: () => true, disabled: !make.holding });
 
   return (
@@ -147,17 +146,17 @@ function NewTokenDialog({ organizationSlug, onMade, onOpenChange }: {
                 <FieldLabel htmlFor="token-preset">Access</FieldLabel>
                 <NativeSelect id="token-preset" value={choice} onChange={(event) => setChoice(CHOICES.find((option) => option.value === event.target.value)?.value ?? "deploy")}>
                   {CHOICES.map((option) => (
-                    <NativeSelectOption key={option.value} value={option.value} disabled={option.value === "deploy" && environments.length === 0}>{option.label}</NativeSelectOption>
+                    <NativeSelectOption key={option.value} value={option.value} disabled={option.value === "deploy" && places.length === 0}>{option.label}</NativeSelectOption>
                   ))}
                 </NativeSelect>
               </Field>
               {choice === "deploy" ? (
                 <Field>
                   <FieldLabel htmlFor="token-environment">Environment</FieldLabel>
-                  <NativeSelect id="token-environment" value={environment} onChange={(event) => setEnvironment(event.target.value)}>
-                    {environments.map((candidate) => <NativeSelectOption key={candidate} value={candidate}>{`${candidate} (${projectsWith(candidate).join(", ")})`}</NativeSelectOption>)}
+                  <NativeSelect id="token-environment" value={place} onChange={(event) => setPlace(event.target.value)}>
+                    {places.map((candidate) => <NativeSelectOption key={candidate} value={candidate}>{candidate}</NativeSelectOption>)}
                   </NativeSelect>
-                  <FieldDescription>It can deploy to {environment} in {listNames(projectsWith(environment))}.</FieldDescription>
+                  <FieldDescription>It can deploy only to {place}.</FieldDescription>
                 </Field>
               ) : null}
               {make.stalled ? (

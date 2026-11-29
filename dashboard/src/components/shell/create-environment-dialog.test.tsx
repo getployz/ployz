@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ConfigCommand } from "@ployz/sdk";
+import type { ConfigCommand, EnvironmentCreated } from "@ployz/sdk";
+import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as functions from "#/modules/config-store/store.functions";
@@ -14,19 +15,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function open(servers: ReturnType<typeof regionHooks.useNewEnvironmentRegion>) {
+async function open(servers: ReturnType<typeof regionHooks.useNewEnvironmentRegion>, copy: Partial<EnvironmentCreated> = {}) {
   const queryClient = new QueryClient();
   vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
   vi.spyOn(regionHooks, "useNewEnvironmentRegion").mockReturnValue(servers);
   const commands: ConfigCommand[] = [];
   vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
     commands.push(data.command);
-    return { ok: true, value: { written: "environment", environment: { id: "e", name: "staging" } } } as never;
+    return { ok: true, value: { written: "environment", environment: { id: "e", name: "staging" }, ...copy } } as never;
   });
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
-      createRoute({ getParentRoute: () => root, path: "/", component: () => <CreateEnvironmentDialog onOpenChange={vi.fn()} organizationSlug="acme" projectSlug="shop" /> }),
+      createRoute({ getParentRoute: () => root, path: "/", component: () => <CreateEnvironmentDialog onOpenChange={vi.fn()} organizationSlug="acme" projectSlug="shop" environments={["production", "dev"]} from="production" /> }),
     ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
@@ -35,23 +36,42 @@ async function open(servers: ReturnType<typeof regionHooks.useNewEnvironmentRegi
   return commands;
 }
 
-const add = () => screen.getByRole<HTMLButtonElement>("button", { name: "Add environment" });
+const add = () => screen.getByRole<HTMLButtonElement>("button", { name: "Create environment" });
+const empty = () => fireEvent.click(screen.getByRole("radio", { name: /^Empty/u }));
 
-it("starts the Environment in the region of the Cluster's first Server", async () => {
+it("copies the Environment it opened from, which takes its source's region, and says what came Not set", async () => {
+  const success = vi.spyOn(toast, "success").mockImplementation(() => "toast");
+  const commands = await open({ settled: false, region: "fsn" }, {
+    copied_from: "dev", staged: ["api"],
+    not_set: [{ service: "api", key: "SECRET_KEY" }, { service: "worker", key: "SECRET_KEY" }, { service: "api", key: "STRIPE_KEY" }],
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Environment to copy" }), { target: { value: "dev" } });
+  fireEvent.click(add());
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toMatchObject({ command: "create_environment", project: "shop", name: "staging", from: "dev" });
+  expect(commands[0]).not.toHaveProperty("region");
+  await waitFor(() => expect(success).toHaveBeenCalledWith("Staged, not deployed", { description: "2 secrets are Not set: SECRET_KEY and STRIPE_KEY." }));
+});
+
+it("starts an Empty Environment in the region of the Cluster's first Server", async () => {
   const commands = await open({ settled: true, region: "fsn" });
+  empty();
   fireEvent.click(add());
   await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_environment", project: "shop", name: "staging", region: "fsn" }));
 });
 
 it("sends no region for a Cluster that pins none", async () => {
   const commands = await open({ settled: true, region: null });
+  empty();
   fireEvent.click(add());
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).not.toHaveProperty("region");
+  expect(commands[0]).not.toHaveProperty("from");
 });
 
-it("waits for the Servers to be read rather than make an Environment that could be anywhere", async () => {
+it("waits for the Servers to be read rather than make an Empty Environment that could be anywhere", async () => {
   const commands = await open({ settled: false, region: null });
+  empty();
   expect(add().disabled).toBe(true);
   fireEvent.submit(add().closest("form") as HTMLFormElement);
   await Promise.resolve();

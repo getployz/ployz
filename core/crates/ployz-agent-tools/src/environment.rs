@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ToolId;
+use super::act::new_environment_region;
 use super::cloud::{GithubAnswer, ServersAnswer};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
@@ -14,9 +15,11 @@ use super::refusal::{Call, Writes, from_store};
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage, Gate};
 use ployz_core::Region;
+use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    Change, ConfigsQuery, DeploymentsQuery, DiffQuery, DomainName, DomainRow, DomainsQuery, Edit,
-    ProjectsQuery, ServicesQuery, SetEnvironmentProtected, SettingPath, SourceKind, VolumesQuery,
+    Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ServicesQuery,
+    SetEnvironmentProtected, SettingPath, SourceKind, VolumesQuery,
 };
 
 tool_input! {
@@ -141,6 +144,70 @@ pub(crate) fn domain_label(name: &DomainName) -> String {
 }
 
 tool_input! {
+    pub(crate) struct EnvironmentCreate {
+        /// Name for the new Environment, unique in its Project.
+        #[schemars(with = "String", pattern(NODE_NAME), example = &"staging")]
+        name: EnvironmentName,
+        /// The Environment to copy, e.g. `production`. Leave it out for an empty one.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        from: Option<EnvironmentName>,
+        /// Project name. Defaults to the one you are in.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        project: Option<ployz_store::ProjectName>,
+        @key["A key you choose. Send it again and you get back the Environment it created, not a failure for a taken name."],
+    }
+}
+
+impl Tool for EnvironmentCreate {
+    const NAME: &'static str = "environment_create";
+    const TITLE: &'static str = "Create an Environment";
+    const DESCRIPTION: &'static str = "Create an Environment in a Project, empty or as a copy of another. A copy stages the other's Services, Volumes, Configs and plain variables, to run on their own with empty Volumes; its secrets arrive Not set, listed in not_set, until someone sets them. Nothing deploys until you deploy.";
+    // A repeat with the same key replays the create; one without is refused as a taken name.
+    const EFFECT: Effect = Effect::Change { idempotent: true };
+
+    fn example() -> Value {
+        json!({ "name": "staging", "from": "production", "request_key": "q8Lz3fWn2KcT" })
+    }
+
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let key = cx.request_key(self.request_key);
+        let id: EnvironmentId = cx.mint_as(Self::NAME, &key)?;
+        let region = match self.from {
+            Some(_) => None,
+            None => new_environment_region(cx)?,
+        };
+        let project = cx.scope_in(self.project.as_ref(), None).project;
+        let created = cx.write(&CreateEnvironment {
+            id,
+            project,
+            name: self.name,
+            region,
+            from: self.from,
+        })?;
+        let not_set = created
+            .not_set
+            .iter()
+            .map(|variable| format!("{}.env.{}", variable.service, variable.key))
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "at": created.environment.to_string(),
+            "copied_from": created.copied_from,
+            "staged": created.staged,
+            "not_set": not_set,
+            "next": Call::to(
+                ToolId::EnvironmentShow,
+                json!({
+                    "project": created.environment.project,
+                    "environment": created.environment.name,
+                }),
+            ),
+        }))
+    }
+}
+
+tool_input! {
     pub(crate) struct EnvironmentProtect {
         /// `true` to block removing this Environment, `false` to allow it again.
         protected: bool,
@@ -151,7 +218,7 @@ tool_input! {
 impl Tool for EnvironmentProtect {
     const NAME: &'static str = "environment_protect";
     const TITLE: &'static str = "Protect or unprotect an Environment";
-    const DESCRIPTION: &'static str = "Protect an Environment so it can't be removed, or unprotect it. Takes effect right away. Unprotecting asks a human to approve, and Branches and PR Environments can't be Protected.";
+    const DESCRIPTION: &'static str = "Protect an Environment so it can't be removed, or unprotect it. Takes effect right away. Unprotecting asks a human to approve, and PR Environments can't be Protected.";
     /// Cloud asks a human before an agent unprotects one.
     const GATE: Gate = Gate::Cloud;
     const EFFECT: Effect = Effect::Change { idempotent: true };

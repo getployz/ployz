@@ -68,7 +68,7 @@ const organizationWithShop = Effect.fn(function* (id: string, slug: string, owne
   return "namespace" in view ? view.namespace : expect.fail("no namespace");
 });
 
-it.live("reads the caller's Organization's lines only, and only with logs:read", () =>
+it.live("reads the caller's Organization's lines only, only with logs:read, and only in a token's own Environment", () =>
   Effect.gen(function* () {
     const env = { OBSERVE_CLICKHOUSE_URL: clickhouse, CLICKHOUSE_USER: "otel", CLICKHOUSE_PASSWORD: PASSWORD };
     const cloud = yield* storeTestCloudWith(Layer.merge(AuthLive, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))), { env });
@@ -102,7 +102,14 @@ it.live("reads the caller's Organization's lines only, and only with logs:read",
 
       const acme = yield* tokenFor(ACME, acmeOwner, FULL_GRANT);
       const other = yield* tokenFor(OTHER, otherOwner, FULL_GRANT);
-      const noLogs = yield* tokenFor(ACME, acmeOwner, { permissions: ["changes:deploy"], environments: null });
+      const noLogs = yield* tokenFor(ACME, acmeOwner, { permissions: ["changes:deploy"], environment: null });
+      const blogProduction = randomUUID();
+      yield* callStoreAsMember({ userId: acmeOwner }, "acme", {
+        operation: "write", command: { command: "create_project", id: randomUUID(), name: "blog", default_environment: blogProduction },
+      });
+      const shopProduction = (yield* readStore(ACME, { query: "namespace", environment: production })).environment.id;
+      const shopOnly = yield* tokenFor(ACME, acmeOwner, { permissions: ["logs:read"], environment: shopProduction });
+      const blogOnly = yield* tokenFor(ACME, acmeOwner, { permissions: ["logs:read"], environment: blogProduction });
 
       expect(yield* post(acme, { environment: production })).toEqual({ status: 200, messages: ["acme order paid"] });
       expect(yield* post(other, { environment: production })).toEqual({ status: 200, messages: ["other order paid"] });
@@ -110,6 +117,8 @@ it.live("reads the caller's Organization's lines only, and only with logs:read",
         .toEqual({ status: 200, messages: ["other order paid"] });
       expect(yield* post(other, { environment: production, search: "acme" })).toEqual({ status: 200, messages: [] });
       expect(yield* post(noLogs, { environment: production })).toEqual({ status: 403, messages: [] });
+      expect(yield* post(shopOnly, { environment: production })).toEqual({ status: 200, messages: ["acme order paid"] });
+      expect(yield* post(blogOnly, { environment: production })).toEqual({ status: 403, messages: [] });
       expect(yield* post(null, { environment: production })).toEqual({ status: 401, messages: [] });
     }).pipe(Effect.provide(cloud));
   }).pipe(Effect.scoped), 240_000);

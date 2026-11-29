@@ -37,7 +37,7 @@ This holds however you make the environment: in Ployz Cloud, with `ployz env new
 as a new project's first environment, or through the [Ployz agent](../account/agent-sidebar.md).
 
 A server with no region counts as `default`. An environment you made before regions runs in
-`default` from its next deploy, and a branch starts with its parent's region.
+`default` from its next deploy, and a copy starts with its source's region.
 
 A server on Ployz 0.4.0-beta.3 or older doesn't count itself as `default` without the label, so it
 refuses to start services there until it's upgraded. To fix that without upgrading, give it the
@@ -307,8 +307,7 @@ starts its own.
   `{"fsn":2,"syd":1}`, and can set one. It doesn't show the environment's region: `ployz get`
   leaves it out, and `ployz diff` leaves out a staged change to it, which `ployz deploy` still
   applies. [Upgrade the CLI](../cli/overview.md#install-the-cli) to see or set the region.
-- **A branch starts with its parent's region** and follows later changes to it, like the parent's
-  other settings.
+- **A copy starts with its source's region** and doesn't follow later changes to it.
 - **Syncing two environments doesn't copy the region.** Set it on each.
 - **A replica that can stay keeps running** when the deploy changes only the region and the
   number of replicas. A replica outside the new region is replaced by one inside it. After you

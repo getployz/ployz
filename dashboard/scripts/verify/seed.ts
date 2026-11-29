@@ -6,9 +6,9 @@
 //
 // Ada Lovelace owns organization `ada`; Grace Hopper is an admin and Linus Torvalds a member there. It holds project
 // `shop`, on public images so a real Server can run it:
-//   fix-api     a Branch of production (api, web) with 2 changes to save; production moved on after it branched
-//   staging     a kept Branch of production (api, worker) that includes search's changes, then sets one itself
-//   search      a Branch of staging, synced into it and changed again since: Details offers Include newer changes
+//   fix-api     a staged, undeployed Copy of production with 2 edits of its own; production moved on after it
+//   staging     a Copy of production that synced search's changes in, then sets one itself
+//   search      a Copy of staging, synced into it and changed again since
 // and project `blog`, one Service from acme/blog with pull request previews, a PR Environment per pull request:
 //   #140        open, with a secret production lacks
 //   #141        open
@@ -222,10 +222,9 @@ const seed = Effect.gen(function* () {
       where d.id = ${deployment}`);
   }
 
-  // A Branch with its own edits to save back; production then moves on, leaving unpublished edits on its canvas.
-  yield* write("branch fix-api", {
-    command: "create_branch", id: randomUUID(), from: at("production"), name: "fix-api",
-    copy: ["api", "web"], live: [], keep: false,
+  // A staged, undeployed Copy of production with its own edits; production then moves on, leaving unpublished edits on its canvas.
+  yield* write("copy fix-api", {
+    command: "create_environment", id: randomUUID(), project: "shop", name: "fix-api", from: "production",
   });
   yield* edit("fix-api edits", "fix-api", [
     { op: "set", path: "api.env.LOG_LEVEL", value: "debug" },
@@ -237,13 +236,11 @@ const seed = Effect.gen(function* () {
   ]);
 
   // staging includes search's changes, overrides one of them, and search moves on.
-  yield* write("branch staging", {
-    command: "create_branch", id: randomUUID(), from: at("production"), name: "staging",
-    copy: ["api", "worker"], live: [], keep: true,
+  yield* write("copy staging", {
+    command: "create_environment", id: randomUUID(), project: "shop", name: "staging", from: "production",
   });
-  yield* write("branch search", {
-    command: "create_branch", id: randomUUID(), from: at("staging"), name: "search",
-    copy: ["api", "worker"], live: [], keep: false,
+  yield* write("copy search", {
+    command: "create_environment", id: randomUUID(), project: "shop", name: "search", from: "staging",
   });
   yield* edit("search edits", "search", [
     { op: "set", path: "api.env.FEATURE_SEARCH", value: "on" },

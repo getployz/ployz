@@ -26,7 +26,6 @@ import { canvasNodeOf } from "./nodes";
 import { ServiceEdge } from "./ServiceEdge";
 import { CanvasKeepOut, RoutedStepEdge, useKeepOut, useRoutedEdges } from "#/modules/canvas/routed-edges";
 import { LitVolumeProvider } from "./VolumeTray";
-import { usePickingView } from "../new-branch/branch-picking";
 import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
@@ -53,8 +52,7 @@ import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import type { CanvasResourceNode, StoreCanvas } from "./types";
 import type { CanvasPlacement } from "#/modules/canvas/canvas-positions";
 
-// A Live Node's link, dashed by `buildStoreEdges`, and a Service's, solid by `buildServiceEdges`; each is routed around
-// the cards and the floating bars, ending in an arrow.
+// A Service's link, solid by `buildServiceEdges`, is routed around the cards and the floating bars, ending in an arrow.
 const DEFAULT_EDGE_OPTIONS = {
   markerEnd: { type: MarkerType.ArrowClosed, color: "var(--primary)" },
 } as const;
@@ -99,14 +97,7 @@ export function CanvasFlow({
   const focusNodeId = selectedNodeId === null ? null : canvasNodeOf(canvasNodes, selectedNodeId) ?? selectedNodeId;
   const focusNode = canvasNodes.find((node) => node.id === focusNodeId);
   const focusPositionKey = focusNode ? `${focusNode.position.x}:${focusNode.position.y}` : null;
-  const picking = usePickingView();
-  const { getViewportCenter } = useCanvasNavigation(
-    focusNodeId,
-    focusPositionKey,
-    flowReady,
-    // Picking a Branch brings the whole canvas into view beside the panel.
-    picking ? { key: "new-branch", nodeIds: canvasNodes.map((node) => node.id) } : null,
-  );
+  const { getViewportCenter } = useCanvasNavigation(focusNodeId, focusPositionKey, flowReady);
   useKeyboardFocusModality();
   useRefitOnWidthChange(flowReady && !focusNode);
   const creator = useCanvasCreator(getViewportCenter);

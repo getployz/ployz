@@ -1,8 +1,8 @@
 # Environments
 
-Projects, Environments and Branches: creating, renaming and deleting Projects; empty Environments and Branches of one; what a Branch shares, copies and keeps secret; Sync between any two Environments; keeping, closing, shutting down and deleting; Protected Environments; an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
+Projects and Environments: creating, renaming and deleting Projects; empty Environments and Copies of one; what a Copy gets and keeps secret; Sync between any two Environments; shutting down and deleting; Protected Environments; an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
 
-Most entries are Config Store behavior, so a verify-dashboard run without Servers drives the panels (seed: project `shop` with `production`, Branches `fix-api` with api and web, kept `staging` with api and worker, and `search` below staging; Ada owner, Grace admin, Linus member via `scripts/verify/as.sh`). Handles are in `.agents/skills/verify-dashboard/features/branches.md`. Add `SERVERS=1` for anything that must run, remove or wait on a Server. CLI entries also work Standalone on `verify-cluster up`, where `ployz …` means `scripts/verify-cluster cli "$run" -- …`. PR Environments need `FAKE_GITHUB=1`; whether the fake GitHub can open and merge a pull request is unconfirmed, so a verifier that can't drive one reports those entries as not run.
+Most entries are Config Store behavior, so a verify-dashboard run without Servers drives the panels (seed: project `shop` with `production`; `fix-api` (api, web) and `staging` (api, worker) copied from production, and `search` copied from staging; Ada owner, Grace admin, Linus member via `scripts/verify/as.sh`). Handles are in `.agents/skills/verify-dashboard/features/environments.md`. Add `SERVERS=1` for anything that must run, remove or wait on a Server. CLI entries also work Standalone on `verify-cluster up`, where `ployz …` means `scripts/verify-cluster cli "$run" -- …`. PR Environments need `FAKE_GITHUB=1`; whether the fake GitHub can open and merge a pull request is unconfirmed, so a verifier that can't drive one reports those entries as not run.
 
 ### ENV-01 List the organization's projects
 - **Surface:** CLI
@@ -34,7 +34,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-04 Delete a project
 - **Surface:** CLI
 - **Reach:** `ployz project rm shop` (answer the prompt, or `--confirm shop`); `--expect-version <V>`, `--accept-volume-loss pg-data`, `--detach`; also dashboard **Settings → Project → Delete this project** (type `shop`); MCP `project_remove`
-- **Proof:** the command lists what goes (Branches before their Parents, the default last) and asks; with `--json` and no terminal it exits with `confirmation_required` and the exact retry; once done, `--json` reports `removal: removed` and `ployz project ls` drops it, and the Machines hold no containers or volumes of it; with a Machine powered off it exits 3 naming it and `removal: removing` lists `waiting_on`; a member gets **An owner or admin does this.**; from MCP, record whether it runs or comes back `needs a person` (account/organizations.md says an agent can't send that yes, account/agent-sidebar.md says the agent can remove a project: a docs conflict)
+- **Proof:** the command lists what goes (the default last) and asks; with `--json` and no terminal it exits with `confirmation_required` and the exact retry; once done, `--json` reports `removal: removed` and `ployz project ls` drops it, and the Machines hold no containers or volumes of it; with a Machine powered off it exits 3 naming it and `removal: removing` lists `waiting_on`; a member gets **An owner or admin does this.**; from MCP, record whether it runs or comes back `needs a person` (account/organizations.md says an agent can't send that yes, account/agent-sidebar.md says the agent can remove a project: a docs conflict)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
 - **Compat:** Cloud→Server: removal Deployments; a 0.3.19 Server's removal needs a cell
@@ -52,67 +52,44 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-06 List a project's environments
 - **Surface:** CLI
 - **Reach:** `ployz env ls`, `ployz env ls --json`
-- **Proof:** rows for production, fix-api, staging and search with Parent, default and Protected marks; a Branch closing reads `pending (idle)` under REMOVAL, then the removal Deployment and its status like `#4 running`
+- **Proof:** rows for production, fix-api, staging and search with COPIED FROM, default and Protected marks; a Copy still reads its COPIED FROM after its source is deleted; a removal in flight shows the removal Deployment and its status like `#4 running` under REMOVAL
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
-- **Docs:** environments/environments.md#keep-a-branch-or-let-it-close
-
+- **Docs:** environments/environments.md#create-staging
 ### ENV-07 Start an empty environment
 - **Surface:** dashboard
-- **Reach:** Environment name in the top bar → **New environment** → Name `qa` → **Add environment**; also CLI `ployz env new qa`
-- **Proof:** `qa`'s canvas is empty, with no services or variables, and `ployz env ls` lists it with no Parent; its region is the first Server's; asking the Agent to create an environment is declined
+- **Reach:** Environment name in the top bar → **New environment** → Name `qa` → **Empty** → **Create environment**; also CLI `ployz env new qa`; MCP `environment_create` without `from`
+- **Proof:** `qa`'s canvas is empty, with no services or variables, and `ployz env ls` lists it with no COPIED FROM; its region is the first Server's
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
 - **Docs:** environments/environments.md#start-with-an-empty-environment
-
-### ENV-08 Branch an environment, choosing what to copy
+### ENV-08 Copy an environment
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/shop/production/new-branch` (or **New branch of production**) → Name `staging2` → **Everything** or **Only what changes**, click rows → switch `Keep it after syncing into production` → **Create and deploy** or **Just create**; also CLI `ployz env branch staging2 --copy web --copy postgres --live redis --keep --from production`
-- **Proof:** rows read **Separate**, **New, empty**, **production's** (amber with a warning for a shared service with data) or **Not included**; the Branch canvas shows copies as `link "web, New, Not deployed"` and shared ones as `production's redis`; the submit stays "Pick something to change" until a resource is included; after deploy, the copy's volume is empty (`ployz exec postgres --env staging2 -- psql -c '\dt'` lists none)
+- **Reach:** **production** in the top bar → **New environment** → Name `staging2`, **Copy from** `production` → **Create environment**; also CLI `ployz env new staging2 --from production`; MCP `environment_create` with `from`
+- **Proof:** staging2's canvas shows production's services, volumes and configs staged, not deployed, and `ployz diff --env staging2` lists them; the CLI prints `Staged, not deployed: …`; settings show **Copied from production** and `ployz env ls` shows it under COPIED FROM; a reference like `${{ postgres.PLOYZ_PRIVATE_DOMAIN }}` reads staging2's own `postgres`; after deploy, the copy's volume is empty (`ployz exec postgres --env staging2 -- psql -c '\dt'` lists none); deleting production leaves staging2 running with its label
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1 for the deploy)
 - **Compat:** CLI→Cloud: Config Store write
 - **Docs:** environments/environments.md#create-staging
-
-### ENV-09 Branch to fix a failed deployment
+### ENV-10 A copy starts with its secrets Not set
 - **Surface:** CLI
-- **Reach:** a failed Deployment `#N` in production; `ployz env branch fix-n --fix N`
-- **Proof:** the new Branch holds copies of exactly what Deployment `#N` failed to apply, and `ployz diff --env fix-n` lists those changes
-- **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** **undocumented** (only --help)
-
-### ENV-10 A branch starts with its secrets Not set
-- **Surface:** CLI
-- **Reach:** `ployz env branch staging2 --copy api`; `ployz env copy api --env fix-api`; `ployz env keep --env staging2`; then dashboard `api` → **Variables** → **Set value**
-- **Proof:** each command prints `1 secret not set in staging2: api.env.SECRET_KEY` with the command to set it; the card reads `1 not set`; a deploy before **Set value** leaves the variable out and says so; a generated value gets a new value in the copy
+- **Reach:** `ployz env new staging2 --from production`; then dashboard `api` → **Variables** → **Set value**
+- **Proof:** the command prints `1 secret not set in staging2: api.env.SECRET_KEY` with the command to set it; the card reads `1 not set`; a deploy before **Set value** leaves the variable out and says so; a generated value gets a new value in the copy
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1, after `seed-sealed.ts` seals SECRET_KEY)
 - **Compat:** none
 - **Docs:** environments/environments.md#create-staging
-
-### ENV-13 A branch gets its own generated address
+### ENV-13 A copy gets its own generated address
 - **Surface:** daemon
-- **Reach:** production's `web` with a generated domain; branch `staging2 --copy web`, deploy it
-- **Proof:** `ployz get web.domains --env staging2` shows `web-staging2.<cluster domain>`; `curl` on it answers from the Branch's copy while production's address answers from production; custom domains aren't copied
+- **Reach:** production's `web` with a generated domain; `ployz env new staging2 --from production`, deploy it
+- **Proof:** `ployz get web.domains --env staging2` shows `web-staging2.<cluster domain>`; `curl` on it answers from the copy while production's address answers from production; custom domains aren't copied; an empty environment's generated domains get no suffix
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: a real DNS name for HTTPS (Hosted DNS is fake `*.ployz.test` in the lab)
 - **Drive:** verify-server
 - **Compat:** none
 - **Docs:** environments/environments.md#test-staging-at-its-own-address
-
-### ENV-14 Make a shared service separate in a branch
-- **Surface:** dashboard
-- **Reach:** `/cloud/ada/shop/fix-api` → click `production's postgres` (opens `live/<lineage>`) → **Make it separate** or **Give it a new, empty one**; also CLI `ployz env copy postgres --env fix-api`
-- **Proof:** the live panel names whose service it is and who in the Branch uses it; after the copy the node reads `postgres, New, …`, and after deploy its volume starts empty; `--expect <stale revision>` is refused
-- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-dashboard (SERVERS=1 for the deploy)
-- **Compat:** none
-- **Docs:** environments/environments.md#share-a-service-or-leave-it-out
-
-### ENV-15 Sync a branch's changes into its parent
+### ENV-15 Sync a copy's changes into production
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production` → `button "Sync"` → `dialog "Sync from fix-api"` → untick one → **Sync 1 change**; also CLI `ployz env sync --from fix-api --plan`, then `ployz env sync --from fix-api --only web --skip api.env.DEBUG --yes`
 - **Proof:** each row reads like `web TIMEOUT 30 → 60`, all ticked; production's canvas shows the ticked changes staged; the unticked one is listed again next time; nothing deploys until **Deploy**; replicas, limits, domains and the Git branch don't sync; a row either side changed after the dialog opened stays out and shows again as it is now while the rest land; `env never-sync`, `--to`, `--take`, `--undo`, `--close` and `--version` say what replaced them
@@ -124,7 +101,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-16 Sync from any other environment
 - **Surface:** dashboard
 - **Reach:** Sync dialog → the environment picker in its title → `staging`; also CLI `ployz env sync --from fix-api --env staging`, `ployz env sync --from production --env fix-api`
-- **Proof:** staging gets fix-api's changes staged, including what fix-api got from production; a Branch brings in its Parent's changes the same way; syncing between two roots works too
+- **Proof:** staging gets fix-api's changes staged, including what fix-api got from production; a copy brings in its source's changes the same way; syncing between two environments neither copied from the other works too
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -139,19 +116,10 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Compat:** none
 - **Docs:** environments/environments.md#sync-the-change-to-production
 
-### ENV-21 Keep a branch, or close it
-- **Surface:** dashboard
-- **Reach:** Branch Sync **▾** (`button "More sync actions"`) → `Keep fix-api` / **Close fix-api…** (type `shop/fix-api`) → **Close branch**; also CLI `ployz env keep --env fix-api`, `--off`
-- **Proof:** a closed Branch comes off the Machines and leaves `ployz env ls` once its removal Deployment runs; an unkept Branch idle 7 days closes at the next hourly sweep and shows `pending (idle)` until then; a kept Branch, one never deployed, one with Branches or the default never closes on its own
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard (SERVERS=1); verify-removal-marks
-- **Compat:** Cloud→Server: removal Deployment
-- **Docs:** environments/environments.md#keep-a-branch-or-let-it-close
-
 ### ENV-22 Protect an environment
 - **Surface:** CLI
 - **Reach:** `ployz env protect production`, `ployz env protect production --off` (asks yes or no; `--approval <DIGEST>` without a terminal); also dashboard **Settings → Environment → Protected**; MCP `environment_protect`
-- **Proof:** `ployz env ls` marks it Protected and the header shows the lock; `ployz env rm production` is refused while Protected; protecting a Branch or PR Environment is refused; `--off` from MCP asks a human; as Linus the switch is disabled
+- **Proof:** `ployz env ls` marks it Protected and the header shows the lock; `ployz env rm production` is refused while Protected; protecting a copy works and protecting a PR Environment is refused; `--off` from MCP asks a human; as Linus the switch is disabled
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -187,7 +155,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-26 A new environment runs in the first server's region
 - **Surface:** CLI
 - **Reach:** label every Machine with a region (first enrolled `region=fsn`); `ployz env new qa`; `ployz get @environment.region --env qa`; then remove one Machine's label and `ployz env new qa2`
-- **Proof:** `qa` reads `fsn`; `qa2` has no region because a Server has none; a Branch reads its Parent's region and follows later changes; a sync doesn't copy the region
+- **Proof:** `qa` reads `fsn`; `qa2` has no region because a Server has none; a copy reads its source's region when made and doesn't follow later changes; a sync doesn't copy the region
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
@@ -196,7 +164,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-27 Delete an environment
 - **Surface:** CLI
 - **Reach:** `ployz env rm staging` (prompt, or `--confirm shop/staging`), `--expect-version <V>`, `--accept-volume-loss <vol>`, `--detach`; also dashboard **Settings → Environment → Delete this environment** (type `shop/staging`); MCP `environment_remove`
-- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while it has Branches, is Protected or is the default; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
+- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while Protected or the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
 - **Compat:** Cloud→Server: removal Deployment
@@ -230,8 +198,8 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-32 What each pull request's preview gets
 - **Surface:** dashboard
-- **Reach:** open `/cloud/ada/shop/pr-142` after a member deploys pull request 142 as a preview; environment switcher under production
-- **Proof:** the preview is a Branch named `pr-142` listed under its start-from Environment and **Open now**; every service plans one replica (in the region with the most for per-region counts); a generated address reads `web-pr-142.<cluster domain>`; custom domains aren't copied; sealed variables read **Not set**; a copied database refuses the automatic deploy until a dashboard Deploy makes its password
+- **Reach:** open `/cloud/ada/shop/pr-142` after a member deploys pull request 142 as a preview; environment switcher
+- **Proof:** the preview is a PR Environment named `pr-142`, copied from its start-from Environment, listed in the switcher and **Open now**; every service plans one replica (in the region with the most for per-region counts); a generated address reads `web-pr-142.<cluster domain>`; custom domains aren't copied; sealed variables read **Not set**; a copied database refuses the automatic deploy until a dashboard Deploy makes its password
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 if it can open a pull request)
 - **Drive:** verify-dashboard (SERVERS=1, FAKE_GITHUB=1)
 - **Compat:** none
@@ -254,3 +222,21 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none
 - **Docs:** **undocumented**
+
+### ENV-37 Removed branch verbs say what replaced them
+- **Surface:** CLI
+- **Reach:** `ployz env branch x`, `ployz env copy web`, `ployz env keep`
+- **Proof:** each exits with an error and its replacement: `env branch is gone: Environments stand alone. Make a copy instead: ployz env new NAME --from ENV`; `env copy is gone: every Environment runs its own Services. To reach another Environment's Service, set its address as a variable: ployz set web.env.KEY=VALUE`; `env keep is gone: nothing closes an Environment for sitting idle.`
+- **Needs:** 0 Machines · Volumes: none · Cloud: no (Standalone)
+- **Drive:** verify-server
+- **Compat:** none
+- **Docs:** cli/overview.md#change-environments-from-the-cli
+
+### ENV-38 Branches become stand-alone Environments on upgrade
+- **Surface:** dashboard
+- **Reach:** a Cloud on the release before this one with a Branch `fix-api` of production that copies `web` and uses production's `postgres` as a Live Node, a kept Branch and an idle one, all deployed; upgrade Cloud in place to this version
+- **Proof:** each Branch is now an Environment with **Copied from production** and COPIED FROM in `ployz env ls`; a value it read from the Live Node is staged as a plain value holding production's address or value, and one that needed a secret reads **Not set**; nothing deployed and no Volume data was deleted (the Branch's containers and volumes are unchanged on the Machines until its next deploy); deploying it starts its own `postgres` on an empty volume
+- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-server (`verify-cluster up --cloud`, then upgrade Cloud in place)
+- **Compat:** Cloud upgrade: the Config Store migration runs once on the existing store
+- **Docs:** troubleshooting/deployments.md#my-branch-is-now-an-environment-of-its-own

@@ -31,7 +31,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 1
@@ -68,14 +68,14 @@ stdout:
 ```
 {
   "environment": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 3
   },
   "next": "ployz deploy --project shop",
   "service": {
-    "id": "430251f2-8125-4a07-a6ae-dc9cd76832ff",
+    "id": "7428e083-7aa4-4202-bfab-1952082002fb",
     "name": "db",
     "private_dns": "db"
   },
@@ -90,6 +90,8 @@ stdout:
     "db.replicas",
     "db.restartPolicy",
     "db.startCommand",
+    "db.stopGracePeriod",
+    "db.stopSignal",
     "db.updateOrder"
   ]
 }
@@ -203,7 +205,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 4
@@ -211,28 +213,28 @@ stdout:
   "services": [
     {
       "change": "create",
-      "id": "430251f2-8125-4a07-a6ae-dc9cd76832ff",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "name": "db",
       "private_dns": "db",
-      "row": "430251f2-8125-4a07-a6ae-dc9cd76832ff:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "source": "image",
       "template": null
     },
     {
       "change": "create",
-      "id": "7265b113-b85e-4796-98d6-ad9e94589c70",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "name": "web",
       "private_dns": "web",
-      "row": "7265b113-b85e-4796-98d6-ad9e94589c70:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "source": "image",
       "template": null
     },
     {
       "change": "create",
-      "id": "99cc10c6-6a46-4809-a3a5-32d729bdbfdd",
+      "id": "f85ab028-8869-4bd9-a631-3b7e740f6a9c",
       "name": "worker",
       "private_dns": "worker",
-      "row": "99cc10c6-6a46-4809-a3a5-32d729bdbfdd:node",
+      "row": "f85ab028-8869-4bd9-a631-3b7e740f6a9c:node",
       "source": "empty",
       "template": null
     }
@@ -268,14 +270,14 @@ stdout:
 ```
 {
   "environment": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 6
   },
   "next": "ployz deploy --project shop",
   "service": {
-    "id": "99cc10c6-6a46-4809-a3a5-32d729bdbfdd",
+    "id": "f85ab028-8869-4bd9-a631-3b7e740f6a9c",
     "name": "worker",
     "private_dns": "worker"
   },
@@ -339,14 +341,14 @@ stdout:
 ```
 {
   "environment": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 9
   },
   "next": "ployz deploy --project shop",
   "service": {
-    "id": "74d2fbca-528d-453f-ae38-b9a7e076493c",
+    "id": "eb86d33d-c562-4b04-a67a-0963f2629be7",
     "name": "cache",
     "private_dns": "cache"
   },

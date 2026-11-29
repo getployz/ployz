@@ -9,8 +9,8 @@
 use ployz_core::ServiceName;
 use ployz_store::{
     Actor, Change, ConfigStore, CreateProject, CreateService, Edit, EnvironmentId, EnvironmentName,
-    EnvironmentQuery, EnvironmentRef, KeepBranch, NumberedDeploymentQuery, OrganizationId,
-    ProjectId, ProjectName, Remove, ServiceLineageId, SetGeneratedDomain, SettingPath, Trusted,
+    EnvironmentQuery, EnvironmentRef, NumberedDeploymentQuery, OrganizationId, ProjectId,
+    ProjectName, Remove, ServiceLineageId, SetGeneratedDomain, SettingPath, Trusted,
 };
 use serde_json::{Value, json};
 
@@ -103,24 +103,6 @@ fn removing_an_unknown_project_says_to_list_them() {
         )
         .unwrap_err();
     assert_eq!(refused.details["next"], "ployz project ls");
-}
-
-#[test]
-fn a_node_that_is_no_branch_says_how_to_make_one() {
-    let (store, who) = shop();
-    let refused = store
-        .write(
-            &who,
-            &KeepBranch {
-                environment: at("production"),
-                kept: true,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(
-        refused.details["next"],
-        "ployz env branch NAME --from production --project shop"
-    );
 }
 
 #[test]

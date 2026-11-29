@@ -37,7 +37,11 @@ pub(crate) struct TokenOwner {
 #[serde(tag = "preset", rename_all = "snake_case")]
 pub(crate) enum TokenPreset {
     Read,
-    Deploy { environment: String },
+    Deploy {
+        environment: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+    },
     Full,
 }
 
@@ -75,14 +79,21 @@ impl std::str::FromStr for PresetKind {
 }
 
 impl TokenPreset {
-    /// The preset `kind` names, with the Environment a deploy token is for. `None`
-    /// where `environment` is given to a preset that takes none, or not given to one
-    /// that needs it.
-    pub(crate) fn of(kind: PresetKind, environment: Option<String>) -> Option<Self> {
-        match (kind, environment) {
-            (PresetKind::Deploy, Some(environment)) => Some(Self::Deploy { environment }),
-            (PresetKind::Read, None) => Some(Self::Read),
-            (PresetKind::Full, None) => Some(Self::Full),
+    /// The preset `kind` names, with the Environment a deploy token is for and its
+    /// Project. `None` where either is given to a preset that takes none, or no
+    /// Environment is given to one that needs it.
+    pub(crate) fn of(
+        kind: PresetKind,
+        environment: Option<String>,
+        project: Option<String>,
+    ) -> Option<Self> {
+        match (kind, environment, project) {
+            (PresetKind::Deploy, Some(environment), project) => Some(Self::Deploy {
+                environment,
+                project,
+            }),
+            (PresetKind::Read, None, None) => Some(Self::Read),
+            (PresetKind::Full, None, None) => Some(Self::Full),
             _ => None,
         }
     }
@@ -422,7 +433,7 @@ mod tests {
                     body,
                     serde_json::json!({
                         "name": "ci", "kind": "agent", "expires_in_days": 30,
-                        "preset": "deploy", "environment": "staging",
+                        "preset": "deploy", "environment": "staging", "project": "shop",
                     })
                 );
                 (
@@ -430,7 +441,7 @@ mod tests {
                     serde_json::json!({ "token": {
                         "id": "t1", "name": "ci", "organization": "acme",
                         "expires_at": "2026-10-29T00:00:00.000Z", "secret": "ployz_new", "kind": "agent",
-                        "scope": "Deploy staging",
+                        "scope": "Deploy shop/staging",
                     } }),
                 )
             }
@@ -438,12 +449,13 @@ mod tests {
         });
         let deploy = TokenPreset::Deploy {
             environment: "staging".into(),
+            project: Some("shop".into()),
         };
         let made = new_token(&token(&cloud), "ci", TokenKind::Agent, &deploy, 30)
             .await
             .unwrap();
         assert_eq!(made.secret, "ployz_new");
         assert_eq!(made.kind, TokenKind::Agent);
-        assert_eq!(made.scope, "Deploy staging");
+        assert_eq!(made.scope, "Deploy shop/staging");
     }
 }

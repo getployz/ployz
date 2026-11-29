@@ -49,7 +49,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Environments
 
-- [Environments and branches](environments/environments.md): production, staging and branches of them
+- [Environments](environments/environments.md): production, staging and copies of them
 - [Preview environments](environments/preview-environments.md): a copy of your app for every pull request
 
 ## Builds

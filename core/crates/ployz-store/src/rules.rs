@@ -26,7 +26,6 @@ use ts_rs::TS;
 use crate::error;
 use crate::followup::{FollowUp, Place, Storage};
 use crate::scope::{Environment, EnvironmentSummary};
-use crate::storage::Tx;
 
 /// A variable or Config file reference to a Service or variable that isn't there.
 /// Nothing refuses one; a Deploy leaves out what reads it and warns.
@@ -93,15 +92,13 @@ impl std::fmt::Display for BrokenReference {
 
 /// Each reference in `working` to a Service or variable that isn't there: Services'
 /// variables, then Config files, each once, a removed Service once per variable or
-/// file. A Service `live_keys` holds is there where it is deployed, with the
-/// variables it gives it; `names` names a removed or live one by lineage.
+/// file; `names` names a removed one by lineage.
 pub(crate) fn broken(
     working: &SavedEnvironmentIntent,
-    live_keys: &BTreeMap<String, BTreeSet<String>>,
     names: &BTreeMap<String, String>,
 ) -> Vec<BrokenReference> {
     let named = |slug: &str| ServiceName::parse(slug).ok();
-    dangling(working, live_keys)
+    dangling(working)
         .into_iter()
         .filter_map(|Dangling { at, reads, wants }| {
             Some(BrokenReference {
@@ -146,30 +143,16 @@ pub(crate) fn broken(
 /// [`broken`] in `environment`, naming a removed Service as it was last called
 /// there, else as `names` does.
 pub(crate) fn broken_in(
-    tx: &mut dyn Tx,
     environment: &Environment,
     mut names: BTreeMap<String, String>,
-) -> Result<Vec<BrokenReference>, RpcError> {
-    let working = &environment.working;
-    for (lineage, name) in &environment.live {
-        names.entry(lineage.clone()).or_insert_with(|| name.clone());
-    }
+) -> Vec<BrokenReference> {
     names.extend(environment.removed_names());
-    let live_keys = crate::branch::live_keys(tx, &environment.summary.id, working)?;
-    Ok(broken(working, &live_keys, &names))
+    broken(&environment.working, &names)
 }
 
-/// The lineage of each Service a reference of `working` reads that is neither in
-/// it nor in `live`.
-pub(crate) fn removed_lineages(
-    working: &SavedEnvironmentIntent,
-    live: &BTreeMap<String, String>,
-) -> BTreeSet<String> {
-    let named = live
-        .keys()
-        .map(|lineage| (lineage.clone(), BTreeSet::new()))
-        .collect();
-    dangling(working, &named)
+/// The lineage of each Service a reference of `working` reads that isn't in it.
+pub(crate) fn removed_lineages(working: &SavedEnvironmentIntent) -> BTreeSet<String> {
+    dangling(working)
         .into_iter()
         .filter_map(|dangling| match dangling.wants {
             Wants::Service(lineage) => Some(lineage),
@@ -182,15 +165,12 @@ pub(crate) fn removed_lineages(
 #[derive(Clone, Copy)]
 pub(crate) struct Facts<'a> {
     pub(crate) working: &'a SavedEnvironmentIntent,
-    /// The name of each node it uses live, by lineage.
-    pub(crate) live: &'a BTreeMap<String, String>,
 }
 
 /// Refuse a write that turns `before` into `after` if `after` breaks a rule that
 /// neither `before` nor `inherited` already broke. `inherited` is what the write
-/// copies or restores — the Parent a Branch is made from, the other side of a
-/// Sync or Follow, the Head a Discard returns to — read with `after`'s Live Nodes,
-/// so what it brings along is not new.
+/// copies or restores — the Environment a Copy is made from, the other side of a
+/// Sync, the Head a Discard returns to — so what it brings along is not new.
 ///
 /// # Errors
 /// The first problem the write adds, naming what breaks the rule and how to fix
@@ -204,7 +184,7 @@ pub(crate) fn check_write(
 ) -> Result<(), RpcError> {
     let mut known = problems(before);
     if let Some(working) = inherited {
-        known.extend(problems(Facts { working, ..after }));
+        known.extend(problems(Facts { working }));
     }
     let added: Vec<Problem> = problems(after)
         .into_iter()
@@ -341,13 +321,9 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
     found
 }
 
-/// Each reference of `working` to a Service neither in it nor deployed in
-/// `live_keys`, or to a variable its Service doesn't have, a live one where
-/// `live_keys` has it deployed.
-fn dangling<'a>(
-    working: &'a SavedEnvironmentIntent,
-    live_keys: &BTreeMap<String, BTreeSet<String>>,
-) -> Vec<Dangling<'a>> {
+/// Each reference of `working` to a Service not in it, or to a variable its Service
+/// doesn't have.
+fn dangling(working: &SavedEnvironmentIntent) -> Vec<Dangling<'_>> {
     let variables = working.services.iter().flat_map(|referrer| {
         references(referrer).map(move |(key, owner, reads)| {
             (
@@ -376,17 +352,7 @@ fn dangling<'a>(
             (ValuePartOwner::Service { lineage_id }, _) => match service(working, lineage_id) {
                 Some(owner) => owner,
                 None => {
-                    let wants = match live_keys.get(lineage_id) {
-                        Some(keys)
-                            if keys.contains(reads) || BUILT_IN_VARIABLES.contains(&reads) =>
-                        {
-                            continue;
-                        }
-                        Some(_) => Wants::Variable {
-                            owner: lineage_id.clone(),
-                        },
-                        None => Wants::Service(lineage_id.clone()),
-                    };
+                    let wants = Wants::Service(lineage_id.clone());
                     found.push(Dangling { at, reads, wants });
                     continue;
                 }
@@ -524,7 +490,6 @@ impl<'a> Refusing<'a> {
             .find_map(|facts| {
                 service(facts.working, lineage)
                     .map(|service| service.slug.clone())
-                    .or_else(|| facts.live.get(lineage).cloned())
                     .or_else(|| {
                         facts
                             .working
@@ -713,7 +678,7 @@ pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use crate::{
-        Actor, Change, ConfigStore, CreateBranch, CreateProject, CreateService, CreateVolume, Edit,
+        Actor, Change, ConfigStore, CreateProject, CreateService, CreateVolume, Edit,
         EnvironmentId, EnvironmentName, EnvironmentRef, Mount, OrganizationId, ProjectId,
         ProjectName, RemoveService, ServiceLineageId, SettingPath, VolumeId, VolumeName,
     };
@@ -830,22 +795,17 @@ pub(crate) mod tests {
             .map(drop)
     }
 
-    /// A Branch of production copying `copy`.
-    fn branch(store: &ConfigStore, who: &Actor, copy: &[&str]) -> Result<(), RpcError> {
+    /// A Copy of production, `feature`.
+    fn copy(store: &ConfigStore, who: &Actor) -> Result<(), RpcError> {
         store
             .write(
                 who,
-                &CreateBranch {
+                &crate::CreateEnvironment {
                     id: EnvironmentId::parse(uuid(9)).unwrap(),
-                    from: EnvironmentRef::default(),
+                    project: None,
                     name: EnvironmentName::parse("feature").unwrap(),
-                    copy: copy
-                        .iter()
-                        .map(|name| crate::NodeName::parse(name).unwrap())
-                        .collect(),
-                    live: Vec::new(),
-                    keep: false,
-                    fix: None,
+                    region: None,
+                    from: Some(EnvironmentName::parse("production").unwrap()),
                 },
             )
             .map(drop)
@@ -859,7 +819,7 @@ pub(crate) mod tests {
     #[test]
     fn a_sync_that_lands_a_broken_reference_stages_it() {
         let (store, who) = shop();
-        branch(&store, &who, &["db", "redis"]).unwrap();
+        copy(&store, &who).unwrap();
         let feature = EnvironmentRef {
             project: None,
             environment: Some(EnvironmentName::parse("feature").unwrap()),
@@ -933,7 +893,7 @@ pub(crate) mod tests {
             }
         });
         unrelated(&store, &who).unwrap();
-        branch(&store, &who, &["db"]).unwrap();
+        copy(&store, &who).unwrap();
         let refused = set(&store, &who, &[("db.replicas", json!(3))]).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::Conflict);
     }
@@ -1010,7 +970,7 @@ pub(crate) mod tests {
             }
         });
         unrelated(&store, &who).unwrap();
-        branch(&store, &who, &["db"]).unwrap();
+        copy(&store, &who).unwrap();
         let refused = set(&store, &who, &[("redis.mounts.data", json!("/sys/logs"))]).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
     }
@@ -1062,7 +1022,7 @@ pub(crate) mod tests {
             ]
         );
         unrelated(&store, &who).unwrap();
-        branch(&store, &who, &["redis"]).unwrap();
+        copy(&store, &who).unwrap();
     }
 
     #[test]
@@ -1102,7 +1062,7 @@ pub(crate) mod tests {
             };
         });
         unrelated(&store, &who).unwrap();
-        branch(&store, &who, &["redis"]).unwrap();
+        copy(&store, &who).unwrap();
         // Widening the cycle is new.
         let wider = [
             ("redis.env.SELF", json!("${{ OTHER }}")),

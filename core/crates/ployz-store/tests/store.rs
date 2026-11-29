@@ -42,6 +42,7 @@ fn create_environment(id: &str, project: Option<&str>, name: &str) -> CreateEnvi
         project: project.map(|project| ProjectName::parse(project).unwrap()),
         name: EnvironmentName::parse(name).unwrap(),
         region: None,
+        from: None,
     }
 }
 

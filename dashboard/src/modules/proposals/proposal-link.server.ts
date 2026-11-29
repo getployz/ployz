@@ -3,7 +3,7 @@ import type { ConfigCommand, DestructiveEffect, DiffView } from "@ployz/sdk";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
+import { type Caller, heldTo } from "#/modules/identity/actor";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
 import { operationDigest } from "#/modules/operations/gate.server";
 import type { CallStep, ProposalStep, ServiceStep } from "#/modules/proposals/proposal";
@@ -62,7 +62,7 @@ const presentStep = Effect.fn("Proposals.presentStep")(function* (caller: Caller
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
-      callerEnvironments: callerEnvironments(caller) ?? null,
+      callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",
     }).returning({ id: operationProposals.id });

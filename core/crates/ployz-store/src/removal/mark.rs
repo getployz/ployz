@@ -151,21 +151,6 @@ pub(crate) fn unmarked(environment_column: &str) -> String {
     )
 }
 
-/// A SQL scalar counting the marks that hold the Environment whose ID
-/// `environment_column` reads: its own mark in any state but `removed`, a tombstone
-/// included, and the live mark of its Project. The idle rule reads it where
-/// [`unmarked`] would not do, because a tombstone and a Project removal also keep a
-/// Branch from closing for sitting idle. Keep the aliases `m` and `e` free.
-pub(crate) fn marks_holding(environment_column: &str) -> String {
-    format!(
-        "(SELECT COUNT(*) FROM config_removal_mark m \
-         WHERE (m.environment_id = {environment_column} AND m.state <> '{REMOVED}') \
-         OR (m.state = '{removing}' AND m.project_id = \
-          (SELECT e.project_id FROM config_environment e WHERE e.id = {environment_column})))",
-        removing = state_text(State::Removing)
-    )
-}
-
 /// `target`'s live mark or its tombstone.
 pub(crate) fn of(tx: &mut dyn Tx, target: &Target) -> Result<Option<Mark>, RpcError> {
     let (column, id) = match target {

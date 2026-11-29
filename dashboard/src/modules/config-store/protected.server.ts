@@ -4,8 +4,8 @@ import { Effect } from "effect";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { gitSourceEnvironment } from "#/modules/config-store/git-evidence.server";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
-import { beyondEnvironments, lacksPermission, refusalOf } from "#/modules/organization/access.server";
+import { type Caller, callerEnvironment } from "#/modules/identity/actor";
+import { beyondEnvironment, lacksPermission, refusalOf } from "#/modules/organization/access.server";
 import { can, type Permission } from "#/modules/organization/permissions";
 import { type EnvironmentRef, type StoreRead } from "./store.contract";
 import { StoreRefused, type StoreRefusal } from "#/lib/refusal";
@@ -14,16 +14,16 @@ import { matchesEnvironmentRef } from "./environment-ref";
 const notProtector: StoreRefusal = { code: "forbidden", message: refusalOf("environments:protect"), details: null };
 
 /**
- * The refusal of an agent's unprotect of `environment` for a `caller` who doesn't hold `environments:protect`, or whose
+ * The refusal of an agent's unprotect of Environment `environment` (an ID) for a `caller` who doesn't hold `environments:protect`, or whose
  * token's Environments leave it out, or null when they may. The Store would refuse the write too; this refuses before a
  * human is asked to approve it.
  */
 export const protectorOnly = (caller: Pick<Caller, "role" | "support" | "credential">, environment: string): StoreRefusal | null => {
   const lacking = lacksPermission(caller, "environments:protect");
   if (lacking !== null) return { code: "forbidden", message: lacking, details: null };
-  const environments = callerEnvironments(caller);
-  const beyond = beyondEnvironments(environments, { environment });
-  return beyond === null ? null : { code: "forbidden", message: beyond, details: { environments: environments ?? [] } };
+  const held = callerEnvironment(caller);
+  const beyond = beyondEnvironment(held, { environment });
+  return beyond === null ? null : { code: "forbidden", message: beyond, details: { environment: held ?? null } };
 };
 
 /**

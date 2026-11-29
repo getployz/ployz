@@ -44,7 +44,12 @@ pub(super) fn token_new_command(command: Command) -> Command {
                 .required_if_eq("preset", PresetKind::Deploy.as_str())
                 .help("The one Environment a deploy token may change, by name"),
         )
-        .after_help("Examples:\n  ployz token new ci\n  ployz token new ci --preset deploy --env staging")
+        .arg(
+            value("project", None)
+                .value_name("PROJECT")
+                .help("The Project of --env, needed when several have an Environment by that name"),
+        )
+        .after_help("Examples:\n  ployz token new ci\n  ployz token new ci --preset deploy --env staging --project shop")
 }
 
 pub(super) fn token_list_command(command: Command) -> Command {
@@ -153,8 +158,12 @@ pub(super) fn token_new(root: &ArgMatches) -> Result<(), Error> {
         .get_one::<String>("preset")
         .map_or(Ok(PresetKind::Full), |name| name.parse())
         .map_err(|()| Error::usage("unknown --preset"))?;
-    let preset = TokenPreset::of(kind, matches.get_one::<String>("env").cloned())
-        .ok_or_else(|| Error::usage("only --preset deploy takes --env"))?;
+    let preset = TokenPreset::of(
+        kind,
+        matches.get_one::<String>("env").cloned(),
+        matches.get_one::<String>("project").cloned(),
+    )
+    .ok_or_else(|| Error::usage("only --preset deploy takes --env and --project"))?;
     let token = in_cloud(root, async |_, credential| {
         cloud::account::new_token(credential, name, TokenKind::Cli, &preset, days).await
     })?;

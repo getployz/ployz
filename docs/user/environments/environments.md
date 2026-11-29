@@ -1,19 +1,19 @@
 ---
-title: Environments and branches
+title: Environments
 description: Run staging next to production with its own data, and sync what works into production.
 ---
 
 An environment is a full set of your app's services, variables and volumes, running apart
 from the others. Every project starts with one, `production`.
 
-To get another, branch one you have. A branch is a copy of another environment, called its
-parent, that you can change without touching the parent. When a change works there, you sync it
-into the parent. Sync works both ways: from production, sync staging's changes in; from staging,
-sync production's.
+To get another, copy one you have, or start empty. A copy stands on its own: it runs its own
+services with its own data, and nothing you do there touches the environment it came from. When a
+change works there, you sync it into production. Sync works both ways: from production, sync
+staging's changes in; from staging, sync production's.
 
 ```mermaid
 flowchart LR
-  staging["staging, a branch of production"] -- "Sync from staging: its changes, ready to deploy" --> prod["production"]
+  staging["staging, copied from production"] -- "Sync from staging: its changes, ready to deploy" --> prod["production"]
   prod -- "Sync from production: its changes, ready to deploy" --> staging
 ```
 
@@ -22,36 +22,44 @@ database, so staging gets its own copy of both and its own data. Use your own se
 
 ## Create staging
 
-1. Click **production** in the top bar, then **New branch of production**. Enter the **Name**
-   `staging`.
-2. Under **Services**, click **Everything**. `web` and `postgres` show **Separate**, and
-   `postgres-data`, the database's volume, shows **New, empty**.
-3. Turn on **Keep it when it goes idle**, so staging stays while nobody deploys it.
-   Click **Create and deploy**, or **Just create** to set its secrets before it first deploys.
+1. Click **production** in the top bar, then **New environment**.
+2. Enter the **Name** `staging`, and leave **Copy from** on `production`.
+3. Click **Create environment**. Staging's canvas opens with `web`, `postgres` and its volume
+   staged, not deployed.
+4. Click **Deploy**.
 
-![The New branch panel set to Everything: each service is Separate](../images/new-branch-panel.png)
+![The New environment dialog, copying production](../images/new-environment-dialog.png)
 
-Ployz never copies data, so staging's database starts empty. To fill it with test data, run
-your seed command once staging is up, for example with `ployz exec web --env staging -- pnpm
-db:seed`.
+A copy brings production's services, variables, volumes and configs, and nothing else: no data,
+no deploys. Staging's database starts empty. To fill it with test data, run your seed command once
+staging is up, for example with `ployz exec web --env staging -- pnpm db:seed`.
 
-Nor does Ployz copy secrets: by design, a branch never gets its parent's secret values. Each
-sealed variable in staging starts **Not set**, and deploys leave it out until you set it. Each
-service's card says how many, like `1 not set`: open its **Variables** and choose **Set value**
-on each. If staging already deployed, deploy it again.
+Nor does Ployz copy secrets: by design, a copy never gets the other environment's secret values.
+Each sealed variable in staging starts **Not set**, and deploys leave it out until you set it. Each
+service's card says how many, like `1 not set`: open its **Variables** and choose **Set value** on
+each. A [generated value](../services/variables.md#generate-a-value), like a database password
+Ployz made for you, gets a new one in staging.
 
-From the CLI, branch with `ployz env branch staging --copy web --copy postgres`.
+A variable that points at another service, like `${{ postgres.PLOYZ_PRIVATE_DOMAIN }}`, points at
+staging's own copy. To have staging use a service that runs in another environment, set its
+address as a plain value instead, like `ployz set web.env.DATABASE_HOST=db.internal.example`.
+
+Staging remembers where it came from: its settings show **Copied from production**, and
+`ployz env ls` lists it under COPIED FROM. That's a label only. Staging keeps running if you delete
+production.
+
+From the CLI, copy with `ployz env new staging --from production`, then `ployz deploy --env
+staging`. Leave out `--from` for an empty environment.
 
 ## Test staging at its own address
 
-Staging's canvas opens as it deploys. Each copy with a generated address gets its own, with
-`-staging` added: if production's `web` is at `web.acme-x7q2.ployz.app`, staging's is at
-`web-staging.acme-x7q2.ployz.app`. Open it to try your app against staging's own data.
+Each copy with a generated address gets its own, with `-staging` added: if production's `web` is
+at `web.acme-x7q2.ployz.app`, staging's is at `web-staging.acme-x7q2.ployz.app`. Open it to try
+your app against staging's own data.
 
-To move between staging and production, click the environment's name in the top bar. Each branch
-sits under its parent.
+To move between staging and production, click the environment's name in the top bar.
 
-![The environment switcher: production, the default, with its branch staging below it](../images/environment-switcher.png)
+![The environment switcher: production, the default, and staging](../images/environment-switcher.png)
 
 Staging's `web` follows the same Git branch as production's. To test other code there, pick
 another, like `develop`, in its [Source settings](../deploy/github.md#choose-the-git-branch).
@@ -106,60 +114,18 @@ reads a secret's value from stdin.
 
 ## Other choices
 
-### Share a service or leave it out
-
-Click a service in the **New branch** panel to change what the branch gets:
-
-| Row says | What the branch gets |
-| --- | --- |
-| **Separate** | Its own copy of the service, with the parent's settings and variables. Its secrets start **Not set**. |
-| **New, empty** | Its own volume, with no data. |
-| **production's** | No copy: the branch uses production's running service. |
-| **Not included** | Nothing. Anything that uses it breaks. |
-
-With **Only what changes**, the default, you click just the services you want to change. Services
-they use stay production's: copy only `web`, and staging's `web` uses production's `postgres`.
-
-> [!WARNING]
-> A shared service with data, like `postgres`, shows **production's** in amber with a warning
-> sign. The branch's code reads and writes production's data there. Click it and choose **Separate postgres** unless
-> that's what you want.
-
-To change it after you create the branch, click the shared service on the branch's canvas, then
-**Make it separate**, or **Give it a new, empty one** for a database.
-
 ### Start with an empty environment
 
-1. Click the environment name at the top of the page.
-2. Click **New environment**.
-3. Enter a **Name** and click **Add environment**.
+1. Click the environment name at the top of the page, then **New environment**.
+2. Enter a **Name**, choose **Empty**, and click **Create environment**.
 
 It starts with no services or variables, so you add them yourself.
 
-### Keep a branch, or let it close
-
-A branch that isn't kept closes after 7 days without a deploy: it comes off your servers, and its
-copies and their data are deleted. A branch that was never deployed, has branches of its own, or is
-the default environment doesn't close on its own.
-
-- **Keep it:** turn on **Keep it when it goes idle** when you create it. Later, open
-  the Sync button's ▾ menu and check **Keep staging**.
-- **Close it now:** closing a branch removes it from your servers, like deleting an environment.
-  Open the Sync button's ▾ menu, then **Close staging…**. Ployz lists what goes, including changes
-  you haven't synced. Type `my-app/staging` and click **Close branch**.
-
-A branch idle for 7 days closes at Ployz's next hourly sweep. If a removal can't start yet, for example because a
-deployment is still stopping, it waits for the next hourly sweep. Until it starts, the Sync button
-reads **Closing**, and `ployz env ls` shows `pending (idle)` under REMOVAL.
-If its removal hasn't started, close it again from the ▾ menu or with `ployz env rm`. Once its
-removal runs, REMOVAL shows that deployment and its status, such as `#4 running`.
-
 ### Bring production's changes into staging
 
-A branch doesn't change when its parent does. To get what production changed since, open staging's
+A copy doesn't change when production does. To get what production changed since, open staging's
 canvas, click **Sync**, and pick production in "Sync from production". Any other environment of the
-project works the same way, like a branch next to staging. Deploy staging to run what you brought
-in.
+project works the same way. Deploy staging to run what you brought in.
 
 ### Change the default environment
 
@@ -178,8 +144,7 @@ unprotected.
 
 To change it, open the environment's **Settings → Environment** and flip **Protected**, or run
 `ployz env protect production --off` and `ployz env protect production`. Members see the switch
-disabled. `ployz env ls` shows which are Protected. Branches and preview environments can't be
-Protected. Turning protection off from the CLI shows what it changes and asks yes or no. An agent
+disabled. `ployz env ls` shows which are Protected. Preview environments can't be Protected. Turning protection off from the CLI shows what it changes and asks yes or no. An agent
 can't turn it off.
 
 A member can still deploy, stop and restart in a Protected environment. Their buttons read
@@ -235,8 +200,8 @@ them.
 
 ![Settings → Environment: Delete environment](../images/environment-settings.png)
 
-You can't delete one that still has branches, a Protected one, or the default environment until
-you make another one the default.
+You can't delete a Protected one, or the default environment until you make another one the
+default.
 
 Deleting returns at once. The environment stays listed until every server that ran it has taken it
 off, and then it's gone. A server that's offline holds its part until it answers or you remove the

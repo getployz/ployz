@@ -19,8 +19,6 @@ export const canvasPositionSchema = Schema.Struct({
 export type CanvasPosition = typeof canvasPositionSchema.Type;
 
 export const canvasResourceTypes = ["service", "volume", "config"] as const;
-/** What has a place: the nodes a person drags, and a Branch's Live Nodes, which hold still where they were first put. */
-export const canvasPlaceTypes = [...canvasResourceTypes, "live"] as const;
 
 /** One node's place: the Org Store collection's key. */
 export function canvasPositionKey(item: Pick<CanvasPosition, "resourceType" | "resourceId">) {
@@ -44,7 +42,7 @@ export const placeCanvasNodesSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: Schema.String.check(Schema.isUUID()),
   nodes: Schema.Array(Schema.Struct({
-    resourceType: Schema.Literals(canvasPlaceTypes),
+    resourceType: Schema.Literals(canvasResourceTypes),
     resourceId: Schema.NonEmptyString.check(Schema.isMaxLength(255)),
     x: Schema.Finite,
     y: Schema.Finite,

@@ -1,5 +1,4 @@
-import type { BranchView, EnvironmentRemoval, RowId, SyncRow } from "@ployz/sdk";
-import { plural } from "#/lib/plural";
+import type { EnvironmentListing, EnvironmentRemoval, RowId, SyncRow } from "@ployz/sdk";
 
 /** The rows by node, in the Store's order: a section each. */
 export function syncSections(rows: readonly SyncRow[]) {
@@ -22,27 +21,18 @@ export function syncPicks(rows: readonly SyncRow[], unticked: ReadonlySet<RowId>
 }
 
 /**
- * What the Sync button says, where its Sync comes from (`from`), and the count it shows, if that's what it says.
+ * Where a Sync into `name` can come from: every other Environment of the Project, the one it was copied from first
+ * while it is still listed.
  */
-export type SyncButtonState = { label: string; from: string; count: number | null };
-
-/**
- * The Sync button's words, the first that applies: a shutdown under way or failed, Off, then what a Sync from the
- * Parent brings in (`changes`, none until it loads). A PR Environment shuts down until its next push; any other Branch
- * comes off the Servers to close.
- */
-export function syncButtonState(branch: Pick<BranchView, "parent" | "pull_request">, removal: EnvironmentRemoval | null, changes: number | null): SyncButtonState {
-  const shuts = branch.pull_request !== null;
-  const say = (label: string, count: number | null = null) => ({ label, from: branch.parent, count });
-  if (removal?.kind === "pending" || removal?.in_flight) return say(shuts ? "Shutting down" : "Closing");
-  if (removal?.status === "applied") return say(shuts ? "Off" : "Closing");
-  if (removal) return say(shuts ? "Shutdown failed" : "Closing failed");
-  return changes ? say("Sync", changes) : say(changes === 0 ? "In sync" : "Sync");
+export function syncPlaces(environments: readonly Pick<EnvironmentListing, "name" | "copied_from">[], name: string) {
+  const others = environments.map((environment) => environment.name).filter((other) => other !== name);
+  const source = environments.find((environment) => environment.name === name)?.copied_from;
+  return source && others.includes(source) ? [source, ...others.filter((other) => other !== source)] : others;
 }
 
-const DAY = 24 * 60 * 60;
-
-/** "Closes in 3 days" from when the Store closes an idle Branch (seconds since the epoch); never less than a day. */
-export function closesIn(closesAt: number, now = Date.now() / 1000) {
-  return `Closes in ${plural(Math.max(1, Math.ceil((closesAt - now) / DAY)), "day")}`;
+/** The Sync button's words: on a PR Environment, a shutdown under way or failed, or Off, before Sync. */
+export function syncButtonLabel(pullRequest: boolean, removal: EnvironmentRemoval | null) {
+  if (!pullRequest || removal === null) return "Sync";
+  if (removal.kind === "pending" || removal.in_flight) return "Shutting down";
+  return removal.status === "applied" ? "Off" : "Shutdown failed";
 }

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import type { ConfigCommand, NotSetVariable } from "@ployz/sdk";
 import { useStillHere } from "#/hooks/use-still-here";
 import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { Button } from "#/components/ui/button";
@@ -8,53 +10,90 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog";
-import { Field, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldTitle,
+} from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
+import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Spinner } from "#/components/ui/spinner";
+import { listNames, plural } from "#/lib/plural";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
 
-/** Creates an empty root Environment and opens its canvas. */
+/** What a Copy says it left behind: its secrets arrive Not set, by name. */
+function copiedToast(notSet: readonly NotSetVariable[]) {
+  const keys = [...new Set(notSet.map((variable) => variable.key))];
+  return {
+    title: "Staged, not deployed",
+    description: keys.length === 0 ? undefined
+      : `${plural(keys.length, "secret")} ${keys.length === 1 ? "is" : "are"} Not set: ${listNames(keys)}.`,
+  };
+}
+
+/**
+ * New environment: a Copy of one of the Project's Environments (`environments`, `from` picked first), staged to review
+ * and deploy, or an Empty one. Either opens its canvas.
+ */
 export function CreateEnvironmentDialog({
   onOpenChange,
   organizationSlug,
   projectSlug,
+  environments,
+  from: initialFrom,
 }: {
   onOpenChange: (open: boolean) => void;
   organizationSlug: string;
   projectSlug: string;
+  environments: readonly string[];
+  from: string | null;
 }) {
   const [name, setName] = useState("");
+  const [from, setFrom] = useState(initialFrom ?? environments[0] ?? null);
+  const [mode, setMode] = useState<"copy" | "empty">(from === null ? "empty" : "copy");
   const markHere = useStillHere();
   const navigate = useNavigate();
   const writer = useStoreWriter(organizationSlug);
-  // Its Services run where the Cluster's first Server is.
+  // An Empty one runs where the Cluster's first Server is; a Copy takes its source's region.
   const { settled, region } = useNewEnvironmentRegion(organizationSlug);
+  const copyFrom = mode === "copy" ? from : null;
+  const ready = copyFrom !== null || settled;
   const mutation = useMutation({
     mutationFn: async (input: {
       organizationSlug: string;
       projectSlug: string;
       name: string;
+      from: string | null;
       stillHere: () => boolean;
     }) => {
       const invalid = dnsLabelError(input.name);
       if (invalid) throw new Error(invalid);
       // The Store names it as typed, or says why not in the form.
-      const id = crypto.randomUUID();
-      const create = { command: "create_environment", id, project: input.projectSlug, name: input.name } as const;
-      await writer.commit(region === null ? create : { ...create, region }, ["invalid_argument", "conflict"]);
-      return input.name;
+      const create = { command: "create_environment", id: crypto.randomUUID(), project: input.projectSlug, name: input.name } as const;
+      const command: ConfigCommand = input.from !== null ? { ...create, from: input.from }
+        : region === null ? create : { ...create, region };
+      const written = await writer.commit(command, ["invalid_argument", "conflict", "not_found"]);
+      return { environmentSlug: input.name, notSet: written.written === "environment" && written.copied_from !== undefined ? written.not_set ?? [] : null };
     },
-    onSuccess: async (environmentSlug, input) => {
+    onSuccess: async ({ environmentSlug, notSet }, input) => {
       // A completed creation still belongs to its original scope after navigation.
       if (!input.stillHere()) return;
       onOpenChange(false);
+      if (notSet !== null) {
+        const { title, description } = copiedToast(notSet);
+        toast.success(title, { description });
+      }
       await navigate(
         getDashboardDestination(
           {
@@ -73,19 +112,17 @@ export function CreateEnvironmentDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add environment</DialogTitle>
-          <DialogDescription>
-            Create an empty environment with no services or variables.
-          </DialogDescription>
+          <DialogTitle>New environment</DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (name.trim() && settled && !mutation.isPending)
+            if (name.trim() && ready && !mutation.isPending)
               mutation.mutate({
                 organizationSlug,
                 projectSlug,
                 name: name.trim(),
+                from: copyFrom,
                 stillHere: markHere(),
               });
           }}
@@ -101,6 +138,34 @@ export function CreateEnvironmentDialog({
                 autoFocus
               />
             </Field>
+            <RadioGroup aria-label="Start from" value={mode} onValueChange={(value) => setMode(value === "empty" ? "empty" : "copy")}>
+              {from !== null ? (
+                <FieldLabel htmlFor="env-copy">
+                  <Field orientation="horizontal">
+                    <RadioGroupItem value="copy" id="env-copy" />
+                    <FieldContent>
+                      <FieldTitle>Copy from</FieldTitle>
+                      <FieldDescription>Staged to review and deploy. Secrets arrive Not set.</FieldDescription>
+                      <NativeSelect className="mt-2 w-full" aria-label="Environment to copy" value={from}
+                        onChange={(event) => { setFrom(event.target.value); setMode("copy"); }}>
+                        {environments.map((environment) => (
+                          <NativeSelectOption key={environment} value={environment}>{environment}</NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    </FieldContent>
+                  </Field>
+                </FieldLabel>
+              ) : null}
+              <FieldLabel htmlFor="env-empty">
+                <Field orientation="horizontal">
+                  <RadioGroupItem value="empty" id="env-empty" />
+                  <FieldContent>
+                    <FieldTitle>Empty</FieldTitle>
+                    <FieldDescription>No services or variables.</FieldDescription>
+                  </FieldContent>
+                </Field>
+              </FieldLabel>
+            </RadioGroup>
             {mutation.isError && (
               <FieldError>{mutation.error.message}</FieldError>
             )}
@@ -109,9 +174,9 @@ export function CreateEnvironmentDialog({
             <DialogClose render={<Button variant="outline" />}>
               Cancel
             </DialogClose>
-            <Button type="submit" disabled={!name.trim() || !settled || mutation.isPending}>
+            <Button type="submit" disabled={!name.trim() || !ready || mutation.isPending}>
               {mutation.isPending && <Spinner data-icon="inline-start" />}
-              Add environment
+              Create environment
             </Button>
           </DialogFooter>
         </form>

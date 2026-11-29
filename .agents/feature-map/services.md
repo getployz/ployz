@@ -1,6 +1,6 @@
 # Services
 
-What a user does with one Service and what its Servers do with it on their own: adding, renaming and deleting Services, every Service setting (source, networking, scale, deploy behavior), variables and sealed secrets, Configs, database presets, replicas and regions, and runtime control (restart, stop, start, `exec`, `ps`, `port-forward`). Environments, Branches and Sync are in [environments.md](environments.md); Deploy itself, history and zero-downtime in [deploy.md](deploy.md); domains in [networking.md](networking.md); Volumes in [volumes.md](volumes.md).
+What a user does with one Service and what its Servers do with it on their own: adding, renaming and deleting Services, every Service setting (source, networking, scale, deploy behavior), variables and sealed secrets, Configs, database presets, replicas and regions, and runtime control (restart, stop, start, `exec`, `ps`, `port-forward`). Environments, Copies and Sync are in [environments.md](environments.md); Deploy itself, history and zero-downtime in [deploy.md](deploy.md); domains in [networking.md](networking.md); Volumes in [volumes.md](volumes.md).
 
 Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemon entries, and verify-dashboard `SERVERS=1` (or `SERVERS=3` for regions) for dashboard ones. On a verify run, `ployz …` below means `scripts/verify-cluster cli "$run" -- …`; add `--device` for `exec` and `port-forward` on a `--cloud` run, and run `docker inspect` on a Machine with `scripts/verify-cluster exec "$run" machine-1 sudo docker …`. Dashboard handles are in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`. Staged changes reach the Servers only through a Deploy: dashboard **Deploy** asks for a passkey (deploy/deployments.md#deploy-from-the-dashboard), so when the browser can't sign, deploy with `ployz deploy` from the approved device instead. scaling.md and regions.md still say the Servers refuse a dashboard Deploy outright, which contradicts deployments.md: report it as a docs finding.
 
@@ -346,19 +346,19 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Compat:** Server↔Server: a Server below 0.3.4 joins but can't start a service with sealed values
 - **Docs:** services/variables.md#seal-a-secret
 
-### SVC-39 A seal hides the earlier plain value in branches below
+### SVC-39 A seal hides the earlier plain value, and a copy never gets it
 - **Surface:** dashboard
-- **Reach:** production `TOKEN=plain-a`; branch `qa` from production (and `qa-two` from `qa`); in production **Seal** `TOKEN` and deploy; open `qa`'s **Details**, History, and `ployz diff --env qa`
-- **Proof:** `qa`'s History and diff show the earlier value as **Sealed**, never `plain-a`; no **Use theirs** or `ployz env sync --take` hint offers it; discarding back to it brings `TOKEN` back **Not set**; a branch that never changed it gets `TOKEN` **Not set** as a change when the seal deploys
+- **Reach:** production `TOKEN=plain-a`, deployed; `ployz env new qa --from production`; in production **Seal** `TOKEN` and deploy; open production's History and `ployz diff`; then `ployz env new qa2 --from production`
+- **Proof:** production's History shows the earlier value as **Sealed**, never `plain-a`, and Undo or Roll back brings `TOKEN` back **Not set**; `qa`, made before the seal, keeps its own plain `TOKEN` until it seals it there; `qa2` gets `TOKEN` **Not set**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
-- **Compat:** upgrade: a seal made before 0.3.15 may have left the plain value for a branch of a branch until it's saved again
-- **Docs:** services/variables.md#limits-of-a-seal-in-branches-below
+- **Compat:** none
+- **Docs:** services/variables.md#seal-a-secret
 
 ### SVC-40 Generate a random value
 - **Surface:** CLI
 - **Reach:** `ployz set web.env.API_KEY='${{ secret(48) }}' web.env.PIN='${{ secret(8, "0-9") }}' web.env.LIT='$${{ secret() }}'`
-- **Proof:** `ployz get web.env.API_KEY` shows a 48-character plain value that stays through deploys, Discard and writing `${{ secret(48) }}` again; `PIN` is 8 digits; `LIT` holds the text `${{ secret() }}`; `secret(7)` and a character set with a space or quote are refused; a separate copy in a branch gets a different value
+- **Proof:** `ployz get web.env.API_KEY` shows a 48-character plain value that stays through deploys, Discard and writing `${{ secret(48) }}` again; `PIN` is 8 digits; `LIT` holds the text `${{ secret() }}`; `secret(7)` and a character set with a space or quote are refused; a copy of the environment gets a different value
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** upgrade: a value saved before 0.3.6 as `${{ secret(32) }}` stays that text
@@ -367,7 +367,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 ### SVC-41 Reference another service's variable
 - **Surface:** CLI
 - **Reach:** `ployz set web.env.DATABASE_URL='${{ postgres.DATABASE_URL }}' web.env.SELF='${{ PLOYZ_PRIVATE_DOMAIN }}'` then `ployz deploy`; also dashboard New Variable, type `${{` for suggestions (tick **Exported** to list a variable)
-- **Proof:** `ployz exec web -- printenv DATABASE_URL` points at `postgres.internal`; the deploy starts `postgres` before `web`; in a branch with its own `postgres` the same reference reads the branch's; a reference to a sealed variable resolves in the container while `get` shows the reference text
+- **Proof:** `ployz exec web -- printenv DATABASE_URL` points at `postgres.internal`; the deploy starts `postgres` before `web`; in a copy of the environment the same reference reads the copy's own `postgres`; a reference to a sealed variable resolves in the container while `get` shows the reference text
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
@@ -481,10 +481,10 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Compat:** upgrade: a database added before 0.3.6, or before sealed passwords, keeps its plain password
 - **Docs:** services/databases.md#add-a-database
 
-### SVC-54 A database copied into a branch needs a new password
+### SVC-54 A database in a copy needs a new password
 - **Surface:** CLI
-- **Reach:** `ployz env branch staging --copy postgres`, then `ployz deploy --env staging`; then dashboard **Deploy** on staging
-- **Proof:** the CLI deploy is refused with `postgres.POSTGRES_PASSWORD has no value yet. Deploy from the dashboard to make it.`; the dashboard Deploy makes and seals a new password and the copy starts on an empty volume; a branch that shares production's database leaves `DATABASE_URL` out of its deploys and the New branch panel names it
+- **Reach:** `ployz env new staging --from production`, then `ployz deploy --env staging`; then dashboard **Deploy** on staging
+- **Proof:** the CLI deploy is refused with `postgres.POSTGRES_PASSWORD has no value yet. Deploy from the dashboard to make it.`; the dashboard Deploy makes and seals a new password and the copy starts on an empty volume
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none

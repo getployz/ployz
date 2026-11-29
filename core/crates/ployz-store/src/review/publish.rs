@@ -297,7 +297,7 @@ pub(crate) fn publish(
         }
     }
     let environment = scope::lock(tx, who, &publish.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     crate::removal::marked(tx, &environment)?;
     let review = review_for_save(
         tx,

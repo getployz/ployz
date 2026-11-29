@@ -23,16 +23,14 @@ import { useStorePendingNodes } from "#/modules/config-store/store-pending";
 import { BottomBarSlot } from "./canvas/BottomBar";
 import { CanvasFlow } from "./canvas/CanvasFlow";
 import { useCanvasCopies } from "./canvas/useCanvasCopies";
-import { arrivingNodes, buildServiceEdges, buildStoreEdges, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
+import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
 import type { StoreCanvas } from "./canvas/types";
 import { configTrays } from "#/modules/config-store/store-configs";
-import { branchQuery, configsQuery, diffQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { configsQuery, diffQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { desiredReplicas } from "#/modules/config-store/replica-rows";
-import { liveNodes } from "#/modules/config-store/store-branches";
 import { serviceChangeCount, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
 import { notSetVariables } from "#/modules/config-store/store-variables";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { StorePickingProvider } from "./new-branch/StoreNewBranchPanel";
 import { RuntimeLensProvider } from "./canvas/RuntimeLensProvider";
 import { StoreRenameLock } from "./StoreRenameLock";
 
@@ -66,14 +64,14 @@ export function PendingCanvas() {
   );
 }
 
-/** The canvas over the Config Store: its Services, Volumes and Live Nodes, where the canvas last put them. */
+/** The canvas over the Config Store: its Services, Volumes and Configs, where the canvas last put them. */
 function CanvasWithData() {
   const scope = useCollectionScope();
   const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const { store: ref, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
-  const [servicesResult, settingsResult, diffResult, volumesResult, branch, namespace, configsResult] = useStoreViews(organizationSlug,
-    [servicesQuery(ref), environmentSettingsQuery(ref), diffQuery(ref), volumesQuery(ref), branchQuery(ref), namespaceQuery(ref), configsQuery(ref)] as const);
+  const [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult] = useStoreViews(organizationSlug,
+    [servicesQuery(ref), environmentSettingsQuery(ref), diffQuery(ref), volumesQuery(ref), namespaceQuery(ref), configsQuery(ref)] as const);
   const { selectedNodeId } = useCanvasInspectorSelection();
   const positions = getCanvasPositionsCollection(organizationSlug, scope);
   const { data: positionRows } = useLiveSuspenseQuery({
@@ -83,7 +81,7 @@ function CanvasWithData() {
   });
   const pending = useStorePendingNodes(organizationSlug, ref);
   const copies = useCanvasCopies(organizationSlug, ref, environmentId, volumesResult.ok ? volumesResult.value.volumes : []);
-  // A closed Branch is deleted under the open page; the page leaves for its Parent, the canvas just stops drawing.
+  // A deleted Environment goes from under the open page; the canvas just stops drawing.
   if ([servicesResult, settingsResult, diffResult, volumesResult, configsResult].some((r) => !r.ok && r.refusal.code === "not_found")) {
     return <PendingCanvas />;
   }
@@ -120,13 +118,12 @@ function CanvasWithData() {
     unmountedVolumes: unmounted,
     unmountedConfigs: configs.unmounted,
     copies,
-    live: branch.ok ? liveNodes(branch.value.live, services.services) : [],
     diff,
     region: settings.region ?? DEFAULT_REGION,
     arriving: arrivingNodes(pending.arriving, [...services.services, ...volumes.volumes, ...configListings]),
   };
   const initialNodes = buildStoreNodes(store, canvasPositions, environmentId);
-  const initialEdges = [...buildServiceEdges(store.services), ...buildStoreEdges(store)];
+  const initialEdges = buildServiceEdges(store.services);
 
   return (
     <ReactFlowProvider
@@ -145,7 +142,7 @@ function CanvasWithData() {
         environmentId={environmentId}
         canvasNodes={initialNodes}
         canvasEdges={initialEdges}
-        placements={canvasPlacements(store, canvasPositions, environmentId)}
+        placements={canvasPlacements(store, canvasPositions)}
         store={store}
       />
     </ReactFlowProvider>
@@ -157,17 +154,16 @@ export function EnvironmentCanvasScene() {
     from: ENVIRONMENT_ROUTE_FROM,
   });
   const canvasKey = `${organizationSlug}/${projectSlug}/${environmentSlug}`;
-  const { selectedNodeId, selectedServiceId, newBranch } = useCanvasInspectorSelection();
+  const { selectedNodeId, selectedServiceId } = useCanvasInspectorSelection();
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
 
   return (
     <BottomBarSlot.Provider value={bottomBarSlot}>
-    <StorePickingProvider newBranch={newBranch}>
     <CanvasInspectorOverlay
       selection={selectedNodeId ? {
         key: `${canvasKey}/${selectedServiceId ? "service" : "resource"}/${selectedNodeId}`,
         nodeId: selectedNodeId,
-      } : newBranch ? { key: `${canvasKey}/new-branch`, nodeId: "new-branch", picking: true } : null}
+      } : null}
       canvas={<>
         <Suspense fallback={<PendingCanvas />}>
           <RuntimeLensProvider organizationSlug={organizationSlug}>
@@ -179,7 +175,6 @@ export function EnvironmentCanvasScene() {
     >
       <StoreRenameLock className="h-full"><Outlet /></StoreRenameLock>
     </CanvasInspectorOverlay>
-    </StorePickingProvider>
     </BottomBarSlot.Provider>
   );
 }

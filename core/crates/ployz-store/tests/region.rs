@@ -380,6 +380,7 @@ fn a_new_environment_runs_where_it_was_created_and_an_older_one_in_any_region() 
                     project: None,
                     name: EnvironmentName::parse(name).unwrap(),
                     region: region.map(|region| ployz_core::Region::parse(region).unwrap()),
+                    from: None,
                 },
             )
             .unwrap();

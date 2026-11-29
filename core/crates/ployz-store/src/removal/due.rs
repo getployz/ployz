@@ -370,18 +370,11 @@ impl Settling {
 pub(crate) fn sweep(
     tx: &mut dyn Tx,
     who: &Actor,
-    now: i64,
     settling: &Settling,
-    idle: &[(EnvironmentId, Option<i64>)],
 ) -> Result<Automated, RpcError> {
     let mut automated = Automated::default();
     for mut mark in settling.live(tx, who)? {
         settle(tx, who, &mut mark, &mut automated)?;
-    }
-    for (id, closes_at) in idle {
-        if closes_at.is_some_and(|at| now >= at) && scope::load_by_id(tx, id).is_ok() {
-            close(tx, who, id, Closed::Idle, &mut automated)?;
-        }
     }
     Ok(automated)
 }
@@ -768,7 +761,7 @@ pub(crate) fn shut_down(
     trusted: &Trusted,
 ) -> Result<DeploymentSummary, RpcError> {
     let environment = scope::lock(tx, who, &admit.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     guard_removal(tx, &environment)?;
     refuse_running(tx, &environment)?;
     let id = &environment.summary.id;

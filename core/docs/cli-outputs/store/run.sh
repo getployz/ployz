@@ -231,13 +231,13 @@ m env "env new: unknown --project" env new x --project nope
 need m env "env default" env default staging
 need m env "env default --json" --json env default production
 m env "env default: unknown Environment" env default nope
-need m env "env branch --copy" env branch fix-web --copy web
-need m env "env branch --json --copy" --json env branch fix-db --copy db
-m env "env branch: unknown node" env branch fix-x --copy nope
-m env "env branch: name taken" env branch fix-web --copy web
-need m env "env branch --keep" env branch long --copy web --keep
-c env "env ls (with Branches)" env ls
-c env "env ls --json (with Branches)" --json env ls
+need m env "env new --from" env new fix-web --from production
+need m env "env new --json --from" --json env new fix-db --from production
+m env "env new --from: unknown Environment" env new fix-x --from nope
+m env "env new --from: name taken" env new fix-web --from production
+m env "env branch: gone" env branch long --copy web
+c env "env ls (with Copies)" env ls
+c env "env ls --json (with Copies)" --json env ls
 m env "env sync --from: nothing to sync" env sync --from fix-web
 m env "env sync --json --from: nothing to sync" --json env sync --from fix-web
 m env "env sync without --from (clap)" env sync --env fix-web
@@ -249,27 +249,18 @@ m env "env sync --json without --yes" --json env sync --from fix-web
 m env "env sync --only unknown" env sync --from fix-web --only api --yes
 need m env "env sync --from --skip --yes" env sync --from fix-web --skip web.env.DEBUG --yes
 need m env "env sync --json --from --yes" --json env sync --from fix-web --yes
-c staging "diff in the Parent after a Sync" diff
-c staging "diff --json in the Parent after a Sync" --json diff
+c staging "diff in production after a Sync" diff
+c staging "diff --json in production after a Sync" --json diff
 m env "env sync --undo: gone" env sync --undo nope
-m env "env keep" env keep --env fix-web
-m env "env keep --json --off" --json env keep --env fix-web --off
-m env "env keep: not a Branch" env keep --env staging
+m env "env keep: gone" env keep --env fix-web
 m env "env never-sync: gone" env never-sync web.env.DEBUG --env fix-web
-m env "env copy: node already copied" env copy web --env fix-web
-m env "env copy" env copy db --env fix-web
-m env "env copy --json" --json env copy db --env long
-m env "env copy: not a Branch" env copy web --env staging
-m env "env branch --live: nothing uses it" env branch livex --copy db --live web
-m env "env branch --live: Parent never deployed" env branch livebr --copy web --live db
-note env 'A successful `env copy` needs a Live Node, which needs a running Deployment of the Parent (a cluster); not capturable on the local Store.'
+m env "env copy: gone" env copy db --env fix-web
 c env "env pr" env pr
 c env "env pr --json" --json env pr
 m env "env pr --from: no repository" env pr acme/app --from production
 m env "env shutdown (never deployed)" env shutdown qa
 m env "env shutdown --json (never deployed)" --json env shutdown qa
 m env "env protect" env protect staging
-m env "env protect: a Branch" env protect fix-web
 m env "env rm: Protected Environment" env rm staging --confirm shop/staging
 m env "env protect --json --off" --json env protect staging --off
 m env "env rm without --confirm" env rm qa

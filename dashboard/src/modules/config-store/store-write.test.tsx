@@ -201,7 +201,7 @@ it("shows a prepared edit at once, prepares it in its turn and sends only what i
     one = test.edit({ environment: ref, changes: replicas(3) });
     seal = test.edit({ environment: ref, changes: shownSeal, prepare });
   });
-  const copied = test.writer.commit({ command: "copy_node", environment: ref, node: "web", expect: null });
+  const batched = test.writer.commit({ command: "batch", environment: ref, commands: [], expect: null });
   await waitFor(() => expect(test.value("web.env.TOKEN")).toEqual({ secret: true }));
   // It prepares after the edit before it lands, and the command behind it waits for it.
   expect(prepare).not.toHaveBeenCalled();
@@ -209,10 +209,10 @@ it("shows a prepared edit at once, prepares it in its turn and sends only what i
   await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
   expect(test.write).toHaveBeenCalledTimes(1);
   sealed.resolve(sealedSeal);
-  await Promise.all([one, seal, copied]);
+  await Promise.all([one, seal, batched]);
 
   expect(test.write.mock.calls.map((call) => call[0]?.data.command)).toMatchObject([
-    { command: "edit", expect: 2 }, { command: "edit", expect: 3, changes: sealedSeal }, { command: "copy_node", expect: 4 },
+    { command: "edit", expect: 2 }, { command: "edit", expect: 3, changes: sealedSeal }, { command: "batch", expect: 4 },
   ]);
   expect(JSON.stringify(test.write.mock.calls)).not.toContain("sealing");
 });
@@ -288,19 +288,19 @@ it("runs a Sync after a pending Batch that edits, as after an edit", async () =>
   expect(test.write.mock.calls[1]?.[0]).toMatchObject({ data: { command: { command: "sync" } } });
 });
 
-it("runs a copied node after the edits made before it, not the ones queued behind it", async () => {
+it("runs a batch after the edits made before it, not the ones queued behind it", async () => {
   const test = setup(view(2, 1));
   const first = deferred<StoreResult<ConfigWritten>>();
   test.write.mockImplementationOnce(() => first.promise)
     .mockResolvedValueOnce({ ok: true, value: { written: "service", environment: view(4, 1).environment } as never })
     .mockResolvedValueOnce(edited(5));
   const one = test.edit({ environment: ref, changes: replicas(3) });
-  const copied = test.writer.commit({ command: "copy_node", environment: ref, node: "web", expect: null });
+  const batched = test.writer.commit({ command: "batch", environment: ref, commands: [], expect: null });
   const two = test.edit({ environment: ref, changes: replicas(4) });
   first.resolve(edited(3));
-  await Promise.all([one, copied, two]);
+  await Promise.all([one, batched, two]);
   expect(test.write.mock.calls.map((call) => call[0]?.data.command)).toMatchObject([
-    { command: "edit", expect: 2 }, { command: "copy_node", expect: 3 }, { command: "edit", expect: 4 },
+    { command: "edit", expect: 2 }, { command: "batch", expect: 3 }, { command: "edit", expect: 4 },
   ]);
 });
 
@@ -391,16 +391,16 @@ it("locks only the renamed Project's Environments and writes while a Project ren
   expect(test.write.mock.calls.map(([{ data }]) => data.command.command)).toEqual(["rename_project", "edit"]);
 });
 
-it("lists a new Branch in its Project's Environments once the write persists, so its canvas opens", async () => {
+it("lists a new Environment in its Project's Environments once the write persists, so its canvas opens", async () => {
   const test = setup(view(2, 1));
   const listing = (names: string[]) => ({ ok: true as const, value: { view: "environments" as const, project: { name: "shop" }, environments: names.map((name) => ({ name })) } });
   const key = storeViewOptions("acme", test.scope, environmentsQuery("shop")).queryKey;
   test.scope.queryClient.setQueryData<unknown>(key, listing(["production"]));
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={test.scope.queryClient}>{children}</QueryClientProvider>;
   renderHook(() => useStoreView("acme", environmentsQuery("shop")), { wrapper });
-  test.write.mockImplementationOnce(async ({ data }) => ({ ok: true, value: { written: "branch" } as never,
+  test.write.mockImplementationOnce(async ({ data }) => ({ ok: true, value: { written: "environment" } as never,
     answers: data.shows.filter((query) => query.query === "environments").map((query) => ({ query, result: listing(["production", "feature"]) as never })) }));
-  await test.writer.commit({ command: "create_branch", id: "b", from: ref, name: "feature", copy: [], live: [], keep: false, setup: [], fix: null } as never);
+  await test.writer.commit({ command: "create_environment", id: "b", project: "shop", name: "feature", from: "production" });
   expect(test.scope.queryClient.getQueryData(key)).toEqual(listing(["production", "feature"]));
 });
 

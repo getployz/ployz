@@ -242,7 +242,7 @@ pub(crate) fn admit(
             };
             match asked {
                 Asked::Removal(environment, review, asks) => {
-                    trusted.writes(&environment.summary.name)?;
+                    trusted.writes(&environment.summary.id)?;
                     if forget.is_none() || asks || trusted.approval.carried() {
                         crate::removal::ask_taking_off(
                             tx,
@@ -257,8 +257,7 @@ pub(crate) fn admit(
                     }
                 }
                 Asked::Retry(review, gate) => {
-                    trusted
-                        .writes(&scope::load_by_id(tx, &retried.environment_id)?.summary.name)?;
+                    trusted.writes(&retried.environment_id)?;
                     review::approve_retry(who, &review, (retry, &rollback, &pruning), &gate)?;
                 }
                 Asked::Nothing => {}
@@ -401,7 +400,7 @@ fn deploy(
         ));
     }
     let environment = scope::lock(tx, who, &admit.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     crate::removal::marked(tx, &environment)?;
     // Cloud reserves the Cluster Domain before admitting a generated domain.
     let cluster_domain = trusted
@@ -556,7 +555,7 @@ fn reapply(
     }
     trusted.runnable()?;
     let environment = scope::lock(tx, who, &admit.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     crate::removal::marked(tx, &environment)?;
     let id = &environment.summary.id;
     if let Some(flying) = deployment::in_flight(tx, id)? {

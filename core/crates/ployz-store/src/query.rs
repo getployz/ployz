@@ -204,11 +204,6 @@ queries! {
     Configs(ConfigsQuery) -> ConfigsView => crate::config_item::query::configs(tx, who, q);
     /// One Config, with its files' text.
     Config(ConfigItemQuery) -> ConfigItemView => crate::config_item::query::config(tx, who, q);
-    /// A Branch: its Parent, Live Nodes and what it would sync into its Parent.
-    Branch(crate::BranchQuery) -> crate::BranchView => crate::branch::branch(tx, who, q);
-    /// What a Branch would copy and use live, before it is created.
-    BranchPlan(crate::BranchPlanQuery) -> crate::BranchPlanView
-        => crate::branch::branch_plan(tx, who, q);
     BuildOrder(crate::BuildOrderQuery) -> crate::BuildOrderView
         => crate::builders::build_order(tx, who);
     /// The Organization's regions and the names they show as.

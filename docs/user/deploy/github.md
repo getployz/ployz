@@ -69,7 +69,7 @@ Pushes reach Ployz only once the GitHub App is installed on owner/repo.
 ![A service's Source settings: repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)
 
 Each environment has its own settings, so production can follow `main` while staging follows
-`develop`. See [Environments and branches](../environments/environments.md).
+`develop`. See [Environments](../environments/environments.md).
 
 ### Protected environments
 

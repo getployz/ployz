@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
 import { gateOperation, operationDigest, hasApprover } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace, proposeServiceAct } from "#/modules/proposals/proposal-link.server";
-import { callerEnvironments, type Caller } from "#/modules/identity/actor";
+import { callerEnvironment, type Caller } from "#/modules/identity/actor";
 import { startMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
@@ -15,10 +15,10 @@ import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "
 import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
-import { beyondEnvironments, lacksPermission } from "#/modules/organization/access.server";
+import { beyondEnvironment, lacksPermission } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
-import { environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { environmentIdOf, environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { protectorOnly } from "#/modules/config-store/protected.server";
 import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
@@ -76,16 +76,16 @@ const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place:
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
 /**
- * Why `caller` may not run an operation that `requires` a permission, or null when they may. A token holds only what
- * its grant leaves of its maker's role, and writes only the Environments it names: never a Server-wide operation,
- * which has no `environment`.
+ * Why `caller` may not run an operation that `requires` a permission in the Environment `environment` (an ID), or null
+ * when they may. A token holds only what its grant leaves of its maker's role, and writes only the one Environment it
+ * was made for: never a Server-wide operation, which has no `environment`.
  */
 export const unheld = (caller: Caller, requires: Permission, environment?: string | null) => {
   const lacking = unpermitted(caller, requires);
   if (lacking !== null) return lacking;
-  const environments = callerEnvironments(caller);
-  const beyond = beyondEnvironments(environments, environment === undefined || environment === null ? "organization" : { environment });
-  return beyond === null ? null : refused({ code: "forbidden", message: beyond, details: { environments: environments ?? [] } });
+  const held = callerEnvironment(caller);
+  const beyond = beyondEnvironment(held, environment === undefined || environment === null ? "organization" : { environment });
+  return beyond === null ? null : refused({ code: "forbidden", message: beyond, details: { environment: held ?? null } });
 };
 
 /** `unheld` for the permission alone: what an operation checks before it looks up where it lands. */
@@ -213,10 +213,14 @@ const guardedVolume = Effect.fn("Operations.guardedVolume")(function* (
   { asked, guard, volume, environment }: Pick<Extract<VolumeRunPlan, { ok: true }>, "asked" | "guard" | "volume" | "environment">,
 ) {
   if (guard === null) return asked;
-  if (protectorOnly(caller, environment.name) === null) return asked;
+  if (protectorOnly(caller, volume.environmentId) === null) return asked;
   if (!(yield* environmentProtected(caller.organization.id, environment.project, volume.environmentId))) return asked;
   return { ...guard, protected: environment.name } satisfies OperationAsked;
 });
+
+/** The ID of the Environment `environment` names, or null when the Store finds none, which only an unlimited caller passes. */
+export const knownEnvironmentId = (organizationId: string, environment: EnvironmentRef) =>
+  environmentIdOf(organizationId, environment).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
 
 /** A Volume Run whose id is its attempt, so a replayed request reads back the run it started. */
 export const runVolume = (
@@ -224,7 +228,7 @@ export const runVolume = (
   input: { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput,
   call: OperationCall,
 ) =>
-  holding(caller, VOLUME_OPERATIONS[input.kind].requires, input.environment.environment, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
+  Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_OPERATIONS[input.kind].requires, environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
     // A restore drops the writes since its copy's last sync and asks no one, so an agent's waits for a person.
@@ -244,7 +248,7 @@ export const runVolume = (
       .pipe(Effect.map((inserted) => inserted.ok
         ? { ok: true, id: inserted.run.id } as const
         : { ok: false, refusal: inserted.refusal, busy: inserted.busy } as const));
-  })));
+  }))));
 
 /** What a stop or restart interrupts, as a person says yes to it; a start interrupts nothing. */
 const interrupts = (input: {
@@ -281,7 +285,7 @@ export const asksProtector = Effect.fn("Operations.asksProtector")(function* (
   caller: Caller,
   input: { readonly environmentId: string; readonly project: string; readonly environment: string; readonly verb: ServiceVerb },
 ) {
-  if (input.verb === "start" || protectorOnly(caller, input.environment) === null) return false;
+  if (input.verb === "start" || protectorOnly(caller, input.environmentId) === null) return false;
   return yield* environmentProtected(caller.organization.id, input.project, input.environmentId);
 });
 
@@ -315,7 +319,7 @@ export const actService = (
   },
   call: OperationCall,
 ) =>
-  holding(caller, OPERATIONS[`service.${input.verb}`].requires, input.environment, admitOperation(
+  holding(caller, OPERATIONS[`service.${input.verb}`].requires, input.environmentId, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS[`service.${input.verb}`].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, only: input.only } },
     Effect.gen(function* () {

@@ -2891,7 +2891,7 @@ fn an_agent_reads_pr_plans_and_names_the_repository_to_change() {
 }
 
 #[test]
-fn an_agent_branches_an_environment_without_servers() {
+fn an_agent_copies_an_environment_without_servers() {
     for store in &targets() {
         ok(store, &["project", "new", "shop"]);
         ok(store, &["service", "add", "web", "--image", "web:1"]);
@@ -2901,50 +2901,37 @@ fn an_agent_branches_an_environment_without_servers() {
             &["set", "web.env.DB_URL=${{ db.PLOYZ_PRIVATE_DOMAIN }}"],
         );
 
-        // production never deployed, so nothing can lend db: the Branch copies it too.
-        let refused = error(
-            store,
-            &["env", "branch", "fix-web", "--copy", "web", "--live", "db"],
-        );
-        assert_eq!(refused["code"], json!("invalid_argument"));
-        let made = ok(
-            store,
-            &[
-                "env",
-                "branch",
-                "fix-web",
-                "--from",
-                "production",
-                "--copy",
-                "web",
-                "--keep",
-            ],
-        );
+        // A Copy runs its own db: the reference names the copy's.
+        let made = ok(store, &["env", "new", "fix-web", "--from", "production"]);
         assert_eq!(made["staged"], json!(["db", "web"]));
+        assert_eq!(made["copied_from"], json!("production"));
         assert_eq!(made["next"], json!("ployz deploy --env fix-web"));
-        assert_eq!(made["branch"]["parent"], json!("production"));
-        assert_eq!(made["branch"]["kept"], json!(true));
         assert_eq!(
             ok(store, &["get", "web.env.DB_URL", "--env", "fix-web"])["settings"][0]["value"],
             json!("${{ db.PLOYZ_PRIVATE_DOMAIN }}")
         );
+        let listed = ok(store, &["env", "ls"]);
+        let copy = listed["environments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|listing| listing["name"] == json!("fix-web"))
+            .unwrap();
+        assert_eq!(copy["copied_from"], json!("production"));
 
-        assert_eq!(
-            error(store, &["env", "copy", "db", "--env", "fix-web"])["code"],
-            json!("conflict")
-        );
-        let unkept = ok(store, &["env", "keep", "--env", "fix-web", "--off"]);
-        assert_eq!(unkept["branch"]["kept"], json!(false));
-        assert!(unkept.get("next").is_none());
+        // Empty, it stages nothing.
+        let empty = ok(store, &["env", "new", "scratch"]);
+        assert!(empty.get("copied_from").is_none(), "{empty}");
+        assert!(empty.get("next").is_none(), "{empty}");
     }
 }
 
 #[test]
-fn an_agent_syncs_a_branch_into_its_parent_without_servers() {
+fn an_agent_syncs_a_copy_back_without_servers() {
     for store in &targets() {
         ok(store, &["project", "new", "shop"]);
         ok(store, &["service", "add", "web", "--image", "web:1"]);
-        ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
+        ok(store, &["env", "new", "fix-web", "--from", "production"]);
         let nothing = ok(store, &["env", "sync", "--from", "fix-web"]);
         assert_eq!(nothing["rows"], json!([]));
         failed(store, &["env", "sync"], 2);
@@ -3045,7 +3032,16 @@ fn what_the_old_sync_did_names_what_replaced_it() {
         ),
         (
             &["env", "sync", "--take", "production"][..],
-            "ployz env sync --from PARENT",
+            "ployz env sync --from ENV",
+        ),
+        (
+            &["env", "branch", "fix"][..],
+            "ployz env new NAME --from ENV",
+        ),
+        (&["env", "copy", "db"][..], "set its address as a variable"),
+        (
+            &["env", "keep", "--off"][..],
+            "nothing closes an Environment",
         ),
         (&["env", "sync", "--undo", "x"][..], "ployz discard PATH"),
         (
@@ -3069,8 +3065,8 @@ fn an_agent_syncs_between_any_two_environments_of_a_project() {
         ok(store, &["project", "new", "shop"]);
         ok(store, &["service", "add", "web", "--image", "web:1"]);
         ok(store, &["env", "new", "staging"]);
-        ok(store, &["env", "branch", "fix-a", "--copy", "web"]);
-        ok(store, &["env", "branch", "fix-b", "--copy", "web"]);
+        ok(store, &["env", "new", "fix-a", "--from", "production"]);
+        ok(store, &["env", "new", "fix-b", "--from", "production"]);
 
         // Sideways, into a sibling.
         ok(store, &["set", "--env", "fix-a", "web.image=web:2"]);
@@ -3929,7 +3925,7 @@ fn an_ambiguous_project_names_the_link_that_settles_it() {
             json!("ployz link --project PROJECT --env production")
         );
         assert_eq!(
-            next(&["env", "keep", "--off"]),
+            next(&["env", "new", "fix", "--from", "production"]),
             json!("ployz link --project PROJECT")
         );
     }
@@ -4966,10 +4962,10 @@ fn up_into_an_existing_project_adds_the_directory_s_service() {
     }
 }
 
-/// A Branch's copy of a Service `ployz up` uploaded has no source until an upload,
-/// so the Branch names `ployz up --env`, which ships it; `deploy` there is refused.
+/// A Copy of a Service `ployz up` uploaded has no source until an upload, so the
+/// Copy names `ployz up --env`, which ships it; `deploy` there is refused.
 #[test]
-fn a_branch_of_an_uploaded_service_names_up_to_ship_it() {
+fn a_copy_of_an_uploaded_service_names_up_to_ship_it() {
     let up = [&["up"][..], &UNREACHABLE_SERVER].concat();
     for store in &targets() {
         let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -4980,7 +4976,7 @@ fn a_branch_of_an_uploaded_service_names_up_to_ship_it() {
         let (code, shipped) = run(&up);
         assert_eq!(code, Some(1), "{shipped}");
 
-        let (code, made) = run(&["env", "branch", "staging", "--copy", "up-local"]);
+        let (code, made) = run(&["env", "new", "staging", "--from", "production"]);
         assert_eq!(code, Some(0), "{made}");
         assert_eq!(made["next"], json!("ployz up --env staging"));
         let deploy = [&["deploy", "--env", "staging"][..], &UNREACHABLE_SERVER].concat();
@@ -5643,7 +5639,7 @@ fn a_synced_secret_arrives_not_set_and_never_blocks_a_deploy() {
     let store = &cloud_target();
     ok(store, &["project", "new", "shop"]);
     ok(store, &["service", "add", "web", "--image", "web:1"]);
-    ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
+    ok(store, &["env", "new", "fix-web", "--from", "production"]);
     let secret = ["set", "web.env.API_KEY", "--secret"];
     let (code, set) = ployz_with_stdin(
         store,
@@ -5674,7 +5670,7 @@ fn a_synced_secret_arrives_not_set_and_never_blocks_a_deploy() {
     assert_eq!(deployed["number"], json!(2), "{deployed}");
 
     // A sync can give the receiver its value, a line of stdin per --value.
-    ok(store, &["env", "branch", "fix-key", "--copy", "web"]);
+    ok(store, &["env", "new", "fix-key", "--from", "production"]);
     let other = ["set", "web.env.OTHER_KEY", "--secret", "--env", "fix-key"];
     let (code, set) = ployz_with_stdin(store, &other, "branch-key\n");
     assert_eq!(code, Some(0), "{set}");
@@ -6081,7 +6077,7 @@ fn diff_and_sync_escape_what_would_steer_the_terminal() {
         ok(store, &["service", "add", "web", "--image", "web:1"]);
         ok(store, &["set", "web.env.MSG=one"]);
         applied(store, "production");
-        ok(store, &["env", "branch", "fix-web", "--copy", "web"]);
+        ok(store, &["env", "new", "fix-web", "--from", "production"]);
         ok(
             store,
             &["set", "web.env.MSG=hi\u{202E}evil", "--env", "fix-web"],
@@ -6823,11 +6819,7 @@ fn ployz_fed(target: &Target, args: &[&str], input: &str) -> (Option<i32>, Strin
 #[test]
 fn a_persons_sync_pr_plan_and_build_order_each_save_in_one_request() {
     let (target, seen) = serving(Seen::default());
-    ok(
-        &target,
-        &["service", "add", "app", "--repo", "acme/web@dev"],
-    );
-    ok(&target, &["env", "branch", "fix-web", "--copy", "web"]);
+    ok(&target, &["env", "new", "fix-web", "--from", "production"]);
     ok(
         &target,
         &[
@@ -6903,7 +6895,7 @@ fn a_sync_that_gives_a_secret_saves_at_once_and_never_shows_the_value() {
         sync.to_vec(),
     ] {
         let (target, seen) = serving(Seen::default());
-        ok(&target, &["env", "branch", "fix-web", "--copy", "web"]);
+        ok(&target, &["env", "new", "fix-web", "--from", "production"]);
         let secret = ["set", "web.env.API_KEY", "--secret", "--env", "fix-web"];
         let (code, set) = ployz_with_stdin(&target, &secret, "branch-key\n");
         assert_eq!(code, Some(0), "{set}");
@@ -8466,7 +8458,7 @@ fn env_sync_sealed_values_are_sealed_in_the_cli_for_the_receiver() {
     let cloud = sealing_cloud(Some(state));
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["service", "add", "web", "--image", "web:1"]);
-    ok(&cloud, &["env", "branch", "fix-key", "--copy", "web"]);
+    ok(&cloud, &["env", "new", "fix-key", "--from", "production"]);
     let other = ["set", "web.env.OTHER_KEY", "--secret", "--env", "fix-key"];
     let (code, set) = ployz_with_stdin(&cloud, &other, "branch-key\n");
     assert_eq!(code, Some(0), "{set}");
@@ -8532,7 +8524,7 @@ fn one_service(cloud: &Target) {
 /// A Branch `fix-key` holding a secret production lacks.
 fn branch_with_a_new_secret(cloud: &Target) {
     one_service(cloud);
-    ok(cloud, &["env", "branch", "fix-key", "--copy", "web"]);
+    ok(cloud, &["env", "new", "fix-key", "--from", "production"]);
     let other = ["set", "web.env.OTHER_KEY", "--secret", "--env", "fix-key"];
     let (code, set) = ployz_with_stdin(cloud, &other, "branch-key\n");
     assert_eq!(code, Some(0), "{set}");
@@ -8712,7 +8704,7 @@ fn a_local_store_refuses_a_plain_text_secret() {
 fn env_sync_with_a_value_for_a_service_the_sync_brings_names_the_set_after_it() {
     fn branch_with_a_new_service(cloud: &Target) {
         one_service(cloud);
-        ok(cloud, &["env", "branch", "fix-key", "--copy", "web"]);
+        ok(cloud, &["env", "new", "fix-key", "--from", "production"]);
         let api = [
             "service", "add", "api", "--image", "api:1", "--env", "fix-key",
         ];

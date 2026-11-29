@@ -42,7 +42,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 11
@@ -365,6 +365,11 @@ web.env.LOG_LEVEL = "info"
 web.env.PORT = "8080"
 ```
 
+stderr:
+```
+31 Settings at their default not shown; `ployz get --all` shows them.
+```
+
 ### get --json (all Services)
 
 ```console
@@ -377,11 +382,12 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 17
   },
+  "hidden_defaults": 31,
   "settings": [
     {
       "apply": "staged",
@@ -420,35 +426,35 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.A",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A",
       "value": "1"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.B",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B",
       "value": "two"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.DB_URL",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.LOG_LEVEL",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL",
       "value": "info"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.PORT",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.PORT",
       "value": "8080"
     }
   ]
@@ -558,7 +564,7 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -661,7 +667,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.A",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A",
       "value": "1"
     },
     {
@@ -674,7 +680,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.B",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B",
       "value": "two"
     },
     {
@@ -687,7 +693,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.DB_URL",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
@@ -700,7 +706,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.LOG_LEVEL",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL",
       "value": "info"
     },
     {
@@ -713,7 +719,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "d7116305-0f84-4e4a-9c49-676140fe428b:variables.PORT",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.PORT",
       "value": "8080"
     },
     {
@@ -768,7 +774,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -889,7 +895,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -1035,41 +1041,12 @@ stdout:
 
 ```console
 $ ployz explain web
-# exit 0
+# exit 2
 ```
 
-stdout:
+stderr:
 ```
-SETTING	DEFAULT	APPLIES	TITLE
-web.autoDeploy	true	immediate	Auto-deploy
-web.branch	-	staged	Branch
-web.buildCommand	-	staged	Build command
-web.buildMethod	"railpack"	staged	Build method
-web.configs	-	staged	Config mounts
-web.cpuLimit	-	staged	CPU limit
-web.dockerfilePath	-	staged	Dockerfile path
-web.env	-	staged	Variables
-web.healthcheck	-	staged	Healthcheck
-web.image	-	staged	Container image
-web.maxRetries	10	staged	Max retries
-web.memLimit	-	staged	Memory limit
-web.mounts	-	staged	Mounts
-web.preDeployCommand	-	staged	Pre-deploy command
-web.preferredBuilder	-	immediate	Preferred Builder
-web.privateDns	"web"	staged	Private DNS
-web.registryCredential	-	immediate	Registry credentials
-web.replicas	1	staged	Replicas
-web.repository	-	staged	Repository
-web.restartPolicy	"unless-stopped"	staged	Restart policy
-web.rootDir	-	staged	Root directory
-web.startCommand	-	staged	Start command
-web.stopGracePeriod	30	staged	Stop grace period
-web.stopSignal	-	staged	Stop signal
-web.template	-	immediate	Template
-web.updateOrder	-	staged	Update order
-web.waitForCi	false	immediate	Wait for CI
-web.watchPaths	[]	immediate	Watch paths
-web.domains	-	staged	Domains, set with `ployz domain add web`
+error: "web" is no Setting. Explain one as SERVICE.SETTING, such as web.memLimit; `ployz get SERVICE` lists a Service's Settings
 ```
 
 ### schema (human)
@@ -1079,7 +1056,7 @@ $ ployz schema
 # exit 0
 ```
 
-stdout (7656 lines, first 40 shown):
+stdout (7364 lines, first 40 shown):
 ```
 {
   "$defs": {
@@ -1131,7 +1108,7 @@ $ ployz --json schema
 # exit 0
 ```
 
-stdout (7656 lines, first 40 shown):
+stdout (7364 lines, first 40 shown):
 ```
 {
   "$defs": {

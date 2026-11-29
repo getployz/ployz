@@ -282,12 +282,12 @@ macro_rules! commands {
                                 $($same)::+(&mut *at.tx, at.who, self, first, id)
                             };
                             let answer = replayable(at, self, &ids, fits, run)?;
-                            at.trusted.refuse_written_outside_environments(&mut *at.tx, &answer)?;
+                            at.trusted.refuse_written_outside_environments(&answer)?;
                             return Ok(answer);
                         }
                     )?
                     let answer = run(at)?;
-                    at.trusted.refuse_written_outside_environments(&mut *at.tx, &answer)?;
+                    at.trusted.refuse_written_outside_environments(&answer)?;
                     Ok(answer)
                 }
 
@@ -329,11 +329,11 @@ commands! {
         needs ProjectEdit
         agent [project_rename]
         => crate::project::rename_project(tx, who, c);
-    /// Create an empty Environment.
+    /// Create an Environment: a Copy of another, or Empty.
     CreateEnvironment(CreateEnvironment) -> Environment(EnvironmentCreated)
         keyed [c.id.as_str()] if crate::replay::project
         needs EnvironmentCreate
-        agent none "No tool creates an Environment."
+        agent [environment_create]
         => crate::project::create_environment(tx, who, c, trusted);
     /// Create an image Service, or an empty one.
     CreateService(CreateService) -> Service(ServiceStaged)
@@ -473,28 +473,12 @@ commands! {
         needs ChangesStage
         agent [domain_remove]
         => crate::domain::remove_domain(tx, who, c, trusted);
-    /// Make a Branch of an Environment.
-    CreateBranch(crate::CreateBranch) -> Branch(crate::Branched)
-        keyed [c.id.as_str()] if crate::replay::branch
-        needs EnvironmentCreate
-        agent none "No tool works on branches."
-        => crate::branch::create_branch(tx, who, c, trusted);
     /// Bring the ticked rows of a Compare from one Environment of a Project into
     /// another: staged there, never removing or deploying.
     Sync(crate::SyncChanges) -> Synced(crate::Synced)
         needs ChangesStage
-        agent none "No tool works on branches."
+        agent none "No tool syncs Environments."
         => crate::branch::sync(tx, who, c, trusted);
-    /// Turn a Branch's Live Node into an Own Copy.
-    CopyNode(crate::CopyNode) -> Branch(crate::Branched)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::copy_node(tx, who, c, trusted);
-    /// Keep a Branch, or stop keeping it.
-    KeepBranch(crate::KeepBranch) -> Branch(crate::Branched)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::keep_branch(tx, who, c);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
         needs OrgSettings
@@ -742,8 +726,6 @@ written! {
     Automated(crate::Automated),
     /// An Environment's automatic deploy rule was kept.
     Rule(Box<crate::RuleView>),
-    /// A Branch was made, given an Own Copy, or kept.
-    Branch(crate::Branched),
     /// The Build Order was set; it applies to the next build.
     BuildOrder(crate::BuildOrderView),
     /// A region was given a name.
@@ -820,7 +802,6 @@ touched! {
         ProjectCreated,
         ProjectSummary,
         crate::Automated,
-        crate::Branched,
         crate::BuildOrderView,
         crate::Region,
         crate::EnvironmentsView,

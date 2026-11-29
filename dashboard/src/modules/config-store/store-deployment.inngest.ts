@@ -108,7 +108,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       if ("ran" in ran && ran.ran.ingress?.length) {
         await step.sendEvent("sync-cluster-domain", clusterDomainSyncRequested.create({ organizationId: event.data.organizationId }));
       }
-      // A closed Branch whose removal applied goes now, without its closer coming back for it.
+      // A deleted Environment whose removal applied goes now, without its closer coming back for it.
       if (applied && ran.ran.remove) {
         await followUp(step, await step.run("sweep", () => runEffect(sweepStore(event.data.organizationId, new Date()))), runEffect);
       }

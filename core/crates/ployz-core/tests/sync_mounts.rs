@@ -3,11 +3,11 @@
     reason = "Fixed test fixtures use indexing; missing entries must fail the test."
 )]
 //! What a Saved Environment says about who mounts and who reads what, pinned through the
-//! writer, the removal queries and the Branch plan, so one vocabulary can answer them all.
+//! writer, and the removal queries, so one vocabulary can answer them all.
 
 use ployz_core::config::{
-    At, BranchPicks, BranchPreset, Cell, ConfigError, RowId, SavedEnvironmentIntent, dependents,
-    parse_environment_intent, plan_branch, put, referenced_by_others,
+    At, Cell, ConfigError, RowId, SavedEnvironmentIntent, dependents, parse_environment_intent,
+    put, referenced_by_others,
 };
 use serde_json::{Value, json};
 
@@ -169,45 +169,4 @@ fn a_node_reads_or_mounts_another_by_lineage() {
             format!("{WEB}:configs.{ETC}")
         ]
     );
-}
-
-#[test]
-fn a_branch_that_uses_what_its_picks_use_carries_mounts_and_reads_along() {
-    let roles = |focus: &str| -> Vec<(String, String)> {
-        let plan = plan_branch(
-            &environment(),
-            &[],
-            &[focus.to_owned()],
-            &BranchPicks::Preset {
-                preset: BranchPreset::Uses,
-            },
-        )
-        .unwrap();
-        let value = serde_json::to_value(plan).unwrap();
-        value["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| {
-                (
-                    n["lineageId"].as_str().unwrap().to_owned(),
-                    n["role"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect()
-    };
-    let expect = |own: &[&str]| -> Vec<(String, String)> {
-        [API, WEB, DB, DATA, ETC]
-            .iter()
-            .map(|id| {
-                let role = if own.contains(id) { "own" } else { "left_out" };
-                ((*id).to_owned(), role.to_owned())
-            })
-            .collect()
-    };
-    // api reads db, mounts the Volume and the Config, and the Config reads api back.
-    assert_eq!(roles(API), expect(&[API, DB, DATA, ETC]));
-    // web mounts only the Config, which reads api, which reads db and mounts the Volume.
-    assert_eq!(roles(WEB), expect(&[WEB, API, DB, DATA, ETC]));
-    assert_eq!(roles(DB), expect(&[DB]));
 }

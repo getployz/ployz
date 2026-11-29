@@ -273,20 +273,6 @@ pub(crate) fn sync_view(
     })
 }
 
-/// How many rows a Sync of `from` into `into` brings in.
-pub(crate) fn changes_into(
-    tx: &mut dyn Tx,
-    from: &Environment,
-    into: &Environment,
-) -> Result<usize, RpcError> {
-    let plan = Move::sync(tx, from, into)?.plan(&into.working);
-    Ok(plan
-        .rows()
-        .iter()
-        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
-        .count())
-}
-
 pub(crate) fn sync(
     tx: &mut dyn Tx,
     who: &Actor,

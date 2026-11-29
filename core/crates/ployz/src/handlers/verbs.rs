@@ -338,27 +338,15 @@ pub(crate) const DOMAIN_RM: Verb =
     Verb::cloud("domain rm", Never, domain::remove_command, domain::remove);
 pub(crate) const DOMAIN_SET: Verb =
     Verb::cloud("domain set", Never, domain::set_command, domain::set).docs("services/domains.md");
-pub(crate) const ENV_BRANCH: Verb = Verb::cloud(
-    "env branch",
-    Never,
-    env::branch_command,
-    env::branch::branch,
-)
-.needs(Permission::EnvironmentCreate)
-.docs("environments/environments.md");
-pub(crate) const ENV_COPY: Verb =
-    Verb::cloud("env copy", Never, env::copy_command, env::branch::copy).docs("cli/overview.md");
 pub(crate) const ENV_DEFAULT: Verb =
     Verb::cloud("env default", Never, env::default_command, env::default)
         .needs(Permission::ProjectEdit)
         .docs("cli/overview.md");
-pub(crate) const ENV_KEEP: Verb =
-    Verb::cloud("env keep", Never, env::keep_command, env::branch::keep).docs("cli/overview.md");
 pub(crate) const ENV_LS: Verb =
     Verb::cloud("env ls", Never, env::ls_command, env::ls).docs("cli/overview.md");
 pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command, env::new)
     .needs(Permission::EnvironmentCreate)
-    .docs("cli/overview.md");
+    .docs("environments/environments.md");
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, env::pr::pr).needs(Permission::ProjectEdit);
 pub(crate) const ENV_PROTECT: Verb =
@@ -378,7 +366,7 @@ pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
 )
 .docs("account/organizations.md");
 pub(crate) const ENV_SYNC: Verb =
-    Verb::cloud("env sync", Depends, env::sync_command, env::branch::sync)
+    Verb::cloud("env sync", Depends, env::sync_command, env::sync::sync)
         .stdin(&[("--value", Stdin::Only)])
         .docs("environments/environments.md");
 pub(crate) const EXEC: Verb = Verb::cloud("exec", Always, operator::exec_command, operator::exec)
@@ -895,10 +883,7 @@ pub(crate) const VERBS: &[Verb] = &[
     DOMAIN_LS,
     DOMAIN_RM,
     DOMAIN_SET,
-    ENV_BRANCH,
-    ENV_COPY,
     ENV_DEFAULT,
-    ENV_KEEP,
     ENV_LS,
     ENV_NEW,
     ENV_PR,

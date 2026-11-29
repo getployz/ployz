@@ -20,7 +20,7 @@ shop      production            production
       "environments": [
         "production"
       ],
-      "id": "4ae082eb-8add-4c50-86c5-e3704a7b885d",
+      "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
       "name": "blog"
     },
     {
@@ -28,7 +28,7 @@ shop      production            production
       "environments": [
         "production"
       ],
-      "id": "06367cee-8aa3-42b0-b526-c1f03ba8ecca",
+      "id": "91013f77-8aea-406a-bd4d-a82d55630975",
       "name": "shop"
     }
   ]

@@ -9,9 +9,9 @@
 
 use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Change, ConfigStore, CreateBranch, CreateProject, CreateService, Edit, EnvironmentId,
-    EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName, ServiceLineageId,
-    ServiceQuery, SettingPath, SyncChanges, SyncQuery, SyncView,
+    Actor, Change, ConfigStore, CreateEnvironment, CreateProject, CreateService, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName,
+    ServiceLineageId, ServiceQuery, SettingPath, SyncChanges, SyncQuery, SyncView,
 };
 use serde_json::{Value, json};
 
@@ -102,22 +102,17 @@ fn set(
         .map(drop)
 }
 
-/// A Branch `name` of production with Own Copies of `copy` and the rest live.
-fn branch(store: &ConfigStore, who: &Actor, n: u8, name: &str, copy: &[&str]) {
+/// A Copy `name` of production.
+fn copy(store: &ConfigStore, who: &Actor, n: u8, name: &str) {
     store
         .write(
             who,
-            &CreateBranch {
+            &CreateEnvironment {
                 id: EnvironmentId::parse(uuid(n)).unwrap(),
-                from: at("production"),
+                project: None,
                 name: EnvironmentName::parse(name).unwrap(),
-                copy: copy
-                    .iter()
-                    .map(|name| ployz_store::NodeName::parse(name).unwrap())
-                    .collect(),
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse("production").unwrap()),
             },
         )
         .unwrap();
@@ -265,7 +260,7 @@ fn plain_text_replaces_a_generator_and_an_escaped_call_is_text() {
         json!("$${{ secret(32) }}")
     );
     // A plain value is copied as it is.
-    branch(&store, &who, 9, "fix-db", &["db"]);
+    copy(&store, &who, 9, "fix-db");
     assert_eq!(
         env(&store, &who, "fix-db", "db", "PASSWORD"),
         json!("plain")
@@ -312,43 +307,32 @@ fn a_secret_call_the_store_cannot_take_is_refused_without_repeating_it() {
 }
 
 #[test]
-fn an_own_copy_makes_its_own_value_and_a_live_node_reads_its_parents() {
+fn a_copy_makes_its_own_value() {
     let (store, who) = shop();
     deploy(&store, &who, "production", 1);
     let production = password(&store, &who, "production");
 
-    branch(&store, &who, 9, "copy", &["web", "db"]);
-    let copy = password(&store, &who, "copy");
-    assert!(letters(&copy, 32));
-    assert!(copy != production, "the copy carried production's value");
+    copy(&store, &who, 9, "copy");
+    let made = password(&store, &who, "copy");
+    assert!(letters(&made, 32));
+    assert!(made != production, "the copy carried production's value");
     let resolved = deployed(&store, &who, "copy", 2, "DB_PASS");
     assert!(
-        resolved == json!(copy),
+        resolved == json!(made),
         "web didn't read its own db's value"
     );
     // Production keeps its own.
     assert!(password(&store, &who, "production") == production);
-
-    branch(&store, &who, 10, "live", &["web"]);
-    let resolved = deployed(&store, &who, "live", 3, "DB_PASS");
-    assert!(
-        resolved == json!(production),
-        "a live db didn't read production's value"
-    );
 }
 
 #[test]
 fn sync_moves_a_generator_and_never_a_value() {
     let (store, who) = shop();
     deploy(&store, &who, "production", 1);
-    branch(&store, &who, 9, "fix-db", &["db"]);
-    // Each holds its own value of the same generator: nothing to sync either way, but
-    // the web fix-db left out.
+    copy(&store, &who, 9, "fix-db");
+    // Each holds its own value of the same generator: nothing to sync either way.
     assert!(labels(&offered(&store, &who, "fix-db", "production")).is_empty());
-    assert_eq!(
-        labels(&offered(&store, &who, "production", "fix-db")),
-        ["web", "web.env.DB_PASS"]
-    );
+    assert!(labels(&offered(&store, &who, "production", "fix-db")).is_empty());
 
     let generator = "${{ secret(40, \"a-zA-Z\") }}";
     set(
@@ -377,30 +361,6 @@ fn sync_moves_a_generator_and_never_a_value() {
     assert!(
         production != password(&store, &who, "fix-db"),
         "the Sync carried the Branch's value"
-    );
-}
-
-#[test]
-fn an_own_copy_of_a_live_node_makes_its_own_value() {
-    let (store, who) = shop();
-    deploy(&store, &who, "production", 1);
-    branch(&store, &who, 9, "fix-web", &["web"]);
-    deploy(&store, &who, "fix-web", 2);
-    store
-        .write(
-            &who,
-            &ployz_store::CopyNode {
-                environment: at("fix-web"),
-                node: ServiceName::parse("db").unwrap(),
-                expect: None,
-            },
-        )
-        .unwrap();
-    let copy = password(&store, &who, "fix-web");
-    assert!(letters(&copy, 32));
-    assert!(
-        copy != password(&store, &who, "production"),
-        "the copy carried production's value"
     );
 }
 

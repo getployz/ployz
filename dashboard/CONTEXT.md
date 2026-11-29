@@ -1,6 +1,6 @@
 # Ployz Cloud
 
-Ployz Cloud is the product and workflow context around creating, connecting, and operating Ployz runtime machines. It hosts each Organization's Config Store; authored-configuration terms (Working State, Saved State, Discard, Branches) live in the [core glossary](../core/CONTEXT.md). Shared runtime bootstrap terms follow that glossary too and are mirrored here for Cloud product language.
+Ployz Cloud is the product and workflow context around creating, connecting, and operating Ployz runtime machines. It hosts each Organization's Config Store; authored-configuration terms (Working State, Saved State, Discard, Copy, Sync) live in the [core glossary](../core/CONTEXT.md). Shared runtime bootstrap terms follow that glossary too and are mirrored here for Cloud product language.
 
 ## Language
 
@@ -18,7 +18,7 @@ _Avoid_: Machine in user-facing copy, Cloud server record
 
 **Upgrade**:
 Moving a Server's Ployz software to a newer published release, either automatically once the release has been out for 72 hours, for an Organization that turned automatic upgrades on, or when a user asks. An Upgrade whose result Cloud cannot observe reads as outcome unknown.
-_Avoid_: Update (that is Branch staging), self-update
+_Avoid_: Update (that is staging a change), self-update
 
 **Rollout**:
 One run of Upgrades over an Organization's Servers along its Release Channel: the Server a user named, or every online, idle Server behind, one at a time in name order. An Organization runs one Rollout at a time, and a Rollout stops at the first Upgrade that doesn't succeed.
@@ -146,16 +146,20 @@ _Avoid_: Healthcheck policy, application version constraint, optional service, i
 An approved pending update to an opted-in Service included alongside another Service's Git-triggered deployment, where the triggering Service is required. An eligible pending revision is attempted once per new triggering deployment, even if an earlier attempt failed and recovered; pending updates do not start background retry loops.
 _Avoid_: Optimistic UI update, background updater
 
-**Branch**:
-An Environment made from another, its Parent; see the core glossary. In Cloud, a Branch that isn't a Kept Branch also closes, by teardown, after 7 days without a deploy, unless it was never deployed.
-_Avoid_: Fork, clone, preview; "branch" alone for a Git branch (always "Git branch")
+**Copy**:
+An Environment made from another in the same Project with **New environment** → **Copy from**; see the core glossary. Its Services, Volumes, Configs and plain variables arrive staged, not deployed, and the dialog's toast names the secrets that arrive Not set. Its Volumes start empty. Nothing closes it on its own and nothing ties it to its source; only Sync moves changes between them. **Empty** makes one with nothing in it.
+_Avoid_: Branch, fork, clone, duplicate; "branch" alone for a Git branch (always "Git branch")
+
+**Copied from**:
+The Environment a Copy was made from, as it was called then, shown in Settings → Environment. A label only: it outlives that Environment, and Sync from picks it first while it is still there.
+_Avoid_: Parent, branch of, upstream
 
 **Sync**:
-Bringing another Environment's changes into this one, done in the receiver: **Sync from** an Environment of the same Project lists each change the Store finds between the two, worded from → to and ticked. What stays ticked is staged in the receiver's Working State; nothing deploys and nothing moves on its own. Unticking a new Service leaves its settings out with it. A change that moved on either side since it was read stays out and shows as it is now; the rest land. A secret comes by name only: a value typed in the dialog is sealed for the receiver in the browser, else it arrives Not set. Sizing, domains, generated addresses, the Git branch, Volume data and Made-for-you passwords never sync. Nothing remembers a Sync afterwards: there is no Undo of one, no Never sync, and nothing follows a Parent's deploys on its own.
+Bringing another Environment's changes into this one, done in the receiver: **Sync from** an Environment of the same Project lists each change the Store finds between the two, worded from → to and ticked. What stays ticked is staged in the receiver's Working State; nothing deploys and nothing moves on its own. Unticking a new Service leaves its settings out with it. A change that moved on either side since it was read stays out and shows as it is now; the rest land. A secret comes by name only: a value typed in the dialog is sealed for the receiver in the browser, else it arrives Not set. Sizing, domains, generated addresses, the Git branch, Volume data and Made-for-you passwords never sync. Nothing remembers a Sync afterwards: there is no Undo of one, no Never sync, and nothing follows another Environment's deploys on its own.
 _Avoid_: Merge, promote, push, Follow, Never sync
 
 **PR Environment**:
-A Branch made for one pull request when a member deploys it under its repository's preview rule: a copy of the PR plan's start-from Environment with empty data, its Services running the pull request's commit with one replica each. It closes when the pull request closes. Nothing it changed lands anywhere when the pull request merges; a Sync from it into any Environment stages now.
+An Environment made for one pull request when a member deploys it under its repository's preview rule: a copy of the PR plan's start-from Environment with empty data, its Services running the pull request's commit with one replica each. It closes when the pull request closes. Nothing it changed lands anywhere when the pull request merges; a Sync from it into any Environment stages now.
 _Avoid_: Preview, preview deployment, review app. Exception: the public site calls it a preview environment, the phrase its readers use.
 
 **Not set**:
@@ -163,7 +167,7 @@ A secret with no value in this Environment. Nothing blocks on it: deploys skip i
 _Avoid_: Needs a value, missing secret, blocked
 
 **Off**:
-An Environment shut down with its settings kept: its services and their data are gone from the servers, while its Working and Saved State, its Branch and its pull request stay. Deploy, or the next push admitted for it, deploys the same Environment again: Own Copies start empty. It is Off once its shutdown has removed them; a shutdown that fails leaves it on, and Shut down runs again. Only PR Environments shut down, from the Sync button's menu at any time; one whose pull request closes is removed as a running one is.
+An Environment shut down with its settings kept: its services and their data are gone from the servers, while its Working and Saved State and its pull request stay. Deploy, or the next push admitted for it, deploys the same Environment again: its Volumes start empty. It is Off once its shutdown has removed them; a shutdown that fails leaves it on, and Shut down runs again. Only PR Environments shut down, from the Sync button's menu at any time; one whose pull request closes is removed as a running one is.
 _Avoid_: Paused, stopped, sleeping, scaled to zero
 
 **Cloud Deployment Stage**:

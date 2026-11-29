@@ -36,7 +36,7 @@ pub(super) struct Opened {
 
 impl Opening {
     /// How `environment`'s Deployments into `namespace` open, when `namespace` is a preview's:
-    /// from the Branch's Parent. None for any other Deployment.
+    /// from the start-from it was copied from. None for any other Deployment.
     ///
     /// # Errors
     /// Returns `invalid_argument` when the Parent has saved nothing, so a claim fails rather
@@ -49,10 +49,9 @@ impl Opening {
         let Some(preview) = PreviewNamespace::of(namespace) else {
             return Ok(None);
         };
-        let Some(parent) = crate::branch::rows::parent_of(tx, environment.as_str())? else {
+        let Some(parent) = crate::pr_environment::start_from(tx, environment)? else {
             return Ok(None);
         };
-        let parent = EnvironmentId::parse(parent)?;
         let parent_saved = crate::review::latest_saved(tx, &parent)?
             .ok_or_else(|| {
                 error::invalid(

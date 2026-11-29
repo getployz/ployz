@@ -66,7 +66,7 @@ export const configFirstServerJoined = defineEvent({
   id: ({ organizationId, machineId }) => `config-first-server-joined-${organizationId}-${machineId}`,
 });
 
-/** A Config Store write closed a Branch at once (nothing on a Server): its Store sweeps it away now. */
+/** A Config Store write removed an Environment at once (nothing on a Server): its Store sweeps it away now. */
 export const configSweepRequested = defineEvent({
   name: "config/sweep.requested",
   schema: Schema.Struct({ organizationId: Schema.String }),

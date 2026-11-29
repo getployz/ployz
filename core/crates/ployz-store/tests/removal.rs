@@ -15,21 +15,16 @@ use ployz_core::{
 };
 use ployz_store::{
     Actor, Admit, AdmitRemoval, Approval, Automated, Cancel, CancelRemoval, ConfigStore,
-    CreateBranch, CreateEnvironment, CreateProject, CreateService, CreateVolume, Deploy,
-    DeploymentId, DeploymentStatus, DeploymentSummary, DueQuery, EnvironmentId, EnvironmentName,
-    EnvironmentRef, EnvironmentsQuery, KeepBranch, LeftStatus, Mount, OrganizationId, ProjectId,
-    ProjectName, Publish, Removal, RemovalsQuery, Remove, RemovedQuery, RunEvidence, RunnerId,
-    ServiceLineageId, SetDefaultEnvironment, SetEnvironmentProtected, ShutDown, Sweep, SyncChanges,
-    SystemEvent, Trusted, VolumeId, VolumeName, VolumeObservation, Written,
+    CreateEnvironment, CreateProject, CreateService, CreateVolume, Deploy, DeploymentId,
+    DeploymentStatus, DeploymentSummary, DueQuery, EnvironmentId, EnvironmentName, EnvironmentRef,
+    EnvironmentsQuery, LeftStatus, Mount, OrganizationId, ProjectId, ProjectName, Publish, Removal,
+    RemovalsQuery, Remove, RemovedQuery, RunEvidence, RunnerId, ServiceLineageId,
+    SetDefaultEnvironment, SetEnvironmentProtected, ShutDown, Sweep, SyncChanges, SystemEvent,
+    Trusted, VolumeId, VolumeName, VolumeObservation, Written,
 };
 use serde_json::json;
 
 use ployz_store::testing::backend;
-
-/// A node by its name: `SERVICE`, or `volumes.VOLUME`.
-fn node(name: &str) -> ployz_store::NodeName {
-    ployz_store::NodeName::parse(name).unwrap()
-}
 
 fn uuid(n: u8) -> String {
     format!("00000000-0000-4000-8000-0000000000{n:02}")
@@ -86,6 +81,7 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -127,7 +123,7 @@ fn volume(store: &ConfigStore, who: &Actor, n: u8, name: &str) {
         .unwrap();
 }
 
-/// [`shop`] with `production` deployed and its Branch `fix`, running `web`, deployed.
+/// [`shop`] with `production` deployed and its Copy `fix`, running only `web`, deployed.
 fn branched() -> (ConfigStore, Actor) {
     let (store, who) = shop();
     deploy(&store, &who, "production", 1, &["web", "db"]);
@@ -140,14 +136,31 @@ fn branch(store: &ConfigStore, who: &Actor, name: &str) {
     store
         .write(
             who,
-            &CreateBranch {
+            &CreateEnvironment {
                 id: EnvironmentId::parse(uuid(7)).unwrap(),
-                from: at("production"),
+                project: None,
                 name: EnvironmentName::parse(name).unwrap(),
-                copy: vec![node("web")],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse("production").unwrap()),
+            },
+        )
+        .unwrap();
+    // It runs only its own web: the copy of db and its Volume go before its first Deploy.
+    store
+        .write(
+            who,
+            &ployz_store::RemoveService {
+                environment: at(name),
+                service: ployz_core::ServiceName::parse("db").unwrap(),
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            who,
+            &ployz_store::RemoveVolume {
+                environment: at(name),
+                volume: VolumeName::parse("data").unwrap(),
             },
         )
         .unwrap();
@@ -506,7 +519,8 @@ fn set_default(store: &ConfigStore, who: &Actor, environment: &str) {
         .unwrap();
 }
 
-/// Each Environment's name, `*` marking the default and `<` naming its Parent.
+/// Each Environment's name, `*` marking the default and `<` naming the one it was
+/// copied from.
 fn listed(store: &ConfigStore, who: &Actor) -> Vec<String> {
     store
         .read(who, &EnvironmentsQuery::default())
@@ -518,8 +532,8 @@ fn listed(store: &ConfigStore, who: &Actor) -> Vec<String> {
             if listing.default {
                 name.push('*');
             }
-            if let Some(parent) = listing.parent {
-                name.push_str(&format!("<{parent}"));
+            if let Some(from) = listing.copied_from {
+                name.push_str(&format!("<{from}"));
             }
             name
         })
@@ -682,14 +696,12 @@ fn a_deployed_root_leaves_the_servers_before_the_store() {
     // Nothing builds on it, and it isn't gone until the removal applies.
     let branching = refusal(store.write(
         &who,
-        &CreateBranch {
+        &CreateEnvironment {
             id: EnvironmentId::parse(uuid(7)).unwrap(),
-            from: at("production"),
+            project: None,
             name: EnvironmentName::parse("fix").unwrap(),
-            copy: vec![node("web")],
-            live: Vec::new(),
-            keep: false,
-            fix: None,
+            region: None,
+            from: Some(EnvironmentName::parse("production").unwrap()),
         },
     ));
     assert_eq!(branching.code, RpcErrorCode::Conflict);
@@ -747,13 +759,14 @@ fn a_deployed_root_leaves_the_servers_before_the_store() {
                 project: None,
                 name: EnvironmentName::parse("production").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
 }
 
 #[test]
-fn a_branch_goes_before_its_parent_and_an_unknown_removal_keeps_it() {
+fn a_copy_goes_on_its_own_and_an_unknown_removal_keeps_it() {
     let (store, who) = branched();
     set_default(&store, &who, "staging");
     assert_eq!(
@@ -761,13 +774,6 @@ fn a_branch_goes_before_its_parent_and_an_unknown_removal_keeps_it() {
         ["fix<production", "production", "staging*"]
     );
 
-    let parent = refusal(store.write(&who, &accepting_data(Some("production"))));
-    assert_eq!(parent.code, RpcErrorCode::Unsupported);
-    assert_eq!(parent.details["branches"], json!(["fix"]));
-    assert_eq!(
-        parent.details["next"],
-        json!({ "tool": "environment_show", "input": { "project": "shop", "environment": "fix" } })
-    );
     let unmarked = refusal(admit_removal(
         &store,
         &who,
@@ -808,7 +814,7 @@ fn a_branch_goes_before_its_parent_and_an_unknown_removal_keeps_it() {
     run(&store, &id(5), &["web"], Vec::new());
     assert_eq!(names(&sweep(&store, &who).removed), ["fix"]);
     assert_eq!(listed(&store, &who), ["production", "staging*"]);
-    // With its Branch gone, the Parent can go too.
+    // What it was copied from goes on its own too.
     let parent = confirmed(
         &store,
         &who,
@@ -820,7 +826,7 @@ fn a_branch_goes_before_its_parent_and_an_unknown_removal_keeps_it() {
 }
 
 #[test]
-fn a_project_leaves_the_servers_branches_first_and_its_default_last() {
+fn a_project_leaves_the_servers_with_its_default_last() {
     let (store, who) = branched();
     deploy(&store, &who, "staging", 3, &[]);
     let listed_projects = store
@@ -838,25 +844,25 @@ fn a_project_leaves_the_servers_branches_first_and_its_default_last() {
         json!({"tool": "remove", "input": {"project": "shop"}})
     );
 
-    // Branches come off first; the Default Environment only after the rest.
+    // The Default Environment comes off only after the rest.
     let removing = confirmed(&store, &who, accepting_data(None), &observing(observed())).unwrap();
     let fix = taking_off(&removing, "fix");
     assert_eq!(
         left(removing),
         [
-            ("fix".into(), LeftStatus::Removing),
             ("staging".into(), LeftStatus::Removing),
+            ("fix".into(), LeftStatus::Removing),
             ("production".into(), LeftStatus::WaitingTurn),
         ]
     );
-    let parent = refusal(admit_removal(
+    let default = refusal(admit_removal(
         &store,
         &who,
         "production",
         4,
         &observing(observed()),
     ));
-    assert_eq!(parent.details["branches"], json!(["fix"]));
+    assert_eq!(default.details["environments"], json!(["staging", "fix"]));
 
     // Cancelling one of its Deployments stops the whole removal, and leaves the Project whole.
     store.write(&who, &Cancel { deployment: fix }).unwrap();
@@ -876,7 +882,7 @@ fn a_project_leaves_the_servers_branches_first_and_its_default_last() {
     };
     assert_eq!(
         cancelled.cancelled,
-        [taking_off(&again, "fix"), taking_off(&again, "staging")]
+        [taking_off(&again, "staging"), taking_off(&again, "fix")]
     );
     assert_eq!(listed(&store, &who).len(), 3);
 
@@ -938,7 +944,7 @@ fn a_project_leaves_the_servers_branches_first_and_its_default_last() {
 }
 
 #[test]
-fn an_undeployed_project_goes_at_once_and_a_default_branch_comes_off_before_its_parent() {
+fn an_undeployed_project_goes_at_once_and_a_default_copy_comes_off_last() {
     let (store, who) = shop();
     assert!(residuals(store.write(&who, &request(None)).unwrap()).is_empty());
     assert!(
@@ -949,25 +955,25 @@ fn an_undeployed_project_goes_at_once_and_a_default_branch_comes_off_before_its_
             .is_empty()
     );
 
-    // The Default Environment may be a Branch: it comes off before its Parent.
+    // A Copy made the Default Environment comes off after what it was copied from.
     let (store, who) = shop();
     deploy(&store, &who, "production", 1, &["web", "db"]);
     branch(&store, &who, "next");
     deploy(&store, &who, "next", 2, &["web"]);
     set_default(&store, &who, "next");
     let removing = confirmed(&store, &who, accepting_data(None), &observing(observed())).unwrap();
-    let next = taking_off(&removing, "next");
+    let production = taking_off(&removing, "production");
     assert_eq!(
         left(removing),
         [
-            ("next".into(), LeftStatus::Removing),
-            ("production".into(), LeftStatus::WaitingTurn),
+            ("production".into(), LeftStatus::Removing),
+            ("next".into(), LeftStatus::WaitingTurn),
         ]
     );
-    run(&store, &next, &["web"], Vec::new());
-    assert_eq!(names(&sweep(&store, &who).closing), ["production"]);
-    admit_removal(&store, &who, "production", 4, &observing(observed())).unwrap();
-    run(&store, &id(4), &["web", "db"], deleted(&[held()]));
+    run(&store, &production, &["web", "db"], deleted(&[held()]));
+    assert_eq!(names(&sweep(&store, &who).closing), ["next"]);
+    admit_removal(&store, &who, "next", 4, &observing(observed())).unwrap();
+    run(&store, &id(4), &["web"], Vec::new());
     assert_eq!(
         names(&sweep(&store, &who).removed),
         ["next", "production", "staging"]
@@ -1958,7 +1964,7 @@ fn a_token_for_another_environment_is_refused_before_anyone_is_asked() {
     deploy(&store, &system, "production", 1, &["web", "db"]);
     let (owner, trusted) = person(&system, true, Approval::Required);
     let staging_only = Trusted {
-        environments: Some([EnvironmentName::parse("staging").unwrap()].into()),
+        environment: Some(EnvironmentId::parse(uuid(6)).unwrap()),
         ..trusted
     };
 
@@ -1970,11 +1976,14 @@ fn a_token_for_another_environment_is_refused_before_anyone_is_asked() {
         &staging_only,
     ));
     assert_eq!(refused.code, RpcErrorCode::from("forbidden"));
-    assert_eq!(refused.message, "This token can deploy only to staging.");
+    assert_eq!(
+        refused.message,
+        "This token can deploy only to the Environment it was made for."
+    );
 }
 
 #[test]
-fn a_default_waits_while_its_branch_removal_is_stalled() {
+fn a_default_waits_while_another_removal_is_stalled() {
     let (store, who) = branched();
     let removing = confirmed(&store, &who, accepting_data(None), &observing(observed())).unwrap();
     fail(&store, &taking_off(&removing, "fix"), &["web"]);
@@ -1988,7 +1997,7 @@ fn a_default_waits_while_its_branch_removal_is_stalled() {
         &observing(observed()),
     ));
     assert_eq!(first.code, RpcErrorCode::Conflict);
-    assert_eq!(first.details["branches"], json!(["fix"]));
+    assert_eq!(first.details["environments"], json!(["fix"]));
     assert_eq!(
         first.details["next"],
         json!({ "tool": "environment_show", "input": { "project": "shop", "environment": "fix" } })
@@ -2237,18 +2246,6 @@ fn nothing_builds_on_a_removal_whose_deployment_failed() {
         Some("production"),
     );
     being_removed(
-        write(ployz_store::Command::CreateBranch(CreateBranch {
-            id: EnvironmentId::parse(uuid(8)).unwrap(),
-            from: at("production"),
-            name: EnvironmentName::parse("other").unwrap(),
-            copy: vec![node("web")],
-            live: Vec::new(),
-            keep: false,
-            fix: None,
-        })),
-        Some("production"),
-    );
-    being_removed(
         write(ployz_store::Command::Sync(SyncChanges {
             from: at("fix"),
             into: at("production"),
@@ -2269,18 +2266,12 @@ fn nothing_builds_on_a_removal_whose_deployment_failed() {
         Some("staging"),
     );
     being_removed(
-        write(ployz_store::Command::KeepBranch(KeepBranch {
-            environment: at("fix"),
-            kept: true,
-        })),
-        Some("fix"),
-    );
-    being_removed(
         write(ployz_store::Command::CreateEnvironment(CreateEnvironment {
             id: EnvironmentId::parse(uuid(9)).unwrap(),
             project: None,
             name: EnvironmentName::parse("qa").unwrap(),
             region: None,
+            from: None,
         })),
         None,
     );

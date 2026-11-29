@@ -24,7 +24,7 @@ const HOST = "${{ PLOYZ_PRIVATE_DOMAIN }}";
 
 /**
  * 32 random letters, as Railway's `secret(32, "a-zA-Z")`. The browser makes the value and seals it, so Cloud never
- * sees it. A Branch copy or PR Environment gets its own at its first dashboard Deploy, so each New, empty Volume
+ * sees it. A Copy or PR Environment gets its own at its first dashboard Deploy, so each New, empty Volume
  * initializes with a password of its own.
  */
 export const GENERATED_PASSWORD = '${{ secret(32, "a-zA-Z") }}';

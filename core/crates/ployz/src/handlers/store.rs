@@ -12,7 +12,7 @@ pub(crate) use args::{
     volume_name, volume_names,
 };
 pub(crate) use hints::{broken_line, fix_broken, next, next_in, scope_args};
-pub(crate) use refusal::{Refusal, with_next, with_refresh_hint};
+pub(crate) use refusal::{with_next, with_refresh_hint};
 pub(crate) use render::{
     DomainLine, changed, domain_changes, domain_list, plain, shown, valued, word,
 };

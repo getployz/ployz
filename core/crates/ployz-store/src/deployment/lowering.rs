@@ -430,7 +430,6 @@ pub(crate) fn freeze(
         (&BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new()),
         &shipping,
         (namespace.clone(), cluster_domain),
-        &crate::branch::Lowering::default(),
         organization,
         opening,
     )?;
@@ -610,13 +609,11 @@ impl Lowered {
 }
 
 /// `saved` compiled, and its variables and Config files resolved as [`lower`]
-/// resolves them. The compiled producers are `saved`'s own: live values order
-/// nothing, since what provides them runs elsewhere.
+/// resolves them.
 fn resolve(
     environment: &EnvironmentId,
     saved: &SavedEnvironmentIntent,
     cluster_domain: Option<&Hostname>,
-    branch: &crate::branch::Lowering,
 ) -> Result<
     (
         ployz_core::config::CompiledEnvironmentIntent,
@@ -624,32 +621,22 @@ fn resolve(
     ),
     RpcError,
 > {
-    let mut compiled = compile_environment_intent(
+    let compiled = compile_environment_intent(
         environment.as_str(),
         crate::domain::expand(saved, cluster_domain),
     );
-    let own = compiled.variable_producers.len();
-    compiled
-        .variable_producers
-        .extend(branch.live.iter().cloned());
     let resolved = variables::resolve(&compiled, environment)?;
-    compiled.variable_producers.truncate(own);
     Ok((compiled, resolved))
 }
 
 /// Lower Saved revision `saved` to the Deploy Intent of a Deployment that
 /// `ships` into its Namespace, with generated domains under the
-/// Cluster Domain. Variables and Config files resolve here, a Branch's Live Node
-/// references against `branch.live`. A value sealed in the browser for `environment`
+/// Cluster Domain. Variables and Config files resolve here. A value sealed in the browser for `environment`
 /// reaches its Service unopened, with the identity the Machine opens it under from
 /// `organization`. `deployed` names the Volumes Applied State holds.
 ///
-/// A preview's revision lowers as `opening` opens it: as its Parent's copy, sealed for
-/// the Parent, with no Live Node.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is one input of the lowering"
-)]
+/// A preview's revision lowers as `opening` opens it: as its start-from's copy, sealed
+/// for the start-from.
 pub(super) fn lower(
     environment: &EnvironmentId,
     saved: &SavedEnvironmentIntent,
@@ -660,22 +647,19 @@ pub(super) fn lower(
     ),
     ships: &Ships,
     (namespace, cluster_domain): (Namespace, Option<&Hostname>),
-    branch: &crate::branch::Lowering,
     organization: &OrganizationId,
     opening: Option<&super::Opening>,
 ) -> Result<Lowered, RpcError> {
     let opened = opening.map(|opening| opening.open(saved, (deployed, first_copies)));
-    let none = crate::branch::Lowering::default();
-    let (environment, saved, (deployed, born, first_copies), branch) = match (opening, &opened) {
+    let (environment, saved, (deployed, born, first_copies)) = match (opening, &opened) {
         (Some(opening), Some(opened)) => (
             &opening.parent,
             &opened.intent,
             (&opened.deployed, &opened.born, &opened.first_copies),
-            &none,
         ),
-        _ => (environment, saved, (deployed, born, first_copies), branch),
+        _ => (environment, saved, (deployed, born, first_copies)),
     };
-    let (compiled, mut resolved) = resolve(environment, saved, cluster_domain, branch)?;
+    let (compiled, mut resolved) = resolve(environment, saved, cluster_domain)?;
     let removals = &ships.removals;
     let (narrowed, services, prune): (bool, &[ServiceName], _) = match &ships.targeting {
         Targeting::Full { prune } => (
@@ -764,17 +748,11 @@ pub(super) fn lower(
             let left_out = not_set
                 .into_iter()
                 .map(|not_set| {
-                    // The deepest variable on the way this Environment has a name for: a
-                    // Live Node's own references can lead to nodes it doesn't name.
+                    // The deepest variable on the way this Environment has a name for.
                     let reads = not_set.reads.and_then(|read| {
                         read.path.iter().rev().find_map(|(lineage, key)| {
-                            let own = slugs.get(lineage.as_str()).copied();
-                            let owner =
-                                own.or_else(|| branch.names.get(lineage).map(String::as_str))?;
-                            Some((
-                                format!("{owner}.{key}"),
-                                read.sealed_elsewhere && own.is_none(),
-                            ))
+                            let owner = slugs.get(lineage.as_str()).copied()?;
+                            Some((format!("{owner}.{key}"), false))
                         })
                     });
                     (not_set.variable, false, reads)

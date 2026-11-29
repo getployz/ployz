@@ -160,7 +160,10 @@ fn observe(
         revision: environment.summary.revision.0,
         branch,
         slug: service.slug.clone(),
-        removed: environment.removed.contains(&uuid(9)),
+        removed: environment
+            .removed
+            .names()
+            .any(|(lineage, _)| *lineage == uuid(9)),
     })
 }
 

@@ -123,14 +123,6 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
             fix(DashboardPage::Environments),
         ),
         (
-            FollowUp::EnvironmentBranch {
-                from: environment("staging"),
-                project: project(),
-            },
-            json!("ployz env branch NAME --from staging --project shop"),
-            fix(DashboardPage::Environments),
-        ),
-        (
             FollowUp::EnvironmentSync { place: staging() },
             json!("ployz env sync --from ENV --project shop --env staging"),
             fix(DashboardPage::Environments),
@@ -245,11 +237,6 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
                 environment: None,
             },
             json!({ "tool": "remove", "input": { "project": "shop" } }),
-            nothing.clone(),
-        ),
-        (
-            FollowUp::StopKeepingBranch { place: at("fix") },
-            json!({ "tool": "keep_branch", "input": { "environment": { "project": "shop", "environment": "fix" }, "kept": false } }),
             nothing,
         ),
     ];

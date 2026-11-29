@@ -3,23 +3,21 @@ import { Effect, Option, Schema } from "effect";
 import {
   DEPLOYMENT_ROUTE_TO,
   ENVIRONMENT_INDEX_ROUTE_TO,
-  ENVIRONMENT_LIVE_NODE_ROUTE_TO,
   ENVIRONMENT_RESOURCE_ROUTE_TO,
   ENVIRONMENT_SERVICE_ROUTE_TO,
   type EnvironmentRouteParams,
 } from "#/lib/environment-routes";
 
-/** The Architecture node a run was opened from. A Live Node goes by its name, the token its route takes. */
+/** The Architecture node a run was opened from. */
 const ArchitectureNodeRef = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("service"), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("volume"), id: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("config"), id: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("live"), name: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("mirror"), id: Schema.String }),
 ]);
 export type ArchitectureNodeRef = typeof ArchitectureNodeRef.Type;
 
-/** Its own Environment, since a Live Node's panel crosses into the Environment that owns it. */
+/** The Environment it was opened in. */
 const RunOrigin = Schema.Struct({ projectSlug: Schema.String, environmentSlug: Schema.String, node: ArchitectureNodeRef });
 export type RunOrigin = typeof RunOrigin.Type;
 
@@ -51,8 +49,6 @@ export function nodeDestination(organizationSlug: string, scope: EnvironmentRout
     case "config":
     case "mirror":
       return linkOptions({ to: ENVIRONMENT_RESOURCE_ROUTE_TO, params: { ...params, resourceId: node.id }, search: {} });
-    case "live":
-      return linkOptions({ to: ENVIRONMENT_LIVE_NODE_ROUTE_TO, params: { ...params, lineageId: node.name }, search: {} });
     default:
       return node satisfies never;
   }

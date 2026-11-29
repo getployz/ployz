@@ -18,7 +18,7 @@ free https address under your organization's domain, and you can add domains you
 
 The address is the service's name under your organization's domain, like
 `web.acme-x7q2.ployz.app`. It shows in full, with a copy button, as soon as you generate it, and
-answers once you deploy. Generating your organization's first domain reserves its domain. A [branch](../environments/environments.md) adds its own name:
+answers once you deploy. Generating your organization's first domain reserves its domain. A [copy](../environments/environments.md) adds its own name:
 `web-staging.acme-x7q2.ployz.app`. Your organization's domain never changes; it's under
 **Domain** in **Organization → General**.
 
@@ -35,10 +35,10 @@ From the CLI, name the subdomain: `ployz domain add web --prefix shop`. Without 
 service that has a generated domain keeps it, and the CLI suggests a free subdomain. To change
 one of several, name it: `ployz domain set web store --domain shop`.
 A full hostname can be at most 253 characters, so under a long cluster domain Ployz refuses a
-subdomain that would make it longer, when you add or change it. A branch adds its name to each
-subdomain it copies, such as `web-fix`, so Ployz also refuses a branch, or a sync into one, whose
+subdomain that would make it longer, when you add or change it. A copy adds its name to each
+subdomain it copies, such as `web-fix`, so Ployz also refuses a copy, or a sync into one, whose
 name makes a copied hostname too long, or a copied subdomain longer than 63 characters. Choose a
-shorter branch name. A pull request that can't land in a branch for this reason skips that branch.
+shorter name. A pull request whose preview would hit this gets no preview.
 `ployz get web` or `ployz get web.domains` lists a service's domains, and `ployz diff` shows a staged one by
 its full hostname, `web.domains: added shop.acme.ployz.app`.
 
@@ -128,11 +128,6 @@ proxy. A name two levels under your zone, like `a.shop.example.com`, shows
 
 A name in your zone can't be both a custom domain and a generated address. `shop.example.com` as a
 custom domain refuses the generated prefix `shop` for every service, and the other way round.
-A new service production deploys arrives in a branch with the branch's name on its subdomain, like
-`shop-feature`. If any custom domain in your organization starts with that label, like
-`shop-feature.example.com`, the service doesn't arrive on its own: the branch is offered it as
-for a [setting it changed itself](../environments/environments.md#productions-changes-follow-into-staging),
-and taking it checks the name then.
 
 ## Use https
 

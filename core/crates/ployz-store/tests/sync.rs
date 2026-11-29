@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 
 use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Change, ConfigStore, CreateBranch, CreateProject, CreateService, Edit, EnvironmentId,
-    EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName, RenameService,
-    SealingTargetsQuery, SealingTargetsView, SecretValue, ServiceLineageId, ServiceQuery,
-    SettingPath, SyncChange, SyncChanges, SyncQuery, SyncRow, SyncView, Synced, Trusted,
+    Actor, Change, ConfigStore, CreateEnvironment, CreateProject, CreateService, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, OrganizationId, ProjectId, ProjectName,
+    RenameService, SealingTargetsQuery, SealingTargetsView, SecretValue, ServiceLineageId,
+    ServiceQuery, SettingPath, SyncChange, SyncChanges, SyncQuery, SyncRow, SyncView, Synced,
+    Trusted,
 };
 use serde_json::{Value, json};
 
@@ -67,23 +68,21 @@ fn shop_in(store: ConfigStore, deployed: bool) -> (ConfigStore, Actor) {
     if deployed {
         deploy(&store, &who, "production", 1);
     }
-    branch(&store, &who, 9, "production", "fix-web");
+    copy(&store, &who, 9, "production", "fix-web");
     (store, who)
 }
 
-/// A Branch `name` of `from` with its own `web`.
-fn branch(store: &ConfigStore, who: &Actor, n: u8, from: &str, name: &str) {
+/// A Copy `name` of `from`.
+fn copy(store: &ConfigStore, who: &Actor, n: u8, from: &str, name: &str) {
     store
         .write(
             who,
-            &CreateBranch {
+            &CreateEnvironment {
                 id: EnvironmentId::parse(uuid(n)).unwrap(),
-                from: at(from),
+                project: None,
                 name: EnvironmentName::parse(name).unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse(from).unwrap()),
             },
         )
         .unwrap();
@@ -268,7 +267,7 @@ fn a_synced_mount_never_lands_where_the_receiver_mounts_another_volume() {
             .unwrap();
     };
     volume("production", 20, "logs", "/logs");
-    branch(&store, &who, 21, "production", "fix-logs");
+    copy(&store, &who, 21, "production", "fix-logs");
     set(
         &store,
         &who,
@@ -290,7 +289,7 @@ fn a_synced_mount_never_lands_where_the_receiver_mounts_another_volume() {
 #[test]
 fn roots_sync_into_a_branch_they_didnt_make_and_into_each_other() {
     let (store, who) = shop(false);
-    branch(&store, &who, 10, "fix-web", "fix-a");
+    copy(&store, &who, 10, "fix-web", "fix-a");
     set(&store, &who, "fix-a", &[("web.image", json!("web:2"))]);
     set(&store, &who, "production", &[("web.env.ROOT", json!("1"))]);
     // Into a Branch of its Branch: every difference is offered, and the receiver
@@ -315,6 +314,7 @@ fn roots_sync_into_a_branch_they_didnt_make_and_into_each_other() {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -671,7 +671,7 @@ fn a_config_file_syncs_as_one_row_and_a_conflict_replaces_the_whole_file() {
             .unwrap();
     };
     put("production", "a.yml", "one\ntwo\nthree\n");
-    branch(&store, &who, 9, "production", "fix-web");
+    copy(&store, &who, 9, "production", "fix-web");
     assert!(view(&store, &who).rows.is_empty());
 
     put("fix-web", "a.yml", "one\ntwo\nthree\nfour\n");
@@ -788,7 +788,7 @@ fn a_value_sealed_in_the_browser_fills_a_secret_only_sealed_for_it() {
 }
 
 #[test]
-fn a_value_sealed_for_the_parent_arrives_not_set_in_a_branch_created_from_it() {
+fn a_value_sealed_for_one_environment_arrives_not_set_in_a_copy_of_it() {
     let (store, who) = shop(false);
     let value = backend::client_sealed(&uuid(2), &uuid(3), "API_KEY", 1);
     set(
@@ -801,13 +801,12 @@ fn a_value_sealed_for_the_parent_arrives_not_set_in_a_branch_created_from_it() {
         values(&store, &who, "production", "web")["env"]["API_KEY"],
         json!({ "secret": true })
     );
-    branch(&store, &who, 10, "production", "fix-two");
+    copy(&store, &who, 10, "production", "fix-two");
     assert_eq!(
         values(&store, &who, "fix-two", "web")["env"]["API_KEY"],
         json!({ "secret": false })
     );
-    // A value the Branch sealed for its own copy of web stays through its
-    // Parent's next Deploy.
+    // A value the Copy sealed for its own web stays through production's next Deploy.
     let copy = store
         .read(
             &who,
