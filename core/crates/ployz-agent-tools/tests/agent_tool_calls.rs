@@ -645,7 +645,7 @@ fn review_and_environment_show_name_and_count_a_region_change() {
     assert_eq!(review["staged"], 1, "{review}");
     assert_eq!(
         review["lines"],
-        json!(["@environment.region: any region -> fsn"])
+        json!(["@environment.region: default -> fsn"])
     );
     let shown = call(&store, "environment_show", json!({}), "show-1").ok();
     assert_eq!(shown["staged"], 1, "{shown}");
@@ -1287,7 +1287,7 @@ fn a_project_the_agent_creates_runs_production_where_the_first_server_is() {
 }
 
 #[test]
-fn a_project_the_agent_creates_runs_in_any_region_when_no_region_is_pinned() {
+fn a_project_the_agent_creates_runs_in_default_when_no_region_is_pinned() {
     assert_eq!(create_docs_where_the_servers_say(None), None);
 }
 

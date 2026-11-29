@@ -70,7 +70,8 @@ fn server_name(server: usize) -> &'static str {
         .expect("a modelled Server")
 }
 
-/// A Server's `region` label: one of the two regions, or none.
+/// A Server's `region` label: one of the two regions, or none, which is the region default.
+/// As the Environment's region, none is default too.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Label {
     None,
@@ -80,6 +81,12 @@ pub(crate) enum Label {
 
 impl Label {
     const REGIONS: [Self; 2] = [Self::Fsn, Self::Syd];
+    const ALL: [Self; 3] = [Self::None, Self::Fsn, Self::Syd];
+
+    /// The region it is: its label's, or default with none.
+    fn key(self) -> Region {
+        self.region().unwrap_or_default()
+    }
 
     fn region(self) -> Option<Region> {
         match self {
@@ -91,7 +98,7 @@ impl Label {
 
     const fn name(self) -> &'static str {
         match self {
-            Self::None => "no region",
+            Self::None => "no region (default)",
             Self::Fsn => "fsn",
             Self::Syd => "syd",
         }
@@ -181,27 +188,22 @@ impl Config {
         self.services.get_mut(service).expect("a modelled Service")
     }
 
-    /// The regions the config keeps `service` in, `None` for any region:
-    /// `configured_regions` in planning.rs, from what lowering puts in the spec.
-    fn regions(&self, service: usize) -> Option<BTreeSet<Label>> {
+    /// The regions the config keeps `service` in: `configured_regions` in planning.rs,
+    /// from what lowering puts in the spec.
+    fn regions(&self, service: usize) -> BTreeSet<Label> {
         match self.service(service).replicas {
-            Replicas::Count(_) => (self.region != Label::None).then(|| [self.region].into()),
-            Replicas::By { fsn, syd } => Some(
-                [(Label::Fsn, fsn), (Label::Syd, syd)]
-                    .into_iter()
-                    .filter(|(_, count)| *count > 0)
-                    .map(|(label, _)| label)
-                    .collect(),
-            ),
+            Replicas::Count(_) => [self.region].into(),
+            Replicas::By { fsn, syd } => [(Label::Fsn, fsn), (Label::Syd, syd)]
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(label, _)| label)
+                .collect(),
         }
     }
 
     /// Whether `a` and `b` can ever run in one region, by config alone.
     fn meet(&self, a: usize, b: usize) -> bool {
-        match (self.regions(a), self.regions(b)) {
-            (Some(a), Some(b)) => !a.is_disjoint(&b),
-            _ => true,
-        }
+        !self.regions(a).is_disjoint(&self.regions(b))
     }
 }
 
@@ -465,8 +467,7 @@ impl RegionPlacement {
     /// [`lower_placement`].
     fn requested(&self, service: usize, made: Made) -> RequestedServiceSpec {
         let name = service_name(service);
-        let (placement, regions) =
-            lower_placement(&made.replicas.authored(), made.region.region().as_ref());
+        let (placement, regions) = lower_placement(&made.replicas.authored(), &made.region.key());
         let mut spec = RequestedServiceSpec {
             name: ServiceName::parse(name).expect("a Service name"),
             mode: ServiceMode::Replicated {
@@ -555,12 +556,12 @@ impl RegionPlacement {
                 syd: count(Label::Syd),
             }
         };
-        let region = Label::REGIONS
+        let region = Label::ALL
             .into_iter()
             .find(|label| {
-                label
-                    .region()
-                    .is_some_and(|region| spec.placement.constraints.contains(&region.constraint()))
+                spec.placement
+                    .constraints
+                    .contains(&label.key().constraint())
             })
             .unwrap_or(Label::None);
         let made = Made {
@@ -823,23 +824,18 @@ impl RegionPlacement {
     /// the Volume, `one` taking new starts in its one configured region.
     fn can_run(&self, state: &State, service: usize) -> bool {
         let servers = &state.servers;
-        let accepting = |label: Option<Label>| {
-            servers.iter().any(|server| {
-                server.present && server.accepts && label.is_none_or(|label| server.label == label)
-            })
+        let accepting = |label: Label| {
+            servers
+                .iter()
+                .any(|server| server.present && server.accepts && server.label == label)
         };
         let regions = state.config.regions(service);
-        let placed = match &regions {
-            None => accepting(None),
-            Some(regions) => regions.iter().all(|label| accepting(Some(*label))),
-        };
+        let placed = regions.iter().all(|label| accepting(*label));
         if !self.mounts_volume(service) {
             return placed;
         }
         let holder = servers[HOLDER];
-        holder.present
-            && holder.accepts
-            && regions.is_none_or(|regions| regions.len() == 1 && regions.contains(&holder.label))
+        holder.present && holder.accepts && regions.len() == 1 && regions.contains(&holder.label)
     }
 
     fn deploy(&self, state: &State) -> State {
@@ -1080,17 +1076,13 @@ impl Counts {
             .unwrap_or(0)
     }
 
-    /// Replicas on `label`'s Servers that take new starts, or on any such Server for `None`.
-    fn accepting_in(&self, service: usize, label: Option<Label>) -> usize {
-        let tally = self.tally(service);
-        match label {
-            Some(label) => tally.accepting_in_region.get(&label).copied().unwrap_or(0),
-            None => tally.accepting_in_region.values().sum(),
-        }
-    }
-
-    fn settled(&self, service: usize) -> usize {
-        self.tally(service).settled_in_region.values().sum()
+    /// Replicas on `label`'s Servers that take new starts.
+    fn accepting_in(&self, service: usize, label: Label) -> usize {
+        self.tally(service)
+            .accepting_in_region
+            .get(&label)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn settled_in_region(&self, service: usize, label: Label) -> usize {
@@ -1099,31 +1091,6 @@ impl Counts {
             .get(&label)
             .copied()
             .unwrap_or(0)
-    }
-}
-
-/// Where a Service is short of its counts after a Deploy.
-enum Short {
-    /// One count with no Environment region: short or not, in no region in particular.
-    Anywhere(bool),
-    /// The counted regions short of their count.
-    In(BTreeSet<Label>),
-}
-
-impl Short {
-    fn any(&self) -> bool {
-        match self {
-            Self::Anywhere(short) => *short,
-            Self::In(regions) => !regions.is_empty(),
-        }
-    }
-
-    /// Whether a Service that `waits` with `named` regions is told about each shortfall.
-    fn is_named(&self, named: &BTreeSet<Label>, waits: bool) -> bool {
-        match self {
-            Self::Anywhere(short) => !short || waits,
-            Self::In(regions) => regions.is_subset(named),
-        }
     }
 }
 
@@ -1195,51 +1162,30 @@ impl Verdict<'_> {
     fn count_in(&self, service: usize, label: Label) -> Option<usize> {
         let config = &self.state.config;
         match config.service(service).replicas {
-            Replicas::Count(count) => {
-                (label != Label::None && label == config.region).then_some(usize::from(count))
-            }
+            Replicas::Count(count) => (label == config.region).then_some(usize::from(count)),
             replicas @ Replicas::By { .. } => replicas.count_in(label).map(usize::from),
         }
     }
 
     /// Whether `service` is short of its count in `label`'s region after the Deploy, `None`
-    /// when no count covers that region. One count with no Environment region covers
-    /// every region, and is short only when the Service is.
+    /// when no count covers that region.
     fn short_in(&self, service: usize, label: Label) -> Option<bool> {
-        let config = &self.state.config;
-        match (config.service(service).replicas, config.region) {
-            (Replicas::Count(count), Label::None) => {
-                Some(self.after.settled(service) < usize::from(count))
-            }
-            _ => self
-                .count_in(service, label)
-                .map(|count| self.after.settled_in_region(service, label) < count),
-        }
+        self.count_in(service, label)
+            .map(|count| self.after.settled_in_region(service, label) < count)
     }
 
-    /// Where `service` is short of its counts after the Deploy, from the config and the
-    /// world alone, whatever the planner said.
-    fn short(&self, service: usize) -> Short {
-        let config = &self.state.config;
-        match (config.service(service).replicas, config.region) {
-            (Replicas::Count(count), Label::None) => {
-                Short::Anywhere(self.after.settled(service) < usize::from(count))
-            }
-            _ => Short::In(
-                Label::REGIONS
-                    .into_iter()
-                    .filter(|label| self.short_in(service, *label) == Some(true))
-                    .collect(),
-            ),
-        }
+    /// The counted regions where `service` is short of its count after the Deploy, from the
+    /// config and the world alone, whatever the planner said.
+    fn short(&self, service: usize) -> BTreeSet<Label> {
+        Label::ALL
+            .into_iter()
+            .filter(|label| self.short_in(service, *label) == Some(true))
+            .collect()
     }
 
     /// Whether `service`'s label is one its counts or the Environment's region keep it in.
     fn counted(&self, service: usize, label: Label) -> bool {
-        self.state
-            .config
-            .regions(service)
-            .is_none_or(|regions| regions.contains(&label))
+        self.state.config.regions(service).contains(&label)
     }
 
     /// Whether this Deploy removed a running replica of `service` that none of the
@@ -1274,10 +1220,11 @@ impl Verdict<'_> {
                     || self
                         .count_in(service, label)
                         .is_some_and(|count| self.before.in_region(service, label) > count);
-                let anywhere = self.state.config.regions(service).is_none();
-                let moved = self.effects.started.iter().any(|(s, to)| {
-                    *s == service && (anywhere || self.state.server(*to).label == label)
-                });
+                let moved = self
+                    .effects
+                    .started
+                    .iter()
+                    .any(|(s, to)| *s == service && self.state.server(*to).label == label);
                 settings.accepts && !moved && !(spare && short_region_starts)
             })
     }
@@ -1323,15 +1270,14 @@ impl Verdict<'_> {
             }
             let waits = self.kind(service) == Some(BlockedKind::Wait);
             if !since.config && !since.removed && !since.accepts && waits {
-                let starts_in = |label: Option<Label>| {
+                let starts_in = |label: Label| {
                     self.effects.started.iter().any(|(s, server)| {
-                        *s == service
-                            && label.is_none_or(|label| self.state.server(*server).label == label)
+                        *s == service && self.state.server(*server).label == label
                     })
                 };
                 match replicas {
                     Replicas::Count(count) => {
-                        let label = (config.region != Label::None).then_some(config.region);
+                        let label = config.region;
                         if self.before.accepting_in(service, label) >= usize::from(count)
                             && starts_in(label)
                         {
@@ -1342,8 +1288,8 @@ impl Verdict<'_> {
                         for label in Label::REGIONS {
                             let count = usize::from(replicas.count_in(label).unwrap_or(0));
                             if count > 0
-                                && self.before.accepting_in(service, Some(label)) >= count
-                                && starts_in(Some(label))
+                                && self.before.accepting_in(service, label) >= count
+                                && starts_in(label)
                             {
                                 fail(MET_STARTS_NOTHING);
                             }
@@ -1359,7 +1305,7 @@ impl Verdict<'_> {
             let whole = self
                 .waits(service)
                 .is_some_and(|wait| self.waits_on_the_writer(service, &wait));
-            if !refused && !whole && !short.is_named(&named, waits) {
+            if !refused && !whole && !short.is_subset(&named) {
                 fail(SHORT_IS_NAMED);
             }
             if let Some(wait) = self.waits(service) {
@@ -1370,7 +1316,7 @@ impl Verdict<'_> {
                 if named
                     .iter()
                     .any(|label| self.short_in(service, *label).is_none())
-                    || met && short.any()
+                    || met && !short.is_empty()
                 {
                     fail(WAIT_NAMES_SHORT);
                 } else if met {
@@ -1742,9 +1688,9 @@ impl RegionPlacement {
 /// counts list.
 fn named(wait: &ployz_core::Wait<'_>) -> BTreeSet<Label> {
     let label = |name: &str| {
-        Label::REGIONS
+        Label::ALL
             .into_iter()
-            .find(|label| label.region().is_some_and(|region| region.as_str() == name))
+            .find(|label| label.key().as_str() == name)
             .expect("a modelled region")
     };
     let errored = wait
@@ -1892,7 +1838,7 @@ mod tests {
         holds(
             RegionPlacement::new(Scenario::Volume, 4),
             &[WAITS_WHILE_SHORT, SURPLUS_GOES, OLD_COUNTED],
-            &[REFUSAL],
+            &[REFUSAL, PLAN_FAILS],
         );
     }
 

@@ -1547,7 +1547,7 @@ fn a_service_deployed_by_name_is_refused_the_way_a_full_deploy_refuses_it() {
 }
 
 /// A Volume is on one Server, so it suits neither of two Services kept in different
-/// regions, whichever Server holds it.
+/// regions, whichever Server holds it. One with no region label is in default.
 #[test]
 fn a_volume_shared_across_regions_on_a_server_in_neither_is_refused_for_both() {
     let api = sharing("api", "fsn", &["data"]);
@@ -1573,11 +1573,11 @@ fn a_volume_shared_across_regions_on_a_server_in_neither_is_refused_for_both() {
         BTreeMap::from([
             (
                 "api".to_owned(),
-                "api and worker share the Volume data, so they have to run in the same region. data is on second, which has no region. Give second a region, then set them all to it".to_owned()
+                "api and worker share the Volume data, so they have to run in the same region. data is in default and api is set to fsn. Set api to default".to_owned()
             ),
             (
                 "worker".to_owned(),
-                "api and worker share the Volume data, so they have to run in the same region. data is on second, which has no region. Give second a region, then set them all to it".to_owned()
+                "worker and api share the Volume data, so they have to run in the same region. data is in default and worker is set to syd. Set worker to default".to_owned()
             ),
         ])
     );
@@ -1610,10 +1610,10 @@ fn a_service_naming_no_region_leaves_a_shared_volume_to_wait_on_labels_alone() {
 
     for (case, regions, holder_has_region, why) in [
         (
-            "holder in no region",
+            "holder with no region label, in default",
             ["syd", "fsn"],
             false,
-            "its Volume data is on second, a Server in no region. Move it with ployz volume move data --to <a server in fsn>, or give second the region fsn",
+            "its Volume data is in default. Move it with ployz volume move data --to <a server in fsn>, or run it in default",
         ),
         (
             "holder in syd",
@@ -1688,11 +1688,11 @@ fn a_refusal_of_a_shared_volume_leaves_out_a_service_naming_no_region() {
         BTreeMap::from([
             (
                 "api".to_owned(),
-                "api and worker share the Volume data, so they have to run in the same region. data is on second, which has no region. Give second a region, then set them all to it".to_owned()
+                "api and worker share the Volume data, so they have to run in the same region. data is in default and api is set to fsn. Set api to default".to_owned()
             ),
             (
                 "worker".to_owned(),
-                "api and worker share the Volume data, so they have to run in the same region. data is on second, which has no region. Give second a region, then set them all to it".to_owned()
+                "worker and api share the Volume data, so they have to run in the same region. data is in default and worker is set to syd. Set worker to default".to_owned()
             ),
         ])
     );

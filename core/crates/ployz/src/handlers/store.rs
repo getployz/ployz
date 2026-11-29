@@ -474,16 +474,18 @@ impl<'m> Store<'m> {
             frame
                 .machines
                 .iter()
-                .filter_map(|observed| Region::of(&observed.machine))
+                .map(|observed| Region::of(&observed.machine))
                 .collect()
         })
     }
 
-    /// The region a new Environment starts in: the Cluster's first Server's. None when any
-    /// Server has no region, or a Server went unobserved, which pins nothing.
+    /// The region a new Environment starts in: the Cluster's first Server's. None when no
+    /// Server answered, which leaves it in default.
     pub(crate) fn new_environment_region(&self) -> Option<Region> {
         let frame = self.observe_frame()?;
-        Region::of_first_server(ployz_core::JoinedServer::all(&frame))
+        Some(Region::of_first_server(ployz_core::JoinedServer::all(
+            &frame,
+        )))
     }
 
     /// The in-process Store's Servers' certificates, ingress Servers and their addresses.

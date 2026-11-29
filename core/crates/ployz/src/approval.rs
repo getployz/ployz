@@ -675,7 +675,7 @@ mod tests {
             asked.review(Verb::Deploy),
             [
                 "This deploy:",
-                "  ~ @environment.region: any region → fsn",
+                "  ~ @environment.region: default → fsn",
                 "  + 1 other change",
             ]
         );

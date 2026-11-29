@@ -1,10 +1,12 @@
+import { DEFAULT_REGION } from "./server-regions";
+
 export type Placed = {
   readonly key: string;
   readonly name: string;
   readonly environment: string;
   /**
    * The region keys its Service runs in, in any case: the regions it sets its replicas by, else the one its Environment
-   * names. Empty where it runs in any region.
+   * names. Empty where no Environment owns it or its Environment went unread.
    */
   readonly regions: readonly string[];
   /** `regions` are the ones it counts its replicas in, so a Server in one of them holds that region's replica. */
@@ -50,7 +52,7 @@ export function placedServices(
       key: identity,
       name,
       environment: owner === undefined ? namespace ?? "" : `${owner.project}/${owner.environment}`,
-      regions: own ?? (owner?.region === undefined ? [] : [owner.region]),
+      regions: own ?? (owner === undefined || owner.unread === true ? [] : [owner.region ?? DEFAULT_REGION]),
       perRegion: own !== undefined,
       unread: owner?.unread === true,
     };
@@ -63,7 +65,7 @@ export function unreadEnvironments(placed: readonly Placed[]): string[] {
 }
 
 /**
- * What a Deploy takes off the Server `serverId` once it is in region `to` (null: no region). A Service that runs in one
+ * What a Deploy takes off the Server `serverId` once it is in region `to`. A Server with no region is in default. A Service that runs in one
  * region leaves when `to` isn't it. A Service that counts replicas by region leaves too when the Server holds the
  * replica of the region it is in now, which it stops doing once `to` is another, though `to` is counted as well. Region
  * keys compare without case. A Deploy places a Service only when each of its regions has a Server that takes Services
@@ -71,7 +73,7 @@ export function unreadEnvironments(placed: readonly Placed[]): string[] {
  */
 export function leavingServer(
   serverId: string,
-  to: string | null,
+  to: string,
   placed: readonly Placed[],
   servers: readonly {
     readonly id: string;
@@ -82,21 +84,23 @@ export function leavingServer(
     readonly reachable: boolean;
   }[],
 ): Leaving[] {
-  const here = to?.toLowerCase();
-  const from = servers.find(({ id }) => id === serverId)?.region?.toLowerCase();
+  const here = to.toLowerCase();
+  const regionOf = (region: string | null) => (region ?? DEFAULT_REGION).toLowerCase();
+  const server = servers.find(({ id }) => id === serverId);
+  const from = server === undefined ? undefined : regionOf(server.region);
   const after = servers
-    .filter((server) => server.acceptsServices && server.reachable)
-    .map(({ id, name, region }) => ({ id, name, region: id === serverId ? here : region?.toLowerCase() }));
+    .filter((each) => each.acceptsServices && each.reachable)
+    .map(({ id, name, region }) => ({ id, name, region: id === serverId ? here : regionOf(region) }));
   return placed.flatMap((item): Leaving[] => {
     const regions = item.regions.map((region) => region.toLowerCase());
     if (regions.length === 0) return [];
     const heldRegion = item.perRegion && from !== undefined && regions.includes(from) && from !== here ? from : null;
-    if (heldRegion === null && here !== undefined && regions.includes(here)) return [];
+    if (heldRegion === null && regions.includes(here)) return [];
     const empty = item.regions.filter((region) => !after.some((server) => server.region === region.toLowerCase()));
     if (empty.length > 0) return [{ ...item, next: "waits", empty }];
     const searched = heldRegion === null ? item.regions : item.regions.filter((region) => region.toLowerCase() === heldRegion);
     const wanted = searched.map((region) => region.toLowerCase());
-    const there = after.filter((other) => other.id !== serverId && wanted.includes(other.region ?? ""));
+    const there = after.filter((other) => other.id !== serverId && wanted.includes(other.region));
     return [{ ...item, next: "moves", to: there.map(({ name }) => name).sort(), searched }];
   });
 }

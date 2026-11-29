@@ -40,12 +40,11 @@ export function regionLabels(machines: readonly { readonly region: string | null
 
 /**
  * The region a new Environment runs in, by the Engine's one rule, which this hands every Server to: that of the
- * Cluster's first Server, in lowercase as placement reads it. Null, any region, when any Server has none, or when a
- * Server's subnet isn't known yet: a cluster that predates regions pins nothing.
+ * Cluster's first Server, in lowercase as placement reads it. A Server with no region is in default.
  */
 export function firstServerRegion(
   machines: readonly { readonly subnet: string | null; readonly joinedAt: number | null; readonly region: string | null }[],
-): string | null {
+): string {
   return firstRegion(machines.map(({ subnet, joinedAt, region }) => ({ subnet, joined: joinedAt, region })));
 }
 
@@ -63,14 +62,12 @@ export function regionName(label: string | null, regions: readonly NamedRegion[]
   return regionOf(label, regions)?.name ?? label;
 }
 
-/** A region an Environment or a Service can run in: `key` null is any region, the one that names none. */
-export type RegionOption = { readonly key: string | null; readonly name: string; readonly servers: readonly string[] };
-
-const ANY_REGION = "Any region";
+/** A region an Environment or a Service can run in. */
+export type RegionOption = { readonly key: string; readonly name: string; readonly servers: readonly string[] };
 
 /**
- * Any region, then every region there is with its Servers: each a Server is in, each given a name, and each of `kept`.
- * One with no Servers is listed too, so a choice can say why it can't be made.
+ * Every region there is with its Servers: each a Server is in, each given a name, and each of `kept`. One with no
+ * Servers is listed too, so a choice can say why it can't be made.
  */
 export function regionOptions(
   machines: readonly { readonly name: string; readonly region: string | null }[],
@@ -83,5 +80,5 @@ export function regionOptions(
     if (key !== undefined && isRegionKey(key)) servers.set(key, [...(servers.get(key) ?? []), name]);
   }
   const regions = [...servers].map(([key, held]) => ({ key, name: regionName(key, names) ?? key, servers: held.sort() }));
-  return [{ key: null, name: ANY_REGION, servers: [] }, ...regions.sort((a, b) => a.name.localeCompare(b.name))];
+  return regions.sort((a, b) => a.name.localeCompare(b.name));
 }

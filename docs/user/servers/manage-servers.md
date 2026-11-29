@@ -617,10 +617,10 @@ command renamed it with `--name`, since the name you typed no longer selects it.
 
 A region is a label on the server named `region`, like `fsn` or `lhr`. The Servers list shows the
 region's name in its own column, such as **Falkenstein** for `fsn` once you
-[rename it](#list-and-rename-regions). Servers with no region leave it blank.
+[rename it](#list-and-rename-regions). A server with no region is in `default`.
 
-On a server's page, under **Placement**, open **Region** and pick a region by its name, **No
-region** to clear it, or **New region…** to name a new one. Type its name, like `Sydney`, and press
+On a server's page, under **Placement**, open **Region** and pick a region by its name, or
+**New region…** to name a new one. Type its name, like `Sydney`, and press
 Enter or click the check. Its key comes from the name, here `sydney`. A name whose key a region
 already has, in any case, is refused under the field with that region's name, such as
 **Region Falkenstein (fsn) already exists.**, and nothing changes.
@@ -670,8 +670,7 @@ Falkenstein   default   web-1, web-2
 syd           syd       syd-1
 ```
 
-A server with no region, such as one that joined on an older release, is listed below the table
-with the `ployz server set` command that puts it in one.
+A server with no region, such as one that joined on an older release, is listed in `default`.
 
 Rename a region by its key:
 

@@ -69,8 +69,8 @@ region=fsn` does the same. Give both with different regions and the command stop
 starts, saying to keep `--region`. The dashboard's line joins the `default` region; set the
 region afterwards, as in [Set a server's region](manage-servers.md#set-a-servers-region).
 
-Run the command again for a server that already joined and it keeps its region, or stays without
-one if it joined before regions. Name a different region and the command stops and says which
+Run the command again for a server that already joined and it keeps its region. One that joined
+before regions stays without a label, which counts as `default`. Name a different region and the command stops and says which
 region the server is in. To move a server, see
 [Set a server's region](manage-servers.md#set-a-servers-region).
 

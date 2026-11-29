@@ -140,7 +140,7 @@ describe("runtimeSnapshotFromWatchFrame", () => {
           acceptsServices: false,
           storage: "pool",
           buildConcurrency: 2,
-          region: null,
+          region: "default",
           subnet: "10.0.0.0/24",
           joinedAt: 1_787_000_000,
           effectiveBuildConcurrency: 2,
@@ -299,14 +299,14 @@ describe("runtimeSnapshotFromWatchFrame", () => {
     expect(runtimeSnapshotFromWatchFrame(older.value).machines[0]?.poolCommittableBytes).toBeNull();
   });
 
-  it("reads a Server's region from its region label, ignores its other labels, and reads none from a transport from before", () => {
+  it("reads a Server's region from its region label, ignores its other labels, and reads default from a transport from before", () => {
     const frame = runtimeWatchFrameForTransport(runtimeWatchFrameFixture({
       machines: [
         runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture("machine-a", "edge-a", { labels: { region: "fsn", pool: "build" } }) }),
         runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture("machine-b", "edge-b", { labels: { Region: "syd" } }) }),
       ],
     }));
-    expect(runtimeSnapshotFromWatchFrame(frame).machines.map((machine) => machine.region)).toEqual(["fsn", null]);
+    expect(runtimeSnapshotFromWatchFrame(frame).machines.map((machine) => machine.region)).toEqual(["fsn", "default"]);
     expect(frame.machines[0]?.machine).not.toHaveProperty("labels");
 
     const [first] = frame.machines;

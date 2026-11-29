@@ -34,28 +34,31 @@ impl<'a> Landing<'a> {
         }
     }
 
-    /// Whether `service` runs in `region` however the Deployments in flight end.
+    /// Whether `service` runs in `region` however the Deployments in flight end. None is
+    /// default.
     pub(crate) fn in_region(&self, service: &SavedServiceIntent, region: Option<&Region>) -> bool {
+        let region = region.cloned().unwrap_or_default();
         self.regions.is_none_or(|regions| {
             regions
                 .get(&service.id)
-                .is_none_or(|ran| ran.as_ref() == region)
+                .is_none_or(|ran| ran.clone().unwrap_or_default() == region)
         }) && self
             .in_flight
             .iter()
             .filter(|target| target.services.iter().any(|other| other.id == service.id))
-            .all(|target| target.region.as_ref() == region)
+            .all(|target| target.region.clone().unwrap_or_default() == region)
     }
 
     /// Whether a Deploy of `service` with one replica count in `region` changes the
     /// region it runs in. A version of it with counts by region runs in those,
     /// whatever region it was deployed in. One that never ran changes it by entering a
-    /// region.
+    /// region. None is default.
     pub(crate) fn changes_region(
         &self,
         service: &SavedServiceIntent,
         region: Option<&Region>,
     ) -> bool {
+        let region = region.cloned().unwrap_or_default();
         let version = |services: &'a [SavedServiceIntent]| {
             services.iter().find(|other| other.id == service.id)
         };
@@ -68,12 +71,12 @@ impl<'a> Landing<'a> {
         });
         let mut ran = applied.into_iter().chain(in_flight).peekable();
         if ran.peek().is_none() {
-            return region.is_some();
+            return true;
         }
         ran.any(|(version, deployed)| {
             match version.and_then(|version| version.config.replicas.per_region()) {
-                Some(counts) => !counts.keys().eq(region),
-                None => deployed != region,
+                Some(counts) => !counts.keys().eq([&region]),
+                None => deployed.cloned().unwrap_or_default() != region,
             }
         })
     }

@@ -157,11 +157,11 @@ async fn acted<T, F: std::future::Future<Output = Result<T, RpcError>>>(
 }
 
 #[tokio::test]
-async fn a_new_environment_gets_no_region_while_a_servers_record_is_incomplete() {
+async fn a_new_environment_starts_in_the_first_read_servers_region_while_another_is_incomplete() {
     let mut one = support::machine('a', "one");
     one.machine.labels.insert(
         ployz_core::MachineLabelKey::parse("region").unwrap(),
-        ployz_core::MachineLabelValue::parse("default").unwrap(),
+        ployz_core::MachineLabelValue::parse("syd").unwrap(),
     );
     let pinned = |incomplete: Vec<ployz_core::MachineId>| {
         let service = support::DeployService::new(one.clone()).runtime_watch_incomplete(incomplete);
@@ -177,9 +177,9 @@ async fn a_new_environment_gets_no_region_while_a_servers_record_is_incomplete()
             .unwrap_or_default()
         }
     };
-    assert_eq!(pinned(Vec::new()).await, serde_json::json!("default"));
+    assert_eq!(pinned(Vec::new()).await, serde_json::json!("syd"));
     let unread = support::machine('b', "two").machine.id;
-    assert_eq!(pinned(vec![unread]).await, serde_json::Value::Null);
+    assert_eq!(pinned(vec![unread]).await, serde_json::json!("syd"));
 }
 
 fn logs_in(namespace: &str) -> LogsQuery {

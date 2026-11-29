@@ -1,3 +1,4 @@
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
 import { CANVAS_FIT_VIEW } from "./canvas/constants";
@@ -121,7 +122,7 @@ function CanvasWithData() {
     copies,
     live: branch.ok ? liveNodes(branch.value.live, services.services) : [],
     diff,
-    region: settings.region ?? null,
+    region: settings.region ?? DEFAULT_REGION,
     arriving: arrivingNodes(pending.arriving, [...services.services, ...volumes.volumes, ...configListings]),
   };
   const initialNodes = buildStoreNodes(store, canvasPositions, environmentId);

@@ -34,7 +34,7 @@ export function CreateEnvironmentDialog({
   const markHere = useStillHere();
   const navigate = useNavigate();
   const writer = useStoreWriter(organizationSlug);
-  // Its Services run where the Cluster's first Server is; an Environment from before this stays in any region.
+  // Its Services run where the Cluster's first Server is.
   const { settled, region } = useNewEnvironmentRegion(organizationSlug);
   const mutation = useMutation({
     mutationFn: async (input: {

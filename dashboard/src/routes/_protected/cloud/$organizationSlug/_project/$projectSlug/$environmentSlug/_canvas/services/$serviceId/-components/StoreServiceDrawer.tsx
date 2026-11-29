@@ -1,4 +1,5 @@
 import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
 import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
@@ -160,7 +161,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   };
   const database = service.template != null;
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
-  const home = settings.region ?? null;
+  const home = settings.region ?? DEFAULT_REGION;
   // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
   // isn't capped: its volume's writers warning says so, with the fix.
   const cap = replicaCap(service.name, volumes);
@@ -472,7 +473,7 @@ const replicasValue = (row: SettingRow | undefined): JsonValue => row?.value ?? 
 
 function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
   state: StoreService;
-  home: string | null;
+  home: string;
   capped: ReactNode;
   oneRegion: boolean;
   sharing: SharedRegion | null;
@@ -482,7 +483,7 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
   const unset = row?.default ?? 1;
   const value = replicasValue(row);
   const deployedUnset = change?.before === null;
-  const options = useRegionOptions(state.organizationSlug, replicaRows(value, home).flatMap(({ region }) => region ?? []));
+  const options = useRegionOptions(state.organizationSlug, replicaRows(value, home).map(({ region }) => region));
   return (
     <StoreReplicasRows options={options} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}

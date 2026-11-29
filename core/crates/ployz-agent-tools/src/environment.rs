@@ -10,7 +10,7 @@ use super::ToolId;
 use super::cloud::{GithubAnswer, ServersAnswer};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
-use super::refusal::{Call, Refusal, Writes, from_store};
+use super::refusal::{Call, Writes, from_store};
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage, Gate};
 use ployz_core::Region;
@@ -181,13 +181,9 @@ impl Tool for EnvironmentProtect {
 
 tool_input! {
     pub(crate) struct EnvironmentRegion {
-        /// The region to run its Services in, as the Servers' `region` label names it, e.g. `fsn`.
-        #[serde(default)]
-        #[schemars(with = "Option<String>", example = &"fsn")]
-        region: Option<Region>,
-        /// `true` to clear the region, so its Services run in any region.
-        #[serde(default)]
-        clear: bool,
+        /// The region to run its Services in, as the Servers' `region` label names it, e.g. `fsn` or `default`.
+        #[schemars(with = "String", example = &"fsn")]
+        region: Region,
         @place(named),
     }
 }
@@ -215,7 +211,7 @@ pub(super) fn refuse_unknown_regions(
 impl Tool for EnvironmentRegion {
     const NAME: &'static str = "environment_region";
     const TITLE: &'static str = "Set an Environment's region";
-    const DESCRIPTION: &'static str = "Set the region an Environment's Services run in, or clear it so they run in any region. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.";
+    const DESCRIPTION: &'static str = "Set the region an Environment's Services run in. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.";
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
@@ -225,22 +221,10 @@ impl Tool for EnvironmentRegion {
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let environment = cx.scope(&self);
         let path = SettingPath::REGION;
-        let change = match (&self.region, self.clear) {
-            (Some(region), false) => {
-                refuse_unknown_regions(cx, &BTreeSet::from([region.clone()]))?;
-                Change::Set {
-                    path,
-                    value: json!(region),
-                }
-            }
-            (None, true) => Change::Unset { path },
-            (None, false) | (Some(_), true) => {
-                return Err(Refusal::invalid(
-                    "Name a region, or set clear to run in any region",
-                    "region",
-                )
-                .into());
-            }
+        refuse_unknown_regions(cx, &BTreeSet::from([self.region.clone()]))?;
+        let change = Change::Set {
+            path,
+            value: json!(self.region),
         };
         let edited = cx.write(&Edit {
             environment,

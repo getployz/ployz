@@ -66,19 +66,16 @@ async fn region_ls_shows_each_region_by_name_with_its_servers() {
     let (listed, said) = region(&store, &["ls", "--connect", &connect]).await;
     assert_eq!(
         listed,
-        "REGION\tKEY\tSERVERS\nFalkenstein\tdefault\tjoiner, fsn-1\nsyd\tsyd\tsyd-1, syd-2\n"
+        "REGION\tKEY\tSERVERS\nFalkenstein\tdefault\tjoiner, fsn-1, old-1\nsyd\tsyd\tsyd-1, syd-2\n"
     );
-    assert_eq!(
-        said,
-        "Not in a region: old-1.\nnext: ployz server set old-1 --label-add region=default\n"
-    );
+    assert_eq!(said, "");
 
     let (json, _) = region(&store, &["ls", "--connect", &connect, "--json"]).await;
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&json).unwrap(),
         json!({ "regions": [
-            { "name": "Falkenstein", "key": "default", "servers": ["joiner", "fsn-1"] },
+            { "name": "Falkenstein", "key": "default", "servers": ["joiner", "fsn-1", "old-1"] },
             { "name": "syd", "key": "syd", "servers": ["syd-1", "syd-2"] },
-        ], "no_region": ["old-1"], "next": "ployz server set old-1 --label-add region=default" })
+        ] })
     );
 }

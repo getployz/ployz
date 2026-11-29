@@ -68,17 +68,11 @@ pub(super) fn region_command(command: Command) -> Command {
             .about(
                 "Set the region an Environment's Services run in: the value of a Server's region label",
             )
-            .override_usage("ployz env region [OPTIONS] <REGION|--clear>"),
+            .override_usage("ployz env region [OPTIONS] <REGION>"),
     )
     .arg(
-        positional("region", false)
-            .required_unless_present("clear")
-            .help("Run its Services on the Servers in this region, for example fsn"),
-    )
-    .arg(
-        switch("clear", None)
-            .conflicts_with("region")
-            .help("Run its Services in any region"),
+        positional("region", true)
+            .help("Run its Services on the Servers in this region, for example fsn or default"),
     )
     .arg(expect())
 }
@@ -349,19 +343,18 @@ pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
 pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let path = SettingPath::REGION;
-    let change = match matches.get_one::<String>("region") {
-        Some(region) => {
-            let region = Region::parse(region.as_str()).map_err(|_| {
-                Error::usage(
-                    "A region is the value of a Server's region label: letters, digits, hyphens, underscores and dots, for example fsn.",
-                )
-            })?;
-            Change::Set {
-                path,
-                value: json!(region),
-            }
-        }
-        None => Change::Unset { path },
+    let region = matches
+        .get_one::<String>("region")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let region = Region::parse(region).map_err(|_| {
+        Error::usage(
+            "A region is the value of a Server's region label: letters, digits, hyphens, underscores and dots, for example fsn.",
+        )
+    })?;
+    let change = Change::Set {
+        path,
+        value: json!(region),
     };
     super::config::edit_or_discard(root, vec![change], |store, edited| {
         if edited.staged.is_empty() {

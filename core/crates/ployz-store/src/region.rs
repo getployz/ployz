@@ -160,41 +160,46 @@ pub struct RegionServers<'a> {
     pub servers: Vec<&'a str>,
 }
 
-/// Each region with the Servers in it, and the Servers in none.
+/// Each region with the Servers in it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ServersByRegion<'a> {
     pub regions: Vec<RegionServers<'a>>,
-    pub no_region: Vec<&'a str>,
 }
 
 /// Each of `regions` with the `servers` in it, given as each Server's name and its `region`
-/// label's value in any case. A Server whose label is missing or no key is in no region.
+/// label's value in any case. A Server whose label is missing or no key is in default,
+/// which is listed when one is.
 #[must_use]
 pub fn region_servers<'a>(
-    regions: Vec<Region>,
+    mut regions: Vec<Region>,
     servers: &[(&'a str, Option<&str>)],
 ) -> ServersByRegion<'a> {
     let keyed = servers
         .iter()
-        .map(|(server, label)| (*server, label.and_then(|label| region_key(label).ok())))
+        .map(|(server, label)| (*server, ployz_core::Region::labelled(*label)))
         .collect::<Vec<_>>();
+    let default = ployz_core::Region::default();
+    if keyed.iter().any(|(_, key)| *key == default)
+        && !regions.iter().any(|region| region.key == default)
+    {
+        regions.push(Region {
+            name: shown(&default, None),
+            key: default,
+        });
+        regions.sort_by(|a, b| a.key.cmp(&b.key));
+    }
     ServersByRegion {
         regions: regions
             .into_iter()
             .map(|region| RegionServers {
                 servers: keyed
                     .iter()
-                    .filter(|(_, key)| key.as_ref() == Some(&region.key))
+                    .filter(|(_, key)| *key == region.key)
                     .map(|(server, _)| *server)
                     .collect(),
                 name: region.name,
                 key: region.key,
             })
-            .collect(),
-        no_region: keyed
-            .iter()
-            .filter(|(_, key)| key.is_none())
-            .map(|(server, _)| *server)
             .collect(),
     }
 }
@@ -495,9 +500,11 @@ mod tests {
                 .iter()
                 .map(|region| (region.key.as_str(), region.servers.clone()))
                 .collect::<Vec<_>>(),
-            [("default", vec!["web-2"]), ("syd", vec!["web-1", "db-1"])]
+            [
+                ("default", vec!["web-2", "old-1", "odd-1"]),
+                ("syd", vec!["web-1", "db-1"])
+            ]
         );
-        assert_eq!(listed.no_region, ["old-1", "odd-1"]);
     }
 
     #[test]

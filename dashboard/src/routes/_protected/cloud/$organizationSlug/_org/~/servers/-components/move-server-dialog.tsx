@@ -25,8 +25,8 @@ function summary(serverName: string, rows: readonly Leaving[]) {
 
 export function MoveServerDialog({ serverName, regionName: to, rows, unread, holdReason, regions, open, onOpenChange, onConfirm }: {
   serverName: string;
-  /** The region's name, or null when the Server leaves every region. */
-  regionName: string | null;
+  /** The region's name. */
+  regionName: string;
   rows: readonly Leaving[];
   /** The Environments whose Working State couldn't be read: what leaves from them isn't shown. */
   unread: readonly string[];
@@ -40,7 +40,7 @@ export function MoveServerDialog({ serverName, regionName: to, rows, unread, hol
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{to === null ? `Clear ${serverName}’s region` : `Move ${serverName} to ${to}`}</DialogTitle>
+          <DialogTitle>{`Move ${serverName} to ${to}`}</DialogTitle>
           <DialogDescription>
             {holdReason ?? summary(serverName, rows)}
             {holdReason === null && unread.length > 0 ? ` Couldn’t read ${unread.join(", ")}, so what leaves from there isn’t shown.` : ""}
@@ -59,7 +59,7 @@ export function MoveServerDialog({ serverName, regionName: to, rows, unread, hol
         </ItemGroup>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-          <Button disabled={holdReason !== null} onClick={onConfirm}>{to === null ? "Clear region" : "Move server"}</Button>
+          <Button disabled={holdReason !== null} onClick={onConfirm}>Move server</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

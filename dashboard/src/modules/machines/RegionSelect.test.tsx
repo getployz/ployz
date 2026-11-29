@@ -30,17 +30,15 @@ async function pick(name: string) {
   fireEvent.click(option);
 }
 
-it("picks a region whose key is any as that region, and Any region as none", async () => {
+it("picks a region whose key is any as that region", async () => {
   const onChange = vi.fn();
   render(<RegionSelect label="Runs in" options={options} value="fsn" onChange={onChange} />);
   await pick("any · server-3");
   expect(onChange).toHaveBeenLastCalledWith("any");
-  await pick("Any region");
-  expect(onChange).toHaveBeenLastCalledWith(null);
 });
 
 it("lists each region by its name and Servers, and one with no Servers can't be picked", async () => {
-  render(<RegionSelect label="Runs in" options={options} value={null} onChange={vi.fn()} />);
+  render(<RegionSelect label="Runs in" options={options} value="fsn" onChange={vi.fn()} />);
   fireEvent.click(screen.getByRole("combobox", { name: "Runs in" }));
   expect(await screen.findByRole("option", { name: "Falkenstein · server-1, server-2" })).toBeTruthy();
   expect(screen.getByRole("option", { name: "Sydney · no Servers" }).getAttribute("aria-disabled")).toBe("true");

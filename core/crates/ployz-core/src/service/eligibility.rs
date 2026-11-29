@@ -169,8 +169,7 @@ fn placement_eligibility(
     storage: Option<&MachineStorageObservation>,
     gate: RoleGate,
 ) -> ServicePlacementEligibility {
-    let in_a_region = regions.is_empty()
-        || Region::of(machine).is_some_and(|region| regions.contains_key(&region));
+    let in_a_region = regions.is_empty() || regions.contains_key(&Region::of(machine));
     if !in_a_region || !machine_matches_placement(machine, placement) {
         return ServicePlacementEligibility::Ineligible(
             ServicePlacementIneligibleReason::PlacementMismatch,

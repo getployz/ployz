@@ -1941,17 +1941,13 @@
       "title": "Protect or unprotect an Environment"
     },
     {
-      "description": "Set the region an Environment's Services run in, or clear it so they run in any region. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.",
+      "description": "Set the region an Environment's Services run in. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "clear": {
-            "description": "`true` to clear the region, so its Services run in any region.",
-            "type": "boolean"
-          },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
@@ -1963,13 +1959,16 @@
             "type": "string"
           },
           "region": {
-            "description": "The region to run its Services in, as the Servers' `region` label names it, e.g. `fsn`.",
+            "description": "The region to run its Services in, as the Servers' `region` label names it, e.g. `fsn` or `default`.",
             "examples": [
               "fsn"
             ],
             "type": "string"
           }
         },
+        "required": [
+          "region"
+        ],
         "type": "object"
       },
       "name": "environment_region",
@@ -2116,7 +2115,7 @@
       "title": "Add a Server"
     },
     {
-      "description": "List regions: name, key and Servers, and the Servers in no region. New Servers join the default region.",
+      "description": "List regions: name, key and Servers. A Server with no region label is in the default region, which new Servers join.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

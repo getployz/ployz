@@ -54,7 +54,7 @@ function machine(id: string, region: string | null): RuntimeMachineRecord {
 
 const fsn = machine("1", "fsn");
 const bare = machine("4", null);
-const fleet = [fsn, machine("2", "syd"), machine("3", "default"), bare];
+const fleet = [fsn, machine("2", "syd"), machine("3", "default")];
 const REGIONS: NamedRegion[] = [{ key: "default", name: "Default" }, { key: "fsn", name: "Falkenstein" }, { key: "syd", name: "Sydney" }];
 
 async function pick(name: string) {
@@ -112,12 +112,12 @@ function section(shown: RuntimeMachineRecord, { allowed = true, machines = fleet
 const UNSETTLED = ["asked again", "waiting for the network", "marked out of date"] as const;
 type Unsettled = typeof UNSETTLED[number];
 
-it("shows the Server's region by its name, then every region by name, then a way to clear or add one", async () => {
+it("shows the Server's region by its name, then every region by name, then a way to add one", async () => {
   section(fsn);
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Falkenstein");
   fireEvent.click(screen.getByRole("combobox", { name: "Region" }));
   const options = (await screen.findAllByRole("option")).map((option) => option.textContent);
-  expect(options).toEqual(["Default", "Falkenstein", "Sydney", "No region", "New region…"]);
+  expect(options).toEqual(["Default", "Falkenstein", "Sydney", "New region…"]);
 });
 
 it("shows a Server labelled in capitals as its region", () => {
@@ -139,14 +139,6 @@ it("sends the picked region's key as a change and shows its name queued until th
   });
   expect(screen.getByText("Queued")).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Sydney");
-});
-
-it("clears a region with a null", async () => {
-  section(fsn);
-  await pick("No region");
-  expect(requestChange).toHaveBeenCalledWith({
-    data: { organizationSlug: "acme", machineId: "1".repeat(32), change: { region: null } },
-  });
 });
 
 it("makes a new region from a typed name: the Server moves to its key and the region keeps the name", async () => {
@@ -279,17 +271,6 @@ it("leaves out a Server whose membership isn't known as a place a Service can go
   expect(within(await screen.findByRole("dialog")).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
     "webshop/productionWaits for a server in Default",
   ]);
-});
-
-it("names the button after clearing a region, not moving the Server", async () => {
-  section(vm3, { services: RUNNING, owned: READ, machines: withDefaultPeer });
-  await pick("No region");
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).queryByRole("button", { name: "Move server" })).toBeNull();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Clear region" }));
-  await waitFor(() => expect(requestChange).toHaveBeenCalledWith({
-    data: { organizationSlug: "acme", machineId: "3".repeat(32), change: { region: null } },
-  }));
 });
 
 it("holds the region while what runs here is being read, and says when it can't be", async () => {

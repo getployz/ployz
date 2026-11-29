@@ -28,7 +28,7 @@ it("names each Service's Environment and the region that Environment runs in", (
   expect(placedServices([running("shop-production/web"), running("blog-production/api"), running("lab-production/cron")], owned)).toEqual([
     { key: "shop-production/web", name: "web", environment: "shop/production", regions: ["default"], perRegion: false, unread: false },
     { key: "blog-production/api", name: "api", environment: "blog/production", regions: ["fsn"], perRegion: false, unread: false },
-    { key: "lab-production/cron", name: "cron", environment: "lab/production", regions: [], perRegion: false, unread: false },
+    { key: "lab-production/cron", name: "cron", environment: "lab/production", regions: ["default"], perRegion: false, unread: false },
   ]);
 });
 
@@ -38,8 +38,14 @@ it("gives a Service no Environment owns no region, so it never leaves", () => {
   expect(leavingServer("2", "syd", stray, servers)).toEqual([]);
 });
 
-it("moves nothing off a Server while no Environment names a region", () => {
-  expect(leavingServer("2", "syd", placedServices([running("lab-production/cron")], owned), servers)).toEqual([]);
+it("moves a Service whose Environment names no region as one in default", () => {
+  const [cron] = placedServices([running("lab-production/cron")], owned);
+  expect(leavingServer("2", "syd", cron === undefined ? [] : [cron], servers)).toEqual([{ ...cron, next: "moves", to: ["np1-vm-1"], searched: ["default"] }]);
+});
+
+it("reads a Server with no region as in default", () => {
+  const unlabelled = [{ ...server("1", "np1-vm-1", "default"), region: null }, server("2", "np1-vm-2", "default")];
+  expect(leavingServer("2", "syd", [service("web", "default")], unlabelled)).toEqual([{ ...service("web", "default"), next: "moves", to: ["np1-vm-1"], searched: ["default"] }]);
 });
 
 it("lists what runs in another region than the Server's new one, with the Servers in that region that take Services", () => {
@@ -51,8 +57,8 @@ it("lists what runs in another region than the Server's new one, with the Server
   ]);
 });
 
-it("lists everything with a region when the Server leaves every region, and says a Service waits when no Server is in its region", () => {
-  expect(leavingServer("2", null, [service("web", "default"), service("cron", "syd")], servers)).toEqual([
+it("lists everything in another region than the Server's new one, and says a Service waits when no Server is in its region", () => {
+  expect(leavingServer("2", "lhr", [service("web", "default"), service("cron", "syd")], servers)).toEqual([
     { ...service("web", "default"), next: "moves", to: ["np1-vm-1"], searched: ["default"] },
     { ...service("cron", "syd"), next: "waits", empty: ["syd"] },
   ]);

@@ -95,7 +95,7 @@ pub struct LowerDeploymentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed_for: Option<SealedFor>,
     /// The region every Service is kept in: the Environment's default. Written only
-    /// when set, so inputs from before regions read the same.
+    /// when set, so inputs from before regions read the same; none is default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<Region>,
 }
@@ -418,7 +418,10 @@ fn lower_snapshot(
     let pre_deploy = lower_hook(config.pre_deploy_command, snapshot.setup_commands)?;
     let (entrypoint, command) =
         lower_start_command(config.start_command.as_deref(), snapshot.built_with)?;
-    let (placement, regions) = lower_placement(&limits.replicas, sources.region);
+    let (placement, regions) = lower_placement(
+        &limits.replicas,
+        &sources.region.cloned().unwrap_or_default(),
+    );
     let stop_signal = config.stop_signal;
     let mut spec = RequestedServiceSpec {
         name: config.private_dns,
@@ -501,16 +504,16 @@ fn lower_snapshot(
 
 /// Where a Service with `replicas` runs, as lowering writes it: counts by region set
 /// the per-region counts and no constraint; one count runs in the Environment's
-/// `region`, when it has one.
+/// `region`.
 #[must_use]
 pub fn lower_placement(
     replicas: &super::Replicas,
-    region: Option<&Region>,
+    region: &Region,
 ) -> (Placement, BTreeMap<Region, std::num::NonZeroU32>) {
     let placement = Placement {
         constraints: match replicas.per_region() {
             Some(_) => None,
-            None => region.map(Region::constraint),
+            None => Some(region.constraint()),
         }
         .into_iter()
         .collect(),

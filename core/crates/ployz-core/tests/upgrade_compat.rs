@@ -14,7 +14,8 @@ struct StoredRelease {
 
 /// A daemon upgraded from any release keeps its Containers through the first Deploy of
 /// unchanged config: what that release stored, as the daemon adopts it at sync, plans
-/// UpToDate against today's lowering.
+/// UpToDate against today's lowering, or a placement update where the release kept the
+/// Service in no region and today's lowering keeps it in default. Neither replaces it.
 #[test]
 fn a_spec_stored_by_any_release_is_up_to_date_against_todays_lowering() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored_db_spec");
@@ -41,9 +42,14 @@ fn a_spec_stored_by_any_release_is_up_to_date_against_todays_lowering() {
             .mount_graph
             .scope_to_namespace(&intent.namespace)
             .unwrap();
+        let expected = if stored.placement.constraints.is_empty() {
+            SpecChange::NeedsPlacementUpdate
+        } else {
+            SpecChange::UpToDate
+        };
         assert_eq!(
             compare_specs(&stored, &requested),
-            SpecChange::UpToDate,
+            expected,
             "{}: stored healthcheck {:?} vs requested {:?}",
             release.display(),
             stored.container.healthcheck,

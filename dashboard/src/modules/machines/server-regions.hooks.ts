@@ -28,8 +28,7 @@ export function useRegions(organizationSlug: string, labels: readonly string[] |
 
 /**
  * The region a new Environment runs in, by the Engine's one rule: the Cluster's first Server's. `settled` waits for the
- * first observation. Only a current one pins a region, and a Machine it couldn't read counts as a Server whose region
- * isn't known, as the Engine counts it.
+ * first observation. Null without a current one, which leaves the Environment in default.
  */
 export type NewEnvironmentRegion = { readonly settled: boolean; readonly region: string | null };
 
@@ -37,7 +36,7 @@ export function useNewEnvironmentRegion(organizationSlug: string): NewEnvironmen
   const runtime = useRuntimeLens(organizationSlug);
   if (runtime.status === "connecting") return { settled: false, region: null };
   if (runtime.status !== "observed") return { settled: true, region: null };
-  return { settled: true, region: runtime.unreadMachines > 0 ? null : firstServerRegion(runtime.machines) };
+  return { settled: true, region: firstServerRegion(runtime.machines) };
 }
 
 export type NewRegion =
@@ -111,7 +110,7 @@ function withName(result: StoreResult<ConfigView> | undefined, region: NamedRegi
 
 /**
  * The regions a choice offers: those the Servers are in, with the names they were given, and each of `kept` even when no
- * Server is in it. Only any region until the Servers have been read.
+ * Server is in it. None until the Servers have been read.
  */
 export function useRegionOptions(organizationSlug: string, kept: readonly string[] = []): RegionOption[] {
   const { machines, status } = useRuntimeLens(organizationSlug);

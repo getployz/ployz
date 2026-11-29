@@ -15,8 +15,8 @@ use ployz_core::{
 };
 
 use crate::deploy::{
-    BesideVolume, DeployIntent, DeployOperation, DeploySnapshot, EliminatingConstraint, PlanError,
-    PlanOptions, SharedHome, Unfit,
+    DeployIntent, DeployOperation, DeploySnapshot, EliminatingConstraint, PlanError, PlanOptions,
+    SharedHome, Unfit,
 };
 
 use super::placement::PlacementReservations;
@@ -1083,7 +1083,7 @@ fn shared_elsewhere(
     snapshot: &DeploySnapshot,
     plan: &VolumePlan<'_>,
 ) -> Option<PlanError> {
-    let region_of = |id: &MachineId| Region::of(&snapshot.machine(*id)?.machine);
+    let region_of = |id: &MachineId| Some(Region::of(&snapshot.machine(*id)?.machine));
     let mut volumes = Vec::new();
     let mut held = None;
     let mut shared: Option<BTreeSet<Region>> = None;
@@ -1103,19 +1103,12 @@ fn shared_elsewhere(
             .chain(&others)
             .filter_map(region_of)
             .collect::<BTreeSet<_>>();
-        let home = match region_of(&first) {
-            Some(at) => SharedHome::Region(at),
-            None => match snapshot.machine(first) {
-                Some(machine) => SharedHome::Server(machine.machine.name.clone()),
-                None => continue,
-            },
-        };
-        if !regions.contains(region) && plan.kept_elsewhere(name, region) {
-            held.get_or_insert((name, home.clone()));
-        }
-        let SharedHome::Region(volume_region) = home else {
+        let Some(volume_region) = region_of(&first) else {
             continue;
         };
+        if !regions.contains(region) && plan.kept_elsewhere(name, region) {
+            held.get_or_insert((name, SharedHome::Region(volume_region.clone())));
+        }
         volumes.push((plan.authored(name).to_owned(), volume_region));
         shared = Some(match shared {
             Some(shared) => shared.intersection(&regions).cloned().collect(),
@@ -1430,7 +1423,7 @@ fn outside_region(
     let first = &holders.peek()?.machine;
     let holder = first.name.clone();
     let volume_region = Region::of(first);
-    if holders.any(|machine| Region::of(&machine.machine).as_ref() == Some(&region)) {
+    if holders.any(|machine| Region::of(&machine.machine) == region) {
         return None;
     }
     if candidates.is_empty() {
@@ -1442,15 +1435,10 @@ fn outside_region(
     Some(PlanError::VolumeOutsideRegion {
         volume: plan.authored(managed_volume_name(volume)?).to_owned(),
         machine: holder,
-        beside: match volume_region {
-            Some(at) => BesideVolume::RunIn {
-                region: at,
-                replicas: match spec.mode {
-                    ServiceMode::Replicated { replicas } => Some(replicas),
-                    ServiceMode::Global => None,
-                },
-            },
-            None => BesideVolume::Label,
+        volume_region,
+        replicas: match spec.mode {
+            ServiceMode::Replicated { replicas } => Some(replicas),
+            ServiceMode::Global => None,
         },
         region,
     })

@@ -139,7 +139,7 @@ async fn servers(
             let regions = only.is_none().then(|| {
                 machines
                     .iter()
-                    .filter_map(|machine| Region::of(&machine.machine))
+                    .map(|machine| Region::of(&machine.machine))
                     .collect()
             });
             let new_environment_region = match only {
@@ -161,7 +161,9 @@ async fn new_environment_region(client: &crate::connect::Client) -> Option<Regio
         .await
         .ok()?
         .ok()?;
-    Region::of_first_server(ployz_core::JoinedServer::all(&frame))
+    Some(Region::of_first_server(ployz_core::JoinedServer::all(
+        &frame,
+    )))
 }
 
 fn server(

@@ -347,6 +347,24 @@ fn container_selector_uses_exact_id_then_display_name_then_prefix() {
     assert!(ContainerSelector::parse("").is_err());
 }
 
+/// A Server from before regions has no region label, and is in default: a Service kept in
+/// default runs there, and one kept elsewhere doesn't.
+#[test]
+fn a_server_with_no_region_is_in_default() {
+    let mut old = machine('a', "old-1", 1);
+    let in_default = ployz_core::Region::default().constraint();
+    assert!(in_default.matches(&old));
+    assert!(
+        !ployz_core::Region::parse("syd")
+            .unwrap()
+            .constraint()
+            .matches(&old)
+    );
+    old.labels
+        .insert("region".parse().unwrap(), "syd".parse().unwrap());
+    assert!(!in_default.matches(&old));
+}
+
 fn machine(id: char, name: &str, seed: u8) -> Machine {
     Machine {
         labels: Default::default(),

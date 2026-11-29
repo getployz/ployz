@@ -16,10 +16,8 @@ import type { RegionOption } from "#/modules/machines/server-regions";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
 
 /**
- * A Service's replicas as a row per region: how many run where. A bare count is one row in the Environment's region, or
- * in any region when it has none. A Volume that doesn't allow shared writes fixes the count at 1 and leaves the region to
- * pick. A second region is on offer only where the Store takes one: the Environment has a region, and the Service
- * mounts no Volume. A Service that shares a Volume runs only in the Volume's region. Whether a count names its region
+ * A Service's replicas as a row per region: how many run where. A bare count is one row in the Environment's region. A Volume that doesn't allow shared writes fixes the count at 1 and leaves the region to
+ * pick. A second region is on offer only where the Store takes one: the Service mounts no Volume. A Service that shares a Volume runs only in the Volume's region. Whether a count names its region
  * follows the value as it is now, wherever it was set. Until the page can act on a click, every control shows disabled,
  * so none is lost.
  */
@@ -30,7 +28,7 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
   /** The value the Service last ran with. */
   deployed: JsonValue;
   /** The Environment's region, which a bare count runs in. */
-  home: string | null;
+  home: string;
   /** What says why the count is held to 1, when a Volume holds it. */
   capped?: ReactNode;
   /** Whether a Volume the Service mounts keeps it to one region: any Volume does, as the Store rules. */
@@ -44,12 +42,12 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
   const [rows, hold, commit] = useCommitHold<readonly ReplicaRow[]>(replicaRows(value, home));
   const save = (next: readonly ReplicaRow[]) => hold(next, onChange(replicaValue(next, home, value, deployed)));
   const update = (index: number, change: Partial<ReplicaRow>) => save(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
-  const unused = options.find(({ key, servers }) => key !== null && servers.length > 0 && !rows.some(({ region }) => region === key));
+  const unused = options.find(({ key, servers }) => servers.length > 0 && !rows.some(({ region }) => region === key));
   const total = rows.reduce((sum, { count }) => sum + count, 0);
   const full = total >= REPLICAS_MAX;
-  const canAdd = home !== null && !oneRegion && !full && unused !== undefined;
-  const taken = rows.flatMap(({ region }) => region ?? []);
-  const nameOf = (region: string | null) => options.find(({ key }) => key === region)?.name ?? region;
+  const canAdd = !oneRegion && !full && unused !== undefined;
+  const taken = rows.map(({ region }) => region);
+  const nameOf = (region: string) => options.find(({ key }) => key === region)?.name ?? region;
   const offered = sharing === null ? options : options.filter(({ key }) => key === sharing.region);
   const hint = sharing === null ? capped : (
     <>
@@ -66,15 +64,14 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
             const where = nameOf(row.region);
             return (
               <div key={index} className="flex items-center gap-2">
-                <RegionSelect label={`Region of row ${index + 1}`} options={offered} value={row.region} taken={taken}
-                  allowAny={rows.length === 1 && home === null && sharing === null} changed={changed}
+                <RegionSelect label={`Region of row ${index + 1}`} options={offered} value={row.region} taken={taken} changed={changed}
                   disabled={!live || (sharing !== null && row.region === sharing.region)}
                   onChange={(region) => update(index, { region })} />
-                <Stepper label={where === null ? "Replicas" : `Replicas in ${where}`} count={row.count} changed={changed}
+                <Stepper label={`Replicas in ${where}`} count={row.count} changed={changed}
                   canAdd={!full} disabled={!live || capped !== undefined}
                   onChange={(count) => update(index, { count })} />
                 {rows.length > 1 ? (
-                  <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${where ?? "region"}`} disabled={!live}
+                  <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${where}`} disabled={!live}
                     onClick={() => save(rows.filter((_, at) => at !== index))}>
                     <XIcon />
                   </Button>

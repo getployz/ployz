@@ -17,7 +17,7 @@ impl Tool for RegionList {
     const NAME: &'static str = "region_list";
     const STATUS: ToolId = ToolId::RegionList;
     const TITLE: &'static str = "List regions";
-    const DESCRIPTION: &'static str = "List regions: name, key and Servers, and the Servers in no region. New Servers join the default region.";
+    const DESCRIPTION: &'static str = "List regions: name, key and Servers. A Server with no region label is in the default region, which new Servers join.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
@@ -40,7 +40,7 @@ impl Tool for RegionList {
             .collect();
         let view = cx.one(&RegionsQuery { labels })?;
         let listed = region_servers(view.regions, &servers);
-        Ok(json!({ "regions": listed.regions, "no_region": listed.no_region, "seen": answer.seen }))
+        Ok(json!({ "regions": listed.regions, "seen": answer.seen }))
     }
 }
 
