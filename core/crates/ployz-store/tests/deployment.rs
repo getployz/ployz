@@ -13,8 +13,8 @@ use ployz_core::{
     MachineName, OperationRow, QualifiedService, RpcError, RpcErrorCode, ServiceName,
 };
 use ployz_store::{
-    Actor, Admit, Approval, ApprovalDigest, Asks, AttachConfig, Cancel, Change, Command, ConfigId,
-    ConfigMountAt, ConfigStore, ConfigsQuery, CreateConfig, CreateProject, CreateService,
+    Actor, Admit, Approval, ApprovalDigest, Asks, AttachConfig, Cancel, Change, Claimed, Command,
+    ConfigId, ConfigMountAt, ConfigStore, ConfigsQuery, CreateConfig, CreateProject, CreateService,
     DeleteConfig, Deploy, DeploymentId, DeploymentStatus, DeploymentStep, DeploymentSummary,
     DeploymentWarning, DeploymentsQuery, DetachConfig, DiffQuery, DiffView, Discard, Edit,
     EnvironmentId, EnvironmentRef, FailedAt, IngressAction, IngressFailure, IngressRepair,
@@ -324,7 +324,16 @@ fn a_deploy_publishes_then_its_runner_records_it_into_applied_state() {
     assert_eq!(claimed.intent.namespace.as_str(), "shop-production");
     assert_eq!(claimed.intent.target.len(), 2);
     assert!(claimed.intent.options.selected.is_empty());
-    assert_eq!(store.claim(&id(1), &a).unwrap(), claimed);
+    // Claiming again renews the lease from the clock, so only the lease may move.
+    let again = store.claim(&id(1), &a).unwrap();
+    assert!(again.lease_until >= claimed.lease_until);
+    assert_eq!(
+        Claimed {
+            lease_until: claimed.lease_until,
+            ..again
+        },
+        claimed
+    );
     assert_eq!(
         code(store.claim(&id(1), &runner("runner-b"))),
         RpcErrorCode::Conflict
