@@ -1,3 +1,4 @@
+import type { PasskeyAssertion, PostedVersion, SavedRule } from "@ployz/sdk";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRoundIcon } from "lucide-react";
@@ -6,9 +7,10 @@ import { ProposalCard } from "#/components/agent-sidebar/proposal-card";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Skeleton } from "#/components/ui/skeleton";
-import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import { fillDeployServerFn } from "#/modules/proposals/proposals.functions";
 import { DEPLOY_MOVED, isDeploy } from "#/modules/proposals/proposal";
+import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { destroyedLine, droppedLine, prunes, type StoreReview } from "#/modules/deploy-approval/review";
 import { useMinute } from "#/hooks/use-minute";
 import { lossMoment } from "#/utils/relative-time";
@@ -31,7 +33,9 @@ type Page =
  * The page a link opens: one proposal's Deploy, planned again as it is now with this person's own passkeys. A copied
  * password with no value yet is made here first, and the page reads the deploy again once it is. The person checks what
  * it destroys and what the passkey signs, the automatic deploy rule included when a Service builds from source and no
- * rule covers it, and taps once, which signs and approves it. A plan that moved since it was asked for is denied, so the
+ * rule covers it, and taps once, which signs and approves it. A tap that signs versions binds the proposal's statement
+ * as their bundle's operation, so Cloud checks the same answer; a Deploy with nothing for Servers to check signs the
+ * statement itself. A plan that moved since it was asked for is denied, so the
  * one who asked asks again.
  */
 export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: string; id: string }) {
@@ -46,10 +50,11 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const withdrawOnly = proposal?.mine === true && !proposal.decides;
   const waiting = proposal?.status === "presented" && step !== undefined && isDeploy(step) && !withdrawOnly;
   const command = waiting ? step.deploy.command : null;
+  const steps = waiting ? proposal.steps : null;
   const review = waiting ? step.deploy.review?.review : undefined;
 
   useEffect(() => {
-    if (command === null) return;
+    if (command === null || steps === null) return;
     let live = true;
     const stop = (message: string, deniable = true) => live && setPage({ kind: "stopped", message, deniable });
     const plan = async () => {
@@ -67,7 +72,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         await queryClient.invalidateQueries({ queryKey: proposalOptions(organizationSlug, id).queryKey });
         return;
       }
-      const prepared = await prepareDeploy(command, async () => planned, ownerLookup(queryClient, organizationSlug));
+      const operation = await statementOperation(await proposalStatement({ id, steps }));
+      const prepared = await prepareDeploy(command, async () => planned, ownerLookup(queryClient, organizationSlug), Date.now(), operation);
       if (!live) return;
       if (prepared.kind === "stale") {
         await decideProposal(organizationSlug, id, { reject: { reason: DEPLOY_MOVED } });
@@ -78,7 +84,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     };
     plan().catch((error) => stop(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again."));
     return () => { live = false; };
-  }, [organizationSlug, id, command, queryClient]);
+  }, [organizationSlug, id, command, steps, queryClient]);
 
   const deny = async () => {
     setBusy("sending");
@@ -111,21 +117,15 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const summary = prepared.kind === "ask" ? prepared.ask.draft.source?.summary : undefined;
   const approve = async () => {
     setProblem(null);
-    let answer;
-    try {
-      if (prepared.kind === "ask") {
-        setBusy("passkey");
-        answer = await signVersions(prepared.ask);
-      }
-    } catch (error) {
+    setBusy("passkey");
+    const answer = await askPasskey<{ passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule }>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
+    if (!answer.ok) {
       setBusy(null);
-      return setProblem(error instanceof PasskeyDeclined ? error.message
-        : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
-        : "Your browser couldn't use a passkey here.");
+      return setProblem(answer.problem);
     }
     setBusy("sending");
     try {
-      const decided = await decideProposal(organizationSlug, id, { approve: answer ?? {} });
+      const decided = await decideProposal(organizationSlug, id, { approve: answer.value });
       if (decided.ok) {
         warnHeld(prepared.kind === "admit" ? prepared.held : prepared.ask.held);
         return await landProposal(queryClient, organizationSlug, id, decided.decided);
@@ -157,8 +157,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       </CardContent>
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>
-          {prepared.kind === "ask" && <KeyRoundIcon data-icon="inline-start" />}
-          {busy === "passkey" ? "Waiting for your passkey…" : busy === "sending" ? "Deploying…" : prepared.kind === "ask" ? "Approve with passkey" : "Approve and deploy"}
+          <KeyRoundIcon data-icon="inline-start" />
+          {busy === "passkey" ? "Waiting for your passkey…" : busy === "sending" ? "Deploying…" : "Approve with passkey"}
         </Button>
         <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
       </CardFooter>

@@ -15,7 +15,6 @@ import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { runAsAgent } from "#/test/agent-call";
 import { asRecord } from "#/lib/json";
 import { OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
-import { decideProposal } from "#/modules/proposals/proposals.server";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -53,6 +52,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { Database } from "#/server/database.server";
 import { fakeGithubApi } from "#/test/fake-github";
 import { encodePublicError, NotFound, statusForPublicError } from "#/server/public-error";
+import { approveSigned } from "#/test/passkey-approval";
 
 const origin = "http://localhost:3000";
 
@@ -529,9 +529,9 @@ it.live(
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
 
         const organization = alice.organization;
-        assert.deepStrictEqual(yield* decideProposal({ userId: bob.userId, organization }, id, { approve: {} }), { ok: false, message: OWNER_OR_ADMIN });
+        assert.deepStrictEqual(yield* approveSigned({ userId: bob.userId, organization }, id), { ok: false, message: OWNER_OR_ADMIN });
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        const approved = yield* decideProposal({ userId: alice.userId, organization }, id, { approve: {} });
+        const approved = yield* approveSigned({ userId: alice.userId, organization }, id);
         assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
         assert.deepStrictEqual(yield* protection(), [["production", false]]);
       }).pipe(Effect.provide(cloud));
