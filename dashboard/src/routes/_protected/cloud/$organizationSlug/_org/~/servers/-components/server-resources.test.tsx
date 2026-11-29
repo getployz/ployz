@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const SYD_1 = "1".repeat(32) as MachineId;
 const HOUR = 3_600_000;
-const KB = 1024;
+const KB = 1000;
 const history = serverMetricsQueryOptions({ organizationSlug: "acme", machineId: SYD_1, from: "1h", to: "now" });
 const short = serverMetricsQueryOptions({ organizationSlug: "acme", machineId: SYD_1, ...NOW_RANGE });
 

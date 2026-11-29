@@ -954,9 +954,12 @@ exit 0
             ..Default::default()
         };
         let builder = ployz_build::builder_name();
+        // Builder names are this user's on the whole host, and a slot whose
+        // builder another test's Buildx process names stays quarantined. Slots
+        // 250 and 251 are this test's alone.
         let workers = [
-            format!("buildx_buildkit_{builder}0"),
-            format!("buildx_buildkit_{builder}-10"),
+            format!("buildx_buildkit_{builder}-2500"),
+            format!("buildx_buildkit_{builder}-2510"),
         ];
         // Each worker takes 11s to stop while `slow` exists.
         fs::write(root.0.join("slow"), "").unwrap();

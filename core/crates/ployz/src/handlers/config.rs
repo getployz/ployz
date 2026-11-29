@@ -229,6 +229,13 @@ pub(super) fn get(root: &ArgMatches) -> Result<(), Error> {
         for note in noted(view.settings.iter().filter_map(|row| row.note.as_ref())) {
             ui::note(note);
         }
+        match view.hidden_defaults {
+            0 => {}
+            1 => ui::note("1 Setting at its default not shown; `ployz get --all` shows it."),
+            hidden => ui::note(format_args!(
+                "{hidden} Settings at their default not shown; `ployz get --all` shows them."
+            )),
+        }
     })
 }
 

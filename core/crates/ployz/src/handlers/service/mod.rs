@@ -33,9 +33,7 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
     let credential = with_lister(root, no_processes, |client| {
         Box::pin(async move {
             let machines = client.machines().await?;
-            let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
-                .await?;
+            let live = client.observe_services(&machines).await?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
@@ -57,7 +55,13 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
             sort_processes(&mut containers, sort);
             let observations = process_rows(&containers, &retiring);
             let gaps = Gaps::of(&live.containers).observed(&machines);
-            let table = process_table(&containers, labels.as_ref(), &names, &retiring);
+            let table = process_table(
+                &containers,
+                labels.as_ref(),
+                &names,
+                &retiring,
+                chrono::Utc::now(),
+            );
             crate::ui::finish_fanout("containers", &observations, &gaps, || {
                 crate::ui::rows(&table);
             })
@@ -86,7 +90,13 @@ impl ProcessOrder {
 
 /// What `ps` lists for an Organization with no Servers yet.
 fn no_processes() -> Result<(), Error> {
-    let table = process_table(&[], None, &HashMap::new(), &HashSet::new());
+    let table = process_table(
+        &[],
+        None,
+        &HashMap::new(),
+        &HashSet::new(),
+        chrono::Utc::now(),
+    );
     crate::ui::finish_fanout(
         "containers",
         &Vec::<Process>::new(),
@@ -187,57 +197,101 @@ fn process_table(
     scoped: Option<&super::operator::Scoped>,
     names: &HashMap<MachineId, &MachineName>,
     retiring: &HashSet<ContainerId>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Table {
-    let entries = collapse_draining(containers, retiring);
-    let rows: Vec<[String; 3]> = entries
-        .iter()
+    let rows = collapse_draining(containers, retiring)
+        .into_iter()
         .map(|entry| {
             let container = entry.container();
             let observation = container.as_observation();
             // Scoped to one Environment, its Namespace on every row says nothing.
-            let service = scoped.map_or_else(
+            let mut service = scoped.map_or_else(
                 || observation.identity().to_string(),
                 |scoped| scoped.service_name(observation.service_name()).to_string(),
             );
-            [
-                service,
-                process_kind(container).to_owned(),
-                server(names, &observation.machine_id),
-            ]
+            if matches!(container, ContainerRef::Hook(_)) {
+                service.push_str(", pre-deploy hook");
+            }
+            let server = server(names, &observation.machine_id);
+            match entry {
+                Row::Draining { count, .. } => ProcessRow {
+                    service,
+                    server,
+                    state: Cell::status(format!("draining {count}"), Tone::Change),
+                    restarts: None,
+                    up_since: None,
+                    container: None,
+                },
+                Row::Container(container) => ProcessRow {
+                    service,
+                    server,
+                    state: Cell::status(process_state(observation), state_tone(container)),
+                    restarts: observation.run.as_ref().map(|run| run.restart_count),
+                    up_since: observation
+                        .runtime
+                        .is_running()
+                        .then_some(observation.run.as_ref())
+                        .flatten()
+                        .map(|run| {
+                            chrono::DateTime::from_timestamp_nanos(run.started_at_unix_nanos)
+                        }),
+                    container: Some(
+                        crate::ui::short_id(observation.container_id.as_str()).to_owned(),
+                    ),
+                },
+            }
         })
         .collect();
-    let mut seen: HashMap<&[String; 3], usize> = HashMap::new();
-    for (row, _) in rows
-        .iter()
-        .zip(&entries)
-        .filter(|(_, entry)| matches!(entry, Row::Container(_)))
-    {
-        *seen.entry(row).or_default() += 1;
+    process_rows_table(rows, "No Containers running yet.", now)
+}
+
+/// One row of `ps`, from the Servers or through Cloud.
+pub(in crate::handlers) struct ProcessRow {
+    pub(in crate::handlers) service: String,
+    pub(in crate::handlers) server: String,
+    pub(in crate::handlers) state: Cell,
+    /// Restarts Docker's restart policy made since Ployz last started it. `None` when the
+    /// Server does not say.
+    pub(in crate::handlers) restarts: Option<i64>,
+    /// When a running Container started, on its own Server's clock.
+    pub(in crate::handlers) up_since: Option<chrono::DateTime<chrono::Utc>>,
+    /// Its short id, shown only once two rows would read the same.
+    pub(in crate::handlers) container: Option<String>,
+}
+
+/// The one `ps` table: SERVICE SERVER STATE RESTARTS UP, and CONTAINER once two rows read the same.
+pub(in crate::handlers) fn process_rows_table(
+    rows: Vec<ProcessRow>,
+    empty: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Table {
+    let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
+    for row in rows.iter().filter(|row| row.container.is_some()) {
+        *seen.entry((&row.service, &row.server)).or_default() += 1;
     }
     let clash = seen.values().any(|count| *count > 1);
-    let mut header = vec!["SERVICE", "KIND", "SERVER", "STATE"];
+    let mut header = vec!["SERVICE", "SERVER", "STATE", "RESTARTS", "UP"];
     if clash {
         header.push("CONTAINER");
     }
-    let mut table = Table::new(header, "No Containers running yet.");
-    for (entry, row) in entries.iter().zip(&rows) {
-        let mut cells: Vec<Cell> = row.iter().map(Cell::from).collect();
-        let (state, id) = match *entry {
-            Row::Draining { count, .. } => (
-                Cell::status(format!("draining {count}"), Tone::Change),
-                Cell::from(""),
+    let mut table = Table::new(header, empty);
+    for row in rows {
+        let up = row.up_since.map(|since| {
+            let ago = crate::ui::ago(since, now);
+            ago.strip_suffix(" ago").unwrap_or(&ago).to_owned()
+        });
+        let mut cells = vec![
+            Cell::from(row.service),
+            Cell::from(row.server),
+            row.state,
+            Cell::from(
+                row.restarts
+                    .map_or_else(|| "-".to_owned(), |count| count.to_string()),
             ),
-            Row::Container(container) => {
-                let observation = container.as_observation();
-                (
-                    Cell::status(process_state(observation), state_tone(container)),
-                    Cell::from(crate::ui::short_id(observation.container_id.as_str())),
-                )
-            }
-        };
-        cells.push(state);
+            Cell::from(up.unwrap_or_else(|| "-".to_owned())),
+        ];
         if clash {
-            cells.push(id);
+            cells.push(Cell::from(row.container.unwrap_or_default()));
         }
         table.row(cells);
     }
@@ -283,13 +337,6 @@ fn sort_processes(containers: &mut [ContainerRef<'_>], sort: ProcessOrder) {
                 .cmp(right_observation.container_id.as_str())
         })
     });
-}
-
-fn process_kind(container: ContainerRef<'_>) -> &'static str {
-    match container {
-        ContainerRef::Service(_) => "service",
-        ContainerRef::Hook(_) => "pre-deploy hook",
-    }
 }
 
 /// A runtime state in words: `running`, `running, unhealthy`, `exited with code 1`,

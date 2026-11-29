@@ -3710,12 +3710,13 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         );
         assert_eq!(whole.get("values"), None);
         assert_eq!(
-            ok(store, &["get", "--all"])["settings"]
-                .as_array()
-                .unwrap()
-                .len(),
-            15
+            whole["hidden_defaults"],
+            json!(10),
+            "the 15 Settings less the 5 shown"
         );
+        let all = ok(store, &["get", "--all"]);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 15);
+        assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);
         assert_eq!(
@@ -3917,10 +3918,15 @@ fn the_catalog_describes_settings_without_a_store() {
         Some(&json!("staged"))
     );
 
-    let (code, listed) = ployz(None, &["explain", "WEB"]);
+    let (code, _) = ployz(None, &["explain", "WEB"]);
+    assert_eq!(code, Some(2), "explain describes Settings, not Services");
+    let (code, alone) = ployz(None, &["explain", "RESTARTPOLICY"]);
     assert_eq!(code, Some(0));
-    assert_eq!(listed.get("service"), Some(&json!("web")));
-    assert_eq!(listed.pointer("/domains/path"), Some(&json!("web.domains")));
+    assert_eq!(alone.get("path"), Some(&json!("SERVICE.restartPolicy")));
+    assert_eq!(
+        alone.get("example"),
+        Some(&json!("ployz set 'SERVICE.restartPolicy=on-failure'"))
+    );
 
     let (code, json) = ployz(None, &["explain", "web.restart_policy"]);
     assert_eq!(code, Some(2));

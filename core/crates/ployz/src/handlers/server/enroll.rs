@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use clap::{ArgMatches, Command};
 use ipnet::Ipv4Net;
-use ployz_core::{CloudEnrollToken, ClusterName, Hint, MachineId, RpcErrorCode};
+use ployz_core::{CloudEnrollToken, ClusterName, Hint, MachineId, MachineVersion, RpcErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -136,6 +136,16 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     // Before Cloud mints a token, so a bad flag costs none.
     let shape = Shaping::from_matches(matches).pasted_args()?;
+    let releases = super::super::cloud_read::servers(&acting.credential)
+        .map(|answer| {
+            answer
+                .servers
+                .into_iter()
+                .filter_map(|server| server.release)
+        })
+        .into_iter()
+        .flatten();
+    behind_the_cluster(env!("CARGO_PKG_VERSION"), releases)?;
     let minted: Minted = runtime.block_on(acting.post("servers/enroll", json!({})))?;
     if matches.get_flag("command") {
         let key = ployz_core::first_key::LineKey::Device {
@@ -404,6 +414,31 @@ async fn paste(
     wait_joined(acting, &minted.id, another).await
 }
 
+/// A Server added from here runs this CLI's release, so a CLI older than the newest Server
+/// would add one behind the rest: refused. A release that isn't a published version, or
+/// a Cluster Cloud couldn't read, refuses nothing.
+fn behind_the_cluster(cli: &str, releases: impl Iterator<Item = String>) -> Result<(), Error> {
+    let Ok(cli) = MachineVersion::parse(cli) else {
+        return Ok(());
+    };
+    let Some(newest) = releases
+        .filter_map(|release| MachineVersion::parse(release).ok())
+        .max()
+        .filter(|newest| *newest > cli)
+    else {
+        return Ok(());
+    };
+    let update = format!("curl -fsSL {INSTALLER_URL} | sh");
+    Err(Error::coded(
+        RpcErrorCode::Unsupported,
+        format!(
+            "Your ployz is {cli} and your Servers run {newest}, so a Server added from here would \
+             run an older Ployz than the rest. Update ployz first, then run this again."
+        ),
+    )
+    .hint(Hint::Next(update)))
+}
+
 /// One line that installs exactly this CLI's release, so the Server speaks the same
 /// enrollment, keeping every flag that shapes the Server. It carries no token: `server add`
 /// asks for it, since the pipe feeds only `sh` and leaves the terminal on its stdin, or reads
@@ -624,6 +659,39 @@ mod tests {
     }
 
     /// The Device key a `--command` line carries in these tests.
+    #[test]
+    fn a_cli_older_than_the_newest_server_is_refused() {
+        let releases = |list: &[&str]| {
+            list.iter()
+                .map(|release| (*release).to_owned())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        let refused =
+            behind_the_cluster("0.4.0-beta.3", releases(&["0.4.0-beta.3", "0.4.0-beta.10"]))
+                .unwrap_err()
+                .report();
+        assert!(
+            refused
+                .message
+                .contains("Your ployz is 0.4.0-beta.3 and your Servers run 0.4.0-beta.10"),
+            "{}",
+            refused.message
+        );
+        for allowed in [
+            &["0.4.0-beta.3"][..],
+            &["0.3.19", "0.4.0-beta.2"],
+            &["dev", ""],
+            &[],
+        ] {
+            assert!(
+                behind_the_cluster("0.4.0-beta.3", releases(allowed)).is_ok(),
+                "{allowed:?}"
+            );
+        }
+        assert!(behind_the_cluster("dev", releases(&["9.9.9"])).is_ok());
+    }
+
     fn device_line() -> ployz_core::first_key::LineKey {
         ployz_core::first_key::LineKey::Device {
             key: ployz_core::DeviceKey::from_bytes([4; 32]),

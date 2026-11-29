@@ -43,6 +43,12 @@ const silentCluster = asTestDouble<OrganizationRuntimeService>()({
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ watchFirstFrame: () => Effect.succeed(null) }) }),
 });
 
+/** A Cluster Cloud holds no connection to. */
+const offlineCluster = asTestDouble<OrganizationRuntimeService>()({
+  cancel: () => Effect.void,
+  open: () => Effect.succeed({ status: "no_connection" as const }),
+});
+
 type Gated = (actor: Actor) => Effect.Effect<unknown, unknown, never>;
 const at = { organizationSlug: SLUG, machineId: MACHINE } as never;
 const caller = (userId: string): Caller => ({
@@ -65,7 +71,8 @@ const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArr
   ["loadMachineDataLoss", (actor) => loadMachineDataLoss(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["enqueueMachineRemove", (actor) => enqueueMachineRemove(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["forgetServerFromDashboard", (actor) => forgetServerFromDashboard(caller(actor.userId), MACHINE as never, "forget") as never, "Error: Service not found: ployz/OrganizationRuntime", []],
-  ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG, ingressClosed: false }) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],
+  ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG, ingressClosed: false }).pipe(
+    Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],
   ["deleteCopy", (actor) =>
     deleteCopy(actor, { organizationSlug: SLUG, volumeId: "v", environment: { project: "shop", environment: "production" }, server: MACHINE, copy: null }).pipe(
       Effect.provideService(OrganizationRuntime, silentCluster)) as never, JSON.stringify({ ok: false, refusal: { code: "unanswered", message: "Your servers aren't answering. Try again once they are.", details: null } }), []],
@@ -131,7 +138,7 @@ describe("Server management and copy deletion", () => {
 
   it("refuses support Server access and member management, as trunk did", async () => {
     const support: Caller = { ...caller(ids.admin), role: null, support: { variables: true, configs: true, logs: true } };
-    const access = await outcomeOf(() => provideServerAccess(support as never) as never, ids.admin);
+    const access = await outcomeOf(() => provideServerAccess(support as never, { checkHolders: false }) as never, ids.admin);
     const invite = await outcomeOf(() => runCommand(support, "org_member_invite", {}, { approved: null, key: null }) as never, ids.admin);
     expect([JSON.parse(access).refusal.code, JSON.parse(invite).refusal.code]).toEqual(["forbidden", "forbidden"]);
   });

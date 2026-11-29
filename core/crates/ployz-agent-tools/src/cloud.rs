@@ -105,6 +105,11 @@ pub struct ContainerReport {
     pub health: Option<Health>,
     /// Absent when the Server does not report it.
     pub restarts: Option<u32>,
+    /// When a running container started, on its Server's clock. Absent when it isn't
+    /// running, when the Server does not report it, and from a Cloud from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<Timestamp>,
     pub image: String,
     pub deployment: Option<DeploymentId>,
 }
@@ -153,8 +158,7 @@ pub struct MetricsAnswer {
     pub metrics: Vec<MetricRow>,
     pub oom_kills: u32,
     pub exits: u32,
-    pub restarts: u32,
-    /// The newest OOM kills, exits and restarts, newest first.
+    /// The newest OOM kills and exits, newest first.
     pub events: Vec<MetricEvent>,
     /// Spans with no readings, and why a Server did not answer.
     pub notes: Vec<String>,
@@ -169,6 +173,34 @@ pub struct MetricRow {
     pub now: Option<String>,
     pub avg: Option<String>,
     pub peak: Option<String>,
+    /// The same readings as numbers, for scripts. Absent with `avg`, and from a Cloud from
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub raw: Option<MetricNumbers>,
+}
+
+/// A [`MetricRow`]'s readings as numbers in one unit, unrounded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct MetricNumbers {
+    pub unit: MetricUnit,
+    /// Absent when there is no recent reading.
+    pub now: Option<f64>,
+    /// The limit `now` is read against, such as a Service's memory limit. Absent when it has none.
+    pub limit: Option<f64>,
+    pub avg: f64,
+    pub peak: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricUnit {
+    /// vCPUs in use: 1.5 is one and a half cores.
+    Cores,
+    /// A fraction of the whole: 0.25 is a quarter.
+    Share,
+    Bytes,
+    BytesPerSecond,
 }
 
 /// Something Docker did to a Service container.

@@ -122,16 +122,24 @@ async fn signed_in_server_add_founds_the_cluster_over_ssh_with_a_minted_token() 
     );
     assert_eq!(result.pointer("/next"), Some(&json!("ployz deployment ls")));
     assert_eq!(daemon.initialize_request().name.as_str(), "founder");
+    // Which releases the Servers run comes first, so a CLI older than the Cluster mints nothing.
     assert_eq!(
         enroll.cli_calls(),
-        [(
-            "/api/cli/servers/enroll".to_owned(),
-            "session-token".to_owned(),
-            json!({ "organizationId": "o1" })
-        )]
+        [
+            (
+                "/api/cli/agent/ask".to_owned(),
+                "session-token".to_owned(),
+                json!({ "ask": { "only": null, "query": "servers" } })
+            ),
+            (
+                "/api/cli/servers/enroll".to_owned(),
+                "session-token".to_owned(),
+                json!({ "organizationId": "o1" })
+            )
+        ]
     );
     assert_eq!(
-        enroll.paths().get(1).map(String::as_str),
+        enroll.paths().get(2).map(String::as_str),
         Some("/api/enroll")
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

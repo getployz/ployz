@@ -4,7 +4,7 @@
 
 use ployz_core::metrics::LiveContainer;
 
-use crate::{sdk::LiveMetrics, ui::Table};
+use crate::{handlers::shared::disk::size, sdk::LiveMetrics, ui::Table};
 
 pub(crate) const HISTORY_NOTE: &str = "History is in Ployz Cloud.";
 pub(crate) const NOT_ENABLED_NOTE: &str = "Metrics history isn’t enabled on this Cloud.";
@@ -38,8 +38,8 @@ pub(crate) fn report(live: &LiveMetrics, subject: &str) -> Table {
         .map(|container| container.mem_limit)
         .sum::<Option<u64>>();
     let memory = sum(|container| container.mem_bytes).map(|used| match limit {
-        Some(limit) => format!("{} / {}", bytes(used), bytes(limit)),
-        None => bytes(used),
+        Some(limit) => format!("{} / {}", size(used), size(limit)),
+        None => size(used),
     });
     table.row(["Containers".to_owned(), containers.len().to_string()]);
     table.row([
@@ -56,26 +56,7 @@ pub(crate) fn report(live: &LiveMetrics, subject: &str) -> Table {
         ("Disk read", |container| container.io_r),
         ("Disk write", |container| container.io_w),
     ] {
-        table.row([format!("{metric} (total)"), shown(sum(read).map(bytes))]);
+        table.row([format!("{metric} (total)"), shown(sum(read).map(size))]);
     }
     table
-}
-
-/// Decimal units, as storage limits are written.
-fn bytes(value: u64) -> String {
-    #[expect(clippy::cast_precision_loss, reason = "display rounding only")]
-    let mut value = value as f64;
-    let mut units = ["B", "KB", "MB", "GB", "TB"].into_iter();
-    let mut unit = units.next().unwrap_or_default();
-    while value >= 1000.0
-        && let Some(next) = units.next()
-    {
-        value /= 1000.0;
-        unit = next;
-    }
-    if unit == "B" || value >= 10.0 {
-        format!("{value:.0} {unit}")
-    } else {
-        format!("{value:.1} {unit}")
-    }
 }

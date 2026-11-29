@@ -16,7 +16,7 @@ const HOUR = 3_600_000;
 const options = runtimeServiceMetricsQueryOptions({ organizationSlug: "acme", namespace: "shop", name: "api", ...NOW_RANGE });
 
 function readAt(to: number): MetricRead<ServiceHistory> {
-  const points = [{ at: to - 10_000, cpu: 0.37, memory: 2 * 1024 * 1024 }];
+  const points = [{ at: to - 10_000, cpu: 0.37, memory: 2_000_000 }];
   return {
     type: "history",
     window: { from: to - 300_000, to },

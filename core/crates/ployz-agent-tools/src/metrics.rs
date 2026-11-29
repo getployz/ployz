@@ -65,7 +65,6 @@ fn shown(answer: MetricsAnswer, events: Vec<Map<String, Value>>) -> Map<String, 
         "metrics": answer.metrics,
         "oom_kills": answer.oom_kills,
         "exits": answer.exits,
-        "restarts": answer.restarts,
         "events": events,
         "notes": answer.notes,
         "seen": answer.seen,
@@ -80,7 +79,7 @@ tool_input! {
         /// Service name, e.g. `web`. It must be deployed, or deployed by the Deployment named.
         #[schemars(with = "String", pattern(NODE_NAME))]
         service: ServiceName,
-        /// Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills, exits and restarts, and starts the range when it started.
+        /// Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills and exits, and starts the range when it started.
         #[serde(default)]
         #[schemars(range(min = 1))]
         deployment: Option<u64>,
@@ -96,7 +95,7 @@ impl Tool for ServiceMetrics {
     const NAME: &'static str = "service_metrics";
     const STATUS: ToolId = ToolId::ServiceState;
     const TITLE: &'static str = "Show Service metrics";
-    const DESCRIPTION: &'static str = "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills, exits and restarts, and lists the newest with time, Server, exit code and Deployment.";
+    const DESCRIPTION: &'static str = "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills and exits, and lists the newest with time, Server, exit code and Deployment.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::DeploymentShow),
@@ -212,7 +211,7 @@ impl Tool for ServerMetrics {
     const NAME: &'static str = "server_metrics";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Server metrics";
-    const DESCRIPTION: &'static str = "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills, exits and restarts, and lists the newest with time, Service, and Environment or leftover.";
+    const DESCRIPTION: &'static str = "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills and exits, and lists the newest with time, Service, and Environment or leftover.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 

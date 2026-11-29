@@ -7,6 +7,7 @@ use ployz_store::OperationVerb;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
+use super::super::shared::disk::size;
 use super::super::store;
 use super::super::{Error, leaf_matches};
 use super::run::{self, OneRun, Pacing};
@@ -75,14 +76,6 @@ fn writes(written_here: Option<bool>) -> Cell {
     }
 }
 
-fn size(bytes: Option<u64>) -> String {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a size shown to one decimal place"
-    )]
-    bytes.map_or_else(String::new, |bytes| format!("{:.1} GB", bytes as f64 / 1e9))
-}
-
 pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
     let store = store::store(root)?;
     let (runtime, credential) = run::cloud(store.backend())?;
@@ -113,7 +106,7 @@ pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
             Cell::from(&copy.slot),
             Cell::from(&copy.newest.name),
             writes(copy.written_here),
-            Cell::from(size(copy.bound_bytes)),
+            Cell::from(copy.bound_bytes.map_or_else(String::new, size)),
             Cell::from(&copy.confirm),
         ]);
     }

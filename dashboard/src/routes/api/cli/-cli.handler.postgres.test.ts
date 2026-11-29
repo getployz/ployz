@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import { createHash } from "node:crypto";
 import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeWatchView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
-import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
+import { Cause, Clock, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { Inngest } from "inngest";
 import { Polar } from "#/modules/billing/polar-provider.server";
 import { GithubRepositoriesLive } from "#/modules/github/github-cli.server";
@@ -113,10 +113,14 @@ function fakeServers() {
   let sets = 0;
   let clears = 0;
   let dials = 0;
+  /** Every dial Cloud starts, answered or not, by Machine ID. */
+  const attempts = new Map<string, number>();
   const layer = makePloyzLayer({
     connect: async (options) => {
       aborts.watch(options.signal);
       const [connection] = options.connections;
+      const attempted = connection && "machine_id" in connection ? connection.machine_id ?? "" : "";
+      attempts.set(attempted, (attempts.get(attempted) ?? 0) + 1);
       const server = connection && "machine_id" in connection ? servers.get(connection.machine_id ?? "") : undefined;
       if (server?.dialError) throw server.dialError;
       if (server?.online === "hangs") return new Promise<never>(() => undefined);
@@ -175,7 +179,10 @@ function fakeServers() {
     const server = servers.get(machine);
     if (server !== undefined) clearSlot(machine, server.slots, label);
   };
-  return { servers, layer, aborts, clearLate, sets: () => sets, clears: () => clears, dials: () => dials };
+  return {
+    servers, layer, aborts, clearLate, sets: () => sets, clears: () => clears, dials: () => dials,
+    attempts: (machine: string) => attempts.get(machine) ?? 0,
+  };
 }
 
 const pairingSecret = "ppair_fixture_server_access";
@@ -332,6 +339,20 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
   const empty: Reply = {};
   const error = encodePublicError(Cause.squash(exit.cause));
   return { status: statusForPublicError(error), json: empty, text: JSON.stringify(error) };
+});
+
+/** `effect` as Cloud runs it `ms` later, for a memo that holds for a while. */
+const runLater = (ms: number) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+  const real = yield* Clock.Clock;
+  return yield* effect.pipe(Effect.provideService(Clock.Clock, {
+    currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe() + ms,
+    currentTimeMillis: Effect.sync(() => real.currentTimeMillisUnsafe() + ms),
+    currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe() + BigInt(ms) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => real.currentTimeNanosUnsafe() + BigInt(ms) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: real.monotonicTimeNanos,
+    sleep: (duration) => real.sleep(duration),
+  }));
 });
 
 /** The Organization `POST organizations` made. */
@@ -742,8 +763,9 @@ it.live(
         yield* database.drizzle.update(organizationMachine).set({ machineName: "box-node-1" as MachineName })
           .where(eq(organizationMachine.machineId, first));
         assert.deepStrictEqual((yield* cli("POST", "server-access", alice)).json.names, { [first]: "box-node-1", [later]: "box-node-09c8" });
+        // Once it answers, after Cloud stops taking it as silent.
         laterServer.online = true;
-        const both = (yield* cli("POST", "server-access", alice)).json;
+        const both = (yield* cli("POST", "server-access", alice).pipe(runLater(61_000))).json;
         assert.deepStrictEqual(both.connections?.map((row) => row.machine_id).sort(), [first, later]);
         assert.deepStrictEqual(both.unreachable, []);
 
@@ -821,7 +843,7 @@ it.live(
       assert.deepStrictEqual(unanswered.refused, []);
 
       server.dialError = new RpcError({ code: "unavailable", message: "connection cancelled", details: null });
-      const refused = (yield* cli("POST", "server-access", alice)).json;
+      const refused = (yield* cli("POST", "server-access", alice).pipe(runLater(61_000))).json;
       assert.deepStrictEqual(refused.unreachable, []);
       assert.deepStrictEqual(refused.refused, [{ machine_id: machine, message: "connection cancelled" }]);
     }).pipe(Effect.provide(layer));
@@ -1493,11 +1515,10 @@ it.live(
         const held = (machine: string): string => first.connections?.find((connection: { machine_id: string }) => connection.machine_id === machine)?.management
           ?? assert.fail("no holder");
 
-        // Each stored holder is checked with two dials, one for its Cluster and one with its own key, and none is
-        // provisioned again.
+        // Each stored holder is checked with one dial, for its Cluster, and none is provisioned again.
         const dials = fake.dials();
         assert.deepStrictEqual((yield* cli("POST", "server-access", alice)).json.connections, first.connections);
-        assert.strictEqual(fake.dials() - dials, 4);
+        assert.strictEqual(fake.dials() - dials, 2);
         assert.strictEqual(fake.sets(), 2);
 
         movingServer.holds = `${"X".repeat(43)}=`;
@@ -1519,9 +1540,54 @@ it.live(
         // One that hangs costs the call the check's short bound, not a full dial's, and keeps its holder too.
         movingServer.online = "hangs";
         const started = Date.now();
-        const hung = (yield* cli("POST", "server-access", alice)).json;
+        const hung = (yield* cli("POST", "server-access", alice).pipe(runLater(61_000))).json;
         assert.isBelow(Date.now() - started, 5_000);
         assert.deepStrictEqual(hung.connections?.map((connection: { machine_id: string }) => connection.machine_id).sort(), [moving, own].sort());
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
+it.live(
+  "a Server that didn't answer Cloud's dial isn't dialed again for a minute",
+  () =>
+    Effect.gen(function* () {
+      const fake = fakeServers();
+      const layer = yield* cliLayer(fake.layer);
+      yield* Effect.gen(function* () {
+        const alice = yield* signUp("alice");
+        const held = ids.machineId("00000000000000000000000000001276");
+        const fresh = ids.machineId("00000000000000000000000000001277");
+        const pairingKey = `${"P".repeat(43)}=`;
+        yield* enroll(alice.organization.id, held, true);
+        const heldServer = { online: true as boolean | "hangs", slots: new Map<string, string>(), holds: pairingKey };
+        fake.servers.set(held, heldServer);
+        yield* (yield* Database).drizzle.insert(clusterSealingKey).values({
+          organizationId: alice.organization.id, clusterKey: createHash("sha256").update(pairingSecret).digest("hex"), publicKey: pairingKey,
+        });
+        const key = (yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management ?? assert.fail("no holder");
+        yield* enroll(alice.organization.id, fresh, false);
+        fake.servers.set(fresh, { online: false, slots: new Map() });
+
+        // Both go silent: the held one keeps its holder and the new one is unreachable, as on every call before.
+        heldServer.online = "hangs";
+        const silent = (yield* cli("POST", "server-access", alice)).json;
+        assert.deepStrictEqual(silent.connections, [{ machine_id: held, management: key }]);
+        assert.deepStrictEqual(silent.unreachable, [fresh]);
+        const tried = { held: fake.attempts(held), fresh: fake.attempts(fresh) };
+
+        // Most of a minute later, the same answer without dialing either, so the call doesn't wait on them.
+        const started = Date.now();
+        assert.deepStrictEqual((yield* cli("POST", "server-access", alice).pipe(runLater(50_000))).json, silent);
+        assert.isBelow(Date.now() - started, 1_000);
+        assert.deepStrictEqual({ held: fake.attempts(held), fresh: fake.attempts(fresh) }, tried);
+
+        // After the minute, Cloud dials them again, and one that answers is provisioned.
+        heldServer.online = true;
+        fake.servers.set(fresh, { online: true, slots: new Map(), holds: pairingKey });
+        const back = (yield* cli("POST", "server-access", alice).pipe(runLater(61_000))).json;
+        assert.deepStrictEqual(back.connections?.map((row: { machine_id: string }) => row.machine_id).sort(), [held, fresh].sort());
+        assert.deepStrictEqual(back.unreachable, []);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -1544,7 +1610,10 @@ it.live(
         assert.strictEqual(fake.sets(), 1);
 
         fake.clearLate(machine, label);
-        const healed = (yield* cli("POST", "server-access", alice)).json;
+        // Cloud hands the stored key over untried, until the CLI, refused it, asks Cloud to check it.
+        assert.strictEqual((yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management, first);
+        assert.strictEqual(fake.sets(), 1);
+        const healed = (yield* cli("POST", "server-access", alice, { check_holders: true })).json;
         const second = healed.connections?.[0]?.management ?? assert.fail("no holder");
         assert.notStrictEqual(second, first);
         assert.strictEqual(server.slots.get(label), second);
@@ -1559,7 +1628,7 @@ it.live(
         server.slots.set(label, `ployz1:${machine}:${label}:elsewhere`);
         fake.clearLate(machine, label);
         server.slots.set(label, `ployz1:${machine}:${label}:refilled`);
-        assert.strictEqual((yield* cli("POST", "server-access", alice)).json.connections?.[0]?.management, second);
+        assert.strictEqual((yield* cli("POST", "server-access", alice, { check_holders: true })).json.connections?.[0]?.management, second);
         assert.strictEqual(fake.sets(), 2);
       }).pipe(Effect.provide(layer));
     }),

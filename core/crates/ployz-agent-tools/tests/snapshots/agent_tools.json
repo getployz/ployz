@@ -2179,7 +2179,7 @@
       "title": "Show Server logs"
     },
     {
-      "description": "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills, exits and restarts, and lists the newest with time, Service, and Environment or leftover.",
+      "description": "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills and exits, and lists the newest with time, Service, and Environment or leftover.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -2306,7 +2306,7 @@
       "title": "Show Service logs"
     },
     {
-      "description": "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills, exits and restarts, and lists the newest with time, Server, exit code and Deployment.",
+      "description": "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills and exits, and lists the newest with time, Server, exit code and Deployment.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -2314,7 +2314,7 @@
         "additionalProperties": false,
         "properties": {
           "deployment": {
-            "description": "Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills, exits and restarts, and starts the range when it started.",
+            "description": "Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills and exits, and starts the range when it started.",
             "minimum": 1,
             "type": "integer"
           },

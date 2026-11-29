@@ -50,6 +50,15 @@ pub struct EnvironmentView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub region: Option<Region>,
+    /// How many Settings a read of the whole Environment left out for being at their
+    /// default; `all` lists them. Absent when none were, and from a Store from before it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u32>")]
+    pub hidden_defaults: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl EnvironmentView {
@@ -121,13 +130,16 @@ pub(crate) fn environment(
         .transpose()?;
     let whole = path.is_none() && !query.all;
     let mut settings = Vec::new();
+    let mut hidden_defaults = 0;
     if region {
         settings.push(SettingRow::region(environment.working.region.as_ref()));
     }
     for service in services {
         let name = crate::scope::service_name(service)?;
         let mut row = |target: Target, value: Value, default: Value, apply: Apply| {
-            if only.is_none_or(|only| *only == target) && !(whole && value == default) {
+            if whole && value == default {
+                hidden_defaults += 1;
+            } else if only.is_none_or(|only| *only == target) {
                 let (row, note) = match &target {
                     Target::Variable(key) => (
                         Some(crate::branch::row_id(
@@ -224,6 +236,7 @@ pub(crate) fn environment(
         environment: environment.summary,
         settings,
         values,
+        hidden_defaults,
     })
 }
 

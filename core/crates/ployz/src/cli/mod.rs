@@ -36,6 +36,7 @@ pub(crate) fn compiled() -> Command {
     .arg(
         switch("json", None)
             .global(true)
+            .display_order(0)
             .help("Print the result as one JSON object on stdout; streams print one per line"),
     )
     .arg(
@@ -55,8 +56,13 @@ pub(crate) fn compiled() -> Command {
     handlers::verbs::tree(root)
 }
 
+/// A command with the connection flags. Its own flags list from 1, so `--json` (0) heads
+/// every `--help`.
 pub(crate) fn base(command: Command, about: &'static str) -> Command {
-    command.about(about).args(connection_args())
+    command
+        .next_display_order(1)
+        .about(about)
+        .args(connection_args())
 }
 
 fn connection_args() -> [Arg; 4] {
