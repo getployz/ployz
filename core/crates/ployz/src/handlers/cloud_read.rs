@@ -13,7 +13,9 @@ use ployz_agent_tools::{
     },
 };
 use ployz_core::metrics::MarkerKind;
-use ployz_core::{MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector};
+use ployz_core::{
+    MachineId, MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -203,64 +205,102 @@ pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), 
     refusal.map_or(Ok(()), Err)
 }
 
-/// The newest `want` stored lines of the removed Services `removed`, from `since` up to
-/// `until`, oldest first.
+/// A read of the lines Cloud stored for an Environment.
+pub(super) struct StoredAsked<'a> {
+    /// These Services by runtime name; every Service of the Environment when empty.
+    pub(super) services: &'a [ServiceName],
+    /// Only these Servers; every Server when empty.
+    pub(super) machines: &'a [MachineId],
+    /// Only lines holding this, ignoring case.
+    pub(super) search: Option<&'a str>,
+    pub(super) want: usize,
+    pub(super) since: Option<i64>,
+    pub(super) until: Option<i64>,
+}
+
+/// The newest `want` stored lines `asked` selects, from `since` up to `until`, oldest
+/// first.
 pub(super) fn stored_logs(
     credential: &Credential,
     scoped: &Scoped,
-    removed: &[ServiceName],
-    want: usize,
-    since: Option<i64>,
-    until: Option<i64>,
+    asked: &StoredAsked<'_>,
 ) -> Result<Stored, Error> {
     let runtime = super::runtime()?;
+    let services = if asked.services.is_empty() {
+        vec![None]
+    } else {
+        asked.services.iter().map(Some).collect()
+    };
+    let machines = if asked.machines.is_empty() {
+        vec![None]
+    } else {
+        asked.machines.iter().map(Some).collect()
+    };
     let mut lines = Vec::new();
     let mut missing = Vec::new();
-    for name in removed {
+    for name in services {
         let mut kept = Vec::new();
-        let mut cursor = None::<String>;
-        loop {
-            let limit = want.saturating_sub(kept.len()).clamp(1, history::PAGE);
-            let mut asked = json!({
-                "environment": {
-                    "project": scoped.project.to_string(),
-                    "environment": scoped.environment.to_string(),
-                },
-                "service": name.to_string(),
-                "limit": limit,
-            });
-            if let (Some(cursor), Some(asked)) = (&cursor, asked.as_object_mut()) {
-                asked.insert("cursor".into(), json!(cursor));
-            }
-            let page: StoredPage = runtime
-                .block_on(cloud::account::read_answer(credential, "logs/read", &asked))
-                .map_err(Error::from)?;
-            let oldest = page.lines.last().map(|line| line.timestamp);
-            kept.extend(
-                page.lines
-                    .into_iter()
-                    .filter(|line| until.is_none_or(|until| line.timestamp < until)),
-            );
-            let reached = since
-                .zip(oldest)
-                .is_some_and(|(since, oldest)| oldest < since);
-            cursor = page.cursor;
-            if reached || kept.len() >= want || cursor.is_none() {
-                break;
+        for machine in &machines {
+            let mut held = 0;
+            let mut cursor = None::<String>;
+            loop {
+                let limit = asked.want.saturating_sub(held).clamp(1, history::PAGE);
+                let mut read = json!({
+                    "environment": {
+                        "project": scoped.project.to_string(),
+                        "environment": scoped.environment.to_string(),
+                    },
+                    "limit": limit,
+                });
+                if let Some(read) = read.as_object_mut() {
+                    if let Some(name) = name {
+                        read.insert("service".into(), json!(name));
+                    }
+                    if let Some(machine) = machine {
+                        read.insert("machine".into(), json!(machine.to_string()));
+                    }
+                    if let Some(search) = asked.search {
+                        read.insert("search".into(), json!(search));
+                    }
+                    if let Some(cursor) = &cursor {
+                        read.insert("cursor".into(), json!(cursor));
+                    }
+                }
+                let page: StoredPage = runtime
+                    .block_on(cloud::account::read_answer(credential, "logs/read", &read))
+                    .map_err(Error::from)?;
+                let oldest = page.lines.last().map(|line| line.timestamp);
+                let before = kept.len();
+                kept.extend(
+                    page.lines
+                        .into_iter()
+                        .filter(|line| asked.until.is_none_or(|until| line.timestamp < until)),
+                );
+                held += kept.len() - before;
+                let reached = asked
+                    .since
+                    .zip(oldest)
+                    .is_some_and(|(since, oldest)| oldest < since);
+                cursor = page.cursor;
+                if reached || held >= asked.want || cursor.is_none() {
+                    break;
+                }
             }
         }
-        if kept.is_empty() {
+        if let Some(name) = name
+            && kept.is_empty()
+        {
             missing.push(name.clone());
         }
         lines.extend(kept);
     }
     Ok(Stored {
-        lines: history::window(lines, since, until, want),
+        lines: history::window(lines, asked.since, asked.until, asked.want),
         missing,
     })
 }
 
-/// What Cloud kept of the removed Services asked for.
+/// What Cloud kept of the Services asked for.
 pub(super) struct Stored {
     pub(super) lines: Vec<StoredLine>,
     /// The names it holds no line for.

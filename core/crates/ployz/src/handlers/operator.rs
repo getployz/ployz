@@ -72,6 +72,21 @@ pub(super) fn logs_command(command: Command) -> Command {
         ),
     )
     .arg(
+        switch("history", None)
+            .conflicts_with_all(["follow", "deployment"])
+            .help(
+                "Read the lines Ployz Cloud stored, up to 30 days, instead of asking the Servers",
+            ),
+    )
+    .arg(
+        value("grep", None)
+            .value_name("TEXT")
+            .requires("history")
+            .help(
+                "With --history, only lines holding TEXT, ignoring case; Ployz Cloud searches them",
+            ),
+    )
+    .arg(
         switch("build", None)
             .requires("deployment")
             .help("The Deployment's build logs instead: its Git Services' builds, or those named"),
@@ -534,6 +549,9 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     let named = string_values(leaf, "service-or-container");
     let options = log_options(leaf)?;
+    if leaf.get_flag("history") {
+        return history_logs(root, &named, &options);
+    }
     let store = leaf
         .get_one::<String>("deployment")
         .is_some()
@@ -666,6 +684,85 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
     )
 }
 
+/// `--history`: what Ployz Cloud stored of the Environment's logs, searched with `--grep`,
+/// without asking a Server.
+fn history_logs(root: &ArgMatches, named: &[String], options: &LogsOptions) -> Result<(), Error> {
+    let leaf = leaf_matches(root);
+    let runtime = super::runtime()?;
+    let Some(credential) = super::route::signed_in(&runtime, leaf)? else {
+        return Err(Error::usage(
+            "--history reads the logs Ployz Cloud stored; sign in with ployz login",
+        ));
+    };
+    let scoped = scope(root)?
+        .ok_or_else(|| Error::usage("Name the Environment with --project and --env"))?;
+    let services = named
+        .iter()
+        .map(|named| {
+            if named.contains(':') {
+                return Err(Error::usage(
+                    "Ployz Cloud stores logs by Service, not by container; drop the container",
+                ));
+            }
+            let name = ployz_core::ServiceName::parse(named.as_str())
+                .map_err(|refused| Error::usage(refused.to_string()))?;
+            Ok(scoped.services.get(&name).cloned().unwrap_or(name))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let wanted = string_values(leaf, "machine");
+    // A Server's ID needs no lookup, so it still reads while every Server is down.
+    let servers = if wanted
+        .iter()
+        .any(|wanted| ployz_core::MachineId::parse(wanted.as_str()).is_err())
+    {
+        super::cloud_read::servers(&credential)?.servers
+    } else {
+        Vec::new()
+    };
+    let machines = wanted
+        .iter()
+        .map(|wanted| {
+            if let Ok(id) = ployz_core::MachineId::parse(wanted.as_str()) {
+                return Ok(id);
+            }
+            servers
+                .iter()
+                .find(|server| server.name.as_str() == wanted.as_str())
+                .map(|server| server.machine)
+                .ok_or_else(|| {
+                    let known = servers
+                        .iter()
+                        .map(|server| server.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    Error::usage(format!("No Server named {wanted}; valid: {known}"))
+                })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let stored = super::cloud_read::stored_logs(
+        &credential,
+        &scoped,
+        &super::cloud_read::StoredAsked {
+            services: &services,
+            machines: &machines,
+            search: leaf.get_one::<String>("grep").map(String::as_str),
+            want: usize::try_from(docker_tail(leaf, options)).unwrap_or(history::READ_ALL),
+            since: options.since_nanos,
+            until: options
+                .until_unix_seconds
+                .map(|until| until.saturating_mul(NANOS)),
+        },
+    )?;
+    if stored.lines.is_empty() {
+        crate::ui::note("Ployz Cloud stored no line that matches");
+    }
+    let utc = leaf.get_flag("utc");
+    for line in &stored.lines {
+        print_stored(line, utc)?;
+    }
+    Ok(())
+}
+
 fn removed_logs(
     root: &ArgMatches,
     scoped: Option<&Scoped>,
@@ -695,10 +792,14 @@ fn removed_logs(
     let stored = super::cloud_read::stored_logs(
         &credential,
         scoped,
-        removed,
-        want,
-        options.since_nanos,
-        until,
+        &super::cloud_read::StoredAsked {
+            services: removed,
+            machines: &[],
+            search: None,
+            want,
+            since: options.since_nanos,
+            until,
+        },
     )?;
     let Some(first) = stored.missing.first() else {
         for line in &stored.lines {
@@ -738,10 +839,14 @@ fn kept_in_cloud(
     let stored = super::cloud_read::stored_logs(
         &credential,
         scoped,
-        names,
-        want,
-        options.since_nanos,
-        None,
+        &super::cloud_read::StoredAsked {
+            services: names,
+            machines: &[],
+            search: None,
+            want,
+            since: options.since_nanos,
+            until: None,
+        },
     )?;
     if stored.lines.is_empty() {
         return Ok(None);
