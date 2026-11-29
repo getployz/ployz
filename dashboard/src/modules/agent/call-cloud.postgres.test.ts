@@ -25,7 +25,6 @@ import { operationsOn } from "#/modules/operations/operation-history.server";
 import { operationRequest } from "#/modules/operations/tables";
 import { serviceAct } from "#/modules/service-act/tables";
 import { operationProposals } from "#/modules/proposals/tables";
-import { decideProposal } from "#/modules/proposals/proposals.server";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { session } from "#/modules/identity/tables";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
@@ -36,6 +35,7 @@ import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+import { approveSigned } from "#/test/passkey-approval";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c101";
 const DRAIN = "00000000-0000-4000-8000-00000000c102";
@@ -914,12 +914,12 @@ describe("callCloud", () => {
       expect(yield* removals).toEqual([]);
 
       volumes = [asTestDouble<RuntimeWatchView["volumes"][number]>()({ id: { machine_id: MACHINE, name: "orders_data" }, storage: { kind: "docker" } })];
-      const halted = yield* decideProposal(person, moved, { approve: {} }).pipe(cluster, Effect.provide(services));
+      const halted = yield* approveSigned(person, moved).pipe(cluster, Effect.provide(services));
       expect(halted).toEqual({ ok: false, message: `It didn't run: ${OPERATION_MOVED}` });
       expect(yield* removals).toEqual([]);
 
       const shown = proposalOf(yield* callCloud(agent, { act: forget("2") }).pipe(cluster, Effect.provide(services)));
-      const approved = yield* decideProposal(person, shown, { approve: {} }).pipe(cluster, Effect.provide(services));
+      const approved = yield* approveSigned(person, shown).pipe(cluster, Effect.provide(services));
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* removals).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
       expect(send).toHaveBeenCalledTimes(1);
