@@ -1,14 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { CipherSuite } from "@hpke/core";
-import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
-import { DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/dhkem-x25519";
 import type { ConfigCommand, SecretValue } from "@ployz/sdk";
-import { createHash, randomUUID } from "node:crypto";
+import { sealValue } from "@ployz/sdk/authority";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import { callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
-import { sealValue } from "#/modules/sealing/seal-value";
 import type { SealItem } from "#/modules/sealing/use-sealing";
 import { asTestDouble } from "#/lib/test-double";
 import { Database } from "#/server/database.server";
@@ -20,7 +17,6 @@ const ORGANIZATION = "00000000-0000-4000-8000-0000000051a7";
 const SLUG = "shop";
 const production = { project: "shop", environment: "production" };
 const PLAINTEXT = "tok_live_5ea515325cb640df";
-const suite = new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf: new HkdfSha256(), aead: new Chacha20Poly1305() });
 
 it.live("the Store takes a value the browser sealed as its exact ciphertext", () =>
   Effect.gen(function* () {
@@ -40,13 +36,10 @@ it.live("the Store takes a value the browser sealed as its exact ciphertext", ()
       const service = listed.services.find((one) => one.name === "web") ?? assert.fail("no web");
       const target = { environment: listed.environment.id, service: service.id };
 
-      const pair = yield* Effect.promise(() => suite.kem.generateKeyPair());
-      const publicKey = Buffer.from(yield* Effect.promise(() => suite.kem.serializePublicKey(pair.publicKey))).toString("base64");
+      const publicKey = randomBytes(32).toString("base64");
       // What `useSealing`'s `prepare` makes of a fresh read: each value sealed to its key.
-      const prepare = (items: readonly SealItem[]) => Promise.all(items.map(async (item): Promise<SecretValue> => ({
-        sealedFor: item.target.environment,
-        value: { sealed: await sealValue({ organizationId: ORGANIZATION, publicKey }, item.target, item.key, item.value), scope: { service: item.target.service }, key: item.key },
-      })));
+      const prepare = async (items: readonly SealItem[]) =>
+        items.map((item): SecretValue => sealValue(publicKey, { organization: ORGANIZATION, ...item.target }, item.key, item.value));
       // The Store writer's `edit`, sending what `prepare` makes as the dashboard's server function does.
       const sent: SecretValue[] = [];
       const writer = asTestDouble<ReturnType<typeof useStoreWriter>>()({

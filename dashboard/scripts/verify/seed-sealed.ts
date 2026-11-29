@@ -3,13 +3,13 @@
 // up.sh runs this then, through runner.mjs.
 import { eq } from "drizzle-orm";
 import { Effect, Schedule } from "effect";
-import type { Change, ClientSealedValue, EnvironmentRef } from "@ployz/sdk";
+import type { Change, EnvironmentRef } from "@ployz/sdk";
+import { sealValue } from "@ployz/sdk/authority";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
 import { permissionsOf } from "#/modules/organization/permissions";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
-import { sealValue } from "#/modules/sealing/seal-value";
 import { Database } from "#/server/database.server";
 import { AppRuntime } from "#/server/runtime.server";
 
@@ -22,9 +22,7 @@ export const sealed = Effect.fn(function* (
   const read = yield* callStore(organizationId, userId, { operation: "read", query: { query: "services", environment } });
   const listed = read.ok && read.value.view === "services" ? read.value : yield* Effect.die(`no services view: ${JSON.stringify(read)}`);
   const id = listed.services.find((one) => one.name === service)?.id ?? (yield* Effect.die(`no Service ${service}`));
-  const target = { environment: listed.environment.id, service: id };
-  const ciphertext = yield* Effect.promise(() => sealValue({ organizationId, publicKey: sealing.publicKey }, target, key, value));
-  return { secret: { sealedFor: target.environment, value: { sealed: ciphertext, scope: { service: id }, key } } satisfies ClientSealedValue };
+  return { secret: sealValue(sealing.publicKey, { organization: organizationId, environment: listed.environment.id, service: id }, key, value) };
 });
 
 /** production's exported `api.env.SECRET_KEY`, or null while the Cluster has no key. */

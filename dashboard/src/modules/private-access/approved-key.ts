@@ -5,11 +5,10 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 import type { KeyApproval, PrivateAccessOn } from "@ployz/sdk";
-import { privateAccessApprovalBody } from "@ployz/sdk/authority";
+import { privateAccessApprovalBody, sealPlatform } from "@ployz/sdk/authority";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { PasskeyDeclined, passkeyAnswer, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { SealError } from "#/modules/sealing/seal-error";
-import { sealPlatform } from "#/modules/sealing/seal-value";
 
 const UNSEALED = "Couldn't seal the key, so nothing was sent. Try again.";
 
@@ -38,7 +37,7 @@ export async function approvedKey(
   const { publicKey } = cluster;
   let sealed: string;
   try {
-    sealed = await sealPlatform(publicKey, "private-access", authKey.trim());
+    sealed = sealPlatform(publicKey, "private-access", authKey.trim());
   } catch (error) {
     throw new KeyNotApproved(error instanceof SealError ? error.message : UNSEALED);
   }

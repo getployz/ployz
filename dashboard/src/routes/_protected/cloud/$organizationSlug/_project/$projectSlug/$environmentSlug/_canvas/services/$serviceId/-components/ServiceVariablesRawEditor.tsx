@@ -17,7 +17,7 @@ import {
   DialogTitle,
 } from "#/components/ui/dialog";
 import type { Write } from "#/modules/config-store/store-write";
-import { sealedValueProblem, warmSealing } from "#/modules/sealing/seal-value";
+import { sealedValueProblem } from "@ployz/sdk/authority";
 import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
 import type { VariableRecord } from "#/modules/variables/variables";
 import {
@@ -236,10 +236,7 @@ function ServiceVariablesRawEditorSealed({ sealedKeys, newKeys, sealing, problem
               <Checkbox
                 id={`raw-sealed-${key}`}
                 checked={sealing.includes(key)}
-                onCheckedChange={(checked) => {
-                  warmSealing();
-                  onSealingChange(key, Boolean(checked));
-                }}
+                onCheckedChange={(checked) => onSealingChange(key, Boolean(checked))}
               />
               <FieldLabel htmlFor={`raw-sealed-${key}`}>
                 Seal <span className="font-mono text-xs">{key}</span>
