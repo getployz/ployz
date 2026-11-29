@@ -69,7 +69,7 @@ stdout:
 organization = local
 signed in as = local
 environment = shop/production
-staged = 13 changes
+staged = 11 changes
 ```
 
 stderr:
@@ -90,10 +90,10 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "aa00109c-d5ea-45af-acc0-43dc8afb8bb4",
+    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
     "name": "production",
     "project": "shop",
-    "revision": 21
+    "revision": 19
   },
   "identity": {
     "credential": "local",
@@ -112,9 +112,9 @@ stdout:
     }
   },
   "staged": {
-    "changes": 13,
+    "changes": 11,
     "saved": false,
-    "version": "21:0:0.0"
+    "version": "19:0:0.0"
   }
 }
 ```
@@ -202,10 +202,10 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "aa00109c-d5ea-45af-acc0-43dc8afb8bb4",
+    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
     "name": "production",
     "project": "shop",
-    "revision": 34
+    "revision": 32
   },
   "identity": {
     "credential": "local",
@@ -229,7 +229,7 @@ stdout:
   "staged": {
     "changes": 11,
     "saved": false,
-    "version": "34:3:0.0"
+    "version": "32:3:0.0"
   }
 }
 ```
@@ -318,7 +318,7 @@ stdout:
 organization = local
 project = shop (link)
 environment = production (link)
-servers = via local
+servers = (none: no local daemon socket)
 ```
 
 ### ctx --json (no contexts)
@@ -331,6 +331,7 @@ $ ployz --json ctx
 stdout:
 ```
 {
+  "credential": "local",
   "environment": {
     "name": "production",
     "source": "link"
@@ -345,6 +346,8 @@ stdout:
     "source": "link"
   },
   "servers": {
+    "local_socket_exists": false,
+    "local_socket_status": "missing",
     "via": "local"
   }
 }
@@ -418,7 +421,7 @@ stdout:
     {
       "connections": [
         "unix:///tmp/prod.sock",
-        "ssh://root@203.0.113.7"
+        "ssh://<USER>@203.0.113.7"
       ],
       "current": true,
       "name": "prod"
@@ -452,6 +455,7 @@ $ ployz --json ctx
 stdout:
 ```
 {
+  "credential": "local",
   "environment": {
     "name": "production",
     "source": "link"
@@ -521,7 +525,7 @@ $ ployz ctx use
 stderr:
 ```
 error: Choosing a context needs a terminal; name one instead.
-retry: ployz ctx use CONTEXT
+retry: ployz ctx use '<CONTEXT>'
 valid: dev, prod
 ```
 
@@ -617,7 +621,7 @@ next: ployz login
 
 ```console
 $ ployz status
-# exit 0
+# exit 3
 ```
 
 stdout:
@@ -631,6 +635,7 @@ staged = 11 changes
 
 stderr:
 ```
+! Could not check which copies serve or which Servers picked up the new copies: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
 next: ployz diff
 ```
 
@@ -638,7 +643,7 @@ next: ployz diff
 
 ```console
 $ ployz status
-# exit 0
+# exit 3
 ```
 
 stdout:
@@ -660,7 +665,7 @@ next: ployz diff
 
 ```console
 $ ployz --json status
-# exit 0
+# exit 3
 ```
 
 stdout:
@@ -677,10 +682,10 @@ stdout:
   ],
   "deploying": [],
   "environment": {
-    "id": "c30e5c01-12b4-4a10-85d6-1fbf469f25b6",
+    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
     "name": "production",
     "project": "shop",
-    "revision": 34
+    "revision": 32
   },
   "identity": {
     "credential": "local",
@@ -704,7 +709,7 @@ stdout:
   "staged": {
     "changes": 11,
     "saved": false,
-    "version": "34:3:0.0"
+    "version": "32:3:0.0"
   }
 }
 ```
@@ -729,6 +734,7 @@ web (create)
   web.env.FEATURE: null → "on"
   web.env.NEW: null → "1"
 pgdata (create)
+Also removes any other service running in this environment; --no-prune keeps them.
 Couldn't check ingress: Server web-1 isn't answering (Connection refused (os error 111)).
 Decided by the Servers when it runs: which containers start and stop.
 ```
@@ -736,6 +742,6 @@ Decided by the Servers when it runs: which containers start and stop.
 stderr:
 ```
 ! Server web-1 isn't answering, so this deploy can't run until it does. Check that its Ployz daemon is running.
-next: ployz deploy --expect-version 34:3:0.0
+next: ployz deploy --expect-version 32:3:0.0
 ```
 

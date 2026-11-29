@@ -231,16 +231,11 @@ m env "env new: unknown --project" env new x --project nope
 need m env "env default" env default staging
 need m env "env default --json" --json env default production
 m env "env default: unknown Environment" env default nope
-m env "env setup" env setup --setup 'web=bin/migrate'
-m env "env setup --json" --json env setup --setup 'web=bin/migrate' --setup 'db=psql -f seed.sql'
-m env "env setup: bad SERVICE=COMMAND" env setup --setup web
-m env "env setup: unknown Service" env setup --setup 'nope=x'
-m env "env setup --clear" env setup --clear
 need m env "env branch --copy" env branch fix-web --copy web
 need m env "env branch --json --copy" --json env branch fix-db --copy db
 m env "env branch: unknown node" env branch fix-x --copy nope
 m env "env branch: name taken" env branch fix-web --copy web
-need m env "env branch --keep --setup" env branch long --copy web --keep --setup 'web=bin/seed'
+need m env "env branch --keep" env branch long --copy web --keep
 c env "env ls (with Branches)" env ls
 c env "env ls --json (with Branches)" --json env ls
 m env "env sync --to: nothing to sync" env sync --to --env fix-web
@@ -273,7 +268,7 @@ m env "env branch --live: Parent never deployed" env branch livebr --copy web --
 note env 'A successful `env copy` needs a Live Node, which needs a running Deployment of the Parent (a cluster); not capturable on the local Store.'
 c env "env pr" env pr
 c env "env pr --json" --json env pr
-m env "env pr --on: no repository" env pr acme/app --on
+m env "env pr --from: no repository" env pr acme/app --from production
 m env "env shutdown (never deployed)" env shutdown qa
 m env "env shutdown --json (never deployed)" --json env shutdown qa
 m env "env protect" env protect staging
@@ -364,7 +359,6 @@ c errors "unknown subcommand" project frobnicate
 c errors "typo'd top-level command" stauts
 c errors "conflicting flags (env sync --plan --close)" env sync --to --plan --close
 c errors "missing positional (set --secret --from-env-file without SERVICE)" set --secret --from-env-file x
-c errors "invalid enum value" env pr --bots maybe
 x errors "store unreachable (bad PLOYZ_STORE)" env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db "$B" project ls
 x errors "store unreachable --json" env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db "$B" --json project ls
 x errors "bad PLOYZ_STORE scheme" env PLOYZ_STORE=postgres://x "$B" project ls

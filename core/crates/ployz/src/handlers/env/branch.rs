@@ -4,13 +4,12 @@
 use crate::ui::Next;
 use clap::ArgMatches;
 use ployz_core::Hint;
-use ployz_core::ServiceName;
 use ployz_core::config::{ChangeKind, ReviewLifecycleKind, ServiceSettingChange};
 use ployz_store::{
     Branched, CopyNode, CreateBranch, DeploymentId, DiffQuery, EnvironmentId, EnvironmentName,
     EnvironmentRef, EnvironmentSummary, HintSource, KeepBranch, NodeName, NotSetVariable,
-    ProjectName, RowRef, ServicesQuery, SetupCommand, SourceKind, SyncChange, SyncChanges, SyncId,
-    SyncQuery, SyncRow, SyncView, Synced, Take, Taken, UndoSync, Undone,
+    ProjectName, RowRef, ServicesQuery, SourceKind, SyncChange, SyncChanges, SyncId, SyncQuery,
+    SyncRow, SyncView, Synced, Take, Taken, UndoSync, Undone,
 };
 
 use super::super::config::expected;
@@ -27,7 +26,6 @@ pub(crate) fn branch(root: &ArgMatches) -> Result<(), Error> {
         .map(|from| EnvironmentName::parse(from.as_str()))
         .transpose()?;
     let nodes = |flag: &str| super::super::string_values(matches, flag);
-    let setup = setups(&nodes("setup"))?;
     let fix = matches
         .get_one::<String>("fix")
         .map(|id| {
@@ -44,7 +42,6 @@ pub(crate) fn branch(root: &ArgMatches) -> Result<(), Error> {
         name,
         copy: super::node_names(&nodes("copy"))?,
         live: super::node_names(&nodes("live"))?,
-        setup,
         keep: matches.get_flag("keep"),
         fix,
     };
@@ -594,26 +591,6 @@ fn not_set_note(
         not_set.len(),
         paths.join(", "),
     ))
-}
-
-/// `--setup SERVICE=COMMAND` values.
-pub(super) fn setups(values: &[String]) -> Result<Vec<SetupCommand>, Error> {
-    values
-        .iter()
-        .map(|setup| {
-            setup
-                .split_once('=')
-                .and_then(|(service, command)| {
-                    Some(SetupCommand {
-                        service: ServiceName::parse(service).ok()?,
-                        command: command.to_owned(),
-                    })
-                })
-                .ok_or_else(|| {
-                    Error::usage("Expected --setup SERVICE=COMMAND, like web='pnpm db:seed'")
-                })
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -1,24 +1,21 @@
 //! The `config_environment_branch` table: one row per Branch, naming its Parent,
-//! whether it is kept, what its Setup Commands are and what it was made with.
+//! whether it is kept and what it was made with.
 
 use ployz_core::RpcError;
 use ployz_core::config::SavedEnvironmentIntent;
 
-use super::Setup;
 use crate::id::EnvironmentId;
-use crate::storage::json_text;
-use crate::storage::{self, Tx};
+use crate::storage::{self, Tx, json_text};
 
 /// A Branch's row.
 pub(crate) struct Row {
     pub(crate) parent: EnvironmentId,
     pub(crate) kept: bool,
-    pub(super) setup: Vec<Setup>,
 }
 
 pub(crate) fn row(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Option<Row>, RpcError> {
     let rows = tx.query(
-        "SELECT parent_id, kept, setup FROM config_environment_branch WHERE environment_id = ?1",
+        "SELECT parent_id, kept FROM config_environment_branch WHERE environment_id = ?1",
         &[id.as_str().into()],
     )?;
     let Some(row) = rows.first() else {
@@ -27,7 +24,6 @@ pub(crate) fn row(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Option<Row>, Rp
     Ok(Some(Row {
         parent: row.parse::<EnvironmentId>(0, "Branch")?,
         kept: row.int(1)? != 0,
-        setup: row.json(2, "Branch")?,
     }))
 }
 
@@ -52,20 +48,16 @@ pub(super) fn insert(
     parent: &EnvironmentId,
     kept: bool,
     made_with: &str,
-    setup: &[Setup],
 ) -> Result<(), RpcError> {
     tx.execute(
-        "INSERT INTO config_environment_branch (environment_id, organization_id, parent_id, kept, made_with, setup) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO config_environment_branch (environment_id, organization_id, parent_id, kept, made_with) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         &[
             id.as_str().into(),
             organization.into(),
             parent.as_str().into(),
             i64::from(kept).into(),
             made_with.into(),
-            json_text(setup)
-                .as_str()
-                .into(),
         ],
     )?;
     Ok(())
@@ -75,18 +67,6 @@ pub(super) fn set_kept(tx: &mut dyn Tx, id: &EnvironmentId, kept: bool) -> Resul
     tx.execute(
         "UPDATE config_environment_branch SET kept = ?1 WHERE environment_id = ?2",
         &[i64::from(kept).into(), id.as_str().into()],
-    )?;
-    Ok(())
-}
-
-pub(super) fn set_setup(
-    tx: &mut dyn Tx,
-    id: &EnvironmentId,
-    setup: &[Setup],
-) -> Result<(), RpcError> {
-    tx.execute(
-        "UPDATE config_environment_branch SET setup = ?1 WHERE environment_id = ?2",
-        &[json_text(setup).as_str().into(), id.as_str().into()],
     )?;
     Ok(())
 }

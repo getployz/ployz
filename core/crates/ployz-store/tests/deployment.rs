@@ -10956,7 +10956,6 @@ fn a_branch_copy_of_a_born_volume_is_unborn() {
                 name: ployz_store::EnvironmentName::parse("staging").unwrap(),
                 copy: vec![ployz_store::NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },

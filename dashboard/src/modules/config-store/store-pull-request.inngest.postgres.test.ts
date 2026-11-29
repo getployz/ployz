@@ -5,7 +5,6 @@ import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import { callStore } from "#/modules/config-store/config-store.server";
 import { createStorePullRequest } from "#/modules/config-store/store-github.inngest";
 import { unlinkGithubInstallation } from "#/modules/github/github.repository";
 import { githubPullRequestReceived } from "#/modules/github/github.events";
@@ -48,7 +47,7 @@ const delivery = (id: string) => ({
 });
 
 it.live(
-  "pull requests reach the Store: a PR Environment deploys on open and a late open never reopens it",
+  "pull requests reach the Store: Cloud reads each once as the installation, and a late open never reopens a closed one",
   () =>
     Effect.gen(function* () {
       const pull: PullState = { state: "open", updated_at: "2026-09-29T10:00:00Z" };
@@ -68,8 +67,7 @@ it.live(
       yield* seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }).pipe(Effect.provide(services));
       yield* write({ command: "publish", environment: here, version: null, accept_volume_loss: [] });
       yield* write({
-        command: "set_pr_plan", project: null, repository: "acme/web", enabled: true, start_from: "production",
-        copy: null, setup: null, remove_on_close: null, include_bots: null,
+        command: "set_pr_plan", project: null, repository: "acme/web", start_from: "production",
       });
 
       const runner: Parameters<typeof createStorePullRequest>[1] = makeInngestEffectRunner((program) => Effect.runPromise(program.pipe(
@@ -88,52 +86,31 @@ it.live(
         sent.push(...ctx.step.sendEvent.mock.calls.map((call) => call[1]));
         return result as { admitted: string[]; removals: string[]; check: string };
       });
-      const environments = () => Effect.promise(async () => {
-        const view = await store.read(ORGANIZATION, { query: "environments", project: null });
-        return view.environments.map((listing) => listing.name);
+      const open = () => Effect.promise(async () => {
+        const view = await store.read(ORGANIZATION, { query: "pull_request", repository_id: 42, number: 5 });
+        return "pull_request" in view ? view.pull_request?.open : undefined;
       });
 
-      // Opened: the PR Environment deploys. Nothing lands on its merge, so no check says so.
+      // Opened: the Store keeps its facts. Only a preview deploys a pull request, and none is on.
       const opened = yield* run("open");
-      expect(opened.admitted).toHaveLength(1);
+      expect(opened.admitted).toEqual([]);
       expect(opened.check).toBe("skipped");
-      expect(dispatched).toEqual(["open"]);
+      expect(dispatched).toEqual([]);
       // Cloud reads the pull request as itself, once for all linked Organizations.
       expect(githubApi.calls.filter((call) => call.path.endsWith("/pulls/5")).map((call) => call.access))
         .toEqual([{ type: "installation", installationId: 7 }]);
-      expect(sent).toEqual([[expect.objectContaining({ data: expect.objectContaining({ deploymentId: opened.admitted[0], trigger: "github" }) })]]);
-      expect(yield* environments()).toEqual(["pr-5", "production"]);
+      expect(sent).toEqual([]);
+      expect(yield* open()).toBe(true);
       expect(posted).toEqual([]);
 
-      // A later write in its Project may move what Ployz says on it: the Store names it, and Cloud asks for it again.
-      yield* callStore(ORGANIZATION, null, { operation: "write", command: {
-        command: "edit", environment: here, expect: null, changes: [{ op: "set", path: "web.replicas", value: 2 }],
-      } }).pipe(Effect.provide(services));
-      expect(requested).toEqual([[{ name: "config/pr-check.requested", data: {
-        organizationId: ORGANIZATION, repositoryId: 42, number: 5, pullRequestKey: "42:5",
-      } }]]);
-
-      // Closed: never deployed, so it goes at once.
       Object.assign(pull, { state: "closed", updated_at: "2026-09-29T11:00:00Z" });
       expect((yield* run("close")).check).toBe("skipped");
-      expect(yield* environments()).toEqual(["production"]);
+      expect(yield* open()).toBe(false);
 
       // GitHub's older open, read late, never brings it back.
       Object.assign(pull, { state: "open", updated_at: "2026-09-29T10:30:00Z" });
       expect((yield* run("late")).admitted).toEqual([]);
-      expect(yield* environments()).toEqual(["production"]);
-
-      // Reopened, it runs (and fails: its source can't be read); closed again, Cloud takes it off the Servers first.
-      Object.assign(pull, { state: "open", updated_at: "2026-09-29T12:00:00Z" });
-      const reopened = yield* run("reopen");
-      yield* Effect.promise(() => store.runDeployment(ORGANIZATION, reopened.admitted[0] ?? "", "cloud-test", [], { failure: "No source." }));
-      Object.assign(pull, { state: "closed", updated_at: "2026-09-29T13:00:00Z" });
-      const closed = yield* run("close-again");
-      expect(closed.removals).toHaveLength(1);
-      // Admitted like any removal, so Cloud hands it to its worker.
-      expect(requested).toContainEqual(expect.objectContaining({ data: expect.objectContaining({ deploymentId: closed.removals[0] }) }));
-      expect(yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: closed.removals[0] ?? "" })))
-        .toMatchObject({ remove: true, status: "queued" });
+      expect(yield* open()).toBe(false);
 
       expect(yield* unlinkGithubInstallation({ organizationId: ORGANIZATION, installationId: 7 }).pipe(Effect.provide(services))).toBe(true);
       const checksBefore = posted.length;

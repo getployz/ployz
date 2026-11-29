@@ -1101,7 +1101,6 @@ pub(crate) fn checked(
     let after = parse_environment_intent(document)
         .map_err(|error| error::invalid(error.message, json!({ "path": error.path })))?;
     let id = &environment.id;
-    let setup = crate::branch::branch_setup(tx, id)?;
     let live_before = crate::branch::live_names(tx, id, before)?;
     let live = crate::branch::live_names(tx, id, &after)?;
     crate::rules::check_write(
@@ -1109,13 +1108,11 @@ pub(crate) fn checked(
         crate::rules::Facts {
             working: before,
             live: &live_before,
-            setup: &setup,
         },
         from,
         crate::rules::Facts {
             working: &after,
             live: &live,
-            setup: &setup,
         },
     )?;
     Ok((after, live))

@@ -1,16 +1,7 @@
-//! PR plans: which Environment a repository's pull requests start from, and how.
+//! PR plans: which Environment a repository's previews copy, and the rule they deploy under.
 
 use super::*;
-use crate::followup::FollowUp;
 use crate::storage::json_text;
-
-/// A repository no plan was saved for: off, removed on close.
-pub(super) fn off() -> Stored {
-    Stored {
-        remove_on_close: true,
-        ..Stored::default()
-    }
-}
 
 pub(crate) fn set_plan(
     tx: &mut dyn Tx,
@@ -23,16 +14,7 @@ pub(crate) fn set_plan(
     let repository_id = &repository(tx, &project, &set.repository)?;
     // Under the plan's own lock, as everything that opens or closes its previews holds it.
     super::preview::lock_plan(tx, &project.id, *repository_id)?;
-    let mut plan = load(tx, &project.id, *repository_id)?.unwrap_or_else(off);
-    if let Some(enabled) = set.enabled {
-        plan.enabled = enabled;
-    }
-    if let Some(remove) = set.remove_on_close {
-        plan.remove_on_close = remove;
-    }
-    if let Some(bots) = set.include_bots {
-        plan.include_bots = bots;
-    }
+    let mut plan = load(tx, &project.id, *repository_id)?.unwrap_or_default();
     if let Some(name) = &set.start_from {
         let environment = scope::environment(
             tx,
@@ -49,42 +31,6 @@ pub(crate) fn set_plan(
             ));
         }
         plan.start_from = Some(environment.summary.id);
-    }
-    if set.copy.is_some() || set.setup.is_some() {
-        let Some(start) = plan
-            .start_from
-            .as_ref()
-            .map(|id| start_from(tx, id))
-            .transpose()?
-            .flatten()
-        else {
-            return Err(error::invalid(
-                "Pick the Environment PR Environments start from first: copies and Setup Commands name its nodes",
-                FollowUp::EnvironmentPr {
-                    repository: set.repository.to_string(),
-                    project: project.name.clone(),
-                }
-                .details(),
-            ));
-        };
-        if let Some(copy) = &set.copy {
-            plan.copy = copy
-                .iter()
-                .map(|name| branch::lineage_named(&start.working, name))
-                .collect::<Result<_, _>>()?;
-        }
-        if let Some(setup) = &set.setup {
-            plan.setup = setup
-                .iter()
-                .map(|setup| {
-                    let service = start.service(&setup.service)?;
-                    Ok(Setup {
-                        lineage: service.lineage_id.clone(),
-                        command: branch::setup_command(setup)?,
-                    })
-                })
-                .collect::<Result<_, RpcError>>()?;
-        }
     }
     if let Some(rule) = &set.preview_rule {
         super::preview::signed(rule, trusted)?;
@@ -146,46 +92,17 @@ pub(crate) fn plans(
         installation_id,
     } in repositories(tx, &project.id)?
     {
-        let stored = load(tx, &project.id, repository_id)?.unwrap_or_else(off);
+        let stored = load(tx, &project.id, repository_id)?.unwrap_or_default();
         let start = match &stored.start_from {
             Some(id) => start_from(tx, id)?,
             None => None,
         };
-        let named = |lineage: &str| {
-            start
-                .as_ref()
-                .and_then(|start| branch::name_of(&start.working, lineage))
-        };
-        let open = open_in(tx, who, (&project.id, &stored), repository_id)?;
         plans.push(PrPlan {
             repository: name,
             repository_id,
             installation_id,
-            enabled: stored.enabled,
-            start_from: start.as_ref().map(|start| start.summary.name.clone()),
-            copy: stored
-                .copy
-                .iter()
-                .filter_map(|lineage| {
-                    start
-                        .as_ref()
-                        .and_then(|start| branch::node_of(&start.working, lineage))
-                })
-                .collect(),
-            setup: stored
-                .setup
-                .iter()
-                .filter_map(|setup| {
-                    Some(SetupCommand {
-                        service: ServiceName::parse(named(&setup.lineage)?).ok()?,
-                        command: setup.command.clone(),
-                    })
-                })
-                .collect(),
-            remove_on_close: stored.remove_on_close,
-            include_bots: stored.include_bots,
+            start_from: start.map(|start| start.summary.name),
             preview: stored.preview.as_ref().and_then(Option::from),
-            open,
         });
     }
     Ok(PrPlansView {
@@ -275,14 +192,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stored_plan_text_round_trips_with_its_setup() {
+    fn a_plan_stored_with_pr_environment_fields_still_reads() {
         let text = concat!(
-            r#"{"enabled":true,"start_from":null,"copy":["lineage-2"],"#,
-            r#""setup":[{"lineage":"lineage-1","command":"pnpm db:seed"}],"#,
+            r#"{"enabled":true,"start_from":"00000000-0000-4000-8000-000000000001","#,
+            r#""copy":["lineage-2"],"setup":[{"lineage":"lineage-1","command":"pnpm db:seed"}],"#,
             r#""remove_on_close":false,"include_bots":false}"#,
         );
         let stored: Stored = serde_json::from_str(text).unwrap();
-        assert_eq!(stored.setup.len(), 1);
-        assert_eq!(serde_json::to_string(&stored).unwrap(), text);
+        assert!(stored.start_from.is_some() && stored.preview.is_none());
     }
 }

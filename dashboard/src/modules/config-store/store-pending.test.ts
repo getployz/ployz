@@ -66,12 +66,6 @@ it("names a pending Unicode domain in punycode, as the Store names it", () => {
     .toEqual([{ mark: "domain", environment, service: "web", name: "xn--bcher-kva.example.com" }]);
 });
 
-it("marks a PR plan write by the fields it sets", () => {
-  expect(marksOf({ command: "set_pr_plan", project: "shop", repository: "acme/web", enabled: true, start_from: null, copy: null,
-    setup: null, remove_on_close: false, include_bots: null }))
-    .toEqual([{ mark: "pr_plan", project: "shop", repository: "acme/web", change: { enabled: true, remove_on_close: false } }]);
-});
-
 it("shows a Never sync on the Environment's list at once, and a row synced again off it", () => {
   const id = (row: string) => row as RowId;
   const view = { view: "environment" as const, environment: { id: "env", project: "shop", name: "production", revision: 3 }, settings: [],

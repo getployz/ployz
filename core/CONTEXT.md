@@ -298,7 +298,7 @@ Current encrypted authentication material owned by a Service identity, with a ne
 _Avoid_: Saved credential contents, credential revision as configuration
 
 **Working State**:
-The mutable Environment configuration currently being edited, with a revision that advances as edits are persisted. Persisting edits preserves Working State without publishing it as Saved State or making it eligible for deployment. Removing a Volume from Working State also deletes its draft identity and Node Introduction when no Saved revision, deployment snapshot, removal attempt, or other Node Introduction retains it. Retained identity alone does not make a Volume visible on the canvas; runtime connectivity does not determine draft retention. Every write keeps the Environment's rules: one writer per Volume without Shared Writes, no reference cycle among variables, and Setup Commands only in Services it has. A write is refused only for a rule it breaks that neither the Working State it replaces nor what it copies or restores already broke, so older or inherited breaks keep editing and deploying.
+The mutable Environment configuration currently being edited, with a revision that advances as edits are persisted. Persisting edits preserves Working State without publishing it as Saved State or making it eligible for deployment. Removing a Volume from Working State also deletes its draft identity and Node Introduction when no Saved revision, deployment snapshot, removal attempt, or other Node Introduction retains it. Retained identity alone does not make a Volume visible on the canvas; runtime connectivity does not determine draft retention. Every write keeps the Environment's rules: one writer per Volume without Shared Writes, and no reference cycle among variables. A write is refused only for a rule it breaks that neither the Working State it replaces nor what it copies or restores already broke, so older or inherited breaks keep editing and deploying.
 _Avoid_: Saved State, deployable revision, client diff ledger
 
 **Saved State**:
@@ -382,10 +382,6 @@ _Avoid_: Clone (a copy of data)
 **Live Node**:
 A node a Branch uses without deploying it. It is reached in the Namespace that runs it as `{service}.{namespace}.internal`, with the values it has there.
 _Avoid_: Portal, shared node, borrowed node
-
-**Setup Command**:
-A command a Branch adds after one Own Copy's own pre-deploy command, in the same Hook Container, until that Service first deploys successfully. It prepares the Own Copy's data, for example by seeding it.
-_Avoid_: Seed script, data hook, post-deploy hook
 
 **Kept Branch**:
 A Branch that stays after syncing into its Parent and never closes on its own, such as staging.

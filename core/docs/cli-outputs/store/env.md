@@ -11,8 +11,8 @@ $ ployz env ls
 
 stdout:
 ```
-ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL	BRANCH SETUP
-production	default	yes	-	-	-
+ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL
+production	default	yes	-	-
 ```
 
 ### env ls --json
@@ -27,9 +27,8 @@ stdout:
 {
   "environments": [
     {
-      "branch_setup": [],
       "default": true,
-      "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+      "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
       "merged": false,
       "name": "production",
       "parent": null,
@@ -39,7 +38,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+    "id": "5d555be1-a1c2-4b49-9a09-7a7f8a3bf58e",
     "name": "shop"
   }
 }
@@ -68,7 +67,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+    "id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
     "name": "qa",
     "project": "shop",
     "revision": 1
@@ -121,10 +120,10 @@ $ ployz env default staging
 
 stdout:
 ```
-ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL	BRANCH SETUP
-production	-	yes	-	-	-
-qa	-	-	-	-	-
-staging	default	-	-	-	-
+ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL
+production	-	yes	-	-
+qa	-	-	-	-
+staging	default	-	-	-
 ```
 
 ### env default --json
@@ -139,9 +138,8 @@ stdout:
 {
   "environments": [
     {
-      "branch_setup": [],
       "default": true,
-      "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+      "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
       "merged": false,
       "name": "production",
       "parent": null,
@@ -150,9 +148,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+      "id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
       "merged": false,
       "name": "qa",
       "parent": null,
@@ -161,9 +158,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "ac120767-59e5-48cb-86e4-e049196b6829",
+      "id": "de0127ce-74f8-4079-9baf-b01dfb006bea",
       "merged": false,
       "name": "staging",
       "parent": null,
@@ -173,7 +169,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+    "id": "5d555be1-a1c2-4b49-9a09-7a7f8a3bf58e",
     "name": "shop"
   }
 }
@@ -191,122 +187,6 @@ stderr:
 error: No Environment named nope in Project shop
 next: ployz env ls --project shop
 valid: production, qa, staging
-```
-
-### env setup
-
-```console
-$ ployz env setup --setup web=bin/migrate
-# exit 0
-```
-
-stdout:
-```
-ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL	BRANCH SETUP
-production	default	yes	-	-	web: bin/migrate
-qa	-	-	-	-	-
-staging	-	-	-	-	-
-```
-
-### env setup --json
-
-```console
-$ ployz --json env setup --setup web=bin/migrate --setup db=psql\ -f\ seed.sql
-# exit 0
-```
-
-stdout:
-```
-{
-  "environments": [
-    {
-      "branch_setup": [
-        {
-          "command": "bin/migrate",
-          "service": "web"
-        },
-        {
-          "command": "psql -f seed.sql",
-          "service": "db"
-        }
-      ],
-      "default": true,
-      "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
-      "merged": false,
-      "name": "production",
-      "parent": null,
-      "protected": true,
-      "protections": 1,
-      "removal": null
-    },
-    {
-      "branch_setup": [],
-      "default": false,
-      "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
-      "merged": false,
-      "name": "qa",
-      "parent": null,
-      "protected": false,
-      "protections": 0,
-      "removal": null
-    },
-    {
-      "branch_setup": [],
-      "default": false,
-      "id": "ac120767-59e5-48cb-86e4-e049196b6829",
-      "merged": false,
-      "name": "staging",
-      "parent": null,
-      "protected": false,
-      "protections": 0,
-      "removal": null
-    }
-  ],
-  "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
-    "name": "shop"
-  }
-}
-```
-
-### env setup: bad SERVICE=COMMAND
-
-```console
-$ ployz env setup --setup web
-# exit 2
-```
-
-stderr:
-```
-error: Expected --setup SERVICE=COMMAND, like web='pnpm db:seed'
-```
-
-### env setup: unknown Service
-
-```console
-$ ployz env setup --setup nope=x
-# exit 1
-```
-
-stderr:
-```
-error: No Service named nope in Environment production to run a Setup Command
-valid: web, db
-```
-
-### env setup --clear
-
-```console
-$ ployz env setup --clear
-# exit 0
-```
-
-stdout:
-```
-ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL	BRANCH SETUP
-production	default	yes	-	-	-
-qa	-	-	-	-	-
-staging	-	-	-	-	-
 ```
 
 ### env branch --copy
@@ -340,7 +220,7 @@ stdout:
   "branch": {
     "closes_at": null,
     "environment": {
-      "id": "3b9b6ef4-756e-455a-8473-1f8604e8602a",
+      "id": "c97eec37-3534-40e9-b365-9da7a964759f",
       "name": "fix-db",
       "project": "shop",
       "revision": 2
@@ -349,10 +229,10 @@ stdout:
     "live": [],
     "parent": "production",
     "pull_request": null,
-    "setup": [],
     "to_parent": 0
   },
   "next": "ployz deploy --env fix-db --project shop",
+  "not_set": [],
   "staged": [
     "db",
     "volumes.pgdata"
@@ -385,10 +265,10 @@ stderr:
 error: fix-web is taken in Project shop
 ```
 
-### env branch --keep --setup
+### env branch --keep
 
 ```console
-$ ployz env branch long --copy web --keep --setup web=bin/seed
+$ ployz env branch long --copy web --keep
 # exit 0
 ```
 
@@ -412,13 +292,13 @@ $ ployz env ls
 
 stdout:
 ```
-ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL	BRANCH SETUP
-fix-db	-	-	production	-	-
-fix-web	-	-	production	-	-
-long	-	-	production	-	-
-production	default	yes	-	-	-
-qa	-	-	-	-	-
-staging	-	-	-	-	-
+ENVIRONMENT	DEFAULT	PROTECTED	BRANCH OF	REMOVAL
+fix-db	-	-	production	-
+fix-web	-	-	production	-
+long	-	-	production	-
+production	default	yes	-	-
+qa	-	-	-	-
+staging	-	-	-	-
 ```
 
 ### env ls --json (with Branches)
@@ -433,9 +313,8 @@ stdout:
 {
   "environments": [
     {
-      "branch_setup": [],
       "default": false,
-      "id": "3b9b6ef4-756e-455a-8473-1f8604e8602a",
+      "id": "c97eec37-3534-40e9-b365-9da7a964759f",
       "merged": false,
       "name": "fix-db",
       "parent": "production",
@@ -444,9 +323,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+      "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
       "merged": false,
       "name": "fix-web",
       "parent": "production",
@@ -455,9 +333,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "d60e406c-80d4-4c67-a477-deddc07f524a",
+      "id": "4ebd4061-fc55-46ab-aafd-1229d140a61c",
       "merged": false,
       "name": "long",
       "parent": "production",
@@ -466,9 +343,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": true,
-      "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+      "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
       "merged": false,
       "name": "production",
       "parent": null,
@@ -477,9 +353,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+      "id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
       "merged": false,
       "name": "qa",
       "parent": null,
@@ -488,9 +363,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "ac120767-59e5-48cb-86e4-e049196b6829",
+      "id": "de0127ce-74f8-4079-9baf-b01dfb006bea",
       "merged": false,
       "name": "staging",
       "parent": null,
@@ -500,7 +374,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+    "id": "5d555be1-a1c2-4b49-9a09-7a7f8a3bf58e",
     "name": "shop"
   }
 }
@@ -528,7 +402,7 @@ $ ployz --json env sync --to --env fix-web
 
 stdout:
 ```
-{"error":{"cause":[],"code":"conflict","details":{"next":"ployz env sync --to --plan --project shop --env fix-web","version":"31:ea763cf4de803a8e"},"message":"Nothing to sync into production"}}
+{"error":{"cause":[],"code":"conflict","details":{"next":"ployz env sync --to --plan --project shop --env fix-web","version":"29:95151a17ae746dc8"},"message":"Nothing to sync into production"}}
 ```
 
 ### env sync without --to/--from (clap)
@@ -573,7 +447,7 @@ $ ployz env sync --to --plan --env fix-web
 
 stdout:
 ```
-fix-web → production (version 31:e25e4c887592ac4e):
+fix-web → production (version 29:1e14d1df2820b7e6):
   web (update)
     web.image: "nginx:1.27" → "nginx:1.28"
     web.env.DEBUG: null → "1" (new)
@@ -591,19 +465,19 @@ stdout:
 ```
 {
   "from": {
-    "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+    "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
     "name": "fix-web",
     "project": "shop",
     "revision": 3
   },
   "into": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
     "name": "production",
     "project": "shop",
-    "revision": 31
+    "revision": 29
   },
   "never_synced": [],
-  "next": "ployz env sync --to --version 31:e25e4c887592ac4e --project shop --env fix-web",
+  "next": "ployz env sync --to --version 29:1e14d1df2820b7e6 --project shop --env fix-web",
   "proposal": null,
   "rows": [
     {
@@ -623,7 +497,7 @@ stdout:
       "name": "source",
       "node": "web",
       "requires": null,
-      "row": "70e1e3d2-e0ac-4856-a13c-9994cf812d17:source",
+      "row": "2daddf33-d5c5-4da0-ad6c-a2ccc9e90f31:source",
       "secret": null,
       "ticked": true
     },
@@ -636,7 +510,7 @@ stdout:
       "name": "env.DEBUG",
       "node": "web",
       "requires": null,
-      "row": "70e1e3d2-e0ac-4856-a13c-9994cf812d17:variables.DEBUG",
+      "row": "2daddf33-d5c5-4da0-ad6c-a2ccc9e90f31:variables.DEBUG",
       "secret": null,
       "ticked": true
     },
@@ -649,12 +523,12 @@ stdout:
       "name": "env.NEW",
       "node": "web",
       "requires": null,
-      "row": "70e1e3d2-e0ac-4856-a13c-9994cf812d17:variables.NEW",
+      "row": "2daddf33-d5c5-4da0-ad6c-a2ccc9e90f31:variables.NEW",
       "secret": null,
       "ticked": true
     }
   ],
-  "version": "31:e25e4c887592ac4e"
+  "version": "29:1e14d1df2820b7e6"
 }
 ```
 
@@ -700,7 +574,7 @@ Staged: web
 
 stderr:
 ```
-undo: ployz env sync --undo 49ec25a7-8d81-4041-a77b-6f5927839ad7 --project shop
+undo: ployz env sync --undo 8f10e5cc-33d2-49ab-a39b-9d9a559ca5e5 --project shop
 next: ployz deploy --env production --project shop
 ```
 
@@ -716,22 +590,22 @@ stdout:
 {
   "closing": false,
   "from": {
-    "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+    "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
     "name": "fix-web",
     "project": "shop",
     "revision": 3
   },
   "into": {
-    "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
     "name": "production",
     "project": "shop",
-    "revision": 33
+    "revision": 31
   },
   "next": "ployz deploy --env production --project shop",
   "staged": [
     "web"
   ],
-  "sync": "10c7920a-7cfe-42bb-bac1-7dba04f20ae7"
+  "sync": "521dfabf-4c99-4134-aa76-cb65ec2bf1ae"
 }
 ```
 
@@ -772,7 +646,7 @@ stdout:
   "branch": {
     "closes_at": null,
     "environment": {
-      "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+      "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
       "name": "fix-web",
       "project": "shop",
       "revision": 3
@@ -781,9 +655,9 @@ stdout:
     "live": [],
     "parent": "production",
     "pull_request": null,
-    "setup": [],
     "to_parent": 0
   },
+  "not_set": [],
   "staged": []
 }
 ```
@@ -824,7 +698,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+    "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
     "name": "fix-web",
     "project": "shop",
     "revision": 3
@@ -843,7 +717,7 @@ $ ployz env never-sync api.env.KEY --env fix-web
 stderr:
 ```
 error: No row named api.env.KEY here
-valid: db, db.branch, db.buildCommand, db.buildMethod, db.cpuLimit, db.dockerfilePath, db.healthcheck, db.managedHostnames, and 35 more
+valid: db, db.branch, db.buildCommand, db.buildMethod, db.cpuLimit, db.dockerfilePath, db.healthcheck, db.managedHostnames, and 39 more
 ```
 
 ### env never-sync: no row (clap)
@@ -947,7 +821,7 @@ $ ployz env pr
 
 stdout:
 ```
-REPOSITORY	PR ENVIRONMENTS	FROM	DETAILS
+REPOSITORY	PREVIEWS	FROM
 ```
 
 stderr:
@@ -967,16 +841,16 @@ stdout:
 {
   "plans": [],
   "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+    "id": "5d555be1-a1c2-4b49-9a09-7a7f8a3bf58e",
     "name": "shop"
   }
 }
 ```
 
-### env pr --on: no repository
+### env pr --from: no repository
 
 ```console
-$ ployz env pr acme/app --on
+$ ployz env pr acme/app --from production
 # exit 1
 ```
 
@@ -1012,20 +886,20 @@ $ ployz --json env shutdown qa
 stdout:
 ```
 {
-  "admitted_at": 1792488660,
+  "admitted_at": 1795885328,
   "admitted_by": null,
   "builds": [],
   "ci": null,
-  "ended_at": 1792488660,
+  "ended_at": 1795885328,
   "environment": {
-    "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+    "id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
     "name": "qa",
     "project": "shop",
     "revision": 1
   },
-  "environment_id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+  "environment_id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
   "held": false,
-  "id": "24b92a61-a98e-4491-8d24-20110142af08",
+  "id": "01bb4e42-cb7a-4f6c-a668-6927a7f9b743",
   "in_flight": false,
   "message": null,
   "namespace": "shop-qa",
@@ -1036,6 +910,7 @@ stdout:
     "type": "never_ran"
   },
   "preview": null,
+  "prune": true,
   "push": null,
   "remove": true,
   "rolls_back": [],
@@ -1046,6 +921,7 @@ stdout:
   "ships": [],
   "started_at": null,
   "status": "applied",
+  "steps": [],
   "upload": null
 }
 ```
@@ -1102,12 +978,11 @@ $ ployz --json env protect staging --off
 stdout:
 ```
 {
-  "environment": "ac120767-59e5-48cb-86e4-e049196b6829",
+  "environment": "de0127ce-74f8-4079-9baf-b01dfb006bea",
   "environments": [
     {
-      "branch_setup": [],
       "default": false,
-      "id": "3b9b6ef4-756e-455a-8473-1f8604e8602a",
+      "id": "c97eec37-3534-40e9-b365-9da7a964759f",
       "merged": false,
       "name": "fix-db",
       "parent": "production",
@@ -1116,9 +991,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "642e0a02-21d7-4651-960a-c52da7fb9db7",
+      "id": "954884e8-b0b1-497b-bc4a-d59edfc025e2",
       "merged": false,
       "name": "fix-web",
       "parent": "production",
@@ -1127,9 +1001,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "d60e406c-80d4-4c67-a477-deddc07f524a",
+      "id": "4ebd4061-fc55-46ab-aafd-1229d140a61c",
       "merged": false,
       "name": "long",
       "parent": "production",
@@ -1138,9 +1011,8 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": true,
-      "id": "21abbb55-7ab1-4483-9b82-2ce3f1d1cbfa",
+      "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
       "merged": false,
       "name": "production",
       "parent": null,
@@ -1149,22 +1021,21 @@ stdout:
       "removal": null
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+      "id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
       "merged": false,
       "name": "qa",
       "parent": null,
       "protected": false,
       "protections": 0,
       "removal": {
-        "admitted_at": 1792488660,
+        "admitted_at": 1795885328,
         "admitted_by": null,
         "ci": null,
-        "ended_at": 1792488660,
-        "environment_id": "100c87fa-4d43-4690-9461-d9d3aad7f560",
+        "ended_at": 1795885328,
+        "environment_id": "946a9c3e-cc14-45c0-8ef9-20085ff8263a",
         "held": false,
-        "id": "24b92a61-a98e-4491-8d24-20110142af08",
+        "id": "01bb4e42-cb7a-4f6c-a668-6927a7f9b743",
         "in_flight": false,
         "kind": "deployment",
         "message": null,
@@ -1172,6 +1043,7 @@ stdout:
         "outcome": {
           "type": "never_ran"
         },
+        "prune": true,
         "push": null,
         "remove": true,
         "runner": null,
@@ -1184,9 +1056,8 @@ stdout:
       }
     },
     {
-      "branch_setup": [],
       "default": false,
-      "id": "ac120767-59e5-48cb-86e4-e049196b6829",
+      "id": "de0127ce-74f8-4079-9baf-b01dfb006bea",
       "merged": false,
       "name": "staging",
       "parent": null,
@@ -1196,7 +1067,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+    "id": "5d555be1-a1c2-4b49-9a09-7a7f8a3bf58e",
     "name": "shop"
   }
 }
@@ -1212,7 +1083,7 @@ $ ployz env rm qa
 stderr:
 ```
 error: Removing Environment qa deletes its configuration, history and every Service and Volume in it; this can't be undone. No changes made.
-retry: ployz env rm qa --confirm shop/qa --project shop
+retry: ployz env rm qa --project shop --confirm shop/qa
 ```
 
 ### env rm --json without --confirm
@@ -1224,7 +1095,7 @@ $ ployz --json env rm qa
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"100c87fa-4d43-4690-9461-d9d3aad7f560","name":"qa","project":"shop","revision":1},"retry":"ployz env rm qa --confirm shop/qa --project shop","services":[],"volumes":[]},"message":"Removing Environment qa deletes its configuration, history and every Service and Volume in it; this can't be undone. No changes made."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"946a9c3e-cc14-45c0-8ef9-20085ff8263a","name":"qa","project":"shop","revision":1},"retry":"ployz --json env rm qa --project shop --confirm shop/qa","services":[],"volumes":[]},"message":"Removing Environment qa deletes its configuration, history and every Service and Volume in it; this can't be undone. No changes made."}}
 ```
 
 ### env rm: --confirm mismatch
@@ -1264,7 +1135,7 @@ stdout:
 {
   "deployments": [],
   "environment": {
-    "id": "3b9b6ef4-756e-455a-8473-1f8604e8602a",
+    "id": "c97eec37-3534-40e9-b365-9da7a964759f",
     "name": "fix-db",
     "project": "shop",
     "revision": 2

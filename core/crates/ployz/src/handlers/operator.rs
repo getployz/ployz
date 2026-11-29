@@ -785,9 +785,8 @@ impl Reading<'_> {
             let seen_at = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
             let mut scope = observe_service_logs(client, self.machines).await?;
             scope.resume_from(printed.borrow().last.clone());
-            let names = &scope.unanswered.names;
             if first {
-                gaps = crate::ui::Gaps::default().named(names.iter());
+                gaps = crate::ui::Gaps::default().observed(&scope.unanswered.machines);
             }
             gaps.extend(&scope.unanswered.failures, &scope.unanswered.omissions);
             if first {
@@ -1024,11 +1023,7 @@ pub fn machine_logs(root: &ArgMatches) -> Result<(), Error> {
                 .filter(|machine| asked.contains(&machine.machine.id) && !machine.invites_rpc())
                 .map(|machine| machine.machine.id)
                 .collect::<Vec<_>>();
-            let mut gaps = crate::ui::Gaps::default().named(
-                observed
-                    .iter()
-                    .map(|machine| (machine.machine.id, &machine.machine.name)),
-            );
+            let mut gaps = crate::ui::Gaps::default().observed(&observed);
             gaps.extend(&[], &skipped);
             gaps.warn();
             let inputs =

@@ -36,7 +36,7 @@ export const readStore = <Q extends ConfigQuery>(organizationId: string, query: 
   );
 
 /** The commands that admit Deployments: Cloud's worker runs them, and the Store refuses one nothing could run. */
-const ADMITS: ReadonlySet<ConfigCommand["command"]> = new Set(["admit", "start", "remove", "approve_pull_request", "deploy_preview"]);
+const ADMITS: ReadonlySet<ConfigCommand["command"]> = new Set(["admit", "start", "remove", "deploy_preview"]);
 
 /**
  * Hand an admitted or started Deployment to Cloud's worker. A replayed admission sends the same event, which Inngest
@@ -156,14 +156,12 @@ export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
   // An admission or start carries how many Servers the Organization has enrolled, so the Store refuses one nothing could run.
   const admits = call.operation === "write" && ADMITS.has(call.command.command);
   const servers = admits ? yield* countOrganizationMachines(organizationId) : undefined;
-  // An approval leaves a pull request trusted only while its author is a member or a bot opened it from the repository.
-  const approves = call.operation === "write" && call.command.command === "approve_pull_request";
   // A preview deploys only a member's pull request, on a Server that can hold one. The previews view names the
   // members too, but asks no Server: it refreshes as the Store changes. A preview rule's draft lists every Server that
   // can hold one, even before the Organization uses previews.
   const deploysPreview = call.operation === "write" && call.command.command === "deploy_preview";
   const listsPreviews = call.operation === "read" && call.query.query === "previews";
-  const members = approves || deploysPreview || listsPreviews ? yield* githubMembers(organizationId) : undefined;
+  const members = deploysPreview || listsPreviews ? yield* githubMembers(organizationId) : undefined;
   const drafts = call.operation === "read" && call.query.query === "preview_rule";
   const homes = deploysPreview ? yield* gatherPreviewHomes(organizationId, read) : drafts ? yield* observeHomes(organizationId) : undefined;
   // A preview rule is kept, and a commit approval deploys a preview, only once a key the Servers trust signed it.

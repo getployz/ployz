@@ -185,7 +185,6 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
   switch (written.written) {
     case "deployment": return redactions(shows).summary(written);
     case "default_environment":
-    case "branch_setup":
     case "protected": return redactions(shows).environments(written);
     case "removal": return redactions(shows).removal(written);
     case "automated": return redactions(shows).automated(written);

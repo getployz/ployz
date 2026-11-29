@@ -935,17 +935,39 @@ impl Client {
         machines: &[MachineObservation],
         environment: EnvironmentValues,
     ) -> Result<LiveServices<RpcError>, ConnectError> {
-        self.live_services_until(machines, environment, |_| false)
-            .await
+        self.live_services_until(
+            machines,
+            environment,
+            crate::connect::target_read_timeout(),
+            |_| false,
+        )
+        .await
     }
 
-    /// [`Self::live_services_from`], returning early once `found` holds for the
-    /// answers so far. An early result leaves out the Machines yet to answer, as
-    /// neither a failure nor an omission, so only what `found` checked is complete.
+    /// [`Self::live_services_from`] for a command that only shows what runs, waiting
+    /// [`crate::connect::observe_read_timeout`] on each Machine.
+    pub(crate) async fn observe_services(
+        &self,
+        machines: &[MachineObservation],
+    ) -> Result<LiveServices<RpcError>, ConnectError> {
+        self.live_services_until(
+            machines,
+            EnvironmentValues::Redacted,
+            crate::connect::observe_read_timeout(),
+            |_| false,
+        )
+        .await
+    }
+
+    /// [`Self::live_services_from`], waiting `budget` on each Machine and returning early
+    /// once `found` holds for the answers so far. An early result leaves out the Machines
+    /// yet to answer, as neither a failure nor an omission, so only what `found` checked
+    /// is complete.
     pub(crate) async fn live_services_until(
         &self,
         machines: &[MachineObservation],
         environment: EnvironmentValues,
+        budget: Duration,
         found: impl Fn(&LiveServices<RpcError>) -> bool,
     ) -> Result<LiveServices<RpcError>, ConnectError> {
         let mut live = derive_live_services(PartialResult {
@@ -960,6 +982,7 @@ impl Client {
                     self.clone(),
                     machine.machine.id,
                     environment,
+                    budget,
                 ));
             } else {
                 live.containers.omissions.push(machine.machine.id);
@@ -1880,11 +1903,14 @@ async fn list_on_machine(
     mut client: Client,
     machine_id: MachineId,
     environment: EnvironmentValues,
+    budget: Duration,
 ) -> Result<MachineSuccess<Vec<ployz_core::ContainerObservation>>, MachineFailure<RpcError>> {
     client
         .call::<op::ListContainers>(
             ListContainersRequest { environment },
-            Call::target_read(&MachineTarget::from(&machine_id)),
+            Call::read()
+                .to(&MachineTarget::from(&machine_id))
+                .budget(budget),
         )
         .await
         .map(|list| MachineSuccess {

@@ -31,7 +31,7 @@ pub(super) fn group(command: Command) -> Command {
 pub(super) fn connect_command(command: Command) -> Command {
     command
                 .about("Print the link that connects a GitHub account and wait until it is connected")
-                .long_about("Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, prints the link at once unless --wait is given. Public repositories need no connection.")
+                .long_about("Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, or for a coding agent or PLOYZ_NO_PROMPT=1, prints the link at once unless --wait is given. Public repositories need no connection.")
                 .arg(switch("wait", None).help("Wait for the connection, also with --json"))
 }
 
@@ -119,7 +119,8 @@ async fn connection(credential: &Credential) -> Result<Connection, LoginError> {
 }
 
 pub(super) fn connect(root: &ArgMatches) -> Result<(), Error> {
-    let wait = leaf_matches(root).get_flag("wait") || !crate::ui::json();
+    let wait =
+        leaf_matches(root).get_flag("wait") || !(crate::ui::json() || crate::ui::unattended());
     let (before, after) = in_cloud(root, async |_, credential| {
         let before = connection(credential).await?;
         if !wait {

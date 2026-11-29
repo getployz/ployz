@@ -52,7 +52,7 @@ use ts_rs::TS;
 
 use crate::automation::{self, Automated};
 use crate::branch::idle::Deadline;
-use crate::branch::{self, CreateBranch, Setup, SetupCommand};
+use crate::branch::{self, CreateBranch};
 use crate::deployment::{self, DeploymentSummary};
 use crate::error;
 use crate::id::{EnvironmentId, EnvironmentName, ProjectName};
@@ -137,24 +137,9 @@ pub struct SetPrPlan {
     pub project: Option<ProjectName>,
     /// The repository, like `acme/app`: one some Service of the Project deploys from.
     pub repository: RepositoryName,
-    /// Whether its pull requests get PR Environments.
-    #[serde(default)]
-    pub enabled: Option<bool>,
-    /// The Environment each PR Environment is a Branch of.
+    /// The Environment each preview copies.
     #[serde(default)]
     pub start_from: Option<EnvironmentName>,
-    /// What else each copies from it, by name; the repository's Services always are.
-    #[serde(default)]
-    pub copy: Option<Vec<NodeName>>,
-    /// Commands to run in its Own Copies before they first deploy.
-    #[serde(default)]
-    pub setup: Option<Vec<SetupCommand>>,
-    /// Remove a PR Environment when its pull request closes.
-    #[serde(default)]
-    pub remove_on_close: Option<bool>,
-    /// Make PR Environments for bots' pull requests too.
-    #[serde(default)]
-    pub include_bots: Option<bool>,
     /// The preview rule a Device or a passkey signed for these pull requests: each then gets
     /// a preview of the start-from Environment, its Parent, on one Server.
     #[serde(default)]
@@ -190,33 +175,12 @@ pub struct PrPlan {
     /// The GitHub App installation its Services deploy through.
     #[ts(type = "number")]
     pub installation_id: u64,
-    pub enabled: bool,
     /// None until picked, or once that Environment is gone.
     pub start_from: Option<EnvironmentName>,
-    pub copy: Vec<NodeName>,
-    pub setup: Vec<SetupCommand>,
-    pub remove_on_close: bool,
-    pub include_bots: bool,
     /// Its preview rule, when one was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub preview: Option<PreviewPlan>,
-    /// Its pull requests with a PR Environment in the Project, not being closed.
-    pub open: Vec<OpenPullRequest>,
-}
-
-/// A pull request with a PR Environment, or one waiting for a member to approve it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct OpenPullRequest {
-    pub number: PullRequestNumber,
-    /// Empty until Cloud reports its facts.
-    pub title: String,
-    pub author: String,
-    /// None until Cloud reports its facts.
-    pub head: Option<CommitSha>,
-    pub standing: Standing,
-    /// None until a member approves it.
-    pub environment: Option<EnvironmentName>,
 }
 
 /// Whether a pull request's head deploys. Only a member's pull request from the
@@ -421,16 +385,6 @@ impl Record {
     }
 }
 
-/// Deploy a pull request's head, which needed approval: this head only.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct ApprovePullRequest {
-    pub repository_id: RepositoryId,
-    pub number: PullRequestNumber,
-    /// The head the approver saw: refused once the pull request moved on.
-    pub head: CommitSha,
-}
-
 /// A pull request's PR Environments and previews.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -467,85 +421,9 @@ pub struct PrEnvironment {
 /// A plan as stored, by Environment ID and Service lineage.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Stored {
-    enabled: bool,
     start_from: Option<EnvironmentId>,
-    copy: Vec<String>,
-    setup: Vec<Setup>,
-    remove_on_close: bool,
-    include_bots: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<preview::StoredPreview>,
-}
-
-/// The repository's pull requests with a PR Environment in the Project, not being
-/// closed, then the others a member approves: waiting, or approved but not yet made.
-fn open_in(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    (project, plan): (&crate::id::ProjectId, &Stored),
-    repository_id: RepositoryId,
-) -> Result<Vec<OpenPullRequest>, RpcError> {
-    let rows = tx.query(
-        &format!(
-            "SELECT p.number, e.name, p.environment_id FROM config_pr_environment p \
-             JOIN config_environment e ON e.id = p.environment_id \
-             JOIN config_environment_branch b ON b.environment_id = p.environment_id \
-             WHERE e.project_id = ?1 AND p.repository_id = ?2 AND {} ORDER BY p.number",
-            mark::unmarked("b.environment_id")
-        ),
-        &[project.as_str().into(), repository_id.into()],
-    )?;
-    let mut open = Vec::new();
-    for row in rows {
-        let number: PullRequestNumber = row.number(0, "pull request")?;
-        let environment = row.parse::<EnvironmentName>(1, "Environment name")?;
-        let record = record(tx, who, repository_id, number)?;
-        open.push(OpenPullRequest {
-            number,
-            title: record
-                .as_ref()
-                .map(|r| r.facts.title.clone())
-                .unwrap_or_default(),
-            author: record
-                .as_ref()
-                .map(|r| r.facts.author.clone())
-                .unwrap_or_default(),
-            head: record.as_ref().map(|r| r.facts.head.clone()),
-            standing: record.map_or(Standing::NeedsApproval, |r| r.phase.standing()),
-            environment: Some(environment),
-        });
-    }
-    if !plan.enabled || plan.start_from.is_none() {
-        return Ok(open);
-    }
-    let rows = tx.query(
-        &format!(
-            "SELECT number, {RECORD} FROM config_pull_request \
-             WHERE organization_id = ?1 AND repository_id = ?2 AND updated <> '' \
-             AND merged IS NULL ORDER BY number"
-        ),
-        &[who.organization.as_str().into(), repository_id.into()],
-    )?;
-    for row in rows {
-        let number: PullRequestNumber = row.number(0, "pull request")?;
-        let Record { facts, phase } = Record::read(&row, 1)?;
-        let standing = phase.standing();
-        let waiting = matches!(phase, Phase::Open { .. })
-            && !(facts.bot && !plan.include_bots)
-            && standing != Standing::Trusted
-            && !open.iter().any(|listed| listed.number == number);
-        if waiting {
-            open.push(OpenPullRequest {
-                number,
-                title: facts.title,
-                author: facts.author,
-                head: Some(facts.head),
-                standing,
-                environment: None,
-            });
-        }
-    }
-    Ok(open)
 }
 
 /// The pull request's row; none before Cloud first reported it.
@@ -949,10 +827,6 @@ pub(crate) fn pull_request(
         repository_id,
         number,
     };
-    let members = trusted.members.as_deref();
-    let refused = !before
-        .as_ref()
-        .is_some_and(|before| before.phase.admits(&event.head, &before.facts, members));
     let before = before.as_ref().map(Record::facts);
     if !fresh && first_merge.is_none() {
         // Older than what the Store holds: never undo a newer fact.
@@ -992,10 +866,10 @@ pub(crate) fn pull_request(
     // Closed or merged, it closes, whichever event told of the merge first. Only
     // newer facts reopen it, and never once merged.
     if !matches!(phase, Phase::Open { .. }) {
-        for (environment, project) in &current {
-            let plan = load(tx, project, event.repository_id)?.unwrap_or_else(off);
-            // A preview closes in `preview::reconcile`, by what it opened as.
-            if plan.remove_on_close && preview::of(tx, environment)?.is_none() {
+        for (environment, _) in &current {
+            // A preview closes in `preview::reconcile`, by what it opened as. A PR
+            // Environment from before previews closes with its pull request.
+            if preview::of(tx, environment)?.is_none() {
                 let because = crate::removal::mark::Closed::PullRequest;
                 crate::removal::close(tx, who, environment, because, &mut automated)?;
             }
@@ -1005,105 +879,12 @@ pub(crate) fn pull_request(
             let target = crate::removal::Target::Environment(environment.clone());
             crate::removal::mark::clear_tombstone(tx, &target)?;
         }
-        let admits = phase.admits(&event.head, event, members);
-        let at = Opening {
-            event,
-            admits,
-            trusted,
-        };
-        open(tx, who, &at, &mut automated)?;
-        // A push it refused before the author proved a member never comes again.
-        if refused && admits {
-            for (environment, _) in &current {
-                crate::automation::deploy_head(
-                    tx,
-                    who,
-                    environment,
-                    event,
-                    trusted,
-                    &mut automated,
-                )?;
-            }
-        }
     }
     preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
     let has_environments = !current.is_empty() || !automated.admitted.is_empty();
     if has_environments && !automated.checks.contains(&reported) {
         automated.checks.push(reported);
     }
-    Ok(automated)
-}
-
-/// A member approved the pull request's head: make its PR Environments and deploy
-/// that head, once. Approving it again only makes what an earlier one couldn't.
-pub(crate) fn approve(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    approval: &ApprovePullRequest,
-    trusted: &Trusted,
-) -> Result<Automated, RpcError> {
-    let (repository_id, number) = (approval.repository_id, approval.number);
-    lock(tx, who, repository_id, number)?;
-    let Some(record) = record(tx, who, repository_id, number)? else {
-        return Err(error::not_found(
-            format!("No pull request #{number} in this repository"),
-            json!({}),
-        ));
-    };
-    if !matches!(record.phase, Phase::Open { .. }) {
-        return Err(error::conflict("This pull request is closed", json!({})));
-    }
-    if *record.phase.head() != approval.head {
-        return Err(error::conflict(
-            "This pull request has a newer commit. Approve that one.",
-            json!({ "head": record.phase.head() }),
-        ));
-    }
-    let event = record.facts();
-    let plans = preview::lock_plans(tx, who, Some(repository_id))?;
-    let current = current(tx, who, repository_id, number)?;
-    let previews = preview::Locked::of(tx, who, plans)?;
-    let mut touched: Vec<EnvironmentId> = current.iter().map(|(id, _)| id.clone()).collect();
-    touched.extend(start_froms(tx, who, repository_id)?);
-    touched.extend(previews.ids());
-    scope::lock_all(tx, touched)?;
-    let pr = PullRequestRef {
-        repository_id,
-        number,
-    };
-    let first = !record
-        .phase
-        .admits(&approval.head, &record.facts, trusted.members.as_deref());
-    let phase = match first {
-        true => record.phase.standing_as(OpenStanding::ApprovedHead),
-        false => record.phase,
-    };
-    write_phase(tx, who, &pr, &phase)?;
-    let mut automated = Automated::default();
-    let at = Opening {
-        event: &event,
-        admits: true,
-        trusted,
-    };
-    open(tx, who, &at, &mut automated)?;
-    // A preview of a pull request that isn't a member's own deploys only a commit a
-    // person approved with a key the Servers trust, as `deploy_preview` takes it.
-    if first {
-        for (environment, _) in &current {
-            if preview::of(tx, environment)?.is_none() {
-                crate::automation::deploy_head(
-                    tx,
-                    who,
-                    environment,
-                    &event,
-                    trusted,
-                    &mut automated,
-                )?;
-            }
-        }
-    }
-    preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
-    automated.checks.push(pr);
     Ok(automated)
 }
 
@@ -1228,78 +1009,17 @@ fn current(
         .collect()
 }
 
-/// A pull request's PR Environments open from its facts, as it stands.
-struct Opening<'a> {
-    event: &'a PullRequest,
-    /// Whether its head deploys.
-    admits: bool,
-    trusted: &'a Trusted,
-}
-
-/// Make a PR Environment in every Project whose plan is on and has none yet.
-fn open(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    at: &Opening<'_>,
-    automated: &mut Automated,
-) -> Result<(), RpcError> {
-    let Opening {
-        event,
-        admits,
-        trusted,
-    } = *at;
-    let current = current(tx, who, event.repository_id, event.number)?;
-    let rows = tx.query(
-        "SELECT project_id, plan FROM config_pr_plan \
-         WHERE organization_id = ?1 AND repository_id = ?2 ORDER BY project_id",
-        &[who.organization.as_str().into(), event.repository_id.into()],
-    )?;
-    for row in rows {
-        let project = row.parse::<crate::id::ProjectId>(0, "Project ID")?;
-        let plan: Stored = row.json(1, "PR plan")?;
-        // A preview opens only in `preview::reconcile`, which holds the cap.
-        if !plan.enabled
-            || plan.preview.is_some()
-            || (event.bot && !plan.include_bots)
-            || current.iter().any(|(_, has)| *has == project)
-        {
-            continue;
-        }
-        let Some(start) = plan
-            .start_from
-            .as_ref()
-            .map(|id| start_from(tx, id))
-            .transpose()?
-            .flatten()
-        else {
-            continue;
-        };
-        let deployed = if !admits {
-            Ok(Some(automation::Deploy::NeedsApproval))
-        } else if trusted.runnable().is_err() {
-            Ok(Some(automation::Deploy::NoServers))
-        } else {
-            crate::storage::attempt(tx, |tx| {
-                create(tx, who, &start, &plan, (event, trusted, None), None)
-            })
-        };
-        automation::record(&start.summary.id, deployed, automated)?;
-    }
-    Ok(())
-}
-
-/// Make the pull request's PR Environment from `start` and admit its first
-/// Deployment, of the head `approval` approved when it carries one. None when no Service
-/// of `start` deploys from the repository.
+/// Make the pull request's preview from `start` and admit its first Deployment, of the
+/// head `approval` approved when it carries one. None when no Service of `start` deploys
+/// from the repository.
 fn create(
     tx: &mut dyn Tx,
     who: &Actor,
     start: &Environment,
-    plan: &Stored,
-    (event, trusted, preview): (&PullRequest, &Trusted, Option<&PreviewNamespace>),
+    (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
     approval: Option<&Signed<CommitApproval>>,
 ) -> Result<Option<automation::Deploy>, RpcError> {
-    let Some(made) = make(tx, who, start, plan, (event, trusted, preview))? else {
+    let Some(made) = make(tx, who, start, (event, trusted, preview))? else {
         return Ok(None);
     };
     let Made {
@@ -1382,69 +1102,41 @@ struct Made {
     cluster_domain: Option<crate::Hostname>,
 }
 
-/// Make the pull request's PR Environment from `start` and save its first revision. None
-/// when no Service of `start` deploys from the repository.
+/// Make the pull request's preview from `start` and save its first revision. None when no
+/// Service of `start` deploys from the repository.
 fn make(
     tx: &mut dyn Tx,
     who: &Actor,
     start: &Environment,
-    plan: &Stored,
-    (event, trusted, preview): (&PullRequest, &Trusted, Option<&PreviewNamespace>),
+    (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
 ) -> Result<Option<Made>, RpcError> {
     let working = &start.working;
     let ours = |source: &ServiceSource| source.builds_repository(event.repository_id.get());
-    let mut copy: Vec<NodeName> = working
+    if !working
         .services
         .iter()
-        .filter(|service| ours(&service.config.source))
-        .filter_map(|service| branch::node_of(working, &service.lineage_id))
-        .collect();
-    if copy.is_empty() {
+        .any(|service| ours(&service.config.source))
+    {
         return Ok(None);
     }
     // A preview copies all of it, so nothing it runs reads the start-from's own data,
     // and seeds nothing: its databases start empty.
-    let lineages: Vec<&String> = match preview {
-        Some(_) => (working.services.iter().map(|service| &service.lineage_id))
-            .chain(
-                working
-                    .volumes
-                    .iter()
-                    .map(|volume| &volume.resource_lineage_id),
-            )
-            .chain(
-                working
-                    .configs
-                    .iter()
-                    .map(|config| &config.resource_lineage_id),
-            )
-            .collect(),
-        None => plan.copy.iter().collect(),
-    };
-    for lineage in lineages {
-        if let Some(name) = branch::node_of(working, lineage)
-            && !copy.contains(&name)
-        {
-            copy.push(name);
-        }
-    }
-    let setup = plan
-        .setup
-        .iter()
-        .filter(|_| preview.is_none())
-        .filter_map(|setup| {
-            // Setup Commands for Services it doesn't copy are left out.
-            let Some(NodeName::Service(service)) = branch::node_of(working, &setup.lineage) else {
-                return None;
-            };
-            copy.contains(&NodeName::Service(service.clone())).then(|| {
-                Ok(SetupCommand {
-                    service,
-                    command: setup.command.clone(),
-                })
-            })
-        })
-        .collect::<Result<Vec<_>, RpcError>>()?;
+    let lineages = (working.services.iter().map(|service| &service.lineage_id))
+        .chain(
+            working
+                .volumes
+                .iter()
+                .map(|volume| &volume.resource_lineage_id),
+        )
+        .chain(
+            working
+                .configs
+                .iter()
+                .map(|config| &config.resource_lineage_id),
+        );
+    let copy: Vec<NodeName> = lineages
+        .filter_map(|lineage| branch::node_of(working, lineage))
+        .collect();
     // Generated domains expand under the Cluster Domain of the start-from's last
     // Deploy. A PR Environment that Cluster Domain can't serve, or that its Deploy
     // refuses, isn't made: the caller rolls it back.
@@ -1464,15 +1156,12 @@ fn make(
             name,
             copy,
             live: Vec::new(),
-            setup,
             keep: false,
             fix: None,
         },
         trusted,
     )?;
-    if let Some(preview) = preview {
-        preview::reserve(tx, who, &id, preview)?;
-    }
+    preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
     scope::save_working(tx, &mut environment, trusted)?;

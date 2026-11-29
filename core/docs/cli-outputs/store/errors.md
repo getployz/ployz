@@ -74,7 +74,7 @@ $ ployz completion tcsh
 
 stderr:
 ```
-error: invalid value 'tcsh' for '<shell>'
+error: invalid value '<VALUE>' for '<shell>'
   [possible values: bash, elvish, fish, powershell, zsh]
 
   tip: a similar value exists: 'zsh'
@@ -122,7 +122,6 @@ stderr:
 ```
 error: unexpected argument '--bogus' found
 
-  tip: to pass '--bogus' as a value, use '-- --bogus'
 
 Usage: ployz get [OPTIONS] [path]
 
@@ -138,7 +137,7 @@ $ ployz --json get --bogus
 
 stdout:
 ```
-{"error":{"cause":[],"code":"invalid_argument","details":null,"message":"unexpected argument '--bogus' found\n\n  tip: to pass '--bogus' as a value, use '-- --bogus'\n\nUsage: ployz get [OPTIONS] [path]\n\nFor more information, try '--help'."}}
+{"error":{"cause":[],"code":"invalid_argument","details":null,"message":"unexpected argument '--bogus' found\n\n\nUsage: ployz get [OPTIONS] [path]\n\nFor more information, try '--help'."}}
 ```
 
 ### unknown subcommand
@@ -150,7 +149,7 @@ $ ployz project frobnicate
 
 stderr:
 ```
-error: unrecognized subcommand 'frobnicate'
+error: unrecognized subcommand '<WORD>'
 
 Usage: ployz project [OPTIONS] [COMMAND]
 
@@ -166,7 +165,7 @@ $ ployz stauts
 
 stderr:
 ```
-error: unrecognized subcommand 'stauts'
+error: unrecognized subcommand '<WORD>'
 
   tip: a similar subcommand exists: 'status'
 
@@ -204,21 +203,6 @@ error: the following required arguments were not provided:
   <PATH=VALUE>...
 
 Usage: ployz set --secret --from-env-file <FILE> <PATH=VALUE>...
-
-For more information, try '--help'.
-```
-
-### invalid enum value
-
-```console
-$ ployz env pr --bots maybe
-# exit 2
-```
-
-stderr:
-```
-error: invalid value 'maybe' for '--bots <BOOL>'
-  [possible values: true, false]
 
 For more information, try '--help'.
 ```
@@ -325,7 +309,7 @@ Deploying #1 of shop/production
 ───────────────
 3 not attempted
 error: No Server is enrolled in this Organization.
-retry: ployz deploy --project shop --env production
+retry: ployz deploy --project shop
 ```
 
 ### service restart without a cluster

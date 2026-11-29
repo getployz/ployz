@@ -3,7 +3,7 @@
     reason = "Fixed test fixtures use indexing; missing entries must fail the test."
 )]
 //! Branches through the Store's interface only, on SQLite and on Postgres (see
-//! `backend`): Own Copies and Live Nodes, Setup Commands, Own Copy of a Live Node,
+//! `backend`): Own Copies and Live Nodes, Own Copy of a Live Node,
 //! Keep and fixing a failed Deployment. None of it needs a Server until
 //! something deploys.
 
@@ -16,7 +16,7 @@ use ployz_store::{
     DiffQuery, Discard, DomainName, DomainsQuery, Edit, EnvironmentId, EnvironmentName,
     EnvironmentRef, KeepBranch, LiveNode, Mount, OrganizationId, ProjectId, ProjectName,
     PutConfigFile, RunEvidence, RunnerId, SealedNamesQuery, ServiceLineageId, ServiceQuery,
-    SettingPath, SetupCommand, Trusted, VolumeId, VolumeName,
+    SettingPath, Trusted, VolumeId, VolumeName,
 };
 use serde_json::{Value, json};
 
@@ -143,7 +143,6 @@ fn branch(name: &str, from: &str, copy: &[&str]) -> CreateBranch {
         name: EnvironmentName::parse(name).unwrap(),
         copy: copy.iter().map(|name| node(name)).collect(),
         live: Vec::new(),
-        setup: Vec::new(),
         keep: false,
         fix: None,
     }
@@ -277,7 +276,7 @@ fn deploy_leaving(
     claimed.input
 }
 
-/// A Service's resolved environment and Setup Commands in a claimed lowering input.
+/// A Service's resolved environment in a claimed lowering input.
 fn snapshot<'input>(input: &'input Value, service_id: &str) -> &'input Value {
     input["snapshots"]
         .as_array()
@@ -304,10 +303,6 @@ fn a_branch_of_an_undeployed_parent_copies_what_it_uses_with_secrets_and_credent
     let (store, who) = shop();
     let mut create = branch("fix-web", "production", &["web"]);
     create.keep = true;
-    create.setup = vec![SetupCommand {
-        service: ServiceName::parse("web").unwrap(),
-        command: "  pnpm db:seed ".into(),
-    }];
     let made = store.write(&who, &create).unwrap();
     // A replay returns the same; the ID with another body is a conflict.
     assert_eq!(store.write(&who, &create).unwrap(), made);
@@ -349,13 +344,6 @@ fn a_branch_of_an_undeployed_parent_copies_what_it_uses_with_secrets_and_credent
         values(&store, &who, "fix-web", "db")["mounts"],
         json!({ "data": "/var/lib/postgresql" })
     );
-    assert_eq!(
-        made.branch.setup,
-        [SetupCommand {
-            service: ServiceName::parse("web").unwrap(),
-            command: "pnpm db:seed".into()
-        }]
-    );
     assert!(made.branch.kept && made.branch.live.is_empty());
     assert_eq!(made.branch.parent.as_str(), "production");
     // Each copy has its Node Introduction: all three are created by the next Deploy.
@@ -369,30 +357,15 @@ fn a_branch_of_an_undeployed_parent_copies_what_it_uses_with_secrets_and_credent
         .unwrap();
     assert_eq!(diff.changes.len(), 3);
 
-    // Deploying it carries the credential and web's Setup Command. The secret was
+    // Deploying it carries the credential. The secret was
     // sealed for production, so it arrives Not set here and never reaches the env.
     let input = deploy(&store, &who, "fix-web", 1, false);
     let web_id = id_of(&store, &who, "fix-web", "web");
-    let db_id = id_of(&store, &who, "fix-web", "db");
     assert_eq!(snapshot(&input, &web_id)["resolvedEnv"].get("TOKEN"), None);
     assert_eq!(
         snapshot(&input, &web_id)["resolvedEnv"]["DB_URL"],
         "db.internal"
     );
-    assert_eq!(
-        snapshot(&input, &web_id)["setupCommands"],
-        json!(["pnpm db:seed"])
-    );
-    assert_eq!(snapshot(&input, &db_id)["setupCommands"], json!([]));
-    // Setup Commands run until the copy first deploys.
-    let input = deploy(&store, &who, "fix-web", 2, true);
-    assert_eq!(
-        snapshot(&input, &web_id)["setupCommands"],
-        json!(["pnpm db:seed"])
-    );
-    set(&store, &who, "fix-web", &[("web.replicas", json!(2))]);
-    let input = deploy(&store, &who, "fix-web", 3, true);
-    assert_eq!(snapshot(&input, &web_id)["setupCommands"], json!([]));
 }
 
 #[test]
@@ -625,23 +598,6 @@ fn a_branch_is_refused_before_anything_is_written() {
     assert_eq!(
         code(store.write(&who, &branch("stray", "production", &["nope"]))),
         RpcErrorCode::NotFound
-    );
-    let mut stray = branch("stray", "production", &["db"]);
-    stray.setup = vec![SetupCommand {
-        service: ServiceName::parse("web").unwrap(),
-        command: "seed".into(),
-    }];
-    assert_eq!(
-        code(store.write(&who, &stray)),
-        RpcErrorCode::InvalidArgument
-    );
-    stray.setup = vec![SetupCommand {
-        service: ServiceName::parse("db").unwrap(),
-        command: "x".repeat(2001),
-    }];
-    assert_eq!(
-        code(store.write(&who, &stray)),
-        RpcErrorCode::InvalidArgument
     );
     // Only a Branch updates, copies or is kept.
     let keep = KeepBranch {
@@ -1124,474 +1080,6 @@ fn a_branch_plan_presses_uses_for_all_when_everything_is_what_web_uses() {
     }
     // Picks that match no preset press none.
     assert_eq!(plan(None, &["db"]), (Value::Null, json!(["only", "uses"])));
-}
-
-#[test]
-fn a_branch_naming_no_setup_runs_its_parents_defaults_for_what_it_copies() {
-    let (store, who) = shop();
-    let setup = |service: &str, command: &str| SetupCommand {
-        service: ServiceName::parse(service).unwrap(),
-        command: command.into(),
-    };
-    // A Setup Command runs in a Service the Environment has.
-    let refused = store.write(
-        &who,
-        &ployz_store::SetBranchSetup {
-            environment: at("production"),
-            setup: vec![setup("web", "true"), setup("gone", "true")],
-        },
-    );
-    assert_eq!(code(refused), RpcErrorCode::NotFound);
-    let listed = store
-        .write(
-            &who,
-            &ployz_store::SetBranchSetup {
-                environment: at("production"),
-                setup: vec![setup("web", " pnpm db:seed ")],
-            },
-        )
-        .unwrap();
-    let production = listed
-        .environments
-        .iter()
-        .find(|listing| listing.name.as_str() == "production")
-        .unwrap();
-    assert_eq!(production.branch_setup.len(), 1);
-    for invalid in ["  ", "private\0value"] {
-        let refused = store
-            .write(
-                &who,
-                &ployz_store::SetBranchSetup {
-                    environment: at("production"),
-                    setup: vec![setup("web", invalid)],
-                },
-            )
-            .unwrap_err();
-        assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
-        assert!(!refused.message.contains("private"));
-    }
-
-    // Only what the Branch copies runs, and a Branch naming its own replaces them.
-    let made = store
-        .write(&who, &branch("fix-web", "production", &["web"]))
-        .unwrap();
-    assert_eq!(made.branch.setup, [setup("web", "pnpm db:seed")]);
-    let mut own = branch("fix-db", "production", &["db"]);
-    own.setup = vec![setup("db", "seed")];
-    let made = store.write(&who, &own).unwrap();
-    assert_eq!(made.branch.setup, [setup("db", "seed")]);
-}
-
-#[test]
-fn setup_is_a_reserved_service_name_and_an_older_service_named_setup_must_be_renamed() {
-    let dir = tempfile::tempdir().unwrap();
-    let url = backend::fresh_url(&dir);
-    let (store, who) = shop_on(ConfigStore::open(&url, backend::key()).unwrap());
-    let reserved = "setup is reserved: paths name a Branch's Setup Commands as setup.SERVICE";
-
-    let created = store
-        .write(
-            &who,
-            &CreateService {
-                id: ServiceLineageId::parse(uuid(9)).unwrap(),
-                environment: EnvironmentRef::default(),
-                name: ServiceName::parse("setup").unwrap(),
-                image: Some("busybox".into()),
-                template: None,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(created.code, RpcErrorCode::InvalidArgument);
-    assert_eq!(created.message, reserved);
-
-    let renamed = store
-        .write(
-            &who,
-            &ployz_store::RenameService {
-                environment: at("production"),
-                service: ServiceName::parse("db").unwrap(),
-                name: ServiceName::parse("setup").unwrap(),
-            },
-        )
-        .unwrap_err();
-    assert_eq!(renamed.message, reserved);
-
-    // A Service named setup from before the name was reserved.
-    backend::execute(
-        &url,
-        r#"UPDATE config_environment SET working = replace(replace(working, '"slug":"db"', '"slug":"setup"'), '"privateDns":"db"', '"privateDns":"setup"')"#,
-    );
-    let saved = store
-        .write_trusted(
-            &who,
-            &ployz_store::Publish {
-                id: None,
-                environment: at("production"),
-                version: None,
-                message: None,
-                accept_volume_loss: Vec::new(),
-                rule: None,
-            },
-            &Trusted {
-                approval: ployz_store::Approval::NotRequired,
-                ..Trusted::default()
-            },
-        )
-        .unwrap()
-        .saved
-        .unwrap();
-
-    // A Branch or a Sync never brings the name into another Environment.
-    let copied = store
-        .write(&who, &branch("fix-setup", "production", &["setup"]))
-        .unwrap_err();
-    assert_eq!(copied.message, reserved);
-    store
-        .write(
-            &who,
-            &ployz_store::CreateEnvironment {
-                id: EnvironmentId::parse(uuid(20)).unwrap(),
-                project: None,
-                name: EnvironmentName::parse("staging").unwrap(),
-                region: None,
-            },
-        )
-        .unwrap();
-    let offered = store
-        .read(
-            &who,
-            &ployz_store::SyncQuery {
-                from: at("production"),
-                into: Some(at("staging")),
-            },
-        )
-        .unwrap();
-    let synced = store
-        .write(
-            &who,
-            &ployz_store::SyncChanges {
-                from: at("production"),
-                into: Some(at("staging")),
-                close_after: false,
-                version: offered.version,
-                picks: None,
-                skip: Vec::new(),
-                values: std::collections::BTreeMap::new(),
-                id: None,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(synced.message, reserved);
-
-    let rename_first = "A Service in production is named setup, and setup.SERVICE now means \
-        a Branch's Setup Command; rename it first: \
-        ployz service rename setup NAME --env production --project shop";
-    let read = store
-        .read(
-            &who,
-            &ployz_store::EnvironmentQuery {
-                environment: at("production"),
-                path: Some(SettingPath::parse("setup.image").unwrap()),
-                all: false,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(read.message, rename_first);
-    let set = store
-        .write(
-            &who,
-            &Edit {
-                environment: at("production"),
-                expect: None,
-                changes: vec![Change::Set {
-                    path: SettingPath::parse("setup.web").unwrap(),
-                    value: json!("pnpm db:seed"),
-                }],
-            },
-        )
-        .unwrap_err();
-    assert_eq!(set.message, rename_first);
-
-    // Renaming it away is allowed, and setup.SERVICE paths work again.
-    store
-        .write(
-            &who,
-            &ployz_store::RenameService {
-                environment: at("production"),
-                service: ServiceName::parse("setup").unwrap(),
-                name: ServiceName::parse("db").unwrap(),
-            },
-        )
-        .unwrap();
-    let read = store
-        .read(
-            &who,
-            &ployz_store::EnvironmentQuery {
-                environment: at("production"),
-                path: Some(SettingPath::parse("setup.web").unwrap()),
-                all: false,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(read.message, "production is not a Branch");
-
-    // Restoring the saved Service name setup is refused, though db still holds
-    // setup as its Private DNS name.
-    let restore = |accept_overwrite, version| ployz_store::StageHistory {
-        environment: at("production"),
-        revision: saved,
-        action: ployz_store::HistoryAction::Restore,
-        change: None,
-        version,
-        accept_overwrite,
-    };
-    let preview = store.read(
-        &who,
-        &ployz_store::HistoryPreviewQuery {
-            environment: at("production"),
-            revision: saved,
-            action: ployz_store::HistoryAction::Restore,
-            change: None,
-        },
-    );
-    let restored = match preview {
-        Ok(preview) => store
-            .write(&who, &restore(true, preview.version))
-            .unwrap_err(),
-        Err(refused) => refused,
-    };
-    assert_eq!(restored.message, reserved);
-
-    // Nor is discarding back to it.
-    let discarded = store
-        .write(
-            &who,
-            &ployz_store::Discard {
-                environment: at("production"),
-                target: Some(ployz_store::DiscardTarget::Saved),
-                path: None,
-                version: None,
-            },
-        )
-        .unwrap_err();
-    assert!(
-        discarded.message.contains(reserved),
-        "{}",
-        discarded.message
-    );
-    let names = store
-        .read(
-            &who,
-            &ployz_store::ServicesQuery {
-                environment: at("production"),
-            },
-        )
-        .unwrap()
-        .services
-        .into_iter()
-        .map(|listing| listing.service.name.to_string())
-        .collect::<Vec<_>>();
-    assert!(!names.contains(&"setup".to_owned()), "{names:?}");
-}
-
-#[test]
-fn a_branchs_own_setup_command_is_read_set_and_unset_at_setup_service() {
-    let (store, who) = shop();
-    let path = |path: &str| SettingPath::parse(path).unwrap();
-    let edit = |environment: &str, change: Change| {
-        store.write(
-            &who,
-            &Edit {
-                environment: at(environment),
-                expect: None,
-                changes: vec![change],
-            },
-        )
-    };
-    let get = |environment: &str, at_path: Option<&str>| {
-        store.read(
-            &who,
-            &ployz_store::EnvironmentQuery {
-                environment: at(environment),
-                path: at_path.map(path),
-                all: false,
-            },
-        )
-    };
-    let pending = || {
-        store
-            .read(
-                &who,
-                &DiffQuery {
-                    environment: at("fix-web"),
-                },
-            )
-            .unwrap()
-            .setup
-    };
-    let setup = |command: &str| SetupCommand {
-        service: ServiceName::parse("web").unwrap(),
-        command: command.into(),
-    };
-    assert_eq!(path("setup.WEB").to_string(), "setup.web");
-
-    let mut create = branch("fix-web", "production", &["web"]);
-    create.setup = vec![setup("exit 7")];
-    store.write(&who, &create).unwrap();
-    let web_id = id_of(&store, &who, "fix-web", "web");
-
-    // get and diff show it before it runs.
-    let read = get("fix-web", Some("setup.web")).unwrap();
-    assert_eq!(
-        texts(
-            &read
-                .settings
-                .iter()
-                .map(|row| &row.path)
-                .collect::<Vec<_>>()
-        ),
-        ["setup.web"]
-    );
-    assert_eq!(read.settings[0].value, json!("exit 7"));
-    assert_eq!(read.settings[0].apply, ployz_store::Apply::Immediate);
-    let whole = get("fix-web", None).unwrap();
-    assert!(
-        whole
-            .settings
-            .iter()
-            .any(|row| row.path == path("setup.web"))
-    );
-    assert!(
-        !whole
-            .settings
-            .iter()
-            .any(|row| row.path == path("setup.db"))
-    );
-    assert_eq!(pending(), [setup("exit 7")]);
-
-    // A failed Deploy runs it again, so fixing it takes effect at once, unstaged.
-    let input = deploy(&store, &who, "fix-web", 1, false);
-    assert_eq!(
-        snapshot(&input, &web_id)["setupCommands"],
-        json!(["exit 7"])
-    );
-    let edited = edit(
-        "fix-web",
-        Change::Set {
-            path: path("setup.web"),
-            value: json!(" pnpm db:seed "),
-        },
-    )
-    .unwrap();
-    assert_eq!(texts(&edited.immediate), ["setup.web"]);
-    assert!(edited.staged.is_empty());
-    assert_eq!(pending(), [setup("pnpm db:seed")]);
-    let input = deploy(&store, &who, "fix-web", 2, false);
-    assert_eq!(
-        snapshot(&input, &web_id)["setupCommands"],
-        json!(["pnpm db:seed"])
-    );
-
-    // Unset drops it; a second unset changes nothing.
-    let unset = || {
-        edit(
-            "fix-web",
-            Change::Unset {
-                path: path("setup.web"),
-            },
-        )
-        .unwrap()
-    };
-    assert_eq!(texts(&unset().immediate), ["setup.web"]);
-    assert!(unset().immediate.is_empty());
-    assert!(pending().is_empty());
-    assert_eq!(
-        get("fix-web", Some("setup.web")).unwrap().settings[0].value,
-        Value::Null
-    );
-    let input = deploy(&store, &who, "fix-web", 3, false);
-    assert_eq!(snapshot(&input, &web_id)["setupCommands"], json!([]));
-
-    // Once web deploys, a new one won't run, and get says so.
-    edit(
-        "fix-web",
-        Change::Set {
-            path: path("setup.web"),
-            value: json!("true"),
-        },
-    )
-    .unwrap();
-    deploy(&store, &who, "fix-web", 4, true);
-    assert!(pending().is_empty());
-    let note = get("fix-web", Some("setup.web")).unwrap().settings[0]
-        .note
-        .clone();
-    assert_eq!(
-        note.as_deref(),
-        Some("web has deployed in fix-web, so setup.web won't run")
-    );
-
-    // Only a Branch has one, of a Service it has; it isn't staged, so there is no discard.
-    let refused = |result: Result<_, ployz_core::RpcError>| {
-        let error = result.map(|_: ployz_store::Edited| ()).unwrap_err();
-        (error.code, error.message)
-    };
-    assert_eq!(
-        refused(edit(
-            "production",
-            Change::Set {
-                path: path("setup.web"),
-                value: json!("true"),
-            },
-        )),
-        (
-            RpcErrorCode::InvalidArgument,
-            "production is not a Branch".into()
-        )
-    );
-    assert_eq!(
-        code(get("production", Some("setup.web"))),
-        RpcErrorCode::InvalidArgument
-    );
-    assert!(
-        !get("production", None)
-            .unwrap()
-            .settings
-            .iter()
-            .any(|row| row.path.to_string().starts_with("setup."))
-    );
-    assert_eq!(
-        code(edit(
-            "fix-web",
-            Change::Set {
-                path: path("setup.nosuch"),
-                value: json!("true"),
-            },
-        )),
-        RpcErrorCode::NotFound
-    );
-    assert_eq!(
-        code(edit(
-            "fix-web",
-            Change::Set {
-                path: path("setup.web"),
-                value: json!(3),
-            },
-        )),
-        RpcErrorCode::InvalidArgument
-    );
-    assert_eq!(
-        code(store.write(
-            &who,
-            &ployz_store::Discard {
-                environment: at("fix-web"),
-                target: None,
-                path: Some(path("setup.web")),
-                version: None,
-            },
-        )),
-        RpcErrorCode::InvalidArgument
-    );
 }
 
 #[test]

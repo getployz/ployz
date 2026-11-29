@@ -136,7 +136,6 @@ fn refuse_reserved(name: &str) -> Result<(), RpcError> {
     let paths = match name {
         "volumes" => "Volumes as volumes.NAME",
         "configs" => "Configs as configs.NAME",
-        "setup" => "a Branch's Setup Commands as setup.SERVICE",
         _ => return Ok(()),
     };
     Err(error::invalid(

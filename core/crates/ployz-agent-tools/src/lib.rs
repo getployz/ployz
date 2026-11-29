@@ -110,7 +110,6 @@ tools! {
     deployment::DeploymentRetry,
     deployment::DeploymentStart,
     deployment::DeploymentCancel,
-    environment::EnvironmentPr,
     environment::EnvironmentProtect,
     environment::EnvironmentRegion,
     environment::EnvironmentSetup,
