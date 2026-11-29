@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, commit_approval_body, install_key, passkey_join_step, preview_rule_body, private_access_approval_body, source_need, trash_approval_body, version_steps } from './generated/config-wasm.mjs';
+import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_code, passkey_join_step, preview_rule_body, private_access_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, source_need, trash_approval_body, version_steps } from './generated/config-wasm.mjs';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, issued_at: terms.issued_at, signer: terms.signer })));
@@ -38,4 +38,29 @@ export function sourceNeed(view) {
 
 export function installKey(passkey) {
   return install_key(JSON.stringify(passkey));
+}
+
+// A JS string may hold a lone surrogate, which no Rust string can: UTF-8 would seal U+FFFD in its place.
+export function sealedValueProblem(key, value) {
+  return value.isWellFormed() ? sealed_value_problem(key, value) ?? null : "A value can't hold an unpaired surrogate.";
+}
+
+export function sealValue(recipient, identity, key, plaintext) {
+  return JSON.parse(seal_value(JSON.stringify({ recipient, identity, key, plaintext })));
+}
+
+export function sealPlatform(cluster, purpose, plaintext) {
+  return seal_platform(JSON.stringify({ cluster, purpose, plaintext }));
+}
+
+export function sealLogin(cluster, host, login) {
+  return JSON.parse(seal_login(JSON.stringify({ cluster, host, login })));
+}
+
+export function deviceCode(key) {
+  return device_code(key);
+}
+
+export function passkeyCode(key) {
+  return passkey_code(JSON.stringify(key));
 }

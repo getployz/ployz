@@ -24,7 +24,6 @@ pub mod hex;
 mod hint;
 mod host_config;
 pub mod host_preparation;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod hpke_suite;
 mod image_name;
 pub mod labels;

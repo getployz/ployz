@@ -590,9 +590,7 @@ pub(crate) fn text_parts(
     Ok((template.parts, fingerprint))
 }
 
-/// The longest `KEY=value` string Linux passes a program, with its closing NUL:
-/// `MAX_ARG_STRLEN`. A Container given a longer one never starts.
-pub(crate) const MAX_ENV_STRING: usize = 128 * 1024;
+pub(crate) use ployz_core::MAX_ENV_STRING;
 
 pub(crate) const TOO_LONG: &str = "too long for a Container's environment: Linux passes at most 128 KiB per variable, name included";
 
