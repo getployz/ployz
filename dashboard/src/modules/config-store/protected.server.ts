@@ -83,5 +83,5 @@ export const unprotectAsked = Effect.fn("ConfigStore.unprotectAsked")(function* 
     preview: { project: command.environment.project ?? null, environment: environment.name, protected: false, protection: environment.protections },
     effects: [{ kind: "unprotects_environment", name: environment.name, node: environment.id, path: `${environment.name}.protected` }],
   } satisfies OperationAsked;
-  return { asked, command: decided };
+  return { asked, command: decided, place: { environmentId: environment.id, project: project.name, environment: environment.name, namespace: null } };
 });

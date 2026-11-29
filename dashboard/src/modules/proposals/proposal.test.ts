@@ -1,6 +1,6 @@
 import type { MachineId } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
-import { stepLoss, stepTitle } from "./proposal";
+import { stepLosses, stepTitle } from "./proposal";
 
 const stop = { verb: "stop" as const, service: "web", only: null, namespace: "shop-prod-a1b2", runtime: "web" };
 const start = { ...stop, verb: "start" as const };
@@ -18,11 +18,19 @@ describe("stepTitle", () => {
   });
 });
 
-describe("stepLoss", () => {
+describe("stepLosses", () => {
   it("names what a stop or restart takes away, and nothing for a start", () => {
-    expect(stepLoss(stop)).toMatchObject({ name: "web" });
-    expect(stepLoss({ ...stop, verb: "restart" })).toMatchObject({ name: "web" });
-    expect(stepLoss(renamed)?.name).toContain("web-old");
-    expect(stepLoss(start)).toBeNull();
+    expect(stepLosses(stop)).toMatchObject([{ name: "web" }]);
+    expect(stepLosses({ ...stop, verb: "restart" })).toMatchObject([{ name: "web" }]);
+    expect(stepLosses(renamed)[0]?.name).toContain("web-old");
+    expect(stepLosses(start)).toEqual([]);
+  });
+
+  it("says a Save's losses land with the next Deploy, and an operation's when it runs", () => {
+    const effect = { kind: "removes_service" as const, name: "web", node: "web", path: "services.web" };
+    const save = { verb: "call" as const, call: { write: { command: "publish" as const, environment: { project: "shop", environment: "production" }, version: null } }, title: "Save shop/production", effects: [effect], digest: "1:abc" };
+    const forget = { verb: "call" as const, call: { command: "x", input: null }, title: "Forget fra-1", effects: [effect], digest: "forget:abc" };
+    expect(stepLosses(save)).toMatchObject([{ verb: "Next deploy removes service", name: "web" }]);
+    expect(stepLosses(forget)).toMatchObject([{ verb: "Removes service", name: "web" }]);
   });
 });

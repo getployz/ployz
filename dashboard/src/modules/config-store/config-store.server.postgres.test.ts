@@ -13,6 +13,9 @@ import type { PolarService } from "#/modules/billing/polar-provider.server";
 import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fixture";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { runAsAgent } from "#/test/agent-call";
+import { asRecord } from "#/lib/json";
+import { OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { decideProposal } from "#/modules/proposals/proposals.server";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -508,24 +511,29 @@ const unprotectByAgent = (key: string) => ({
   page: { at: "here" as const, project: "shop", environment: "production" },
 });
 
+// Catches an agent unprotecting an Environment on its own, or a member who can't protect it approving that.
 it.live(
-  "an agent's unprotect is refused with where a person does it, from the sidebar or `ployz mcp`",
+  "an agent's unprotect waits in one proposal from the sidebar or `ployz mcp`, which only someone who can protect it approves",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
-        const { alice, session, protection } = yield* protectedShop();
+        const { alice, bob, session, protection } = yield* protectedShop();
         const sidebar = yield* runAsAgent({ ...alice, via: "agent" as const }, unprotectByAgent("first"));
-        assert.deepStrictEqual(sidebar, { outcome: { ok: false, refusal: {
-          code: "forbidden",
-          message: "This unprotect of shop/production needs a person. Do it in Ployz Cloud (or run `ployz env protect production --off`).",
-          details: null,
-        } } });
+        const outcome = sidebar.outcome;
+        const id = outcome.ok ? String(asRecord(outcome.value)?.["proposal_id"]) : assert.fail(JSON.stringify(outcome));
         const headers = signedIn(session);
         headers.set("x-ployz-via", "agent");
         const mcp = yield* send("write", headers, protect(false));
-        assert.deepStrictEqual([mcp.status, mcp.json.error?.code], [403, "forbidden"]);
+        assert.deepStrictEqual([mcp.status, mcp.json.error?.code, asRecord(mcp.json.error?.details)?.["proposal_id"]], [409, "conflict", id]);
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
+
+        const organization = alice.organization;
+        assert.deepStrictEqual(yield* decideProposal({ userId: bob.userId, organization }, id, { approve: {} }), { ok: false, message: OWNER_OR_ADMIN });
+        assert.deepStrictEqual(yield* protection(), [["production", true]]);
+        const approved = yield* decideProposal({ userId: alice.userId, organization }, id, { approve: {} });
+        assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
+        assert.deepStrictEqual(yield* protection(), [["production", false]]);
       }).pipe(Effect.provide(cloud));
     }),
   60_000,

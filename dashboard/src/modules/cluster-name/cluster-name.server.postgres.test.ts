@@ -13,6 +13,8 @@ import { ServerLacks } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import type { Database } from "#/server/database.server";
+import { operationProposals } from "#/modules/proposals/tables";
+import { testConfigLayer } from "#/test/config-environment";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
 const ORG = "00000000-0000-4000-8000-00000000c1a1";
@@ -32,7 +34,7 @@ const connected = (answer: (name: string) => Effect.Effect<string | null, PloyzS
 const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.sync(() => session) });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | OrganizationRuntime>) =>
-  harness.runEffect(effect.pipe(Effect.provideService(InngestClient, inngest), Effect.provideService(OrganizationRuntime, runtime)));
+  harness.runEffect(effect.pipe(Effect.provideService(InngestClient, inngest), Effect.provideService(OrganizationRuntime, runtime), Effect.provide(testConfigLayer({ DATABASE_URL: harness.databaseUrl }))));
 
 const as = (via: Caller["via"], input: JsonValue, who: Pick<Caller, "role" | "support"> = { role: "owner", support: null }, approved: string | null = null) => run(clusterRename.invoke({
   userId: ADA,
@@ -68,7 +70,7 @@ const founded = () => harness.pool.query(
   [ORG, JSON.stringify({ v: 1 }), "1".repeat(32)],
 );
 
-it("renames from the dashboard at once, asks the CLI for a yes, and sends an agent to a person", async () => {
+it("renames from the dashboard at once, asks the CLI for a yes, and presents an agent's rename for a person", async () => {
   expect(await as("dashboard", { name: "acme" })).toMatchObject({ ok: true, output: { name: "acme" } });
   expect(await row()).toMatchObject({ name: "acme", appliedName: null, refusal: null });
 
@@ -79,11 +81,15 @@ it("renames from the dashboard at once, asks the CLI for a yes, and sends an age
     writes: "none",
   } });
   expect(await as("agent", { name: "beta" })).toMatchObject({ ok: false, refusal: {
-    code: "forbidden",
-    message: "Renaming the Cluster to beta needs a person. Do it in Ployz Cloud (or run `ployz cluster name beta`).",
+    code: "conflict",
+    details: { proposal_id: expect.any(String), status: "presented" },
     writes: "none",
   } });
   expect((await row())?.name).toBe("acme");
+  expect(await harness.db.select({ environmentId: operationProposals.environmentId, steps: operationProposals.steps }).from(operationProposals)).toMatchObject([{
+    environmentId: null,
+    steps: [{ verb: "call", call: { command: "cluster_rename", input: { name: "beta" } }, title: "Rename the Cluster to beta" }],
+  }]);
 });
 
 it("never lets a support visit rename the Cluster", async () => {
