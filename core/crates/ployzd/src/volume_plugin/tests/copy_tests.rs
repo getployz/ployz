@@ -1885,6 +1885,7 @@ async fn a_pull_for_another_target_while_a_receive_runs_refuses_busy_and_keeps_t
         Some(&json!("w-1-1")),
         "{reply}"
     );
+    receive_ready(&test).await;
     let before = commands(&test);
 
     let reply = post(&socket, "/Volume.Copy.Pull", pull("w-1-2")).await;
