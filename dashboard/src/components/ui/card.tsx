@@ -10,9 +10,6 @@ const cardVariants = cva(
       state: {
         changed: "bg-changed-soft ring-changed-border",
         destructive: "bg-destructive-soft ring-destructive-border",
-        // Branches: an Own Copy being picked is lit; a Live Node (another Environment's, used live) is dashed and translucent.
-        own: "ring-2 ring-foreground",
-        live: "border border-dashed border-live-border bg-live-soft ring-0",
       },
     },
   }

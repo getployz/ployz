@@ -1,5 +1,5 @@
-//! How changes move between two Environments. Sync and Own Copy both move through
-//! [`Move`]; nothing else lands one Environment's rows in another.
+//! How changes move between two Environments: a Sync moves through [`Move`] and a
+//! Copy through [`copy`]; nothing else lands one Environment's rows in another.
 
 use super::*;
 use crate::Trusted;
@@ -31,38 +31,7 @@ impl Move {
                 from: suffix(tx, from)?,
                 into: suffix(tx, into)?,
             },
-            rules: Rules {
-                live: used_live(&into.working).into_keys().collect(),
-                ..Rules::new(Way::Sync)
-            },
-        })
-    }
-
-    /// An Own Copy of the `copied` lineages from `owner` into `branch`: what `owner`
-    /// runs, with them not used live, so they arrive as new.
-    pub(super) fn copy(
-        tx: &mut dyn Tx,
-        owner: &Environment,
-        branch: &Environment,
-        copied: &BTreeSet<String>,
-    ) -> Result<Self, RpcError> {
-        let mut from = deployment::head(tx, owner)?.applied;
-        review::sealed::seal_running(tx, owner, &mut from, copied)?;
-        Ok(Self {
-            source: owner.summary.id.clone(),
-            receiver: branch.summary.id.clone(),
-            from,
-            hostnames: Hostnames {
-                from: suffix(tx, owner)?,
-                into: suffix(tx, branch)?,
-            },
-            rules: Rules {
-                live: used_live(&branch.working)
-                    .into_keys()
-                    .filter(|lineage| !copied.contains(lineage))
-                    .collect(),
-                ..Rules::new(Way::Copy)
-            },
+            rules: Rules::new(Way::Sync),
         })
     }
 
@@ -92,7 +61,7 @@ impl Move {
         crate::domain::refuse_long_subdomains(plan, picks)?;
         let applied = plan.apply(picks, values).map_err(config)?;
         let carried = Carried::of(tx, &self.source, &self.from)?;
-        let read = crate::rules::removed_lineages(&applied.next, &into.live);
+        let read = crate::rules::removed_lineages(&applied.next);
         let source_removed = scope::removed_of(tx, &self.source)?;
         into.removed
             .append(&source_removed, |lineage| read.contains(lineage));
@@ -106,6 +75,52 @@ impl Move {
             trusted,
         )
     }
+}
+
+/// Land a Copy of `source`'s Working State in `into`, an Environment just made empty:
+/// every Service, Volume and Config with its settings and plain variables, staged for a
+/// person to review and deploy. A sealed value arrives Not set, never its bytes, and a
+/// generated one makes its own value. Returns the nodes staged.
+pub(crate) fn copy(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    source: &Environment,
+    into: &mut Environment,
+    trusted: &Trusted,
+) -> Result<Vec<NodeName>, RpcError> {
+    let from = source.working.clone();
+    let plan = landing_in(
+        plan(
+            Sides {
+                from: &from,
+                into: &into.working,
+                hostnames: Hostnames {
+                    from: suffix(tx, source)?,
+                    into: format!("-{}", into.summary.name),
+                },
+            },
+            &Rules::new(Way::Copy),
+        ),
+        &into.summary.id,
+    );
+    let picks: BTreeSet<RowId> = plan
+        .rows()
+        .iter()
+        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
+        .map(|row| row.id.clone())
+        .collect();
+    crate::domain::refuse_long_subdomains(&plan, &picks)?;
+    let applied = plan.apply(&picks, &BTreeMap::new()).map_err(config)?;
+    let carried = Carried::of(tx, &source.summary.id, &from)?;
+    land(
+        tx,
+        who,
+        into,
+        (&from, &carried),
+        applied.next,
+        &picks,
+        trusted,
+    )
 }
 
 /// `plan` landing in Environment `environment`, so a value the browser sealed for

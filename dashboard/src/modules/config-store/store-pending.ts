@@ -75,9 +75,6 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "set_volume_storage":
     case "set_volume_shared_writes":
     case "start":
-    case "create_branch":
-    case "copy_node":
-    case "keep_branch":
     case "set_build_order":
     case "name_region":
     case "set_default_environment":
@@ -146,10 +143,7 @@ const KEEPS_REVIEW = {
   add_domain: false,
   set_generated_domain: false,
   remove_domain: false,
-  create_branch: false,
   sync: false,
-  copy_node: false,
-  keep_branch: false,
   set_build_order: false,
   name_region: false,
   set_default_environment: false,

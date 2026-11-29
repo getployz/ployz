@@ -313,7 +313,7 @@ export function nodeLight(outcome: ShownNodeStatus, deployment: Pick<DeploymentS
 }
 
 /**
- * A Deployment's status in words. One that takes its Environment off the Servers reads as the Branch panel says it:
+ * A Deployment's status in words. One that takes its Environment off the Servers reads:
  * Coming off the servers, then Off the servers; one that completed with no Server left to take it off (`forgotten`)
  * says what it left. One waiting for CI says so, or that its CI failed. One running without a Deploy Preview yet is
  * Preparing: it unpacks its upload, builds and plans.
@@ -419,15 +419,6 @@ export function deploymentByline(deployment: DeploymentView, service: string | u
     commit ? commit.slice(0, 7) : uploadLabel(deployment, by),
   ].filter(Boolean).join(" · ");
 }
-
-/**
- * Whether a failed Deployment's `node` can be fixed on a Branch: the Deployment ran and `node` didn't apply. With no
- * Server the failure is having none, and adding one is the way on. A Service left waiting isn't a code failure: a
- * Branch changes neither where its Volume is nor which Servers run services.
- */
-export const canFixOnBranch = (deployment: DeploymentView, node: NodeOutcome, noServers: boolean) =>
-  !noServers && deployment.status === "failed" && deployment.outcome?.type === "executed" && !nodeApplied(node.outcome)
-  && !unstartedServices(deployment).some((waiting) => waiting.service === node.name);
 
 /**
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken

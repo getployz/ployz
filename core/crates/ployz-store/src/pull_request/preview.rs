@@ -201,8 +201,8 @@ pub(super) fn fit(
     if scope::protected(tx, parent)? {
         return refuse("Previews never start from a Protected Environment");
     }
-    if crate::branch::rows::parent_of(tx, parent.as_str())?.is_some() {
-        return refuse("Previews start from an Environment that isn't a Branch");
+    if crate::pr_environment::of(tx, parent)?.is_some() {
+        return refuse("Previews never start from a preview");
     }
     let summary = scope::load_by_id(tx, parent)?.summary;
     if terms.namespace != deployment::namespace(tx, who, &summary)? {
@@ -825,10 +825,10 @@ fn unfit(
     if !matches!(record.phase, Phase::Open { .. }) {
         return Ok(Some(Closed::PullRequest));
     }
-    let parent = crate::branch::rows::parent_of(tx, open.environment.as_str())?;
+    let parent = crate::pr_environment::start_from(tx, &open.environment)?;
     let target = &record.facts.target_branch;
     let destinations = destinations_of(tx, &open.project, open.repository_id, target)?;
-    if parent.is_some_and(|parent| destinations.iter().any(|into| into.as_str() == parent)) {
+    if parent.is_some_and(|parent| destinations.contains(&parent)) {
         return Ok(Some(Closed::PullRequest));
     }
     // A preview moves only when a new one can open: that admission reads the members.
@@ -970,11 +970,10 @@ pub(super) fn live(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Live>, RpcError> 
             "SELECT p.environment_id, e.project_id, p.repository_id, n.namespace \
              FROM config_pr_environment p \
              JOIN config_environment e ON e.id = p.environment_id \
-             JOIN config_environment_branch b ON b.environment_id = p.environment_id \
              JOIN config_namespace n ON n.environment_id = p.environment_id \
              WHERE p.organization_id = ?1 AND {} \
              ORDER BY p.environment_id",
-            mark::unmarked("b.environment_id")
+            mark::unmarked("p.environment_id")
         ),
         &[who.organization.as_str().into()],
     )?;

@@ -42,6 +42,7 @@ mod sealing;
 mod sealing_targets;
 mod service;
 mod settings;
+mod stand_alone;
 mod storage;
 mod teardown;
 #[cfg(feature = "test-support")]
@@ -59,11 +60,8 @@ pub use auto_rule::{ApproveRule, RULE_APPROVE_GONE, RulePrior, RuleQuery, RuleVi
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,
 };
-pub use branch::{
-    BranchPlanQuery, BranchPlanView, BranchQuery, BranchView, Branched, CopyNode, CreateBranch,
-    KeepBranch, LiveNode, SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced,
-};
 pub use branch::{NamedRow, RowRef, SyncChange};
+pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, GitSource, GithubAsked,
     GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff, GithubInput,

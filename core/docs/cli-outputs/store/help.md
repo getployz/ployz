@@ -22,7 +22,7 @@ Commands:
   deployment      Read, redeploy, start and cancel Deployments
   device          Approve the devices that can exec and port-forward
   domain          Manage public domains
-  env             Manage Environments and Branches
+  env             Manage Environments
   github          Connect GitHub so Services can build your repositories
   key             Make and manage the keys CI and agents deploy with, or trust an install command's key
   org             List, make or switch Organizations
@@ -41,7 +41,7 @@ Commands:
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
   exec            Run a command in a Service's container
-  explain         Describe one Setting with an example, or list a Service's Settings
+  explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
@@ -62,6 +62,9 @@ Commands:
   help            Print this message or the help of the given subcommand(s)
 
 Options:
+      --json
+          Print the result as one JSON object on stdout; streams print one per line
+
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
           
@@ -77,9 +80,6 @@ Options:
 
   -V, --version
           Print version
-
-      --json
-          Print the result as one JSON object on stdout; streams print one per line
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR
@@ -116,7 +116,7 @@ Commands:
   deployment      Read, redeploy, start and cancel Deployments
   device          Approve the devices that can exec and port-forward
   domain          Manage public domains
-  env             Manage Environments and Branches
+  env             Manage Environments
   github          Connect GitHub so Services can build your repositories
   key             Make and manage the keys CI and agents deploy with, or trust an install command's key
   org             List, make or switch Organizations
@@ -135,7 +135,7 @@ Commands:
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
   exec            Run a command in a Service's container
-  explain         Describe one Setting with an example, or list a Service's Settings
+  explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
@@ -156,11 +156,11 @@ Commands:
   help            Print this message or the help of the given subcommand(s)
 
 Options:
+      --json                   Print the result as one JSON object on stdout; streams print one per line
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
       --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
   -c, --context <context>      Act through this local context instead of the current one
   -V, --version                Print version
-      --json                   Print the result as one JSON object on stdout; streams print one per line
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
@@ -188,7 +188,7 @@ Commands:
   deployment      Read, redeploy, start and cancel Deployments
   device          Approve the devices that can exec and port-forward
   domain          Manage public domains
-  env             Manage Environments and Branches
+  env             Manage Environments
   github          Connect GitHub so Services can build your repositories
   key             Make and manage the keys CI and agents deploy with, or trust an install command's key
   org             List, make or switch Organizations
@@ -207,7 +207,7 @@ Commands:
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
   exec            Run a command in a Service's container
-  explain         Describe one Setting with an example, or list a Service's Settings
+  explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
@@ -228,11 +228,11 @@ Commands:
   help            Print this message or the help of the given subcommand(s)
 
 Options:
+      --json                   Print the result as one JSON object on stdout; streams print one per line
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
       --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
   -c, --context <context>      Act through this local context instead of the current one
   -V, --version                Print version
-      --json                   Print the result as one JSON object on stdout; streams print one per line
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
@@ -271,43 +271,46 @@ Arguments:
           For example web.replicas=3 or web.env.LOG_LEVEL=info; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret
 
 Options:
-      --connect <connect>
-          Reach the Servers through this connection instead of Cloud or a context
-          
-          [env: PLOYZ_CONNECT]
+      --json
+          Print the result as one JSON object on stdout; streams print one per line
 
       --project <project>
           Project [default: the only Project]
           
           [env: PLOYZ_PROJECT]
 
+      --connect <connect>
+          Reach the Servers through this connection instead of Cloud or a context
+          
+          [env: PLOYZ_CONNECT]
+
       --env <env>
           Environment [default: the Project's Default Environment]
           
           [env: PLOYZ_ENV]
+
+      --patch <JSON>
+          Set a Service's Settings from an object shaped like `get SERVICE --json` values; omitted Settings stay; - reads stdin
 
       --ssh-timeout <SECONDS>
           SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
           
           [default: 20]
 
-      --patch <JSON>
-          Set a Service's Settings from an object shaped like `get SERVICE --json` values; omitted Settings stay; - reads stdin
+      --secret
+          Seal a value read from stdin: set web.env.KEY --secret, or set web.registryCredential --secret --username octo for a private image's token. With --from-env-file, seal every value
 
   -c, --context <context>
           Act through this local context instead of the current one
 
-      --secret
-          Seal a value read from stdin: set web.env.KEY --secret, or set web.registryCredential --secret --username octo for a private image's token. With --from-env-file, seal every value
-
       --registry <HOST>
           Registry the credentials are for, like ghcr.io
 
-      --json
-          Print the result as one JSON object on stdout; streams print one per line
-
       --username <NAME>
           Registry username for the token, like octo
+
+      --from-env-file <FILE>
+          Set a Service's variables from a .env file; - reads stdin. Variables that are secret stay secret
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR
@@ -315,17 +318,14 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-      --from-env-file <FILE>
-          Set a Service's variables from a .env file; - reads stdin. Variables that are secret stay secret
-
       --rename <NAME>
           Rename the variable SERVICE.env.KEY to NAME; its value moves with it, and a secret stays sealed
 
-      --why <REASON>
-          Why you are running this: the goal the command serves. Required when a coding agent runs ployz
-
       --update-references
           With --rename: switch the variables that reference it to the new name too
+
+      --why <REASON>
+          Why you are running this: the goal the command serves. Required when a coding agent runs ployz
 
       --expect <REVISION>
           Refuse unless Working State is still at this revision
@@ -345,17 +345,14 @@ $ ployz env --help
 
 stdout:
 ```
-Manage Environments and Branches
+Manage Environments
 
 Usage: ployz env [OPTIONS] [COMMAND]
 
 Commands:
-  branch    Make a Branch: copies of the nodes picked; what they use stays the Parent's
-  copy      Make a Live Node the Branch's own copy; a Volume it mounts comes empty
   default   Make an Environment the Project's Default Environment
-  keep      Keep the Branch when it goes idle
   ls        List the Project's Environments
-  new       Create an empty Environment
+  new       Create an Environment: a copy of another, or empty
   pr        Show or change the Environment a repository's previews copy
   protect   Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch
   region    Set the region an Environment's Services run in: the value of a Server's region label
@@ -365,6 +362,9 @@ Commands:
   help      Print this message or the help of the given subcommand(s)
 
 Options:
+      --json
+          Print the result as one JSON object on stdout; streams print one per line
+
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
           
@@ -377,9 +377,6 @@ Options:
 
   -c, --context <context>
           Act through this local context instead of the current one
-
-      --json
-          Print the result as one JSON object on stdout; streams print one per line
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR
@@ -408,21 +405,21 @@ Bring another Environment's changes into this one
 Usage: ployz env sync [OPTIONS] --from <ENV>
 
 Options:
-      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
-      --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
-      --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
-      --from <ENV>             The Environment whose changes come in
-  -c, --context <context>      Act through this local context instead of the current one
-      --only <ROW>             Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable
-      --skip <ROW>             Leave out this change, or every change under a prefix; repeatable
       --json                   Print the result as one JSON object on stdout; streams print one per line
+      --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
+      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
+      --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
+      --from <ENV>             The Environment whose changes come in
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+      --only <ROW>             Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable
+  -c, --context <context>      Act through this local context instead of the current one
+      --skip <ROW>             Leave out this change, or every change under a prefix; repeatable
       --value <ROW>            Give a new secret its value, read as one line of stdin per --value, in order; repeatable
-      --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
       --plan                   List the changes; sync nothing
-      --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
+      --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
   -y, --yes                    Sync without asking
       --approval <DIGEST>      Go ahead with what you said yes to; the refusal that asks names it
+      --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
 
 Docs: ployz docs environments/environments.md
@@ -446,6 +443,9 @@ Arguments:
           The Project to remove
 
 Options:
+      --json
+          Print the result as one JSON object on stdout; streams print one per line
+
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
           
@@ -466,9 +466,6 @@ Options:
 
       --accept-volume-loss <name>
           Accept permanent deletion: repeat once per exact volume name in the full deletion list
-
-      --json
-          Print the result as one JSON object on stdout; streams print one per line
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR
@@ -515,13 +512,13 @@ Arguments:
   [path]  SERVICE, SERVICE.SETTING or SERVICE.env.KEY
 
 Options:
-      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
-      --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
-      --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
-      --all                    Include Settings at their default across the Environment
-  -c, --context <context>      Act through this local context instead of the current one
       --json                   Print the result as one JSON object on stdout; streams print one per line
+      --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
+      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
+      --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
+      --all                    Include Settings at their default across the Environment
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+  -c, --context <context>      Act through this local context instead of the current one
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
@@ -547,34 +544,34 @@ Arguments:
           Service name, also its Private DNS name
 
 Options:
-      --connect <connect>
-          Reach the Servers through this connection instead of Cloud or a context
-          
-          [env: PLOYZ_CONNECT]
+      --json
+          Print the result as one JSON object on stdout; streams print one per line
 
       --project <project>
           Project [default: the only Project]
           
           [env: PLOYZ_PROJECT]
 
+      --connect <connect>
+          Reach the Servers through this connection instead of Cloud or a context
+          
+          [env: PLOYZ_CONNECT]
+
       --env <env>
           Environment [default: the Project's Default Environment]
           
           [env: PLOYZ_ENV]
+
+      --image <REF>
+          Container image to run [default: none, an empty Service]
 
       --ssh-timeout <SECONDS>
           SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
           
           [default: 20]
 
-      --image <REF>
-          Container image to run [default: none, an empty Service]
-
       --repo <OWNER/REPO[@BRANCH]>
           GitHub repository to build; Ployz checks it and the branch (default: its default branch)
-
-      --json
-          Print the result as one JSON object on stdout; streams print one per line
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR

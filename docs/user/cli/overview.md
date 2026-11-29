@@ -155,7 +155,7 @@ Some things are not tools. Run these yourself in a terminal:
 - `login`, `ctx use` and other commands that act on this computer.
 - `server add`, which installs Ployz over SSH or on this computer.
 - `exec`, `service port-forward`, `logs --follow` and `up`.
-- Branches and tokens.
+- Tokens.
 - Secrets and registry credentials. `ployz set web.env.KEY --secret` seals a secret on this
   computer, and `ployz set web.registryCredential --secret --username octo` seals an image's
   token and its username for its registry. It takes the registry from the image the same command sets, or from
@@ -170,8 +170,8 @@ Some things are not tools. Run these yourself in a terminal:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
   line: `ployz set 'web.env.KEY={"secret":"…"}'` is refused and points at `--secret`, as an
-  inline `--patch` with a new secret is. A new branch's secrets start Not
-  set: `ployz env branch`, `env copy` and `env keep` list them, like
+  inline `--patch` with a new secret is. A copy's secrets start Not
+  set: `ployz env new --from` lists them, like
   `1 secret not set in staging: web.env.TOKEN`, with the command to set one.
 
 Tools that can delete something when they run are marked destructive: `deploy`,
@@ -297,14 +297,13 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 
 | In the dashboard | From the CLI |
 | --- | --- |
-| **New environment** | `ployz env new qa` |
+| **New environment**, copying staging | `ployz env new qa --from staging` |
+| **New environment**, **Empty** | `ployz env new qa` |
 | **Default environment** in **Settings → Project** | `ployz env default staging` |
 | **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
-| **Keep staging** in the Sync button's ▾ menu | `ployz env keep --env staging` |
-| **Make it separate** on a shared service | `ployz env copy web --env staging` |
 
-`keep` takes `--off` to undo. `ployz env copy` gives the branch its own copy of the
-service, and a volume it mounts starts empty. `ployz env --help` lists the rest.
+A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
+start empty. `ployz env --help` lists the rest.
 
 ## Deploy without a key
 

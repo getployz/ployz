@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import type { DeploymentView, DeploymentWarning } from "@ployz/sdk";
-import { ArrowLeftIcon, GitBranchPlusIcon, LockIcon, MoreVerticalIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, LockIcon, MoreVerticalIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
@@ -16,7 +16,7 @@ import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { Button } from "#/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import {
-  admission, canFixOnBranch, deploymentActions, deploymentWarningText, deployWarningNotices, deploymentByline, deploymentLabel, deploymentLight, deploymentStatusLabel, freshRollback, nodeApplied,
+  admission, deploymentActions, deploymentWarningText, deployWarningNotices, deploymentByline, deploymentLabel, deploymentLight, deploymentStatusLabel, freshRollback, nodeApplied,
   outcomeReason, rollbackConfirm, showCancelling, shownNodeStatus, unstartedServices, type DeploymentAction,
 } from "#/modules/config-store/store-deployments";
 import { deploymentQuery, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -30,7 +30,7 @@ import { makeRunGraph, selectRunNode, type RunGraph, type RunNode } from "#/modu
 import { RunCanvas } from "./deployments/RunCanvas";
 import { RunPanel } from "./deployments/RunPanel";
 import { deploymentDestination, nodeDestination, type RunSearch } from "#/modules/config-store/deployments/run-search";
-import { ENVIRONMENT_NEW_BRANCH_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
+import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
 
 /**
  * One Config Store Deployment's Run, the CLI's or this dashboard's: its builds and nodes on a canvas under a header, and
@@ -82,7 +82,6 @@ function RunHeader({ deployment, graph, selected, search, onCancel }: {
   // A Service that started in part is in the notices, with its replicas counted.
   const waiting = unstartedServices(deployment);
   const needsSource = deployment.outcome?.type === "not_executed" ? deployment.outcome.needs_upload : [];
-  const fixing = service && canFixOnBranch(deployment, service, noServers) ? service.name : null;
   const { at, started, ended } = admission(deployment);
   const byline = deploymentByline(deployment, service?.name);
 
@@ -121,7 +120,7 @@ function RunHeader({ deployment, graph, selected, search, onCancel }: {
           <StoreDeploymentActions deployment={deployment} storage={storage} noServers={noServers} search={search} onCancel={onCancel} />
         </div>
       </div>
-      {reason || fixing || needsSource.length ? (
+      {reason || needsSource.length ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {reason ? <p className="min-w-0 break-words text-destructive">{reason}</p> : null}
           {/* A Service with nothing to run: the way on is giving it an image, in its drawer. */}
@@ -131,12 +130,6 @@ function RunHeader({ deployment, graph, selected, search, onCancel }: {
               Add an image to {node.name}
             </Button>
           ))}
-          {fixing ? (
-            <Button size="sm" variant="outline" nativeButton={false} render={<Link to={ENVIRONMENT_NEW_BRANCH_ROUTE_TO}
-              params={params} search={{ focus: fixing, fix: deployment.id }} />}>
-              <GitBranchPlusIcon data-icon="inline-start" />Fix it on a branch
-            </Button>
-          ) : null}
         </div>
       ) : null}
       {waiting.map(({ service, reason }) => (

@@ -33,18 +33,13 @@ The password is 32 random letters, made in your browser and
 can open it, so **Database** waits for a server: until one is added, the menu says
 **Add a server first**, and after a lost key it says **Run ployz recover on a server first**.
 
-Each environment gets its own password. A [branch](../environments/environments.md) or a
-[pull request's preview](../environments/preview-environments.md) that copies the database
-starts with the password **Not set**. Its first **Deploy** from the dashboard makes a new one in
-your browser, seals it and deploys, all in the same click, so its new, empty volume sets up with
+Each environment gets its own password. A [copy](../environments/environments.md) or a
+[pull request's preview](../environments/preview-environments.md) starts with the password
+**Not set**. Its first **Deploy** from the dashboard makes a new one in your browser, seals it
+and deploys, all in the same click, so its new, empty volume sets up with
 a password of its own. A `ployz deploy` of that copy before then is refused with
 `postgres.POSTGRES_PASSWORD has no value yet. Deploy from the dashboard to make it.`, and so is a preview's
 automatic deploy.
-
-A branch that shares production's database doesn't get production's password, so variables
-that read it, such as your app's `DATABASE_URL`, are left out of its deploys. The **New branch**
-panel names them on the database's row. Make the database separate in the branch to give it its
-own.
 
 | | Version | Service | URL variable | Port | User |
 | --- | --- | --- | --- | --- | --- |
@@ -126,12 +121,12 @@ IPs.
 - **The password is set once.** PostgreSQL, MySQL and MongoDB read their password only when
   they first set up their volume. If you change the password variable later, change it in the
   database too, or your app can't connect. Redis reads `REDIS_PASSWORD` each time it starts.
-- **A database added before Ployz 0.3.6 keeps its password as it is.** Its branches and previews
-  copy a plain password rather than making a new one. To give each branch its own, set the
-  password to `${{ secret(32, "a-zA-Z") }}` in the branch before its copy first deploys.
+- **A database added before Ployz 0.3.6 keeps its password as it is.** Its copies and previews
+  get the same plain password rather than making a new one. To give each copy its own, set the
+  password to `${{ secret(32, "a-zA-Z") }}` in the copy before it first deploys.
 - **A database added before sealed passwords keeps its password as it is.** A plain generated
   password stays plain, and each copy makes its own plain one. A password you sealed by hand
-  starts **Not set** in each copy until you set it in the branch's **Variables**.
+  starts **Not set** in each copy until you set it in the copy's **Variables**.
 - **Redis can lose its last minute of writes** if it crashes.
 - **Deleting a database deletes its data.** Deleting its service in the dashboard also deletes
   its volume, unless another service mounts it. The deploy asks you to confirm first.

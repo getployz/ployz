@@ -23,7 +23,7 @@ function TopBar() {
 }
 
 const listing = (name: string, extra: Partial<EnvironmentListing> = {}): EnvironmentListing =>
-  ({ id: `id-${name}`, name, default: false, parent: null, removal: null, merged: false, protected: false, protections: 0, ...extra });
+  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, protected: false, protections: 0, ...extra });
 
 async function renderAt(path: string, options: { environmentsFail?: boolean } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } });
@@ -35,9 +35,9 @@ async function renderAt(path: string, options: { environmentsFail?: boolean } = 
   ] });
   if (options.environmentsFail) queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", environmentsQuery("store")], { ok: false, refusal: { code: "unavailable", message: "no", details: null } });
   else seed(environmentsQuery("store"), { view: "environments", project: { id: "store", name: "store" }, environments: [
-    listing("fix-web", { parent: "production" }),
-    listing("pr-142", { parent: "staging", removal: { kind: "deployment", id: "d", number: 3, status: "running", saved: 0, services: [], ships: [], runner: null, upload: null, remove: true, admitted_by: null, admitted_at: 0, started_at: null, ended_at: null, message: null, push: null, ci: null, held: false, environment_id: "pr-142", in_flight: true, outcome: null } }),
-    listing("pr-146", { parent: "production", merged: true }),
+    listing("fix-web", { copied_from: "production" }),
+    listing("pr-142", { removal: { kind: "deployment", id: "d", number: 3, status: "running", saved: 0, services: [], ships: [], runner: null, upload: null, remove: true, admitted_by: null, admitted_at: 0, started_at: null, ended_at: null, message: null, push: null, ci: null, held: false, environment_id: "pr-142", in_flight: true, outcome: null } }),
+    listing("pr-146", { merged: true }),
     listing("production", { default: true, protected: true }),
     listing("staging"),
   ] });
@@ -103,35 +103,22 @@ it("switches between this project's Environments and keeps the place", async () 
   await waitFor(() => expect(app.router.state.location.href).toBe("/cloud/acme/store/staging/logs"));
 });
 
-it("lists Environments as a tree, each Branch under its Parent, noting the default, a merged PR Environment and a removal under way", async () => {
+it("lists the Project's Environments as the Store does, noting the default, a merged PR Environment and a removal under way", async () => {
   await using _app = await renderAt("/cloud/acme/store/production/logs");
   fireEvent.click(screen.getByRole("button", { name: "Environment: production" }));
   await screen.findByRole("option", { name: "production, default" });
   expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-label") ?? option.textContent)).toEqual([
-    "production, default", "fix-web, branch of production", "pr-146, branch of production, merged", "staging",
-    "pr-142, branch of staging, deleting",
-    "New branch of production", "New environment",
+    "fix-web", "pr-142, deleting", "pr-146, merged", "production, default", "staging", "New environment",
   ]);
 });
 
-it("offers New branch of the current Environment, which opens the panel over its canvas", async () => {
-  await using app = await renderAt("/cloud/acme/store/production/logs");
-  fireEvent.click(screen.getByRole("button", { name: "Environment: production" }));
-  fireEvent.click(await screen.findByRole("option", { name: "New branch of production" }));
-  await waitFor(() => expect(app.router.state.location.pathname).toBe("/cloud/acme/store/production/new-branch"));
-});
-
-it("reads project / Parent ⑂ Branch on a Branch, and the Parent's crumb opens the Parent in the same place", async () => {
-  await using app = await renderAt("/cloud/acme/store/fix-web/logs");
-  expect(screen.getByRole("button", { name: "Environment: fix-web" })).toBeTruthy();
-  // Phones fold all but the last two crumbs into a menu: the Branch's own crumb stays out of it.
-  fireEvent.click(screen.getByRole("button", { name: "More breadcrumbs" }));
-  const menu = await screen.findByRole("dialog", { name: "More breadcrumbs" });
-  expect(within(menu).getByRole("link", { name: "Parent: production" })).toBeTruthy();
-  expect(within(menu).queryByRole("button", { name: "Environment: fix-web" })).toBeNull();
-  fireEvent.click(within(menu).getByRole("link", { name: "Parent: production" }));
-  await waitFor(() => expect(app.router.state.location.href).toBe("/cloud/acme/store/production/logs"));
-  expect(screen.queryByRole("link", { name: /Parent/u })).toBeNull();
+it("opens New environment as a Copy of the current Environment, offering none being deleted", async () => {
+  await using _app = await renderAt("/cloud/acme/store/staging/logs");
+  fireEvent.click(screen.getByRole("button", { name: "Environment: staging" }));
+  fireEvent.click(await screen.findByRole("option", { name: "New environment" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "New environment" }));
+  expect(dialog.getByRole<HTMLSelectElement>("combobox", { name: "Environment to copy" }).value).toBe("staging");
+  expect(dialog.getAllByRole("option").map((option) => option.textContent)).toEqual(["fix-web", "pr-146", "production", "staging"]);
 });
 
 it("keeps every crumb but the last two in a More menu", async () => {
@@ -140,20 +127,6 @@ it("keeps every crumb but the last two in a More menu", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "More breadcrumbs" }));
   const menu = await screen.findByRole("dialog", { name: "More breadcrumbs" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["First"]);
-});
-
-it("opens the New environment dialog from the switcher", async () => {
-  await using _app = await renderAt("/cloud/acme/store/staging/logs");
-  fireEvent.click(screen.getByRole("button", { name: "Environment: staging" }));
-  fireEvent.click(await screen.findByRole("option", { name: "New environment" }));
-  expect(await screen.findByRole("dialog", { name: "Add environment" })).toBeTruthy();
-});
-
-it("offers no Branch controls on a Branch: they're the Sync button's", async () => {
-  await using _app = await renderAt("/cloud/acme/store/fix-web/logs");
-  fireEvent.click(screen.getByRole("button", { name: "Environment: fix-web" }));
-  await screen.findByRole("option", { name: "New branch of fix-web" });
-  expect(screen.queryByRole("option", { name: /^Manage fix-web/u })).toBeNull();
 });
 
 it("marks a Protected Environment beside its crumb, and no other", async () => {

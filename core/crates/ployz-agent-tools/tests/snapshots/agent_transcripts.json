@@ -4895,6 +4895,143 @@
     ]
   },
   {
+    "tool": "environment_create",
+    "input": {
+      "from": "production",
+      "name": "staging",
+      "request_key": "q8Lz3fWn2KcT"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-environment_create",
+    "turns": [
+      {
+        "step": {
+          "step": "write",
+          "write": {
+            "at": "store",
+            "write": {
+              "command": "create_environment",
+              "id": "b757a72b-9ba1-858f-b1fe-c17447803c43",
+              "project": "shop",
+              "name": "staging",
+              "from": "production"
+            }
+          }
+        },
+        "answers": [
+          {
+            "value": {
+              "copied_from": "production",
+              "environment": {
+                "id": "b757a72b-9ba1-858f-b1fe-c17447803c43",
+                "name": "staging",
+                "project": "shop",
+                "revision": 2
+              },
+              "written": "environment"
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "at": "shop/staging",
+              "copied_from": "production",
+              "next": {
+                "input": {
+                  "environment": "staging",
+                  "project": "shop"
+                },
+                "tool": "environment_show"
+              },
+              "not_set": [],
+              "staged": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "environment_create",
+    "input": {
+      "from": "production",
+      "name": "staging",
+      "request_key": "q8Lz3fWn2KcT"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-environment_create",
+    "turns": [
+      {
+        "step": {
+          "step": "write",
+          "write": {
+            "at": "store",
+            "write": {
+              "command": "create_environment",
+              "id": "944e1972-b60a-8456-b40f-6d250e3d3212",
+              "project": "shop",
+              "name": "staging",
+              "from": "production"
+            }
+          }
+        },
+        "answers": [
+          {
+            "value": {
+              "copied_from": "production",
+              "environment": {
+                "id": "944e1972-b60a-8456-b40f-6d250e3d3212",
+                "name": "staging",
+                "project": "shop",
+                "revision": 2
+              },
+              "written": "environment"
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "at": "shop/staging",
+              "copied_from": "production",
+              "next": {
+                "input": {
+                  "environment": "staging",
+                  "project": "shop"
+                },
+                "tool": "environment_show"
+              },
+              "not_set": [],
+              "staged": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
     "tool": "environment_protect",
     "input": {
       "environment": "production",
@@ -4931,11 +5068,11 @@
               "environment": "00000000-0000-4000-8000-000000000002",
               "environments": [
                 {
+                  "copied_from": null,
                   "default": true,
                   "id": "00000000-0000-4000-8000-000000000002",
                   "merged": false,
                   "name": "production",
-                  "parent": null,
                   "protected": true,
                   "protections": 1,
                   "removal": null
@@ -5000,11 +5137,11 @@
               "environment": "00000000-0000-4000-8000-000000000002",
               "environments": [
                 {
+                  "copied_from": null,
                   "default": true,
                   "id": "00000000-0000-4000-8000-000000000002",
                   "merged": false,
                   "name": "production",
-                  "parent": null,
                   "protected": true,
                   "protections": 1,
                   "removal": null

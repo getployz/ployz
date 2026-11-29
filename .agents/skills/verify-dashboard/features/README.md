@@ -6,7 +6,7 @@ Each file covers one area of the dashboard: what is in it, how a user reaches it
 | --- | --- |
 | [Canvas and service inspector](canvas-and-inspector.md) | `/cloud/ada/shop/production` |
 | [Unpublished changes and Deploy](changes-and-deploy.md) | `/cloud/ada/shop/production`, the **Details** button |
-| [Branches](branches.md) | `/cloud/ada/shop/fix-api`, the **Sync** button |
+| [Environments: New environment, Copied from and Sync](environments.md) | the `button "Environment: production"` menu → **New environment**; `/cloud/ada/shop/fix-api` |
 | [Organization: projects, servers and settings](organization.md) | `/cloud/ada/~` |
 
 Not mapped yet: an Environment's Logs, Analytics, History and Settings pages (`ENV/logs.tsx`, `ENV/analytics.tsx`, `ENV/history.tsx`, `ENV/settings.tsx`), PR Environments (`ENV/_canvas/pr-environments/`), Server detail (`~/servers/$serverId`) and the **Agent** panel. Read their source before driving them.

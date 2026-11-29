@@ -5381,6 +5381,7 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 project: None,
                 name: ployz_store::EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -10955,7 +10956,7 @@ fn a_volume_is_born_once_and_never_over_data_it_holds() {
 /// A Branch's Own Copy of a born Volume starts empty: its plan lists it unborn and lowers
 /// no birth, so its first approval mints its own.
 #[test]
-fn a_branch_copy_of_a_born_volume_is_unborn() {
+fn a_copy_of_a_born_volume_is_unborn() {
     let (store, who) = shop();
     data_volume(&store, &who);
     admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
@@ -10967,14 +10968,12 @@ fn a_branch_copy_of_a_born_volume_is_unborn() {
     store
         .write(
             &who,
-            &ployz_store::CreateBranch {
+            &ployz_store::CreateEnvironment {
                 id: EnvironmentId::parse("00000000-0000-4000-8000-000000000099").unwrap(),
-                from: EnvironmentRef::default(),
+                project: None,
                 name: ployz_store::EnvironmentName::parse("staging").unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(ployz_store::EnvironmentName::parse("production").unwrap()),
             },
         )
         .unwrap();

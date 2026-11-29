@@ -1,12 +1,10 @@
-//! `ployz env`: Environments in the Config Store, and Branches of them. `ls`,
-//! `default` and `rm` manage them; `rm` is the one teardown path. A Branch
-//! copies the Services and Volumes picked (and what they use that its Parent
-//! doesn't run) and uses the rest live; `sync` brings another Environment's changes
-//! into one, `copy` turns a Live Node into its own copy, and `keep` keeps it when
-//! it goes idle.
+//! `ployz env`: Environments in the Config Store. `new` makes one Empty or as a Copy
+//! of another, staged; `ls`, `default` and `rm` manage them, and `rm` is the one
+//! teardown path. Each stands alone: `sync` brings another Environment's changes
+//! into one when someone asks.
 
-pub(super) mod branch;
 pub(super) mod pr;
+pub(super) mod sync;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
@@ -27,14 +25,26 @@ use crate::cli::{base, positional, repeated, switch, value};
 use crate::ui::Tree;
 
 pub(super) fn group(command: Command) -> Command {
-    command.about("Manage Environments and Branches")
+    command.about("Manage Environments")
 }
 
 pub(super) fn new_command(command: Command) -> Command {
     command
-        .about("Create an empty Environment")
+        .about("Create an Environment: a copy of another, or empty")
+        .long_about(
+            "Create an Environment. With --from, it's a copy of that Environment: its \
+             Services, Volumes, Configs, settings and plain variables arrive as staged \
+             changes to review and deploy. Secrets arrive Not set, and each copy runs its \
+             own Services with empty Volumes. Without --from, it starts empty. Example: \
+             ployz env new staging --from production",
+        )
         .arg(positional("name", true).help("The new Environment's name, unique in the Project"))
         .arg(project_arg())
+        .arg(
+            value("from", None)
+                .value_name("ENV")
+                .help("Copy this Environment of the Project [default: start empty]"),
+        )
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
@@ -103,34 +113,6 @@ pub(super) fn rm_command(command: Command) -> Command {
     )
 }
 
-pub(super) fn branch_command(command: Command) -> Command {
-    command
-        .about("Make a Branch: copies of the nodes picked; what they use stays the Parent's")
-        .arg(positional("name", true).help("Branch name, unique in the Project"))
-        .arg(project_arg())
-        .arg(
-            value("from", None)
-                .value_name("ENV")
-                .help("The Parent to branch from [default: the Project's Default Environment]"),
-        )
-        .arg(
-            repeated("copy")
-                .value_name("NODE")
-                .help("A Service or Volume to copy; repeatable"),
-        )
-        .arg(
-            repeated("live")
-                .value_name("NODE")
-                .help("A node the Branch must use live from its Parent; repeatable"),
-        )
-        .arg(switch("keep", None).help("Keep it when it goes idle"))
-        .arg(
-            value("fix", None)
-                .value_name("DEPLOYMENT")
-                .help("Fix this failed Deployment of the Parent: copies what it failed to apply"),
-        )
-}
-
 pub(super) fn sync_command(command: Command) -> Command {
     store::scoped(
         command
@@ -171,19 +153,6 @@ pub(super) fn sync_command(command: Command) -> Command {
     .arg(crate::cli::approval())
 }
 
-pub(super) fn copy_command(command: Command) -> Command {
-    store::scoped(
-        command.about("Make a Live Node the Branch's own copy; a Volume it mounts comes empty"),
-    )
-    .arg(positional("node", true).help("The Parent's Service to copy"))
-    .arg(expect())
-}
-
-pub(super) fn keep_command(command: Command) -> Command {
-    store::scoped(command.about("Keep the Branch when it goes idle"))
-        .arg(switch("off", None).help("Stop keeping it"))
-}
-
 pub(super) fn shutdown_command(command: Command) -> Command {
     deploy::following(
         base(
@@ -193,7 +162,7 @@ pub(super) fn shutdown_command(command: Command) -> Command {
         .long_about(
             "Take an Environment, such as a PR Environment, off the Servers: a removal \
                  Deployment stops its Services and deletes its deployed Volumes once each is \
-                 accepted by name. Its configuration, history and Branch stay, and pushes \
+                 accepted by name. Its configuration and history stay, and pushes \
                  leave it off; `ployz deploy --env NAME` turns it back on.",
         )
         .arg(positional("name", true).help("The Environment to take off the Servers"))
@@ -229,19 +198,55 @@ pub(super) fn pr_command(command: Command) -> Command {
 pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let name = EnvironmentName::parse(required(matches, "name")?)?;
+    let from = matches
+        .get_one::<String>("from")
+        .map(|from| EnvironmentName::parse(from.as_str()))
+        .transpose()?;
     let store = store(root)?;
     let create = CreateEnvironment {
         id: EnvironmentId::parse(mint())?,
         project: project(matches)?,
         name,
-        region: store.new_environment_region(),
+        region: from
+            .is_none()
+            .then(|| store.new_environment_region())
+            .flatten(),
+        from,
     };
     let created = store.write(&create)?;
-    crate::ui::finish(&created, || {
+    let environment = &created.environment;
+    let Some(from) = &created.copied_from else {
+        return crate::ui::finish(&created, || {
+            crate::ui::stream(format_args!(
+                "Created Environment {} in Project {}.",
+                environment.name, environment.project
+            ));
+        });
+    };
+    let next = (!created.staged.is_empty()).then(|| {
+        let ship = sync::ship(&store, ployz_store::EnvironmentRef::of(environment));
+        store::next(matches, &[ship, "--env", environment.name.as_str()])
+    });
+    let followed = crate::ui::Next::new(&created, next);
+    crate::ui::finish(&followed, || {
         crate::ui::stream(format_args!(
-            "Created Environment {} in Project {}.",
-            created.environment.name, created.environment.project
+            "Created Environment {} in Project {}, a copy of {from}.",
+            environment.name, environment.project
         ));
+        if created.staged.is_empty() {
+            crate::ui::stream(format_args!("{from} has nothing to copy."));
+        } else {
+            crate::ui::stream(format_args!(
+                "Staged, not deployed: {}. It runs its own copies, with empty Volumes.",
+                crate::handlers::joined(&created.staged)
+            ));
+        }
+        if let Some(note) =
+            sync::not_set_note(&environment.project, &environment.name, &created.not_set)
+        {
+            crate::ui::stream(crate::ui::escaped(&note));
+        }
+        followed.say();
     })
 }
 
@@ -314,7 +319,7 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             "ENVIRONMENT",
             "DEFAULT",
             "PROTECTED",
-            "BRANCH OF",
+            "COPIED FROM",
             "REMOVAL",
         ],
         format!("No Environments in {} yet.", listed.project.name),
@@ -330,7 +335,7 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             Cell::from(if environment.protected { "yes" } else { "" }),
             Cell::from(
                 environment
-                    .parent
+                    .copied_from
                     .as_ref()
                     .map(ToString::to_string)
                     .unwrap_or_default(),
@@ -430,14 +435,6 @@ fn unconfirmed(inventory: Inventory, retry: crate::cli::Rerun) -> (Error, Tree) 
     (refusal, loss)
 }
 
-/// Nodes by name: `SERVICE`, or `volumes.VOLUME`.
-fn node_names(names: &[String]) -> Result<Vec<ployz_store::NodeName>, Error> {
-    Ok(names
-        .iter()
-        .map(|name| ployz_store::NodeName::parse(name.as_str()))
-        .collect::<Result<_, _>>()?)
-}
-
 /// What a removed `env` command or `env sync` flag says in place of clap's refusal:
 /// what replaced it. Nothing for any other refusal.
 pub(super) fn gone(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<Error> {
@@ -459,6 +456,15 @@ pub(super) fn gone(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<E
             .any(|word| *word == flag || word.starts_with(&format!("{flag}=")))
     };
     let said = match after_env {
+        "branch" => {
+            "env branch is gone: Environments stand alone. Make a copy instead: \
+             ployz env new NAME --from ENV"
+        }
+        "copy" => {
+            "env copy is gone: every Environment runs its own Services. To reach another \
+             Environment's Service, set its address as a variable: ployz set web.env.KEY=VALUE"
+        }
+        "keep" => "env keep is gone: nothing closes an Environment for sitting idle.",
         "never-sync" => {
             "env never-sync is gone. To keep a setting yours, skip it when you sync: \
              ployz env sync --from ENV --skip web.env.KEY"
@@ -468,14 +474,14 @@ pub(super) fn gone(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<E
              ployz env sync --from ENV --env INTO"
         }
         "sync" if typed("--take") => {
-            "env sync --take is gone. Bring the Parent's changes in: ployz env sync --from PARENT"
+            "env sync --take is gone. Bring another Environment's changes in: ployz env sync --from ENV"
         }
         "sync" if typed("--undo") => {
             "env sync --undo is gone. A Sync only stages changes, so discard what you don't \
              want: ployz discard PATH --env ENV"
         }
         "sync" if typed("--close") => {
-            "env sync --close is gone. Remove a Branch you're done with: ployz env rm ENV"
+            "env sync --close is gone. Remove an Environment you're done with: ployz env rm ENV"
         }
         "sync" if typed("--version") => {
             "env sync --version is gone. A Sync keeps out any change that moved since it \
@@ -500,7 +506,7 @@ mod tests {
                 "id": "00000000-0000-4000-8000-000000000009",
                 "name": "feat3",
                 "default": false,
-                "parent": "production",
+                "copied_from": "production",
                 "removal": { "kind": "pending", "because": "synced", "since": 1_760_000_000 },
                 "merged": false,
                 "protected": false,

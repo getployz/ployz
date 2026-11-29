@@ -3,22 +3,6 @@ import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { Write } from "./store-write";
 
-/** A Project's Environments in tree order: roots first, each Branch right under its Parent, siblings as listed. */
-export function storeEnvironmentTree(environments: readonly EnvironmentListing[]) {
-  const tree: { environment: EnvironmentListing; depth: number }[] = [];
-  const visit = (parent: string | null, depth: number) => {
-    for (const environment of environments) {
-      // A Branch whose Parent isn't listed reads as a root.
-      const under = environment.parent !== null && environments.some((row) => row.name === environment.parent) ? environment.parent : null;
-      if (under !== parent) continue;
-      tree.push({ environment, depth });
-      visit(environment.name, depth + 1);
-    }
-  };
-  visit(null, 0);
-  return tree;
-}
-
 /** The Deployment that removes an Environment from the Servers, running or ended; null while none started. */
 export const removalDeployment = ({ removal }: Pick<EnvironmentListing, "removal">) =>
   removal?.kind === "deployment" ? removal : null;

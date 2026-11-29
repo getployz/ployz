@@ -1,7 +1,7 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; this tab's pending edits show over it until they commit */
-import { infiniteQueryOptions, keepPreviousData, queryOptions, skipToken, useQueries, useQuery, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
-  BranchPlanQuery, BranchPreset, BranchQuery, BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
+  BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
   ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, VolumesQuery,
 } from "@ployz/sdk";
@@ -260,7 +260,7 @@ export function projectsQuery(): { query: "projects" } & ProjectsQuery {
   return { query: "projects" };
 }
 
-/** A Project's Environments: which is the Default, each Branch's Parent, and any removal from the Servers. */
+/** A Project's Environments: which is the Default, what each was copied from, and any removal from the Servers. */
 export function environmentsQuery(project: string): { query: "environments" } & EnvironmentsQuery {
   return { query: "environments", project };
 }
@@ -278,29 +278,9 @@ export function buildLogQuery(deployment: string, service: string): { query: "bu
   return { query: "build_log", deployment, service };
 }
 
-/** A Branch: its Parent, what it uses live, how much it has to sync and when it closes. Anything else is refused: not a Branch. */
-export function branchQuery(environment: EnvironmentRef): { query: "branch" } & BranchQuery {
-  return { query: "branch", environment };
-}
-
 /** What a Sync from `from` into `into` (by name) would carry, when the Store lands it: the Sync dialog's rows. */
 export function syncQuery(from: EnvironmentRef, into: string): { query: "sync" } & SyncQuery {
   return { query: "sync", from, into: { project: from.project, environment: into } };
-}
-
-/** What a Branch of `from` would copy and use live, for the picks so far (by name), or for a preset around `focus`. */
-export function branchPlanQuery(from: EnvironmentRef, focus: string[], picks: { copy: string[] } | { preset: BranchPreset }):
-  { query: "branch_plan" } & BranchPlanQuery {
-  return { query: "branch_plan", from, focus, copy: "copy" in picks ? picks.copy : [], preset: "preset" in picks ? picks.preset : null };
-}
-
-/**
- * A Branch plan while the user picks (null reads none): each pick reads a new plan, and the last one shows until it
- * arrives. The New branch loader prefetches the first.
- */
-export function useBranchPlan(organizationSlug: string, query: ReturnType<typeof branchPlanQuery> | null) {
-  const options = storeViewOptions(organizationSlug, useCollectionScope(), query ?? branchPlanQuery({ project: null, environment: null }, [], { copy: [] }));
-  return useQuery({ ...options, staleTime: Infinity, queryFn: query ? options.queryFn : skipToken, placeholderData: keepPreviousData }).data;
 }
 
 const FIRST_PAGE: string | null = null;

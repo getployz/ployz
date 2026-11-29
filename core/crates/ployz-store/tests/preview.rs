@@ -14,12 +14,12 @@ use ployz_core::{
 use ployz_store::testing::backend;
 use ployz_store::{
     Actor, Admit, AdmitRemoval, AuthorizedRepository, Automated, BranchHead, ClosePreview,
-    ConfigStore, CreateBranch, CreateGitService, CreateProject, DeployPullRequestPreview,
-    DeploymentId, EnvironmentId, EnvironmentName, EnvironmentRef, GithubBuildId, GithubRule,
-    NotDeployed, OpenPreviewsQuery, OrganizationId, PrPlansQuery, PreviewOutcome, PreviewsQuery,
-    ProjectId, ProjectName, PullRequest, PullRequestQuery, RuleQuery, RunEvidence, RunnerId,
-    SealingRecipient, ServiceLineageId, SetEnvironmentProtected, SetPrPlan, ShutDown, Signers,
-    Sweep, SystemEvent, Trusted, Written,
+    ConfigStore, CreateGitService, CreateProject, DeployPullRequestPreview, DeploymentId,
+    EnvironmentId, EnvironmentName, EnvironmentRef, GithubBuildId, GithubRule, NotDeployed,
+    OpenPreviewsQuery, OrganizationId, PrPlansQuery, PreviewOutcome, PreviewsQuery, ProjectId,
+    ProjectName, PullRequest, PullRequestQuery, RuleQuery, RunEvidence, RunnerId, SealingRecipient,
+    ServiceLineageId, SetEnvironmentProtected, SetPrPlan, ShutDown, Signers, Sweep, SystemEvent,
+    Trusted, Written,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -73,6 +73,7 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -84,6 +85,7 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("stage2").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -432,26 +434,19 @@ fn a_preview_rule_is_kept_only_for_a_parent_that_cannot_be_production() {
     assert!(message.contains("Protect production first"), "{message}");
     unprotect("production", true);
 
-    // A Branch as the Parent.
+    // A Copy of staging stands alone, so it may be a start-from too.
     store
         .write(
             &who,
-            &CreateBranch {
+            &ployz_store::CreateEnvironment {
                 id: EnvironmentId::parse(uuid(7)).unwrap(),
-                from: at("staging"),
+                project: None,
                 name: EnvironmentName::parse("qa").unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: true,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse("staging").unwrap()),
             },
         )
         .unwrap();
-    let message = refused(SetPrPlan {
-        preview_rule: Some(rule(&store, &who, (7, "qa"))),
-        ..plan("qa")
-    });
-    assert!(message.contains("isn't a Branch"), "{message}");
 
     // A rule naming another Parent than the plan starts from.
     let message = refused(SetPrPlan {
@@ -658,6 +653,7 @@ fn an_ordinary_environment_never_takes_a_preview_namespace() {
                 project: Some(ProjectName::parse("pv").unwrap()),
                 name: EnvironmentName::parse(lookalike).unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();

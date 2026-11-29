@@ -524,7 +524,6 @@ pub(crate) fn preview_target(
         (&BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new()),
         &ships,
         (preview.namespace().clone(), cluster_domain.as_ref()),
-        &crate::branch::Lowering::default(),
         &who.organization,
         Some(&opening),
     )

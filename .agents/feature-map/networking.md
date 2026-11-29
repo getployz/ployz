@@ -5,7 +5,7 @@ How visitors and services reach each other: generated and custom domains, their 
 ### NET-01 Generate a domain for a Service in the dashboard
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production`, click `web`, Settings → Networking → **Generate domain**, leave **Port** blank, **Generate Domain**, then **Deploy** (handles in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`). Also: MCP `domain_add` with no host.
-- **Proof:** the row shows the full hostname, like `web.<org-domain>`, with a copy button before the deploy; after it `curl -sk https://web.<org-domain>/.well-known/ployz/trace` answers `status=ok`; a Branch's copy reads `web-<branch>.<org-domain>`
+- **Proof:** the row shows the full hostname, like `web.<org-domain>`, with a copy button before the deploy; after it `curl -sk https://web.<org-domain>/.well-known/ployz/trace` answers `status=ok`; a copy of the environment reads `web-<environment>.<org-domain>`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (fake Hosted DNS)
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server: the Ingress Projection reaches 0.3.19 Servers too; check a 0.3.19 Server serves the route
@@ -14,7 +14,7 @@ How visitors and services reach each other: generated and custom domains, their 
 ### NET-02 Add another generated domain, or change one's prefix, from the CLI
 - **Surface:** CLI
 - **Reach:** `ployz domain add web --prefix shop`; `ployz domain set web store --domain shop`; `ployz get web.domains`. Also: dashboard pencil → **Subdomain** → **Save domain**; MCP `domain_update`.
-- **Proof:** `ployz diff` shows `web.domains: added shop.<org-domain>`; `ployz get web.domains` lists both; a prefix that makes the hostname over 253 characters, or a Branch name that makes a copied label over 63, is refused when added
+- **Proof:** `ployz diff` shows `web.domains: added shop.<org-domain>`; `ployz get web.domains` lists both; a prefix that makes the hostname over 253 characters, or a copy's name that makes a copied label over 63, is refused when added
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`)
 - **Compat:** CLI→Cloud: 0.3.19's `domain add` has no `--prefix`; check it still adds the first generated domain

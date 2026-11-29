@@ -2490,6 +2490,7 @@ fn history_refuses_a_hostname_another_environment_took_since() {
                 project: None,
                 name: ployz_store::EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -2569,6 +2570,7 @@ fn discard_refuses_a_hostname_another_environment_took_since() {
                 project: None,
                 name: ployz_store::EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();

@@ -108,6 +108,7 @@ fn shop() -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();

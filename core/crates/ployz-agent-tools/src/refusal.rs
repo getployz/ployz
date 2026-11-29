@@ -363,7 +363,6 @@ fn told(follow_up: FollowUp) -> Told {
         | FollowUp::RenameVariable { .. }
         | FollowUp::PatchHealthcheck { .. } => open(DashboardPage::Variables),
         FollowUp::EnvironmentNew { .. }
-        | FollowUp::EnvironmentBranch { .. }
         | FollowUp::EnvironmentSync { .. }
         // Unprotecting is a person's call, made where they can see what it guards.
         | FollowUp::UnprotectEnvironment { .. } => open(DashboardPage::Environments),
@@ -403,7 +402,6 @@ fn told(follow_up: FollowUp) -> Told {
         // volume_add takes no shared writes.
         FollowUp::VolumeAdd { .. } => Told::Nothing,
         FollowUp::SyncThenSetSecret { .. }
-        | FollowUp::StopKeepingBranch { .. }
         | FollowUp::UpdateClient { .. } => Told::Nothing,
     }
 }

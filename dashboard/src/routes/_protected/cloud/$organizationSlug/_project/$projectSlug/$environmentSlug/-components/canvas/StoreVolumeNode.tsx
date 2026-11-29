@@ -5,8 +5,6 @@ import type { VolumeListing } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
-import { PickedNode } from "./PickableNode";
-import { useNodePick } from "../new-branch/branch-picking";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface } from "./node-status";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
@@ -48,9 +46,7 @@ export function StoreVolumeCard({ volume, selected, className }: { volume: Volum
 }
 
 export function StoreVolumeNode({ data }: { data: { volume: VolumeListing; hang: readonly VolumeCopies[] } }) {
-  const pick = useNodePick(data.volume.name);
   const { selectedNodeId } = useCanvasInspectorSelection();
-  if (pick) return <PickedNode pick={pick} name={data.volume.name} nodeId={data.volume.id} icon={<HardDriveIcon />} />;
   return (
     <>
       <Handle type="target" position={Position.Bottom} isConnectable={false} className="opacity-0" />

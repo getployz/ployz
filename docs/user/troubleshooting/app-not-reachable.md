@@ -310,5 +310,6 @@ See [Private networking](../services/private-networking.md).
   you report a problem.
 - **A redirect fails the health check.** Point **Healthcheck path** at a page your app serves
   directly. See [Deployments](../deploy/deployments.md).
-- **Private names stay inside one environment.** In a branch, reference
-  `${{ api.PLOYZ_PRIVATE_DOMAIN }}` rather than typing the name.
+- **Private names stay inside one environment.** In a copy, reference
+  `${{ api.PLOYZ_PRIVATE_DOMAIN }}` rather than typing the name. To reach another environment's
+  service, set its address as a plain value, like `ployz set web.env.API_HOST=api.internal.example`.

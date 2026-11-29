@@ -23,8 +23,8 @@ one previews must never copy.
    **Preview settings**.
 2. Under **Each preview is a copy of**, pick the environment previews copy, like `staging`.
    Production and other Protected environments are never offered: a pull request's code that
-   nobody has reviewed yet runs with this environment's secrets. Branches aren't offered either,
-   so make the environment with **New environment**, not as a branch of production. A pull
+   nobody has reviewed yet runs with this environment's secrets. A copy of production is offered:
+   its secrets start **Not set**, so set staging's own before turning previews on. A pull
    request into the Git branch that environment deploys gets no preview and reads
    **Not deployed: it merges into staging's own branch**, so have it deploy another branch, like
    `dev` while pull requests go into `main`.

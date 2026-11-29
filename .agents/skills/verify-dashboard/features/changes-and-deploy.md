@@ -5,7 +5,7 @@ Edits to an Environment collect as unpublished changes until a user deploys them
 ## Sub-features
 
 - Bottom bar (`group "Bottom bar"`, shown only while there are changes): a count ("2 changes"), **Details**, the deploy button, **More change actions** (Save only, Deploy, keep other services, Discard all changes). The deploy button reads **Deploy next** while a Deploy is queued or running (production, because of the seeded Deploy), **Deploy** otherwise, **Request deploy** in a Protected Environment for someone who can't protect it, and **Add servers** when the organization has none.
-- Details dialog "Environment changes": "N changes in production, not yet saved.", textbox `Change message` (placeholder "Message (optional)"), `region "Changes"` with one row per change (`<service> <setting> before → after`) and an `Actions for <service> <setting>` menu holding **Discard**; a `region "Included"` list when a Branch was synced in; footer **Discard all**, **Save only**, **Deploy changes**
+- Details dialog "Environment changes": "N changes in production, not yet saved.", textbox `Change message` (placeholder "Message (optional)"), `region "Changes"` with one row per change (`<service> <setting> before → after`) and an `Actions for <service> <setting>` menu holding **Discard**; footer **Discard all**, **Save only**, **Deploy changes**
 - Deploy changes opens the new Deployment's page (`heading "#N · <message>"`)
 - Deployments page: combobox `Service` (All services), `navigation "Deployments"` with rows like `link "#1 · Ship everything Queued · Deploys every service · by Ada Lovelace"`. A newer Deploy marks the older one Superseded.
 

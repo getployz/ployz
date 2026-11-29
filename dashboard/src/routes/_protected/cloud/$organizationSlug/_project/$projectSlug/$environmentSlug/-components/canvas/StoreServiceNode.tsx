@@ -9,8 +9,6 @@ import { cn } from "#/lib/utils";
 import { useRemoveStoreService } from "../../_canvas/services/$serviceId/-components/useRemoveStoreService";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { ServiceContextMenu } from "./ServiceContextMenu";
-import { PickedNode } from "./PickableNode";
-import { useNodePick } from "../new-branch/branch-picking";
 import { serviceIcon } from "./service-icon";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { chipWord, deployChip, deployEffect, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runningDeployment, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
@@ -172,26 +170,14 @@ function CachedDomains({ service, children }: DomainsProps) {
 }
 
 export function StoreServiceNode({ data }: { data: StoreCanvasService & { hang: readonly VolumeCopies[] } }) {
-  const pick = useNodePick(data.service.name);
   const { selectedNodeId } = useCanvasInspectorSelection();
-  const trays = <>
-    <ServiceTrays trays={data.trays} configTrays={data.configTrays} selectedNodeId={selectedNodeId} />
-    <CopyHang hang={data.hang} />
-  </>;
-  if (pick) {
-    return <>
-      <div className="relative z-10">
-        <PickedNode pick={pick} name={data.service.name} nodeId={data.service.id} icon={serviceIcon(data.service.source)} />
-      </div>
-      {trays}
-    </>;
-  }
   return (
     <>
       <Handle type="target" position={Position.Bottom} isConnectable={false} className="opacity-0" />
       <Handle type="source" position={Position.Top} isConnectable={false} className="opacity-0" />
       <StoreServiceCard {...data} selected={selectedNodeId === data.service.id} className="block h-36 w-72" />
-      {trays}
+      <ServiceTrays trays={data.trays} configTrays={data.configTrays} selectedNodeId={selectedNodeId} />
+      <CopyHang hang={data.hang} />
     </>
   );
 }

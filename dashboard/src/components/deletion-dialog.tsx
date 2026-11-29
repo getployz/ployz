@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
-import { GitBranchIcon, HardDriveIcon, LayersIcon, PackageIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
+import { HardDriveIcon, LayersIcon, PackageIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -169,7 +169,6 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
 const KIND_ICON = {
   service: <PackageIcon />,
   volume: <HardDriveIcon />,
-  branch: <GitBranchIcon />,
   environment: <LayersIcon />,
   project: <LayersIcon />,
   server: <ServerIcon />,
@@ -185,10 +184,10 @@ export type DeletionRow =
 
 const SHOW_ALL_UP_TO = 4;
 const NAMED_VOLUMES = 2;
-const GROUPED_KINDS = ["service", "branch", "environment", "project", "server"] as const;
+const GROUPED_KINDS = ["service", "environment", "project", "server"] as const;
 
 const plural = (count: number, word: string) =>
-  `${count} ${word}${count === 1 ? "" : word.endsWith("ch") ? "es" : "s"}`;
+  `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /**
  * Up to four things are all named. Past that, name what can't come back (anything new, then the biggest volumes) and

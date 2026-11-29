@@ -25,12 +25,12 @@ export type StoreEdit = {
 /**
  * Commands whose views reach past the Environment they name, so their views are every view. Most read or write
  * another Environment, and may make or close one, which the Project's views (its Environments, the Projects) list.
- * A Project's Default Environment, Branch setup and protection show in those Project views, which name no Environment.
+ * A Project's Default Environment and protection show in those Project views, which name no Environment.
  */
 const SPANS = {
   create_project: false,
   rename_project: false,
-  create_environment: false,
+  create_environment: true,
   create_service: false,
   create_git_service: false,
   rename_service: false,
@@ -57,10 +57,7 @@ const SPANS = {
   add_domain: false,
   set_generated_domain: false,
   remove_domain: false,
-  create_branch: true,
   sync: true,
-  copy_node: true,
-  keep_branch: false,
   set_build_order: false,
   name_region: false,
   set_default_environment: true,
@@ -103,7 +100,6 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "domain":
     case "automated":
     case "rule":
-    case "branch":
     case "build_order":
     case "region_named":
     case "synced":
@@ -244,7 +240,7 @@ const getStoreWriter = cachedByCollectionScope((organizationSlug, scope) => {
     /**
      * Any other command: its marks show at once over the cached views (`store-pending.ts`), and it saves in the
      * background. One naming an Environment runs after that Environment's pending edits; one that reads or writes
-     * another Environment too (a Sync, a new Branch, a copied node: often the implied Parent) runs after every pending
+     * another Environment too (a Sync, a Copy) runs after every pending
      * edit. It persists once the write's answers replace its views. A refusal toasts here, unless its code is one the
      * caller `handles`, rereads the views, and rejects with `StoreRefused`. With `prepare`, `command` is what shows and
      * `prepare`'s, made in its turn in the queue, is what's sent.

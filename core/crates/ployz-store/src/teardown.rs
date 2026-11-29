@@ -52,11 +52,15 @@ pub struct EnvironmentListing {
     pub name: EnvironmentName,
     /// Whether it is the Project's Default Environment.
     pub default: bool,
-    /// The Environment it is a Branch of, if it is one.
-    pub parent: Option<EnvironmentName>,
+    /// The Environment it was copied from, as it was called then: a label only.
+    pub copied_from: Option<EnvironmentName>,
     /// Its removal from the Servers: asked and waiting for the sweep, or its
     /// latest Deployment when that removes it. None when neither.
     pub removal: Option<EnvironmentRemoval>,
+    /// The pull request it previews, when it is a PR Environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pull_request: Option<crate::PullRequestRef>,
     /// Whether it is a PR Environment whose pull request merged.
     pub merged: bool,
     /// Whether it refuses removal until it is unprotected.
@@ -165,22 +169,22 @@ pub(crate) fn environments(
 ) -> Result<EnvironmentsView, RpcError> {
     let project = scope::project(tx, who, query.project.as_ref())?;
     let rows = tx.query(
-        "SELECT e.id, e.name, p.name, e.protected, e.protections FROM config_environment e \
-         LEFT JOIN config_environment_branch b ON b.environment_id = e.id \
-         LEFT JOIN config_environment p ON p.id = b.parent_id \
-         WHERE e.project_id = ?1 ORDER BY e.name",
+        "SELECT id, name, copied_from, protected, protections FROM config_environment \
+         WHERE project_id = ?1 ORDER BY name",
         &[project.id.as_str().into()],
     )?;
     let mut environments = Vec::with_capacity(rows.len());
     for row in rows {
         let id = row.parse::<EnvironmentId>(0, "Environment")?;
-        let parent = row.parse_optional::<EnvironmentName>(2, "Environment")?;
+        let copied_from = row.parse_optional::<EnvironmentName>(2, "Environment")?;
+        let pull_request = crate::pr_environment::of(tx, &id)?;
         environments.push(EnvironmentListing {
             default: id == project.default_environment,
             name: row.parse::<EnvironmentName>(1, "Environment")?,
-            parent,
+            copied_from,
             removal: crate::removal::listed(tx, &id)?,
-            merged: merged(tx, who, &id)?,
+            merged: merged(tx, who, pull_request.as_ref())?,
+            pull_request,
             protected: row.int(3)? != 0,
             protections: u32::try_from(row.int(4)?).map_err(|_| error::corrupt("Environment"))?,
             id,
@@ -195,9 +199,13 @@ pub(crate) fn environments(
     })
 }
 
-/// Whether `id` is a PR Environment whose pull request merged.
-fn merged(tx: &mut dyn Tx, who: &Actor, id: &EnvironmentId) -> Result<bool, RpcError> {
-    let Some(pull_request) = crate::pr_environment::of(tx, id)? else {
+/// Whether `pull_request`, a PR Environment's, merged.
+fn merged(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    pull_request: Option<&crate::PullRequestRef>,
+) -> Result<bool, RpcError> {
+    let Some(pull_request) = pull_request else {
         return Ok(false);
     };
     Ok(
@@ -251,17 +259,10 @@ pub(crate) fn set_protected(
     if set.protected {
         crate::removal::marked(tx, &environment)?;
     }
-    let kind = if crate::pr_environment::of(tx, &summary.id)?.is_some() {
-        Some("a PR Environment")
-    } else if crate::branch::parent_of(tx, summary.id.as_str())?.is_some() {
-        Some("a Branch")
-    } else {
-        None
-    };
-    if let Some(kind) = kind {
+    if crate::pr_environment::of(tx, &summary.id)?.is_some() {
         return Err(error::unsupported(
             format!(
-                "{} is {kind}: only a Project's own Environments can be Protected",
+                "{} is a PR Environment: only a Project's own Environments can be Protected",
                 summary.name
             ),
             json!({ "project": summary.project, "environment": summary.name }),

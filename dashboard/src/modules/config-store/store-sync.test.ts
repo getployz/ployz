@@ -1,7 +1,7 @@
 import type { DeploymentSummary, EnvironmentRemoval, RowId, SyncRow } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { closesIn, syncButtonState, syncPicks } from "./store-sync";
+import { syncButtonLabel, syncPicks, syncPlaces } from "./store-sync";
 
 // A row by its RowId, node and name in the node; no name brings the node whole.
 const row = (id: string, node: string, name: string | null, extra: Partial<SyncRow> = {}): SyncRow => ({
@@ -25,41 +25,24 @@ describe("the Sync dialog over the Store", () => {
   });
 });
 
-describe("the Sync button", () => {
-  const branch = { parent: "production", pull_request: null };
-  const pr = { ...branch, pull_request: { repository_id: 1, number: 142 } };
-  const removal = (status: DeploymentSummary["status"], in_flight: boolean) => asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
-  const pending: EnvironmentRemoval = { kind: "pending", because: "synced", since: 0 };
+describe("where a Sync comes from", () => {
+  const listing = (name: string, copied_from: string | null = null) => ({ name, copied_from });
 
-  it("says the first that applies: a shutdown under way or failed, Off, then what a Sync from the Parent brings in", () => {
-    expect([
-      syncButtonState(pr, pending, 4),
-      syncButtonState(pr, removal("running", true), 4),
-      syncButtonState(pr, removal("failed", false), 4),
-      syncButtonState(pr, removal("applied", false), 4),
-      syncButtonState(branch, pending, 4),
-      syncButtonState(branch, removal("running", true), 4),
-      syncButtonState(branch, null, 4),
-      syncButtonState(branch, null, 0),
-      syncButtonState(branch, null, null),
-    ].map(({ label, count }) => ({ label, count }))).toEqual([
-      { label: "Shutting down", count: null },
-      { label: "Shutting down", count: null },
-      { label: "Shutdown failed", count: null },
-      { label: "Off", count: null },
-      { label: "Closing", count: null },
-      { label: "Closing", count: null },
-      { label: "Sync", count: 4 },
-      { label: "In sync", count: null },
-      { label: "Sync", count: null },
-    ]);
-    // Where its Sync comes from, whatever it says.
-    expect(syncButtonState(pr, removal("applied", false), 4)).toMatchObject({ from: "production" });
+  it("starts from the Environment it was copied from, then every other one; a removed source is skipped", () => {
+    const environments = [listing("production"), listing("staging"), listing("fix-api", "staging")];
+    expect(syncPlaces(environments, "fix-api")).toEqual(["staging", "production"]);
+    expect(syncPlaces(environments, "production")).toEqual(["staging", "fix-api"]);
+    expect(syncPlaces([listing("production"), listing("fix-api", "gone")], "fix-api")).toEqual(["production"]);
   });
+});
 
-  it("says in whole days when an idle Branch closes", () => {
-    const day = 24 * 60 * 60;
-    expect([closesIn(5 * day, 0), closesIn(4.2 * day, 0), closesIn(60, 0), closesIn(0, 60)])
-      .toEqual(["Closes in 5 days", "Closes in 5 days", "Closes in 1 day", "Closes in 1 day"]);
+describe("the Sync button", () => {
+  const removal = (status: DeploymentSummary["status"], in_flight: boolean) => asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
+  const pending: EnvironmentRemoval = { kind: "pending", because: "pull_request", since: 0 };
+
+  it("says a PR Environment's shutdown under way or failed, or Off, and Sync otherwise", () => {
+    expect([pending, removal("running", true), removal("failed", false), removal("applied", false), null].map((one) => syncButtonLabel(true, one)))
+      .toEqual(["Shutting down", "Shutting down", "Shutdown failed", "Off", "Sync"]);
+    expect(syncButtonLabel(false, removal("running", true))).toBe("Sync");
   });
 });

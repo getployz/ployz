@@ -336,7 +336,7 @@ pub(crate) fn review(tx: &mut dyn Tx, environment: &Environment) -> Result<Revie
             .chain(saved_intent)
             .collect::<Vec<_>>(),
     );
-    view.broken = crate::rules::broken_in(tx, environment, names)?;
+    view.broken = crate::rules::broken_in(environment, names);
     let baseline = before
         .saved
         .unwrap_or_else(|| crate::scope::empty(environment.summary.name.as_str()));
@@ -1037,12 +1037,7 @@ pub(crate) fn publish(
             changed: &changed,
         },
     )?;
-    crate::seal_scrub::write::after_saved_write(
-        tx,
-        environment,
-        latest.map(|latest| &latest.intent),
-        &intent,
-    )?;
+    crate::seal_scrub::write::after_saved_write(tx, environment, &intent)?;
     Ok((revision, true))
 }
 

@@ -434,6 +434,7 @@ fn with_staging() -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -658,7 +659,7 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
     let unnamed = [
         json!({ "command": "rename_project", "project": "shop", "name": "store" }),
         json!({ "command": "set_build_order", "build_order": null }),
-        json!({ "command": "create_branch", "id": "00000000-0000-4000-8000-000000000016", "from": production, "name": "fix", "copy": ["worker"] }),
+        json!({ "command": "create_environment", "id": "00000000-0000-4000-8000-000000000016", "name": "fix", "from": "production" }),
         json!({ "command": "set_default_environment", "environment": { "environment": "staging" } }),
     ];
     for command in unnamed {

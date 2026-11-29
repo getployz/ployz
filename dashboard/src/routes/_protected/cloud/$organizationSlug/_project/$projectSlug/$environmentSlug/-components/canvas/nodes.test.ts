@@ -5,7 +5,7 @@ import { rowId } from "#/test/ids";
 import { configTrays } from "#/modules/config-store/store-configs";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
 import type { MirrorCopy, OldCopy, VolumeCopies } from "#/modules/volume-copies/volume-copies";
-import { arrivingNodes, buildServiceEdges, buildStoreEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, hangOverhang, volumeTrays } from "./nodes";
+import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, hangOverhang, volumeTrays } from "./nodes";
 
 function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPosition {
   return {
@@ -73,7 +73,7 @@ describe("Config Store nodes", () => {
   it("gives each node it draws its measured size, which a React Flow drag reads", () => {
     // A position write rebuilds every node as a new object, which React Flow takes its measured size from: the size
     // doesn't change, so nothing measures it again, and a drag of a node without one logs error 015.
-    const nodes = buildStoreNodes({ ...store, live: [{ name: "db", owner: "production", data: true, usedBy: [] }] }, [], "e");
+    const nodes = buildStoreNodes(store, [], "e");
     for (const node of nodes) expect(node.measured).toEqual({ width: node.width, height: node.height });
     expect(nodes.map((node) => node.height)).toContain(144 + 2 * 40);
   });
@@ -102,7 +102,7 @@ describe("Config Store nodes", () => {
 
   it("places only the nodes without a place, and draws each where it placed it", () => {
     const stored = [createCanvasPosition({ resourceId: "s1", x: 480, y: 96 })];
-    const placements = canvasPlacements(store, stored, "e");
+    const placements = canvasPlacements(store, stored);
     expect(placements.map((place) => `${place.resourceType}:${place.resourceId}`)).toEqual(["service:s2", "volume:loose", "volume:orphan", "config:spare"]);
     const nodes = buildStoreNodes(store, stored, "e");
     for (const place of placements) expect(nodes.find((node) => node.id === place.resourceId)?.position).toEqual({ x: place.x, y: place.y });
@@ -110,22 +110,15 @@ describe("Config Store nodes", () => {
 
   it("moves no other node when a person drags one of a canvas the CLI made", () => {
     // Nothing has a place, as after `ployz service add`; the canvas keeps the places it gives them, then one is dragged.
-    const kept = canvasPlacements(store, [], "e").map((place, index) => createCanvasPosition({ id: `p${index}`, ...place }));
+    const kept = canvasPlacements(store, []).map((place, index) => createCanvasPosition({ id: `p${index}`, ...place }));
     const before = buildStoreNodes(store, kept, "e");
     const dragged = kept.map((position) => position.resourceId === "s2" ? { ...position, x: 2000, y: -900 } : position);
     const after = buildStoreNodes(store, dragged, "e");
-    expect(canvasPlacements(store, dragged, "e")).toEqual([]);
+    expect(canvasPlacements(store, dragged)).toEqual([]);
     expect(after.find((node) => node.id === "s2")?.position).toEqual({ x: 2000, y: -900 });
     for (const node of after.filter((node) => node.id !== "s2")) {
       expect(node.position).toEqual(before.find((other) => other.id === node.id)?.position);
     }
-  });
-
-  it("keeps a Live Node's place per Branch, since its name repeats across Branches", () => {
-    const live = { ...store, live: [{ name: "redis", owner: "production", data: false, usedBy: [] }] };
-    expect(canvasPlacements(live, [], "branch-a").find((place) => place.resourceType === "live")?.resourceId).toBe("branch-a/redis");
-    const kept = createCanvasPosition({ resourceType: "live", resourceId: "branch-a/redis", x: 1200, y: 24 });
-    expect(buildStoreNodes(live, [kept], "branch-a").find((node) => node.id === "live:redis")?.position).toEqual({ x: 1200, y: 24 });
   });
 
   it("draws an arriving node where its creator saved it, so the Store's answer lands in the same spot", () => {
@@ -140,20 +133,6 @@ describe("Config Store nodes", () => {
       { pending: "arriving", node: "domain", id: "d1", name: "shop.example.com" },
       { pending: "arriving", node: "config", id: "c9", name: "nginx" },
     ], listings)).toEqual([{ node: "config", id: "c9", name: "nginx" }]);
-  });
-
-  it("links only Live Nodes: a mount is a tray, not a link", () => {
-    expect(buildStoreEdges({})).toEqual([]);
-    expect(buildStoreEdges({ live: [{ name: "redis", owner: "production", data: false, usedBy: ["s2"] }] }))
-      .toMatchObject([{ id: "live:redis:s2", source: "live:redis", target: "s2" }]);
-  });
-
-  it("names each Live Node link for its ends, not their ids", () => {
-    const services = [{ service: listing("s2", "api") }];
-    expect(buildStoreEdges({ services, live: [{ name: "redis", owner: "production", data: false, usedBy: ["s2"] }] }))
-      .toMatchObject([{ ariaLabel: "api reads production's redis" }]);
-    expect(buildStoreEdges({ services, live: [{ name: "redis", owner: null, data: false, usedBy: ["s2"] }] }))
-      .toMatchObject([{ ariaLabel: "api reads redis" }]);
   });
 
   describe("Service links", () => {

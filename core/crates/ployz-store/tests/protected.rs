@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use ployz_core::config::ServiceGitAccess;
 use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Approval, ApprovalDigest, AuthorizedRepository, Change, ConfigStore, CreateBranch,
-    CreateEnvironment, CreateGitService, CreateProject, CreateService, DiffQuery, Edit,
-    EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery, OrganizationId, Permission,
-    Principal, ProjectId, ProjectName, Publish, Published, SeenProtection, ServiceLineageId,
+    Actor, Approval, ApprovalDigest, AuthorizedRepository, Change, ConfigStore, CreateEnvironment,
+    CreateGitService, CreateProject, CreateService, DiffQuery, Edit, EnvironmentId,
+    EnvironmentName, EnvironmentRef, EnvironmentsQuery, OrganizationId, Permission, Principal,
+    ProjectId, ProjectName, Publish, Published, SeenProtection, ServiceLineageId,
     SetDefaultEnvironment, SetEnvironmentProtected, SettingPath, SyncChanges, SyncQuery, Trusted,
     Written,
 };
@@ -99,6 +99,7 @@ fn shop() -> (ConfigStore, Actor) {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -253,38 +254,14 @@ fn each_protection_counts_once_so_an_unprotect_approval_holds_for_one() {
 }
 
 #[test]
-fn a_branch_cannot_be_protected() {
+fn a_copy_stands_alone_and_can_be_protected() {
     let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &CreateBranch {
-                id: EnvironmentId::parse(uuid(5)).unwrap(),
-                from: at("production"),
-                name: EnvironmentName::parse("fix-web").unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
-            },
-        )
-        .unwrap();
-
-    let error = store.write(&who, &set("fix-web", true)).unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::Unsupported);
-    assert_eq!(
-        error.message,
-        "fix-web is a Branch: only a Project's own Environments can be Protected"
-    );
-    assert_eq!(
-        error.details,
-        json!({"project": "shop", "environment": "fix-web"})
-    );
+    fix_web(&store, &who);
+    store.write(&who, &set("fix-web", true)).unwrap();
     assert!(
         protection(&store, &who)
             .iter()
-            .all(|(name, protected)| name != "fix-web" || !protected)
+            .any(|(name, protected)| name == "fix-web" && *protected)
     );
 }
 
@@ -324,14 +301,12 @@ fn fix_web(store: &ConfigStore, who: &Actor) {
     store
         .write_trusted(
             who,
-            &CreateBranch {
+            &ployz_store::CreateEnvironment {
                 id: EnvironmentId::parse(uuid(5)).unwrap(),
-                from: at("production"),
+                project: None,
                 name: EnvironmentName::parse("fix-web").unwrap(),
-                copy: vec![ployz_store::NodeName::parse("web").unwrap()],
-                live: Vec::new(),
-                keep: false,
-                fix: None,
+                region: None,
+                from: Some(EnvironmentName::parse("production").unwrap()),
             },
             &acme_as(false),
         )

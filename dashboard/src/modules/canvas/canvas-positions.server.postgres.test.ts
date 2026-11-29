@@ -37,11 +37,10 @@ it("places a node once and never over a place a person dragged it to", async () 
   const place = (x: number) => run(placeCanvasNodes({ userId: owner }, { organizationSlug: SLUG, environmentId: ENVIRONMENT, nodes: [
     { resourceType: "service", resourceId: WEB, x, y: 0 },
     { resourceType: "service", resourceId: API, x: x + 336, y: 0 },
-    { resourceType: "live", resourceId: `${ENVIRONMENT}/redis`, x: x + 672, y: 0 },
   ] }));
   const first = await place(0);
   const places = (rows: typeof first.data) => Object.fromEntries(rows.map((row) => [row.resourceId, [row.x, row.y]]));
-  expect(places(first.data)).toEqual({ [WEB]: [900, -300], [API]: [336, 0], [`${ENVIRONMENT}/redis`]: [672, 0] });
+  expect(places(first.data)).toEqual({ [WEB]: [900, -300], [API]: [336, 0] });
   // A second tab placing the same nodes elsewhere is answered with the places already kept.
   expect(places((await place(48)).data)).toEqual(places(first.data));
 });
