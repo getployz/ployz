@@ -14,6 +14,7 @@ import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/
 import { PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import type { Database } from "#/server/database.server";
 import { operationProposals } from "#/modules/proposals/tables";
+import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -70,16 +71,10 @@ const founded = () => harness.pool.query(
   [ORG, JSON.stringify({ v: 1 }), "1".repeat(32)],
 );
 
-it("renames from the dashboard at once, asks the CLI for a yes, and presents an agent's rename for a person", async () => {
+it("renames from the dashboard and ployz at once, and presents an agent's rename for a person", async () => {
   expect(await as("dashboard", { name: "acme" })).toMatchObject({ ok: true, output: { name: "acme" } });
   expect(await row()).toMatchObject({ name: "acme", appliedName: null, refusal: null });
 
-  expect(await as("cli", { name: "beta" })).toMatchObject({ ok: false, refusal: {
-    code: "approval_required",
-    message: "Renaming the Cluster to beta needs your yes. Nothing ran. If ployz didn't ask yes or no, update it.",
-    details: { operation: { verb: "set_cluster_name", name: "beta", preview: { from: "acme", to: "beta" } } },
-    writes: "none",
-  } });
   expect(await as("agent", { name: "beta" })).toMatchObject({ ok: false, refusal: {
     code: "conflict",
     details: { proposal_id: expect.any(String), status: "presented" },
@@ -90,6 +85,8 @@ it("renames from the dashboard at once, asks the CLI for a yes, and presents an 
     environmentId: null,
     steps: [{ verb: "call", call: { command: "cluster_rename", input: { name: "beta" } }, title: "Rename the Cluster to beta" }],
   }]);
+  expect(await as("cli", { name: "gamma" })).toMatchObject({ ok: true, output: { name: "gamma" } });
+  expect((await row())?.name).toBe("gamma");
 });
 
 it("never lets a support visit rename the Cluster", async () => {
@@ -98,44 +95,16 @@ it("never lets a support visit rename the Cluster", async () => {
   expect(await row()).toBeUndefined();
 });
 
-const ask = async (name: string) => {
-  const answer = await as("cli", { name });
-  if (answer.ok || answer.refusal.code !== "approval_required") throw new Error("an approval refusal");
-  const { approval, operation } = answer.refusal.details as { approval: string; operation: { preview: JsonValue } };
-  return { digest: approval, preview: operation.preview };
-};
-
-it("runs a yes only for the rename it saw, so a name that moved since asks again", async () => {
+// Catches an approved rename running though the name it renames from changed after the person saw it.
+it("runs an approved rename only from the name the person saw", async () => {
   await as("dashboard", { name: "acme" });
-  const beta = await ask("beta");
+  await as("agent", { name: "beta" });
+  const [proposal] = await harness.db.select({ steps: operationProposals.steps }).from(operationProposals);
+  const step = proposal?.steps[0];
+  const digest = step !== undefined && step.verb === "call" ? step.digest : expect.fail("no call step");
   await as("dashboard", { name: "gamma" });
-  const moved = await as("cli", { name: "beta" }, undefined, beta.digest);
-  expect(moved).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { operation: { preview: { from: "gamma", to: "beta" } } } } });
+  expect(await as("dashboard", { name: "beta" }, undefined, digest)).toMatchObject({ ok: false, refusal: { code: "conflict", message: OPERATION_MOVED } });
   expect((await row())?.name).toBe("gamma");
-  const again = await ask("beta");
-  expect(again.digest).not.toBe(beta.digest);
-  expect(await as("cli", { name: "beta" }, undefined, again.digest)).toMatchObject({ ok: true, output: { name: "beta" } });
-});
-
-it("previews a rename from the name the Cluster holds, past a rename still pending", async () => {
-  expect((await ask("alpha")).preview).toEqual({ from: null, to: "alpha" });
-  await founded();
-  await as("dashboard", { name: "alpha" });
-  session = connected((name) => Effect.succeed(name));
-  expect(await run(applyClusterName(ORG))).toBe("current");
-  await as("dashboard", { name: "beta" });
-  expect(await row()).toMatchObject({ name: "beta", appliedName: "alpha" });
-  expect(await run(listUnappliedClusterNames())).toEqual([ORG]);
-
-  const gamma = await ask("gamma");
-  expect(gamma.preview).toEqual({ from: "alpha", to: "gamma" });
-  expect((await ask("alpha")).preview).toEqual({ from: "alpha", to: "alpha" });
-
-  expect(await run(applyClusterName(ORG))).toBe("current");
-  expect(named).toEqual(["alpha", "beta"]);
-  const moved = await ask("gamma");
-  expect(moved.preview).toEqual({ from: "beta", to: "gamma" });
-  expect(moved.digest).not.toBe(gamma.digest);
 });
 
 it("renames back to the name the Cluster holds without sending it again", async () => {
@@ -165,7 +134,6 @@ it("founds with the slug cut to 63 characters, keeping a name saved earlier", as
   await harness.pool.query("update organization_cluster_name set name = 'acme', applied_name = 'acme' where organization_id = $1", [ORG]);
   await run(foundClusterName(ORG));
   expect(await row()).toMatchObject({ name: "acme", appliedName: null });
-  expect((await ask("beta")).preview).toEqual({ from: "acme", to: "beta" });
 });
 
 it("waits until a Server answers, then records the name it confirmed", async () => {

@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { ConfigTrusted } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
 import { approvalAsks, asksApproval } from "#/modules/config-store/store-asks";
-import { APPROVAL_HEADER, askedOfCli, gateOperation, hasApprover, needsPerson, olderApproval, OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { gateOperation, hasApprover, needsPerson, OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
 import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { refusal } from "#/lib/refusal";
@@ -18,9 +18,6 @@ import { lacks } from "#/modules/organization/access.server";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
 import { readCappedBody } from "#/server/capped-body";
 import { NotFound, Validation } from "#/server/public-error";
-
-/** An agent carrying a person's yes: it can't give one, so nothing it sends runs on it. */
-const AGENT_YES = "An agent can't say yes. Do it in Ployz Cloud (or with ployz).";
 
 /** Room for one whole Config file (256 KiB), however JSON escapes it. */
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -71,20 +68,15 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   // Without a server, the CLI hears so before the Store reads anything.
   const sealing = operation === "sealing" ? yield* readClusterSealingToSeal(caller.organization.id) : undefined;
   if (sealing !== undefined && sealing.state !== "ready") return Response.json(sealing, { headers: { "cache-control": "no-store" } });
-  // The digest of the plan a person said yes to, when this is the resend after Cloud asked.
-  const named = request.headers.get(APPROVAL_HEADER);
-  const older = olderApproval(named);
-  if (older !== null) return cliRefusalResponse(older);
+  // A `ployz` user says yes in their own terminal, so a digest an older one carries counts for nothing here.
   const byAgent = caller.via === "agent";
   // A Deploy this caller can't sign, or a member's into a Protected Environment, waits at a link. A CLI that predates links reads the link in the refusal.
-  // An agent's Deploy reaches its link whatever it carries: only a person says yes.
-  if ((named === null || byAgent) && call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
+  if (call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
     const link = yield* linkDeploy(caller, call.command);
     if (link !== null) {
       return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, url: link.linked.url }));
     }
   }
-  if (byAgent && named !== null) return cliRefusalResponse(refusal("forbidden", AGENT_YES));
   const asks = call.operation === "write" && asksApproval(caller.via, call.command);
   // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
   const unprotect = call.operation === "write"
@@ -96,23 +88,19 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (unprotect?.asked) {
     const refused = protectorOnly(caller, unprotect.asked.preview.environment);
     if (refused !== null) return cliRefusalResponse(refused);
-    const gated = yield* gateOperation(caller, named, unprotect.asked);
+    const gated = yield* gateOperation(caller, null, unprotect.asked);
     if (!gated.ok && gated.asksPerson !== undefined) return cliRefusalResponse(yield* proposeUnprotect(caller, unprotect.asked, unprotect.command, unprotect.place));
     if (!gated.ok) return cliRefusalResponse(gated.refusal);
   }
-  const approval: ConfigTrusted["approval"] = asks && (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
+  // Only an agent's write asks a person; the Store still asks an owner or admin for a member's in a Protected Environment.
+  const approval: ConfigTrusted["approval"] = byAgent && asks && (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
   // Every write here is a CLI's: a plain-text secret from one that predates sealing is refused with the update to run.
   const gate = (approval: ConfigTrusted["approval"]) => ({
     approval, asks: call.operation === "write" ? approvalAsks(caller.via, call.command) : "destroys", permissions: callerPermissions(caller),
     protector: protector(caller), environments: callerEnvironments(caller), from_cli: true,
   } as const);
   const sent: StoreCall = unprotect === null ? call : { operation: "write", command: unprotect.command };
-  // A person's yes goes into the write itself: the Store weighs it against the plan as it stands inside the write, so a
-  // plan that changed since the ask, even to one that destroys nothing, asks again and writes nothing. The Store never
-  // takes a member's own yes for what a Protected Environment asks of an owner or admin. An unprotect's yes is Cloud's
-  // own operation digest, which its gate above already weighed.
-  const yes = named === null || unprotect?.asked ? approval : { approved: named };
-  const result = yield* callStore(caller.organization.id, caller.userId, sent, gate(yes));
+  const result = yield* callStore(caller.organization.id, caller.userId, sent, gate(approval));
   if (!result.ok && result.refusal.code === "approval_required") {
     // An agent's write that needs a person waits in a proposal holding it, which the refusal links.
     if (byAgent && call.operation === "write") return cliRefusalResponse((yield* proposeStoreWrite(caller, call.command, result.refusal)) ?? needsPerson(call.command, result.refusal));
@@ -122,6 +110,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     const answer = sealing === undefined ? result.value : { state: "ready", publicKey: sealing.publicKey, targets: result.value };
     return Response.json(answer, { headers: { "cache-control": "no-store" } });
   }
-  return cliRefusalResponse(askedOfCli(result.refusal));
+  return cliRefusalResponse(result.refusal);
 });
 

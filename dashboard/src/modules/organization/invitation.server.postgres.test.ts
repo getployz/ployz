@@ -8,6 +8,7 @@ import { asTestDouble } from "#/lib/test-double";
 import type { Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { invitation, member, organization } from "#/modules/organization/tables";
+import { operationProposals } from "#/modules/proposals/tables";
 import { InngestClient } from "#/modules/inngest/client";
 import { acceptInvite, readInvite, revokeInvite } from "#/modules/organization/invitation.server";
 import { orgInviteLs, orgInviteRevoke, orgLeave, orgMemberInvite, orgMemberRm, orgMemberRole } from "#/modules/organization/members.commands.server";
@@ -156,12 +157,19 @@ describe("invite links", () => {
     expect(await pendingIds()).not.toContain(revoked.id);
   });
 
-  it("asks to revoke a link invite by its role, not its id", async () => {
+  // Catches a person asked to approve revoking an invite named only by an id they can't place.
+  it("asks a person to revoke a link invite an agent revokes by its role, not its id, and revokes it at once through ployz", async () => {
     const { id } = await invite("ada", { role: "admin" });
-    expect(await as("carol", "org_invite_revoke", { invite: id }, "cli")).toMatchObject({
+    expect(await as("carol", "org_invite_revoke", { invite: id }, "agent")).toMatchObject({
       ok: false,
-      refusal: { code: "approval_required", details: { effects: [{ kind: "revokes_invite", name: "admin link" }] } },
+      refusal: { code: "conflict", details: { proposal_id: expect.any(String) } },
     });
+    const proposals = await harness.db.select({ steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.organizationId, ACME));
+    expect(proposals).toMatchObject([{ steps: [{ effects: [{ kind: "revokes_invite", name: "admin link" }] }] }]);
+    expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
+    // A person's `ployz org invite revoke` asked them in their own terminal, so it runs at once.
+    expect(await as("carol", "org_invite_revoke", { invite: id }, "cli")).toMatchObject({ ok: true });
+    expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("revoked");
   });
 
   it("refuses to revoke a link someone joins through while the revoke runs", async () => {

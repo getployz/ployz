@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { it } from "@effect/vitest";
 import type { Act, CloudQuery, LogsAnswer, MachineId, MachineName, MachineUpgradeAttemptId, RuntimeWatchView, ServerRef, ServiceVerb, VolumeId, VolumeRun } from "@ployz/sdk";
-import { eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { describe, expect, vi } from "vitest";
@@ -9,7 +9,6 @@ import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
 import { callCloud, NO_SERVERS_MESSAGE } from "#/modules/agent/call-cloud.server";
-import { operationDigest } from "#/modules/operations/gate.server";
 import type { Caller } from "#/modules/identity/actor";
 import { presetGrant } from "#/modules/identity/token-grant";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
@@ -26,6 +25,7 @@ import { operationRequest } from "#/modules/operations/tables";
 import { serviceAct } from "#/modules/service-act/tables";
 import { operationProposals } from "#/modules/proposals/tables";
 import { decideProposal } from "#/modules/proposals/proposals.server";
+import { isCall } from "#/modules/proposals/proposal";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { session } from "#/modules/identity/tables";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
@@ -49,10 +49,6 @@ const DEPLOYMENT = "00000000-0000-4000-8000-00000000c107";
 const MACHINE = "a".repeat(32) as MachineId;
 const OTHER_MACHINE = "e".repeat(32) as MachineId;
 const VOLUME = "00000000-0000-4000-8000-00000000c108" as VolumeId;
-const Asked = Schema.Struct({ approval: Schema.String });
-/** The digest a person says yes to, read off the refusal that asked them. */
-const yesTo = (asked: { readonly ok: true } | { readonly ok: false; readonly refusal: { readonly details?: unknown } }) =>
-  Schema.decodeUnknownSync(Asked)(asked.ok ? null : asked.refusal.details).approval;
 
 describe("callCloud", () => {
   it.live("answers an operations query as OperationsAnswer, the shape the agent tools decode", () =>
@@ -361,11 +357,8 @@ describe("callCloud", () => {
         yield* drizzle.update(organizationMachine).set({ machineName: "old" as MachineName });
         const caller: Caller = { ...member, userId, via: "cli" };
 
-        const act = (approved: string | null) => callCloud(caller, { act: { attempt: "c".repeat(32), digest: "d".repeat(64), action } }, approved)
+        const started = yield* callCloud(caller, { act: { attempt: "c".repeat(32), digest: "d".repeat(64), action } })
           .pipe(runtime(framed("new"), []), Effect.provide(services));
-        const asked = yield* act(null);
-        // A removal asks first; a yes resends the same act with its digest.
-        const started = asked.ok || asked.refusal.code !== "approval_required" ? asked : yield* act(yesTo(asked));
         const polled = yield* callCloud(caller, { ask: { query: "operations", subject: { kind: "server", machine: MACHINE }, attempt: null, limit: 5 } })
           .pipe(runtime(framed("new"), []), Effect.provide(services));
 
@@ -794,16 +787,19 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  // Catches the last Server taking web traffic turned off without asking, or the change queued before the yes.
-  it.live("asks before turning web traffic off on the last Server that takes it, and queues the change on a yes", () =>
+  // Catches an agent turning web traffic off on the last Server that takes it with no person, or a person's own
+  // `ployz server set` made to wait on a yes their terminal already gave.
+  it.live("turns web traffic off on the last Server that takes it at once for a person, and makes an agent's a proposal", () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
       const services = yield* storeTestCloud({ inngest });
       const userId = yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const caller: Caller = { ...member, userId, via: "cli" };
-      const act: Act = {
-        attempt: "f".repeat(32),
+      const { drizzle } = yield* Database.pipe(Effect.provide(services));
+      const agent: Caller = { ...member, userId };
+      const caller: Caller = { ...agent, via: "cli" };
+      const act = (attempt: string): Act => ({
+        attempt: attempt.repeat(32),
         digest: "d".repeat(64),
         action: {
           action: "set_server",
@@ -813,20 +809,20 @@ describe("callCloud", () => {
           accepts_ingress: false,
           build_concurrency: { action: "keep" },
         },
-      };
+      });
 
-      const asked = yield* callCloud(caller, { act }).pipe(runtime(observing(false), []), Effect.provide(services));
-      expect(asked).toEqual({ ok: false, refusal: expect.objectContaining({
-        code: "approval_required",
-        details: expect.objectContaining({
-          effects: [{ kind: "removes_domain", name: "shop.example.com", node: "shop.example.com", path: "domains/shop.example.com" }],
-          operation: { verb: "set", name: "web-2", subject: `server:${MACHINE}` },
-        }),
+      const proposed = yield* callCloud(agent, { act: act("f") }).pipe(runtime(observing(false), []), Effect.provide(services));
+      expect(proposed).toEqual({ ok: false, refusal: expect.objectContaining({
+        code: "conflict",
+        details: expect.objectContaining({ proposal_id: expect.any(String) }),
       }) });
+      expect((yield* drizzle.select().from(operationProposals)).flatMap((row) => row.steps.filter(isCall).map((step) => step.effects))).toEqual([
+        [{ kind: "removes_domain", name: "shop.example.com", node: "shop.example.com", path: "domains/shop.example.com" }],
+      ]);
       expect(send).not.toHaveBeenCalled();
 
-      const approved = yield* callCloud(caller, { act }, yesTo(asked)).pipe(runtime(observing(false), []), Effect.provide(services));
-      expect(approved).toEqual({ ok: true, value: expect.objectContaining({ run: "set web-2", state: "accepted" }) });
+      const ran = yield* callCloud(caller, { act: act("c") }).pipe(runtime(observing(false), []), Effect.provide(services));
+      expect(ran).toEqual({ ok: true, value: expect.objectContaining({ run: "set web-2", state: "accepted" }) });
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
@@ -966,8 +962,9 @@ describe("callCloud", () => {
       expect(said).not.toMatch(/^not_found/);
     }));
 
-  // Catches a stop run before the yes, a resend with its key run twice, or a dashboard Stop made to ask.
-  it.live("a stop from the CLI runs once on a yes: a retry with its key replays it, and the dashboard never asks", () =>
+  // Catches a person's CLI stop made to wait on a yes their terminal already gave, a resend with its key run twice, or a
+  // dashboard Stop made to ask.
+  it.live("a stop from the CLI runs at once: a retry with its key replays it, and the dashboard never asks", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller } = yield* deployedWeb;
       const cli: Caller = { ...caller, via: "cli" };
@@ -977,12 +974,9 @@ describe("callCloud", () => {
         action: { action: "service", environment: ENVIRONMENT, service: "web", only: null, verb: "stop" },
       });
 
-      const asked = yield* callCloud(cli, { act: stop("1") }).pipe(Effect.provide(services));
-      expect(asked).toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
-      expect(yield* drizzle.select().from(serviceAct)).toEqual([]);
-      const ran = yield* callCloud(cli, { act: stop("1") }, yesTo(asked)).pipe(Effect.provide(services));
+      const ran = yield* callCloud(cli, { act: stop("1") }).pipe(Effect.provide(services));
       expect(ran).toEqual({ ok: true, value: expect.objectContaining({ run: "stop web", state: "accepted" }) });
-      const retried = yield* callCloud(cli, { act: stop("1") }, yesTo(asked)).pipe(Effect.provide(services));
+      const retried = yield* callCloud(cli, { act: stop("1") }).pipe(Effect.provide(services));
       expect(retried).toEqual(ran);
       expect(yield* drizzle.select().from(serviceAct)).toHaveLength(1);
       yield* drizzle.execute(sql`update service_act set state = 'done', ended_at = now()`);
@@ -1010,7 +1004,7 @@ describe("callCloud", () => {
       expect((yield* drizzle.select().from(serviceAct)).map((row) => row.verb)).toEqual(["stop"]);
     }));
 
-  // Catches a member stopping a Service in a protected Environment on their own yes, even one given before it was protected.
+  // Catches a member stopping a Service in a protected Environment on their own, now that a person's CLI stop runs at once.
   it.live("a member's stop in a protected Environment becomes a proposal, from the CLI or an agent, whatever yes it carries", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller, store } = yield* deployedWeb;
@@ -1021,20 +1015,19 @@ describe("callCloud", () => {
         action: { action: "service", environment: ENVIRONMENT, service: "web", only: null, verb: "stop" },
       });
 
-      const protect = (on: boolean) => Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: { project: null, environment: null }, protected: on }));
-      yield* protect(false);
-      const before = yesTo(yield* callCloud(cli, { act: stop("1") }).pipe(Effect.provide(services)));
-      yield* protect(true);
+      yield* Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: { project: null, environment: null }, protected: true }));
 
-      for (const [asker, attempt, approved] of [[cli, "2", before], [cli, "3", null], [{ ...cli, via: "agent" }, "4", null]] as const) {
+      for (const [asker, attempt, approved] of [
+        [cli, "2", "d".repeat(64)], [cli, "3", null], [{ ...cli, via: "agent" }, "4", null], [{ ...cli, via: "agent" }, "5", "d".repeat(64)],
+      ] as const) {
         const asked = yield* callCloud(asker, { act: stop(attempt) }, approved).pipe(Effect.provide(services));
         expect(asked).toEqual({ ok: false, refusal: expect.objectContaining({ code: "conflict", details: expect.objectContaining({ proposal_id: expect.any(String) }) }) });
       }
       expect(yield* drizzle.select().from(serviceAct)).toEqual([]);
     }));
 
-  // Catches a yes to stop web on one Server stopping it on another Server that has the same name.
-  it.live("a yes to stop web on one Server asks again for another Server with the same name", () =>
+  // Catches a stop of web on one Server stopping it on another Server that has the same name.
+  it.live("a CLI stop of web on one Server stops it there, never on another Server with the same name", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller } = yield* deployedWeb;
       const stop = (attempt: string, machine: MachineId): Act => ({
@@ -1044,48 +1037,26 @@ describe("callCloud", () => {
       });
 
       const cli: Caller = { ...caller, via: "cli" };
-      const approval = yesTo(yield* callCloud(cli, { act: stop("1", MACHINE) }).pipe(Effect.provide(services)));
-
-      const elsewhere = yield* callCloud(cli, { act: stop("2", OTHER_MACHINE) }, approval).pipe(Effect.provide(services));
-      expect(elsewhere).toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
-      expect(yield* drizzle.select().from(serviceAct)).toEqual([]);
-
-      const there = yield* callCloud(cli, { act: stop("3", MACHINE) }, approval).pipe(Effect.provide(services));
+      const there = yield* callCloud(cli, { act: stop("1", MACHINE) }).pipe(Effect.provide(services));
       expect(there).toEqual({ ok: true, value: expect.objectContaining({ run: "stop web", state: "accepted" }) });
       expect((yield* drizzle.select().from(serviceAct)).map((row) => row.only?.machine)).toEqual([MACHINE]);
     }));
 
-  // Catches a yes to a digest that hashed a Server's name, for a Server named like another Server's id, stopping web on that other Server.
-  it.live("a yes that hashed a Server's name never stops web on the Server whose id is that name", () =>
-    Effect.gen(function* () {
-      const { services, drizzle, caller } = yield* deployedWeb;
-      const stop = (attempt: string, only: ServerRef): Act => ({
-        attempt: attempt.repeat(32),
-        digest: "d".repeat(64),
-        action: { action: "service", environment: ENVIRONMENT, service: "web", only, verb: "stop" },
-      });
-
-      const cli: Caller = { ...caller, via: "cli" };
-      const byName = operationDigest({
-        subject: `service:${ENVIRONMENT}/web`,
-        verb: "stop",
-        preview: { environment: ENVIRONMENT, service: "web", only: OTHER_MACHINE },
-        effects: [{ kind: "stops_service", name: "web", node: `${ENVIRONMENT}/web`, path: "services.web" }],
-      });
-
-      const elsewhere = yield* callCloud(cli, { act: stop("2", { machine: OTHER_MACHINE, name: "fra-2" }) }, byName).pipe(Effect.provide(services));
-      expect(elsewhere).toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
-      expect(yield* drizzle.select().from(serviceAct)).toEqual([]);
-    }));
-
-  // Catches a yes to web off authorizing a change that also turns other policy off.
-  it.live("a yes to turning web traffic off covers no other value a resent change sets, and one for the whole change does", () =>
+  // Catches an approved proposal to turn web traffic off running a change that also turns other policy off.
+  it.live("an approved proposal to turn web traffic off covers no other value a resent change sets, and one for the whole change does", () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
       const services = yield* storeTestCloud({ inngest });
       const userId = yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const caller: Caller = { ...member, userId, via: "cli" };
+      const { drizzle } = yield* Database.pipe(Effect.provide(services));
+      const agent: Caller = { ...member, userId };
+      // An approved proposal's step runs as the dashboard, carrying the digest the person approved.
+      const step: Caller = { ...agent, via: "dashboard" };
+      const approvedDigest = Effect.gen(function* () {
+        const rows = yield* drizzle.select().from(operationProposals).orderBy(desc(operationProposals.createdAt)).limit(1);
+        return rows[0]?.steps.find(isCall)?.digest ?? expect.fail("no proposal");
+      });
       const off = {
         action: "set_server",
         server: { machine: MACHINE, name: "web-2" },
@@ -1094,24 +1065,24 @@ describe("callCloud", () => {
         accepts_ingress: false,
         build_concurrency: { action: "keep" },
       } as const satisfies Act["action"];
-      const asked = yield* callCloud(caller, { act: { attempt: "1".repeat(32), digest: "d".repeat(64), action: off } })
+      yield* callCloud(agent, { act: { attempt: "1".repeat(32), digest: "d".repeat(64), action: off } })
         .pipe(runtime(observing(false), []), Effect.provide(services));
-      const approval = yesTo(asked);
+      const approval = yield* approvedDigest;
 
       for (const [attempt, more] of [
         ["2", { accepts_services: false }],
         ["3", { accepts_builds: false }],
         ["4", { build_concurrency: { action: "set", value: 1 } }],
       ] as const) {
-        const replayed = yield* callCloud(caller, { act: { attempt: attempt.repeat(32), digest: "d".repeat(64), action: { ...off, ...more } } }, approval)
+        const replayed = yield* callCloud(step, { act: { attempt: attempt.repeat(32), digest: "d".repeat(64), action: { ...off, ...more } } }, approval)
           .pipe(runtime(observing(false), []), Effect.provide(services));
-        expect(replayed).toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
+        expect(replayed).toEqual({ ok: false, refusal: expect.objectContaining({ code: "conflict", message: OPERATION_MOVED }) });
       }
       expect(send).not.toHaveBeenCalled();
 
       const whole = { attempt: "5".repeat(32), digest: "d".repeat(64), action: { ...off, accepts_services: false } } as const satisfies Act;
-      const askedWhole = yield* callCloud(caller, { act: whole }).pipe(runtime(observing(false), []), Effect.provide(services));
-      const ran = yield* callCloud(caller, { act: whole }, yesTo(askedWhole)).pipe(runtime(observing(false), []), Effect.provide(services));
+      yield* callCloud(agent, { act: whole }).pipe(runtime(observing(false), []), Effect.provide(services));
+      const ran = yield* callCloud(step, { act: { ...whole, attempt: "6".repeat(32) } }, yield* approvedDigest).pipe(runtime(observing(false), []), Effect.provide(services));
       expect(ran).toEqual({ ok: true, value: expect.objectContaining({ run: "set web-2", state: "accepted" }) });
       expect(send).toHaveBeenCalledTimes(1);
     }));

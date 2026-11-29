@@ -207,24 +207,26 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
   }));
 
-it.live("asks before changing a role, removing a member or revoking an invite through ployz, and presents the sidebar's for a person, so neither changes the team unseen", () =>
+// Catches the sidebar's agent changing the team without a person, or a person's own `ployz` change to the team made to
+// wait on a yes their terminal already gave.
+it.live("changes a role, removes a member or revokes an invite through ployz at once, and presents the sidebar's for a person, so the agent never changes the team unseen", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
-    yield* provided(Effect.gen(function* () {
+    const bob = yield* provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
       const [person] = yield* drizzle.insert(user).values({ email: "bob@example.test", name: "Bob" }).returning();
-      yield* drizzle.insert(member).values({ userId: person?.id ?? expect.fail("no person"), organizationId: ORGANIZATION, role: "member" });
+      const id = person?.id ?? expect.fail("no person");
+      yield* drizzle.insert(member).values({ userId: id, organizationId: ORGANIZATION, role: "member" });
+      return id;
     }));
     const before = yield* team;
-    const writes: ReadonlyArray<readonly [string, JsonValue]> = [
-      ["org_member_role", { member: "Bob", role: "admin" }],
-      ["org_member_rm", { member: "Bob" }],
-      ["org_invite_revoke", { invite: "cy@example.test" }],
+    const writes: ReadonlyArray<readonly [string, JsonValue, (now: typeof before) => void]> = [
+      ["org_member_role", { member: "Bob", role: "admin" }, (now) => expect(now.members).toContainEqual({ userId: bob, role: "admin" })],
+      ["org_member_rm", { member: "Bob" }, (now) => expect(now.members.map((row) => row.userId)).not.toContain(bob)],
+      ["org_invite_revoke", { invite: "cy@example.test" }, (now) => expect(now.invites).toContainEqual({ email: "cy@example.test", status: "revoked" })],
     ];
     for (const [name, input] of writes) {
-      const viaRoute = yield* route(name, input);
-      expect(asRecord(asRecord(viaRoute.body)?.["error"])?.["code"], name).toBe("approval_required");
       const model = scriptedAgent();
       model.setResponses([{ toolCalls: [{ name, input }] }, { text: "Done." }]);
       const chunks = yield* converse(model);
@@ -233,6 +235,11 @@ it.live("asks before changing a role, removing a member or revoking an invite th
       expect(asking, name).toEqual([]);
       expect(JSON.stringify(chunks), name).toContain("Waiting for approval at");
       expect(yield* team, name).toEqual(before);
+    }
+    for (const [name, input, changed] of writes) {
+      const viaRoute = yield* route(name, input);
+      expect(viaRoute.status, name).toBe(200);
+      changed(yield* team);
     }
   }));
 

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { Effect } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, olderApproval, operationDigest, hasApprover } from "#/modules/operations/gate.server";
+import { gateOperation, operationDigest, hasApprover } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace, proposeServiceAct } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironments, type Caller } from "#/modules/identity/actor";
 import { startMachineRemove } from "#/modules/machines/machine-removal.server";
@@ -95,15 +95,13 @@ export const unpermitted = (caller: Caller, requires: Permission) => {
 };
 
 /**
- * `run`, unless `caller` may not run an operation that `requires` a permission, or carries an approval ID from an older
- * `ployz`: checked before a request key replays what it started, which never reaches the gate.
+ * `run`, unless `caller` may not run an operation that `requires` a permission: checked before a request key replays
+ * what it started, which never reaches the gate.
  */
-const holding = <A, E, R>(caller: Caller, call: OperationCall, requires: Permission, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
+const holding = <A, E, R>(caller: Caller, requires: Permission, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const refusal = unheld(caller, requires, environment);
-    if (refusal !== null) return refusal;
-    const older = olderApproval(call.approved);
-    return older === null ? yield* run : refused(older);
+    return refusal ?? (yield* run);
   });
 
 /**
@@ -111,7 +109,7 @@ const holding = <A, E, R>(caller: Caller, call: OperationCall, requires: Permiss
  * the Server's name in the frame it planned from.
  */
 export const drainServer = (caller: Caller, machineId: MachineId, call: OperationCall, serverName?: MachineName) =>
-  holding(caller, call, OPERATIONS["server.drain"].requires, undefined, Effect.gen(function* () {
+  holding(caller, OPERATIONS["server.drain"].requires, undefined, Effect.gen(function* () {
     const request = { tool: OPERATIONS["server.drain"].idempotency, key: call.key, body: { machineId } };
     const answered = yield* replayed(caller.organization.id, request);
     if (answered !== undefined) return answered;
@@ -132,13 +130,13 @@ export const drainServer = (caller: Caller, machineId: MachineId, call: Operatio
 export const upgradeServer = (
   caller: Caller, input: { readonly machineId: MachineId; readonly channel: string | undefined }, call: OperationCall, serverName?: MachineName,
 ) =>
-  holding(caller, call, OPERATIONS["server.upgrade"].requires, undefined,
+  holding(caller, OPERATIONS["server.upgrade"].requires, undefined,
     admitOperation(caller.organization.id, { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: input }, Effect.gen(function* () {
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
-  holding(caller, call, OPERATIONS["server.set"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
+  holding(caller, OPERATIONS["server.set"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
     const plan = change.acceptsIngress === false ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
     if (plan !== null) {
       const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} --accepts-ingress=false` });
@@ -148,7 +146,7 @@ export const setServer = (caller: Caller, machineId: MachineId, change: ServerPo
   })));
 
 export const cleanNamespace = (caller: Caller, namespace: string, call: OperationCall) =>
-  holding(caller, call, OPERATIONS["namespace.clean"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["namespace.clean"].idempotency, key: call.key, body: { namespace } }, Effect.gen(function* () {
+  holding(caller, OPERATIONS["namespace.clean"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["namespace.clean"].idempotency, key: call.key, body: { namespace } }, Effect.gen(function* () {
     const plan = yield* planClean(caller.organization.id, namespace);
     const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server clean ${namespace}` });
     if (!gated.ok) return refused(gated.refusal);
@@ -176,13 +174,14 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
 
 /**
  * Takes Server `machineId` out of the Cluster and revokes its keys. The Volumes only it holds are lost: the caller
- * `confirmed` each of them, or, with `null` (a Forget), an approval covers them. Null when no Server has `machineId`. Its
+ * `confirmed` each of them, or, with `null` (a Forget), confirmed forgetting the Server, as the dashboard's dialog
+ * and `ployz server forget` ask. Null when no Server has `machineId`. Its
  * run keeps `serverName`, the name the caller showed, else the Server's name in the frame it planned from.
  */
 export const removeServer = (
   caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[] | null, call: OperationCall, serverName?: MachineName,
 ) =>
-  holding(caller, call, OPERATIONS[confirmed === null ? "server.forget" : "server.remove"].requires, undefined, Effect.gen(function* () {
+  holding(caller, OPERATIONS[confirmed === null ? "server.forget" : "server.remove"].requires, undefined, Effect.gen(function* () {
     const forget = confirmed === null;
     const tool = forget ? OPERATIONS["server.forget"].idempotency : OPERATIONS["server.remove"].idempotency;
     const body = forget ? { machineId } : { machineId, confirmed };
@@ -225,7 +224,7 @@ export const runVolume = (
   input: { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput,
   call: OperationCall,
 ) =>
-  holding(caller, call, VOLUME_OPERATIONS[input.kind].requires, input.environment.environment, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
+  holding(caller, VOLUME_OPERATIONS[input.kind].requires, input.environment.environment, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
     // A restore drops the writes since its copy's last sync and asks no one, so an agent's waits for a person.
@@ -316,7 +315,7 @@ export const actService = (
   },
   call: OperationCall,
 ) =>
-  holding(caller, call, OPERATIONS[`service.${input.verb}`].requires, input.environment, admitOperation(
+  holding(caller, OPERATIONS[`service.${input.verb}`].requires, input.environment, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS[`service.${input.verb}`].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, only: input.only } },
     Effect.gen(function* () {
