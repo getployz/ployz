@@ -435,12 +435,43 @@ mod tests {
             "POST /api/cli/server-access" => (200, reply.clone()),
             other => panic!("unexpected {other}"),
         });
-        let access = server_access(&token(&cloud)).await.unwrap();
+        let access = server_access(&token(&cloud), false).await.unwrap();
         assert_eq!(access.connections.len(), 1);
         assert_eq!(
             access.unreachable,
             [MachineId::parse("b".repeat(32)).unwrap()]
         );
         assert!(!format!("{access:?}").contains(&capability));
+    }
+
+    #[tokio::test]
+    async fn server_access_asks_cloud_to_check_holders_only_when_told() {
+        let cloud = fake_cloud(|route, body| match route {
+            "POST /api/cli/server-access" => {
+                let checked = body.contains(r#""check_holders":true"#);
+                let unreachable = if checked {
+                    vec!["c".repeat(32)]
+                } else {
+                    Vec::new()
+                };
+                (
+                    200,
+                    serde_json::json!({ "connections": [], "unreachable": unreachable }),
+                )
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let credential = token(&cloud);
+        assert!(
+            server_access(&credential, false)
+                .await
+                .unwrap()
+                .unreachable
+                .is_empty()
+        );
+        assert_eq!(
+            server_access(&credential, true).await.unwrap().unreachable,
+            [MachineId::parse("c".repeat(32)).unwrap()]
+        );
     }
 }
