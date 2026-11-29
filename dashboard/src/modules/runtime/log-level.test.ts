@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { type LogLevel, logLevel } from "./log-level";
+import type { LogLevel } from "@ployz/sdk";
+import { logLevel } from "./log-level";
 
 it.each<[string, LogLevel]>([
   [`{"level":"error","msg":"x"}`, "error"],
