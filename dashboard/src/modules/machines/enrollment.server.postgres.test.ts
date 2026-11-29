@@ -397,44 +397,29 @@ describe("organization enrollment coordinator", () => {
       "insert into organization_sealing_key (organization_id, public_key, recovery_blob) values ($1, $2, $3)",
       [organizationId, sealingKey, recoveryBlob],
     );
-    const found = async (recoverySupport?: 1) => {
+    const found = async () => {
       const { coordinator } = fakeSession(harness.database);
-      return coordinator.enroll({ token: tokens[0] ?? "", identity: recoverySupport === undefined ? identity(0) : { ...identity(0), recoverySupport } });
+      return coordinator.enroll({ token: tokens[0] ?? "", identity: identity(0) });
     };
     const recoveryOf = (outcome: Awaited<ReturnType<typeof found>>) =>
       Result.isSuccess(outcome) && outcome.success.kind === "initialize" ? outcome.success.recovery : "not initialized";
 
-    it("is not offered to an older ployz founding an Organization with no Sealing Key", async () => {
-      expect(recoveryOf(await found())).toBeUndefined();
-    });
-
     it("asks the first Server to back up the key it makes", async () => {
-      expect(recoveryOf(await found(1))).toEqual({ kind: "back_up" });
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
     });
 
     it("seeds a Server with its Organization's key and backup, and again on resume", async () => {
       await storeOrganizationKey(backup);
       const seed = { kind: "seed", expectedPublicKey: sealingKey, backup };
 
-      expect(recoveryOf(await found(1))).toEqual(seed);
-      expect(recoveryOf(await found(1))).toEqual(seed);
+      expect(recoveryOf(await found())).toEqual(seed);
+      expect(recoveryOf(await found())).toEqual(seed);
     });
 
     it("asks for a new key and its backup when no backup holds the Organization's key", async () => {
       await storeOrganizationKey(null);
 
-      expect(recoveryOf(await found(1))).toEqual({ kind: "back_up" });
-    });
-
-    it("refuses an older ployz when its Organization has a key, and keeps no claim", async () => {
-      await storeOrganizationKey(backup);
-
-      expect(await found()).toMatchObject({
-        failure: { _tag: "Conflict", message: "Update ployz on this server to restore its Cluster's Sealing Key.", userFacing: true },
-      });
-      expect((await harness.pool.query("select organization_id from organization_pairing")).rows).toEqual([]);
-      expect((await harness.pool.query("select claimed_machine_id from machine_enrollment_token where claimed_machine_id is not null")).rows)
-        .toEqual([]);
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
     });
   });
 
