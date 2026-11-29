@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::debug;
 use super::{
     Handler, account, build, catalog, cloud, cluster, completion, config, config_item, context,
-    deploy, device, docs, domain, env, github, github_rule, ingress, key, link, login, mcp,
+    deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
     metrics, operator, private_access, project, recovery, region, review, server, service, up,
     volume,
 };
@@ -489,6 +489,8 @@ pub(crate) const MCP: Verb = Verb::local("mcp", Never, mcp::command, mcp::serve)
     .docs("cli/overview.md");
 pub(crate) const MCP_LOGIN: Verb = Verb::cloud("mcp login", Always, mcp::login_command, mcp::login)
     .docs("account/connect-an-agent.md");
+pub(crate) const EVENTS: Verb =
+    Verb::cloud("events", Never, events::command, events::events).docs("observe/activity.md");
 pub(crate) const METRICS: Verb =
     Verb::cloud("metrics", Never, metrics::command, metrics::metrics).docs("observe/metrics.md");
 pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
@@ -913,6 +915,7 @@ pub(crate) const VERBS: &[Verb] = &[
     ENV_RM,
     ENV_SHUTDOWN,
     ENV_SYNC,
+    EVENTS,
     EXEC,
     EXPLAIN,
     GET,

@@ -1,0 +1,195 @@
+import "@tanstack/react-start/server-only";
+import type { ActivityEvent, EventsAnswer, EventsQuery } from "@ployz/sdk";
+import { type SQL, sql } from "drizzle-orm";
+import { Effect } from "effect";
+import { refused } from "#/lib/refusal";
+import type { StoreResult } from "#/modules/config-store/store.contract";
+import { owners } from "#/modules/config-store/store-lookup.server";
+import { type Caller, callerEnvironments } from "#/modules/identity/actor";
+import { unheld, unpermitted } from "#/modules/operations/operations.server";
+import { Database } from "#/server/database.server";
+
+export const ACTIVITY_LIMIT = 200;
+
+/** Where a page of Activity starts and what it keeps; `namespaces` null reads every Namespace. */
+export type ActivityFilter = {
+  readonly namespaces: ReadonlyArray<string> | null;
+  readonly namespace: string | null;
+  readonly service: string | null;
+  readonly servers: boolean;
+  readonly since: number | null;
+  readonly before: { readonly at: number; readonly key: string } | null;
+  readonly limit: number;
+};
+
+type Row = {
+  at: string;
+  key: string;
+  kind: ActivityEvent["kind"];
+  detail: string;
+  server: string | null;
+  namespace: string | null;
+  service: string | null;
+  deployment: string | null;
+  actor: string | null;
+};
+
+const CURSOR = /^(\d{1,16}):(.{1,200})$/;
+
+/** The `before` cursor a page's `next` carries, or null for a cursor this read never wrote. */
+export const parseCursor = (cursor: string) => {
+  const [, at, key] = CURSOR.exec(cursor) ?? [];
+  return at === undefined || key === undefined ? null : { at: Number(at), key };
+};
+
+const ms = (column: SQL) => sql`floor(extract(epoch from ${column}) * 1000)::bigint`;
+const fromMs = (at: number) => sql`to_timestamp(${at}::double precision / 1000)`;
+
+/** Each source as one bounded, newest-first branch over `column`, so its index answers it. */
+const branch = (select: SQL, column: SQL, where: SQL, { since, before, limit }: ActivityFilter) => sql`(${select}
+  where ${where}
+    ${since === null ? sql`` : sql`and ${column} >= ${fromMs(since)}`}
+    ${before === null ? sql`` : sql`and ${column} < ${fromMs(before.at + 1)}`}
+  order by ${column} desc limit ${limit + 1})`;
+
+/** Crash and health rows carry `namespace/service`; this keeps the ones the filter admits. */
+const runtimeScope = (column: SQL, { namespaces, namespace, service }: ActivityFilter) => {
+  const parts: SQL[] = [];
+  if (namespaces !== null) parts.push(namespaces.length === 0 ? sql`false` : sql`split_part(${column}, '/', 1) in (${sql.join(namespaces.map((one) => sql`${one}`), sql`, `)})`);
+  if (namespace !== null) parts.push(service === null ? sql`split_part(${column}, '/', 1) = ${namespace}` : sql`${column} = ${`${namespace}/${service}`}`);
+  return parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
+};
+
+const deploymentScope = ({ namespaces, namespace }: ActivityFilter) => {
+  const parts: SQL[] = [];
+  if (namespaces !== null) parts.push(namespaces.length === 0 ? sql`false` : sql`d.namespace in (${sql.join(namespaces.map((one) => sql`${one}`), sql`, `)})`);
+  if (namespace !== null) parts.push(sql`d.namespace = ${namespace}`);
+  return parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
+};
+
+/** Activity's rows from Cloud's own tables, newest first, one more than `limit` so the caller knows a next page exists. */
+export const activityRows = Effect.fn("Activity.rows")(function* (organizationId: string, filter: ActivityFilter) {
+  const { drizzle } = yield* Database;
+  const runtime = (table: "crash_event" | "health_event", kind: "crash" | "health", detail: SQL) => branch(
+    sql`select ${ms(sql`e.occurred_at`)} as at, ${`${kind}:`} || e.id as key, ${kind} as kind, ${detail} as detail,
+      coalesce(m.machine_name, e.machine_id) as server, split_part(e.service_name, '/', 1) as namespace,
+      split_part(e.service_name, '/', 2) as service, d.number as deployment, null::text as actor
+    from ${sql.identifier(table)} e
+      left join organization_machine m on m.organization_id = e.organization_id and m.machine_id = e.machine_id
+      left join config_deployment d on d.id = e.deployment_id and d.organization_id = e.organization_id::text`,
+    sql`e.occurred_at`,
+    sql`e.organization_id = ${organizationId} and ${runtimeScope(sql`e.service_name`, filter)}`,
+    filter,
+  );
+  const deployment = (column: "started" | "ended", detail: SQL, statuses: SQL) => branch(
+    sql`select d.${sql.raw(column)} as at, ${`${column}:`} || d.id as key, 'deployment' as kind, ${detail} as detail,
+      null::text as server, d.namespace, null::text as service, d.number as deployment,
+      ${column === "started" ? sql`d.admitted_by` : sql`null::text`} as actor
+    from config_deployment d`,
+    sql`to_timestamp(d.${sql.raw(column)}::double precision / 1000)`,
+    sql`d.organization_id = ${organizationId} and d.${sql.raw(column)} is not null and d.status in ${statuses} and ${deploymentScope(filter)}`,
+    filter,
+  );
+  const branches = [
+    runtime("crash_event", "crash", sql`case when e.oom then 'oom' else coalesce('exit:' || e.exit_code, 'exit') end`),
+    runtime("health_event", "health", sql`e.health`),
+    deployment("started", sql`'started'`, sql`('running', 'cancelling', 'applied', 'failed', 'unknown', 'cancelled')`),
+    deployment("ended", sql`d.status`, sql`('applied', 'failed', 'unknown', 'cancelled')`),
+  ];
+  if (filter.servers) {
+    branches.push(
+      branch(
+        sql`select ${ms(sql`m.created_at`)} as at, 'joined:' || m.machine_id as key, 'server' as kind, 'joined' as detail,
+          coalesce(m.machine_name, m.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
+        from organization_machine m`,
+        sql`m.created_at`, sql`m.organization_id = ${organizationId}`, filter,
+      ),
+      branch(
+        sql`select ${ms(sql`r.terminal_at`)} as at, 'removed:' || r.id as key, 'server' as kind, 'removed' as detail,
+          coalesce(r.server_name, r.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
+        from machine_remove_attempt r`,
+        sql`r.terminal_at`, sql`r.organization_id = ${organizationId} and r.state = 'succeeded'`, filter,
+      ),
+    );
+  }
+  const { before } = filter;
+  return yield* drizzle.execute<Row>(sql`
+    select * from (${sql.join(branches, sql` union all `)}) activity
+    ${before === null ? sql`` : sql`where (at, key) < (${before.at}::bigint, ${before.key})`}
+    order by at desc, key desc limit ${filter.limit + 1}`, "objects");
+});
+
+const DEPLOYMENT_TEXT = new Map([
+  ["started", "Deployment started"],
+  ["applied", "Deployment finished"],
+  ["failed", "Deployment failed"],
+  ["cancelled", "Deployment cancelled"],
+  ["unknown", "Deployment ended, outcome unknown"],
+]);
+
+const HEALTH_TEXT = new Map([
+  ["healthy", "Healthy"],
+  ["failing", "Healthcheck failing"],
+  ["unhealthy", "Unhealthy"],
+]);
+
+const textOf = ({ kind, detail }: Row) => {
+  switch (kind) {
+    case "crash":
+      if (detail === "oom") return "Out of memory";
+      return detail.startsWith("exit:") ? `Exited with code ${detail.slice(5)}` : "Exited";
+    case "health":
+      return HEALTH_TEXT.get(detail) ?? detail;
+    case "deployment":
+      return DEPLOYMENT_TEXT.get(detail) ?? detail;
+    case "server":
+      return detail === "joined" ? "Server joined" : "Server removed";
+  }
+};
+
+/**
+ * Activity for `caller`: crashes, healthcheck changes and Deployments in the Namespaces it may read with `metrics:read`,
+ * and, when it names no Environment and may read Servers Organization-wide, Servers joining and leaving.
+ */
+export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller, query: EventsQuery) {
+  const lacking = unpermitted(caller, "metrics:read");
+  if (lacking !== null) return lacking;
+  if (query.limit < 1 || query.limit > ACTIVITY_LIMIT) return refused("invalid_argument", `Ask for 1 to ${ACTIVITY_LIMIT} rows.`);
+  if (query.service !== null && query.namespace === null) return refused("invalid_argument", "Name the Service's Environment too.");
+  const before = query.before === null ? null : parseCursor(query.before);
+  if (query.before !== null && before === null) return refused("invalid_argument", "That page cursor isn't one Activity wrote.");
+  const owned = yield* owners(caller.organization.id);
+  if (query.namespace !== null) {
+    const outside = unheld(caller, "metrics:read", owned.find((row) => row.namespace === query.namespace)?.environment ?? null);
+    if (outside !== null) return outside;
+  }
+  const namespaces = callerEnvironments(caller) === undefined
+    ? null
+    : owned.filter((row) => unheld(caller, "metrics:read", row.environment) === null).map((row) => row.namespace);
+  const rows = yield* activityRows(caller.organization.id, {
+    namespaces,
+    namespace: query.namespace,
+    service: query.service,
+    servers: query.namespace === null && unheld(caller, "servers:read") === null,
+    since: query.since === null ? null : query.since * 1000,
+    before,
+    limit: query.limit,
+  });
+  const places = new Map(owned.map((row) => [row.namespace, `${row.project}/${row.environment}`]));
+  const shown = rows.slice(0, query.limit);
+  const last = shown.at(-1);
+  const answer: EventsAnswer = {
+    events: shown.map((row) => ({
+      at: Math.floor(Number(row.at) / 1000),
+      kind: row.kind,
+      text: textOf(row),
+      server: row.server,
+      environment: row.namespace === null ? null : places.get(row.namespace) ?? null,
+      service: row.service,
+      deployment: row.deployment === null ? null : Number(row.deployment),
+      actor: row.actor,
+    })),
+    next: rows.length > query.limit && last !== undefined ? `${last.at}:${last.key}` : null,
+  };
+  return { ok: true, value: answer } satisfies StoreResult<EventsAnswer>;
+});

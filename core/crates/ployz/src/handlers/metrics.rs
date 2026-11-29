@@ -166,7 +166,7 @@ enum Asked {
 
 /// The Service `named` selects in the addressed Environment, and what gives the
 /// refusal for it if the Environment does not have it now.
-fn qualified(
+pub(super) fn qualified(
     root: &ArgMatches,
     named: &str,
 ) -> Result<(QualifiedService, impl Fn() -> Option<Error>), Error> {
