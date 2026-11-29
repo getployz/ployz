@@ -21,6 +21,8 @@ export const UpgradeServer = Schema.Struct({ channel: Schema.optional(Schema.Str
 
 /** `server forget` with no Server: the Organization's slug, as the user typed it. */
 export const ForgetServers = Schema.Struct({ organization: Schema.String });
+/** No body, as the CLI sends before a dial fails; `check_holders` once a Server says a key it was handed was cleared. */
+export const ServerAccessAsk = Schema.NullOr(Schema.Struct({ check_holders: Schema.optional(Schema.Boolean) }));
 
 const RunEnvironment = Schema.Struct({ project: Schema.String, environment: Schema.String });
 const Destination = Schema.String.check(Schema.isNonEmpty());

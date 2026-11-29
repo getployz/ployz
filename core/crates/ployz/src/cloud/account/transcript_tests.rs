@@ -260,7 +260,7 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
             )
             .await,
         ),
-        Entry::ServerAccess => shown(server_access(credential).await),
+        Entry::ServerAccess => shown(server_access(credential, false).await),
         Entry::Upload => shown(upload(credential, "d1", b"source".to_vec()).await),
         Entry::KeyedReply => {
             let (result, revision) = keyed_reply::<serde_json::Value>(

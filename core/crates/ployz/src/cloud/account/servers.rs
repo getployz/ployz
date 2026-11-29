@@ -51,15 +51,21 @@ fn text_names<'de, D: serde::Deserializer<'de>>(
 }
 
 /// This credential's own Management Capability on each Server of its Organization; Cloud
-/// provisions a missing one, including on Servers enrolled after login.
+/// provisions a missing one, including on Servers enrolled after login. Cloud hands a
+/// stored one over without trying it; `check_holders` has Cloud try each first and
+/// replace any its Server says was cleared.
 ///
 /// # Errors
 ///
 /// Returns Cloud's refusal when the credential's user is not an owner or admin, or a
 /// Cloud failure.
-pub(crate) async fn server_access(credential: &Credential) -> Result<ServerAccess, StoreCallError> {
+pub(crate) async fn server_access(
+    credential: &Credential,
+    check_holders: bool,
+) -> Result<ServerAccess, StoreCallError> {
     let url = format!("{}/api/cli/server-access", credential.cloud());
-    let request = http::request(credential, Method::POST, &url, None)?;
+    let body = check_holders.then(|| serde_json::json!({ "check_holders": true }));
+    let request = http::request(credential, Method::POST, &url, body.as_ref())?;
     let reply = http::exchange(credential.cloud(), request, Effect::Read).await?;
     if reply.status == StatusCode::FORBIDDEN
         && let Some(refused) = refusal(&reply.body)
@@ -439,12 +445,43 @@ mod tests {
             "POST /api/cli/server-access" => (200, reply.clone()),
             other => panic!("unexpected {other}"),
         });
-        let access = server_access(&token(&cloud)).await.unwrap();
+        let access = server_access(&token(&cloud), false).await.unwrap();
         assert_eq!(access.connections.len(), 1);
         assert_eq!(
             access.unreachable,
             [MachineId::parse("b".repeat(32)).unwrap()]
         );
         assert!(!format!("{access:?}").contains(&capability));
+    }
+
+    #[tokio::test]
+    async fn server_access_asks_cloud_to_check_holders_only_when_told() {
+        let cloud = fake_cloud(|route, body| match route {
+            "POST /api/cli/server-access" => {
+                let checked = body.contains(r#""check_holders":true"#);
+                let unreachable = if checked {
+                    vec!["c".repeat(32)]
+                } else {
+                    Vec::new()
+                };
+                (
+                    200,
+                    serde_json::json!({ "connections": [], "unreachable": unreachable }),
+                )
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let credential = token(&cloud);
+        assert!(
+            server_access(&credential, false)
+                .await
+                .unwrap()
+                .unreachable
+                .is_empty()
+        );
+        assert_eq!(
+            server_access(&credential, true).await.unwrap().unreachable,
+            [MachineId::parse("c".repeat(32)).unwrap()]
+        );
     }
 }
