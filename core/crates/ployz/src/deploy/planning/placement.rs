@@ -563,7 +563,7 @@ impl<'a> Spread<'a> {
                 labelled: snapshot
                     .machines
                     .iter()
-                    .filter(|machine| Region::of(&machine.machine).as_ref() == Some(region))
+                    .filter(|machine| Region::of(&machine.machine) == *region)
                     .map(|machine| machine.machine.id)
                     .collect(),
             })

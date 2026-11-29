@@ -674,9 +674,11 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
 
 fn kept_in_region(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
     let requested = spec.to_requested();
-    match Region::of(source).filter(|region| requested.regions.contains_key(region)) {
-        Some(region) => requested.held_to(&region),
-        None => requested,
+    let region = Region::of(source);
+    if requested.regions.contains_key(&region) {
+        requested.held_to(&region)
+    } else {
+        requested
     }
 }
 
@@ -712,9 +714,9 @@ fn left_behind(
         return false;
     }
     let requested = newest.to_requested();
-    Region::of(machine(snapshot, &copy.machine_id))
-        .filter(|region| requested.regions.contains_key(region))
-        .is_some_and(|region| region_waits(&requested, &region, &service.namespace, snapshot))
+    let region = Region::of(machine(snapshot, &copy.machine_id));
+    requested.regions.contains_key(&region)
+        && region_waits(&requested, &region, &service.namespace, snapshot)
 }
 
 /// The first Server whose Containers the snapshot could not list, if any.

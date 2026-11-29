@@ -888,45 +888,19 @@ pub struct RegionAway {
     pub servers: Vec<(MachineName, ServerAway)>,
 }
 
-/// How a Service kept away from its Volume's Server can run beside the Volume, which
-/// stays where it is.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum BesideVolume {
-    /// In the region the Volume's Server is in, with the replicas the Service asks for.
-    RunIn {
-        region: Region,
-        replicas: Option<std::num::NonZeroU32>,
-    },
-    /// By giving the Volume's Server, which is in no region, the region the Service is
-    /// kept in.
-    Label,
-}
-
 /// Where Services that share a Volume have to run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SharedHome {
     /// The region of the Server that writes the Volume.
     Region(Region),
-    /// The Server that writes the Volume, which is in no region.
-    Server(MachineName),
     /// The Volume is not made yet, and its Services are kept in different regions.
     Unmade,
 }
 
-fn volume_outside_region(
-    volume: &str,
-    machine: &MachineName,
-    region: &Region,
-    beside: &BesideVolume,
-) -> String {
-    match beside {
-        BesideVolume::RunIn { region: at, .. } => format!(
-            "its Volume {volume} is in {at}. Move it with ployz volume move {volume} --to <a server in {region}>, or run it in {at}"
-        ),
-        BesideVolume::Label => format!(
-            "its Volume {volume} is on {machine}, a Server in no region. Move it with ployz volume move {volume} --to <a server in {region}>, or give {machine} the region {region}"
-        ),
-    }
+fn volume_outside_region(volume: &str, region: &Region, at: &Region) -> String {
+    format!(
+        "its Volume {volume} is in {at}. Move it with ployz volume move {volume} --to <a server in {region}>, or run it in {at}"
+    )
 }
 
 fn volumes_apart(volumes: &[(String, Region)]) -> String {
@@ -956,9 +930,6 @@ fn shared_across_regions(
         SharedHome::Region(at) => {
             format!("{volume} is in {at} and {service} is set to {region}. Set {service} to {at}")
         }
-        SharedHome::Server(machine) => format!(
-            "{volume} is on {machine}, which has no region. Give {machine} a region, then set them all to it"
-        ),
         SharedHome::Unmade => {
             let set = all_of(each.iter().map(|(name, regions)| {
                 format!(
@@ -1116,14 +1087,17 @@ pub enum PlanError {
     #[error("{service} has a Volume, so its replicas run in one region")]
     VolumeInSeveralRegions { service: ServiceName },
     /// The Service is kept in a region, and its Volume is on a Server outside it.
-    #[error("{}", volume_outside_region(volume, machine, region, beside))]
+    #[error("{}", volume_outside_region(volume, region, volume_region))]
     VolumeOutsideRegion {
         /// The Volume, as its owner named it.
         volume: String,
         machine: MachineName,
         /// The region the Service is kept in.
         region: Region,
-        beside: BesideVolume,
+        /// The region the Volume's Server is in, where the Service can run beside it.
+        volume_region: Region,
+        /// The replicas the Service asks for, to run beside the Volume with.
+        replicas: Option<std::num::NonZeroU32>,
     },
     /// The Service mounts Volumes that no one region holds, one of them shared with a
     /// Service kept elsewhere, so it can run in none.
@@ -1567,12 +1541,9 @@ impl PlanError {
                 volume,
                 machine,
                 region,
-                beside,
+                volume_region,
+                replicas,
             } => {
-                let (volume_region, replicas) = match beside {
-                    BesideVolume::RunIn { region, replicas } => (Some(region), *replicas),
-                    BesideVolume::Label => (None, None),
-                };
                 serde_json::json!({
                     "reason": "volume_outside_region",
                     "volume": volume,
@@ -1606,7 +1577,6 @@ impl PlanError {
                     .collect::<Vec<_>>(),
                 "home": match home.as_ref() {
                     SharedHome::Region(region) => serde_json::json!({ "region": region }),
-                    SharedHome::Server(machine) => serde_json::json!({ "server": machine }),
                     SharedHome::Unmade => serde_json::json!("unmade"),
                 },
             }),

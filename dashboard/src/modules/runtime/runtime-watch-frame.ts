@@ -1,10 +1,12 @@
 import type { MachineRuntime, RuntimeWatchView, Sealing } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { runtimeContainerStateSchema, runtimeSealingSchema, type RuntimeSnapshot, unreachableReasonSchema } from "#/modules/runtime/runtime.collection";
 
 export const REGION_LABEL = "region";
 
-export const regionOfLabels = (labels: Readonly<Record<string, string>>): string | null => labels[REGION_LABEL] ?? null;
+/** A Server's region: its `region` label, or default with none, as placement reads it. */
+export const regionOfLabels = (labels: Readonly<Record<string, string>>): string => labels[REGION_LABEL] ?? DEFAULT_REGION;
 
 /**
  * The browser needs only enough of the Engine's additive SDK payload to retain

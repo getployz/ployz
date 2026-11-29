@@ -102,7 +102,7 @@ fn http_healthcheck_probes_the_port_domains_send_traffic_to() {
 }
 
 #[test]
-fn lowering_keeps_every_service_in_the_default_region_and_nowhere_without_one() {
+fn lowering_keeps_every_service_in_the_environments_region_and_default_without_one() {
     let service = |name: &str| {
         json!({"config":{"version":2,"privateDns":name,
             "source":{"version":1,"type":"image","image":"nginx:stable","credentials":{"type":"none"}},
@@ -125,7 +125,13 @@ fn lowering_keeps_every_service_in_the_default_region_and_nowhere_without_one() 
             json!(["node.labels.region==fsn"])
         ]
     );
-    assert_eq!(constraints(None), [json!([]), json!([])]);
+    assert_eq!(
+        constraints(None),
+        [
+            json!(["node.labels.region==default"]),
+            json!(["node.labels.region==default"])
+        ]
+    );
 }
 
 #[test]

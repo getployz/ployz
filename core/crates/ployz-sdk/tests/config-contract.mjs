@@ -43,8 +43,8 @@ assert.deepEqual(api.parseGenerator('${{ secret(8, "a-c!") }}'), { length: 8, al
 assert.deepEqual(api.parseGenerator('${{ secret() }}').length, 32);
 assert.throws(() => api.parseGenerator('${{ secret(4) }}'), /length/);
 assert.equal(api.firstServerRegion([{ subnet: '10.210.10.0/24', region: 'later' }, { subnet: '10.210.9.0/24', region: 'Earlier' }]), 'earlier');
-assert.equal(api.firstServerRegion([{ subnet: '10.210.0.0/24', region: null }, { subnet: '10.210.1.0/24', region: 'default' }]), null);
-assert.equal(api.firstServerRegion([{ subnet: '10.210.0.0/24', region: 'default' }, { subnet: null, region: 'default' }]), null);
+assert.equal(api.firstServerRegion([{ subnet: '10.210.0.0/24', region: null }, { subnet: '10.210.1.0/24', region: 'syd' }]), 'default');
+assert.equal(api.firstServerRegion([{ subnet: '10.210.1.0/24', region: 'syd' }, { subnet: null, region: 'fsn' }]), 'syd');
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 const names = (body) => [...body.matchAll(/^  (\w+)[<(]/gm)].map(([, name]) => name);

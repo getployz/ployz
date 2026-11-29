@@ -13,10 +13,9 @@ import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { MoveServerDialog } from "./move-server-dialog";
 
-const NO_REGION = "no region";
 const NEW_REGION = "new region";
 
-type Move = { readonly region: string | null; readonly created: NamedRegion | null };
+type Move = { readonly region: string; readonly created: NamedRegion | null };
 
 export function ServerRegionSection({ machine, machines, services, regions, organizationSlug, gate }: {
   machine: RuntimeMachineRecord;
@@ -47,7 +46,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
   const servers = machines.map((other) => ({
     id: other.id, name: other.name, region: other.region, acceptsServices: other.acceptsServices, reachable: !needsAttention(serverStatus(other)),
   }));
-  const leaving = (namespaces: readonly OwnedNamespace[], region: string | null) => {
+  const leaving = (namespaces: readonly OwnedNamespace[], region: string) => {
     const placed = placedServices(services, namespaces);
     return { rows: leavingServer(machine.id, region, placed, servers), unread: unreadEnvironments(placed) };
   };
@@ -80,13 +79,13 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
     setMoving(null);
   };
   const choose = (value: string | null) => {
+    if (value === null) return;
     if (value === NEW_REGION) {
       setRefused(false);
       setNaming(true);
       return;
     }
-    const region = value === NO_REGION ? null : value;
-    setRefused(region !== label && !change({ region, created: null }));
+    setRefused(value !== label && !change({ region: value, created: null }));
   };
   const stopNaming = () => {
     setNaming(false);
@@ -128,9 +127,9 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
             onBlur={() => { if (draft === "") stopNaming(); }}
           />
         ) : (
-          <Select disabled={!gate.allowed || held !== null} value={label === null ? NO_REGION : regionOf(label, choices)?.key ?? label} onValueChange={choose}>
+          <Select disabled={!gate.allowed || held !== null} value={regionOf(label, choices)?.key ?? label} onValueChange={choose}>
             <SelectTrigger aria-label="Region" title={gate.reason}>
-              <SelectValue>{label === null ? "No region" : regionName(label, regions)}</SelectValue>
+              <SelectValue>{regionName(label, regions)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -138,7 +137,6 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
                   <SelectItem key={region.key} value={region.key} label={region.name}>{region.name}</SelectItem>
                 ))}
                 {choices.length > 0 ? <SelectSeparator /> : null}
-                <SelectItem value={NO_REGION} label="No region">No region</SelectItem>
                 <SelectItem value={NEW_REGION} label="New region…">New region…</SelectItem>
               </SelectGroup>
             </SelectContent>
@@ -147,7 +145,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
       />
       <MoveServerDialog
         serverName={machine.name}
-        regionName={moving === null ? null : moving.created?.name ?? regionName(moving.region, regions)}
+        regionName={moving === null ? "" : moving.created?.name ?? regionName(moving.region, regions) ?? moving.region}
         rows={told?.rows ?? []}
         unread={told?.unread ?? []}
         holdReason={held}

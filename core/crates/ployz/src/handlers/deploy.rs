@@ -1494,12 +1494,13 @@ fn plan(
             super::review::restarts(change);
         }
         for (service, region) in &plan.regions {
-            match region {
-                Some(region) if unplaced(region) => crate::ui::stream(format_args!(
+            let region = region.clone().unwrap_or_default();
+            if unplaced(&region) {
+                crate::ui::stream(format_args!(
                     "{service} → {region}: won't start (no Server in {region})"
-                )),
-                Some(region) => crate::ui::stream(format_args!("{service} → {region}")),
-                None => crate::ui::stream(format_args!("{service} → any region")),
+                ));
+            } else {
+                crate::ui::stream(format_args!("{service} → {region}"));
             }
         }
         for (service, empty) in &shown.waiting {
@@ -1640,7 +1641,7 @@ fn ingress_check(
                 true => client.machines().await.ok().map(|machines| {
                     machines
                         .iter()
-                        .filter_map(|machine| Region::of(&machine.machine))
+                        .map(|machine| Region::of(&machine.machine))
                         .collect()
                 }),
                 false => None,

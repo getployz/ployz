@@ -60,14 +60,7 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
         .collect();
     let view = store.read(&RegionsQuery { labels })?;
     let listed = region_servers(view.regions, &servers);
-    let mut table = Table::new(
-        ["REGION", "KEY", "SERVERS"],
-        if machines.is_empty() {
-            "No regions yet."
-        } else {
-            "No Server is in a region yet."
-        },
-    );
+    let mut table = Table::new(["REGION", "KEY", "SERVERS"], "No regions yet.");
     for region in &listed.regions {
         table.row([
             region.name.clone(),
@@ -75,21 +68,7 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
             region.servers.join(", "),
         ]);
     }
-    let next = listed
-        .no_region
-        .first()
-        .map(|server| format!("ployz server set {server} --label-add region=default"));
-    let result = ui::Next::new(&listed, next);
-    ui::finish(&result, || {
-        ui::rows(&table);
-        if !listed.no_region.is_empty() {
-            ui::note(format_args!(
-                "Not in a region: {}.",
-                listed.no_region.join(", ")
-            ));
-        }
-        result.say();
-    })?;
+    ui::finish(&listed, || ui::rows(&table))?;
     Ok(())
 }
 

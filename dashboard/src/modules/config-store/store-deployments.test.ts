@@ -69,7 +69,7 @@ it("groups the Store's review by node, labelling rows from the catalog; a whole 
   const [web, volume] = changeGroups(diff, services);
   expect(web).toMatchObject({ nodeType: "service", nodeName: "web", lifecycle: "update", canDiscard: true, serviceSourceType: "image", changeCount: 3 });
   expect(web?.rows.map((row) => [row.path, row.label, row.currentValue, row.newValue, row.canDiscard])).toEqual([
-    ["web.replicas", "Replicas", "1", "2", true],
+    ["web.replicas", "Replicas", "default 1", "default 2", true],
     ["web.env.TOKEN", "Environment variable TOKEN", "", "abc", true],
     ["web.mounts.pg-data", "Volume mount pg-data", "/data", "", true],
   ]);
@@ -469,11 +469,11 @@ it("lists a staged region as a change of its own, counted and discarded alone, b
   expect(none).toEqual([]);
   expect(alone).toMatchObject({
     nodeName: "production", lifecycle: "update", changeCount: 1, canDiscard: true,
-    rows: [{ name: "Region", path: "@environment.region", kind: "update", currentValue: "any region", newValue: "fsn", canDiscard: true }],
+    rows: [{ name: "Region", path: "@environment.region", kind: "update", currentValue: "default", newValue: "fsn", canDiscard: true }],
   });
   const cleared = reviewGroups({ ...staged, changes: diff.changes, region: { before: "fsn", after: null } }, services);
   expect(cleared.map((group) => group.nodeName)).toEqual(["production", "web", "pg-data"]);
-  expect(cleared[0]?.rows[0]).toMatchObject({ currentValue: "fsn", newValue: "any region" });
+  expect(cleared[0]?.rows[0]).toMatchObject({ currentValue: "fsn", newValue: "default" });
 });
 
 it("lets a whole runtime lifecycle dominate draft children and counts its node marker", () => {

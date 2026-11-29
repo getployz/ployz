@@ -73,15 +73,18 @@ impl PlacementConstraint {
                 .expect("validated constraint operator");
             (key, value, false)
         };
-        let actual = key.strip_prefix("node.labels.").map_or_else(
-            || machine.id.as_str(),
-            |label| {
-                machine
-                    .labels
-                    .get(label)
-                    .map_or("", crate::MachineLabelValue::as_str)
-            },
-        );
+        let region;
+        let actual = match key.strip_prefix("node.labels.") {
+            None => machine.id.as_str(),
+            Some(Region::LABEL) => {
+                region = Region::of(machine);
+                region.as_str()
+            }
+            Some(label) => machine
+                .labels
+                .get(label)
+                .map_or("", crate::MachineLabelValue::as_str),
+        };
         actual.eq_ignore_ascii_case(value) == equal
     }
 }
@@ -200,18 +203,14 @@ impl Region {
         Ok(Self(value.to_ascii_lowercase()))
     }
 
-    /// The region a new Environment starts in: that of the Cluster's first Server. None when
-    /// any Server has no region or went unread, since a Cluster that predates regions, or one a
-    /// Server from before them is still in, cannot say which Server was first, and an Environment
-    /// then runs in any region. Otherwise the first is the one with the earliest recorded join
-    /// time. A Server with none was there before join approvals were kept, or founded the
-    /// Cluster, so it comes first. Servers that tie, or none of which has a join time, are told
-    /// apart by the lowest Machine Subnet, which allocation hands out first and a removed Server
-    /// frees.
+    /// The region a new Environment starts in: that of the Cluster's first Server, the one
+    /// with the earliest recorded join time. A Server with none was there before join
+    /// approvals were kept, or founded the Cluster, so it comes first. Servers that tie, or
+    /// none of which has a join time, are told apart by the lowest Machine Subnet, which
+    /// allocation hands out first and a removed Server frees. A Server with no region label,
+    /// or one that is no region, is in default, as is a Cluster none of whose Servers was read.
     #[must_use]
-    pub fn of_first_server<'a>(
-        servers: impl IntoIterator<Item = JoinedServer<'a>>,
-    ) -> Option<Self> {
+    pub fn of_first_server<'a>(servers: impl IntoIterator<Item = JoinedServer<'a>>) -> Self {
         let mut first = None;
         for server in servers {
             let JoinedServer::Read {
@@ -220,15 +219,23 @@ impl Region {
                 label,
             } = server
             else {
-                return None;
+                continue;
             };
-            let region = Self::parse(label?).ok()?;
             let order = (joined, subnet);
             if first.as_ref().is_none_or(|(held, _)| order < *held) {
-                first = Some((order, region));
+                first = Some((order, label));
             }
         }
-        first.map(|(_, region)| region)
+        Self::labelled(first.and_then(|(_, label)| label))
+    }
+
+    /// The region a Server with `label` as its `region` Label is in: default with none, or
+    /// with one that is no region.
+    #[must_use]
+    pub fn labelled(label: Option<&str>) -> Self {
+        label
+            .and_then(|label| Self::parse(label).ok())
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -236,10 +243,15 @@ impl Region {
         &self.0
     }
 
-    /// The region `machine` is in, when its Labels name one.
+    /// The region `machine` is in: the one its Labels name, else default.
     #[must_use]
-    pub fn of(machine: &crate::Machine) -> Option<Self> {
-        Self::parse(machine.labels.get(Self::LABEL)?.as_str()).ok()
+    pub fn of(machine: &crate::Machine) -> Self {
+        Self::labelled(
+            machine
+                .labels
+                .get(Self::LABEL)
+                .map(crate::MachineLabelValue::as_str),
+        )
     }
 
     /// The constraint only Servers in this region meet.

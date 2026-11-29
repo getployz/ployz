@@ -51,9 +51,9 @@ it("leads with what the plan destroys and folds the rest to a count", () => {
   const card = show(approval).card();
   expect(within(card).getByText("Deletes 1 volume")).toBeTruthy();
   expect(within(card).getByRole("list", { name: "Destroys" }).textContent).toBe("Deletes volume pg-data. Not recoverable.");
-  expect(within(card).queryByText(/1 → 2/)).toBeNull();
+  expect(within(card).queryByText(/1 → default 2/)).toBeNull();
   fireEvent.click(within(card).getByText("1 other change"));
-  expect(within(card).getByText(line(/web .*1 → 2/))).toBeTruthy();
+  expect(within(card).getByText(line(/web .*1 → default 2/))).toBeTruthy();
 });
 
 const restoreOf = (at: number) => ({ ...approval, review: { ...approval.review, effects: [{
@@ -254,7 +254,7 @@ it("says who asked, and shows the change their ask saves apart from what else it
   expect(card.getByText("Saves")).toBeTruthy();
   fireEvent.click(card.getByText("2 other changes"));
   expect(card.getByText(line(/api new service/))).toBeTruthy();
-  expect(card.getByText(line(/web .*1 → 2/))).toBeTruthy();
+  expect(card.getByText(line(/web .*1 → default 2/))).toBeTruthy();
 });
 
 it("shows a region change above the changes it collapses", () => {
@@ -275,7 +275,7 @@ it("shows a region change above the changes it collapses", () => {
   show(asTestDouble<ApprovalView>()({ ...approval, review: { effects: [], diff } }));
   const card = within(screen.getByLabelText("Deploy shop/production needs approval"));
   expect(card.getByText("1 other change").getAttribute("aria-expanded")).toBe("false");
-  const region = card.getByText(line(/production Region any region → fsn/));
+  const region = card.getByText(line(/production Region default → fsn/));
   expect(region.compareDocumentPosition(card.getByText("Saves"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
@@ -295,7 +295,7 @@ it("lists a Sync's changes without claiming it saves the target's unsaved edit",
   const card = within(screen.getByLabelText("Sync shop/production needs approval"));
   expect(card.queryByText("Saves")).toBeNull();
   expect(card.queryByText(/redis/)).toBeNull();
-  expect(card.getByText(line(/web .*1 → 2/))).toBeTruthy();
+  expect(card.getByText(line(/web .*1 → default 2/))).toBeTruthy();
 });
 
 it("leaves the asker's own card unsigned, waiting on someone who can protect it", () => {

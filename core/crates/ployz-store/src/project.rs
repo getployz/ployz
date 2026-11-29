@@ -27,7 +27,7 @@ pub struct CreateProject {
     /// The ID of its Default Environment, created with it.
     pub default_environment: EnvironmentId,
     /// The region its Default Environment's Services run in until it says otherwise: what
-    /// [`CreateEnvironment::region`] says. Omitted means any region.
+    /// [`CreateEnvironment::region`] says. Omitted means default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
     pub region: Option<Region>,
@@ -70,7 +70,7 @@ pub struct CreateEnvironment {
     /// Its name, unique in the Project.
     pub name: EnvironmentName,
     /// The region its Services run in until it says otherwise, as the Servers' `region`
-    /// label names it. Omitted means any region.
+    /// label names it. Omitted means default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
     pub region: Option<Region>,

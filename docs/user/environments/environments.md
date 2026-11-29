@@ -272,7 +272,7 @@ reach any environment on it.
 ### Choose where an environment runs
 
 Under **Settings → Environment → Region**, **Runs in** picks the [region](../services/regions.md)
-whose servers run the environment's services: **Any region**, or one a server is in. It is a
+whose servers run the environment's services, `default` until you pick another. It is a
 staged change that waits for your next deploy. A service with its own counts for each region keeps
 them.
 

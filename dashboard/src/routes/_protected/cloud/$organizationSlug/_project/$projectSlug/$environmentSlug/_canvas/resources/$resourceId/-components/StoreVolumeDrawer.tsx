@@ -1,3 +1,4 @@
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreVolumeMounts } from "./StoreMounts";
 import { useState } from "react";
 import { Schema } from "effect";
@@ -88,7 +89,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   // Staged counts count: a shared volume warns before the Deploy that would share it.
   const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
-  const split = (service: string) => mountSplit(service, volume, { home: settings.region ?? null, copies: volumeCopies, servers: machines,
+  const split = (service: string) => mountSplit(service, volume, { home: settings.region ?? DEFAULT_REGION, copies: volumeCopies, servers: machines,
     services: services.map(({ name }) => ({ name, replicas: replicasOf(name) })) });
   const state: StoreVolume = { organizationSlug, environment, volume };
   const removing = volume.change === "delete";

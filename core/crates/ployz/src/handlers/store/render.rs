@@ -198,11 +198,10 @@ pub(crate) fn domain_changes<'a>(
 /// and followed by the default when it is not: `3 (default 1)`, or `(no default)`.
 /// Unset reads as what Ployz picks when the Setting names it, `Auto`.
 pub(crate) fn valued(row: &ployz_store::SettingRow) -> String {
-    // An Environment's region has no default to compare: unset, its Services run in any region, so a set one
-    // reads as itself, never as a region named "default" with no default.
+    // An Environment's region reads as itself, and unset is the region named default.
     if row.path.to_string() == "@environment.region" {
         return if row.value.is_null() {
-            "any region".to_owned()
+            plain(&serde_json::json!(ployz_core::Region::DEFAULT))
         } else {
             plain(&row.value)
         };
@@ -456,7 +455,7 @@ mod tests {
         );
         assert_eq!(
             valued(&row("@environment.region", json!(null))),
-            "any region"
+            "\"default\""
         );
     }
 

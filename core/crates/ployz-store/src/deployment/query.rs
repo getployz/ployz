@@ -216,7 +216,7 @@ pub struct OwnedNamespace {
     pub project: crate::ProjectName,
     pub environment: crate::EnvironmentName,
     /// The region its Services run in as Working State has it, for the next Deploy; none
-    /// when it runs in any region.
+    /// is default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(as = "Option<String>", optional)]
     pub region: Option<ployz_core::Region>,

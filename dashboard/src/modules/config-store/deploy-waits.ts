@@ -1,4 +1,5 @@
 import type { JsonValue } from "@ployz/sdk";
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
 import { replicaRows } from "./replica-rows";
 
@@ -13,7 +14,7 @@ type Lens = {
   /** Each Service with its `replicas` as the next Deploy has it. */
   services: readonly { readonly name: string; readonly replicas: JsonValue }[];
   /** The Environment's region as the next Deploy has it. */
-  home: string | null;
+  home: string;
   volumes: readonly SharedVolume[];
   /** The copies of Volumes the Servers hold, by Docker volume name. */
   copies: readonly { readonly machineId: string; readonly name: string; readonly role: string }[];
@@ -22,24 +23,15 @@ type Lens = {
 
 type SharedVolume = { readonly id: string; readonly name: string; readonly mounts: readonly { readonly service: string }[] };
 
-/** Where Services that share a Volume have to run: the region of the Server that writes it, or that Server when it has none. */
-type Home = { readonly region: string } | { readonly server: string };
-
 function read({ services, home, copies, servers }: Lens) {
-  const regionOf = new Map(servers.map(({ id, region }) => [id, region?.toLowerCase() ?? null]));
-  const keptIn = new Map(services.map(({ name, replicas }) => {
-    const rows = replicaRows(replicas, home);
-    return [name, rows.some(({ region }) => region === null) ? null : rows.flatMap(({ region, count }) => (region !== null && count > 0 ? [region] : []))];
-  }));
+  const regionOf = new Map(servers.map(({ id, region }) => [id, region?.toLowerCase() ?? DEFAULT_REGION]));
+  const keptIn = new Map(services.map(({ name, replicas }) =>
+    [name, replicaRows(replicas, home).flatMap(({ region, count }) => (count > 0 ? [region] : []))]));
   const writersOf = (volume: string) => copies
     .filter((copy) => copy.role === "writer" && parseDockerVolumeName(copy.name)?.volumeId === volume && regionOf.has(copy.machineId))
     .sort((a, b) => a.machineId.localeCompare(b.machineId));
-  const homeOf = (volume: string): Home | null => {
-    const server = servers.find(({ id }) => id === writersOf(volume)[0]?.machineId);
-    if (server === undefined) return null;
-    const region = regionOf.get(server.id);
-    return region ? { region } : { server: server.name };
-  };
+  /** Where Services that share a Volume have to run: the region of the Server that writes it. Null before it is made. */
+  const homeOf = (volume: string): string | null => regionOf.get(writersOf(volume)[0]?.machineId ?? "") ?? null;
   return { regionOf, keptIn, writersOf, homeOf };
 }
 
@@ -54,7 +46,7 @@ function splitRefusal(name: string, region: string, volume: SharedVolume, lens: 
   const { regionOf, keptIn, writersOf, homeOf } = lens;
   const sharers = [...new Set(volume.mounts.map(({ service }) => service))].sort();
   const home = homeOf(volume.id);
-  const located = home !== null && "region" in home;
+  const located = home !== null;
   if (!(mounting && located) && !sharers.some((sharer) => keptIn.get(sharer)?.includes(region) === false)) return null;
   if (writersOf(volume.id).some(({ machineId }) => regionOf.get(machineId) === region)) return null;
   const kept = sharers.flatMap((sharer) => {
@@ -62,19 +54,16 @@ function splitRefusal(name: string, region: string, volume: SharedVolume, lens: 
     return sharer !== name && regions?.length ? [{ sharer, regions }] : [];
   });
   const each = [{ sharer: name, regions: [region] }, ...kept];
-  if (home === null || !("region" in home)) each.sort((a, b) => a.sharer.localeCompare(b.sharer));
-  const short = home === null ? `Must run with ${allOf(kept.map(({ sharer }) => sharer))}`
-    : "region" in home ? `Must run in ${home.region}` : `${home.server} has no region`;
+  if (home === null) each.sort((a, b) => a.sharer.localeCompare(b.sharer));
+  const short = home === null ? `Must run with ${allOf(kept.map(({ sharer }) => sharer))}` : `Must run in ${home}`;
   const why = home === null
     ? `${volume.name} isn't made yet. ${allOf(each.map(({ sharer, regions }) => `${sharer} is set to ${allOf(regions)}`))}. Set them all to one region`
-    : "region" in home ? `${volume.name} is in ${home.region} and ${name} is set to ${region}. Set ${name} to ${home.region}`
-    : `${volume.name} is on ${home.server}, which has no region. Give ${home.server} a region, then set them all to it`;
+    : `${volume.name} is in ${home} and ${name} is set to ${region}. Set ${name} to ${home}`;
   const together = allOf(each.map(({ sharer }) => sharer));
   const [agreed, ...apart] = new Set(kept.flatMap(({ regions }) => regions));
   const mount = home === null
     ? `To mount ${volume.name}, ${agreed !== undefined && apart.length === 0 ? `set ${name} to ${agreed}` : `set ${together} to one region`}`
-    : "region" in home ? `To mount ${volume.name}, set ${name} to ${home.region}`
-    : `${volume.name} is on ${home.server}, which has no region. To mount it, give ${home.server} a region and set ${together} to it`;
+    : `To mount ${volume.name}, set ${name} to ${home}`;
   return { short, why: `${together} share the Volume ${volume.name}, so they have to run in the same region. ${why}`, mount };
 }
 
@@ -82,7 +71,7 @@ function splitRefusal(name: string, region: string, volume: SharedVolume, lens: 
  * The Services the next Deploy leaves waiting for where they are kept, as far as the Servers seen say. A Service kept
  * in a region no Server is in waits for one. A Service kept in one region waits when a Volume it mounts is written on
  * a Server outside it, since the Deploy runs it where its Volume is written and moves no Volume. A mirror is no copy it
- * can run on. A Service in any region is kept nowhere. Nothing waits before the Servers are known.
+ * can run on. Nothing waits before the Servers are known.
  *
  * The Deploy refuses, before any of that, a Service that would run apart from a Service it shares a Volume with.
  */
@@ -111,9 +100,7 @@ export function deployWaits(lens: Lens): DeployWait[] {
       const server = servers.find(({ id }) => id === writers[0]?.machineId);
       if (server === undefined) continue;
       const at = regionOf.get(server.id);
-      const why = at ? `its Volume ${volume.name} is in ${at}. Move it with ployz volume move ${volume.name} --to <a server in ${region}>, or run it in ${at}`
-        : `its Volume ${volume.name} is on ${server.name}, a Server in no region. Move it with ployz volume move ${volume.name} --to <a server in ${region}>, or give ${server.name} the region ${region}`;
-      return [{ service: name, why, refused: false }];
+      return [{ service: name, why: `its Volume ${volume.name} is in ${at}. Move it with ployz volume move ${volume.name} --to <a server in ${region}>, or run it in ${at}`, refused: false }];
     }
     return [];
   });
@@ -133,9 +120,8 @@ export function mountSplit(service: string, volume: SharedVolume, lens: Omit<Len
 export type SharedRegion = { readonly region: string; readonly volume: string; readonly sharers: readonly string[]; readonly located: boolean };
 
 /**
- * Where `service` has to run because it shares a Volume: the region of the Server that writes the Volume. A Volume with
- * no region, not made yet or on a Server without one, holds its Services to the region they are all set to, when they
- * agree. Null when nothing decides.
+ * Where `service` has to run because it shares a Volume: the region of the Server that writes the Volume. A Volume not
+ * made yet holds its Services to the region they are all set to, when they agree. Null when nothing decides.
  */
 export function sharedRegion(service: string, lens: Lens): SharedRegion | null {
   const seen = read(lens);
@@ -144,7 +130,7 @@ export function sharedRegion(service: string, lens: Lens): SharedRegion | null {
     const sharers = all.filter((other) => other !== service);
     if (sharers.length === all.length || sharers.length === 0) continue;
     const home = seen.homeOf(volume.id);
-    if (home !== null && "region" in home) return { region: home.region, volume: volume.name, sharers, located: true };
+    if (home !== null) return { region: home, volume: volume.name, sharers, located: true };
     const regions = new Set(all.flatMap((sharer) => seen.keptIn.get(sharer) ?? []));
     const [only] = regions;
     if (only !== undefined && regions.size === 1) return { region: only, volume: volume.name, sharers, located: false };

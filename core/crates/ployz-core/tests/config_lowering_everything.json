@@ -114,7 +114,9 @@
       ],
       "name": "api",
       "placement": {
-        "constraints": []
+        "constraints": [
+          "node.labels.region==default"
+        ]
       },
       "ports": [
         {

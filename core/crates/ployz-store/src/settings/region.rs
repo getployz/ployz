@@ -32,8 +32,9 @@ pub fn refuse_unknown(region: &Region, regions: &BTreeSet<Region>) -> Result<(),
     ))
 }
 
-/// Set `environment`'s default region to `value`, or clear it with none, refusing a
-/// region none of `regions` is. Whether Working State changed.
+/// Set `environment`'s default region to `value`, or to default with none, refusing a
+/// region none of `regions` is. A stored none is default, so setting default there
+/// changes nothing. Whether Working State changed.
 pub(super) fn set(
     environment: &mut Environment,
     value: Option<&Value>,
@@ -43,9 +44,12 @@ pub(super) fn set(
     if let (Some(region), Some(regions)) = (&region, regions) {
         refuse_unknown(region, regions)?;
     }
-    let changed = environment.working.region != region;
+    if environment.working.region.clone().unwrap_or_default() == region.clone().unwrap_or_default()
+    {
+        return Ok(false);
+    }
     environment.working.region = region;
-    Ok(changed)
+    Ok(true)
 }
 
 pub(super) fn parse(value: &Value) -> Result<Region, RpcError> {

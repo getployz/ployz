@@ -3,6 +3,7 @@ import type {
   ServiceListing,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
 import { replicaChange } from "./replica-rows";
@@ -76,15 +77,16 @@ function untitledLabel(nodeType: NodeChange["type"], setting: string) {
 }
 
 /** The Environment's region on each side of a comparison: before it, then after. A bare replica count runs in them. */
-export type Homes = readonly [before: string | null, after: string | null];
+export type Homes = readonly [before: string, after: string];
 
-export const homesOf = (change: DiffView["region"], home: string | null): Homes => (change ? [change.before, change.after] : [home, home]);
+export const homesOf = (change: DiffView["region"], home: string | null): Homes =>
+  change ? [regionName(change.before), regionName(change.after)] : [regionName(home), regionName(home)];
 
 /**
  * The Store's changes as the bottom bar's Details groups them: one group per changed node, one row per changed Setting.
  * Rows discard by their Store path (`web.replicas`), a Service by its name, a Volume by `volumes.VOLUME`.
  */
-export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[], homes: Homes = [null, null]): ChangeGroup[] {
+export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[], homes: Homes = [DEFAULT_REGION, DEFAULT_REGION]): ChangeGroup[] {
   return diff.changes.map((node) => ({
     owner: "store",
     nodeType: node.type,
@@ -131,9 +133,9 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
   }));
 }
 
-export const regionName = (region: string | null) => region ?? "any region";
+export const regionName = (region: string | null) => region ?? DEFAULT_REGION;
 
-/** The staged region, which no node holds: the Environment's one change, `Region any region → fsn`. */
+/** The staged region, which no node holds: the Environment's one change, `Region default → fsn`. */
 function regionGroups(diff: DiffView): ChangeGroup[] {
   if (!diff.region) return [];
   const { id, name } = diff.environment;

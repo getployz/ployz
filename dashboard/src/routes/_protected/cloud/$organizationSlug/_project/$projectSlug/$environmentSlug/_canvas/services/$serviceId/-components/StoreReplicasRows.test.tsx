@@ -29,13 +29,13 @@ afterEach(() => {
 type Held = { capped?: string; attached?: boolean; deployed?: JsonValue; sharing?: SharedRegion };
 
 /** The rows over a value that takes each write, as the Store hands it back to them. */
-function staged(start: JsonValue, home: string | null, held: Held = {}) {
+function staged(start: JsonValue, home: string, held: Held = {}) {
   const onChange = vi.fn((_: JsonValue) => Promise.resolve());
   const elsewhere = { set: (_: JsonValue) => {} };
   function Staged() {
     const [value, setValue] = useState(start);
     elsewhere.set = setValue;
-    const kept = replicaRows(value, home).flatMap(({ region }) => region ?? []);
+    const kept = replicaRows(value, home).map(({ region }) => region);
     return (
       <StoreReplicasRows options={regionOptions(servers, [], kept)} value={value} deployed={held.deployed ?? start} home={home}
         capped={held.capped} oneRegion={held.attached ?? (held.capped !== undefined || held.sharing !== undefined)}
@@ -46,7 +46,7 @@ function staged(start: JsonValue, home: string | null, held: Held = {}) {
   return { Staged, onChange, setElsewhere: (next: JsonValue) => act(() => elsewhere.set(next)) };
 }
 
-function rows(start: JsonValue, home: string | null, held: Held = {}) {
+function rows(start: JsonValue, home: string, held: Held = {}) {
   const { Staged, onChange } = staged(start, home, held);
   render(<Staged />);
   return onChange;
@@ -72,18 +72,6 @@ it("starts the rows in the Environment's default region and offers another", () 
   expect(shownIn(1)).toBe("fsn");
   expect(screen.getByRole("group", { name: "Replicas in fsn" }).textContent).toBe("2");
   expect(addRegion()).not.toBeNull();
-});
-
-it("reads Any region with no default region, whatever the Servers' regions, and offers no other", () => {
-  servers = [];
-  rows(2, null);
-  expect(shownIn(1)).toBe("Any region");
-  expect(addRegion()).toBeNull();
-  cleanup();
-  servers = two;
-  rows({ fsn: 2 }, null);
-  expect(shownIn(1)).toBe("fsn");
-  expect(addRegion()).toBeNull();
 });
 
 it("never offers Add region while a Volume limits the count", () => {

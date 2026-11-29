@@ -45,8 +45,8 @@ it("starts a new Environment in the first Server's region though a Container wen
   expect(await newEnvironmentRegion({ containers: ["c".repeat(64)] })).toBe("default");
 });
 
-it("gives a new Environment no region while a Machine went unread", async () => {
-  expect(await newEnvironmentRegion({ machines: ["2".repeat(32)] })).toBeNull();
+it("starts a new Environment in the first Server read's region while a Machine went unread", async () => {
+  expect(await newEnvironmentRegion({ machines: ["2".repeat(32)] })).toBe("default");
 });
 
 const server = (name: string, region: string): RuntimeMachineRecord => ({
@@ -75,7 +75,7 @@ it("reads the region names once on a cold load, after the Servers arrive", async
         },
       });
     });
-    await waitFor(() => expect(shown.result.current.map(({ name }) => name)).toEqual(["Any region", "Falkenstein", "syd"]));
+    await waitFor(() => expect(shown.result.current.map(({ name }) => name)).toEqual(["Falkenstein", "syd"]));
     expect(read.mock.calls.map(([call]) => call.data.query)).toEqual([{ query: "regions", labels: ["default", "fsn", "syd"] }]);
   } finally {
     shown.unmount();

@@ -112,22 +112,22 @@ pub struct DiffView {
 /// An Environment's default region on both sides of a comparison.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RegionChange {
-    /// The region its Services ran in before; none when they run in any.
+    /// The region its Services ran in before; none is default.
     pub before: Option<Region>,
-    /// The region they run in after; none for any.
+    /// The region they run in after; none is default.
     pub after: Option<Region>,
 }
 
+/// Whether two Environment regions are one, a stored none being default.
+pub(crate) fn same_region(a: Option<&Region>, b: Option<&Region>) -> bool {
+    a.cloned().unwrap_or_default() == b.cloned().unwrap_or_default()
+}
+
 impl RegionChange {
-    /// Where the Services ran and where they run next, as people read it: a region,
-    /// or `any region`.
+    /// Where the Services ran and where they run next, as people read it.
     #[must_use]
     pub fn sides(&self) -> [String; 2] {
-        [&self.before, &self.after].map(|region| {
-            region
-                .as_ref()
-                .map_or_else(|| "any region".to_owned(), ToString::to_string)
-        })
+        [&self.before, &self.after].map(|region| region.clone().unwrap_or_default().to_string())
     }
 }
 
@@ -353,8 +353,12 @@ pub(crate) fn review(tx: &mut dyn Tx, environment: &Environment) -> Result<Revie
         .saved
         .unwrap_or_else(|| crate::scope::empty(environment.summary.name.as_str()));
     let draft = saved_comparison(environment, &baseline, &[])?;
-    let region_unsaved = view.region.is_some() && baseline.region != environment.working.region;
-    view.draft_region = (baseline.region != environment.working.region).then(|| RegionChange {
+    let region_moved = !same_region(
+        baseline.region.as_ref(),
+        environment.working.region.as_ref(),
+    );
+    let region_unsaved = view.region.is_some() && region_moved;
+    view.draft_region = region_moved.then(|| RegionChange {
         before: baseline.region.clone(),
         after: environment.working.region.clone(),
     });
@@ -498,7 +502,11 @@ fn compare(
             .or_else(|| config_name(&intents, &node.id))
             .unwrap_or_default()
     };
-    let region = (head.intent.region != environment.working.region).then(|| RegionChange {
+    let region = (!same_region(
+        head.intent.region.as_ref(),
+        environment.working.region.as_ref(),
+    ))
+    .then(|| RegionChange {
         before: head.intent.region.clone(),
         after: environment.working.region.clone(),
     });

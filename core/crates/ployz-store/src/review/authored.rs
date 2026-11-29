@@ -2145,7 +2145,10 @@ impl Prepared {
                 }
             }
         }
-        let region = environment.working.region != working.environment().working.region;
+        let region = !super::same_region(
+            environment.working.region.as_ref(),
+            working.environment().working.region.as_ref(),
+        );
         let state = if actual.effects.is_empty() && !region {
             PreparedState::Unchanged(environment.summary.clone())
         } else {

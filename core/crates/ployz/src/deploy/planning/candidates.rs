@@ -133,7 +133,7 @@ impl<'snapshot> Candidates<'snapshot> {
     pub(super) fn away_in(&self, region: &Region) -> Option<Vec<(MachineName, ServerAway)>> {
         self.0
             .iter()
-            .filter(|(machine, _)| Region::of(&machine.machine).as_ref() == Some(region))
+            .filter(|(machine, _)| Region::of(&machine.machine) == *region)
             .map(|(machine, candidacy)| {
                 let away = match candidacy {
                     Candidacy::Excluded(Exclusion::Down) => ServerAway::Down,
