@@ -951,11 +951,6 @@ fn every_expect_revision_check_refuses_a_moved_environment_with_the_same_read() 
     );
     for (tool, input, next) in [
         (
-            "environment_pr",
-            json!({ "enabled": true, "repository": "acme/api" }),
-            &environment_show,
-        ),
-        (
             "domain_add",
             json!({ "service": "web", "hostname": "app.example.com" }),
             &service_inspect,
@@ -4318,28 +4313,6 @@ fn every_read_tool_explains_what_it_cannot_find() {
         "answered without saying why:\n{}",
         bare.join("\n")
     );
-}
-
-#[test]
-fn turning_pull_request_environments_off_needs_no_repository() {
-    let store = shop();
-    let run = call(
-        &store,
-        "environment_pr",
-        json!({ "enabled": false }),
-        "call-1",
-    );
-    assert_eq!(run.writes, 0);
-    let off = run.ok();
-    assert_eq!(off["pull_request_environments"], json!(false));
-    let refusal = call(
-        &store,
-        "environment_pr",
-        json!({ "enabled": true }),
-        "call-2",
-    )
-    .refused();
-    assert_eq!(refusal.field.as_deref(), Some("repository"));
 }
 
 #[test]

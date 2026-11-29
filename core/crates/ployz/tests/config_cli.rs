@@ -120,18 +120,6 @@ fn cloud_target() -> Target {
     }
 }
 
-/// `local`'s Store opened in this process, beside the `ployz` processes that open it.
-fn local_store(local: &Target) -> ConfigStore {
-    let Target::Local(dir) = local else {
-        unreachable!("a local Store")
-    };
-    ConfigStore::open(
-        &format!("sqlite:{}", dir.path().join("store.db").display()),
-        SealingKey::from_file(&dir.path().join("store.db.key")).unwrap(),
-    )
-    .unwrap()
-}
-
 /// Run `ployz --json ARGS` against `target`; returns (exit code, stdout JSON).
 fn ployz(target: Option<&Target>, args: &[&str]) -> (Option<i32>, Value) {
     let home = tempfile::tempdir().unwrap();
@@ -2635,16 +2623,6 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
         assert_eq!(listed["environments"][0]["name"], json!("production"));
         assert_eq!(listed["environments"][0]["default"], json!(true));
 
-        // Branches of production run a default Setup Command until it is cleared.
-        let set = ok(store, &["env", "setup", "--setup", "web=pnpm db:seed"]);
-        assert_eq!(
-            set["environments"][0]["branch_setup"],
-            json!([{ "service": "web", "command": "pnpm db:seed" }])
-        );
-        let cleared = ok(store, &["env", "setup", "--clear"]);
-        assert_eq!(cleared["environments"][0]["branch_setup"], json!([]));
-        failed(store, &["env", "setup"], 2);
-
         let unconfirmed = error(store, &["env", "rm", "production"]);
         assert_eq!(unconfirmed["code"], json!("confirmation_required"));
         assert_eq!(unconfirmed["details"]["services"], json!(["web"]));
@@ -2993,13 +2971,6 @@ fn an_agent_branches_an_environment_without_servers() {
             &["env", "branch", "fix-web", "--copy", "web", "--live", "db"],
         );
         assert_eq!(refused["code"], json!("invalid_argument"));
-        failed(
-            store,
-            &[
-                "env", "branch", "fix-web", "--copy", "web", "--setup", "seed",
-            ],
-            2,
-        );
         let made = ok(
             store,
             &[
@@ -3010,8 +2981,6 @@ fn an_agent_branches_an_environment_without_servers() {
                 "production",
                 "--copy",
                 "web",
-                "--setup",
-                "web=pnpm db:seed",
                 "--keep",
             ],
         );
@@ -3019,10 +2988,6 @@ fn an_agent_branches_an_environment_without_servers() {
         assert_eq!(made["next"], json!("ployz deploy --env fix-web"));
         assert_eq!(made["branch"]["parent"], json!("production"));
         assert_eq!(made["branch"]["kept"], json!(true));
-        assert_eq!(
-            made["branch"]["setup"],
-            json!([{ "service": "web", "command": "pnpm db:seed" }])
-        );
         assert_eq!(
             ok(store, &["get", "web.env.DB_URL", "--env", "fix-web"])["settings"][0]["value"],
             json!("${{ db.PLOYZ_PRIVATE_DOMAIN }}")
@@ -6555,189 +6520,6 @@ fn diff_escapes_what_would_steer_the_terminal_in_follow_hints_and_file_names() {
     }
 }
 
-/// A local Store whose Project shop has PR Environments on for acme/web, and ada's
-/// pull request #5 open at head 1111111, with `members` the Organization's GitHub
-/// accounts. Cloud reports the pull request, which this does through the Store itself.
-fn opened_pull_request(members: Vec<ployz_store::GithubUserId>) -> Target {
-    let store = Target::Local(tempfile::tempdir().unwrap());
-    ok(&store, &["project", "new", "shop"]);
-    let local = local_store(&store);
-    let who = Actor::system(OrganizationId::parse("local").unwrap());
-    let shop = Some(ployz_store::ProjectName::parse("shop").unwrap());
-    local
-        .write_trusted(
-            &who,
-            &ployz_store::CreateGitService {
-                id: ployz_store::ServiceLineageId::parse("00000000-0000-4000-8000-000000000003")
-                    .unwrap(),
-                environment: ployz_store::EnvironmentRef {
-                    project: shop.clone(),
-                    environment: None,
-                },
-                name: ployz_core::ServiceName::parse("web").unwrap(),
-                repository: ployz_store::RepositoryName::parse("acme/web").unwrap(),
-                branch: None,
-            },
-            &github(),
-        )
-        .unwrap();
-    ok(&store, &["deploy", "--skip-deploy"]);
-    local
-        .write(
-            &who,
-            &ployz_store::SetPrPlan {
-                project: shop,
-                repository: ployz_store::RepositoryName::parse("acme/web").unwrap(),
-                enabled: Some(true),
-                start_from: Some(ployz_store::EnvironmentName::parse("production").unwrap()),
-                copy: None,
-                setup: None,
-                remove_on_close: None,
-                include_bots: None,
-                preview_rule: None,
-                preview_cap: None,
-            },
-        )
-        .unwrap();
-    let opened = ployz_store::PullRequest {
-        repository_id: ployz_store::RepositoryId::parse(11).unwrap(),
-        number: ployz_store::PullRequestNumber::parse(5).unwrap(),
-        title: "Add search".into(),
-        author: "ada".into(),
-        author_id: Some(ployz_store::GithubUserId::parse(9001).unwrap()),
-        bot: false,
-        head_branch: ployz_store::BranchName::parse("search").unwrap(),
-        head_repository_id: Some(ployz_store::RepositoryId::parse(11).unwrap()),
-        head: ployz_store::CommitSha::parse("1".repeat(40)).unwrap(),
-        target_branch: ployz_store::BranchName::parse("main").unwrap(),
-        commits: 1,
-        open: true,
-        merge_commit: None,
-        target_head: None,
-        updated: ployz_store::GithubTimestamp::parse("2026-09-29T10:00:01Z").unwrap(),
-    };
-    local
-        .system(
-            &who.organization,
-            &ployz_store::SystemEvent::PullRequest(opened),
-            &Trusted {
-                members: Some(members),
-                ..Trusted::default()
-            },
-        )
-        .unwrap();
-    drop(local);
-    store
-}
-
-/// `web.env.{name}` in `local`'s `environment`, sealed for it as a device would, which
-/// the in-process Store takes where it refuses plain text.
-fn sealed_in_local(local: &Target, environment: &str, name: &str) {
-    use base64::Engine as _;
-    let store = local_store(local);
-    let who = Actor::system(OrganizationId::parse("local").unwrap());
-    let environment = ployz_store::EnvironmentRef {
-        project: Some(ployz_store::ProjectName::parse("shop").unwrap()),
-        environment: Some(ployz_store::EnvironmentName::parse(environment).unwrap()),
-    };
-    let web = store
-        .read_trusted(
-            &who,
-            &ployz_store::ServiceQuery {
-                environment: environment.clone(),
-                service: ployz_core::ServiceName::parse("web").unwrap(),
-            },
-            &github(),
-        )
-        .unwrap();
-    let sealed = base64::engine::general_purpose::STANDARD.encode([7; 48]);
-    store
-        .write_trusted(
-            &who,
-            &ployz_store::Edit {
-                environment,
-                expect: None,
-                changes: vec![ployz_store::Change::Set {
-                    path: ployz_store::SettingPath::parse(&format!("web.env.{name}")).unwrap(),
-                    value: json!({ "secret": {
-                        "sealedFor": web.environment.id,
-                        "value": {
-                            "sealed": sealed,
-                            "scope": { "service": web.service.service.id },
-                            "key": name,
-                        },
-                    } }),
-                }],
-            },
-            &github(),
-        )
-        .unwrap();
-}
-
-/// Only the in-process Store, which [`opened_pull_request`] reaches directly.
-#[test]
-fn a_sync_from_a_pr_environment_stages_in_production_now() {
-    let store = opened_pull_request(vec![ployz_store::GithubUserId::parse(9001).unwrap()]);
-    ok(&store, &["set", "--env", "pr-5", "web.env.MODE=fast"]);
-    sealed_in_local(&store, "pr-5", "TOKEN");
-    // From a PR Environment, --to with no value is its Parent, and the Sync stages now.
-    let plan = ok(&store, &["env", "sync", "--to", "--plan", "--env", "pr-5"]);
-    assert_eq!(plan["into"]["name"], json!("production"));
-    assert_eq!(labels(&plan["rows"]), ["web.env.MODE", "web.env.TOKEN"]);
-    let synced = ok(&store, &["env", "sync", "--to", "--env", "pr-5"]);
-    assert_eq!(
-        (&synced["staged"], &synced["closing"]),
-        (&json!(["web"]), &json!(false))
-    );
-    assert_eq!(
-        ok(&store, &["get", "web.env.MODE", "--env", "production"])["settings"][0]["value"],
-        json!("fast")
-    );
-
-    let sync = synced["sync"].as_str().unwrap();
-    let undone = ok(&store, &["env", "sync", "--undo", sync]);
-    assert_eq!(undone["into"]["name"], json!("production"));
-    let plan = ok(&store, &["env", "sync", "--to", "--plan", "--env", "pr-5"]);
-    assert_eq!(labels(&plan["rows"]), ["web.env.MODE", "web.env.TOKEN"]);
-}
-
-/// Only the in-process Store, which [`opened_pull_request`] reaches directly.
-#[test]
-fn an_outsiders_pull_request_deploys_once_a_member_approves_its_head() {
-    let store = opened_pull_request(Vec::new());
-    let waiting = ok(&store, &["env", "pr"]);
-    assert_eq!(
-        waiting["plans"][0]["open"][0],
-        json!({
-            "number": 5, "title": "Add search", "author": "ada", "head": "1".repeat(40),
-            "standing": "needs_approval", "environment": null,
-        })
-    );
-    let names = |listed: &Value| -> Vec<Value> {
-        listed["environments"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|env| env["name"].clone())
-            .collect()
-    };
-    assert_eq!(names(&ok(&store, &["env", "ls"])), [json!("production")]);
-    assert_eq!(
-        error(&store, &["env", "pr", "approve", "6"])["code"],
-        json!("not_found")
-    );
-
-    let approved = ok(&store, &["env", "pr", "approve", "5"]);
-    assert_eq!(
-        (&approved["standing"], &approved["environment"]),
-        (&json!({ "approved": "1".repeat(40) }), &json!("pr-5"))
-    );
-    assert_eq!(
-        names(&ok(&store, &["env", "ls"])),
-        [json!("pr-5"), json!("production")]
-    );
-}
-
 #[test]
 fn a_config_lists_as_new_until_deployed_and_its_change_names_the_services_it_restarts() {
     let store = Target::Local(tempfile::tempdir().unwrap());
@@ -7498,25 +7280,13 @@ fn a_sync_a_pr_plan_and_a_build_order_retry_with_their_arguments_and_the_digest(
                 "env",
                 "pr",
                 "acme/web",
-                "--on",
                 "--from",
                 "production",
-                "--copy",
-                "web",
-                "--remove-on-close",
-                "false",
-                "--bots",
-                "true",
                 "--project",
                 "shop",
             ],
-            "ployz --json --why '<REASON>' env pr acme/web --on --from production --copy web \
-             --remove-on-close false --bots true --project shop \
+            "ployz --json --why '<REASON>' env pr acme/web --from production --project shop \
              --approval 3:abc",
-        ),
-        (
-            &["env", "pr", "acme/web", "--off"],
-            "ployz --json --why '<REASON>' env pr acme/web --off --approval 3:abc",
         ),
         (
             &["org", "build-order", "servers-only"],
@@ -9537,13 +9307,12 @@ fn set_refuses_a_secret_on_the_command_line_and_sends_the_rest_as_typed() {
             "Expected PATH=VALUE, for example web.replicas=3"
         );
 
-        // The refusal reads the path as typed: these also parse, to a Setup Command, a
-        // Volume field and a Config field, and a new secret still never leaves the command line.
+        // The refusal reads the path as typed: these also parse, to a Volume field and a
+        // Config field, and a new secret still never leaves the command line.
         for path in [
             "web.env.KEY",
             "WEB.env.KEY",
             "web.registryCredential",
-            "setup.registryCredential",
             "volumes.env.name",
             "volumes.env.storage",
             "volumes.env.sharedWrites",
@@ -9557,9 +9326,6 @@ fn set_refuses_a_secret_on_the_command_line_and_sends_the_rest_as_typed() {
                 cloud_never_saw(store, "FAKE-4001");
             }
         }
-        // Another case of `registryCredential` is another path, which the Store refuses.
-        let lowercase = refused(&[&format!("setup.registrycredential={secret}")]);
-        assert_eq!(lowercase["message"], "production is not a Branch");
         let sealing = format!("web.env.KEY={secret}");
         for assignments in [
             ["web.replicas=3", &sealing],
@@ -9600,8 +9366,6 @@ fn set_refuses_a_secret_on_the_command_line_and_sends_the_rest_as_typed() {
             replicas["message"],
             "replicas: Expected a whole number of replicas from 1–50, or a count for each region like {\"fsn\":2,\"syd\":1}"
         );
-        let setup = refused(&[&format!("setup.web={secret}")]);
-        assert_eq!(setup["message"], "production is not a Branch");
         let unknown = error(store, &["set", "nope.replicas=3"]);
         assert_eq!(unknown["code"], "not_found");
         assert_eq!(
@@ -9642,7 +9406,5 @@ fn set_names_a_preferred_builder_to_the_servers_that_cloud_keeps() {
             volume["message"],
             "Expected a Volume name: up to 63 lowercase letters, digits and -, starting and ending with a letter or digit"
         );
-        let setup = error(store, &["set", "setup.preferredBuilder=pnpm seed"]);
-        assert_eq!(setup["message"], "production is not a Branch");
     }
 }

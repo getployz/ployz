@@ -368,13 +368,6 @@ pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command,
     .docs("cli/overview.md");
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, env::pr::pr).needs(Permission::ProjectEdit);
-pub(crate) const ENV_PR_APPROVE: Verb = Verb::cloud(
-    "env pr approve",
-    Never,
-    env::pr_approve_command,
-    env::pr::approve,
-)
-.needs(Permission::ChangesDeploy);
 pub(crate) const ENV_PROTECT: Verb =
     Verb::cloud("env protect", Never, env::protect_command, env::protect)
         .docs("environments/environments.md")
@@ -384,9 +377,6 @@ pub(crate) const ENV_REGION: Verb =
 pub(crate) const ENV_RM: Verb = Verb::cloud("env rm", Always, env::rm_command, env::rm)
     .docs("cli/overview.md")
     .needs(Permission::EnvironmentDelete);
-pub(crate) const ENV_SETUP: Verb = Verb::cloud("env setup", Never, env::setup_command, env::setup)
-    .needs(Permission::ProjectEdit)
-    .docs("cli/overview.md");
 pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
     "env shutdown",
     Always,
@@ -918,11 +908,9 @@ pub(crate) const VERBS: &[Verb] = &[
     ENV_NEVER_SYNC,
     ENV_NEW,
     ENV_PR,
-    ENV_PR_APPROVE,
     ENV_PROTECT,
     ENV_REGION,
     ENV_RM,
-    ENV_SETUP,
     ENV_SHUTDOWN,
     ENV_SYNC,
     EXEC,

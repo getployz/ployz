@@ -25,30 +25,21 @@ database, so staging gets its own copy of both and its own data. Use your own se
    `staging`.
 2. Under **Services**, click **Everything**. `web` and `postgres` show **Separate**, and
    `postgres-data`, the database's volume, shows **New, empty**.
-3. Optional: if your app has a command that fills a database with test data, click **Add a
-   command** under **Setup command**, enter it, like `pnpm db:seed`, and pick `web` to run it in.
-4. Turn on **Keep it after syncing into production**, so staging stays after you sync from it.
+3. Turn on **Keep it after syncing into production**, so staging stays after you sync from it.
    Click **Create and deploy**, or **Just create** to set its secrets before it first deploys.
 
 ![The New branch panel set to Everything: each service is Separate](../images/new-branch-panel.png)
 
-Ployz never copies data, so staging's database starts empty. A setup command runs before `web`
-first starts, to fill the database, and again on each deploy until `web` first deploys
-successfully. To give every new branch of production the same commands, add them under **Branch
-setup** in production's **Settings → Environment**.
+Ployz never copies data, so staging's database starts empty. To fill it with test data, run
+your seed command once staging is up, for example with `ployz exec web --env staging -- pnpm
+db:seed`.
 
 Nor does Ployz copy secrets: by design, a branch never gets its parent's secret values. Each
 sealed variable in staging starts **Not set**, and deploys leave it out until you set it. Each
 service's card says how many, like `1 not set`: open its **Variables** and choose **Set value**
 on each. If staging already deployed, deploy it again.
 
-From the CLI, add the command when you branch, with `ployz env branch staging --copy web --copy
-postgres --setup 'web=pnpm db:seed'`. In the branch, `ployz get setup.web` shows it, `ployz set
-setup.web='pnpm db:seed --small'` changes it, and `ployz unset setup.web` removes it. A change
-takes effect at once, with nothing to deploy first: the next deploy runs the new command if `web`
-hasn't deployed in staging yet, and until then `ployz diff` shows it. So when a setup command
-fails, fix it with `ployz set` and deploy again. Because `setup.` names these commands, no Service can be named
-`setup`, just as none can be named `volumes` or `configs`.
+From the CLI, branch with `ployz env branch staging --copy web --copy postgres`.
 
 ## Test staging at its own address
 
@@ -291,7 +282,7 @@ them.
 2. Click **Delete environment**. Ployz lists what goes, data included.
 3. Type `my-app/staging` and click **Delete**.
 
-![Settings → Environment: setup commands for new branches, and Delete environment](../images/environment-settings.png)
+![Settings → Environment: Delete environment](../images/environment-settings.png)
 
 You can't delete one that still has branches, a Protected one, or the default environment until
 you make another one the default.

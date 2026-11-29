@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { startFromChoices } from "./start-from";
 
 const environment = (name: string, more: Partial<EnvironmentListing> = {}): EnvironmentListing => ({
-  id: name, name, default: false, parent: null, removal: null, merged: false, branch_setup: [], protected: false, protections: 0, ...more,
+  id: name, name, default: false, parent: null, removal: null, merged: false, protected: false, protections: 0, ...more,
 });
 
 describe("startFromChoices", () => {

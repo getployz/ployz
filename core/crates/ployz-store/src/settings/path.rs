@@ -131,7 +131,7 @@ impl From<NodeName> for String {
 /// `volumes.VOLUME.name` / `volumes.VOLUME.storage` for its name or storage, which
 /// only discard addresses, `configs.CONFIG` for a whole Config,
 /// `configs.CONFIG.name` / `configs.CONFIG.files.FILE` for its name or one file, which
-/// only discard addresses, `setup.SERVICE` for a Branch's Setup Command in it, or
+/// only discard addresses, or
 /// `@environment.region` for the Environment's default region. No Service name holds `@`,
 /// so the Environment's own Settings never shadow a Service's.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -212,9 +212,6 @@ pub(crate) enum Target {
     ConfigMount(ConfigRef),
     /// Its domains, read here; the domain commands change them.
     Domains,
-    /// The Setup Command a Branch runs in it before it first deploys there, at
-    /// `setup.SERVICE`.
-    Setup,
 }
 
 impl SettingPath {
@@ -281,15 +278,6 @@ impl SettingPath {
                 }
             };
             return Ok(Self(Addressed::Volume(VolumeName::parse(volume)?, field)));
-        }
-        if let Some(service) = path.strip_prefix("setup.") {
-            let service = ServiceName::parse(service.to_ascii_lowercase()).map_err(|_| {
-                error::invalid(
-                    "Name a Service: setup.SERVICE",
-                    json!({ "example": "setup.web" }),
-                )
-            })?;
-            return Ok(Self::at(&service, Target::Setup));
         }
         let (service, rest) = path.split_once('.').unzip();
         // Service names are lowercase, so `REDIS.replicas` can only mean `redis`.
@@ -520,7 +508,6 @@ impl fmt::Display for SettingPath {
             Some(Target::Setting(setting)) => write!(formatter, "{service}.{}", setting.name()),
             Some(Target::Source) => write!(formatter, "{service}.source"),
             Some(Target::Domains) => write!(formatter, "{service}.domains"),
-            Some(Target::Setup) => write!(formatter, "setup.{service}"),
             Some(Target::Variable(key)) => write!(formatter, "{service}.env.{key}"),
             Some(Target::Exported(key)) => write!(formatter, "{service}.env.{key}.exported"),
             Some(Target::Description(key)) => write!(formatter, "{service}.env.{key}.description"),
@@ -622,7 +609,6 @@ mod tests {
             "web.replicas",
             "web.autoDeploy",
             "web.env.preferredBuilder",
-            "setup.preferredBuilder",
             "volumes.data",
             "configs.sentry",
         ] {

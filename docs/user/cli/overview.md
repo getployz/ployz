@@ -293,7 +293,6 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | **Default environment** in **Settings → Project** | `ployz env default staging` |
 | **Keep staging** in the Sync button's ▾ menu | `ployz env keep --env staging` |
 | **Never sync** on a variable | `ployz env never-sync web.env.APP_ENV --env staging` |
-| **Branch setup** in production's **Settings → Environment** | `ployz env setup --env production --setup 'web=pnpm db:seed'` |
 | **Make it separate** on a shared service | `ployz env copy web --env staging` |
 
 `keep` and `never-sync` take `--off` to undo. `ployz env copy` gives the branch its own copy of the
@@ -426,8 +425,8 @@ names what goes there:
 
 - A variable's value, a registry token, or a value its Setting refuses:
   `ployz set 'web.env.TOKEN=<VALUE>'`. A `--patch` with any of these: `--patch '<JSON>'`.
-- A command: a Setting that runs one, such as `'web.startCommand=<VALUE>'`, a Setup Command as
-  `--setup '<SERVICE=COMMAND>'`, and what `ployz exec` runs as `-- '<COMMAND>'`.
+- A command: a Setting that runs one, such as `'web.startCommand=<VALUE>'`, and what `ployz exec`
+  runs as `-- '<COMMAND>'`.
 - Free text, such as `--why '<REASON>'`, and a value of the wrong kind, such as a URL in `--repo`:
   `--repo '<OWNER/REPO[@BRANCH]>'`.
 - A `--connect` other than a `tcp://` address or a `unix://` socket on this computer, such as

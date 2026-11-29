@@ -150,7 +150,7 @@ fn attempt(protected: bool, mode: Mode, edit: Edit) -> (Observed, Observed) {
                     *branch = ServiceGitBranch::Connected { name: "dev".into() };
                 }
                 (_, Edit::Reserved) => {
-                    environment.working.services.first_mut().unwrap().slug = "setup".into();
+                    environment.working.services.first_mut().unwrap().slug = "volumes".into();
                 }
             }
             let result = write(tx, &mut environment, mode, &nobody);
@@ -242,7 +242,7 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             true,
             Mode::Validated,
             Edit::Reserved,
-            Some(("invalid_argument".into(), json!({ "service": "setup" }))),
+            Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
             0,
             "main",
             "web",
@@ -255,14 +255,14 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             None,
             1,
             "main",
-            "setup",
+            "volumes",
             false,
         ),
         (
             false,
             Mode::Validated,
             Edit::Reserved,
-            Some(("invalid_argument".into(), json!({ "service": "setup" }))),
+            Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
             0,
             "main",
             "web",
@@ -275,7 +275,7 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             None,
             1,
             "main",
-            "setup",
+            "volumes",
             false,
         ),
     ];

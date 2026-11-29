@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::{
     Actor, Automated, Cancel, CiVerdict, ConfigStore, DeploymentQuery, DeploymentStatus,
-    DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentName, EnvironmentRef, GitPush,
-    Outcome, ProjectName, PullRequestQuery, Remove, RenameService, Sweep, SystemEvent, Trusted,
+    DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentRef, GitPush, Outcome, ProjectName,
+    Remove, RenameService, Sweep, SystemEvent, Trusted,
 };
 use serde_json::json;
 
@@ -55,17 +55,6 @@ fn version(store: &ConfigStore, who: &Actor) -> String {
         )
         .unwrap()
         .version
-}
-
-/// A push to pull request #5's branch, from `base`.
-fn push_search(base: Option<&str>, head: &str) -> SystemEvent {
-    SystemEvent::BranchHead(ployz_store::BranchHead {
-        repository_id: backend::repo_id(11),
-        branch: backend::git_branch("search"),
-        base: base.map(backend::sha),
-        head: Some(backend::sha(head)),
-        changed: None,
-    })
 }
 
 fn reasons(automated: &Automated) -> Vec<&str> {
@@ -502,142 +491,6 @@ fn no_servers_at_pass_cancels_a_hold_no_store_wrote_with_reason() {
     );
 }
 
-/// Pull request environments from `production`, and pull request #5 from `search`
-/// at `H2`, opened by a member or not; what opening it admitted.
-fn pull_request_by(store: &ConfigStore, who: &Actor, member: bool) -> Automated {
-    store
-        .write(
-            who,
-            &ployz_store::SetPrPlan {
-                project: None,
-                repository: backend::repo_name("acme/web"),
-                enabled: Some(true),
-                start_from: Some(EnvironmentName::parse("production").unwrap()),
-                copy: None,
-                setup: None,
-                remove_on_close: None,
-                include_bots: None,
-                preview_rule: None,
-                preview_cap: None,
-            },
-        )
-        .unwrap();
-    let opened = system(store, &pull_request(member, true));
-    system(store, &push_search(None, H2));
-    opened
-}
-
-fn pull_request(member: bool, open: bool) -> SystemEvent {
-    let (author, author_id) = match member {
-        true => ("ada", backend::ada()),
-        false => ("eve", ployz_store::GithubUserId::parse(42).unwrap()),
-    };
-    SystemEvent::PullRequest(ployz_store::PullRequest {
-        repository_id: backend::repo_id(11),
-        number: backend::pr_number(5),
-        title: "Add search".into(),
-        author: author.into(),
-        author_id: Some(author_id),
-        bot: false,
-        head_branch: backend::git_branch("search"),
-        head_repository_id: Some(backend::repo_id(11)),
-        head: backend::sha(H2),
-        target_branch: backend::git_branch("main"),
-        commits: 1,
-        open,
-        merge_commit: None,
-        target_head: None,
-        updated: ployz_store::GithubTimestamp::parse(match open {
-            true => "2026-09-29T10:01:00Z",
-            false => "2026-09-29T11:00:00Z",
-        })
-        .unwrap(),
-    })
-}
-
-/// The Deployments of the Environment `deployment` deployed into.
-fn beside(
-    store: &ConfigStore,
-    who: &Actor,
-    deployment: &DeploymentSummary,
-) -> Vec<DeploymentSummary> {
-    let environment = store
-        .read(
-            who,
-            &DeploymentQuery {
-                id: deployment.id.clone(),
-            },
-        )
-        .unwrap()
-        .environment;
-    store
-        .read(
-            who,
-            &DeploymentsQuery {
-                environment: EnvironmentRef {
-                    project: None,
-                    environment: Some(environment.name),
-                },
-                ..DeploymentsQuery::default()
-            },
-        )
-        .unwrap()
-        .deployments
-}
-
-#[test]
-fn needs_approval_at_push_holds_nothing() {
-    let (store, who) = shop();
-    set(&store, &who, "web.waitForCi", json!(true));
-    publish(&store, &who);
-    pull_request_by(&store, &who, false);
-    let approved = store
-        .write(
-            &who,
-            &ployz_store::ApprovePullRequest {
-                repository_id: backend::repo_id(11),
-                number: backend::pr_number(5),
-                head: backend::sha(H2),
-            },
-        )
-        .unwrap();
-    let opened = approved.admitted[0].deployment.clone();
-    backend::run(&store, &opened.id);
-
-    let pushed = system(&store, &push_search(Some(H2), H3));
-    assert_eq!(reasons(&pushed), ["Needs approval"]);
-    let listed = beside(&store, &who, &opened);
-    assert!(
-        listed
-            .iter()
-            .all(|deployment| deployment.status != DeploymentStatus::WaitingForCi),
-        "{listed:?}"
-    );
-}
-
-#[test]
-fn closing_a_pull_request_cancels_its_hold() {
-    let (store, who) = shop();
-    set(&store, &who, "web.waitForCi", json!(true));
-    publish(&store, &who);
-    let opened = pull_request_by(&store, &who, true).admitted[0]
-        .deployment
-        .clone();
-    backend::run(&store, &opened.id);
-    system(&store, &push_search(Some(H2), H3));
-    let hold = beside(&store, &who, &opened)
-        .into_iter()
-        .find(|deployment| deployment.status == DeploymentStatus::WaitingForCi)
-        .unwrap();
-
-    system(&store, &pull_request(true, false));
-    assert_eq!(
-        find(&store, &who, &hold).status,
-        DeploymentStatus::Cancelled
-    );
-    assert_eq!(passed(&store, H3, 10), Automated::default());
-}
-
 #[test]
 fn sweep_leaves_a_hold_waiting() {
     let (store, who, hold) = waiting();
@@ -816,59 +669,6 @@ fn cancelled_hold_cannot_be_retried() {
         "{refused:?}"
     );
     assert_eq!(deployments(&store, &who).len(), 1);
-}
-
-/// The history is the numbered rows: a hold never stands in for the latest Deployment,
-/// not even on Postgres, where NULL numbers sort first under `number DESC`.
-#[test]
-fn a_cancelled_hold_is_not_the_latest_deployment() {
-    let (store, who) = shop();
-    set(&store, &who, "web.waitForCi", json!(true));
-    publish(&store, &who);
-    let opened = pull_request_by(&store, &who, true).admitted[0]
-        .deployment
-        .clone();
-    backend::run(&store, &opened.id);
-    system(&store, &push_search(Some(H2), H3));
-    let hold = beside(&store, &who, &opened)
-        .into_iter()
-        .find(|deployment| deployment.status == DeploymentStatus::WaitingForCi)
-        .unwrap();
-    store
-        .write(
-            &who,
-            &Cancel {
-                deployment: hold.id.clone(),
-            },
-        )
-        .unwrap();
-    assert_eq!(find(&store, &who, &hold).number, None);
-
-    // The pull request's latest Deployment is the one that ran, not the cancelled hold.
-    let pr = store
-        .read(
-            &who,
-            &PullRequestQuery {
-                repository_id: backend::repo_id(11),
-                number: backend::pr_number(5),
-            },
-        )
-        .unwrap();
-    let latest = pr.environments[0].deployment.as_ref().unwrap();
-    assert_eq!((&latest.id, latest.number), (&opened.id, Some(1)));
-
-    // The list shows the cancelled hold and #1; the hold the push superseded is noise.
-    let listed: Vec<_> = beside(&store, &who, &opened)
-        .iter()
-        .map(|deployment| (deployment.number, deployment.status))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            (None, DeploymentStatus::Cancelled),
-            (Some(1), DeploymentStatus::Applied)
-        ]
-    );
 }
 
 /// Pages walk every listed row, holds included: twenty cancelled holds and one

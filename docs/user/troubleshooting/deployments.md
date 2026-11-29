@@ -260,13 +260,12 @@ If the cause says a server `did not answer`, that server didn't answer while Plo
 other service. From 0.3.12, a server whose Ployz is stopped is skipped instead, and the deploy
 names it. See [When a server goes down](../services/scaling.md#when-a-server-goes-down).
 
-## My setup or pre-deploy command failed
+## My pre-deploy command failed
 
 `The setup or pre-deploy command failed` with `exited with code 1`, or `timed out`
 
 None of the service's replicas were replaced, so the old version keeps running. Before a service
-starts, Ployz runs its pre-deploy command, then, in a new environment until the service first
-deploys successfully, its setup commands. The first one that fails stops the deploy.
+starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
 
 - Read the service's card on the deployment's page: the command's output is there.
 - `timed out` means it ran longer than 5 minutes. Make it faster, or run the slow part outside

@@ -74,7 +74,6 @@ fn branch(store: &ConfigStore, who: &Actor, n: u8, from: &str, name: &str) {
                 name: EnvironmentName::parse(name).unwrap(),
                 copy: vec![ployz_store::NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },

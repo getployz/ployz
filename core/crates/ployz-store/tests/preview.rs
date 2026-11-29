@@ -265,12 +265,7 @@ fn plan(from: &str) -> SetPrPlan {
     SetPrPlan {
         project: None,
         repository: backend::repo_name("acme/web"),
-        enabled: Some(true),
         start_from: Some(EnvironmentName::parse(from).unwrap()),
-        copy: None,
-        setup: None,
-        remove_on_close: None,
-        include_bots: None,
         preview_rule: None,
         preview_cap: None,
     }
@@ -282,7 +277,6 @@ fn previews(store: &ConfigStore, who: &Actor, cap: u8) {
     let set = SetPrPlan {
         preview_rule: Some(rule(store, who, (3, "staging"))),
         preview_cap: std::num::NonZeroU8::new(cap),
-        remove_on_close: Some(false),
         ..plan("staging")
     };
     save(store, who, &set).unwrap();
@@ -448,7 +442,6 @@ fn a_preview_rule_is_kept_only_for_a_parent_that_cannot_be_production() {
                 name: EnvironmentName::parse("qa").unwrap(),
                 copy: vec![ployz_store::NodeName::parse("web").unwrap()],
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: true,
                 fix: None,
             },
@@ -795,42 +788,6 @@ fn a_preview_rule_is_kept_only_once_a_key_the_servers_trust_signed_it() {
 }
 
 #[test]
-fn turning_previews_on_keeps_how_an_open_environment_closes() {
-    let (store, who) = shop();
-    let keep = SetPrPlan {
-        remove_on_close: Some(false),
-        ..plan("staging")
-    };
-    store.write(&who, &keep).unwrap();
-    let trusted = homes(&['a']);
-    pull(
-        &store,
-        &who,
-        facts(5, true, "main", "2026-01-01T00:00:00Z"),
-        &trusted,
-    );
-    assert_eq!(preview_of(&store, &who, 5), None, "an ordinary Environment");
-    previews(&store, &who, 1);
-
-    let closed = pull(
-        &store,
-        &who,
-        facts(5, false, "main", "2026-01-02T00:00:00Z"),
-        &trusted,
-    );
-
-    assert!(closed.closing.is_empty(), "{:?}", closed.closing);
-    let kept = store
-        .read(&who, &PrPlansQuery::default())
-        .unwrap()
-        .plans
-        .iter()
-        .flat_map(|plan| &plan.open)
-        .any(|pr| pr.environment.is_some());
-    assert!(kept, "the plan keeps a closed pull request's Environment");
-}
-
-#[test]
 fn a_sweep_that_cannot_reopen_a_member_s_preview_leaves_it_on_its_server() {
     let (store, who) = shop();
     previews(&store, &who, 1);
@@ -950,10 +907,7 @@ fn a_preview_a_sweep_may_have_closed_never_opens_again() {
 fn a_close_and_a_retarget_in_one_observation_close_the_preview_once() {
     let (store, who) = shop();
     previews(&store, &who, 1);
-    let removes = SetPrPlan {
-        remove_on_close: Some(true),
-        ..plan("staging")
-    };
+    let removes = SetPrPlan { ..plan("staging") };
     store.write(&who, &removes).unwrap();
     let trusted = homes(&['a']);
     opened(&store, &who, (5, "main"), &trusted);
@@ -1105,17 +1059,7 @@ fn only_a_member_s_pull_request_from_the_repository_deploys_as_a_preview_without
         let refused = deploy(&store, &who, number, &trusted).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
     }
-    let approve = ployz_store::ApprovePullRequest {
-        repository_id: backend::repo_id(11),
-        number: backend::pr_number(5),
-        head: backend::sha(HEAD),
-    };
-    store.write_trusted(&who, &approve, &trusted).unwrap();
-    assert_eq!(
-        preview_of(&store, &who, 5),
-        None,
-        "an approval opens no preview"
-    );
+    assert_eq!(preview_of(&store, &who, 5), None);
     assert_eq!(preview_of(&store, &who, 6), None);
 }
 
@@ -1507,10 +1451,7 @@ fn a_sweep_deleting_a_project_and_a_change_to_its_plan_both_finish() {
         .unwrap();
     run(&store, &taking_off.id);
     let sweep = SystemEvent::Sweep(Sweep { now: 0 });
-    let change = SetPrPlan {
-        include_bots: Some(true),
-        ..plan("staging")
-    };
+    let change = SetPrPlan { ..plan("staging") };
     let mut gate = postgres::Client::connect(&url, postgres::NoTls).unwrap();
     let held = hold_parent(&mut gate);
 
@@ -1549,10 +1490,7 @@ fn a_new_default_environment_news_of_a_pull_request_and_a_plan_change_all_finish
         environment: at("staging"),
     };
     let news = SystemEvent::PullRequest(facts(5, true, "feature", "2026-01-01T00:00:00Z"));
-    let change = SetPrPlan {
-        include_bots: Some(true),
-        ..plan("staging")
-    };
+    let change = SetPrPlan { ..plan("staging") };
     // Stop the new default at the removal marks it reads, after it locked what it locks first.
     let mut gate = postgres::Client::connect(&url, postgres::NoTls).unwrap();
     let mut held = gate.transaction().unwrap();
