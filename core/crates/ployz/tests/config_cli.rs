@@ -3821,7 +3821,7 @@ fn the_catalog_describes_settings_without_a_store() {
     ] {
         assert_eq!(classified(&format!("config {action}")), ("never", "cloud"));
     }
-    assert_eq!(classified("volume release"), ("never", "cloud"));
+    assert_eq!(classified("volume release"), ("always", "cloud"));
     // A move asks before a Device signs it, when the Servers enforce device approval.
     assert_eq!(classified("volume move"), ("depends", "cloud"));
     assert_eq!(classified("volume mirror"), ("never", "cloud"));
