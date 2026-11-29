@@ -15,8 +15,10 @@ use ployz_core::{
 
 use super::{Error, LocalDocker};
 
-/// Docker waits for a second sample before it answers, to give a CPU rate.
 const STATS_TIMEOUT: Duration = Duration::from_secs(5);
+/// How far apart the two samples a CPU rate is read from are. Docker's own second sample
+/// waits for its next collection tick, one to two seconds.
+const CPU_WINDOW: Duration = Duration::from_millis(250);
 
 impl LocalDocker {
     /// A container Docker does not answer for in time is left out.
@@ -57,26 +59,35 @@ impl LocalDocker {
         Ok(read.into_iter().flatten().collect())
     }
 
+    /// Two one-shot samples `CPU_WINDOW` apart: the first is the second's `precpu_stats`.
     async fn read_stats(
         &self,
         id: ContainerId,
         service: QualifiedService,
         machine_memory: Option<u64>,
     ) -> Option<LiveContainer> {
+        let before = self.sample(&id).await?;
+        // real-wait: the CPU rate is the usage between two samples taken this far apart
+        tokio::time::sleep(CPU_WINDOW).await;
+        let mut stats = self.sample(&id).await?;
+        stats.precpu_stats = before.cpu_stats;
+        Some(live(id, service, &stats, machine_memory))
+    }
+
+    async fn sample(&self, id: &ContainerId) -> Option<ContainerStatsResponse> {
         let options = StatsOptionsBuilder::default()
             .stream(false)
-            .one_shot(false)
+            .one_shot(true)
             .build();
         let mut stats = self.client.stats(id.as_str(), Some(options));
-        let stats = match tokio::time::timeout(STATS_TIMEOUT, stats.next()).await {
-            Ok(Some(Ok(stats))) => stats,
+        match tokio::time::timeout(STATS_TIMEOUT, stats.next()).await {
+            Ok(Some(Ok(stats))) => Some(stats),
             Ok(Some(Err(error))) => {
                 tracing::debug!(container = %id, %error, "cannot read container stats");
-                return None;
+                None
             }
-            Ok(None) | Err(_) => return None,
-        };
-        Some(live(id, service, &stats, machine_memory))
+            Ok(None) | Err(_) => None,
+        }
     }
 }
 
