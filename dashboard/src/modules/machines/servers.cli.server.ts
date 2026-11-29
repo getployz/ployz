@@ -8,7 +8,7 @@ import { readCliNamespaceCleanup } from "#/modules/machines/namespace-cleanup.se
 import { readCliServerDrain } from "#/modules/machines/server-drain.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
 import { planClean } from "#/modules/machines/server-operations.server";
-import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer } from "#/modules/operations/cli-wire";
+import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, ServerAccessAsk } from "#/modules/operations/cli-wire";
 import { cleanNamespace, drainServer, forgetServer, removeServer } from "#/modules/operations/operations.server";
 import {
   accepted,
@@ -135,9 +135,10 @@ export const serversCliRoutes = {
       const forgotten = yield* forgetServers(forgetter(caller), (checked) => gated(caller, request)(forgetServersAsked(caller.organization, checked)));
       return forgotten.ok ? { organization: caller.organization.slug, ...forgotten.value } : cliRefusalResponse(forgotten.refusal);
     }),
-  "POST server-access": ({ caller }) =>
+  "POST server-access": ({ caller, request }) =>
     Effect.gen(function* () {
-      const access = yield* provideServerAccess(caller);
+      const ask = yield* decodeBody(ServerAccessAsk, request, "Server access takes no body, or check_holders.");
+      const access = yield* provideServerAccess(caller, { checkHolders: ask?.check_holders === true });
       return access.ok ? access.value : cliRefusalResponse(access.refusal);
     }),
 } satisfies CliRoutes;

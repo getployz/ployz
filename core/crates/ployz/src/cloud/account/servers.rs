@@ -51,15 +51,21 @@ fn text_names<'de, D: serde::Deserializer<'de>>(
 }
 
 /// This credential's own Management Capability on each Server of its Organization; Cloud
-/// provisions a missing one, including on Servers enrolled after login.
+/// provisions a missing one, including on Servers enrolled after login. Cloud hands a
+/// stored one over without trying it; `check_holders` has Cloud try each first and
+/// replace any its Server says was cleared.
 ///
 /// # Errors
 ///
 /// Returns Cloud's refusal when the credential's user is not an owner or admin, or a
 /// Cloud failure.
-pub(crate) async fn server_access(credential: &Credential) -> Result<ServerAccess, StoreCallError> {
+pub(crate) async fn server_access(
+    credential: &Credential,
+    check_holders: bool,
+) -> Result<ServerAccess, StoreCallError> {
     let url = format!("{}/api/cli/server-access", credential.cloud());
-    let request = http::request(credential, Method::POST, &url, None)?;
+    let body = check_holders.then(|| serde_json::json!({ "check_holders": true }));
+    let request = http::request(credential, Method::POST, &url, body.as_ref())?;
     let reply = http::exchange(credential.cloud(), request, Effect::Read).await?;
     if reply.status == StatusCode::FORBIDDEN
         && let Some(refused) = refusal(&reply.body)

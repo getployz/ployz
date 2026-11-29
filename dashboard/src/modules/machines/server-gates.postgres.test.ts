@@ -131,7 +131,7 @@ describe("Server management and copy deletion", () => {
 
   it("refuses support Server access and member management, as trunk did", async () => {
     const support: Caller = { ...caller(ids.admin), role: null, support: { variables: true, configs: true, logs: true } };
-    const access = await outcomeOf(() => provideServerAccess(support as never) as never, ids.admin);
+    const access = await outcomeOf(() => provideServerAccess(support as never, { checkHolders: false }) as never, ids.admin);
     const invite = await outcomeOf(() => runCommand(support, "org_member_invite", {}, { approved: null, key: null }) as never, ids.admin);
     expect([JSON.parse(access).refusal.code, JSON.parse(invite).refusal.code]).toEqual(["forbidden", "forbidden"]);
   });

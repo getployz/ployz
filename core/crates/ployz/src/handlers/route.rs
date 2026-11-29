@@ -76,7 +76,7 @@ pub(super) async fn connect_full(
     if let Ok(client) = local {
         return Ok(client);
     }
-    let mut access = cloud::account::server_access(&credential).await?;
+    let mut access = cloud::account::server_access(&credential, false).await?;
     access.connections = as_device(access.connections, &key)?;
     let connections = access.connections.clone();
     dial(matches, access)
@@ -233,10 +233,15 @@ async fn connect_or_none_held(
 ) -> Result<Option<(Client, Option<Vec<Connection>>)>, Error> {
     match access(matches, context).await? {
         Access::Cloud(credential) => {
-            let access = cloud::account::server_access(&credential).await?;
-            Ok(dial_held(matches, access)
-                .await?
-                .map(|(client, held)| (client, Some(held))))
+            let access = cloud::account::server_access(&credential, false).await?;
+            let dialed = match dial_held(matches, access).await {
+                Err(error) if cleared_holder(&error) => {
+                    let access = cloud::account::server_access(&credential, true).await?;
+                    dial_held(matches, access).await?
+                }
+                dialed => dialed?,
+            };
+            Ok(dialed.map(|(client, held)| (client, Some(held))))
         }
         Access::Direct { signed_out } => Ok(Some((
             direct_client(matches, context, signed_out).await?,
@@ -430,7 +435,7 @@ pub(super) async fn reach_or_silent(
     let config = super::config_path(matches)?;
     let signed_out = match access(matches, context).await? {
         Access::Cloud(credential) => {
-            let access = match cloud::account::server_access(&credential).await {
+            let access = match cloud::account::server_access(&credential, false).await {
                 Ok(access) => access,
                 Err(StoreCallError::Refused(error))
                     if error.code.as_str() == ployz_core::FORBIDDEN_CODE =>
@@ -440,7 +445,16 @@ pub(super) async fn reach_or_silent(
                 Err(error) => return Err(Error::from(error).into()),
             };
             let socket = by_socket(&access.connections);
-            return match dial(matches, access).await {
+            let dialed = match dial(matches, access).await {
+                Err(error) if cleared_holder(&error) => {
+                    match cloud::account::server_access(&credential, true).await {
+                        Ok(access) => dial(matches, access).await,
+                        Err(error) => Err(error.into()),
+                    }
+                }
+                dialed => dialed,
+            };
+            return match dialed {
                 Ok(client) => Ok(client.map(Reach::Dial)),
                 Err(error) => Err(Unreached::of(error, socket)),
             };
@@ -488,8 +502,15 @@ pub(super) async fn connect_or_unanswered(
 ) -> Result<Reached, Error> {
     match access(matches, context).await? {
         Access::Cloud(credential) => {
-            let access = cloud::account::server_access(&credential).await?;
-            Ok(match answering(matches, access).await? {
+            let access = cloud::account::server_access(&credential, false).await?;
+            let answered = match answering(matches, access).await {
+                Err(error) if cleared_holder(&error) => {
+                    let access = cloud::account::server_access(&credential, true).await?;
+                    answering(matches, access).await?
+                }
+                answered => answered?,
+            };
+            Ok(match answered {
                 Some(client) => Reached::Client(client),
                 None => Reached::Unanswered(credential),
             })
@@ -534,7 +555,7 @@ pub(super) async fn entries(
     let direct = crate::cli::connection(matches);
     let signed_out = match access(matches, context).await? {
         Access::Cloud(credential) => {
-            let access = cloud::account::server_access(&credential).await?;
+            let access = cloud::account::server_access(&credential, false).await?;
             if access.connections.is_empty() {
                 return Err(
                     if access.unreachable.is_empty() && access.refused.is_empty() {
@@ -589,6 +610,19 @@ async fn dial_held(
             Err(no_server_access(access, held, Some(error)))
         }
         Err(error) => Err(error.into()),
+    }
+}
+
+/// A dial whose Server says the key Cloud handed over was cleared, as a Clear that lands
+/// after a later Set leaves it. Cloud hands a stored key over untried, so the caller asks
+/// once more with [`check_holders`](cloud::account::server_access) for a new one.
+fn cleared_holder(error: &Error) -> bool {
+    match error.connect_error() {
+        Some(ConnectError::ClientCleared) => true,
+        Some(ConnectError::AllFailed {
+            last: Some(last), ..
+        }) => matches!(**last, ConnectError::ClientCleared),
+        _ => false,
     }
 }
 

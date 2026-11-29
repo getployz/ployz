@@ -55,9 +55,27 @@ const lockCredential = (credentialId: string, mode: "exclusive" | "shared") => E
 const CLAIM_LEASE_MS = SERVER_TIMEOUT_MS * 3;
 /**
  * How long a stored holder's check waits for its Server. One that answers does so in under a second; one that
- * doesn't keeps its holder anyway, so a stopped Server costs every call this, not the full dial timeout.
+ * doesn't keeps its holder anyway, so a stopped Server costs a call this, not the full dial timeout.
  */
 const STORED_CHECK_TIMEOUT_MS = 2_000;
+/** How long a Server that didn't answer Cloud's dial is taken as silent without dialing it again. */
+const UNANSWERED_FOR_MS = 60_000;
+// ponytail: one memo per Cloud process, as domain-evidence's; bounded by the Organizations' Servers, and a Server that
+// answers or a minute's wait clears its entry, so another instance dialing once more costs no more than before.
+const unanswered = new Map<string, number>();
+const unansweredKey = (organizationId: string, machineId: string) => `${organizationId}:${machineId}`;
+/** Whether `machineId` went unanswered within {@link UNANSWERED_FOR_MS}. */
+const recentlyUnanswered = (key: string) => Effect.map(Clock.currentTimeMillis, (now) => {
+  const at = unanswered.get(key);
+  if (at !== undefined && now - at < UNANSWERED_FOR_MS) return true;
+  unanswered.delete(key);
+  return false;
+});
+/** Remember a dial's silence, or forget it once the Server answers or refuses. */
+const noteDial = (key: string, silent: boolean) => Effect.map(Clock.currentTimeMillis, (now) => {
+  if (silent) unanswered.set(key, now);
+  else unanswered.delete(key);
+});
 const CLAIM_POLL = "200 millis";
 /** Timestamps the lease compares come from one clock, the database's, whatever instance wrote them. */
 const now = checkedNow();
@@ -114,11 +132,15 @@ type ServerAccessCaller = Caller & { readonly credential: { readonly kind: "sess
 
 /**
  * The Caller's own capability on every Server of its Organization, provisioning a missing `cli-<id>` holder on
- * first use, including on Servers enrolled after login. A Server that doesn't answer now is listed as unreachable, and
- * one that refused, with what it said.
+ * first use, including on Servers enrolled after login. A Server that doesn't answer now, or didn't within
+ * {@link UNANSWERED_FOR_MS}, is listed as unreachable, and one that refused, with what it said.
  * Only an owner or admin gets one: a holder is full control of the Server.
+ * A stored holder's key isn't tried unless `checkHolders`, which the CLI asks for once a Server says the key was cleared.
  */
-export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (caller: ServerAccessCaller) {
+export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
+  caller: ServerAccessCaller,
+  { checkHolders }: { readonly checkHolders: boolean },
+) {
   const lacking = lacks({ ...caller, support: null }, "servers:shell");
   if (lacking !== null) {
     const slug = caller.organization.slug;
@@ -156,7 +178,12 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       eq(serverAccess.credentialId, caller.credential.id),
       eq(serverAccess.machineId, machineId),
     );
+    const memo = unansweredKey(caller.organization.id, machineId);
+    const silent = !checkHolders && (yield* recentlyUnanswered(memo));
     const stored = held.get(machineId);
+    // A Server that didn't answer a moment ago keeps its holder, as one that doesn't answer the check below does, and
+    // one without a holder is unreachable, as its dial would say.
+    if (silent) return { machine_id: machineId, management: stored == null ? null : yield* decryptPairingSecret(stored), refused: null };
     if (stored != null) {
       const management = yield* decryptPairingSecret(stored);
       const ployz = yield* Ployz;
@@ -164,13 +191,14 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       // another Cluster's key. Any refusal the Server answers withholds the holder; a Server that doesn't answer keeps
       // it, as before.
       const checkCluster = expect === null
-        ? Effect.succeed({ refused: null })
+        ? Effect.succeed({ refused: null, outcome: "answered" as const })
         : answered(Effect.scoped(ployz.connect({ connections: [cloud], timeoutMs: STORED_CHECK_TIMEOUT_MS, expect: { ...expect, allowUnverified: true } }, { closeWithin: clusterRead }))
           .pipe(Effect.timeout(STORED_CHECK_TIMEOUT_MS), withClusterBudget(SESSION_CLOSE_CLUSTER_MS)));
-      // The stored key itself, dialed with no expectation so the dial only negotiates and leaves a pending key pending.
-      // A Server that says this key was cleared, as a Clear that landed after a later Set leaves it, holds nothing for
-      // the row, so the row goes and this call provisions a new holder. Any other answer, or none, keeps the row.
-      const checkHolder = Effect.scoped(ployz.connect({ connections: [{ machine_id: machineId, management }], timeoutMs: STORED_CHECK_TIMEOUT_MS, expect: null }, { closeWithin: clusterRead }))
+      // The stored key itself, only when the CLI asks, dialed with no expectation so the dial only negotiates and leaves
+      // a pending key pending. A Server that says this key was cleared, as a Clear that landed after a later Set leaves
+      // it, holds nothing for the row, so the row goes and this call provisions a new holder. Any other answer, or none,
+      // keeps the row.
+      const checkHolder = !checkHolders ? Effect.succeed(false) : Effect.scoped(ployz.connect({ connections: [{ machine_id: machineId, management }], timeoutMs: STORED_CHECK_TIMEOUT_MS, expect: null }, { closeWithin: clusterRead }))
         .pipe(
           Effect.timeout(STORED_CHECK_TIMEOUT_MS),
           withClusterBudget(SESSION_CLOSE_CLUSTER_MS),
@@ -178,6 +206,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
           Effect.catch((error) => Effect.succeed(!Cause.isTimeoutError(error) && managementClientCleared(error))),
         );
       const [checked, cleared] = yield* Effect.all([checkCluster, checkHolder], { concurrency: 2 });
+      if (expect !== null) yield* noteDial(memo, checked.outcome !== "answered" && checked.refused === null);
       if (!cleared) return { machine_id: machineId, management: checked.refused === null ? management : null, refused: checked.refused };
       // Only the row that still stores this key, unrevoked and unheld: a newer key, a revocation or a claim is another
       // request's, and a revoked row owes its Server a Clear, never a Set. Not interrupted: a cancelled statement would
@@ -217,6 +246,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
         .pipe(Effect.timeout(dialBudget)));
       const dialMs = performance.now() - dialStarted;
       cloudDialOutcome = dialed.outcome;
+      yield* noteDial(memo, dialed.value === null && dialed.refused === null);
       for (const timing of pendingNativeTimings) runLog(logNativeDialTiming(timing, cloudDialOutcome));
       yield* logDialTiming({ stage: "cloud_dial", totalMs: dialMs, outcome: dialed.outcome, sampled, correlation });
       if (dialed.value === null) return { capability: null, refused: dialed.refused, revoked: false };
