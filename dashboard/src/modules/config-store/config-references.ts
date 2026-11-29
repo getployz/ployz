@@ -1,4 +1,4 @@
-import { KEY_SRC, SLUG_SRC } from "#/modules/variables/variable-template";
+import { templateTokens } from "@ployz/sdk/config";
 
 /** A closed `${{ }}` token in a Config file, at `[from, to)`: a reference that resolves, or why it doesn't. */
 export type ConfigReference = { from: number; to: number } & (
@@ -15,27 +15,11 @@ export type PreviewSegment =
   | { kind: "secret" }
   | { kind: "unknown"; text: string };
 
-type Token = { from: number; to: number } & (
-  | { kind: "escape" }
-  | { kind: "token"; service: string | null; key: string }
-);
-
-const TOKEN = new RegExp(`\\$\\$\\{\\{|\\$\\{\\{\\s*(?:(${SLUG_SRC})\\.)?(${KEY_SRC})\\s*\\}\\}`, "g");
-
-function* tokens(text: string): Generator<Token> {
-  for (const match of text.matchAll(TOKEN)) {
-    const from = match.index;
-    const to = from + match[0].length;
-    const [, service, key] = match;
-    yield key === undefined ? { from, to, kind: "escape" } : { from, to, kind: "token", service: service ?? null, key };
-  }
-}
-
 /** Every closed reference in `text`; an unclosed `${{` and the `$${{` escape yield nothing. */
 export function configReferences(text: string, values: ReadonlyMap<string, ReferenceValue>, services: readonly string[]): ConfigReference[] {
   const known = new Set(services);
 
-  return [...tokens(text)].flatMap((token): ConfigReference[] => {
+  return templateTokens(text).flatMap((token): ConfigReference[] => {
     if (token.kind === "escape") return [];
     const { from, to, service, key } = token;
     if (service === null) return [{ from, to, kind: "unknown", message: "Configs are shared. Write ${{ service.KEY }}." }];
@@ -63,7 +47,7 @@ export function previewSegments(text: string, values: ReadonlyMap<string, Refere
   };
 
   let at = 0;
-  for (const token of tokens(text)) {
+  for (const token of templateTokens(text)) {
     pushText(text.slice(at, token.from));
     at = token.to;
     if (token.kind === "escape") {

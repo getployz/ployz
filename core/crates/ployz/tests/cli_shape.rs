@@ -2131,6 +2131,30 @@ fn logs_reads_a_window_or_a_deployment_running_or_not() {
             "{args:?}"
         );
     }
+    for args in [
+        &["ployz", "logs", "--grep", "error"][..],
+        &["ployz", "logs", "--history", "-f"],
+        &["ployz", "logs", "--history", "--deployment", "dep_old"],
+    ] {
+        assert!(
+            ployz::cli::command().try_get_matches_from(args).is_err(),
+            "{args:?}"
+        );
+    }
+    assert!(
+        ployz::cli::command()
+            .try_get_matches_from([
+                "ployz",
+                "logs",
+                "web",
+                "--history",
+                "--grep",
+                "error",
+                "--since",
+                "2d"
+            ])
+            .is_ok()
+    );
     let mut command = ployz::cli::command();
     let help = command
         .find_subcommand_mut("logs")
