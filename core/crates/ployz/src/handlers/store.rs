@@ -231,7 +231,14 @@ impl<'m> Store<'m> {
         mut accepted: (Vec<ployz_store::VolumeName>, Option<String>),
         mut write: impl FnMut(Vec<ployz_store::VolumeName>, Option<String>) -> Result<T, StoreCallError>,
     ) -> Result<T, StoreCallError> {
-        let named = accepted.clone();
+        let named = crate::cli::string_values(self.matches, "accept-volume-loss");
+        let pinned = self
+            .matches
+            .try_get_one::<String>("expect-version")
+            .ok()
+            .flatten()
+            .is_some();
+        let mut resent = false;
         loop {
             let refused = match write(accepted.0, accepted.1.clone()) {
                 Err(StoreCallError::Refused(refused))
@@ -252,10 +259,9 @@ impl<'m> Store<'m> {
             else {
                 return Err(StoreCallError::Refused(refused));
             };
-            let bound = !named.0.is_empty() || named.1.is_some();
-            let covered = named.1.is_none() && names.iter().all(|name| named.0.contains(name));
-            if bound {
-                if !covered || accepted.1.is_some() {
+            if !named.is_empty() || pinned {
+                let covered = names.iter().all(|name| named.contains(&name.to_string()));
+                if pinned || resent || !covered {
                     return Err(StoreCallError::Refused(refused));
                 }
             } else if !crate::yes::said(self.matches) {
@@ -277,6 +283,7 @@ impl<'m> Store<'m> {
                 .map_err(StoreCallError::Stopped)?;
             }
             accepted = (names, Some(version));
+            resent = true;
         }
     }
 
