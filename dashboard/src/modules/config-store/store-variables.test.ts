@@ -75,19 +75,6 @@ it("names the secrets a deploy skips, until a change to them is staged", () => {
     new Map([["env.TOKEN", { before: null, after: { secret: false } }]]))).toEqual(["TOKEN"]);
 });
 
-it("marks the variables their Environment never syncs, by their rows", () => {
-  const row = (at: string) => `w:variables.${at}` as RowId;
-  const marked = { ...view, settings: view.settings.map((setting) => {
-    const key = /^web\.env\.([^.]+)$/u.exec(setting.path)?.[1];
-    return key ? { ...setting, row: row(key) } : setting;
-  }), never_synced: [row("LOG_LEVEL"), "a:variables.API_KEY" as RowId] };
-  expect(serviceVariables(serviceSettingRows(marked, "web"), "web-id", new Map(), new Set(marked.never_synced))
-    .map(({ key, neverSynced }) => ({ key, neverSynced }))).toEqual([
-    { key: "API_KEY", neverSynced: false },
-    { key: "LOG_LEVEL", neverSynced: true },
-  ]);
-});
-
 it("shows a deleted variable gone, and a pending rename under its old name until the Store names it", () => {
   const shown = withPendingChanges(view, [{ op: "rename", path: "web.env.API_KEY", to: "stripe_key" }, { op: "unset", path: "web.env.LOG_LEVEL" }]);
   expect(variables(shown)).toEqual([{ key: "API_KEY", exported: false, value: "sealed" }]);
@@ -98,7 +85,7 @@ const unsealed = { prepare: vi.fn(), target: { environment: "env", service: "web
 it("sends a rename as one Store edit on the variable's path", async () => {
   const edit = vi.fn().mockResolvedValue(undefined);
   const environment: EnvironmentRef = { project: "shop", environment: "production" };
-  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], new Map(), unsealed);
+  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], unsealed);
   await writer.rename("API_KEY", "STRIPE_KEY");
   expect(edit).toHaveBeenCalledExactlyOnceWith({ environment, changes: [{ op: "rename", path: "web.env.API_KEY", to: "STRIPE_KEY" }] });
 });
@@ -124,7 +111,7 @@ it("finds the variables that reference a variable, in either form, and nothing t
 it("sends update_references only when asked", async () => {
   const edit = vi.fn().mockResolvedValue(undefined);
   const environment: EnvironmentRef = { project: "shop", environment: "production" };
-  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], new Map(), unsealed);
+  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], unsealed);
   await writer.rename("LOG_LEVEL", "LEVEL", true);
   expect(edit).toHaveBeenCalledExactlyOnceWith({
     environment, changes: [{ op: "rename", path: "web.env.LOG_LEVEL", to: "LEVEL", update_references: true }],
@@ -136,7 +123,7 @@ it("shows a Sealed value only as sealing, and sends what sealing prepares in its
   const environment: EnvironmentRef = { project: "shop", environment: "production" };
   const sealed = { sealedFor: "env", value: { sealed: "c2VhbGVk", scope: { service: "web-id" }, key: "TOKEN" } };
   const prepare = vi.fn(async (items: readonly { key: string }[]) => items.map(() => sealed));
-  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], new Map(),
+  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [],
     { prepare, target: { environment: "env", service: "web-id" } });
 
   void writer.replace([{ key: "LOG_LEVEL", value: "info" }, { key: "TOKEN", value: "tok_live_123456", sealed: true }, { key: "SALT", value: "salt_value_1", sealed: true }], ["OLD"]);
@@ -167,7 +154,7 @@ it("shows a Sealed value only as sealing, and sends what sealing prepares in its
 it("writes a plain variable as before, with nothing to prepare", () => {
   const edit = vi.fn().mockResolvedValue(undefined);
   const environment: EnvironmentRef = { project: "shop", environment: "production" };
-  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], new Map(), unsealed);
+  const writer = storeVariableWriter(asTestDouble<Parameters<typeof storeVariableWriter>[0]>()({ edit }), environment, "web", [], unsealed);
 
   void writer.create("LOG_LEVEL", "info", false, true);
   expect(edit).toHaveBeenCalledExactlyOnceWith({ environment, changes: [

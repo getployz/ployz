@@ -63,21 +63,21 @@ describe("a Service's view for support", () => {
 });
 
 describe("a Sync's rows for support", () => {
-  it("seals both sides of a variable and leaves unset ones unset", () => {
+  it("seals both sides of a variable and its words, and leaves unset ones unset", () => {
     const sync = view({
       view: "sync",
       rows: [
-        { change: "changed", from: "trace", into: "debug", name: "env.LOG_LEVEL", node: "api", row: `${API}:variables.LOG_LEVEL` },
-        { change: "new", from: "fresh", into: null, name: "env.NEW", node: "api", row: `${API}:variables.NEW` },
-        { change: "changed", from: "whoami:2", into: "whoami:1", name: "image", node: "api", row: `${API}:image` },
+        { change: "edited", text: "api LOG_LEVEL debug → trace", from: "trace", into: "debug", name: "env.LOG_LEVEL", node: "api", row: `${API}:variables.LOG_LEVEL` },
+        { change: "new", text: "api NEW fresh", from: "fresh", into: null, name: "env.NEW", node: "api", row: `${API}:variables.NEW` },
+        { change: "edited", text: "api image whoami:1 → whoami:2", from: "whoami:2", into: "whoami:1", name: "image", node: "api", row: `${API}:image` },
       ],
     });
     expect(viewForSupport(sync, NONE)).toEqual({
       view: "sync",
       rows: [
-        { change: "changed", from: { secret: true }, into: { secret: true }, name: "env.LOG_LEVEL", node: "api", row: `${API}:variables.LOG_LEVEL` },
-        { change: "new", from: { secret: true }, into: null, name: "env.NEW", node: "api", row: `${API}:variables.NEW` },
-        { change: "changed", from: "whoami:2", into: "whoami:1", name: "image", node: "api", row: `${API}:image` },
+        { change: "edited", text: "api LOG_LEVEL: value hidden", from: { secret: true }, into: { secret: true }, name: "env.LOG_LEVEL", node: "api", row: `${API}:variables.LOG_LEVEL` },
+        { change: "new", text: "api NEW: value hidden", from: { secret: true }, into: null, name: "env.NEW", node: "api", row: `${API}:variables.NEW` },
+        { change: "edited", text: "api image whoami:1 → whoami:2", from: "whoami:2", into: "whoami:1", name: "image", node: "api", row: `${API}:image` },
       ],
     });
   });
@@ -106,7 +106,7 @@ describe("a Deployment for support", () => {
 describe("a refusal for support", () => {
   it("seals the review it carries and leaves other details alone", () => {
     const setting = { after: "debug", before: null, canRestore: true, kind: "add", path: "api.env.LOG_LEVEL", row: `${API}:variables.LOG_LEVEL` };
-    const diff = { view: "diff", changes: [{ name: "api", settings: [setting] }], follow_hints: [] };
+    const diff = { view: "diff", changes: [{ name: "api", settings: [setting] }] };
     expect(refusalForSupport({ code: "approval_required", message: "Approve it.", details: { approval: "d1", diff } }, NONE)).toEqual({
       code: "approval_required",
       message: "Approve it.",
@@ -138,7 +138,7 @@ describe("everything support reads, with every switch off", () => {
   const unrowed = { after: VARIABLE, before: null, canRestore: true, kind: "add", path: "api.variables.LOG_LEVEL", row: null };
   const file = { after: { content: FILE, mode: "0444" }, before: null, canRestore: true, kind: "add", path: "configs.@8aa5.files.config.yml", row: "8aa5:files.config.yml" };
   const changes = [{ name: "api", settings: [variable, unrowed, file] }];
-  const diff = { changes, draft_changes: changes, follow_hints: [{ row: `${API}:variables.LOG_LEVEL`, value: VARIABLE }], version: "v9" };
+  const diff = { changes, draft_changes: changes, version: "v9" };
   const historyPreview = { revision: 1, action: "restore", version: "v9", changes, total_count: 3, overwritten: ["api.env.LOG_LEVEL"] };
   const cause = [`timed out; last check exited 1: ${CHECK}`, `container db failed health monitoring: running; last check exited 127: ${CHECK}`];
   const outcome = { type: "executed", summary: { deployed: 1 }, reason: "A Service failed", cause };
@@ -147,6 +147,10 @@ describe("everything support reads, with every switch off", () => {
     machine_id: "m1", server: "one", started_at: 1, finished_at: 2, state: "failed", reason: "The Container failed its health check", cause, step: null, log: LOG,
     history: [{ at: 1, state: "pending" }, { at: 2, state: "failed", reason: "The Container failed its health check", cause: [cause[0]], step: null, log: null }],
   };
+  const syncRows = [
+    { row: `${API}:variables.LOG_LEVEL`, node: "api", name: "env.LOG_LEVEL", text: `api LOG_LEVEL ${VARIABLE} → ${VARIABLE}`, from: VARIABLE, into: VARIABLE },
+    { row: file.row, node: "configs.sentry", name: "files.config.yml", text: `configs.sentry files.config.yml ${FILE}`, from: { content: FILE }, into: null },
+  ];
   const deployment = { ...summary, nodes: [{ type: "service", id: API, name: "api", outcome: "failed", rows: [failed] }] };
 
   const views: ReadonlyArray<ConfigView> = [
@@ -164,7 +168,7 @@ describe("everything support reads, with every switch off", () => {
     view({ view: "numbered_deployment", ...deployment }),
     view({ view: "service", values: { env: { LOG_LEVEL: VARIABLE } }, changes: [variable, unrowed] }),
     view({ view: "config", files: ["config.yml"], contents: { "config.yml": FILE } }),
-    view({ view: "sync", rows: [{ row: `${API}:variables.LOG_LEVEL`, from: VARIABLE, into: VARIABLE }, { row: file.row, from: { content: FILE }, into: null }] }),
+    view({ view: "sync", rows: syncRows }),
     view({ view: "pull_request", environments: [{ deployment: summary }] }),
     view({ view: "environments", environments: [{ removal: { kind: "deployment", ...summary } }, { removal: { kind: "pending", because: "synced", since: 1 } }] }),
   ];
@@ -179,6 +183,7 @@ describe("everything support reads, with every switch off", () => {
     asTestDouble<ConfigWritten>()({ written: "default_environment", environments: [{ removal: { kind: "deployment", ...summary } }] }),
     asTestDouble<ConfigWritten>()({ written: "removal", removal: "removing", left: [{ deployment: summary }], waiting_on: [] }),
     asTestDouble<ConfigWritten>()({ written: "automated", admitted: [{ environment: "e1", deployment: summary }] }),
+    asTestDouble<ConfigWritten>()({ written: "synced", landed: [syncRows[0]], clashed: [{ row: file.row, now: syncRows[1] }, { row: "gone", now: null }], staged: ["api"] }),
   ];
   const leaked = (shown: ConfigView | ConfigWritten | StoreRefusal) => MARKERS.filter((marker) => JSON.stringify(shown).includes(marker));
 

@@ -1,10 +1,9 @@
 //! `ployz env`: Environments in the Config Store, and Branches of them. `ls`,
 //! `default` and `rm` manage them; `rm` is the one teardown path. A Branch
 //! copies the Services and Volumes picked (and what they use that its Parent
-//! doesn't run) and uses the rest live; `sync` stages one Environment's changes in
-//! another, `copy` turns a Live Node into its own copy, and `keep` keeps it after
-//! syncing into its Parent.
-//! `never-sync` marks settings an Environment keeps as its own.
+//! doesn't run) and uses the rest live; `sync` brings another Environment's changes
+//! into one, `copy` turns a Live Node into its own copy, and `keep` keeps it when
+//! it goes idle.
 
 pub(super) mod branch;
 pub(super) mod pr;
@@ -13,7 +12,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
     Change, CreateEnvironment, DiffQuery, EnvironmentId, EnvironmentName, EnvironmentRemoval,
-    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, NeverSync, SetDefaultEnvironment,
+    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment,
     SetEnvironmentProtected, SettingPath,
 };
 use serde_json::json;
@@ -124,7 +123,7 @@ pub(super) fn branch_command(command: Command) -> Command {
                 .value_name("NODE")
                 .help("A node the Branch must use live from its Parent; repeatable"),
         )
-        .arg(switch("keep", None).help("Keep it after syncing into its Parent"))
+        .arg(switch("keep", None).help("Keep it when it goes idle"))
         .arg(
             value("fix", None)
                 .value_name("DEPLOYMENT")
@@ -134,79 +133,42 @@ pub(super) fn branch_command(command: Command) -> Command {
 
 pub(super) fn sync_command(command: Command) -> Command {
     store::scoped(
-                command
-                    .about("Stage one Environment's changes in another of the Project")
-                    .long_about(
-                        "Stage the Environment's changes in another Environment of the \
-                         Project (--to), or another's in it (--from), as the receiver's \
-                         changes to deploy: the sender's Working State, deployed or not. \
-                         Nothing is deleted, saved or deployed, and sizing, domains, \
-                         generated addresses, the Git branch and Volume data stay each \
-                         Environment's own. --plan lists the changes and the version to pass \
-                         back. A change left out is offered again next time, as is one the \
-                         receiver discards before it deploys. A change the receiver made too \
-                         since the two last shared is overwritten. Unless a Branch syncs into \
-                         its own Parent, what it only got from its Parent is left out unless \
-                         picked. A Branch follows its Parent on its own: what the Parent \
-                         deploys is staged in it, but where the Branch changed a setting \
-                         too, or discarded the Parent's change, the Parent's value is a \
-                         hint `ployz diff` lists; --take PARENT stages it. A secret the receiver \
-                         lacks arrives Not set unless --value gives it one. --undo SYNC undoes \
-                         a Sync while what it staged is undeployed and unchanged. Example: ployz env \
-                         sync --to --env fix-api --skip api.env.DEBUG --close",
-                    ),
-            )
-            .arg(
-                value("to", None)
-                    .value_name("ENV")
-                    .num_args(0..=1)
-                    .required_unless_present_any(["from", "take", "undo"])
-                    .conflicts_with("from")
-                    .help("Sync into ENV; with no value, the Branch's Parent"),
-            )
-            .arg(
-                value("from", None)
-                    .value_name("ENV")
-                    .help("Sync ENV's changes into this Environment"),
-            )
-            .arg(
-                repeated("only").value_name("ROW").help(
-                    "Sync only this row (web.image), or every row under a prefix (web, web.env); repeatable",
-                ),
-            )
-            .arg(
-                repeated("skip")
-                    .value_name("ROW")
-                    .help("Leave out this row, or every row under a prefix; repeatable"),
-            )
-            .arg(
-                repeated("value").value_name("ROW").help(
-                    "Give a secret the receiver lacks its value, read as one line of stdin per --value, in order; repeatable",
-                ),
-            )
-            .arg(
-                value("version", None)
-                    .help("Refuse unless this is still the version --plan showed"),
-            )
-            .arg(switch("plan", None).help("List the changes and the version; sync nothing"))
-            .arg(
-                switch("close", None)
-                    .help("Close the Branch once its changes landed in its Parent; refused for a kept Branch and for any other --to")
-                    .conflicts_with("plan"),
-            )
-            .arg(
-                value("undo", None)
-                    .value_name("SYNC")
-                    .help("Undo the Sync a sync printed")
-                    .conflicts_with_all(["from", "only", "skip", "value", "plan", "version", "close"]),
-            )
-            .arg(
-                value("take", None)
-                    .value_name("PARENT")
-                    .help("Stage the hints `ployz diff` lists from the Parent PARENT in --env; --only picks them")
-                    .conflicts_with_all(["to", "from", "skip", "value", "plan", "close", "undo"]),
-            )
-            .arg(crate::cli::approval())
+        command
+            .about("Bring another Environment's changes into this one")
+            .long_about(
+                "List what another Environment of the Project (--from) changed compared with \
+                 this one, ask once, then stage those changes here. Nothing is removed or \
+                 deployed. Sizing, domains, generated addresses, the Git branch and Volume \
+                 data stay each Environment's own. A secret comes by name, Not set unless \
+                 --value gives it one. A change that moved since the list stays out and is \
+                 listed. Example: ployz env sync --from \
+                 fix-api --env production --skip api.env.DEBUG",
+            ),
+    )
+    .arg(
+        value("from", None)
+            .value_name("ENV")
+            .required(true)
+            .help("The Environment whose changes come in"),
+    )
+    .arg(repeated("only").value_name("ROW").help(
+        "Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable",
+    ))
+    .arg(
+        repeated("skip")
+            .value_name("ROW")
+            .help("Leave out this change, or every change under a prefix; repeatable"),
+    )
+    .arg(repeated("value").value_name("ROW").help(
+        "Give a new secret its value, read as one line of stdin per --value, in order; repeatable",
+    ))
+    .arg(switch("plan", None).help("List the changes; sync nothing"))
+    .arg(
+        switch("yes", Some('y'))
+            .conflicts_with("plan")
+            .help("Sync without asking"),
+    )
+    .arg(crate::cli::approval())
 }
 
 pub(super) fn copy_command(command: Command) -> Command {
@@ -218,30 +180,8 @@ pub(super) fn copy_command(command: Command) -> Command {
 }
 
 pub(super) fn keep_command(command: Command) -> Command {
-    store::scoped(command.about("Keep the Branch after syncing into its Parent and when idle"))
+    store::scoped(command.about("Keep the Branch when it goes idle"))
         .arg(switch("off", None).help("Stop keeping it"))
-}
-
-pub(super) fn never_sync_command(command: Command) -> Command {
-    store::scoped(
-                command
-                    .about("Mark settings Never sync: Sync never carries them into or out of the Environment")
-                    .long_about(
-                        "Mark settings of the Environment Never sync: a Sync never carries \
-                         them from it and never changes them in it. A Branch of the \
-                         Environment still gets its value; the mark doesn't carry into \
-                         Branches. --off syncs them again. Example: ployz env never-sync \
-                         web.env.APP_ENV web.env.STRIPE_PUBLISHABLE_KEY --env staging",
-                    ),
-            )
-            .arg(
-                positional("path", true)
-                    .num_args(1..)
-                    .action(clap::ArgAction::Append)
-                    .value_name("ROW")
-                    .help("A row as this Environment names it (web.env.KEY), a prefix for every row under it (web.env), or its RowId"),
-            )
-            .arg(switch("off", None).help("Sync them again"))
 }
 
 pub(super) fn shutdown_command(command: Command) -> Command {
@@ -498,34 +438,52 @@ fn node_names(names: &[String]) -> Result<Vec<ployz_store::NodeName>, Error> {
         .collect::<Result<_, _>>()?)
 }
 
-/// `env never-sync`: mark rows Never sync, or with `--off` sync them again. The Store
-/// resolves the names in this Environment.
-pub(super) fn never_sync(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let asked = super::string_values(matches, "path");
-    let environment = store::environment(matches)?;
-    let off = matches.get_flag("off");
-    let store = store(root)?;
-    let request = NeverSync {
-        environment,
-        rows: asked.iter().map(|asked| asked.as_str().into()).collect(),
-        off,
+/// What a removed `env` command or `env sync` flag says in place of clap's refusal:
+/// what replaced it. Nothing for any other refusal.
+pub(super) fn gone(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<Error> {
+    use clap::error::ErrorKind;
+    if !matches!(
+        error.kind(),
+        ErrorKind::InvalidSubcommand | ErrorKind::UnknownArgument
+    ) {
+        return None;
+    }
+    let words: Vec<&str> = args.iter().filter_map(|arg| arg.to_str()).collect();
+    let after_env = words.windows(2).find_map(|pair| match pair {
+        ["env", next] => Some(*next),
+        _ => None,
+    })?;
+    let typed = |flag: &str| {
+        words
+            .iter()
+            .any(|word| *word == flag || word.starts_with(&format!("{flag}=")))
     };
-    let marked = store.write(&request)?;
-    crate::ui::finish(&marked, || {
-        let paths = super::joined(&asked);
-        let environment = &marked.environment;
-        match request.off {
-            true => crate::ui::stream(format_args!(
-                "Syncing {paths} again in {}/{}.",
-                environment.project, environment.name
-            )),
-            false => crate::ui::stream(format_args!(
-                "Never syncing {paths} in {}/{}.",
-                environment.project, environment.name
-            )),
+    let said = match after_env {
+        "never-sync" => {
+            "env never-sync is gone. To keep a setting yours, skip it when you sync: \
+             ployz env sync --from ENV --skip web.env.KEY"
         }
-    })
+        "sync" if typed("--to") => {
+            "env sync --to is gone. Sync from the Environment that receives the changes: \
+             ployz env sync --from ENV --env INTO"
+        }
+        "sync" if typed("--take") => {
+            "env sync --take is gone. Bring the Parent's changes in: ployz env sync --from PARENT"
+        }
+        "sync" if typed("--undo") => {
+            "env sync --undo is gone. A Sync only stages changes, so discard what you don't \
+             want: ployz discard PATH --env ENV"
+        }
+        "sync" if typed("--close") => {
+            "env sync --close is gone. Remove a Branch you're done with: ployz env rm ENV"
+        }
+        "sync" if typed("--version") => {
+            "env sync --version is gone. A Sync keeps out any change that moved since it \
+             listed it."
+        }
+        _ => return None,
+    };
+    Some(Error::usage(said))
 }
 
 #[cfg(test)]

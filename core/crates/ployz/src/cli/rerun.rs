@@ -21,7 +21,7 @@ use ployz_core::{
 };
 use ployz_store::{
     BranchName, EnvironmentName, ProjectName, RegionName, RepositoryName, ReviewVersion,
-    SettingPath, SyncId, VolumeName,
+    SettingPath, VolumeName,
 };
 
 use super::Shown;
@@ -595,7 +595,7 @@ fn typed_parsers() -> [(TypeId, Parse); 13] {
 /// id means different things in different commands, every type it may be. Any other text
 /// argument, such as a message, a reason, a command, a key, a URL or a pattern, shows as
 /// its placeholder.
-const PARSED: [(&str, Parse); 60] = [
+const PARSED: [(&str, Parse); 58] = [
     ("accept-volume-loss", named::<VolumeName>),
     ("approval", minted),
     ("build-concurrency", parsed::<u32>),
@@ -687,9 +687,7 @@ const PARSED: [(&str, Parse); 60] = [
     ("skip", named::<SettingPath>),
     ("slug", label),
     ("ssh-key", path),
-    ("take", named::<EnvironmentName>),
     ("to", label),
-    ("undo", named::<SyncId>),
     ("upload", path),
     ("value", named::<SettingPath>),
     ("version", |typed| {

@@ -255,7 +255,7 @@ const seed = Effect.gen(function* () {
   });
   if (review.ok && review.value.view === "sync") {
     yield* write("sync search into staging", {
-      command: "sync", from: at("search"), into: at("staging"), version: review.value.version, id: randomUUID(),
+      command: "sync", from: at("search"), into: at("staging"), rows: review.value.rows.map(({ row, fingerprint }) => ({ row, fingerprint })),
     });
   } else {
     writes["sync search into staging"] = review.ok ? `unexpected view ${review.value.view}` : `refused: ${review.refusal.code} ${review.refusal.message}`;

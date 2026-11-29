@@ -356,13 +356,6 @@ pub(crate) const ENV_KEEP: Verb =
     Verb::cloud("env keep", Never, env::keep_command, env::branch::keep).docs("cli/overview.md");
 pub(crate) const ENV_LS: Verb =
     Verb::cloud("env ls", Never, env::ls_command, env::ls).docs("cli/overview.md");
-pub(crate) const ENV_NEVER_SYNC: Verb = Verb::cloud(
-    "env never-sync",
-    Never,
-    env::never_sync_command,
-    env::never_sync,
-)
-.docs("cli/overview.md");
 pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command, env::new)
     .needs(Permission::EnvironmentCreate)
     .docs("cli/overview.md");
@@ -905,7 +898,6 @@ pub(crate) const VERBS: &[Verb] = &[
     ENV_DEFAULT,
     ENV_KEEP,
     ENV_LS,
-    ENV_NEVER_SYNC,
     ENV_NEW,
     ENV_PR,
     ENV_PROTECT,

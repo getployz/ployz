@@ -25,7 +25,6 @@ export function VariablesPanel({
   onCreateVariable,
   onSealVariable,
   onSetExported,
-  onNeverSync,
   onRename,
   referrersOf,
   sealing,
@@ -47,7 +46,6 @@ export function VariablesPanel({
   onCreateVariable: (input: VariableAddInput) => Write;
   /** Seals a plain variable's value, or sets a sealed one's, in the background. */
   onSealVariable: (variable: PlainVariableRecord) => Write;
-  onNeverSync: (variable: VariableRecord, marked: boolean) => void;
   /** Each row's menu renames it; with `updateReferences`, the variables using it switch too. */
   onRename: (variable: VariableRecord, to: string, updateReferences: boolean) => void;
   /** The variables that reference one, as `SERVICE.KEY`, which its rename switches to the new name. */
@@ -117,7 +115,6 @@ export function VariablesPanel({
                 valueTargets={valueTargets}
                 onSealVariable={onSealVariable}
                 onSetExported={onSetExported}
-                onNeverSync={onNeverSync}
                 onRename={onRename}
                 referrers={referrersOf(variable)}
               />

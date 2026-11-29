@@ -574,7 +574,6 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
         ),
         at(json!({ "command": "add_domain", "service": "web", "hostname": "web.example.com" })),
         at(json!({ "command": "remove_domain", "domain": "web.example.com" })),
-        at(json!({ "command": "never_sync", "rows": ["web"] })),
         at(json!({ "command": "discard" })),
         at(json!({ "command": "batch", "commands": [
             { "command": "create_service", "id": "00000000-0000-4000-8000-000000000013", "name": "worker", "image": "nginx:1" },

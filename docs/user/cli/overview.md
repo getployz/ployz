@@ -299,11 +299,11 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | --- | --- |
 | **New environment** | `ployz env new qa` |
 | **Default environment** in **Settings → Project** | `ployz env default staging` |
+| **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
 | **Keep staging** in the Sync button's ▾ menu | `ployz env keep --env staging` |
-| **Never sync** on a variable | `ployz env never-sync web.env.APP_ENV --env staging` |
 | **Make it separate** on a shared service | `ployz env copy web --env staging` |
 
-`keep` and `never-sync` take `--off` to undo. `ployz env copy` gives the branch its own copy of the
+`keep` takes `--off` to undo. `ployz env copy` gives the branch its own copy of the
 service, and a volume it mounts starts empty. `ployz env --help` lists the rest.
 
 ## Deploy without a key

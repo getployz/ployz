@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConfigCommand, DiscardTarget, EnvironmentRef, RowId } from "@ployz/sdk";
+import type { ConfigCommand, DiscardTarget, EnvironmentRef } from "@ployz/sdk";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { reviewMoving, useStoreBusy, writeMark } from "#/modules/config-store/store-pending";
@@ -25,7 +25,7 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
 
 /**
  * The bottom bar's actions over the Config Store: Deploy, which removes the Services the Environment runs but doesn't
- * hold unless told to keep them, Save only (the Store's publish), Discard and Never sync,
+ * hold unless told to keep them, Save only (the Store's publish) and Discard,
  * each in the Environment's write queue after its pending edits, so the CLI and this tab share one queue of Deployments.
  *
  * When a Deploy or Save only would delete Volume data the Servers hold, the Store refuses with `confirmation_required`;
@@ -131,20 +131,11 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     return writer.commit({ command: "discard", environment, path, version, target });
   }
 
-  /** Marks `row` Never sync here and discards `path`, all or none: what arrived goes, and nothing follows into it again. */
-  function neverSync(path: string, row: RowId) {
-    writer.commit({ command: "batch", environment, commands: [
-      { command: "never_sync", environment, rows: [row] },
-      { command: "discard", environment, path, version },
-    ] });
-  }
-
   return {
     deploy,
     admitting,
     save,
     discard,
-    neverSync,
     dialog: (<>
       {tap.sheet}
       {saveTap.sheet}

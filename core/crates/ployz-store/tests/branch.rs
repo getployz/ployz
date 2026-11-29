@@ -1640,63 +1640,6 @@ fn an_own_copy_of_an_own_copy_that_deleted_a_value_before_the_root_sealed_it_nev
     );
 }
 
-/// An Own Copy of a node its owner took a new value for by Follow follows the
-/// owner's shared value to the root's seal (#3727, case 1 for an Own Copy).
-#[test]
-fn an_own_copy_of_a_value_its_owner_took_by_follow_never_shows_it_once_sealed() {
-    let (store, who) = shop();
-    set(
-        &store,
-        &who,
-        "production",
-        &[("db.env.TOKEN", json!("plain-one"))],
-    );
-    deploy(&store, &who, "production", 1, true);
-    store
-        .write(&who, &branch("fix-web", "production", &["web", "db"]))
-        .unwrap();
-    deploy(&store, &who, "fix-web", 2, true);
-    set(
-        &store,
-        &who,
-        "production",
-        &[("db.env.TOKEN", json!("plain-private"))],
-    );
-    deploy(&store, &who, "production", 3, true);
-    assert_eq!(
-        values(&store, &who, "fix-web", "db")["env"]["TOKEN"],
-        json!("plain-private")
-    );
-    deploy(&store, &who, "fix-web", 4, true);
-    let mut create = branch("fix-db", "fix-web", &["web"]);
-    create.live = vec![node("db")];
-    store.write(&who, &create).unwrap();
-    deploy(&store, &who, "fix-db", 5, true);
-    store
-        .write(
-            &who,
-            &CopyNode {
-                environment: at("fix-db"),
-                node: ServiceName::parse("db").unwrap(),
-                expect: None,
-            },
-        )
-        .unwrap();
-    unset(&store, &who, "fix-web", "db.env.TOKEN");
-    set(
-        &store,
-        &who,
-        "fix-db",
-        &[("db.env.TOKEN", json!("plain-edit"))],
-    );
-    seal_db_token(&store, &who, 6);
-
-    assert_eq!(
-        review_row(&store, &who, "fix-db", "db.env.TOKEN"),
-        (json!({ "secret": true }), json!("plain-edit"))
-    );
-}
-
 /// An owner's own in-place change isn't what the root sealed: an Own Copy of it
 /// that deletes it still shows it.
 #[test]
@@ -2120,8 +2063,6 @@ fn only_what_production_ran(url: &str) {
         "config_environment",
         "config_environment_branch",
         "config_node_introduction",
-        "config_sync_arrival",
-        "config_sync_base",
     ] {
         assert!(!held.iter().any(|t| t == branch_held), "{held:?}");
     }
@@ -2489,37 +2430,6 @@ fn a_new_branch_carries_its_parents_default_region() {
     store
         .write(&who, &branch("fix-web", "production", &["web"]))
         .unwrap();
-
-    let diff = store
-        .read(
-            &who,
-            &DiffQuery {
-                environment: at("fix-web"),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        diff.region.and_then(|region| region.after),
-        Some(ployz_core::Region::parse("fsn").unwrap())
-    );
-}
-
-#[test]
-fn a_branch_follows_the_region_its_parent_deployed_while_a_service_waits_outside_it() {
-    let (store, who) = shop();
-    deploy(&store, &who, "production", 1, true);
-    store
-        .write(&who, &branch("fix-web", "production", &["web"]))
-        .unwrap();
-    set(
-        &store,
-        &who,
-        "production",
-        &[("@environment.region", json!("fsn"))],
-    );
-
-    // web moves into fsn. db's Volume is outside it, so db is Not attempted.
-    deploy_leaving(&store, &who, "production", 2, Some(&["db"]));
 
     let diff = store
         .read(

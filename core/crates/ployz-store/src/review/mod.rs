@@ -86,18 +86,6 @@ pub struct DiffView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub saved_ran_nothing: bool,
-    /// Staged changes that arrived from the Parent's deploy by Follow, still at the
-    /// value they arrived with, until they deploy.
-    #[serde(default)]
-    pub incoming: Vec<crate::IncomingChange>,
-    /// The Parent's deployed values that followed into this Branch beside its own
-    /// changes, or that it discarded: take one to stage it.
-    #[serde(default)]
-    pub follow_hints: Vec<crate::FollowHint>,
-    /// The sources included in this draft: Remove one to put back what it still
-    /// brings. Save or Deploy ends them.
-    #[serde(default)]
-    pub included: Vec<crate::Included>,
     /// What deploying Working State destroys of Applied State and of what the Deployment
     /// in flight puts in place, sorted; empty when nothing.
     #[serde(default)]
@@ -527,9 +515,6 @@ fn compare(
         draft_count: 0,
         draft_region: None,
         saved_ran_nothing: false,
-        incoming: Vec::new(),
-        follow_hints: Vec::new(),
-        included: Vec::new(),
         effects: BTreeSet::new(),
         broken: Vec::new(),
         changes: changes

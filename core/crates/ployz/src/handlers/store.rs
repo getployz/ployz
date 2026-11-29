@@ -14,8 +14,7 @@ pub(crate) use args::{
 pub(crate) use hints::{broken_line, fix_broken, next, next_in, scope_args};
 pub(crate) use refusal::{Refusal, with_next, with_refresh_hint};
 pub(crate) use render::{
-    DomainLine, changed, config_field_changed, domain_changes, domain_list, plain, shown, valued,
-    word,
+    DomainLine, changed, domain_changes, domain_list, plain, shown, valued, word,
 };
 
 use clap::ArgMatches;

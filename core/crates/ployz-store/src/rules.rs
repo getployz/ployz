@@ -887,7 +887,7 @@ pub(crate) mod tests {
         // Syncing the reference without the variable it names breaks production.
         let query = crate::SyncQuery {
             from: feature.clone(),
-            into: None,
+            into: EnvironmentRef::default(),
         };
         let view = store.read(&who, &query).unwrap();
         let sync = |labels: &[&str]| {
@@ -895,13 +895,14 @@ pub(crate) mod tests {
                 &who,
                 &crate::SyncChanges {
                     from: feature.clone(),
-                    into: None,
-                    close_after: false,
-                    version: view.version.clone(),
-                    picks: Some(labels.iter().map(|label| (*label).into()).collect()),
-                    skip: Vec::new(),
+                    into: EnvironmentRef::default(),
+                    rows: view
+                        .rows
+                        .iter()
+                        .filter(|row| labels.contains(&row.at.to_string().as_str()))
+                        .map(crate::SyncRow::pick)
+                        .collect(),
                     values: std::collections::BTreeMap::new(),
-                    id: None,
                 },
             )
         };

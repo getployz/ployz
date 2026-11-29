@@ -1,48 +1,33 @@
 //! Branches: an Environment made from a Parent in the same Project. It holds Own
 //! Copies of the Parent nodes it picked (fresh ids, the same lineage) and uses the
-//! rest live from the nearest Environment it comes from that runs them. Its base is
-//! what it and its Parent last shared, so Follow stages exactly the Parent's
-//! deployed changes since. Core plans the picks and compares the rows
-//! (`plan_branch`, `plan`, `live_values`); this module stores and lands them.
+//! rest live from the nearest Environment it comes from that runs them. Core plans
+//! the picks and compares the rows (`plan_branch`, `plan`, `live_values`); this
+//! module stores and lands them, and Syncs any two Environments of a Project.
 
 mod create;
-mod follow;
 pub(crate) mod idle;
 mod live;
-mod never_sync;
 mod pair;
-mod proposal;
 pub(crate) mod rows;
 mod sync;
 pub(crate) use create::*;
-pub use follow::{FollowHint, IncomingChange};
-pub(crate) use follow::{follow, hints, incoming, lock_below, stopped};
 pub(crate) use live::*;
-pub use never_sync::{NeverSync, NeverSynced};
-pub(crate) use never_sync::{marked, marks, never_sync};
-pub use pair::carries_plan_version;
 pub(crate) use pair::*;
-pub(crate) use proposal::remove as remove_proposal;
-pub use proposal::{Included, ProposalSource, RemoveProposal, Removed};
-pub(crate) use proposal::{Owners, release_changed};
-pub(crate) use proposal::{end_included, included};
 pub(crate) use rows::{Row, parent_and_made_with, parent_of, row};
 pub use sync::{
-    Mark, SecretRow, SyncChange, SyncChanges, SyncQuery, SyncRow, SyncView, Synced, UndoSync,
-    Undone,
+    SyncChange, SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced,
 };
-pub(crate) use sync::{admit_secret_text, sealing_targets, sync, sync_view, take, undo};
+pub(crate) use sync::{admit_secret_text, changes_into, sealing_targets, sync, sync_view};
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::config::{
-    Arrives, At, BranchNodeReason, BranchNodeRole, BranchPicks, BranchPlan, BranchPreset, Cell,
-    Cells, ConfigError, EnvironmentNodeType, Hostnames, Landed, LiveLineageUse, LiveValuesInput,
-    LiveValuesOwner, NodeRef, Plan, PlannedRow, Policy as Rules, RowId, SavedEnvironmentIntent,
-    SavedServiceIntent, SavedVariableProducer, SealedCell, SealedSecret, ServiceImageCredentials,
-    ServiceSource, Setting, Sides, Unapplied, ValuePart, ValuePartOwner, VariableValue, Verdict,
-    Way, Why, canonicalize_environment_intent, compile_environment_intent, dependents, live_values,
-    marks_on, plan, plan_branch, put_back, referenced_by_others, unapply, unchanged_since,
+    At, BranchNodeReason, BranchNodeRole, BranchPicks, BranchPlan, BranchPreset, Cell, ConfigError,
+    EnvironmentNodeType, Hostnames, LiveLineageUse, LiveValuesInput, LiveValuesOwner, NodeRef,
+    Plan, Policy as Rules, RowId, SavedEnvironmentIntent, SavedServiceIntent,
+    SavedVariableProducer, SealedCell, SealedSecret, ServiceImageCredentials, ServiceSource,
+    Setting, Sides, ValuePart, ValuePartOwner, VariableValue, Verdict, Way,
+    canonicalize_environment_intent, compile_environment_intent, live_values, plan, plan_branch,
 };
 use ployz_core::{Namespace, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
@@ -52,15 +37,12 @@ use ts_rs::TS;
 use crate::deployment::{self, DeploymentStatus};
 use crate::error;
 use crate::followup::{FollowUp, Place};
-use crate::id::{
-    DeploymentId, EnvironmentId, EnvironmentName, ProposalId, PullRequestNumber, Revision, SyncId,
-    VolumeName,
-};
+use crate::id::{DeploymentId, EnvironmentId, EnvironmentName, Revision, VolumeName};
 use crate::policy::{self, Policy};
 use crate::project::insert_environment;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::NodeName;
-use crate::storage::{self, Tx};
+use crate::storage::Tx;
 use crate::{Actor, registry, review};
 
 /// Make a Branch of an Environment: Own Copies of the nodes picked, and of what
@@ -91,34 +73,6 @@ pub struct CreateBranch {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fix: Option<DeploymentId>,
-}
-
-/// Stage the hints left in a Branch: a Parent's deployed values that followed into it
-/// but aren't staged there. Each replaces the Branch's own edit.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct Take {
-    /// The Parent whose Follow hints to take.
-    pub from: HintSource,
-    /// The Branch following the Parent; refused unless it is.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub into: Option<EnvironmentRef>,
-    /// The hints to take; omitted, every one.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub rows: Option<Vec<RowRef>>,
-    /// Refused with `conflict` unless the receiver's `diff` is still at this
-    /// version: the one the hints were read at.
-    pub version: String,
-}
-
-/// Where the hints a [`Take`] takes come from.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(untagged)]
-pub enum HintSource {
-    /// The Branch's Parent: [`FollowHint::from`].
-    Parent(EnvironmentName),
 }
 
 /// A row, and its name where it is shown. Only [`pair::named`] makes one, so `kind`
@@ -283,52 +237,6 @@ fn several(asked: &RowRef, found: &BTreeSet<RowId>, rows: &[NamedRow]) -> RpcErr
     )
 }
 
-/// The rows `asked` names among `named`, each one of `offered` (each a `what`, such
-/// as a hint); omitted, every one.
-pub(crate) fn chosen(
-    asked: Option<&[RowRef]>,
-    offered: BTreeSet<RowId>,
-    named: &[NamedRow],
-    what: &str,
-) -> Result<BTreeSet<RowId>, RpcError> {
-    let Some(asked) = asked else {
-        return Ok(offered);
-    };
-    let chosen = resolve_all(asked, named)?;
-    if let Some(unknown) = chosen.iter().find(|row| !offered.contains(row)) {
-        let rows: Vec<String> = offered.iter().map(ToString::to_string).collect();
-        return Err(error::choices(
-            format!("No {what} at {unknown}"),
-            &unknown.to_string(),
-            rows.iter().map(String::as_str),
-        ));
-    }
-    Ok(chosen)
-}
-
-/// `asked` resolved among `rows`, every one together.
-pub(crate) fn resolve_all<'asked>(
-    asked: impl IntoIterator<Item = &'asked RowRef>,
-    rows: &[NamedRow],
-) -> Result<BTreeSet<RowId>, RpcError> {
-    let mut found = BTreeSet::new();
-    for asked in asked {
-        found.extend(resolve(asked, rows)?);
-    }
-    Ok(found)
-}
-
-/// What a take staged.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct Taken {
-    /// The Parent the values came from.
-    pub from: EnvironmentSummary,
-    /// The Branch they were staged in.
-    pub into: EnvironmentSummary,
-    /// Nodes staged in `into`'s Working State.
-    pub staged: Vec<NodeName>,
-}
-
 /// Turn a Live Node into an Own Copy, from the Environment that runs it; a Volume
 /// it mounts comes along, empty. Refused unless the Branch runs its Working State.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -441,7 +349,7 @@ pub struct BranchView {
     pub environment: EnvironmentSummary,
     /// The Environment it was made from, in the same Project.
     pub parent: EnvironmentName,
-    /// Whether it stays after syncing into its Parent and never closes for being idle.
+    /// Whether it never closes for being idle.
     pub kept: bool,
     /// The nodes it uses live.
     pub live: Vec<LiveNode>,

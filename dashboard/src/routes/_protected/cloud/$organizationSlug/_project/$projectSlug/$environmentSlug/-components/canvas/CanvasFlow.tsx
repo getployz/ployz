@@ -1,4 +1,4 @@
-import { Suspense, use, useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -14,7 +14,7 @@ import { PlusIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { prefersReducedMotion } from "#/lib/motion";
 import { BottomBar } from "./BottomBar";
-import { storeHintNotes } from "./store-hints";
+import { BrokenReferences } from "./broken-references";
 import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, SNAP_GRID } from "./constants";
 import { canvasNodeTypes } from "./canvas-node-types";
 import { CanvasNodeList } from "./CanvasServiceList";
@@ -43,8 +43,6 @@ import { CanvasContextMenu } from "../../../../-components/service-create/Canvas
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
 import { SyncButton } from "../sync/SyncButton";
-import { SyncDialog } from "../sync/SyncDialog";
-import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
 import { ServiceCreatorDialog } from "./ServiceCreatorDialog";
@@ -248,9 +246,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const groups = mergeRestoreGroups(storeGroups, placements.groups);
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
-  const hasSomethingToSave = draftCount > 0 || diff.included.length > 0;
-  const writer = useStoreWriter(params.organizationSlug);
-  const [including, setIncluding] = useState<string | null>(null);
+  const hasSomethingToSave = draftCount > 0;
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const asks = useProtectedAsk(params.organizationSlug, ref);
@@ -276,24 +272,13 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         active={deployments?.in_flight ?? []}
         latest={deployments?.latest}
         storage={storage}
-        notes={storeHintNotes(diff, storeGroups, actions.neverSync)}
-        proposals={{
-          included: diff.included,
-          onRemoveIncluded: ({ proposal }) => void writer.commit({ command: "remove_proposal", environment: ref, proposal, version: diff.version }),
-          onIncludeNewer: ({ source }) => setIncluding(source.name),
-        }}
+        after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
         asks={asks}
         busy={busy}
         discarding={discarding}
       />
       {actions.dialog}
-      {including === null ? null : (
-        <Suspense fallback={null}>
-          <SyncDialog organizationSlug={params.organizationSlug} from={{ project: ref.project, environment: including }}
-            into={diff.environment.name} closable={() => false} onClose={() => setIncluding(null)} onSynced={() => setIncluding(null)} />
-        </Suspense>
-      )}
     </>
   );
 }

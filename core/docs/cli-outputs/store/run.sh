@@ -238,27 +238,24 @@ m env "env branch: name taken" env branch fix-web --copy web
 need m env "env branch --keep" env branch long --copy web --keep
 c env "env ls (with Branches)" env ls
 c env "env ls --json (with Branches)" --json env ls
-m env "env sync --to: nothing to sync" env sync --to --env fix-web
-m env "env sync --json --to: nothing to sync" --json env sync --to --env fix-web
-m env "env sync without --to/--from (clap)" env sync --env fix-web
-m env "env sync --plan --close (clap)" env sync --to --plan --close
+m env "env sync --from: nothing to sync" env sync --from fix-web
+m env "env sync --json --from: nothing to sync" --json env sync --from fix-web
+m env "env sync without --from (clap)" env sync --env fix-web
+m env "env sync --to: gone" env sync --to --env fix-web
 s set --env fix-web web.image=nginx:1.28 web.env.DEBUG=1 web.env.NEW=1
-c env "env sync --to --plan" env sync --to --plan --env fix-web
-c env "env sync --json --to --plan" --json env sync --to --plan --env fix-web
-m env "env sync: stale --version" env sync --to --env fix-web --version 0:0
-m env "env sync --only unknown" env sync --to --env fix-web --only api
-need m env "env sync --to --only" env sync --to --env fix-web --only web.env.DEBUG
-need m env "env sync --json --to" --json env sync --to --env fix-web
+c env "env sync --from --plan" env sync --from fix-web --plan
+c env "env sync --json --from --plan" --json env sync --from fix-web --plan
+m env "env sync --json without --yes" --json env sync --from fix-web
+m env "env sync --only unknown" env sync --from fix-web --only api --yes
+need m env "env sync --from --skip --yes" env sync --from fix-web --skip web.env.DEBUG --yes
+need m env "env sync --json --from --yes" --json env sync --from fix-web --yes
 c staging "diff in the Parent after a Sync" diff
 c staging "diff --json in the Parent after a Sync" --json diff
-m env "env sync --undo: unknown Sync" env sync --undo nope
+m env "env sync --undo: gone" env sync --undo nope
 m env "env keep" env keep --env fix-web
 m env "env keep --json --off" --json env keep --env fix-web --off
 m env "env keep: not a Branch" env keep --env staging
-m env "env never-sync" env never-sync web.env.DEBUG --env fix-web
-m env "env never-sync --json --off" --json env never-sync web.env.DEBUG --env fix-web --off
-m env "env never-sync: unknown row" env never-sync api.env.KEY --env fix-web
-m env "env never-sync: no row (clap)" env never-sync --env fix-web
+m env "env never-sync: gone" env never-sync web.env.DEBUG --env fix-web
 m env "env copy: node already copied" env copy web --env fix-web
 m env "env copy" env copy db --env fix-web
 m env "env copy --json" --json env copy db --env long
@@ -357,7 +354,7 @@ c errors "unknown flag" get --bogus
 c errors "unknown flag --json" --json get --bogus
 c errors "unknown subcommand" project frobnicate
 c errors "typo'd top-level command" stauts
-c errors "conflicting flags (env sync --plan --close)" env sync --to --plan --close
+c errors "conflicting flags (env sync --plan --yes)" env sync --from fix-web --plan --yes
 c errors "missing positional (set --secret --from-env-file without SERVICE)" set --secret --from-env-file x
 x errors "store unreachable (bad PLOYZ_STORE)" env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db "$B" project ls
 x errors "store unreachable --json" env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db "$B" --json project ls

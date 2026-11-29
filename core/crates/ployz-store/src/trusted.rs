@@ -192,12 +192,10 @@ pub enum Asks {
     EveryDeploy,
 }
 
-/// Whose permissions the Protected Environment fence checks a write against: the
-/// Store's own work meets none, a caller's write meets what Cloud says the caller holds.
+/// Whose permissions the Protected Environment fence checks a write against: what Cloud
+/// says the caller holds.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Evidence<'trusted> {
-    /// The Store acting for nobody, such as a Follow or an automated landing.
-    Store,
     /// The caller `Trusted` describes.
     Caller(&'trusted Trusted),
 }
@@ -205,7 +203,6 @@ pub(crate) enum Evidence<'trusted> {
 impl Evidence<'_> {
     pub(crate) fn admit(self, permission: Permission) -> Result<(), RpcError> {
         match self {
-            Self::Store => Ok(()),
             Self::Caller(trusted) => trusted.admit(permission),
         }
     }
@@ -329,12 +326,8 @@ impl Trusted {
             return Err(outside(allowed));
         }
         for touched in touched {
-            let name = match touched {
-                Touched::Config(id) | Touched::Protection(id) => {
-                    crate::scope::load_by_id(tx, id)?.summary.name
-                }
-                Touched::Closed(name) => name.clone(),
-            };
+            let (Touched::Config(id) | Touched::Protection(id)) = touched;
+            let name = crate::scope::load_by_id(tx, id)?.summary.name;
             if !allowed.contains(&name) {
                 return Err(outside(allowed));
             }

@@ -16,7 +16,7 @@ import { VariableRow } from "./variable-row";
 import { toast } from "sonner";
 
 function Row(props: Partial<ComponentProps<typeof VariableRow>> & Pick<ComponentProps<typeof VariableRow>, "variable" | "collection">) {
-  return <VariableRow onSealVariable={vi.fn()} onSetExported={vi.fn()} onNeverSync={vi.fn()} onRename={vi.fn()} {...props} />;
+  return <VariableRow onSealVariable={vi.fn()} onSetExported={vi.fn()} onRename={vi.fn()} {...props} />;
 }
 
 const collection = asTestDouble<VariableWriter>()({
@@ -231,28 +231,6 @@ describe("VariableRow", () => {
       await write.catch(() => {});
     });
     expect(screen.getByLabelText<HTMLInputElement>("Value of API_KEY").value).toBe("prod-key");
-  });
-
-  it("pins a variable marked Never sync, and its menu syncs it again", async () => {
-    const onNeverSync = vi.fn();
-    const variable = plainVariable({ neverSynced: true });
-    render(<Row variable={variable} collection={collection} onSealVariable={vi.fn()} onNeverSync={onNeverSync} />);
-    expect(screen.getByText("Never synced")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for API_KEY" }));
-    fireEvent.click(await screen.findByText("Sync again"));
-    expect(onNeverSync).toHaveBeenCalledWith(variable, false);
-  });
-
-  it("offers Never sync for a variable that syncs, without a pin", async () => {
-    const onNeverSync = vi.fn();
-    const variable = plainVariable();
-    render(<Row variable={variable} collection={collection} onSealVariable={vi.fn()} onNeverSync={onNeverSync} />);
-    expect(screen.queryByText("Never synced")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for API_KEY" }));
-    fireEvent.click(await screen.findByText("Never sync"));
-    expect(onNeverSync).toHaveBeenCalledWith(variable, true);
   });
 
   it("renames from the menu: prefilled key, typed name saved uppercased", async () => {

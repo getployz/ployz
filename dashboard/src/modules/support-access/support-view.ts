@@ -1,5 +1,5 @@
 import type {
-  Automated, ConfigItemView, ConfigView, ConfigWritten, DeploymentSummary, DeploymentView, DiffView, EnvironmentsView, EnvironmentView, FollowHint, JsonValue,
+  Automated, ConfigItemView, ConfigView, ConfigWritten, DeploymentSummary, DeploymentView, DiffView, EnvironmentsView, EnvironmentView, JsonValue,
   NodeChange, Outcome, PullRequestView, Removal, RowTransition, ServerRow, ServiceSettingChange, ServiceView, SettingRow, SyncRow,
 } from "@ployz/sdk";
 import type { ApprovalReview } from "#/modules/approvals/approvals";
@@ -63,8 +63,14 @@ function redactions(shows: SupportShows) {
       [key, isObject(entry) && "exported" in entry ? { ...entry, value: hideValue(entry["value"] ?? null) } : hideValue(entry)]));
     return { ...all, env: hidden };
   };
-  const hint = (row: FollowHint): FollowHint => ({ ...row, value: cell(row.value, holds(row.row)) });
-  const sync = (row: SyncRow): SyncRow => ({ ...row, from: cell(row.from, holds(row.row)), into: cell(row.into, holds(row.row)) });
+  const hidden = (kind: Holds) => kind === "variable" ? !shows.variables : kind === "file" && !shows.configs;
+  /** A row's words hold its values too: hidden, it is named only. */
+  const sync = (row: SyncRow): SyncRow => {
+    const kind = holds(row.row);
+    if (!hidden(kind)) return row;
+    const text = row.name === null ? row.text : `${row.node} ${row.name.replace(/^env\./, "")}: value hidden`;
+    return { ...row, text, from: cell(row.from, kind), into: cell(row.into, kind) };
+  };
   const failure = <T extends ServerRow | RowTransition>(row: T): T =>
     row.state === "failed" ? { ...row, log: null, cause: row.cause.map(withoutCheckOutput) } : row;
   const server = (row: ServerRow): ServerRow => {
@@ -80,13 +86,15 @@ function redactions(shows: SupportShows) {
     environment: <T extends EnvironmentView>(view: T): T =>
       ({ ...view, settings: view.settings.map(setting), values: view.values ? values(view.values) : view.values }),
     diff: <T extends DiffView>(view: T): T => {
-      const shown = { ...view, changes: view.changes.map(node), follow_hints: view.follow_hints.map(hint) };
+      const shown = { ...view, changes: view.changes.map(node) };
       if (view.draft_changes) shown.draft_changes = view.draft_changes.map(node);
       return shown;
     },
     changes: <T extends { changes: NodeChange[] }>(view: T): T => ({ ...view, changes: view.changes.map(node) }),
     service: <T extends ServiceView>(view: T): T => ({ ...view, values: values(view.values), changes: view.changes.map(change) }),
     sync: <T extends { rows: SyncRow[] }>(view: T): T => ({ ...view, rows: view.rows.map(sync) }),
+    synced: <T extends Extract<ConfigWritten, { written: "synced" }>>(written: T): T =>
+      ({ ...written, landed: written.landed.map(sync), clashed: written.clashed.map((clash) => ({ ...clash, now: clash.now && sync(clash.now) })) }),
     pullRequest: <T extends PullRequestView>(view: T): T => ({
       ...view,
       environments: view.environments.map((environment) =>
@@ -188,6 +196,7 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "protected": return redactions(shows).environments(written);
     case "removal": return redactions(shows).removal(written);
     case "automated": return redactions(shows).automated(written);
+    case "synced": return redactions(shows).synced(written);
     case "rule": return { ...written, target: [] };
     // Lowered specs hold variables and config files alike.
     case "batch": return { ...written, results: written.results.map((result) => writtenForSupport(result, shows)) };
@@ -212,11 +221,6 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "branch":
     case "build_order":
     case "region_named":
-    case "synced":
-    case "undone":
-    case "removed":
-    case "taken":
-    case "never_synced":
     case "removal_cancelled":
     case "pr_plans":
       return written;

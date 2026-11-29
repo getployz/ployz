@@ -22,7 +22,6 @@ export function VariableRow({
   valueTargets,
   onSealVariable,
   onSetExported,
-  onNeverSync,
   onRename,
   referrers,
 }: {
@@ -33,7 +32,6 @@ export function VariableRow({
   /** Seals a plain variable's value, or sets a sealed one's, in the background. */
   onSealVariable: (variable: PlainVariableRecord) => Write;
   onSetExported: (variable: VariableRecord, exported: boolean) => void;
-  onNeverSync: (variable: VariableRecord, marked: boolean) => void;
   /** With `updateReferences`, the variables using it switch to the new name too. */
   onRename: (variable: VariableRecord, to: string, updateReferences: boolean) => void;
   /** The variables that reference this one, as `SERVICE.KEY`, which a rename switches to the new name. */
@@ -80,7 +78,6 @@ export function VariableRow({
       <VariableRowHeading
         variableKey={variable.key}
         exported={variable.exported}
-        neverSynced={variable.neverSynced ?? false}
         warnings={[variable.broken ? `Broken reference: ${variable.broken}` : brokenRefWarning]}
       />
 
@@ -120,8 +117,6 @@ export function VariableRow({
         }
         onSave={handleSave}
         onToggleExported={() => onSetExported(variable, !variable.exported)}
-        neverSynced={variable.neverSynced ?? false}
-        onToggleNeverSync={() => onNeverSync(variable, !variable.neverSynced)}
         onOpenRename={() => dispatch({ type: "renameDialogChanged", open: true })}
       />
 

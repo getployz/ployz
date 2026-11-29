@@ -1,125 +1,85 @@
-//! Sync: one Environment's changes, chosen row by row, into another of the same
-//! Project as the receiver's changes to deploy. It never deletes and never deploys; a secret the receiver lacks arrives with the
-//! value the person syncing gives it, or without one.
+//! Sync: compare any two Environments of a Project and bring the ticked rows from one
+//! into the other, staged in the receiver's Working State. Nothing is removed,
+//! published or deployed. Each row carries a fingerprint of both its values as read,
+//! so a row that moved since comes back as a clash while the rest land. A secret's
+//! value never travels: it arrives with the value the person syncing types, or Not set.
 
 use uuid::Uuid;
 
-use super::proposal;
 use super::*;
+use crate::digest::short_digest;
 use crate::variables::{VariableKey, refuse_template, validate_text};
 use crate::{SecretValue, Trusted, client_sealed};
 
-/// Sync one Environment's changes into another of its Project, staged in the
-/// receiver's Working State. Nothing is deleted, published or deployed.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SyncChanges {
-    /// The Environment whose changes sync.
-    #[serde(default)]
-    pub from: EnvironmentRef,
-    /// Where they land, in the same Project; omitted, the sender's Parent.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub into: Option<EnvironmentRef>,
-    /// Close the Branch once its changes landed in its Parent: refused for a kept
-    /// Branch, and for a Sync into anything but its Parent.
-    #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub close_after: bool,
-    /// Refused with `conflict` unless the Sync view is still at this version.
-    pub version: String,
-    /// The rows to sync; omitted, every row ticked. One left out is offered again
-    /// next time.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub picks: Option<Vec<RowRef>>,
-    /// Rows left out of the picks, by RowId or by name in either side; a new node
-    /// skipped takes its rows with it.
-    #[serde(default)]
-    #[ts(as = "Option<Vec<RowRef>>", optional)]
-    pub skip: Vec<RowRef>,
-    /// A value for each picked secret the receiver lacks: plain text sealed at once,
-    /// never shown back, or a value the browser sealed for the receiver.
-    #[serde(default)]
-    #[ts(as = "Option<BTreeMap<RowRef, SecretValue>>", optional)]
-    pub values: BTreeMap<RowRef, SecretValue>,
-    /// The Sync's ID, so a retry is answered with what it did; omitted, a new one.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub id: Option<SyncId>,
-}
-
-/// Read what a Sync would stage.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+/// Compare two Environments of a Project: what a Sync from `from` would stage in `into`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SyncQuery {
-    /// As [`SyncChanges::from`].
+    /// The Environment whose settings come in.
     #[serde(default)]
     pub from: EnvironmentRef,
-    /// As [`SyncChanges::into`].
+    /// The Environment they land in, in the same Project.
     #[serde(default)]
-    #[ts(optional = nullable)]
-    pub into: Option<EnvironmentRef>,
+    pub into: EnvironmentRef,
 }
 
-/// The rows a Sync would carry, and the version that guards them.
+/// The rows a Sync from `from` into `into` can bring in, worded.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct SyncView {
     pub from: EnvironmentSummary,
     pub into: EnvironmentSummary,
-    /// Pass to [`SyncChanges::version`] to sync exactly these rows.
-    pub version: String,
-    /// Each row a Sync can carry. Settings each Environment keeps as its own
-    /// (sizing, domains, generated addresses, the Git branch, Volume data) never are.
+    /// Each row a Sync can bring in, in row order. Settings each Environment keeps as
+    /// its own (sizing, domains, generated addresses, the Git branch, Volume data)
+    /// never are, and nothing `into` has that `from` lacks is removed.
     pub rows: Vec<SyncRow>,
-    /// The rows it would carry but that either side marked Never sync.
-    pub never_synced: Vec<NeverSyncedRow>,
-    /// `from` as it is included in `into`'s draft already; none when it isn't.
-    pub proposal: Option<Included>,
 }
 
-/// A row a Sync would carry but for Never sync.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct NeverSyncedRow {
-    #[serde(flatten)]
-    #[ts(flatten)]
-    pub at: NamedRow,
-    /// The marks keeping it from syncing: unmark them to sync it. A new node's row
-    /// counts those on what it can't arrive without.
-    pub marks: Vec<Mark>,
+impl SyncView {
+    /// Every ticked row, as [`SyncChanges::rows`] takes them.
+    #[must_use]
+    pub fn ticked(&self) -> Vec<SyncPick> {
+        self.rows
+            .iter()
+            .filter(|row| row.ticked)
+            .map(SyncRow::pick)
+            .collect()
+    }
 }
 
-/// A row marked Never sync in an Environment.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct Mark {
-    /// The Environment that marked it.
-    pub environment: EnvironmentName,
-    /// The marked row, as that Environment holds it.
-    pub row: RowId,
+impl SyncRow {
+    /// This row ticked, at the fingerprint it was read at.
+    #[must_use]
+    pub fn pick(&self) -> SyncPick {
+        SyncPick {
+            row: self.at.row().clone(),
+            fingerprint: self.fingerprint.clone(),
+        }
+    }
 }
 
-/// One row a Sync can carry.
+/// One row a Sync can bring in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct SyncRow {
     #[serde(flatten)]
     #[ts(flatten)]
     pub at: NamedRow,
-    /// What syncing it does there.
+    /// New in `into`, or an edit of what it has.
     pub change: SyncChange,
-    /// The value that syncs; secrets read `{"secret": true}`.
+    /// The row in words, such as `web TIMEOUT 30 → 60`.
+    pub text: String,
+    /// The value that comes in; a secret reads `{"secret": true}`.
     pub from: Value,
-    /// The receiver's value now.
+    /// The receiver's value now; null when it has none.
     pub into: Value,
-    /// Synced unless left out: every row but one the sender only inherited from a
-    /// Parent it isn't syncing into.
+    /// Brought in unless someone unticks it.
     pub ticked: bool,
-    /// The row of the new node it is in, which syncs with it.
+    /// The row of the new node it is in: it lands only with that row.
     pub requires: Option<RowId>,
-    /// A secret's row.
-    pub secret: Option<SecretRow>,
-    /// The source whose included change the receiver holds at this row: it can't
-    /// be synced until that is removed.
-    pub held_by: Option<String>,
+    /// A secret: only its name comes in. Give [`SyncChanges::values`] a value for
+    /// it, or it arrives Not set and the receiver's deploys leave it out.
+    pub secret: bool,
+    /// Both values as read: pass it back in [`SyncPick::fingerprint`].
+    pub fingerprint: String,
 }
 
 /// What a row does in the receiver.
@@ -129,51 +89,202 @@ pub enum SyncChange {
     /// It brings what the receiver lacks.
     New,
     /// It replaces the receiver's value.
-    Changed,
-    /// The receiver changed it too since the two last shared: syncing overwrites that.
-    Conflict,
+    Edited,
 }
 
-/// A secret a Sync carries without its value: give [`SyncChanges::values`] one, or
-/// it arrives Not set and the receiver's deploys skip it until it has one.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct SecretRow {}
-
-/// What a Sync staged.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct Synced {
-    /// Pass to [`UndoSync::sync`] to undo it.
-    pub sync: SyncId,
-    pub from: EnvironmentSummary,
-    pub into: EnvironmentSummary,
-    /// Nodes staged in `into`'s Working State.
-    pub staged: Vec<NodeName>,
-    /// The Branch is closing, as [`SyncChanges::close_after`] asked.
-    pub closing: bool,
-    /// The proposal that includes `from` in `into`'s draft.
-    pub proposal: ProposalId,
-}
-
-/// Undo a Sync: what it staged goes back to what the receiver held, refused once
-/// any of it deployed or changed since.
+/// Bring the ticked rows of a Compare from one Environment into another, staged in
+/// the receiver's Working State. Each lands only while both its values are as read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-pub struct UndoSync {
-    /// As [`Synced::sync`].
-    pub sync: SyncId,
+pub struct SyncChanges {
+    /// As [`SyncQuery::from`].
+    #[serde(default)]
+    pub from: EnvironmentRef,
+    /// As [`SyncQuery::into`].
+    #[serde(default)]
+    pub into: EnvironmentRef,
+    /// The ticked rows, each with the fingerprint it was read at.
+    pub rows: Vec<SyncPick>,
+    /// A value for each ticked secret, by RowId or by name: plain text sealed at
+    /// once, never shown back, or a value the browser sealed for the receiver.
+    #[serde(default)]
+    #[ts(as = "Option<BTreeMap<RowRef, SecretValue>>", optional)]
+    pub values: BTreeMap<RowRef, SecretValue>,
 }
 
-/// A Sync undone.
+/// A ticked row, as a Compare showed it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct Undone {
-    /// The receiver now.
-    pub into: EnvironmentSummary,
+#[serde(deny_unknown_fields)]
+pub struct SyncPick {
+    pub row: RowId,
+    /// [`SyncRow::fingerprint`] as read.
+    pub fingerprint: String,
 }
 
-/// Where a Sync goes.
-pub(crate) struct Target {
-    from: EnvironmentId,
-    into: EnvironmentId,
+/// What a Sync staged, and the rows that moved since they were read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct Synced {
+    pub from: EnvironmentSummary,
+    pub into: EnvironmentSummary,
+    /// The rows that landed, as they were brought in.
+    pub landed: Vec<SyncRow>,
+    /// The rows that changed on either side since they were read: none of them landed.
+    pub clashed: Vec<SyncClash>,
+    /// Nodes staged in `into`'s Working State.
+    pub staged: Vec<NodeName>,
+}
+
+/// A ticked row that didn't land because a side changed since it was read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct SyncClash {
+    pub row: RowId,
+    /// The row as it is now, with its fresh fingerprint; none when nothing is left to
+    /// bring in, as when the receiver holds the same value now.
+    pub now: Option<SyncRow>,
+}
+
+/// The two Environments of a Sync, checked to be two of one Project.
+fn target(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    (from, into): (&EnvironmentRef, &EnvironmentRef),
+) -> Result<(EnvironmentId, EnvironmentId), RpcError> {
+    let from = scope::environment(tx, who, from)?.summary;
+    let into = scope::environment(tx, who, into)?.summary;
+    let next = FollowUp::EnvironmentSync {
+        place: Place::of(&into),
+    }
+    .details();
+    if into.project != from.project {
+        return Err(error::invalid(
+            format!(
+                "Sync stays within a Project: {} is in {}, {} in {}",
+                from.name, from.project, into.name, into.project
+            ),
+            next,
+        ));
+    }
+    if into.id == from.id {
+        return Err(error::invalid(
+            format!("{} can't sync from itself", into.name),
+            next,
+        ));
+    }
+    Ok((from.id, into.id))
+}
+
+/// The rows of `plan` a Sync can bring in, worded.
+fn compare(from: &Environment, into: &Environment, plan: &Plan) -> Result<Vec<SyncRow>, RpcError> {
+    let (from_names, into_names) = (from.names(), into.names());
+    let sides = [&from.working, &into.working];
+    plan.rows()
+        .iter()
+        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
+        .map(|row| {
+            let at = named(&sides, &row.id).ok_or_else(|| error::corrupt("Sync row"))?;
+            let change = match row.into {
+                Cell::Absent => SyncChange::New,
+                Cell::Value(_) | Cell::Secret { .. } | Cell::SecretWithoutValue => {
+                    SyncChange::Edited
+                }
+            };
+            let secret = row.from.is_secret() || row.into.is_secret();
+            let from_value = shown(&from.working, &from_names, &row.id, &row.from);
+            let into_value = shown(&into.working, &into_names, &row.id, &row.into);
+            let fingerprint = short_digest(
+                &serde_json::to_string(&[&row.from, &row.into]).expect("cells are JSON"),
+            );
+            Ok(SyncRow {
+                text: words(&at, change, secret, (&from_value, &into_value)),
+                change,
+                from: from_value,
+                into: into_value,
+                ticked: true,
+                requires: row.requires.clone(),
+                secret,
+                fingerprint,
+                at,
+            })
+        })
+        .collect()
+}
+
+/// A row in words: `web TIMEOUT 30 → 60`, `web TIMEOUT 60` for a new one, `Service
+/// worker` for a new node, and a secret by name only.
+fn words(
+    at: &NamedRow,
+    change: SyncChange,
+    secret: bool,
+    (from, into): (&Value, &Value),
+) -> String {
+    let Some(name) = at.name() else {
+        let kind = match at.kind {
+            EnvironmentNodeType::Service => "Service",
+            EnvironmentNodeType::Volume => "Volume",
+            EnvironmentNodeType::Config => "Config",
+        };
+        return format!("{kind} {}", at.node());
+    };
+    let name = name.strip_prefix("env.").unwrap_or(name);
+    let place = format!("{} {name}", at.node());
+    match (secret, change) {
+        (true, _) => format!("{place}: secret, value not shown"),
+        (false, SyncChange::New) => format!("{place} {}", value_words(from)),
+        (false, SyncChange::Edited) => {
+            format!("{place} {} → {}", value_words(into), value_words(from))
+        }
+    }
+}
+
+/// A shown value in a row's words: text as it is, anything else as compact JSON, cut
+/// to a line.
+fn value_words(value: &Value) -> String {
+    const LONGEST: usize = 60;
+    let text = match value {
+        Value::Null => "unset".to_owned(),
+        Value::String(text) => text.clone(),
+        // A source by what it runs: its image, or its repository.
+        Value::Object(source) => match (source.get("image"), source.get("repository")) {
+            (Some(Value::String(image)), _) => image.clone(),
+            (_, Some(Value::String(repository))) => repository.clone(),
+            _ => value.to_string(),
+        },
+        Value::Bool(_) | Value::Number(_) | Value::Array(_) => value.to_string(),
+    };
+    let line = text.lines().next().unwrap_or_default();
+    match line.chars().count() > LONGEST || line.len() < text.len() {
+        true => format!("{}…", line.chars().take(LONGEST).collect::<String>()),
+        false => line.to_owned(),
+    }
+}
+
+pub(crate) fn sync_view(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    query: &SyncQuery,
+) -> Result<SyncView, RpcError> {
+    let target = target(tx, who, (&query.from, &query.into))?;
+    let (from, into) = scope::load_pair(tx, who, (&target.0, &target.1))?;
+    let plan = Move::sync(tx, &from, &into)?.plan(&into.working);
+    Ok(SyncView {
+        rows: compare(&from, &into, &plan)?,
+        from: from.summary,
+        into: into.summary,
+    })
+}
+
+/// How many rows a Sync of `from` into `into` brings in.
+pub(crate) fn changes_into(
+    tx: &mut dyn Tx,
+    from: &Environment,
+    into: &Environment,
+) -> Result<usize, RpcError> {
+    let plan = Move::sync(tx, from, into)?.plan(&into.working);
+    Ok(plan
+        .rows()
+        .iter()
+        .filter(|row| matches!(row.verdict, Verdict::Moves(_)))
+        .count())
 }
 
 pub(crate) fn sync(
@@ -182,91 +293,62 @@ pub(crate) fn sync(
     request: &SyncChanges,
     trusted: &Trusted,
 ) -> Result<Synced, RpcError> {
-    let side = (&request.from, request.into.as_ref());
-    let target = target(tx, who, side)?;
-    let (from, mut into) = scope::lock_pair(tx, who, (&target.from, &target.into))?;
-    let identity = proposal::identity(tx, &from, &into.summary.id)?;
-    let mut found = proposal::find(tx, &into.summary.id, &identity)?;
-    let close_after = request.close_after;
-    // A retry of the Sync that last included `from` is answered with what it did.
-    if let Some(found) = &found
-        && request.id.as_ref() == Some(&found.last_sync)
-    {
-        return proposal::receipt(tx, (from, into), found, close_after);
+    if request.rows.is_empty() {
+        return Err(error::invalid("Tick at least one row to sync", json!({})));
     }
-    if let Some(id) = &request.id {
-        proposal::refuse_reused_sync_id(tx, who, id)?;
-    }
+    let target = target(tx, who, (&request.from, &request.into))?;
+    let (from, mut into) = scope::lock_pair(tx, who, (&target.0, &target.1))?;
     // A shut-down PR Environment (its removal applied, no mark) keeps every row: it syncs.
     crate::removal::marked(tx, &from)?;
     crate::removal::marked(tx, &into)?;
-    if close_after {
-        if row(tx, &from.summary.id)?.is_some_and(|row| row.parent != into.summary.id) {
-            return Err(error::invalid(
-                format!(
-                    "{} closes only once it syncs into its Parent: sync without close_after",
-                    from.summary.name
-                ),
-                json!({}),
-            ));
-        }
-        closable(tx, &from)?;
-    }
     let asks = review::move_asks(tx, &into, trusted)?;
-    if let Some(found) = &mut found {
-        proposal::rebind(tx, &into, found, &from)?;
+    let way = Move::sync(tx, &from, &into)?;
+    let plan = way.plan(&into.working);
+    let rows = compare(&from, &into, &plan)?;
+    let now = |row: &RowId| rows.iter().find(|now| now.at.row() == row);
+    let asked: BTreeSet<&RowId> = request.rows.iter().map(|pick| &pick.row).collect();
+    // A row whose new node isn't ticked can't land without it.
+    if let Some(orphan) = request.rows.iter().find(|pick| {
+        now(&pick.row)
+            .and_then(|row| row.requires.as_ref())
+            .is_some_and(|node| !asked.contains(node))
+    }) {
+        let label =
+            now(&orphan.row).map_or_else(|| orphan.row.to_string(), |row| row.at.to_string());
+        return Err(error::invalid(
+            format!("{label} is part of a new node: tick the node too"),
+            json!({ "row": orphan.row }),
+        ));
     }
-    let owners = proposal::owners(tx, &into.summary.id, found.as_ref().map(|found| &found.id))?;
-    let sync = Move::include(tx, &from, &into, &owners)?;
-    let checked = sync.check(tx, &into, Guard::Sync(&request.version))?;
-    let sides = [&from.working, &into.working];
-    let (picks, values) = picks(checked.rows(), &sides, request)?;
-    proposal::refuse_held(checked.rows(), &sides, &picks, &owners)?;
-    let values = sealed(
-        checked.rows(),
-        [&from, &into],
-        trusted.sealer(who),
-        &picks,
-        &values,
-    )?;
-    let id = match &request.id {
-        Some(id) => id.clone(),
-        None => SyncId::fresh(),
+    let moved: BTreeSet<&RowId> = request
+        .rows
+        .iter()
+        .filter(|pick| now(&pick.row).is_none_or(|row| row.fingerprint != pick.fingerprint))
+        .map(|pick| &pick.row)
+        .collect();
+    // A new node that moved takes its rows with it.
+    let (landing, clashed): (Vec<&SyncPick>, Vec<&SyncPick>) =
+        request.rows.iter().partition(|pick| {
+            !moved.contains(&pick.row)
+                && !now(&pick.row)
+                    .and_then(|row| row.requires.as_ref())
+                    .is_some_and(|node| moved.contains(node))
+        });
+    let picks: BTreeSet<RowId> = landing.iter().map(|pick| pick.row.clone()).collect();
+    let values = values(&rows, &into, &picks, request)?;
+    let values = sealed(&rows, &into, trusted.sealer(who), &values)?;
+    let staged = match picks.is_empty() {
+        true => Vec::new(),
+        false => way.apply(tx, who, &mut into, (&plan, &picks, &values), trusted)?,
     };
-    let proposal = proposal::record(
-        tx,
-        who,
-        &into.summary.id,
-        &from,
-        (found.as_ref(), &identity),
-        &id,
-    )?;
-    let owner = Owner::Proposal {
-        id: &proposal,
-        sync: &id,
-    };
-    let before = proposal::credentials(tx, &into)?;
-    let staged = checked.apply(tx, who, &mut into, &picks, &values, (owner, trusted))?;
-    proposal::keep_carried(tx, &into, &proposal, &before)?;
-    if close_after {
-        trusted.writes(&from.summary.name)?;
-        let because = crate::removal::mark::Closed::Synced;
-        crate::removal::close(tx, who, &from.summary.id, because, &mut Default::default())?;
-    }
-    let fingerprints = values
+    let fingerprints: BTreeMap<&RowId, &String> = values
         .iter()
         .filter_map(|(row, cell)| match cell {
             SealedCell::Secret(sealed) => Some((row, &sealed.fingerprint)),
             SealedCell::Cell(_) => None,
         })
-        .collect::<BTreeMap<_, _>>();
-    let asked = json!({
-        "version": request.version,
-        "picks": request.picks,
-        "skip": request.skip,
-        "values": fingerprints,
-        "close_after": close_after,
-    });
+        .collect();
+    let asked = json!({ "rows": request.rows, "values": fingerprints });
     review::approve_move(
         tx,
         who,
@@ -275,204 +357,56 @@ pub(crate) fn sync(
         review::Moving::Sync(&from.summary, &asked),
     )?;
     Ok(Synced {
-        sync: id,
+        landed: rows
+            .iter()
+            .filter(|row| picks.contains(row.at.row()))
+            .cloned()
+            .collect(),
+        clashed: clashed
+            .iter()
+            .map(|pick| SyncClash {
+                row: pick.row.clone(),
+                now: now(&pick.row).cloned(),
+            })
+            .collect(),
         from: from.summary,
         into: into.summary,
         staged,
-        closing: close_after,
-        proposal,
     })
 }
 
-pub(crate) fn sync_view(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    query: &SyncQuery,
-) -> Result<SyncView, RpcError> {
-    let side = (&query.from, query.into.as_ref());
-    let target = target(tx, who, side)?;
-    let (from, into) = scope::load_pair(tx, who, (&target.from, &target.into))?;
-    let (sync, found, owners) = proposal::planned(tx, &from, &into)?;
-    let plan = sync.plan(&into.working);
-    let (from_names, into_names) = (from.names(), into.names());
-    let mut rows = Vec::new();
-    let mut never_synced = Vec::new();
-    for row in plan.rows() {
-        let at = named(&[&from.working, &into.working], &row.id)
-            .ok_or_else(|| error::corrupt("Sync row"))?;
-        match row.verdict {
-            Verdict::Moves {
-                conflict, ticked, ..
-            } => rows.push(SyncRow {
-                change: match (conflict, &row.into) {
-                    (true, _) => SyncChange::Conflict,
-                    (false, Cell::Absent) => SyncChange::New,
-                    (false, _) => SyncChange::Changed,
-                },
-                from: shown(&from.working, &from_names, &row.id, &row.from),
-                into: shown(&into.working, &into_names, &row.id, &row.into),
-                ticked,
-                requires: row.requires.clone(),
-                secret: (row.from.is_secret() || row.into.is_secret()).then_some(SecretRow {}),
-                held_by: None,
-                at,
-            }),
-            Verdict::Differs(Why::Included) => rows.push(SyncRow {
-                change: match &row.into {
-                    Cell::Absent => SyncChange::New,
-                    into if *into != row.base => SyncChange::Conflict,
-                    Cell::Value(_) | Cell::Secret { .. } | Cell::SecretWithoutValue => {
-                        SyncChange::Changed
-                    }
-                },
-                from: shown(&from.working, &from_names, &row.id, &row.from),
-                into: shown(&into.working, &into_names, &row.id, &row.into),
-                ticked: false,
-                requires: row.requires.clone(),
-                secret: (row.from.is_secret() || row.into.is_secret()).then_some(SecretRow {}),
-                held_by: owners.held.get(&row.id).cloned(),
-                at,
-            }),
-            Verdict::Differs(Why::NeverSynced) => never_synced.push(NeverSyncedRow {
-                marks: [
-                    (&from, &sync.rules.from_marks),
-                    (&into, &sync.rules.into_marks),
-                ]
-                .into_iter()
-                .flat_map(|(side, marks)| {
-                    marks_on(&row.id, marks).map(|row| Mark {
-                        environment: side.summary.name.clone(),
-                        row: row.clone(),
-                    })
-                })
-                .collect(),
-                at,
-            }),
-            Verdict::Differs(_) | Verdict::Kept => {}
+/// `request`'s values, each for the landing secret row it names among `rows`.
+fn values(
+    rows: &[SyncRow],
+    into: &Environment,
+    picks: &BTreeSet<RowId>,
+    request: &SyncChanges,
+) -> Result<BTreeMap<RowId, SecretValue>, RpcError> {
+    let named = names(rows, into);
+    let mut values = BTreeMap::new();
+    for (asked, value) in &request.values {
+        let row = resolve_one(asked, &named)?;
+        if !request.rows.iter().any(|pick| pick.row == row) {
+            return Err(error::invalid(
+                format!("{}: tick the row to give it a value", label(rows, &row)),
+                json!({ "row": row }),
+            ));
+        }
+        // A value for a row that clashed waits for the retry that brings it in.
+        if picks.contains(&row) {
+            values.insert(row, value.clone());
         }
     }
-    let proposal = match found {
-        Some(found) => proposal::included(tx, &into.summary.id)?
-            .into_iter()
-            .find(|included| included.proposal == found.id),
-        None => None,
-    };
-    Ok(SyncView {
-        proposal,
-        version: version(&into, &plan),
-        from: from.summary,
-        into: into.summary,
-        rows,
-        never_synced,
-    })
+    Ok(values)
 }
 
-/// Where a Sync from `from` goes: into `into`, else the sender's Parent.
-fn target(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    (from, into): (&EnvironmentRef, Option<&EnvironmentRef>),
-) -> Result<Target, RpcError> {
-    let summary = scope::environment(tx, who, from)?.summary;
-    let next = FollowUp::EnvironmentSync {
-        place: Place::of(&summary),
-    }
-    .details();
-    let into = match into {
-        Some(into) => scope::environment(tx, who, into)?.summary,
-        None => match row(tx, &summary.id)? {
-            Some(row) => scope::load_by_id(tx, &row.parent)?.summary,
-            None => {
-                return Err(error::invalid(
-                    format!("{} has no Parent: name where it syncs", summary.name),
-                    next,
-                ));
-            }
-        },
-    };
-    if into.project != summary.project {
-        return Err(error::invalid(
-            format!(
-                "Sync stays within a Project: {} is in {}, {} in {}",
-                summary.name, summary.project, into.name, into.project
-            ),
-            next,
-        ));
-    }
-    if into.id == summary.id {
-        return Err(error::invalid(
-            format!("{} can't sync into itself", summary.name),
-            next,
-        ));
-    }
-    Ok(Target {
-        from: summary.id,
-        into: into.id,
-    })
-}
-
-/// The rows a Sync lands, and the values given for them: those `request` picks,
-/// else every ticked one, less those it skips (each by RowId, or by name in either
-/// side).
-pub(crate) fn picks(
-    rows: &[PlannedRow],
-    sides: &[&SavedEnvironmentIntent; 2],
-    request: &SyncChanges,
-) -> Result<(BTreeSet<RowId>, BTreeMap<RowId, SecretValue>), RpcError> {
-    let named = named_in(sides, moving(rows));
-    let values = request
-        .values
-        .iter()
-        .map(|(asked, value)| Ok((resolve_one(asked, &named)?, value.clone())))
-        .collect::<Result<_, RpcError>>()?;
-    let known: BTreeSet<RowId> = rows.iter().map(|row| row.id.clone()).collect();
-    let skipped = chosen(Some(&request.skip), known.clone(), &named, "change")?;
-    let picks = match request.picks.as_deref() {
-        None => whole(
-            rows,
-            rows.iter()
-                .filter(|row| matches!(row.verdict, Verdict::Moves { ticked: true, .. }))
-                .map(|row| row.id.clone())
-                .collect(),
-        ),
-        asked => chosen(asked, known, &named, "change")?,
-    };
-    // A new node skipped takes its rows; picked by hand, a row without its new node
-    // is refused, not dropped.
-    let landing = rows
-        .iter()
-        .filter(|row| picks.contains(&row.id) && !skipped.contains(&row.id))
-        .filter(|row| {
-            !row.requires
-                .as_ref()
-                .is_some_and(|node| skipped.contains(node))
-        })
-        .map(|row| row.id.clone())
-        .collect();
-    Ok((landing, values))
-}
-
-/// The rows of `rows` a Sync may land: those that move, and those another
-/// proposal included.
-fn moving(rows: &[PlannedRow]) -> impl Iterator<Item = &RowId> {
-    rows.iter()
-        .filter(|row| {
-            matches!(
-                row.verdict,
-                Verdict::Moves { .. } | Verdict::Differs(Why::Included)
-            )
-        })
-        .map(|row| &row.id)
-}
-
-/// Where each of `rows` lands in a Sync of `from` into `into` at `version`: the
-/// receiver's own Service, by ID, and the variable, resolved as the Sync resolves
-/// them. Returns the receiver with the targets.
+/// Where each of `rows` lands in a Sync of `from` into `into`: the receiver's own
+/// Service, by ID, and the variable, resolved as the Sync resolves them. Returns the
+/// receiver with the targets.
 pub(crate) fn sealing_targets(
     tx: &mut dyn Tx,
     who: &Actor,
-    side: (&EnvironmentRef, Option<&EnvironmentRef>),
-    version: &str,
+    side: (&EnvironmentRef, &EnvironmentRef),
     rows: &[RowRef],
 ) -> Result<
     (
@@ -482,16 +416,15 @@ pub(crate) fn sealing_targets(
     RpcError,
 > {
     let target = target(tx, who, side)?;
-    let (from, into) = scope::load_pair(tx, who, (&target.from, &target.into))?;
-    let (sync, _, _) = proposal::planned(tx, &from, &into)?;
-    let checked = sync.check(tx, &into, Guard::Sync(version))?;
-    let sides = [&from.working, &into.working];
-    let named = named_in(&sides, moving(checked.rows()));
+    let (from, into) = scope::load_pair(tx, who, (&target.0, &target.1))?;
+    let plan = Move::sync(tx, &from, &into)?.plan(&into.working);
+    let compared = compare(&from, &into, &plan)?;
+    let named = names(&compared, &into);
     let values = rows
         .iter()
         .map(|asked| {
             let row = resolve_one(asked, &named)?;
-            let label = label(&sides, &row);
+            let label = label(&compared, &row);
             let refuse = |message: &str| {
                 error::invalid(format!("{label}: {message}"), json!({ "row": row }))
             };
@@ -502,7 +435,7 @@ pub(crate) fn sealing_targets(
                 error::invalid(
                     format!("{label}: {NOT_THERE}"),
                     FollowUp::SyncThenSetSecret {
-                        label: label.to_string(),
+                        label: label.clone(),
                         place: Place::of(&into.summary),
                     }
                     .within(json!({ "row": row })),
@@ -522,9 +455,19 @@ pub(crate) fn sealing_targets(
     Ok((into.summary, values))
 }
 
-/// `row` as reads show it in either side, else its RowId.
-fn label(sides: &[&SavedEnvironmentIntent; 2], row: &RowId) -> String {
-    named(sides, row).map_or_else(|| row.to_string(), |named| named.to_string())
+/// Every name `rows` go by: as the sender calls them, and as the receiver does.
+fn names(rows: &[SyncRow], into: &Environment) -> Vec<NamedRow> {
+    rows.iter()
+        .flat_map(|row| [Some(row.at.clone()), named(&[&into.working], row.at.row())])
+        .flatten()
+        .collect()
+}
+
+/// `row` as reads show it, else its RowId.
+fn label(rows: &[SyncRow], row: &RowId) -> String {
+    rows.iter()
+        .find(|shown| shown.at.row() == row)
+        .map_or_else(|| row.to_string(), |shown| shown.at.to_string())
 }
 
 /// The receiver's own Service that secret `row` lands in: what a client-sealed value
@@ -543,33 +486,24 @@ fn receiving<'receiver>(
 /// Why a client-sealed value for a row can't land: its Service isn't in the receiver.
 const NOT_THERE: &str = "its Service isn't there yet, so nothing can be sealed for it";
 
-/// `values` sealed, each for a picked secret the receiver `into` lacks. Plain text
-/// is refused, through `sealer` for the CLI.
-pub(crate) fn sealed(
-    rows: &[PlannedRow],
-    [from, into]: [&Environment; 2],
+/// `values` sealed, each for a landing secret of `into`. Plain text is refused,
+/// through `sealer` for the CLI.
+fn sealed(
+    rows: &[SyncRow],
+    into: &Environment,
     sealer: client_sealed::Sealer<'_>,
-    picks: &BTreeSet<RowId>,
     values: &BTreeMap<RowId, SecretValue>,
 ) -> Result<BTreeMap<RowId, SealedCell>, RpcError> {
-    let sides = [&from.working, &into.working];
     values
         .iter()
         .map(|(row, value)| {
-            let label = label(&sides, row);
-            let needs = rows.iter().any(|planned| {
-                planned.id == *row
-                    && matches!(
-                        planned.verdict,
-                        Verdict::Moves {
-                            arrives: Arrives::NeedsValue,
-                            ..
-                        }
-                    )
-            });
-            if !(needs && picks.contains(row)) {
+            let label = label(rows, row);
+            let secret = rows
+                .iter()
+                .any(|shown| shown.at.row() == row && shown.secret);
+            if !secret {
                 return Err(error::invalid(
-                    format!("{label}: only a picked secret the receiver lacks takes a value"),
+                    format!("{label}: only a secret row takes a value"),
                     json!({ "row": row }),
                 ));
             }
@@ -629,62 +563,4 @@ pub(crate) fn admit_secret_text(
     }
     validate_text(key, value)?;
     refuse_template(key, value)
-}
-
-/// Refuse to close a kept Branch, or one the Store can't remove.
-fn closable(tx: &mut dyn Tx, branch: &Environment) -> Result<(), RpcError> {
-    let summary = &branch.summary;
-    if branch_row(tx, branch)?.kept {
-        return Err(error::invalid(
-            format!("{} is kept: stop keeping it to close it", summary.name),
-            FollowUp::StopKeepingBranch {
-                place: Place::of(summary),
-            }
-            .details(),
-        ));
-    }
-    crate::removal::guard(tx, branch)
-}
-
-/// Undo Sync `request.sync` in its receiver. A Sync that included a proposal is
-/// undone by removing it, while it is that proposal's only Sync.
-pub(crate) fn undo(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    request: &UndoSync,
-    trusted: &Trusted,
-) -> Result<Undone, RpcError> {
-    let id = &request.sync;
-    if let Some(undone) = proposal::undo(tx, who, id, trusted)? {
-        return Ok(undone);
-    }
-    let landed = tx.query(
-        "SELECT environment_id FROM config_sync_arrival \
-         WHERE sync_id = ?1 AND organization_id = ?2",
-        &[id.as_str().into(), who.organization.as_str().into()],
-    )?;
-    let missing = || error::not_found(format!("No Sync {id} to undo"), json!({}));
-    let Some(receiver) = landed.first() else {
-        return Err(missing());
-    };
-    let receiver = receiver.parse::<EnvironmentId>(0, "Sync")?;
-    scope::lock_project_of(tx, &receiver)?;
-    let mut receiver = scope::lock_id(tx, who, &receiver)?;
-    if !pair::undo(tx, &mut receiver, id, trusted)? {
-        return Err(missing());
-    }
-    Ok(Undone {
-        into: receiver.summary,
-    })
-}
-
-/// Stage the hints `take` names, from the Parent.
-pub(crate) fn take(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    take: &Take,
-    trusted: &Trusted,
-) -> Result<Taken, RpcError> {
-    let HintSource::Parent(parent) = &take.from;
-    follow::take(tx, who, parent, take, trusted)
 }

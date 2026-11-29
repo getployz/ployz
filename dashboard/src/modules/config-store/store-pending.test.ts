@@ -1,4 +1,3 @@
-import type { RowId } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { busyIn, marksOf, showPending } from "./store-pending";
 
@@ -39,7 +38,7 @@ it("marks a removed node as leaving, a created node as arriving, and a rename by
 it("marks a Save, a Deploy and both sides of a Sync as busy, a Cancel by its Deployment, and a Batch as the marks of its commands", () => {
   expect(marksOf({ command: "publish", environment, version: null })).toEqual([{ mark: "busy", environment, why: "saving" }]);
   const into = { project: "shop", environment: "staging" };
-  expect(marksOf({ command: "sync", from: environment, into, version: "4:2:1.0" }))
+  expect(marksOf({ command: "sync", from: environment, into, rows: [] }))
     .toEqual([{ mark: "busy", environment, why: "syncing" }, { mark: "busy", environment: into, why: "syncing" }]);
   expect(marksOf({ command: "admit", admit: "deploy", id: "dep_1", environment })).toEqual([{ mark: "busy", environment, why: "deploying" }]);
   expect(marksOf({ command: "cancel", deployment: "dep_1" })).toEqual([{ mark: "cancel", deployment: "dep_1" }]);
@@ -64,17 +63,6 @@ it("names a pending Unicode domain in punycode, as the Store names it", () => {
     .toEqual([{ mark: "domain", environment, service: "web", name: "xn--e1afmkfd.xn--p1ai" }]);
   expect(marksOf({ command: "add_domain", environment, service: "web", hostname: "BÜCHER.example.com", port: null }))
     .toEqual([{ mark: "domain", environment, service: "web", name: "xn--bcher-kva.example.com" }]);
-});
-
-it("shows a Never sync on the Environment's list at once, and a row synced again off it", () => {
-  const id = (row: string) => row as RowId;
-  const view = { view: "environment" as const, environment: { id: "env", project: "shop", name: "production", revision: 3 }, settings: [],
-    never_synced: [id("w:env.A"), id("w:env.B")] };
-  const marks = [
-    ...marksOf({ command: "never_sync", environment, rows: ["w:env.C"] }),
-    ...marksOf({ command: "never_sync", environment, rows: ["w:env.A"], off: true }),
-  ];
-  expect(showPending(view, marks).never_synced).toEqual(["w:env.B", "w:env.C"]);
 });
 
 it("shows an unset row at its default and leaves a renamed variable's rows to the Store's answer", () => {

@@ -7,13 +7,12 @@
 
 /// Rows an Organization leaves behind once its Projects are gone: none of them hangs
 /// off a Project or an Environment by a cascading key.
-pub(crate) const ORGANIZATION_TABLES: [&str; 10] = [
+pub(crate) const ORGANIZATION_TABLES: [&str; 9] = [
     "config_create",
     "config_branch",
     "config_check_suite",
     "config_build_order",
     "config_pull_request",
-    "config_sync_receipt",
     "config_removal_mark",
     "config_region_name",
     "config_service_version",

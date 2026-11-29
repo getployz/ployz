@@ -1,5 +1,5 @@
 import { useMutationState, type Mutation, type MutationFilters, type QueryClient } from "@tanstack/react-query";
-import type { BatchCommand, Change, ConfigCommand, ConfigView, DiscardTarget, EnvironmentRef, EnvironmentView, RowId } from "@ployz/sdk";
+import type { BatchCommand, Change, ConfigCommand, ConfigView, DiscardTarget, EnvironmentRef, EnvironmentView } from "@ployz/sdk";
 import { Schema } from "effect";
 import { storedHostname } from "./store-hostname";
 import { commandEnvironments } from "./store.contract";
@@ -21,7 +21,6 @@ export type Mark =
   | { mark: "renamed"; environment: EnvironmentRef; node: NodeKind | "variable"; from: string; to: string }
   | { mark: "project_renamed"; from: string; to: string }
   | { mark: "busy"; environment: EnvironmentRef; why: Busy }
-  | { mark: "never_sync"; environment: EnvironmentRef; rows: readonly string[]; off: boolean }
   | { mark: "domain"; environment: EnvironmentRef; service: string; name: string | null }
   | { mark: "cancel"; deployment: string };
 
@@ -56,10 +55,8 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "rename_project": return [{ mark: "project_renamed", from: command.project, to: command.name }];
     case "publish": return [{ mark: "busy", environment: command.environment, why: "saving" }];
     case "stage_history": return [{ mark: "busy", environment: command.environment, why: "restoring" }];
-    case "sync":
-    case "take": return commandEnvironments(command).map((environment): Mark => ({ mark: "busy", environment, why: "syncing" }));
+    case "sync": return commandEnvironments(command).map((environment): Mark => ({ mark: "busy", environment, why: "syncing" }));
     case "batch": return command.commands.flatMap(marksOf);
-    case "never_sync": return [{ mark: "never_sync", environment: command.environment, rows: command.rows, off: command.off ?? false }];
     case "add_domain": {
       const name = command.hostname ? storedHostname(command.hostname) : command.prefix ?? null;
       return [{ mark: "domain", environment: command.environment, service: command.service, name }];
@@ -69,7 +66,6 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "admit": return command.admit === "deploy" ? [{ mark: "busy", environment: command.environment, why: "deploying" }] : [];
     // A mount or a Config file carries no id the Store gave it; its row arrives with the answer.
     case "set_pr_plan":
-    case "undo_sync":
     case "attach_config":
     case "detach_config":
     case "put_config_file":
@@ -80,7 +76,6 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "set_volume_shared_writes":
     case "start":
     case "create_branch":
-    case "remove_proposal":
     case "copy_node":
     case "keep_branch":
     case "set_build_order":
@@ -153,11 +148,7 @@ const KEEPS_REVIEW = {
   remove_domain: false,
   create_branch: false,
   sync: false,
-  undo_sync: false,
-  remove_proposal: false,
-  take: false,
   copy_node: false,
-  never_sync: false,
   keep_branch: false,
   set_build_order: false,
   name_region: false,
@@ -237,7 +228,7 @@ export function useStorePendingName(organizationSlug: string, environment: Envir
 type VersionedCommand = { [K in ConfigCommand["command"]]: "version" extends keyof Extract<ConfigCommand, { command: K }> ? K : never }[ConfigCommand["command"]];
 
 /** Commands that carry a version the Store checks: it refuses one a rename moved under it, so none waits on a rename. */
-const VERSIONED = { publish: true, stage_history: true, discard: true, sync: true, remove_proposal: true, take: true, remove: true } satisfies Record<VersionedCommand, true>;
+const VERSIONED = { publish: true, stage_history: true, discard: true, remove: true } satisfies Record<VersionedCommand, true>;
 
 const renamesIn = (marks: readonly Mark[], environment: EnvironmentRef) => marks.some((mark) =>
   mark.mark === "renamed" ? sameEnvironment(mark, environment) : mark.mark === "project_renamed" && sameProject(mark.from, environment.project));
@@ -258,20 +249,6 @@ export function renameBlocks(marks: readonly Mark[], command: ConfigCommand): bo
 export function useStoreRenamePending(organizationSlug: string, environment: EnvironmentRef): boolean {
   return renamesIn(usePendingMarks(organizationSlug), environment);
 }
-
-/** The rows pending Never syncs mark (true) or sync again (false), the newest last. */
-function neverSyncing(marks: readonly Mark[]): ReadonlyMap<string, boolean> {
-  return new Map(marks.flatMap((mark) => mark.mark === "never_sync" ? mark.rows.map((row) => [row, !mark.off] as const) : []));
-}
-
-/** This tab's pending Never syncs in `project`: a Sync from or into any of its Environments shows them. */
-export function useStoreNeverSyncs(organizationSlug: string, project: string | null): NeverSyncing[] {
-  return usePendingMarks(organizationSlug).flatMap((mark) => mark.mark === "never_sync" && mark.environment.environment !== null
-    && (mark.environment.project ?? "") === (project ?? "") ? [{ environment: mark.environment.environment, rows: mark.rows, off: mark.off }] : []);
-}
-
-/** A pending Never sync: `rows` of `environment` marked, or with `off` synced again. */
-export type NeverSyncing = { environment: string; rows: readonly string[]; off: boolean };
 
 /** The names pending domain writes give `service`, none for a domain the Store names: each shows Saving until the answer. */
 export function useStorePendingDomains(organizationSlug: string, environment: EnvironmentRef, service: string): (string | null)[] {
@@ -294,19 +271,13 @@ const changeOf = (mark: Mark): Change[] => {
 };
 
 /**
- * `view` with the literal edits of `marks` echoed: a set value on its own row, an unset row at its default, and a row
- * marked Never sync or synced again. Nothing derived: a rename, the review, counts, pink, references and dependents
- * wait for the Store's rows in the write's answer.
+ * `view` with the literal edits of `marks` echoed: a set value on its own row and an unset row at its default.
+ * Nothing derived: a rename, the review, counts, pink, references and dependents wait for the Store's rows in the
+ * write's answer.
  */
 export function showPending<V extends ConfigView>(view: V, marks: readonly Mark[]): V {
   if (view.view !== "environment") return view;
-  const shown = withPendingChanges(view, marks.flatMap(changeOf));
-  const marking = neverSyncing(marks);
-  if (marking.size === 0) return { ...view, ...shown };
-  const kept = (view.never_synced ?? []).filter((row) => marking.get(row) !== false);
-  // SAFETY: the dashboard names a row only by the RowId a read gave.
-  const added = [...marking].flatMap(([row, marked]) => marked && !kept.includes(row as RowId) ? [row as RowId] : []);
-  return { ...view, ...shown, never_synced: [...kept, ...added] };
+  return { ...view, ...withPendingChanges(view, marks.flatMap(changeOf)) };
 }
 
 const isSecret = Schema.is(Schema.Struct({ secret: Schema.Unknown }));

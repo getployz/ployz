@@ -159,7 +159,6 @@ impl Store<'_> {
         let query = SealingTargetsQuery::Sync {
             from: request.from.clone(),
             into: request.into.clone(),
-            version: request.version.clone(),
             rows,
         };
         let Some((recipient, targets)) = self.ready(&query, &fail)? else {

@@ -223,12 +223,6 @@ mod tests {
     fn an_optional_value_never_swallows_color_and_the_scan_agrees_with_clap() {
         let command = crate::cli::command();
         let cases: &[(&[&str], Color)] = &[
-            (&["env", "sync", "--to", "--color", "never"], Color::Never),
-            (
-                &["env", "sync", "--to", "staging", "--color", "never"],
-                Color::Never,
-            ),
-            (&["env", "sync", "--color", "never", "--to"], Color::Never),
             (
                 &[
                     "volume",

@@ -45,7 +45,6 @@ pub(crate) enum Verb {
     Retry,
     Cancel,
     Sync,
-    Take,
     ShutDown,
     Operation(OperationVerb),
 }
@@ -64,7 +63,6 @@ impl Verb {
             Self::Retry => "redeploy",
             Self::Cancel => "cancel",
             Self::Sync => "sync",
-            Self::Take => "take",
             Self::ShutDown => "shutdown",
             Self::Operation(verb) => match verb {
                 OperationVerb::Drain => "drain",
@@ -96,7 +94,6 @@ impl Verb {
             Self::Retry => "retried",
             Self::Cancel => "cancelled",
             Self::Sync => "synced",
-            Self::Take => "taken",
             Self::ShutDown => "shut down",
             Self::Operation(verb) => match verb {
                 OperationVerb::Drain => "drained",
@@ -134,7 +131,6 @@ impl Verb {
             | Self::Retry
             | Self::Cancel
             | Self::Sync
-            | Self::Take
             | Self::ShutDown
             | Self::Operation(
                 OperationVerb::Drain
@@ -158,7 +154,7 @@ impl Verb {
     /// `this deploy to shop/production`, but `this sync into shop/fix`.
     fn toward(self) -> &'static str {
         match self {
-            Self::Sync | Self::Take => "into",
+            Self::Sync => "into",
             Self::Cancel => "in",
             Self::ShutDown => "of",
             Self::Publish | Self::Deploy | Self::Retry | Self::Operation(_) => "to",
@@ -190,7 +186,6 @@ impl Asked {
             (Subject::Diff(_), Some(Command::Admit(Admit::ShutDown(_)))) => Verb::ShutDown,
             (Subject::Diff(_), Some(Command::Cancel(_))) => Verb::Cancel,
             (Subject::Diff(_), Some(Command::Sync(_))) => Verb::Sync,
-            (Subject::Diff(_), Some(Command::Take(_))) => Verb::Take,
             (Subject::Diff(_), Some(Command::Remove(_) | Command::Admit(Admit::Remove(_)))) => {
                 OperationVerb::Remove.into()
             }
@@ -592,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_sync_take_or_shutdown_ask_names_itself_not_a_deploy() {
+    fn a_cancel_sync_or_shutdown_ask_names_itself_not_a_deploy() {
         let asked: Asked = serde_json::from_value(serde_json::json!({
             "approval": "d1",
             "effects": [],
@@ -624,15 +619,10 @@ mod tests {
             (
                 serde_json::json!({
                     "command": "sync", "from": { "environment": "fix" }, "into": production,
-                    "version": "1", "close_after": false,
+                    "rows": [],
                 }),
                 "this sync into shop/production",
                 "synced",
-            ),
-            (
-                serde_json::json!({ "command": "take", "from": "main", "version": "1" }),
-                "this take into shop/production",
-                "taken",
             ),
             (
                 serde_json::json!({

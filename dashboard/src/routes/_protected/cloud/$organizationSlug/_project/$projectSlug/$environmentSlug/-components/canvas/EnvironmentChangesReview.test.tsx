@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Included, RowId } from "@ployz/sdk";
+import type { RowId } from "@ployz/sdk";
 import type { ChangeGroup, ChangeRow } from "#/modules/config-store/store-deployments";
 import { member } from "#/modules/volume-run/volume-run.test-fixture";
 import { placementChanges } from "#/modules/volume-placement/volume-placement";
@@ -35,7 +35,6 @@ const file = (path: string, configFile: NonNullable<ChangeRow["configFile"]>, ex
 const config = (rows: ChangeRow[]): ChangeGroup => ({
   ...nginx, nodeType: "config", nodeId: "sentry", nodeName: "sentry", discardPath: "configs.sentry", lifecycle: "update", restarts: ["web", "worker"], rows,
 });
-const fromProduction = { title: "From production's deploy", description: "fix-api is a Branch of production, so what production deploys arrives here too." };
 
 function review(props: Partial<EnvironmentChangesReviewProps> & Pick<EnvironmentChangesReviewProps, "groups">) {
   const handlers = { onClose: vi.fn(), onDiscardNode: vi.fn(), onDiscardRow: vi.fn(), onSave: vi.fn(), onDiscardAll: vi.fn() };
@@ -152,14 +151,12 @@ describe("Details", () => {
     expect(screen.queryByText(/\{"content":/)).toBeNull();
   });
 
-  it("shows metadata-only edits and restart effects once across origins without adding a change", () => {
+  it("shows metadata-only edits and restart effects once without adding a change", () => {
     const before = { content: "unchanged", mode: "0444", uid: 0, gid: 0 };
-    const arrived = file("arrived.conf", { before, after: before }, { row: "s:files.arrived.conf" as RowId });
+    const other = file("other.conf", { before, after: before });
     const own = file("app.conf", { before, after: { ...before, mode: "0555" } });
-    review({ groups: [config([arrived, own])], originFor: (at) => at === arrived.row ? fromProduction : undefined });
-    const effects = screen.getAllByText("Deploying sentry restarts web and worker.");
-    expect(effects).toHaveLength(1);
-    expect(effects[0]?.closest("section")?.getAttribute("aria-label")).toBe("Your changes");
+    review({ groups: [config([other, own])] });
+    expect(screen.getAllByText("Deploying sentry restarts web and worker.")).toHaveLength(1);
     expect(screen.getByText("2 changes in fix-api, not yet saved.")).toBeTruthy();
     expect(lineOf("app.conf").getAllByText("unchanged")).toHaveLength(2);
     expect(lineOf("app.conf").getByText("Mode 0555")).toBeTruthy();
@@ -226,28 +223,6 @@ describe("Details", () => {
     expect(screen.queryByText(/will be added/u)).toBeNull();
   });
 
-  it("groups what arrived apart from the Environment's own changes, said once in words", () => {
-    const own = row("api.env.LOG_LEVEL", { currentValue: "warn", newValue: "debug" });
-    const arrived = row("api.env.CACHE_TTL", { row: "a:variables.CACHE_TTL" as RowId });
-    review({
-      groups: [api([own, arrived]), { ...nginx, nodeName: "web", discardPath: "web" }],
-      originFor: (at) => at === arrived.row ? fromProduction : undefined,
-    });
-
-    const [mine, theirs] = screen.getAllByRole("region");
-    expect(within(mine as HTMLElement).getByRole("heading").textContent).toBe("Your changes");
-    expect(within(mine as HTMLElement).getByText("LOG_LEVEL")).toBeTruthy();
-    expect(within(mine as HTMLElement).getByText("web · will be added")).toBeTruthy();
-    const incoming = within(theirs as HTMLElement);
-    expect(incoming.getByRole("heading").textContent).toBe("From production's deploy");
-    expect(incoming.getByText(fromProduction.description)).toBeTruthy();
-    expect(incoming.getByText("CACHE_TTL")).toBeTruthy();
-    expect(incoming.queryByText(/^From production$/u)).toBeNull();
-    const line = lineOf("CACHE_TTL");
-    expect(line.getByText("api")).toBeTruthy();
-    expect(line.getByText("300")).toBeTruthy();
-  });
-
   it("shows the value a removal drops and the value an addition brings", () => {
     review({ groups: [api([
       row("api.env.LEGACY_AUTH", { kind: "remove", currentValue: "true", newValue: "" }),
@@ -258,28 +233,9 @@ describe("Details", () => {
     expect(lineOf("FEATURE_SEARCH").getByText("on")).toBeTruthy();
   });
 
-  it("offers Never sync beside Discard in the menu of a change that arrived, and keeps the review open until the Store answers", async () => {
-    const neverSync = vi.fn();
-    const arrived = row("api.env.CACHE_TTL");
-    const test = review({
-      groups: [api([arrived, row("api.replicas", { label: "Replicas", name: "Replicas", variable: false })])], totalChanges: 1,
-      neverSyncFor: (line) => line === arrived ? neverSync : undefined,
-    });
+  it("keeps Discard all and Save in the footer", () => {
+    const test = review({ groups: [api([row("api.env.LOG_LEVEL")])] });
 
-    const own = await menuOf("api Replicas");
-    expect(own.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Discard"]);
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    const items = await menuOf("api Environment variable CACHE_TTL");
-    expect(items.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Discard", "Never sync"]);
-    fireEvent.click(items.getByRole("menuitem", { name: "Never sync" }));
-    expect(neverSync).toHaveBeenCalledOnce();
-    expect(test.onClose).not.toHaveBeenCalled();
-  });
-
-  it("puts a change's note on a second line, and keeps Discard all and Save in the footer", () => {
-    const test = review({ groups: [api([row("api.env.LOG_LEVEL")])], noteFor: () => "production has since set info" });
-
-    expect(lineOf("LOG_LEVEL").getByText("production has since set info")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Discard all" }));
     fireEvent.click(screen.getByRole("button", { name: "Save only" }));
     expect(test.onDiscardAll).toHaveBeenCalledOnce();
@@ -300,39 +256,4 @@ it("asks for the deploy when the Environment needs an owner or admin", () => {
   fireEvent.click(screen.getByRole("button", { name: "Request deploy" }));
   expect(onDeploy).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button", { name: "Deploy changes" })).toBeNull();
-});
-
-describe("Included", () => {
-  const staging: Included = {
-    proposal: "p-staging", source: { kind: "environment", id: "e-staging", name: "staging", live: true },
-    revision: 4, newer: true, changes: 2, sync: "s-1",
-  };
-  const pr: Included = {
-    proposal: "p-pr", source: { kind: "pull_request", repository_id: 1, number: 142, name: "pr-142", environment: "e-pr" },
-    revision: 2, newer: true, changes: 1, sync: "s-2",
-  };
-
-  it("lists each included source with Remove, and Include newer changes once an Environment changed since", async () => {
-    const onRemoveIncluded = vi.fn();
-    const onIncludeNewer = vi.fn();
-    review({ groups: [], totalChanges: 0, canSave: true, included: [staging], onRemoveIncluded, onIncludeNewer });
-
-    const list = within(screen.getByRole("region", { name: "Included" }));
-    expect(list.getByText("staging · 2 changes")).toBeTruthy();
-    expect(list.getByText("staging changed since")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save only" }).hasAttribute("disabled")).toBe(false);
-    fireEvent.click((await menuOf("staging")).getByRole("menuitem", { name: "Include newer changes" }));
-    expect(onIncludeNewer).toHaveBeenCalledWith(staging);
-    fireEvent.click((await menuOf("staging")).getByRole("menuitem", { name: "Remove" }));
-    expect(onRemoveIncluded).toHaveBeenCalledWith(staging);
-  });
-
-  it("offers no Include newer changes once a pull request's preview is gone", async () => {
-    review({ groups: [], totalChanges: 0, canSave: true, included: [{ ...pr, source: { ...pr.source, environment: null } as Included["source"] }],
-      onRemoveIncluded: vi.fn(), onIncludeNewer: vi.fn() });
-
-    const items = await menuOf("pr-142");
-    expect(items.getByRole("menuitem", { name: "Remove" })).toBeTruthy();
-    expect(items.queryByRole("menuitem", { name: "Include newer changes" })).toBeNull();
-  });
 });

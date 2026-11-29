@@ -386,6 +386,10 @@ fn usage_failure(error: clap::Error, tree: &Command) -> Error {
         return Error::exit(0);
     }
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(gone) = env::gone(&error, &args) {
+        crate::ui::init(wants_json, crate::ui::Color::Auto);
+        return gone;
+    }
     let error = withheld_words(
         misplaced_flag(operator::container_column_asked(error, &args), tree, &args),
         tree,

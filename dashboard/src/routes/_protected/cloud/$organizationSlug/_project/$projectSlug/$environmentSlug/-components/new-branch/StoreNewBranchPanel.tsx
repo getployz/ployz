@@ -138,11 +138,11 @@ export function StoreNewBranchPanel({ focus, fix }: { focus: string | null; fix:
         <NameSection name={branchName} onName={setName} error={nameError} addresses={[]} />
         <ServicesSection picking={picking} nameOf={nameOf} target={branchName || "this branch"} who="This branch" />
         <FieldSet>
-          <FieldLegend>After syncing</FieldLegend>
-          <FieldDescription>Otherwise it can close once its changes sync into {parent.name}, and closes after a week idle.</FieldDescription>
+          <FieldLegend>When it goes idle</FieldLegend>
+          <FieldDescription>Otherwise it closes after a week idle.</FieldDescription>
           <Item variant="muted" render={<label htmlFor="branch-keep" />}>
             <ItemMedia><Switch id="branch-keep" checked={keep} onCheckedChange={setKeep} /></ItemMedia>
-            <ItemContent><ItemTitle>Keep it after syncing into {parent.name}</ItemTitle></ItemContent>
+            <ItemContent><ItemTitle>Keep it when it goes idle</ItemTitle></ItemContent>
           </Item>
         </FieldSet>
       </FieldGroup></div>

@@ -451,14 +451,6 @@ impl<'a> Node<'a> {
         }
     }
 
-    pub(crate) fn lineage(self) -> &'a str {
-        match self {
-            Self::Service(service) => &service.lineage_id,
-            Self::Volume(volume) => &volume.resource_lineage_id,
-            Self::Config(config) => &config.resource_lineage_id,
-        }
-    }
-
     pub(crate) fn document(self) -> String {
         match self {
             Self::Service(service) => json_text(service),
@@ -890,23 +882,10 @@ pub(crate) fn save_working_from(
 /// [`validate_and_refresh_working_from`]; only this module makes one.
 pub(crate) struct Checked(());
 
-/// Why a write of Working State skips validation: the document is one the Store
-/// already holds in another place, or one it just wrote.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Reason {
-    /// A publish or discard that ends the draft's proposals.
-    Publish,
-    /// An Inherit sealing a value in a Branch.
-    Inherit,
-}
-
 /// What a write of Working State vouches for.
 pub(crate) enum WorkingWrite {
     /// The document was validated whole just before.
     Validated(Checked),
-    /// Skips validation, for the `Reason`. Still re-runs [`crate::variables::make_generated`]
-    /// and meets the Protected fence.
-    Trusted(Reason),
 }
 
 /// Write `environment` as `write` says, meeting the Protected Environment fence as
@@ -918,10 +897,7 @@ pub(crate) fn write_working(
     write: WorkingWrite,
 ) -> Result<(), RpcError> {
     match write {
-        WorkingWrite::Validated(Checked(()))
-        | WorkingWrite::Trusted(Reason::Publish | Reason::Inherit) => {
-            persist_working(tx, evidence, environment)
-        }
+        WorkingWrite::Validated(Checked(())) => persist_working(tx, evidence, environment),
     }
 }
 
@@ -985,9 +961,7 @@ fn persist_working(
         environment.summary.id.as_str(),
         &before,
         &environment.working,
-    )?;
-    // A row the draft changed is its own now, whatever proposal brought it.
-    crate::branch::release_changed(tx, environment)
+    )
 }
 
 pub(crate) struct ValidatedWorking {
@@ -1186,14 +1160,8 @@ pub(crate) fn ancestors_among(
 
 /// Delete `environment` and everything it owns: its rows go with it.
 pub(crate) fn purge(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<(), RpcError> {
-    // Branch rows, then arrivals, then bases: the order the seal scrub takes them in
-    // under the other side's lock alone. The cascade below would take bases first.
     tx.execute(
         "DELETE FROM config_environment_branch WHERE environment_id = ?1 OR parent_id = ?1",
-        &[environment.as_str().into()],
-    )?;
-    tx.execute(
-        "DELETE FROM config_sync_arrival WHERE environment_id = ?1",
         &[environment.as_str().into()],
     )?;
     ranked::take(Lock::environment(environment));

@@ -156,7 +156,6 @@ in_environment!(
     DetachConfig,
     Edit,
     Discard,
-    crate::NeverSync,
     Publish,
 );
 
@@ -480,38 +479,17 @@ commands! {
         needs EnvironmentCreate
         agent none "No tool works on branches."
         => crate::branch::create_branch(tx, who, c, trusted);
-    /// Sync one Environment's changes into another of its Project: staged there,
-    /// never deleting or deploying.
+    /// Bring the ticked rows of a Compare from one Environment of a Project into
+    /// another: staged there, never removing or deploying.
     Sync(crate::SyncChanges) -> Synced(crate::Synced)
         needs ChangesStage
         agent none "No tool works on branches."
         => crate::branch::sync(tx, who, c, trusted);
-    /// Undo a Sync while what it staged is undeployed and unchanged, or forget the
-    /// offer it made.
-    UndoSync(crate::UndoSync) -> Undone(crate::Undone)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::undo(tx, who, c, trusted);
-    /// Remove a source included in a draft: what it still owns there goes back.
-    RemoveProposal(crate::RemoveProposal) -> Removed(crate::Removed)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::remove_proposal(tx, who, c, trusted);
-    /// Stage the hints a Parent left in an Environment.
-    Take(crate::Take) -> Taken(crate::Taken)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::take(tx, who, c, trusted);
     /// Turn a Branch's Live Node into an Own Copy.
     CopyNode(crate::CopyNode) -> Branch(crate::Branched)
         needs ChangesStage
         agent none "No tool works on branches."
         => crate::branch::copy_node(tx, who, c, trusted);
-    /// Mark rows of an Environment Never sync, or sync them again.
-    NeverSync(crate::NeverSync) -> NeverSynced(crate::NeverSynced)
-        needs ChangesStage
-        agent none "No tool works on branches."
-        => crate::branch::never_sync(tx, who, c);
     /// Keep a Branch, or stop keeping it.
     KeepBranch(crate::KeepBranch) -> Branch(crate::Branched)
         needs ChangesStage
@@ -667,8 +645,6 @@ batch_commands! {
     Edit(Edit);
     /// See [`Command::Discard`].
     Discard(Discard);
-    /// See [`Command::NeverSync`].
-    NeverSync(crate::NeverSync);
 }
 
 impl BatchCommand {
@@ -772,15 +748,8 @@ written! {
     BuildOrder(crate::BuildOrderView),
     /// A region was given a name.
     RegionNamed(crate::Region),
-    /// Changes synced into another Environment.
+    /// Rows synced into another Environment.
     Synced(crate::Synced),
-    Undone(crate::Undone),
-    /// A proposal was removed from its draft, or was gone already.
-    Removed(crate::Removed),
-    /// Hints were staged.
-    Taken(crate::Taken),
-    /// An Environment's settings marked Never sync changed.
-    NeverSynced(crate::NeverSynced),
     /// The Default Environment changed: the Project's Environments after it.
     DefaultEnvironment(crate::EnvironmentsView),
     /// An Environment was protected or unprotected: which, and the Project's Environments after it.
@@ -808,8 +777,6 @@ pub(crate) enum Touched<'a> {
     Config(&'a crate::EnvironmentId),
     /// Whether it is protected, which is no config.
     Protection(&'a crate::EnvironmentId),
-    /// A Branch a Sync closed, which may be gone already.
-    Closed(&'a crate::EnvironmentName),
 }
 
 /// A command's answer, naming every Environment the command touched. A token
@@ -824,7 +791,7 @@ pub(crate) trait Answer {
             .into_iter()
             .find_map(|touched| match touched {
                 Touched::Config(id) => Some(id),
-                Touched::Protection(_) | Touched::Closed(_) => None,
+                Touched::Protection(_) => None,
             })
     }
 }
@@ -872,21 +839,8 @@ touched! {
     crate::RuleView => |it| [Touched::Config(&it.environment.id)];
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
-    crate::Taken => |it| [Touched::Config(&it.into.id)];
-    crate::Undone => |it| [Touched::Config(&it.into.id)];
-    crate::Removed => |it| [Touched::Config(&it.environment.id)];
-    crate::NeverSynced => |it| [Touched::Config(&it.environment.id)];
+    crate::Synced => |it| [Touched::Config(&it.into.id)];
     crate::ProtectedView => |it| [Touched::Protection(&it.environment)];
-}
-
-impl Answer for crate::Synced {
-    fn touched(&self) -> Vec<Touched<'_>> {
-        let mut touched = vec![Touched::Config(&self.into.id)];
-        if self.closing {
-            touched.push(Touched::Closed(&self.from.name));
-        }
-        touched
-    }
 }
 
 impl Answer for Batched {
