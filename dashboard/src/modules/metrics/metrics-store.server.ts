@@ -102,6 +102,56 @@ export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (
   return [...containers, ...scrapes, ...machines];
 });
 
+const serviceUseRow = Schema.Struct({ ...metricRow.fields, namespace: Schema.String, service: Schema.String });
+
+/**
+ * The CPU and memory rows of every Service container on `machine`, each with its Namespace and Service, beside each
+ * Service's scrapes as `readServiceRows` counts them. `namespaces` is the list a caller may read: rows of any other
+ * Namespace are never read, an empty list reads none, and null reads every Namespace.
+ */
+export const readMachineServiceRows = Effect.fn("MetricsStore.machineServiceRows")(function* (
+  organizationId: string, range: StoreRange, machine: string, namespaces: readonly string[] | null,
+) {
+  const listed = (namespaces ?? []).map((namespace, index) => [`readable${index}`, namespace] as const);
+  const readable = namespaces === null ? "" : listed.length === 0 ? "AND 0" : `AND ResourceAttributes['ployz.namespace'] IN (${listed.map(([name]) => `{${name}:String}`).join(", ")})`;
+  const where = `WHERE OrgId = {org:String}
+      AND ResourceAttributes['ployz.machine'] = {machine:String}
+      AND ResourceAttributes['ployz.service.name'] != ''
+      ${readable}
+      AND ${IN_RANGE}`;
+  return yield* queryObserveOrg(organizationId, `
+    SELECT * FROM (
+      SELECT MetricName AS metric,
+        ResourceAttributes['ployz.namespace'] AS namespace,
+        ResourceAttributes['ployz.service.name'] AS service,
+        ResourceAttributes['ployz.machine'] AS machine,
+        ResourceAttributes['container.id'] AS series,
+        '' AS state, '' AS direction, '' AS device, '' AS operation,
+        ${BUCKET} AS bucket,
+        ${SAMPLED_AT} AS sampledAt,
+        ${SAMPLES} AS samples,
+        ${VALUE} AS value
+      FROM otel.otel_metrics_sum
+      ${where}
+        AND MetricName IN ('${SERVICE_METRICS.cpu}', '${SERVICE_METRICS.memory}')
+      GROUP BY metric, namespace, service, machine, series, bucket
+      UNION ALL
+      SELECT '${SCRAPES_METRIC}' AS metric,
+        ResourceAttributes['ployz.namespace'] AS namespace,
+        ResourceAttributes['ployz.service.name'] AS service,
+        ResourceAttributes['ployz.machine'] AS machine,
+        '' AS series, '' AS state, '' AS direction, '' AS device, '' AS operation,
+        ${BUCKET} AS bucket,
+        ${SAMPLED_AT} AS sampledAt,
+        toFloat64(1) AS samples,
+        toFloat64(uniqExact(TimeUnix)) AS value
+      FROM otel.otel_metrics_sum
+      ${where}
+        AND MetricName = '${SERVICE_METRICS.memory}'
+      GROUP BY namespace, service, machine, bucket)
+    ORDER BY bucket`, params({ ...bounds(range), machine, ...Object.fromEntries(listed) }), serviceUseRow);
+});
+
 /**
  * The ZFS IO of the managed Volumes named by their Docker Volume names, one series per Volume and Machine. ployzd
  * names a Volume by its Namespace and the rest of its Docker name on each point.

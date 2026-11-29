@@ -11,7 +11,7 @@ use bollard::models::{
     NetworkingConfig, PortBinding, PortMap, ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
 };
 use ployz_core::{
-    BindPropagation, BindRecursive, ContainerId, ContainerKind, EnvValue, HostBind, MachineGateway,
+    BindPropagation, BindRecursive, ContainerId, ContainerKind, HostBind, MachineGateway,
     MachineId, Namespace, PortPublication, ResolvedServiceSpec, ResolvedServiceVolumeGraph,
     TransportProtocol,
 };
@@ -77,18 +77,6 @@ pub(super) fn ingress_sysctls(
     if kernel_supports_migrate_req {
         sysctls.insert(TCP_MIGRATE_REQ.into(), "1".into());
     }
-}
-
-pub(super) fn holds_sealed(kind: ContainerKind, spec: &ResolvedServiceSpec) -> bool {
-    let hook = spec
-        .pre_deploy
-        .as_ref()
-        .filter(|_| kind == ContainerKind::PreDeployHook);
-    spec.container
-        .environment
-        .values()
-        .chain(hook.into_iter().flat_map(|hook| hook.environment.values()))
-        .any(EnvValue::is_sealed)
 }
 
 /// Which network a new Container is created in.

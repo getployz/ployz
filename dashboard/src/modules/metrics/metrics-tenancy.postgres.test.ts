@@ -6,7 +6,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppConfig } from "#/server/config.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { DISK_METRIC, HOST_METRICS, SERVICE_METRICS, VOLUME_METRICS, hostHistory, serviceHistory } from "./metrics-history";
-import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { serviceUses } from "./metrics-summary";
 
 const execFile = promisify(execFileCallback);
 const docker = (...args: ReadonlyArray<string>) => execFile("docker", args, { maxBuffer: 10 * 1024 * 1024 });
@@ -73,6 +74,12 @@ const ROLL = Math.floor((NOW - 200) / 60) * 60;
 const ROLL_MEMORY = 256;
 const ROLL_MACHINE_MEMORY = 4100;
 
+/** One Server running a Service of two Namespaces, as two Projects on one Server do. */
+const SHARED_MACHINE = "machine-shared";
+const OTHER_NAMESPACE = "blog-production";
+const SHARED_SERVICE = "api";
+const SHARED_MEMORY = { [NAMESPACE]: 300, [OTHER_NAMESPACE]: 700 } as const;
+
 /** Each Organization's CPU counter grows by its own amount, so a leaked row changes the sum. */
 const GROWTH = { "org-a": 10, "org-b": 500 } as const;
 
@@ -126,6 +133,14 @@ async function seed() {
       ResourceAttributes: { "ployz.org": org, "ployz.machine": ROLL_MACHINE }, MetricName: HOST_METRICS.memoryTotal, Attributes: {}, TimeUnix: clickhouseTime(ROLL), Value: total, IsMonotonic: false,
     })),
   ]);
+  // Two Namespaces' Services on one Server, and another Organization's on a Machine of the same id.
+  await insert("otel_metrics_sum", ORGANIZATIONS.flatMap((org) => TIMES.flatMap((time, index) => ([NAMESPACE, OTHER_NAMESPACE] as const).flatMap((namespace) => [
+    { metric: SERVICE_METRICS.memory, value: SHARED_MEMORY[namespace], monotonic: false },
+    { metric: SERVICE_METRICS.cpu, value: 1000 + index * 60e9, monotonic: true },
+  ].map(({ metric, value, monotonic }) => ({
+    ResourceAttributes: { "ployz.org": org, "ployz.machine": SHARED_MACHINE, "ployz.namespace": namespace, "ployz.service.name": SHARED_SERVICE, "container.id": `${org}-${namespace}` },
+    MetricName: metric, Attributes: {}, TimeUnix: clickhouseTime(time), Value: org === "org-b" ? value * 2 : value, IsMonotonic: monotonic,
+  }))))));
   // One replica exiting 1 every 6 s for the last hour, newest 10 s ago.
   await insert("otel_logs", Array.from({ length: LOOP_EVENTS }, (_, index) => ({
     Timestamp: clickhouseTime(NOW - 10 - index * 6), Body: "container exited", ResourceAttributes: { "ployz.org": "org-a", "ployz.machine": FAN_MACHINE },
@@ -233,4 +248,15 @@ it("reads when a Machine or Service last sent a reading, for the session's Organ
   expect(await asOrganization(latestReading("org-b", { namespace: NAMESPACE, service: SERVICE }, since))).toBe(TIMES[1] * 1000);
   expect(await asOrganization(latestReading("org-c", { machine: MACHINE }, since))).toBeNull();
   expect(await asOrganization(latestReading("org-a", { machine: MACHINE }, (NOW - 30) * 1000))).toBeNull();
+}, 60_000);
+
+it("reads a Server's Services in the Namespaces the caller may read alone, and none of another Organization's", async () => {
+  const read = (org: string, namespaces: readonly string[] | null) => asOrganization(readMachineServiceRows(org, range, SHARED_MACHINE, namespaces));
+  const uses = async (namespaces: readonly string[] | null) =>
+    serviceUses(await read("org-a", namespaces), range.window, range.stepMs, false, new Map()).map((use) => [use.namespace, use.service, use.memory, use.cpu]);
+  expect(await uses(null)).toEqual([[OTHER_NAMESPACE, SHARED_SERVICE, 700, 1], [NAMESPACE, SHARED_SERVICE, 300, 1]]);
+  expect(await uses([NAMESPACE])).toEqual([[NAMESPACE, SHARED_SERVICE, 300, 1]]);
+  expect(await read("org-a", [])).toEqual([]);
+  expect(await read("org-a", ["elsewhere"])).toEqual([]);
+  expect(await read("org-c", null)).toEqual([]);
 }, 60_000);

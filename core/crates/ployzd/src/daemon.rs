@@ -44,7 +44,6 @@ use crate::{
     management::{self, ManagementConfig},
     network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
     runtime_unit::UnitSupervision,
-    sealed_compat::LogStore,
 };
 
 mod planes;
@@ -277,8 +276,7 @@ impl Daemon {
                         specs,
                     )
                     .with_sealing_key(config.data_dir.clone())
-                    .with_collector(config.data_dir.clone())
-                    .with_log_store(LogStore::of(config.units)),
+                    .with_collector(config.data_dir.clone()),
                 ),
                 Err(error) => {
                     eprintln!(

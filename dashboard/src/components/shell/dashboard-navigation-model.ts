@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { linkOptions, type RegisteredRouter } from "@tanstack/react-router";
 import { ENVIRONMENT_DEPLOYMENTS_ROUTE_TO, ENVIRONMENT_INDEX_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
 import {
+  ActivityIcon,
   Building2Icon,
   ChartLineIcon,
   CircleUserRoundIcon,
@@ -75,11 +76,12 @@ const environmentPlaces = {
   },
 } satisfies Record<EnvironmentPlace, Destination>;
 
-const organizationPlaceOrder = ["projects", "servers", "organization-settings"] as const;
+const organizationPlaceOrder = ["projects", "servers", "activity", "organization-settings"] as const;
 type OrganizationDestination = (typeof organizationPlaceOrder)[number] | "integrations" | "billing" | "account";
 const organizationDestinations = {
   projects: { label: "Projects", icon: LayoutGridIcon, path: "/cloud/$organizationSlug/~" },
   servers: { label: "Servers", icon: ServerIcon, path: "/cloud/$organizationSlug/~/servers" },
+  activity: { label: "Activity", icon: ActivityIcon, path: "/cloud/$organizationSlug/~/activity" },
   // Not "Settings": that always means an Environment's.
   "organization-settings": { label: "Organization", icon: Building2Icon, path: "/cloud/$organizationSlug/~/settings" },
   integrations: { label: "Integrations", icon: PlugIcon, path: "/cloud/$organizationSlug/~/integrations" },
@@ -226,7 +228,7 @@ function placeSections(
 
 /**
  * The only enumeration of destinations. `places` are the scope's places: the rail's first group and the phone tab
- * bar. On an Environment, `organization` is the way back that the rail adds below them: Projects and Servers.
+ * bar. On an Environment, `organization` is the way back that the rail adds below them: Projects, Servers and Activity.
  */
 export function createDashboardNavigation(
   scope: DashboardScope,

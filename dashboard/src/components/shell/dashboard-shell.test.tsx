@@ -166,7 +166,7 @@ it("puts the logo, the six places, the way back to the organization and the acco
   const { rail } = await show();
   const links = within(rail).getAllByRole("link");
   expect(links.map((link) => link.getAttribute("aria-label") ?? link.textContent)).toEqual(
-    ["Projects", "Architecture", "Pull requests", "Deployments", "Logs", "Analytics", "Settings", "Projects", "Servers"],
+    ["Projects", "Architecture", "Pull requests", "Deployments", "Logs", "Analytics", "Settings", "Projects", "Servers", "Activity"],
   );
   expect(links[0]?.getAttribute("href")).toBe("/cloud/acme/~");
   expect(links[0]?.getAttribute("title")).toBe("Projects");
@@ -280,7 +280,7 @@ it("marks the avatar row as the current place on Account, with no rail entry of 
   expect(within(rail).queryByRole("link", { name: "Account" })).toBeNull();
   // The logo is labelled and Router marks it current under every organization page; place rows are named by their text.
   const places = within(rail).getAllByRole("link").filter((link) => !link.hasAttribute("aria-label"));
-  expect(places.map((link) => link.textContent)).toEqual(["Projects", "Servers", "Organization"]);
+  expect(places.map((link) => link.textContent)).toEqual(["Projects", "Servers", "Activity", "Organization"]);
   expect(places.filter((link) => link.getAttribute("aria-current") === "page")).toEqual([]);
 });
 
@@ -304,13 +304,13 @@ it("holds only Account, organization switching, Theme, Home and Log out in the a
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 });
 
-it("gives organization pages their three places in the rail and the phone tab bar", async () => {
+it("gives organization pages their four places in the rail and the phone tab bar", async () => {
   const { rail } = await show({ scope: "all" });
   expect(within(rail).getAllByRole("link").map((link) => link.getAttribute("aria-label") ?? link.textContent))
-    .toEqual(["Projects", "Projects", "Servers", "Organization"]);
+    .toEqual(["Projects", "Projects", "Servers", "Activity", "Organization"]);
   expect(within(rail).queryByRole("separator")).toBeNull();
   const tabs = screen.getByRole("navigation", { name: "Places" });
-  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Projects", "Servers", "Organization"]);
+  expect(within(tabs).getAllByRole("link").map((link) => link.textContent)).toEqual(["Projects", "Servers", "Activity", "Organization"]);
 });
 
 it("resets its persistent scroll surface when navigating to a different environment page", async () => {

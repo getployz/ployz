@@ -1092,16 +1092,14 @@ impl Client {
             .map_err(RpcError::from)
     }
 
-    /// The one place an `EnsureContainer` is built: it admits `want` first, so no Sealed
-    /// value reaches a Machine that can't keep it sealed, and only then asks `carry`. A
-    /// creation that carries a Free receipt goes only to a Machine that takes one.
+    /// The one place an `EnsureContainer` is built: it asks `carry` for what goes with
+    /// `want`. A creation that carries a Free receipt goes only to a Machine that takes one.
     async fn ensure_request(
         &self,
         target: &MachineTarget,
         mut want: ContainerWant,
         carry: impl AsyncFnOnce(&ContainerWant) -> Carried,
     ) -> Result<EnsureContainerRequest, RpcError> {
-        crate::sealed_compat::admit(self, target, &want).await?;
         let carried = carry(&want).await;
         let rule = carried.rule.map(|kept| {
             // A registry rule's Server pulls the image itself, with the login of what's
