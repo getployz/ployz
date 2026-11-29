@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { SyncVolume } from "#/modules/operations/cli-wire";
 import { OPERATIONS } from "#/modules/operations/operations";
-import { unheld } from "#/modules/operations/operations.server";
+import { knownEnvironmentId, unheld } from "#/modules/operations/operations.server";
 import { refreshMirror } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { approvalCarried, decodeBody, refusedMissing, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse } from "#/server/public-error";
@@ -11,7 +11,8 @@ export const mirrorSyncCliRoutes = {
   "POST volumes/:id/sync": ({ caller, request, id }) =>
     Effect.gen(function* () {
       const body = yield* decodeBody(SyncVolume, request, "A volume sync takes its environment.");
-      const unsynced = unheld(caller, OPERATIONS["volume.sync"].requires, body.environment.environment);
+      const environmentId = yield* knownEnvironmentId(caller.organization.id, body.environment);
+      const unsynced = unheld(caller, OPERATIONS["volume.sync"].requires, environmentId);
       if (unsynced !== null) return cliRefusalResponse(unsynced.refusal);
       const carried = approvalCarried(request);
       if (carried !== null) return carried;

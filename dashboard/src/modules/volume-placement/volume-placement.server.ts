@@ -31,7 +31,7 @@ type Row = typeof volumePlacement.$inferSelect;
 /** One Store call in `organizationId` by the user `by` admits, with what they hold, or by Cloud itself (null). */
 export const callStoreBy = <C extends StoreCall>(organizationId: string, by: Access | null, call: C) => by === null
   ? callStore(organizationId, null, call)
-  : callStore(organizationId, by.userId, call, { approval: "not_required", permissions: by.permissions, environments: by.environments });
+  : callStore(organizationId, by.userId, call, { approval: "not_required", permissions: by.permissions, environment: by.environment });
 
 export type PlacementWrite = { readonly ok: true; readonly placement: PlacementRow } | { readonly ok: false; readonly refusal: StoreRefusal };
 type PlacementDiscard = { readonly ok: true; readonly placement: PlacementRow | null } | { readonly ok: false; readonly refusal: StoreRefusal };

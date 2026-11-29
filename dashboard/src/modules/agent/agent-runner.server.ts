@@ -17,7 +17,7 @@ import { protectorOnly, unprotectAsked } from "#/modules/config-store/protected.
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
-import { type AgentCaller, callerEnvironments, callerPermissions } from "#/modules/identity/actor";
+import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { createProposal, presentProposal, proposalStatus, stageStep } from "#/modules/proposals/proposals.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
@@ -191,7 +191,7 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   }
   const approval = (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
   const call = { operation: "write", command: asked } as const;
-  const stored = yield* callStore(caller.organization.id, caller.userId, call, { approval, asks: approvalAsks(caller.via, asked), permissions: callerPermissions(caller), environments: callerEnvironments(caller) });
+  const stored = yield* callStore(caller.organization.id, caller.userId, call, { approval, asks: approvalAsks(caller.via, asked), permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
   if (!stored.ok && stored.refusal.code === "approval_required") {
     const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
     const linked = proposed === null ? null : linkedOf(proposed);
@@ -258,7 +258,7 @@ const answered = (result: StoreResult<unknown>): Answer =>
 
 const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
-  return secret !== null ? Effect.succeed(answered({ ok: false, refusal: secret })) : callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environments: callerEnvironments(caller) }).pipe(Effect.map((result) => answered(shownTo(caller, call, result))));
+  return secret !== null ? Effect.succeed(answered({ ok: false, refusal: secret })) : callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) }).pipe(Effect.map((result) => answered(shownTo(caller, call, result))));
 };
 
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
@@ -394,7 +394,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
     if ("refused" in unprotect) return done({ ok: false, refusal: unprotect.refused });
     const { asked, command, place } = unprotect;
     if (asked !== null) {
-      const refused = protectorOnly(caller, asked.preview.environment);
+      const refused = protectorOnly(caller, place.environmentId);
       if (refused !== null) return done({ ok: false, refusal: refused });
       const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` });
       if (!gated.ok && gated.asksPerson !== undefined) return done(refusedOrLinked(yield* proposeUnprotect(caller, asked, command, place)));

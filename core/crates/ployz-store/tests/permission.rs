@@ -414,14 +414,12 @@ fn staging() -> EnvironmentRef {
     }
 }
 
-fn deploying_to(environments: &[&str]) -> Trusted {
+const PRODUCTION: &str = "00000000-0000-4000-8000-000000000002";
+const STAGING: &str = "00000000-0000-4000-8000-000000000004";
+
+fn deploying_to(environment: &str) -> Trusted {
     Trusted {
-        environments: Some(
-            environments
-                .iter()
-                .map(|name| EnvironmentName::parse(*name).unwrap())
-                .collect(),
-        ),
+        environment: Some(EnvironmentId::parse(environment).unwrap()),
         ..holding(&[Permission::ChangesStage, Permission::ChangesDeploy])
     }
 }
@@ -432,7 +430,7 @@ fn with_staging() -> (ConfigStore, Actor) {
         .write(
             &who,
             &CreateEnvironment {
-                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000004").unwrap(),
+                id: EnvironmentId::parse(STAGING).unwrap(),
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
@@ -455,28 +453,30 @@ fn a_token_for_one_environment_writes_it_and_is_refused_elsewhere_writing_nothin
                 image: Some("nginx:1".into()),
                 template: None,
             },
-            &deploying_to(&["staging"]),
+            &deploying_to(STAGING),
         )
         .unwrap();
     let before = revision(&store, &who);
     let refused = store
-        .write_trusted(&who, &set_replicas(2), &deploying_to(&["staging"]))
+        .write_trusted(&who, &set_replicas(2), &deploying_to(STAGING))
         .unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
-    assert_eq!(refused.message, "This token can deploy only to staging.");
-    assert_eq!(refused.details, json!({ "environments": ["staging"] }));
+    assert_eq!(
+        refused.message,
+        "This token can deploy only to the Environment it was made for."
+    );
+    assert_eq!(refused.details, json!({ "environment": STAGING }));
     assert_eq!(revision(&store, &who), before);
     let refused = store
-        .write_trusted(&who, &deploy_production(1), &deploying_to(&["staging"]))
+        .write_trusted(&who, &deploy_production(1), &deploying_to(STAGING))
         .unwrap_err();
-    assert_eq!(refused.message, "This token can deploy only to staging.");
+    assert_eq!(
+        refused.message,
+        "This token can deploy only to the Environment it was made for."
+    );
     assert_eq!(revision(&store, &who), before);
     store
-        .write_trusted(
-            &who,
-            &set_replicas(2),
-            &deploying_to(&["production", "staging"]),
-        )
+        .write_trusted(&who, &set_replicas(2), &deploying_to(PRODUCTION))
         .unwrap();
     assert_eq!(revision(&store, &who), before + 1);
 }
@@ -489,33 +489,82 @@ fn a_token_for_an_environment_cannot_write_what_belongs_to_none() {
             &who,
             &SetBuildOrder { build_order: None },
             &Trusted {
-                environments: Some([EnvironmentName::parse("staging").unwrap()].into()),
+                environment: Some(EnvironmentId::parse(STAGING).unwrap()),
                 ..Trusted::default()
             },
         )
         .unwrap_err();
-    assert_eq!(refused.message, "This token can deploy only to staging.");
+    assert_eq!(
+        refused.message,
+        "This token can deploy only to the Environment it was made for."
+    );
+}
+
+#[test]
+fn a_token_for_one_projects_production_writes_no_other_projects_production() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateProject {
+                id: ProjectId::parse("00000000-0000-4000-8000-000000000020").unwrap(),
+                name: ProjectName::parse("blog").unwrap(),
+                default_environment: EnvironmentId::parse("00000000-0000-4000-8000-000000000021")
+                    .unwrap(),
+                region: None,
+            },
+        )
+        .unwrap();
+    let blog = EnvironmentRef {
+        project: Some(ProjectName::parse("blog").unwrap()),
+        environment: Some(EnvironmentName::parse("production").unwrap()),
+    };
+    let create = CreateService {
+        id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000022").unwrap(),
+        environment: blog.clone(),
+        name: ServiceName::parse("web").unwrap(),
+        image: Some("nginx:1".into()),
+        template: None,
+    };
+    let refused = store
+        .write_trusted(&who, &create, &deploying_to(PRODUCTION))
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let Admit::Deploy(deploy) = deploy_production(1) else {
+        unreachable!()
+    };
+    let deploy = Admit::Deploy(Deploy {
+        environment: blog,
+        ..deploy
+    });
+    let refused = store
+        .write_trusted(&who, &deploy, &deploying_to(PRODUCTION))
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+
+    store
+        .write_trusted(
+            &who,
+            &create,
+            &deploying_to("00000000-0000-4000-8000-000000000021"),
+        )
+        .unwrap();
 }
 
 /// `command`, sent as Cloud sends it, by a token holding every permission but
-/// limited to `environments`.
+/// limited to the Environment `environment`.
 fn send(
     store: &ConfigStore,
     who: &Actor,
     command: serde_json::Value,
-    environments: &[&str],
+    environment: &str,
 ) -> Result<ployz_store::Written, RpcError> {
     let command = Command::decode(command).unwrap();
     store.write_trusted(
         who,
         &command,
         &Trusted {
-            environments: Some(
-                environments
-                    .iter()
-                    .map(|name| EnvironmentName::parse(*name).unwrap())
-                    .collect(),
-            ),
+            environment: Some(EnvironmentId::parse(environment).unwrap()),
             ..holding(Permission::ALL)
         },
     )
@@ -525,7 +574,7 @@ fn outside_staging(refused: Result<ployz_store::Written, RpcError>, command: &st
     let refused = refused.expect_err(command);
     assert_eq!(refused.code.as_str(), "forbidden", "{command}: {refused:?}");
     assert_eq!(
-        refused.message, "This token can deploy only to staging.",
+        refused.message, "This token can deploy only to the Environment it was made for.",
         "{command}"
     );
 }
@@ -541,7 +590,8 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
             .insert("environment".into(), production.clone());
         command
     };
-    // Each lands, in order, once the token names production too.
+    // Each lands, in order, for a token made for production (qa for the one creating it).
+    const QA: &str = "00000000-0000-4000-8000-000000000015";
     let writes = [
         at(
             json!({ "command": "create_service", "id": "00000000-0000-4000-8000-000000000010", "name": "api", "image": "nginx:1" }),
@@ -580,25 +630,28 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
         ] })),
         at(json!({ "command": "publish", "id": "00000000-0000-4000-8000-000000000014" })),
         at(json!({ "command": "set_environment_protected", "protected": true })),
-        json!({ "command": "create_environment", "id": "00000000-0000-4000-8000-000000000015", "name": "qa" }),
+        json!({ "command": "create_environment", "id": QA, "name": "qa" }),
     ];
     for command in writes {
         let name = command.get("command").unwrap().to_string();
-        outside_staging(send(&store, &who, command.clone(), &["staging"]), &name);
-        send(&store, &who, command, &["production", "qa"])
-            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let own = if name == "\"create_environment\"" {
+            QA
+        } else {
+            PRODUCTION
+        };
+        outside_staging(send(&store, &who, command.clone(), STAGING), &name);
+        send(&store, &who, command, own).unwrap_or_else(|error| panic!("{name}: {error:?}"));
     }
 
     let deploy = serde_json::to_value(Command::Admit(deploy_production(1))).unwrap();
-    outside_staging(send(&store, &who, deploy.clone(), &["staging"]), "admit");
-    let Ok(ployz_store::Written::Deployment(deployment)) =
-        send(&store, &who, deploy, &["production"])
+    outside_staging(send(&store, &who, deploy.clone(), STAGING), "admit");
+    let Ok(ployz_store::Written::Deployment(deployment)) = send(&store, &who, deploy, PRODUCTION)
     else {
         panic!("a Deploy answers its Deployment");
     };
     for command in ["start", "cancel"] {
         let sent = json!({ "command": command, "deployment": deployment.id });
-        outside_staging(send(&store, &who, sent, &["staging"]), command);
+        outside_staging(send(&store, &who, sent, STAGING), command);
     }
 
     // What names no Environment is refused to every token limited to some.
@@ -610,8 +663,8 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
     ];
     for command in unnamed {
         let name = command.get("command").unwrap().to_string();
-        outside_staging(send(&store, &who, command.clone(), &["staging"]), &name);
-        let refused = send(&store, &who, command, &["production", "staging"]).expect_err(&name);
+        outside_staging(send(&store, &who, command.clone(), STAGING), &name);
+        let refused = send(&store, &who, command, PRODUCTION).expect_err(&name);
         assert_eq!(refused.code.as_str(), "forbidden", "{name}: {refused:?}");
     }
 }

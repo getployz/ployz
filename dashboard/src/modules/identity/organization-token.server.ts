@@ -1,14 +1,14 @@
 import "@tanstack/react-start/server-only";
 import { randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
-import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, like, notLike, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { type Caller, callerCan, type TokenKind } from "#/modules/identity/actor";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
-import { FULL_GRANT, grantLabel, presetGrant, type TokenGrant, type TokenPreset } from "#/modules/identity/token-grant";
+import { type BoundPreset, FULL_GRANT, grantLabel, presetGrant, type TokenGrant, type TokenPreset } from "#/modules/identity/token-grant";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
 import { DAY_MS } from "#/lib/time-range";
@@ -55,7 +55,7 @@ export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint"
     .values({
       ...row,
       permissions: grant.permissions === null ? null : [...grant.permissions],
-      environments: grant.environments === null ? null : [...grant.environments],
+      environmentId: grant.environment,
       secretHash: hashOrganizationTokenSecret(secret),
     })
     .returning({ id: organizationToken.id, kind: organizationToken.kind, expiresAt: organizationToken.expiresAt });
@@ -66,7 +66,7 @@ export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint"
 /** Makes a token in the Caller's Organization acting as the Caller. The secret is returned here and never again. */
 export const createOrganizationToken = Effect.fn("OrganizationToken.create")(function* (
   caller: Caller,
-  input: { readonly name: string; readonly expiresInDays: number; readonly kind?: TokenKind; readonly preset?: TokenPreset },
+  input: { readonly name: string; readonly expiresInDays: number; readonly kind?: TokenKind; readonly preset?: BoundPreset; readonly place?: string },
 ) {
   yield* requireClaimed(caller.organization.id, "mint_token");
   yield* requireSignedIn(caller);
@@ -85,33 +85,55 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
     kind: minted.kind,
     organization: caller.organization.slug,
     expires_at: minted.expiresAt.toISOString(),
-    scope: grantLabel(grant),
+    scope: grantLabel(grant, "you", input.place),
     secret: minted.secret,
   };
 });
 
 /**
- * A Deploy token's Environment, refused when no Project in the Organization has one by that name, or when one by that
- * name is Protected and the Caller can't protect it: the token would deploy where its maker only asks.
+ * A Deploy token's one Environment, by ID: the Environment with that name in the Project the request names, or in the
+ * only Project that has one. Refused when none has it, when several do and no Project is named, or when it is Protected
+ * and the Caller can't protect it: the token would deploy where its maker only asks.
  */
 export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(function* (caller: Caller, preset: TokenPreset) {
-  if (preset.preset !== "deploy") return preset;
+  if (preset.preset !== "deploy") return { preset };
   const { projects } = yield* readStore(caller.organization.id, { query: "projects" });
-  const named = projects.filter((project) => project.environments.includes(preset.environment));
-  if (named.length === 0) {
-    return yield* new Validation({ message: `No Project here has an Environment named ${preset.environment}.`, userFacing: true });
+  const named = projects.filter((project) =>
+    project.environments.includes(preset.environment) && (preset.project === undefined || project.name === preset.project));
+  const [project] = named;
+  if (project === undefined) {
+    const where = preset.project === undefined ? "No Project here has an" : `${preset.project} has no`;
+    return yield* new Validation({ message: `${where} Environment named ${preset.environment}.`, userFacing: true });
   }
-  if (callerCan(caller, "environments:protect")) return preset;
-  for (const project of named) {
-    const { environments } = yield* readStore(caller.organization.id, { query: "environments", project: project.name });
-    if (environments.some((environment) => environment.name === preset.environment && environment.protected)) {
-      return yield* new Validation({
-        message: `${preset.environment} is Protected; only an owner or admin can make a Deploy token for it.`,
-        userFacing: true,
-      });
-    }
+  if (named.length > 1) {
+    return yield* new Validation({
+      message: `Several Projects have an Environment named ${preset.environment}; pass \`--project\` to pick one.`,
+      userFacing: true,
+    });
   }
-  return preset;
+  const { environments } = yield* readStore(caller.organization.id, { query: "environments", project: project.name });
+  const environment = environments.find((listed) => listed.name === preset.environment);
+  if (environment === undefined) {
+    return yield* new Validation({ message: `${project.name} has no Environment named ${preset.environment}.`, userFacing: true });
+  }
+  if (environment.protected && !callerCan(caller, "environments:protect")) {
+    return yield* new Validation({
+      message: `${project.name}/${preset.environment} is Protected; only an owner or admin can make a Deploy token for it.`,
+      userFacing: true,
+    });
+  }
+  return { preset: { preset: "deploy", environmentId: environment.id } as const, place: `${project.name}/${preset.environment}` };
+});
+
+/** Each Environment's place as PROJECT/ENV, by ID, read from the Config Store's rows; a deleted one is left out. */
+const placesOf = Effect.fn("OrganizationToken.placesOf")(function* (organizationId: string, ids: ReadonlyArray<string>) {
+  if (ids.length === 0) return new Map<string, string>();
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.execute<{ id: string; project: string; environment: string }>(sql`
+    select e.id, p.name as project, e.name as environment
+    from config_environment e join config_project p on p.id = e.project_id
+    where e.organization_id = ${organizationId} and e.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`, "objects");
+  return new Map(rows.map((row) => [row.id, `${row.project}/${row.environment}`]));
 });
 
 /** Owners and admins reach every token in the Organization; anyone else only their own. */
@@ -135,13 +157,14 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
       createdAt: organizationToken.createdAt,
       expiresAt: organizationToken.expiresAt,
       permissions: organizationToken.permissions,
-      environments: organizationToken.environments,
+      environmentId: organizationToken.environmentId,
       owner: { id: user.id, name: user.name, email: user.email },
     })
     .from(organizationToken)
     .innerJoin(user, eq(user.id, organizationToken.userId))
     .where(tokensReachableBy(caller))
     .orderBy(asc(organizationToken.createdAt), asc(organizationToken.id));
+  const places = yield* placesOf(caller.organization.id, tokens.flatMap((token) => token.environmentId === null ? [] : [token.environmentId]));
   const devices = yield* database.drizzle
     .select({ id: session.id, createdAt: session.createdAt, expiresAt: session.expiresAt })
     .from(session)
@@ -158,7 +181,11 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
         id: token.id,
         name: token.name,
         kind: token.kind,
-        scope: grantLabel({ permissions: token.permissions, environments: token.environments }, you ? "you" : printable(token.owner.name || token.owner.email)),
+        scope: grantLabel(
+          { permissions: token.permissions, environment: token.environmentId },
+          you ? "you" : printable(token.owner.name || token.owner.email),
+          token.environmentId === null ? undefined : places.get(token.environmentId),
+        ),
         owner: { ...token.owner, you },
         created_at: token.createdAt.toISOString(),
         expires_at: token.expiresAt.toISOString(),

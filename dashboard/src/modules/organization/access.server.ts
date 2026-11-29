@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { and, eq } from "drizzle-orm";
 import { Context, Effect, Layer } from "effect";
-import { type Actor, type Caller, callerEnvironments, callerOrSupportCan } from "#/modules/identity/actor";
-import { FULL_GRANT, granted, outsideEnvironments, type TokenGrant } from "#/modules/identity/token-grant";
+import { type Actor, type Caller, callerEnvironment, callerOrSupportCan } from "#/modules/identity/actor";
+import { FULL_GRANT, granted, OUTSIDE_ENVIRONMENT, type TokenGrant } from "#/modules/identity/token-grant";
 import { member, organization } from "#/modules/organization/tables";
 import { organizationSupportAccess } from "#/modules/support-access/tables";
 import { Auth } from "#/modules/identity/auth.server";
@@ -14,8 +14,8 @@ import { can, type MemberRole, type Permission, permissionsOf, refusalFor, reads
 
 type OrganizationRef = { readonly id: string; readonly slug: string };
 
-/** What an Access may do: its role's permissions narrowed by a token's grant, and the Environments it may write, if limited. */
-type Held = { readonly permissions: Permission[]; readonly environments: string[] | undefined };
+/** What an Access may do: its role's permissions narrowed by a token's grant, and the one Environment it may write by ID, if limited. */
+type Held = { readonly permissions: Permission[]; readonly environment: string | undefined };
 
 /**
  * A member acting in their Organization, or Ployz support in one that allows it, under the staff member's own user id.
@@ -35,20 +35,20 @@ type AccessFacts = {
 };
 
 /**
- * Where a use of a permission lands, which a token's Environments must cover: `reads` touch none; `store` writes are
- * held to them by the Store; an `environment` write needs that Environment; an `organization` write lands in none, so
- * a token limited to Environments may not make it. A permission that isn't a read lands in the Organization unless its
- * writer names an Environment.
+ * Where a use of a permission lands, which a token's Environment must cover: `reads` touch none; `store` writes are
+ * held to it by the Store; an `environment` write needs that Environment, by ID; an `organization` write lands in
+ * none, so a token limited to an Environment may not make it. A permission that isn't a read lands in the Organization
+ * unless its writer names an Environment.
  */
 export type Lands = "reads" | "store" | "organization" | { readonly environment: string };
 
 const landsOf = (permission: Permission): Lands => reads(permission) ? "reads" : "organization";
 
-/** Why a token limited to `environments` may not make a use that `lands` there, or null when it may. */
-export const beyondEnvironments = (environments: ReadonlyArray<string> | undefined, lands: Lands) => {
-  if (environments === undefined || lands === "reads" || lands === "store") return null;
-  if (lands !== "organization" && environments.includes(lands.environment)) return null;
-  return outsideEnvironments(environments);
+/** Why a token limited to Environment `environment` (an ID) may not make a use that `lands` there, or null when it may. */
+export const beyondEnvironment = (environment: string | undefined, lands: Lands) => {
+  if (environment === undefined || lands === "reads" || lands === "store") return null;
+  if (lands !== "organization" && lands.environment === environment) return null;
+  return OUTSIDE_ENVIRONMENT;
 };
 
 type Refused = { readonly kind: "forbidden"; readonly permission: Permission; readonly message: string };
@@ -72,10 +72,10 @@ export const admit = (input: {
     if (!can(role, permission)) return { kind: "forbidden", permission, message: refusalOf(permission, "role") };
     const permissions = granted(permissionsOf(role), grant);
     if (!permissions.includes(permission)) return { kind: "forbidden", permission, message: refusalOf(permission, "grant") };
-    const environments = grant.environments === null ? undefined : [...grant.environments];
-    const beyond = beyondEnvironments(environments, lands);
+    const environment = grant.environment ?? undefined;
+    const beyond = beyondEnvironment(environment, lands);
     if (beyond !== null) return { kind: "forbidden", permission, message: beyond };
-    return { permissions, environments };
+    return { permissions, environment };
   };
   if (facts.role !== null) {
     const held = hold(facts.role);
@@ -109,7 +109,7 @@ export const lacksPermission = (caller: Holder, permission: Permission) => {
  */
 export const lacks = (caller: Holder, permission: Permission, lands: Lands = landsOf(permission)) =>
   lacksPermission(caller, permission)
-    ?? beyondEnvironments(caller.credential === undefined ? undefined : callerEnvironments({ credential: caller.credential }), lands);
+    ?? beyondEnvironment(caller.credential === undefined ? undefined : callerEnvironment({ credential: caller.credential }), lands);
 
 type SupportStaffService = {
   /** Whether this Cloud has any support staff, so the setting means something. */

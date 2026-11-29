@@ -273,7 +273,7 @@ shows each server's newest 200 lines at most, with sealed variables scrubbed, an
 `--until`, `--machine` or a container name. Name the environment with `--project` and `--env`
 if the directory isn't linked. A server that doesn't answer Ployz Cloud is named, and the command
 exits 3, as it does when Ployz reads your servers itself. A `deploy` token reads only its own environment, so
-`ployz logs --env production` with a staging token fails with `This token can deploy only to staging.`,
+`ployz logs --env production` with a staging token fails with `This token can deploy only to the Environment it was made for.`,
 even before anything is deployed to production. See
 [Reach a server from the CLI](../servers/manage-servers.md#reach-a-server-from-the-cli).
 
@@ -356,8 +356,8 @@ connect another. `ployz github disconnect <login>` disconnects one from this org
 CI jobs and scripts sign in with a token instead of a browser. Set it as `PLOYZ_TOKEN`:
 
 ```sh
-# On your computer: make a token that can deploy only to staging. It's shown once, so copy it.
-ployz token new ci --preset deploy --env staging
+# On your computer: make a token that can deploy only to my-app's staging. It's shown once, so copy it.
+ployz token new ci --preset deploy --env staging --project my-app
 
 # In CI, with the token stored as the secret PLOYZ_TOKEN
 ployz up --project my-app --env staging
@@ -380,12 +380,12 @@ A token acts as you in this organization, narrowed by its preset:
 | ------ | -------------- |
 | `full` (the default) | Everything you can, and it follows your role if it changes. |
 | `read` | Read what you can read. It can't change anything. |
-| `deploy` | Read what you can, and stage and deploy changes to the one Environment `--env` names, in any project. That Environment must already exist in one of your projects. If it's Protected, only an owner or admin can make one. |
+| `deploy` | Read what you can, and stage and deploy changes to the one Environment `--env` names in the project `--project` names. You can leave out `--project` when only one project has an Environment by that name. Renaming the Environment keeps the token on it, and no other project's Environment of the same name is reachable. If it's Protected, only an owner or admin can make one. |
 
 A deploy token that tries to change another Environment is refused and nothing changes. With the token above, `ployz up --project my-app --env production`
-fails with `This token can deploy only to staging.` A token refused for its preset names what it lacks, such as
+fails with `This token can deploy only to the Environment it was made for.` A token refused for its preset names what it lacks, such as
 `This token's grant doesn't include servers:shell.` A token never does more than your role allows. Tokens made before presets existed
-are `full`. You can also make, see and revoke tokens under **Organization → Tokens** in the
+are `full`. Deploy tokens made before they named their project were revoked; make a new one. You can also make, see and revoke tokens under **Organization → Tokens** in the
 dashboard.
 
 Whoever holds a `full` token can deploy and run commands in your services. A token expires after 90 days unless you pass `--expires-in` (1 to 365 days), and stops

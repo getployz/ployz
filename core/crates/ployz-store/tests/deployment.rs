@@ -6707,12 +6707,17 @@ fn a_token_outside_its_environments_is_refused_before_a_human_is_asked() {
     let staging = Trusted {
         approval: Approval::Required,
         asks: Asks::EveryDeploy,
-        environments: Some([ployz_store::EnvironmentName::parse("staging").unwrap()].into()),
+        environment: Some(
+            ployz_store::EnvironmentId::parse("00000000-0000-4000-8000-000000000099").unwrap(),
+        ),
         ..Trusted::default()
     };
     let deploy = deploy_trusted(&store, &who, 3, &staging).unwrap_err();
     assert_eq!(deploy.code.as_str(), "forbidden", "{deploy:?}");
-    assert_eq!(deploy.message, "This token can deploy only to staging.");
+    assert_eq!(
+        deploy.message,
+        "This token can deploy only to the Environment it was made for."
+    );
     let retry = store
         .write_trusted(
             &who,
@@ -6729,7 +6734,10 @@ fn a_token_outside_its_environments_is_refused_before_a_human_is_asked() {
         )
         .unwrap_err();
     assert_eq!(retry.code.as_str(), "forbidden", "{retry:?}");
-    assert_eq!(retry.message, "This token can deploy only to staging.");
+    assert_eq!(
+        retry.message,
+        "This token can deploy only to the Environment it was made for."
+    );
 }
 
 #[test]

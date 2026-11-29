@@ -1958,7 +1958,7 @@ fn a_token_for_another_environment_is_refused_before_anyone_is_asked() {
     deploy(&store, &system, "production", 1, &["web", "db"]);
     let (owner, trusted) = person(&system, true, Approval::Required);
     let staging_only = Trusted {
-        environments: Some([EnvironmentName::parse("staging").unwrap()].into()),
+        environment: Some(EnvironmentId::parse(uuid(6)).unwrap()),
         ..trusted
     };
 
@@ -1970,7 +1970,10 @@ fn a_token_for_another_environment_is_refused_before_anyone_is_asked() {
         &staging_only,
     ));
     assert_eq!(refused.code, RpcErrorCode::from("forbidden"));
-    assert_eq!(refused.message, "This token can deploy only to staging.");
+    assert_eq!(
+        refused.message,
+        "This token can deploy only to the Environment it was made for."
+    );
 }
 
 #[test]
