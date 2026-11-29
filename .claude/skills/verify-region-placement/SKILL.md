@@ -82,7 +82,7 @@ The shipped planner breaks six properties. Each has a schedule test, and its sce
 
 6. **A Service waits on a region its running replica already meets** (new, `a_one_count_waits_on_a_region_its_replica_meets`). In Volume, api runs its one count in fsn on `one`, which holds `data`. `one` stops taking new starts. The Deploy reads "api waits: one takes no services", naming fsn, while fsn's replica runs up to date. Counted `{"fsn":1}`, the same world plans nothing. One count goes through `eligible_machines`, which drops `one`, before `Spread::hold` could keep the replica. Plain reaches it with one count in syd and `two` declining. Shared reaches it with counts by region too, through the shared Volume's reservation.
 
-A seventh gap, a Service with one count and no Environment region whose every Server takes no services failing the whole Deploy, went with Any region (#ops-16): every Environment is in a region, so that case is a `RegionUnmatched` Wait. `PLAN_FAILS` is now reached only in Plain, with every Server removed, and Volume lists it as unreached.
+A seventh gap, a Service with one count and no Environment region whose every Server takes no services failing the whole Deploy, went with Any region (#4774): every Environment is in a region, so that case is a `RegionUnmatched` Wait. `PLAN_FAILS` is now reached only in Plain, with every Server removed, and Volume lists it as unreached.
 
 ## Read a counterexample
 
