@@ -3,8 +3,9 @@ import type { JsonValue } from "@ployz/sdk";
 import { Effect, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
-import type { OperationAsked } from "#/modules/operations/asked";
-import { gateOperation, olderApproval } from "#/modules/operations/gate.server";
+import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
+import { gateOperation, olderApproval, operationDigest } from "#/modules/operations/gate.server";
+import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import type { Caller } from "#/modules/identity/actor";
@@ -150,6 +151,16 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       if (gate !== "never") {
         const asked = yield* gate.asked(caller, decoded.success);
         const gated = yield* gateOperation(caller, call.approved, { ployz: `ployz ${def.path.join(" ")}`, ...asked });
+        // An agent's call that needs a person waits in a proposal holding it, in no Environment, as every published write lands.
+        if (!gated.ok && gated.asksPerson !== undefined) {
+          return { ok: false, refusal: yield* proposeCall(caller, null, {
+            verb: "call",
+            call: { command: def.name, input: fields },
+            title: operationTitle(asked.verb, asked.name),
+            effects: asked.effects,
+            digest: operationDigest(asked),
+          }) } as const;
+        }
         if (!gated.ok) return gated;
       }
       started = true;

@@ -1,4 +1,4 @@
-import type { ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { Act, ConfigCommand, DestructiveEffect, JsonValue, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { destroyedLine, type StoreReview } from "#/modules/deploy-approval/review";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 
@@ -36,9 +36,28 @@ export type DeployStep = {
   readonly deploy: { readonly command: AdmitDeploy; readonly asked: string; readonly review?: DeployReview; readonly filled?: number };
 };
 
-export type ProposalStep = ServiceStep | DeployStep;
+/**
+ * One call an agent made that needs a person, held as it was asked so that approving it runs exactly that call: a Cloud
+ * operation, a published command or a Store write. `digest` is the plan the person approves, Cloud's operation digest
+ * or the Store's `version:digest`: the call runs only while its plan still has that digest. `title` and `effects` are
+ * what the card shows. `protected` marks one asked in a Protected Environment, which only someone who can protect it
+ * approves. `started` is set once Cloud took it.
+ */
+export type CallStep = {
+  readonly verb: "call";
+  readonly call: { readonly act: Omit<Act, "attempt"> } | { readonly command: string; readonly input: JsonValue } | { readonly write: ConfigCommand };
+  readonly title: string;
+  readonly effects: readonly DestructiveEffect[];
+  readonly digest: string;
+  readonly protected?: true;
+  readonly started?: true;
+};
+
+export type ProposalStep = ServiceStep | DeployStep | CallStep;
 
 export const isDeploy = (step: ProposalStep): step is DeployStep => step.verb === "deploy";
+
+export const isCall = (step: ProposalStep): step is CallStep => step.verb === "call";
 
 /** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */
 export const DEPLOY_MOVED = "This deploy changed since it was asked for. Ask again.";
@@ -46,8 +65,11 @@ export const DEPLOY_MOVED = "This deploy changed since it was asked for. Ask aga
 /** Why a proposal's steps stopped before they all ran: the step that didn't start, and why. */
 export type ProposalHalt = { readonly index: number; readonly reason: string };
 
-/** Where one step stands: its run's state, waiting for an earlier step, or never run because an earlier one failed. */
-export type StepProgress = "accepted" | "running" | "done" | "failed" | "unknown" | "waiting" | "not_run";
+/**
+ * Where one step stands: its run's state, waiting for an earlier step, or never run because an earlier one failed. A
+ * call's operation is `started` once Cloud took it, and goes on as its own run.
+ */
+export type StepProgress = "accepted" | "running" | "done" | "failed" | "unknown" | "waiting" | "not_run" | "started";
 
 const VERBS = { restart: "Restart", stop: "Stop", start: "Start" } as const satisfies Record<ServiceVerb, string>;
 
@@ -61,14 +83,22 @@ export const stepName = (step: Pick<ServiceStep, "service" | "runtime">) =>
 /** What a step's Deploy ships: the Services it names, or every one. */
 const shipped = ({ deploy }: DeployStep) => (deploy.command.services ?? []).join(", ") || "all services";
 
-/** A step as its card line reads: `Stop web`, `Stop web on fra-1`, or `Deploy web, api`. */
+/** A step as its card line reads: `Stop web`, `Stop web on fra-1`, `Deploy web, api`, or a call's own title, `Forget fra-1`. */
 export const stepTitle = (step: ProposalStep) =>
-  isDeploy(step) ? `Deploy ${shipped(step)}` : `${VERBS[step.verb]} ${stepName(step)}${step.only === null ? "" : ` on ${step.only.name}`}`;
+  isDeploy(step) ? `Deploy ${shipped(step)}`
+  : isCall(step) ? step.title
+  : `${VERBS[step.verb]} ${stepName(step)}${step.only === null ? "" : ` on ${step.only.name}`}`;
 
-/** The Service a step acts on, for the lines that list it: a Deploy names what it ships. */
-export const stepService = (step: ProposalStep) => (isDeploy(step) ? shipped(step) : step.service);
+/** The Service a step acts on, for the lines that list it: a Deploy names what it ships, and a call has none. */
+export const stepService = (step: ProposalStep) => (isDeploy(step) ? shipped(step) : isCall(step) ? null : step.service);
 
-/** What a step takes away while it runs, as the card's Destroys list words it; null for a start, and for a Deploy, whose page lists it. */
-export const stepLoss = (step: ProposalStep) =>
-  isDeploy(step) || step.verb === "start" ? null
-  : destroyedLine({ kind: step.verb === "stop" ? "stops_service" : "restarts_service", name: stepName(step), node: "", path: "" });
+/**
+ * What a step takes away, as the card's Destroys list words it: nothing for a start, nor for a Deploy, whose page lists
+ * it. A Save destroys nothing itself, so its lines say the next Deploy does.
+ */
+export const stepLosses = (step: ProposalStep) => {
+  if (isDeploy(step)) return [];
+  if (isCall(step)) return step.effects.map((effect) => destroyedLine(effect, "write" in step.call ? step.call.write.command : undefined));
+  if (step.verb === "start") return [];
+  return [destroyedLine({ kind: step.verb === "stop" ? "stops_service" : "restarts_service", name: stepName(step), node: "", path: "" })];
+};

@@ -11,6 +11,7 @@ import { protector, protectorOnly, unprotectAsked } from "#/modules/config-store
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { isProtectedAsk, StoreCommand, StoreQuery, StoreSealingTargets, type StoreCall } from "#/modules/config-store/store.contract";
 import { receiveUpload } from "#/modules/config-store/upload.server";
+import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironments, callerPermissions } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { lacks } from "#/modules/organization/access.server";
@@ -96,6 +97,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     const refused = protectorOnly(caller, unprotect.asked.preview.environment);
     if (refused !== null) return cliRefusalResponse(refused);
     const gated = yield* gateOperation(caller, named, unprotect.asked);
+    if (!gated.ok && gated.asksPerson !== undefined) return cliRefusalResponse(yield* proposeUnprotect(caller, unprotect.asked, unprotect.command, unprotect.place));
     if (!gated.ok) return cliRefusalResponse(gated.refusal);
   }
   const approval: ConfigTrusted["approval"] = asks && (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
@@ -112,7 +114,8 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   const yes = named === null || unprotect?.asked ? approval : { approved: named };
   const result = yield* callStore(caller.organization.id, caller.userId, sent, gate(yes));
   if (!result.ok && result.refusal.code === "approval_required") {
-    if (byAgent && call.operation === "write") return cliRefusalResponse(needsPerson(call.command, result.refusal));
+    // An agent's write that needs a person waits in a proposal holding it, which the refusal links.
+    if (byAgent && call.operation === "write") return cliRefusalResponse((yield* proposeStoreWrite(caller, call.command, result.refusal)) ?? needsPerson(call.command, result.refusal));
     if (isProtectedAsk(result.refusal)) return cliRefusalResponse(refusal("forbidden", OWNER_OR_ADMIN, { protected: true }));
   }
   if (result.ok) {

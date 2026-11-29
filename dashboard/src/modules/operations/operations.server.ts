@@ -1,10 +1,10 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { AcceptedLoss, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { Effect } from "effect";
-import type { OperationAsked } from "#/modules/operations/asked";
-import { agentRefusal, gateOperation, hasApprover, olderApproval, operationDigest } from "#/modules/operations/gate.server";
-import { proposeServiceAct } from "#/modules/proposals/proposal-link.server";
+import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
+import { gateOperation, olderApproval, operationDigest, hasApprover } from "#/modules/operations/gate.server";
+import { proposeCall, type ProposalPlace, proposeServiceAct } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironments, type Caller } from "#/modules/identity/actor";
 import { startMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
@@ -31,6 +31,8 @@ export type OperationCall = {
   /** The digest a person said yes to, when Cloud asked for one. */
   readonly approved: string | null;
   readonly loss?: AcceptedLoss | null | undefined;
+  /** The Cloud act an agent sent, which a person's proposal holds when the call needs one. */
+  readonly act?: Omit<Act, "attempt">;
 };
 
 const refused = (refusal: Extract<Admission, { ok: false }>["refusal"]) => ({ ok: false, refusal }) as const;
@@ -53,10 +55,24 @@ function uncovered(asked: OperationAsked, call: OperationCall) {
   });
 }
 
-const gate = (caller: Caller, call: OperationCall, asked: OperationAsked) => {
+/**
+ * Whether `asked` runs now for `caller`. An agent's act that needs a person becomes a proposal holding it, in `place`,
+ * and the agent hears the link to it.
+ */
+const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null) => Effect.gen(function* () {
   const loss = uncovered(asked, call);
-  return loss === null ? gateOperation(caller, call.approved, asked) : Effect.succeed(loss);
-};
+  if (loss !== null) return loss;
+  const gated = yield* gateOperation(caller, call.approved, asked);
+  if (gated.ok || gated.asksPerson === undefined || call.act === undefined) return gated;
+  return refused(yield* proposeCall(caller, place, {
+    verb: "call",
+    call: { act: call.act },
+    title: operationTitle(asked.verb, asked.name),
+    effects: asked.effects,
+    digest: operationDigest(asked),
+    ...(asked.protected !== undefined && { protected: true }),
+  }));
+});
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
 /**
@@ -213,13 +229,13 @@ export const runVolume = (
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
     // A restore drops the writes since its copy's last sync and asks no one, so an agent's waits for a person.
-    if (input.kind === "restore" && caller.via === "agent" && (yield* hasApprover(caller.organization.id))) {
-      const name = planned.volume.volumeName;
-      return refused(agentRefusal({ verb: "restore", name, ployz: `ployz volume restore ${name} --from ${input.args.from}` }));
-    }
-    const asked = yield* guardedVolume(caller, planned);
+    const restore = input.kind === "restore" && caller.via !== "cli" && planned.guard !== null
+      ? { ...planned.guard, asksAgents: true, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
+      : null;
+    const asked = (yield* guardedVolume(caller, planned)) ?? restore;
     if (asked !== null) {
-      const gated = yield* gate(caller, call, asked);
+      const place = { environmentId: planned.volume.environmentId, project: planned.environment.project, environment: planned.environment.name, namespace: null };
+      const gated = yield* gate(caller, call, asked, place);
       if (!gated.ok) return refused(gated.refusal);
     }
     // A delete deletes only the copies the Servers reported as this person asked.

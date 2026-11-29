@@ -108,18 +108,29 @@ since it was asked for. Ask again.** and denies it. A deploy that can't ask anyo
 servers don't answer, is refused with the reason instead. In a Protected environment, only an
 owner or admin approves a deploy from someone who can't protect it.
 
-Anything else the agent would do that removes something, it doesn't do. That covers a save that
-removes a running service, deletes or detaches a volume or removes a domain, a redeploy, removing,
-forgetting, draining or cleaning up a server, a volume command that deletes data, restoring a
-volume, taking an environment or a project off your servers, and unprotecting an environment. The agent says it needs
-a person and where, like **This drain of fra-1 needs a person. Do it in Ployz Cloud.** Do it
-yourself in the dashboard or with `ployz`.
+Anything else the agent would do that removes something waits for you too, as a card marked
+**Proposal** titled by what it does, like **Forget fra-1** or **Release pg-data**. That covers a
+save that removes a running service, deletes or detaches a volume or removes a domain, a redeploy,
+removing, forgetting or cleaning up a server, turning web traffic off on a server, a volume command
+that deletes data, restoring a volume, taking an environment or a project off your servers,
+unprotecting an environment, renaming the cluster, switching web traffic, and changing a member's
+role or removing a member. The card lists what it destroys, like **Removes server fra-1**.
+
+1. Read what it destroys.
+2. Click **Approve**, and it runs as whoever asked, exactly as the card shows it.
+3. Or click **Deny**, with a reason if you like. The agent gets it.
+
+If what it would do changed since the agent asked, like a server that now holds another volume,
+nothing runs, and the card under **Recent** reads **Failed: What this would do changed since it
+was approved, so it didn't run. Ask again.** Otherwise it reads **Done**, or **Started** for a
+server or volume operation, which you follow on that server or volume.
 
 A stop or restart the agent asks for becomes a card marked **Proposal**, like **Stop web in
 shop/production**. See [Approve several steps at once](#approve-several-steps-at-once).
 
 A member's deploy, stop or restart in a
-[Protected environment](../environments/environments.md#protect-an-environment) also appears under
+[Protected environment](../environments/environments.md#protect-an-environment), and anything the
+agent asks for there, also appears under
 **Waiting on you**, for owners and admins. The card says who asked, like **Asked by Linus**.
 Approving it runs it as the member who asked. Only an owner or admin who didn't ask can approve or
 deny it.
@@ -160,8 +171,8 @@ can only be presented by an owner or admin.
   "save, accepting the volume loss", and only in the same project and environment.
 - **Deploys and interruptions ask.** Every deploy the agent starts waits for you, even one that
   only rolls out a new image, changes variables or scales a service. A stop or restart waits on a
-  **Proposal** card. Starting a service never asks, and neither does upgrading a server. Anything
-  else that removes something is refused, and the agent tells you where to do it.
+  **Proposal** card, and so does anything else that removes something. Starting a service never
+  asks, and neither does draining or upgrading a server.
 - **You approve one plan.** If the environment changes before you approve a deploy, the page says
   so, and the agent asks again about the new one.
 - **Asking is always on.** No setting turns it off. See
