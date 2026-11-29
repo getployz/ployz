@@ -10,9 +10,9 @@ import { handleConfigRequest } from "#/routes/api/config/-config.handler";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
-import { decideProposal } from "#/modules/proposals/proposals.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { approveSigned } from "#/test/passkey-approval";
 
 const ORGANIZATION = "00000000-0000-4000-8000-000000005e01";
 const PROJECT = "00000000-0000-4000-8000-000000005e02";
@@ -204,13 +204,13 @@ it.live("an agent's Save that stops a Service runs as the agent's member once ap
       // Kept and removed again: the same loss, at a version the card never showed.
       yield* webKept;
       assert.strictEqual((yield* send("write", { command: "remove_service", environment: here, service: "web" })).status, 200);
-      const halted = yield* decideProposal(person, moved, { approve: {} });
+      const halted = yield* approveSigned(person, moved);
       assert.deepStrictEqual(halted, { ok: false, message: `It didn't run: ${OPERATION_MOVED}` });
       assert.deepStrictEqual(yield* saved, [SERVICE], "a plan that moved since it was shown saves nothing");
 
       const shown = proposalOf(yield* send("write", save));
       assert.notStrictEqual(shown, moved);
-      const approved = yield* decideProposal(person, shown, { approve: {} });
+      const approved = yield* approveSigned(person, shown);
       assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
       assert.deepStrictEqual(yield* saved, [], "the approved Save stops web");
     }).pipe(Effect.provide(yield* cloud));

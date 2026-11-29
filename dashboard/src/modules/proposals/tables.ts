@@ -29,7 +29,7 @@ export const operationProposals = pgTable(
     callerEnvironments: jsonb("caller_environments").$type<string[] | null>(),
     steps: jsonb("steps").default([]).notNull().$type<ProposalStep[]>(),
     status: text("status").default("draft").notNull().$type<ProposalStatus>(),
-    /** Unused: what an approver's browser signed, before approving stopped signing. */
+    /** What the approver's passkey signed to approve it: the statement, and the body and answer that bound it. */
     bundle: jsonb("bundle"),
     approvals: jsonb("approvals"),
     halt: jsonb("halt").$type<ProposalHalt | null>(),

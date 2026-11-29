@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { XIcon } from "lucide-react";
+import { KeyRoundIcon, XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
+import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import { isCall, isDeploy, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { signProposal } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals } from "#/modules/proposals/proposals.queries";
 
@@ -27,7 +29,9 @@ const titleOf = (proposal: ProposalView) => {
 };
 
 /**
- * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once; or decided, with where each step got. Drawn from its Cloud row and reread while it waits or runs.
+ * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once with one
+ * passkey prompt over every step the card shows; or decided, with where each step got. Drawn from its Cloud row and
+ * reread while it waits or runs.
  * `onDismiss` lets a decided card go.
  */
 export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
@@ -117,7 +121,13 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
     setRefused(null);
     return true;
   };
-  const approve = () => begin() && decide({ approve: {} });
+  const approve = async () => {
+    if (!begin()) return;
+    const signed = await askPasskey(() => signProposal(proposal));
+    if (signed.ok) return decide({ approve: signed.value });
+    setSending(false);
+    setRefused(signed.problem);
+  };
   const deny = () => begin() && decide(denial(reason));
   // The one who asked, waiting on an owner or admin, can only take it back.
   const withdraws = proposal.mine && !proposal.decides;
@@ -172,7 +182,8 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
           </Button>
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
-            {call === null ? "Approve all" : "Approve"}
+            <KeyRoundIcon data-icon="inline-start" />
+            {call === null ? "Approve all with passkey" : "Approve with passkey"}
           </Button>
         )}
         <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>

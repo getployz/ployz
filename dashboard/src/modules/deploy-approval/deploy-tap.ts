@@ -145,6 +145,8 @@ export async function prepareDeploy(
   /** How the rule names its repository's owner; a caller that never reads the rule passes none. */
   ownerOf?: OwnerOf,
   now = Date.now(),
+  /** The bundle's operation ID: a proposal's approval page binds its statement here. */
+  operation = crypto.randomUUID().replaceAll("-", ""),
 ): Promise<Prepared> {
   const planned = await read(command);
   if (planned.kind === "refused") return planned;
@@ -165,7 +167,7 @@ export async function prepareDeploy(
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
   const asked = {
     cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
-    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+    operation, issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
   };
   let draft: VersionsDraft | null = null;

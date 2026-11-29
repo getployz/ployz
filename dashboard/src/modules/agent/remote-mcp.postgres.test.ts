@@ -14,7 +14,6 @@ import { CATALOG } from "#/modules/agent/agent-tools";
 import { asTestDouble } from "#/lib/test-double";
 import { McpAnalytics, type McpAnalyticsService, type McpCapture } from "#/modules/agent/agent-calls.server";
 import { serveAuth, serveMcpMetadata, serveRegistryProof, serveRemoteMcp } from "#/modules/agent/remote-mcp.server";
-import { decideProposal } from "#/modules/proposals/proposals.server";
 import type { PolarService } from "#/modules/billing/polar-provider.server";
 import type { Caller } from "#/modules/identity/actor";
 import type { JsonObject } from "#/db/tables";
@@ -27,6 +26,7 @@ import { CLI_USER_AGENT_PREFIX, revokeCredential } from "#/modules/identity/orga
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, type StoreCloud, storeTestCloudWith } from "#/test/store-cloud";
+import { approveSigned } from "#/test/passkey-approval";
 
 const origin = "http://localhost:3000";
 const REDIRECT = "http://127.0.0.1:9999/callback";
@@ -517,7 +517,7 @@ it.live("a destroying Deploy waits on one approval link, and the person's approv
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
     writes.mockClear();
 
-    expect(yield* shop.provided(decideProposal(shop.ada, id, { approve: {} }))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* shop.provided(approveSigned(shop.ada, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
   }).pipe(Effect.scoped), 30_000);
 
