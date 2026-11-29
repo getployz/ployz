@@ -461,8 +461,9 @@ mod tests {
             return Vec::new();
         };
         let private: serde_json::Value = serde_json::from_slice(&file).unwrap();
-        private["values"]
-            .as_object()
+        private
+            .get("values")
+            .and_then(serde_json::Value::as_object)
             .unwrap()
             .keys()
             .cloned()
