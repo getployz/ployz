@@ -1,18 +1,21 @@
 //! The SDK's WASM ABI for Node and the browser: config rules, the `${{ }}` reference grammar, the preview rule and turning
-//! an automatic deploy rule off, a commit approved for one preview, Private Access approval, join and versions a passkey answers, and the key an install line
-//! carries.
+//! an automatic deploy rule off, a commit approved for one preview, Private Access approval, join and versions a passkey answers, the key an install line
+//! carries, values sealed to a Cluster, and the code a person reads for a key.
 //! All policy lives in ployz-core.
 use ployz_core::OperationId;
 use ployz_core::authority::{
-    AutoDeployRule, CommitApproval, JoinApproval, Passkey, PreviewBasis, PrivateAccessApproval,
-    PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms,
-    version_draft, version_draft::VersionsAsked,
+    AutoDeployRule, CommitApproval, JoinApproval, Passkey, PasskeyPublicKey, PreviewBasis,
+    PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey, Timestamp,
+    TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
 };
 use ployz_core::first_key::LineKey;
-use ployz_core::{JoinedServer, MachineSubnet, Region};
+use ployz_core::{
+    DeviceCode, DeviceKey, JoinedServer, MachineSubnet, PlatformPurpose, Region, RegistryAuth,
+    SealedIdentity, SealingPublicKey,
+};
 use wasm_bindgen::prelude::*;
 
 #[derive(serde::Deserialize)]
@@ -280,4 +283,108 @@ pub fn install_key(passkey: &str) -> Result<String, JsError> {
     let passkey: Passkey =
         serde_json::from_str(passkey).map_err(|error| JsError::new(&error.to_string()))?;
     Ok(LineKey::Passkey { passkey }.to_string())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealValueInput {
+    recipient: SealingPublicKey,
+    identity: SealedIdentity,
+    key: String,
+    plaintext: String,
+}
+
+/// Why `value` can't be sealed as variable `key`, as [`ployz_core::sealed_value_problem`]
+/// says it, or `None`.
+#[wasm_bindgen]
+#[must_use]
+pub fn sealed_value_problem(key: &str, value: &str) -> Option<String> {
+    ployz_core::sealed_value_problem(key, value).map(str::to_owned)
+}
+
+/// A variable's value sealed to its Cluster's Sealing Key, as [`ployz_core::seal_value`]
+/// seals it: the `ClientSealedValue` the Store takes.
+///
+/// # Errors
+/// Rejects malformed input, a value [`sealed_value_problem`] refuses, and a key HPKE refuses.
+#[wasm_bindgen]
+pub fn seal_value(input: &str) -> Result<String, JsError> {
+    let input: SealValueInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    if let Some(problem) = ployz_core::sealed_value_problem(&input.key, &input.plaintext) {
+        return Err(JsError::new(problem));
+    }
+    let sealed = ployz_core::seal_value(
+        &input.recipient,
+        &input.identity,
+        &input.key,
+        &input.plaintext,
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&sealed).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealPlatformInput {
+    cluster: SealingPublicKey,
+    purpose: PlatformPurpose,
+    plaintext: String,
+}
+
+/// `plaintext` sealed for `purpose` to `cluster`, as [`ployz_core::seal_platform`] seals it.
+///
+/// # Errors
+/// Rejects malformed input and a key HPKE refuses.
+#[wasm_bindgen]
+pub fn seal_platform(input: &str) -> Result<String, JsError> {
+    let input: SealPlatformInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::seal_platform(&input.cluster, input.purpose, input.plaintext.as_bytes())
+        .map(String::from)
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealLoginInput {
+    cluster: SealingPublicKey,
+    host: String,
+    login: RegistryAuth,
+}
+
+/// A registry login sealed to `cluster` for pulls from `host`, as [`ployz_core::seal_login`]
+/// seals it.
+///
+/// # Errors
+/// Rejects malformed input and a key HPKE refuses.
+#[wasm_bindgen]
+pub fn seal_login(input: &str) -> Result<String, JsError> {
+    let input: SealLoginInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let sealed = ployz_core::seal_login(&input.cluster, &input.host, &input.login)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&sealed).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The code a person reads for Device key `key`, as [`DeviceCode::of`] computes it.
+///
+/// # Errors
+/// Rejects a key that isn't 64 lowercase hex digits.
+#[wasm_bindgen]
+pub fn device_code(key: &str) -> Result<String, JsError> {
+    let key = DeviceKey::parse(key).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(DeviceCode::of(&key).to_string())
+}
+
+/// The code a person reads for a passkey's public key, as [`PasskeyPublicKey::code`]
+/// computes it.
+///
+/// # Errors
+/// Rejects a malformed key.
+#[wasm_bindgen]
+pub fn passkey_code(key: &str) -> Result<String, JsError> {
+    let key: PasskeyPublicKey =
+        serde_json::from_str(key).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(key.code().to_string())
 }

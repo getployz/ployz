@@ -5,7 +5,8 @@ import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, JsonValue, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import { sealLogin } from "@ployz/sdk/authority";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { useRegionOptions } from "#/modules/machines/server-regions.hooks";
@@ -41,7 +42,6 @@ import { CanvasInspectorNameEditor } from "#/routes/_protected/cloud/$organizati
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { RegistryCredentialsField } from "./RegistryCredentialsField";
 import { getRegistryHostFromImageReference, registryHostProblem } from "#/modules/config-store/registry-credentials";
-import { sealLogin } from "#/modules/sealing/seal-value";
 import { SealError } from "#/modules/sealing/seal-error";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
@@ -726,8 +726,12 @@ function StoreRegistryCredentials({ state, image }: { state: StoreService; image
           const problem = registryHostProblem(image);
           if (problem) throw new SealError(problem);
           const { publicKey } = await sealer();
-          const login = await sealLogin(publicKey, getRegistryHostFromImageReference(image), { username, password: secret })
-            .catch(() => { throw new SealError(UNSEALED_LOGIN); });
+          let login: SealedLogin;
+          try {
+            login = sealLogin(publicKey, getRegistryHostFromImageReference(image), username === null ? { password: secret } : { username, password: secret });
+          } catch {
+            throw new SealError(UNSEALED_LOGIN);
+          }
           return { op: "set", path, value: login };
         });
         hold(true, write);

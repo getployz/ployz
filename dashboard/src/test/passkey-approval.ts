@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { asTestDouble } from "#/lib/test-double";
 import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
-import { codeOfPasskeyKey } from "#/modules/passkeys/passkey-key";
+import { passkeyCode } from "@ployz/sdk/authority";
 import { relyingPartyOf } from "#/modules/passkeys/passkeys.server";
 import { passkeyRequest } from "#/modules/passkeys/tables";
 import { proposalStatement } from "#/modules/proposals/proposal-statement";
@@ -22,7 +22,7 @@ export function testPasskey() {
   const jwk = publicKey.export({ format: "jwk" });
   const key = Buffer.concat([Buffer.of(4), Buffer.from(jwk.x ?? "", "base64url"), Buffer.from(jwk.y ?? "", "base64url")]).toString("base64url");
   const credentialId = createHash("sha256").update(key).digest("base64url").slice(0, 22);
-  return { credentialId, key, code: codeOfPasskeyKey({ algorithm: "es256", key }), privateKey };
+  return { credentialId, key, code: passkeyCode({ algorithm: "es256", key }), privateKey };
 }
 export type TestPasskey = ReturnType<typeof testPasskey>;
 

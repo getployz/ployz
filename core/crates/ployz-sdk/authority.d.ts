@@ -40,6 +40,7 @@ export type {
 } from "./generated/payloads";
 
 import type {
+  ClientSealedValue,
   CommitApproval,
   HeldContainer,
   JoinApproval,
@@ -47,16 +48,21 @@ import type {
   Parent,
   Passkey,
   PasskeyJoinDraft,
+  PasskeyPublicKey,
+  PlatformPurpose,
   PlanView,
   PreviewRuleView,
   PrivateAccessTerms,
   RequestedServiceSpec,
+  RegistryAuth,
   RegistrySource,
   RuleDraft,
   RuleImageView,
   RuleSourceView,
   RuleTerms,
   RuleView,
+  SealedIdentity,
+  SealedLogin,
   Signed,
   SourceNeed,
   TrashTerms,
@@ -179,3 +185,24 @@ export type Against = {
  * trusts it to found or join its Cluster. Throws an Error for a malformed passkey.
  */
 export function installKey(passkey: Passkey): string;
+
+/** Why `value` can't be sealed as variable `key`, in words a person reads, or null. */
+export function sealedValueProblem(key: string, value: string): string | null;
+
+/**
+ * `plaintext` sealed as variable `key` of `identity`'s Service to the Cluster's Sealing Key `recipient` (base64), as the
+ * CLI and the Store seal it and a Server opens it. Throws an Error for a value `sealedValueProblem` refuses or a bad key.
+ */
+export function sealValue(recipient: string, identity: SealedIdentity, key: string, plaintext: string): ClientSealedValue;
+
+/** `plaintext` sealed for `purpose` to the Cluster whose Sealing Key is `cluster`: it opens for that purpose there only. */
+export function sealPlatform(cluster: string, purpose: PlatformPurpose, plaintext: string): string;
+
+/** `login` sealed to the Cluster whose Sealing Key is `cluster`: it opens there only, to pull an image from `host`. */
+export function sealLogin(cluster: string, host: string, login: RegistryAuth): SealedLogin;
+
+/** The code a person reads for Device key `key` (64 lowercase hex digits). Throws an Error for any other key. */
+export function deviceCode(key: string): string;
+
+/** The code a person reads for a passkey's public key, by the same rule as a Device's. Throws an Error for a bad key. */
+export function passkeyCode(key: PasskeyPublicKey): string;

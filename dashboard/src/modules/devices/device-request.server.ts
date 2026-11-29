@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { deviceCodeOf } from "#/modules/devices/device-code";
+import { deviceCode } from "@ployz/sdk/authority";
 import { deviceRequest } from "#/modules/devices/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
@@ -13,7 +13,7 @@ import { checkedNow } from "#/db/tables";
 export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, key: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(deviceRequest)
-    .values({ organizationId, code: deviceCodeOf(key), key, expiresAt: sql`now() + interval '24 hours'` })
+    .values({ organizationId, code: deviceCode(key), key, expiresAt: sql`now() + interval '24 hours'` })
     .onConflictDoUpdate({
       target: [deviceRequest.organizationId, deviceRequest.code],
       set: {
