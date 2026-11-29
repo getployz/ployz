@@ -459,7 +459,7 @@ fn serve(
             )
         }
         (Some(_), "/api/cli/agent/ask") => (200, servers_read(&body)),
-        (Some(_), "/api/logs/read") => (200, json!({ "lines": [], "cursor": null })),
+        (Some(_), "/api/logs/read") => (200, stored_lines(&body)),
         (Some(_), route) if let Some(route) = route.strip_prefix("/api/cli/") => {
             approvals.run(&method, route, &body, approval.as_deref(), key.as_deref())
         }
@@ -508,6 +508,29 @@ fn runtime_refusal(organization: &str) -> Option<(u16, Value)> {
     Some((status, json!({ "error": error })))
 }
 
+/// What this Cloud stored: for a search, one line saying what the read asked for, and
+/// nothing otherwise.
+fn stored_lines(body: &[u8]) -> Value {
+    let read: Value = serde_json::from_slice(body).unwrap();
+    let Some(search) = read["search"].as_str() else {
+        return json!({ "lines": [], "cursor": null });
+    };
+    let machine = read["machine"].as_str().unwrap_or("every Server");
+    let service = read["service"].as_str().unwrap_or("every Service");
+    json!({
+        "lines": [{
+            "timestamp": "1700000000000000000",
+            "machineId": "1".repeat(32),
+            "machineName": "web-1",
+            "containerId": "abc123def456",
+            "service": "web",
+            "stream": "stdout",
+            "message": format!("{search} from {service} on {machine}\n"),
+        }],
+        "cursor": null,
+    })
+}
+
 /// What this Cloud's Servers answer when Cloud reads them: `web-1` has one log line
 /// for runtime Service `web`, withholds `cache`'s and has nothing for any other, `web-2`
 /// does not answer for `worker` or for containers, and no Server has a metric reading.
@@ -544,6 +567,13 @@ fn servers_read(body: &[u8]) -> Value {
         Some("metrics") => json!({
             "since": 0, "until": 0, "metrics": [], "oom_kills": 0, "exits": 0, "restarts": 0,
             "events": [], "notes": [], "seen": seen,
+        }),
+        Some("servers") => json!({
+            "servers": [{
+                "machine": "1".repeat(32), "name": "web-1", "state": "online", "release": null,
+                "upgrade": null, "draining": false, "disk": null, "namespaces": [],
+            }],
+            "seen": seen,
         }),
         Some("containers") => json!({
             "containers": [],
@@ -4961,6 +4991,96 @@ fn reading_through_cloud_refuses_a_name_nothing_answered_for() {
         answer["logs"][0]["logs"]["servers"][0]["text"],
         json!({ "status": "withheld", "why": "no_secret_context" }),
         "{answer}"
+    );
+}
+
+#[test]
+fn logs_history_searches_what_cloud_stored_without_asking_a_server() {
+    let linus = Target::Cloud {
+        url: fake_cloud(),
+        token: "ployz_linus",
+    };
+    ok(&linus, &["project", "new", "shop"]);
+    ok(&linus, &["service", "add", "web", "--image", "nginx:1"]);
+    let home = tempfile::tempdir().unwrap();
+    let output = linus
+        .command(home.path())
+        .args([
+            "logs",
+            "web",
+            "--history",
+            "--grep",
+            "timeout",
+            "-m",
+            "web-1",
+            "--utc",
+        ])
+        .output()
+        .unwrap();
+    let id = "1".repeat(32);
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap()
+        ),
+        (
+            Some(0),
+            format!("2023-11-14T22:13:20+00:00 web-1 web | timeout from web on {id}\n"),
+            String::new()
+        )
+    );
+    let home = tempfile::tempdir().unwrap();
+    let output = linus
+        .command(home.path())
+        .args(["--json", "logs", "--history", "--grep", "timeout"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let line: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (
+            &line["machine"],
+            &line["service"],
+            &line["stream"],
+            &line["line"]
+        ),
+        (
+            &json!("web-1"),
+            &json!("web"),
+            &json!("stdout"),
+            &json!("timeout from every Service on every Server")
+        ),
+        "{line}"
+    );
+    // A Server's ID goes to Cloud as it is, without asking the Servers for their names.
+    let home = tempfile::tempdir().unwrap();
+    let output = linus
+        .command(home.path())
+        .args(["logs", "--history", "--grep", "oom", "-m", &"2".repeat(32)])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.ends_with(&format!("oom from every Service on {}\n", "2".repeat(32))),
+        "{stdout}"
+    );
+    let refused = error(&linus, &["logs", "--history", "-m", "nope"]);
+    assert_eq!(refused["message"], "No Server named nope; valid: web-1");
+    let empty = linus
+        .command(tempfile::tempdir().unwrap().path())
+        .args(["logs", "web", "--history"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        (
+            empty.status.code(),
+            String::from_utf8(empty.stderr).unwrap()
+        ),
+        (
+            Some(0),
+            "Ployz Cloud stored no line that matches\n".to_owned()
+        )
     );
 }
 

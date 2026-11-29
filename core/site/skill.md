@@ -30,6 +30,7 @@ This file tracks the latest Ployz release. The installed CLI is the source of tr
 - `ployz diff --json` carries a `version`; `ployz deploy --expect-version VERSION` deploys exactly that review or refuses with `conflict`.
 - A destructive command without its confirmation fails with `confirmation_required` (a person at a terminal is asked instead), naming what goes; `details.retry` is the exact command that confirms it.
 - A `deploy` (with or without `--skip-deploy`) that removes something running can fail with `approval_required`: the organization asks a human first. Its `details` list what it removes under `effects` and name the approval under `approval_id`. Show the user what it removes and ask them to approve it in Ployz Cloud, then run `details.retry`, which adds `--approval ID`. Never approve it yourself: the CLI would accept your `--approval`, so the user's yes counts only if you wait for it. Through `ployz mcp`, a deploy comes back with a link the user approves in Ployz Cloud, and other removals say where a person does them. A denial comes back with their reason when they gave one, so don't retry it unless they ask.
+- `ployz logs SERVICE` reads what Docker still holds on each Server. To search older lines, `ployz logs SERVICE --history --grep TEXT --since 2d` asks Ployz Cloud's log history instead, which keeps up to 30 days; it needs a CLI signed in to Cloud.
 
 ## Output and errors
 
