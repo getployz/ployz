@@ -1,5 +1,5 @@
 //! A Deploy this CLI can't sign waits on a person's passkey. Cloud answers it with a
-//! proposal and the link where someone approves it; at a terminal the deploy follows that
+//! proposal and the link where someone approves it; with a person there the deploy follows that
 //! proposal until it becomes its Deployment, is denied, or [`WAIT`] runs out. The
 //! proposal outlives the wait.
 
@@ -23,13 +23,14 @@ const WAIT: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Approval {
     Waits,
-    /// Under `--json` or `--detach`, or from a CLI that holds a key: Cloud's answer as it is.
+    /// Under `--json` or `--detach`, with nobody there to wait (an agent or
+    /// `PLOYZ_NO_PROMPT`), or from a CLI that holds a key: Cloud's answer as it is.
     AtOnce,
 }
 
 impl Approval {
-    pub(super) const fn of(json: bool, detach: bool, keyed: bool) -> Self {
-        if json || detach || keyed {
+    pub(super) const fn of(unwatched: bool, detach: bool, keyed: bool) -> Self {
+        if unwatched || detach || keyed {
             Self::AtOnce
         } else {
             Self::Waits

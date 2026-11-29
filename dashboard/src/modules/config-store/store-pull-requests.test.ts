@@ -1,19 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FollowHint, PrPlan, RowId } from "@ployz/sdk";
-import { hintNotes, planSummary } from "./store-pull-requests";
-
-const plan: PrPlan = {
-  repository: "acme/web", repository_id: 11, installation_id: 7, enabled: true, start_from: "production",
-  copy: ["db"], setup: [{ service: "web", command: "php artisan migrate" }], remove_on_close: true, include_bots: false, open: [],
-};
-
-describe("planSummary", () => {
-  it("words a plan", () => {
-    expect(planSummary({ ...plan, enabled: false })).toBe("Off");
-    expect(planSummary({ ...plan, start_from: null })).toBe("On · pick an environment to start from");
-    expect(planSummary(plan)).toBe("On · from production · db copied · then php artisan migrate");
-  });
-});
+import type { FollowHint, RowId } from "@ployz/sdk";
+import { hintNotes } from "./store-pull-requests";
 
 describe("hintNotes", () => {
   const hint = (name: string): FollowHint =>

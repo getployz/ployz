@@ -62,14 +62,14 @@ it("passes on a failure that isn't the Store's answer, such as Cloud's own error
 });
 
 it("lists each Branch right under its Parent", () => {
-  const listing = (name: string, parent: string | null = null): EnvironmentListing => ({ id: name, name, default: false, parent, removal: null, merged: false, branch_setup: [], protected: false, protections: 0 });
+  const listing = (name: string, parent: string | null = null): EnvironmentListing => ({ id: name, name, default: false, parent, removal: null, merged: false, protected: false, protections: 0 });
   const tree = storeEnvironmentTree([listing("fix", "staging"), listing("production"), listing("staging"), listing("orphan", "gone")]);
   expect(tree.map(({ environment, depth }) => `${depth}:${environment.name}`)).toEqual(["0:production", "0:staging", "1:fix", "0:orphan"]);
 });
 
 it("notes a close waiting for the sweep apart from a removal that runs or ended", () => {
   const listing = (removal: EnvironmentListing["removal"]): EnvironmentListing =>
-    ({ id: "fix", name: "fix", default: false, parent: "production", removal, merged: false, branch_setup: [], protected: false, protections: 0 });
+    ({ id: "fix", name: "fix", default: false, parent: "production", removal, merged: false, protected: false, protections: 0 });
   const deployment = (status: DeploymentStatus, in_flight: boolean) =>
     asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
   const listings = [

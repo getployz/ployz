@@ -32,7 +32,7 @@ pub(super) fn get_command(command: Command) -> Command {
     scoped(command.about("Show Settings: every Service, one Service, or one Setting"))
         .arg(
             positional("path", false)
-                .help("SERVICE, SERVICE.SETTING, SERVICE.env.KEY, or setup.SERVICE for a Branch's Setup Command")
+                .help("SERVICE, SERVICE.SETTING or SERVICE.env.KEY")
                 .add(super::catalog::setting_paths()),
         )
         .arg(switch("all", None).help("Include Settings at their default across the Environment"))
@@ -45,7 +45,7 @@ pub(super) fn set_command(command: Command) -> Command {
                 .action(ArgAction::Append)
                 .value_parser(withheld(shown_assignment))
                 .value_name("PATH=VALUE")
-                .help("For example web.replicas=3, web.env.LOG_LEVEL=info, or setup.web='pnpm db:seed' for a Branch's Setup Command; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret")
+                .help("For example web.replicas=3 or web.env.LOG_LEVEL=info; the SERVICE a --patch or --from-env-file applies to; web.env.KEY or web.registryCredential for --secret")
                 .add(super::catalog::setting_paths()),
         )
         .arg(
@@ -136,7 +136,7 @@ pub(super) fn unset_command(command: Command) -> Command {
         .arg(
             positional("path", true)
                 .action(ArgAction::Append)
-                .help("SERVICE.SETTING, SERVICE.env.KEY to delete a variable, or setup.SERVICE to remove a Branch's Setup Command")
+                .help("SERVICE.SETTING, or SERVICE.env.KEY to delete a variable")
                 .add(super::catalog::setting_paths()),
         )
         .arg(expect())
@@ -456,9 +456,8 @@ fn seals(variable: &Value) -> bool {
 /// text, so only the shape the Store seals counts: `{"secret": "…"}`, nonempty, alone.
 /// A registry credential takes no text but `{"secret": true}`, so any new secret counts.
 ///
-/// It reads the path as typed, case and all, not what it parses to: `setup.registryCredential`
-/// and `volumes.env.name` parse to a Setup Command and a Volume field, and the refusal still
-/// covers them. The caller asks only of a path that parses.
+/// It reads the path as typed, case and all, not what it parses to: `volumes.env.name`
+/// parses to a Volume field, and the refusal still covers it. The caller asks only of a path that parses.
 fn seals_as_text(path: &str, value: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(value) else {
         return false;

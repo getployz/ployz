@@ -269,12 +269,7 @@ fn sign_previews(store: &ConfigStore, who: &Actor) -> AutoDeployRule {
     let set = SetPrPlan {
         project: None,
         repository: backend::repo_name("acme/web"),
-        enabled: Some(true),
         start_from: Some(EnvironmentName::parse("staging").unwrap()),
-        copy: None,
-        setup: None,
-        remove_on_close: None,
-        include_bots: None,
         preview_rule: Some(Box::new(Signed::sign(&rule, &device()).unwrap())),
         preview_cap: None,
     };

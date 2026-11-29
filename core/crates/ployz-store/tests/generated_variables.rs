@@ -116,7 +116,6 @@ fn branch(store: &ConfigStore, who: &Actor, n: u8, name: &str, copy: &[&str]) {
                     .map(|name| ployz_store::NodeName::parse(name).unwrap())
                     .collect(),
                 live: Vec::new(),
-                setup: Vec::new(),
                 keep: false,
                 fix: None,
             },

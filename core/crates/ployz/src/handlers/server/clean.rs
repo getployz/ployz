@@ -49,6 +49,15 @@ struct Unowned {
     volumes: Vec<DockerVolumeId>,
 }
 
+/// What `server clean` with no Namespace lists.
+#[derive(Serialize)]
+struct Report<'a> {
+    namespaces: &'a [Unowned],
+    next: Option<String>,
+    #[serde(flatten)]
+    gaps: &'a crate::ui::Gaps,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Doomed {
     #[serde(flatten)]
@@ -118,12 +127,11 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         let next = unowned
             .first()
             .map(|first| retry(root, &first.namespace).line());
-        let report = json!({
-            "namespaces": unowned,
-            "next": next,
-            "failures": gaps.failures,
-            "omitted": gaps.omitted,
-        });
+        let report = Report {
+            namespaces: &unowned,
+            next: next.clone(),
+            gaps: &gaps,
+        };
         let mut table = Table::new(
             ["NAMESPACE", "SERVICES", "VOLUMES"],
             "Every Namespace on the Servers that answered is in a Project.",

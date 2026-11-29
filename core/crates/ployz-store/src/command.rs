@@ -533,11 +533,6 @@ commands! {
         needs ProjectEdit
         agent none "No tool sets the default Environment."
         => crate::teardown::set_default(tx, who, c);
-    /// Set the Setup Commands a Branch of an Environment runs once it is made.
-    SetBranchSetup(crate::SetBranchSetup) -> BranchSetup(crate::EnvironmentsView)
-        needs ProjectEdit
-        agent none "No tool works on branches."
-        => crate::branch::set_branch_setup(tx, who, c);
     /// Protect a Project's own Environment from removal, or unprotect it.
     SetEnvironmentProtected(crate::SetEnvironmentProtected) -> Protected(crate::ProtectedView)
         needs EnvironmentsProtect
@@ -561,18 +556,13 @@ commands! {
     /// Change a Project's PR plan for one repository.
     SetPrPlan(crate::SetPrPlan) -> PrPlans(crate::PrPlansView)
         needs ProjectEdit
-        agent [environment_pr]
+        agent none "Previews are turned on and deployed from Ployz Cloud."
         => crate::pull_request::set_plan(tx, who, c, trusted);
     /// Keep the automatic deploy rule a Device signed for an Environment.
     ApproveRule(crate::ApproveRule) -> Rule(crate::RuleView) as *
         needs ChangesDeploy
         agent none "A person's Device signs a rule that deploys every push of a branch."
         => crate::auto_rule::approve(tx, who, c);
-    /// Deploy a pull request's head that needed a member's approval.
-    ApprovePullRequest(crate::ApprovePullRequest) -> Automated(crate::Automated)
-        needs ChangesDeploy
-        agent none "A member approves a pull request's code to run with an Environment's secrets."
-        => crate::pull_request::approve(tx, who, c, trusted);
     /// Deploy a member's pull request as a preview now.
     DeployPreview(crate::DeployPullRequestPreview) -> Automated(crate::Automated)
         needs ChangesDeploy
@@ -793,8 +783,6 @@ written! {
     NeverSynced(crate::NeverSynced),
     /// The Default Environment changed: the Project's Environments after it.
     DefaultEnvironment(crate::EnvironmentsView),
-    /// A Branch setup changed: the Project's Environments after it.
-    BranchSetup(crate::EnvironmentsView),
     /// An Environment was protected or unprotected: which, and the Project's Environments after it.
     Protected(crate::ProtectedView),
     /// Where a removal stands.

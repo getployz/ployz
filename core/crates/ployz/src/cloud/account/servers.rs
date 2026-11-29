@@ -165,6 +165,10 @@ enum RemovalRun {
 /// doesn't answer before it goes ahead.
 const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
+/// How long they wait when nobody is there to watch (an agent or `PLOYZ_NO_PROMPT`): long
+/// enough for a Server that answers, then the removal goes on in Cloud without them.
+const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Have Cloud remove Server `machine` of the credential's Organization, accepting
 /// exactly `confirmation`'s Data Loss. It is the same durable removal the
 /// dashboard starts, which Cloud runs under its own connection; [`follow_removal`]
@@ -225,14 +229,20 @@ pub(crate) async fn start_forget(
 /// # Errors
 ///
 /// Returns Cloud's refusal (`unavailable` when the removal failed), `unavailable` when it
-/// hasn't settled within [`REMOVAL_WAIT`], or a Cloud failure.
+/// hasn't settled within [`REMOVAL_WAIT`] ([`UNATTENDED_REMOVAL_WAIT`] with nobody
+/// watching), or a Cloud failure.
 pub(crate) async fn follow_removal(
     credential: &Credential,
     name: &MachineName,
     verb: &str,
     id: &str,
 ) -> Result<CloudRemoval, StoreCallError> {
-    let deadline = tokio::time::Instant::now() + REMOVAL_WAIT;
+    let wait = if crate::ui::unattended() {
+        UNATTENDED_REMOVAL_WAIT
+    } else {
+        REMOVAL_WAIT
+    };
+    let deadline = tokio::time::Instant::now() + wait;
     let doing = format!("Removing Server {name}");
     let path = format!("server-removals/{id}");
     let followed = tokio::select! {

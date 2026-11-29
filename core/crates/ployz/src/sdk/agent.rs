@@ -113,7 +113,7 @@ async fn servers(
             }
             let gaps = client.observe_machine_storage(&mut machines).await;
             let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
+                .observe_services(&machines)
                 .await
                 .map_err(RpcError::from)?;
             let mut unanswered = unanswered_live(&machines, &live);
@@ -220,7 +220,7 @@ async fn containers(
         .until_closed(async {
             let machines = client.machines().await.map_err(RpcError::from)?;
             let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
+                .observe_services(&machines)
                 .await
                 .map_err(RpcError::from)?;
             let unanswered = unanswered_live(&machines, &live);
@@ -265,7 +265,7 @@ async fn logs(
         .until_closed(async {
             let machines = client.machines().await.map_err(RpcError::from)?;
             let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
+                .observe_services(&machines)
                 .await
                 .map_err(RpcError::from)?;
             let held: BTreeMap<MachineId, Vec<ContainerId>> = live

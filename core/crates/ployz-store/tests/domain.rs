@@ -1197,7 +1197,6 @@ fn a_branch_whose_name_makes_a_generated_hostname_too_long_is_refused() {
             ServiceName::parse("web").unwrap(),
         )],
         live: Vec::new(),
-        setup: Vec::new(),
         keep: false,
         fix: None,
     };
@@ -1236,7 +1235,6 @@ fn a_branch_whose_name_makes_a_generated_subdomain_too_long_is_refused() {
             ServiceName::parse("web").unwrap(),
         )],
         live: Vec::new(),
-        setup: Vec::new(),
         keep: false,
         fix: None,
     };
@@ -1287,7 +1285,6 @@ fn a_branch_whose_name_makes_a_generated_hostname_a_custom_domain_is_refused() {
             ServiceName::parse("web").unwrap(),
         )],
         live: Vec::new(),
-        setup: Vec::new(),
         keep: false,
         fix: None,
     };
@@ -1568,7 +1565,6 @@ fn api_beside_feature(admitted: &Trusted) -> (ConfigStore, Actor) {
             ServiceName::parse("web").unwrap(),
         )],
         live: Vec::new(),
-        setup: Vec::new(),
         keep: false,
         fix: None,
     };

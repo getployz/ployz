@@ -109,9 +109,6 @@ pub(crate) fn environment(
     let path = query.path.as_ref();
     let region = path.is_some_and(|path| path.environment().is_some());
     let only = path.and_then(SettingPath::target);
-    if only == Some(&Target::Setup) {
-        crate::branch::refuse_service_named_setup(&environment)?;
-    }
     let services = match path {
         Some(_) if region => Vec::new(),
         Some(path) => vec![environment.service(path.settings_of()?)?],
@@ -127,10 +124,6 @@ pub(crate) fn environment(
         .map(|service| values(tx, &environment, service))
         .transpose()?;
     let whole = path.is_none() && !query.all;
-    let setup = match only {
-        Some(Target::Setup) => Some(crate::branch::Own::of_branch(tx, &environment)?),
-        _ => crate::branch::Own::of(tx, &environment)?,
-    };
     let mut settings = Vec::new();
     if region {
         settings.push(SettingRow::region(environment.working.region.as_ref()));
@@ -150,7 +143,6 @@ pub(crate) fn environment(
                     Target::Setting(setting) => (None, setting.note(&service.config)),
                     Target::Source
                     | Target::Domains
-                    | Target::Setup
                     | Target::Exported(_)
                     | Target::Description(_)
                     | Target::Mount(_)
@@ -229,19 +221,6 @@ pub(crate) fn environment(
                 _ => Target::ConfigMount(config.into()),
             };
             row(target, Value::String(dir), Value::Null, Apply::Staged)?;
-        }
-        if let Some(setup) = &setup {
-            let value = setup.value(service);
-            if only.is_none_or(|only| *only == Target::Setup) && !(whole && value.is_null()) {
-                settings.push(SettingRow {
-                    path: SettingPath::at(&name, Target::Setup),
-                    value,
-                    default: Value::Null,
-                    apply: Apply::Immediate,
-                    row: None,
-                    note: setup.note(service),
-                });
-            }
         }
     }
     Ok(EnvironmentView {

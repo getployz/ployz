@@ -39,7 +39,7 @@ it("shows a close waiting for the sweep as deleting, and can delete it again", (
   vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
   queryClient.setQueryData<unknown>(organizationMembersQueryOptions("acme").queryKey, { members: [{ you: true, role: "owner" }] });
   const feat: EnvironmentListing = {
-    id: "id-feat", name: "feat", default: false, parent: "production", merged: false, branch_setup: [], protected: false, protections: 0,
+    id: "id-feat", name: "feat", default: false, parent: "production", merged: false, protected: false, protections: 0,
     removal: { kind: "pending", because: "synced", since: 0 },
   };
   render(

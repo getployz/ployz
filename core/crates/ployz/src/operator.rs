@@ -421,11 +421,16 @@ pub async fn open_exec(
     let settles_early =
         container_selector.is_none() && QualifiedService::parse(service_selector.as_str()).is_ok();
     let live = client
-        .live_services_until(&machines, EnvironmentValues::Redacted, |live| {
-            settles_early
-                && select_service(&live.services(), service_selector)
-                    .is_ok_and(|service| running_container(service).is_some())
-        })
+        .live_services_until(
+            &machines,
+            EnvironmentValues::Redacted,
+            crate::connect::target_read_timeout(),
+            |live| {
+                settles_early
+                    && select_service(&live.services(), service_selector)
+                        .is_ok_and(|service| running_container(service).is_some())
+            },
+        )
         .await?;
     let services = live.services();
     let selected = select_service(&services, service_selector)
@@ -548,9 +553,7 @@ pub async fn observe_service_logs(
 ) -> Result<LogScope, OperatorError> {
     let machines = client.machines().await?;
     let asked = asked_machines(&machines, machine_selectors)?;
-    let live = client
-        .live_services_from(&machines, EnvironmentValues::Redacted)
-        .await?;
+    let live = client.observe_services(&machines).await?;
     let unanswered = Unanswered {
         failures: live
             .containers
@@ -567,6 +570,7 @@ pub async fn observe_service_logs(
             .copied()
             .collect(),
         names: MachineNames::of(&machines),
+        machines,
     };
     Ok(LogScope {
         asked,
@@ -796,6 +800,8 @@ pub struct Unanswered {
     pub failures: Vec<ployz_core::MachineFailure<ployz_core::RpcError>>,
     pub omissions: Vec<ployz_core::MachineId>,
     pub names: MachineNames,
+    /// The entry's listing, which tells a down Server from a silent one.
+    pub machines: Vec<MachineObservation>,
 }
 
 pub async fn open_machine_logs(

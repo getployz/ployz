@@ -423,7 +423,7 @@ pub(crate) fn freeze(
         targeting: targeting.map(|_| services.to_vec()),
         removals,
     };
-    // Live values and Setup Commands resolve at claim; checking without them is the same.
+    // Live values resolve at claim; checking without them is the same.
     let lowered = lower(
         environment,
         saved,
@@ -645,7 +645,7 @@ fn resolve(
 /// `organization`. `deployed` names the Volumes Applied State holds.
 ///
 /// A preview's revision lowers as `opening` opens it: as its Parent's copy, sealed for
-/// the Parent, with no Live Node or Setup Command.
+/// the Parent, with no Live Node.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one input of the lowering"
@@ -722,7 +722,7 @@ pub(super) fn lower(
                 *config,
                 LowerDeploymentSnapshot {
                     resolved_env: resolved.env.remove(&node.node_id).unwrap_or_default(),
-                    setup_commands: branch.setup.get(&node.node_id).cloned().unwrap_or_default(),
+                    setup_commands: Vec::new(),
                     service_id: Some(node.node_id),
                     config: Value::Null,
                     replicas: None,

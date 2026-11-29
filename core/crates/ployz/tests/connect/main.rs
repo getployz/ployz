@@ -684,6 +684,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
     );
     let mut down = machine('b', "down");
     down.membership = MembershipObservation::Down;
+    down.machine.runtime.daemon_version = "0.4.0".into();
     service.machines.push(down);
     let (address, server) = serve_discovery(service).await;
 
@@ -704,7 +705,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         );
         assert_eq!(
             document.pointer("/omitted"),
-            Some(&serde_json::json!(["b".repeat(32)])),
+            Some(&serde_json::json!([{ "machine_id": "b".repeat(32), "reason": "down" }])),
             "{args:?}"
         );
         assert!(!output.stderr.is_empty(), "{args:?}: expected diagnostics");
@@ -730,7 +731,11 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
             "{args:?}"
         );
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("did not answer"), "{args:?}: {stderr}");
+        assert!(
+            stderr
+                .contains("! down is down. If it's gone: ployz server forget down --confirm dead"),
+            "{args:?}: {stderr}"
+        );
         assert!(!stderr.contains(&"b".repeat(32)), "{args:?}: {stderr}");
     }
 
@@ -738,7 +743,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("! down did not answer"), "{stderr}");
+    assert!(stderr.contains("! down is down."), "{stderr}");
     server.abort();
 }
 

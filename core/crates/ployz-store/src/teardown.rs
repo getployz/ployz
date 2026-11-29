@@ -59,8 +59,6 @@ pub struct EnvironmentListing {
     pub removal: Option<EnvironmentRemoval>,
     /// Whether it is a PR Environment whose pull request merged.
     pub merged: bool,
-    /// What a new Branch of it runs when it names no Setup Commands.
-    pub branch_setup: Vec<crate::SetupCommand>,
     /// Whether it refuses removal until it is unprotected.
     pub protected: bool,
     /// How many times it was protected: an approval to unprotect it holds for one
@@ -167,7 +165,7 @@ pub(crate) fn environments(
 ) -> Result<EnvironmentsView, RpcError> {
     let project = scope::project(tx, who, query.project.as_ref())?;
     let rows = tx.query(
-        "SELECT e.id, e.name, p.name, e.branch_setup, e.protected, e.protections FROM config_environment e \
+        "SELECT e.id, e.name, p.name, e.protected, e.protections FROM config_environment e \
          LEFT JOIN config_environment_branch b ON b.environment_id = e.id \
          LEFT JOIN config_environment p ON p.id = b.parent_id \
          WHERE e.project_id = ?1 ORDER BY e.name",
@@ -183,12 +181,8 @@ pub(crate) fn environments(
             parent,
             removal: crate::removal::listed(tx, &id)?,
             merged: merged(tx, who, &id)?,
-            branch_setup: match row.optional_text(3)? {
-                Some(_) => row.json(3, "Branch setup")?,
-                None => Vec::new(),
-            },
-            protected: row.int(4)? != 0,
-            protections: u32::try_from(row.int(5)?).map_err(|_| error::corrupt("Environment"))?,
+            protected: row.int(3)? != 0,
+            protections: u32::try_from(row.int(4)?).map_err(|_| error::corrupt("Environment"))?,
             id,
         });
     }

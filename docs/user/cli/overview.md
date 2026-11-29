@@ -136,8 +136,10 @@ as you in that organization, expires after 365 days, and shows as `agent` under 
 token is revoked or expired, each tool call fails with `Cloud refused the agent token` and names
 `ployz mcp login`; run it again. An agent token can't say yes to anything, so the agent can't approve its own calls through `ployz mcp`.
 `ployz mcp` never reads this computer's [device key](../servers/manage-servers.md#what-needs-an-approved-device), and says so on its first line of stderr.
-An agent that can run commands in your terminal still acts with your sign-in there, so don't let
-it run `ployz` with `--approval` for you. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
+An agent that can run commands in your terminal still acts with your sign-in there, and Ployz
+accepts that: the `--approval` and `--yes` lines a refusal prints work for whoever runs them, so
+such an agent can approve its own calls. The Ployz skill tells it to wait for you instead, but
+nothing enforces that. To keep every yes with a person, give the agent only `ployz mcp`. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
 calls as the agent's.
 
 The tools create
@@ -163,7 +165,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (`--json`, `CI`, `TERM=dumb`, or stderr not a terminal) refuses with exit code 2
+  can't prompt (`--json`, `CI`, `TERM=dumb`, `PLOYZ_NO_PROMPT=1`, a coding agent, or stderr not a terminal) refuses with exit code 2
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -299,7 +301,6 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | **Default environment** in **Settings → Project** | `ployz env default staging` |
 | **Keep staging** in the Sync button's ▾ menu | `ployz env keep --env staging` |
 | **Never sync** on a variable | `ployz env never-sync web.env.APP_ENV --env staging` |
-| **Branch setup** in production's **Settings → Environment** | `ployz env setup --env production --setup 'web=pnpm db:seed'` |
 | **Make it separate** on a shared service | `ployz env copy web --env staging` |
 
 `keep` and `never-sync` take `--off` to undo. `ployz env copy` gives the branch its own copy of the
@@ -318,8 +319,9 @@ Waiting for approval… approved.
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, or on a computer that has a device
-key or `PLOYZ_KEY`, it returns the link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
+stops with the reason given. With `--json` or `--detach`, when a coding agent runs it or
+`PLOYZ_NO_PROMPT=1` is set, or on a computer that has a device key or `PLOYZ_KEY`, it returns the
+link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
 kept for a day, so approving it after that deploys nothing. See
 [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
@@ -432,8 +434,8 @@ names what goes there:
 
 - A variable's value, a registry token, or a value its Setting refuses:
   `ployz set 'web.env.TOKEN=<VALUE>'`. A `--patch` with any of these: `--patch '<JSON>'`.
-- A command: a Setting that runs one, such as `'web.startCommand=<VALUE>'`, a Setup Command as
-  `--setup '<SERVICE=COMMAND>'`, and what `ployz exec` runs as `-- '<COMMAND>'`.
+- A command: a Setting that runs one, such as `'web.startCommand=<VALUE>'`, and what `ployz exec`
+  runs as `-- '<COMMAND>'`.
 - Free text, such as `--why '<REASON>'`, and a value of the wrong kind, such as a URL in `--repo`:
   `--repo '<OWNER/REPO[@BRANCH]>'`.
 - A `--connect` other than a `tcp://` address or a `unix://` socket on this computer, such as
@@ -624,8 +626,8 @@ run it again. With `--json` the error's `details` says `"writes": "unknown"`. Wh
 can't be reached at all, the error says `Could not reach Cloud` and nothing changed.
 
 A command that deletes something, such as `ployz project rm shop`, shows what goes and asks you
-to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, or with
-`--json` it never asks: it exits 2 and prints the command to run instead, which passes the name
+to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, with
+`--json`, or when nobody is there to answer it never asks: it exits 2 and prints the command to run instead, which passes the name
 with `--confirm`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
 a name or the storage choice in `ployz server add`, work the same way. A `deploy`, with or without
 `--skip-deploy`, that removes something asks yes or no in a terminal. Without one it changes
@@ -655,7 +657,17 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
+one.
+
+### When nobody is there to answer
+
+When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
+for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
+command that answers it, a deploy waiting on a passkey and `github connect` print their link
+and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
+leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
+`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any
+other unattended run. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.
 

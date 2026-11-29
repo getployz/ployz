@@ -2229,7 +2229,6 @@ mod tool_facts {
         "deployment_retry",
         "deployment_start",
         "deployment_cancel",
-        "environment_pr",
         "environment_protect",
         "environment_region",
         "environment_setup",

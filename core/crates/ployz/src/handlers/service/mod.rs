@@ -33,9 +33,7 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
     let credential = with_lister(root, no_processes, |client| {
         Box::pin(async move {
             let machines = client.machines().await?;
-            let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
-                .await?;
+            let live = client.observe_services(&machines).await?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
@@ -56,8 +54,7 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
                 .collect::<Vec<_>>();
             sort_processes(&mut containers, sort);
             let observations = process_rows(&containers, &retiring);
-            let gaps = Gaps::of(&live.containers)
-                .named(names.iter().map(|(machine_id, name)| (*machine_id, *name)));
+            let gaps = Gaps::of(&live.containers).observed(&machines);
             let table = process_table(
                 &containers,
                 labels.as_ref(),
@@ -442,9 +439,7 @@ fn lifecycle(root: &ArgMatches, action: Lifecycle) -> Result<(), Error> {
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
                 .collect();
-            Gaps::of(&live.containers)
-                .named(names.iter().map(|(machine_id, name)| (*machine_id, *name)))
-                .warn();
+            Gaps::of(&live.containers).observed(&machines).warn();
             let observed = live.services();
             let services = select_services(&observed, &selectors)?;
             // A restart rolls: each Container is stopped, then started and serving, before the next one stops,
