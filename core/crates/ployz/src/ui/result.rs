@@ -446,16 +446,16 @@ impl Gaps {
             }
         }
         for machine_id in &self.omitted {
-            flag(&self.omission(machine_id, missing));
+            flag(&self.silence(machine_id, missing));
             if let Some(under) = self.dead_link(machine_id) {
                 under.print();
             }
         }
     }
 
-    /// The warning for a Machine in `omitted`: down, with the command that forgets it, or
-    /// silent.
-    fn omission(&self, machine_id: &MachineId, missing: &str) -> String {
+    /// The warning for a Machine that left a gap without answering: down, with the command
+    /// that forgets it, or silent.
+    fn silence(&self, machine_id: &MachineId, missing: &str) -> String {
         let name = self.name(machine_id);
         match self.down.get(machine_id) {
             Some(forget) => format!("{name} is down. If it's gone: {forget}"),
@@ -488,6 +488,9 @@ impl Gaps {
         missing: &str,
     ) -> (String, Option<Under>) {
         let name = self.name(&failure.machine_id);
+        if self.down.contains_key(&failure.machine_id) {
+            return (self.silence(&failure.machine_id, missing), None);
+        }
         if let Some(refusal) = failure.error.refusal() {
             return (refusal.naming(name).to_string(), None);
         }
@@ -947,15 +950,24 @@ mod tests {
         ]);
 
         assert_eq!(
-            gaps.omission(&down.machine.id, ROWS_MISSING),
+            gaps.silence(&down.machine.id, ROWS_MISSING),
             "q3 is down. If it's gone: ployz server forget q3 --confirm dead"
         );
         assert_eq!(
-            gaps.omission(&silent.machine.id, ROWS_MISSING),
+            gaps.silence(&silent.machine.id, ROWS_MISSING),
             "q4 did not answer; its rows are missing."
         );
+        let failed = MachineFailure {
+            machine_id: down.machine.id,
+            error: RpcError::unavailable("Server q3 did not respond".to_owned()),
+        };
         assert_eq!(
-            gaps.omission(&joining.machine.id, ROWS_MISSING),
+            gaps.warning(&failed, ROWS_MISSING).0,
+            "q3 is down. If it's gone: ployz server forget q3 --confirm dead",
+            "a read that counts a down Server as failed, as metrics does, says it's down too"
+        );
+        assert_eq!(
+            gaps.silence(&joining.machine.id, ROWS_MISSING),
             format!(
                 "q5 is down. If it's gone: ployz server forget {} --confirm dead",
                 joining.machine.id
