@@ -174,7 +174,7 @@ its value, and a value built from text and sealed parts shows its text, quoted. 
 approval shows a sealed value's name and not its contents, Ployz Cloud could replace a sealed
 value before a deploy you approve.
 The question names the namespace the signature is for. A deploy for a
-[branch](../environments/environments.md) names the branch's own namespace, so if it names
+[copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
 
 A volume Ployz manages shows as one line for each place a service mounts it, saying whether it's a
@@ -192,7 +192,7 @@ data: the name it had then and when it began, with its name now in brackets when
 volume from before this version is named as your servers name it, with Ployz Cloud's name in
 brackets.
 Renaming a service or a volume keeps the data. A
-[branch](../environments/environments.md) makes each of its volumes new on its first deploy.
+[copy](../environments/environments.md) makes each of its volumes new on its first deploy.
 
 Before it signs, `ployz deploy` checks each mount against two things: the last version of the
 service you approved, checked against your servers' keys, and what your servers run now. When
@@ -532,8 +532,7 @@ passkey again.
 If Ployz Cloud doesn't answer after you approve, the sheet says
 `Couldn't reach Ployz Cloud. Try again.` **Try again** doesn't ask for your passkey.
 
-**Create and deploy** on a new branch, **Deploy again** after a sync and **Redeploy** on a log
-card ask the same way.
+**Deploy again** after a sync and **Redeploy** on a log card ask the same way.
 
 A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
 that needs your passkey. Deploy that service from the dashboard, then switch again.

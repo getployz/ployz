@@ -27,9 +27,9 @@ cloud: they share a private network, and Ployz spreads your services over them. 
 database.
 
 **Environment.** One complete copy of a project, with its own services, variables, volumes and
-addresses. Every project starts with `production`. Branch it into `staging` to change things
+addresses. Every project starts with `production`. Copy it into `staging` to change things
 without touching production, and turn on preview environments to get a copy for every pull
-request. See [Environments and branches](../environments/environments.md).
+request. See [Environments](../environments/environments.md).
 
 **Service.** One thing that runs: a web app, a worker or a database. It runs your GitHub
 repository, which Ployz builds, or a Docker image, as one or more replicas.

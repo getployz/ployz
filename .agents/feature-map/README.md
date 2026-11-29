@@ -13,7 +13,7 @@ Every user-visible feature of Ployz, how to reach it and what result proves it w
 | [install.md](install.md) | INS | Install line, cloud-init, uninstall, self-hosted Cloud |
 | [servers.md](servers.md) | SRV | Adding, approving, upgrading, draining, removing and recovering Servers; devices, keys and regions |
 | [services.md](services.md) | SVC | Services, settings, variables, Configs, databases, scaling, runtime control |
-| [environments.md](environments.md) | ENV | Projects, Environments, Branches, Sync, previews |
+| [environments.md](environments.md) | ENV | Projects, Environments, Copies, Sync, previews |
 | [deploy.md](deploy.md) | DEP | Staging, Deploy, Deployments, history and rollback, zero-downtime |
 | [builds.md](builds.md) | BLD | Builds on Servers and GitHub Actions, GitHub connection, build order |
 | [networking.md](networking.md) | NET | Domains, certificates, the Ingress Proxy, Cloudflare Tunnel, private networking, Private Access |

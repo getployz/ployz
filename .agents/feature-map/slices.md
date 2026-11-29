@@ -19,7 +19,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [C2](#c2) | Approvals, billing, deleting an Organization, sandboxes, uptime | 14 |
 | [C3](#c3) | Agents: `ployz mcp`, remote MCP, the Agent sidebar | 26 |
 | [C4](#c4) | Canvas, services, variables, configs and Volumes in the dashboard | 20 |
-| [C5](#c5) | Projects, Environments, Branches and Sync | 19 |
+| [C5](#c5) | Projects, Environments, Copies and Sync | 18 |
 | [C6](#c6) | GitHub, Git builds, deploy on push and previews | 27 |
 | [C7](#c7) | Deploys, approvals and history through Cloud | 28 |
 | [C8](#c8) | Enrollment and joins through Cloud | 27 |
@@ -109,7 +109,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SVC-38](services.md#svc-38-sealed-values-open-only-on-the-servers) Sealed values open only on the servers
 - [ENV-25](environments.md#env-25-set-an-environments-region) Set an environment's region
 - [ENV-26](environments.md#env-26-a-new-environment-runs-in-the-first-servers-region) A new environment runs in the first server's region
-- [ENV-09](environments.md#env-09-branch-to-fix-a-failed-deployment) Branch to fix a failed deployment
+- [ENV-37](environments.md#env-37-removed-branch-verbs-say-what-replaced-them) Removed branch verbs say what replaced them
 - [ENV-17](environments.md#env-17-secrets-and-generated-values-never-sync) Secrets and generated values never sync
 
 ## S4
@@ -360,13 +360,13 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SVC-33](services.md#svc-33-add-change-or-remove-a-variable) Add, change or remove a variable
 - [SVC-34](services.md#svc-34-paste-many-variables-at-once) Paste many variables at once
 - [SVC-37](services.md#svc-37-seal-a-secret-in-the-dashboard) Seal a secret in the dashboard
-- [SVC-39](services.md#svc-39-a-seal-hides-the-earlier-plain-value-in-branches-below) A seal hides the earlier plain value in branches below
+- [SVC-39](services.md#svc-39-a-seal-hides-the-earlier-plain-value-and-a-copy-never-gets-it) A seal hides the earlier plain value, and a copy never gets it
 - [SVC-45](services.md#svc-45-create-a-config-and-write-its-files) Create a config and write its files
 - [SVC-48](services.md#svc-48-mount-a-config-into-services) Mount a config into services
 - [SVC-49](services.md#svc-49-reference-variables-inside-a-config-file) Reference variables inside a config file
 - [SVC-50](services.md#svc-50-review-config-changes-only-mounting-services-restart) Review config changes; only mounting services restart
 - [SVC-53](services.md#svc-53-add-a-database-with-a-sealed-password) Add a database with a sealed password
-- [SVC-54](services.md#svc-54-a-database-copied-into-a-branch-needs-a-new-password) A database copied into a branch needs a new password
+- [SVC-54](services.md#svc-54-a-database-in-a-copy-needs-a-new-password) A database in a copy needs a new password
 - [VOL-01](volumes.md#vol-01-add-a-volume-in-the-dashboard-and-mount-it-on-a-service) Add a Volume in the dashboard and mount it on a Service
 - [VOL-03](volumes.md#vol-03-ployz-refuses-a-mount-that-breaks-the-mount-rules) Ployz refuses a mount that breaks the mount rules
 - [VOL-12](volumes.md#vol-12-use-a-plain-docker-volume-when-no-server-has-managed-volumes) Use a plain Docker volume when no Server has Managed volumes
@@ -375,7 +375,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C5
 
-**Projects, Environments, Branches and Sync.** Setup: verify-dashboard `SERVERS=1 scripts/verify/up.sh`. Drive: verify-dashboard; verify-removal-marks.
+**Projects, Environments, Copies and Sync.** Setup: verify-dashboard `SERVERS=1 scripts/verify/up.sh`; ENV-38 needs a Cloud started on the previous release and upgraded in place. Drive: verify-dashboard; verify-server for ENV-38; verify-removal-marks.
 
 - [ENV-01](environments.md#env-01-list-the-organizations-projects) List the organization's projects
 - [ENV-02](environments.md#env-02-create-a-project) Create a project
@@ -384,18 +384,17 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-05](environments.md#env-05-change-the-projects-default-environment) Change the project's default environment
 - [ENV-06](environments.md#env-06-list-a-projects-environments) List a project's environments
 - [ENV-07](environments.md#env-07-start-an-empty-environment) Start an empty environment
-- [ENV-08](environments.md#env-08-branch-an-environment-choosing-what-to-copy) Branch an environment, choosing what to copy
-- [ENV-10](environments.md#env-10-a-branch-starts-with-its-secrets-not-set) A branch starts with its secrets Not set
-- [ENV-13](environments.md#env-13-a-branch-gets-its-own-generated-address) A branch gets its own generated address
-- [ENV-14](environments.md#env-14-make-a-shared-service-separate-in-a-branch) Make a shared service separate in a branch
-- [ENV-15](environments.md#env-15-sync-a-branchs-changes-into-its-parent) Sync a branch's changes into its parent
+- [ENV-08](environments.md#env-08-copy-an-environment) Copy an environment
+- [ENV-10](environments.md#env-10-a-copy-starts-with-its-secrets-not-set) A copy starts with its secrets Not set
+- [ENV-13](environments.md#env-13-a-copy-gets-its-own-generated-address) A copy gets its own generated address
+- [ENV-15](environments.md#env-15-sync-a-copys-changes-into-production) Sync a copy's changes into production
 - [ENV-16](environments.md#env-16-sync-from-any-other-environment) Sync from any other environment
-- [ENV-21](environments.md#env-21-keep-a-branch-or-close-it) Keep a branch, or close it
 - [ENV-22](environments.md#env-22-protect-an-environment) Protect an environment
 - [ENV-23](environments.md#env-23-members-ask-an-owner-or-admin-in-a-protected-environment) Members ask an owner or admin in a Protected environment
 - [ENV-24](environments.md#env-24-a-deploy-token-in-a-protected-environment-cant-destroy) A Deploy token in a Protected environment can't destroy
 - [ENV-27](environments.md#env-27-delete-an-environment) Delete an environment
 - [ENV-28](environments.md#env-28-shut-an-environment-down-and-bring-it-back) Shut an environment down and bring it back
+- [ENV-38](environments.md#env-38-branches-become-stand-alone-environments-on-upgrade) Branches become stand-alone Environments on upgrade
 
 ## C6
 

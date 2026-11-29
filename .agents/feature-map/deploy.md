@@ -293,7 +293,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 ### DEP-33 Follow a deployment on its page
 - **Surface:** dashboard
 - **Reach:** **Deployments** (Runs) `/cloud/ada/shop/production/deployments` → a row → `/deployments/$deploymentId`
-- **Proof:** one card per build, service, volume and config in deploy order; a failed deployment opens on the failed card with the reason in red; statuses from the table (Queued, Preparing, Deploying, Deployed, **Deployed, 2 waiting**, Failed, Cancelled, Superseded, Unknown) match `ployz deployment ls`; **Failed** in the bar survives a reload; **Fix it on a branch** shows on a failed one
+- **Proof:** one card per build, service, volume and config in deploy order; a failed deployment opens on the failed card with the reason in red; statuses from the table (Queued, Preparing, Deploying, Deployed, **Deployed, 2 waiting**, Failed, Cancelled, Superseded, Unknown) match `ployz deployment ls`; **Failed** in the bar survives a reload
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server

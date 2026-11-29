@@ -104,30 +104,10 @@ service still gets the real value when it deploys.
   A retried deployment of an older version gets the sealed value, not the one it had.
   An approval for a deploy that seals a variable doesn't keep its earlier value: its card shows
   **Sealed** on both sides of that change.
-  What a branch made before the seal was made from keeps only a fingerprint of the earlier
-  plain value. This holds for a branch made from a branch too, however far down. A seal made before Ployz
-  0.3.15 may have left the earlier value there for a branch of a branch, though nothing shows
-  it: saving the sealed variable again in the environment that sealed it clears it.
-  The branch's record of how each service was first created still holds the earlier value
-  until you delete the branch. Once the seal reaches the branch, its `ployz diff` and the
-  agent's review show that earlier value as **Sealed**, even after the branch deletes the
-  variable or adds it again plain. They also show it as **Sealed** when the branch deleted,
-  renamed or changed the variable before the seal, including in a service it made separate
-  after it was created, and in a branch made from a branch, whether the branch was created
-  with that value or took it from its parent by a sync later. This holds whether or not the
-  branch deployed the earlier value. Discarding that change brings the variable back **Not set**, never with the
-  earlier value. The branch's History shows every version that holds that earlier value as
-  **Sealed** too. Undo or Roll back to one never brings that value back: the
-  variable comes back **Not set**, or keeps the value the branch holds now.
-  A value the branch set itself before the seal, saved or deployed, wasn't
-  sealed, so it still shows until the branch takes the seal, unless it's the same text an
-  environment above held ([Limits](#limits-of-a-seal-in-branches-below)). A seal doesn't reach
-  a branch below: one that still runs the earlier value keeps running it until you choose **Seal**
-  on the variable there too. Until a
-  seal deploys, the review
-  of the environment that sealed it shows the earlier value as **Sealed** too. A service made
-  separate before Ployz 0.3.12 still shows that earlier value there, and a discard brings it
-  back.
+  Until a seal deploys, the review of the environment that sealed it shows the earlier value
+  as **Sealed** too. A [copy](../environments/environments.md) never gets sealed values. One
+  made before the seal stands on its own: it keeps the plain value it was made with until you
+  choose **Seal** on the variable there too.
 - To change a sealed value, delete the variable and add it again. Setting a sealed variable to
   a plain value is refused, so a secret never turns into plain text by mistake.
 - Undo or Roll back in History never brings back an old sealed value. A sealed variable that
@@ -155,39 +135,6 @@ service still gets the real value when it deploys.
   with the new value. A version saved before this change deploys without its sealed values, so
   deploy the current version instead.
 
-### Limits of a seal in branches below
-
-Once an environment seals a variable, Ployz hides its earlier plain value in its branches
-below, including a branch made from a branch: in History. That's a value a branch was made
-with before the seal; not every value the variable ever held. Ployz finds those values by their text, in the same variable of the same
-service, under its name in the environment that sealed it, for as long as that environment
-holds it sealed, or deleted it after sealing it. A few cases fall outside that. Each has a way
-around it. The names and values below are placeholders.
-
-- **The variable was renamed in a branch between.** Production holds `TOKEN=plain-a`, `qa` and
-  its branch `qa-two` are made before the rename, and `qa` renames `TOKEN` to `API_TOKEN` before
-  production seals `TOKEN`. `qa-two`'s History still shows `plain-a` under `API_TOKEN`.
-  - Seal the renamed variable too: in `qa`, choose **Seal** on `API_TOKEN`, then deploy `qa`.
-    If `qa-two` still holds `plain-a`, it then gets `API_TOKEN` **Not set**: choose
-    **Set value** there to give it one.
-- **The sealed variable was deleted and added again plain.** Production seals `TOKEN`, then
-  deletes it and adds `TOKEN=plain-b` plain. The value it held before the seal can show again
-  in branches below, in History.
-  - When you add a sealed variable back, tick **Sealed**. To change a sealed value, that's
-    what you want anyway.
-  - If you already added it back plain, choose **Seal** on it in production before you deploy
-    production, and don't sync it into branches below. That seals the new value, and can hide
-    the earlier one again. In a branch that has synced the new plain value already, the earlier
-    one may still show.
-- **A branch below set the same text itself.** Ployz matches the text, not where it came from.
-  If `qa-two` sets `TOKEN=plain-c` itself, or brings it from another environment by a sync,
-  and an environment above held `plain-c` before it sealed `TOKEN`, then once `qa-two` moves off
-  that value its History shows it as **Sealed**. Discarding a change back to it brings `TOKEN`
-  back **Not set**, and so does Undo or Roll back to it, unless `qa-two` holds another value
-  for `TOKEN` now, which it keeps. A deploy leaves a **Not set** variable out of your service.
-  - After a discard, Undo or Roll back, check the variable. If it reads **Not set**, choose
-    **Set value** and enter the value again. It's stored sealed.
-
 ## Generate a value
 
 Write `${{ secret() }}` as a variable's whole value, and Ployz makes a random one for it, like a
@@ -203,10 +150,9 @@ PIN=${{ secret(8, "0-9") }}
   characters to use, in quotes: ranges like `a-z` and single characters, at least two different
   ones. Spaces, quotes (`"` and `'`) and backslashes are refused, even inside a range such as
   `!-~`, so a value pastes into a shell or connection string as it is.
-- Each environment makes its own value. A separate copy of a service in a branch or a
+- Each environment makes its own value. A [copy](../environments/environments.md) or a
   [preview](../environments/preview-environments.md) gets a new one, so its new, empty database
-  starts with a password of its own. A service the branch shares with its parent keeps the
-  parent's value, and references to it read the parent's.
+  starts with a password of its own.
 - A value stays until you change it. Deploys, History and Discard never make a new one, and
   neither does writing `${{ secret() }}` again, or setting the value it shows back.
 - [Sync](../environments/environments.md) never carries a generated value.
@@ -247,8 +193,7 @@ reference to any variable either way.
   references it, and warn, until you change it.
 - A reference to a deleted service shows its last name, as `${{ <deleted redis>.KEY }}`. Two
   deleted services of one name show as `<deleted redis>` and `<deleted redis#2>`, in the order
-  you deleted them, and keep those names. A branch shows a service its parent deleted by the
-  parent's name for it. A service deleted before Ployz recorded names shows by the end of its
+  you deleted them, and keep those names. A service deleted before Ployz recorded names shows by the end of its
   ID, as `<deleted #3f2a9c01>`. Edit the rest of the value or file
   around it and it stays; you can't write a new one.
 - Write `$${{` for a literal `${{`.
@@ -275,24 +220,16 @@ can't reference it, and it replaces a variable of yours with that name.
 - **Builds see your variables, sealed ones included.** A Dockerfile can keep what it reads in
   the image, so don't pass long-lived secrets to it as `ARG`s. See
   [Use variables at build time](../builds/railpack-and-dockerfiles.md#use-variables-at-build-time).
-- **Branches copy variables, not secrets.** A separate copy of a service in a
-  [branch](../environments/environments.md) or a
-  [preview](../environments/preview-environments.md) starts with its parent's variables, and
-  changing them leaves the parent alone. By design, a branch never gets its parent's secret
+- **Copies get variables, not secrets.** A [copy](../environments/environments.md) or a
+  [preview](../environments/preview-environments.md) starts with its source's variables, and
+  changing them leaves the source alone. By design, a copy never gets the source's secret
   values: its sealed variables start **Not set**, and deploys leave each out until you choose
-  **Set value** on it in the branch. That includes a value the parent sealed but hasn't deployed
-  sealed yet: a separate copy made then starts with it **Not set**, never with the earlier plain
-  value the parent still runs. A [generated value](#generate-a-value) gets a new value in
+  **Set value** on it in the copy. That includes a value the source sealed but hasn't deployed
+  sealed yet. A [generated value](#generate-a-value) gets a new value in
   the copy. So does a database's sealed password: the copy's first **Deploy** from the
   dashboard makes and seals a new one in your browser, and a `ployz deploy` before then is
-  refused, naming it (see [Databases](databases.md#add-a-database)). A reference to a service
-  the branch shares with its parent reads the
-  parent's values, except sealed ones: the branch doesn't get those either, so deploys leave
-  the referencing variable out and say what it reads, such as
-  `Left DB_URL out of web: it reads db.PASSWORD, which depends on a sealed value this branch doesn't get from its parent.`
-  To give it a value, set the referencing variable in the branch. Or make the service separate
-  in the branch (**Make it separate**, or `ployz env copy db --env <branch>`) and set the
-  variable it names in the copy. A separate copy's volumes start empty.
+  refused, naming it (see [Databases](databases.md#add-a-database)). A copy's volumes start
+  empty.
 - **One CLI or agent change holds up to 4 MiB.** A larger `ployz set` or agent edit fails with
   `invalid_argument` and the limit. Split it into smaller changes.
 - **The CLI reads at most 32 MiB of an env file, a `--secret`, a `--patch -` or the values

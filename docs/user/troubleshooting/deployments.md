@@ -143,8 +143,9 @@ were, and services that don't depend on it may have switched already.
 > database keeps the change while the old version of your app runs against it.
 
 - Fix the cause with the entries below, and deploy again.
-- To try the fix in a [branch](../environments/environments.md) first, click
-  **Fix it on a branch** on the deployment's page.
+- To try the fix somewhere else first, [copy the environment](../environments/environments.md),
+  like `ployz env new fix --from production`, and fix it there. Or go back to a version that
+  worked in [History](../deploy/history-and-rollback.md).
 
 ## My build failed
 
@@ -724,7 +725,15 @@ Deploy token, status asks Cloud instead of your servers, and checks no disk.
 The service has no source, and its card shows **No source**. Ployz won't deploy the environment
 until it has one. Open its **Settings → Source** and click **GitHub repository** or **Container
 image**, or delete the service. A service you uploaded with `ployz up` has no source in a new
-branch: run `ployz up --env <branch>` from your app's directory.
+copy: run `ployz up --env <copy>` from your app's directory.
+
+## My branch is now an environment of its own
+
+Environments no longer have branches. When Ployz upgraded, it made each branch an environment
+of its own, copied from its old parent: its settings show **Copied from production**. Nothing
+deployed and no data was deleted. Each value it read from a service of its parent, like the
+database's address, is now staged in it as a plain value. A value that needed one of the
+parent's secrets is **Not set**: choose **Set value** on it, then deploy.
 
 ## My uploaded code is gone
 
