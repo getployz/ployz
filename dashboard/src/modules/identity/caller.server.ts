@@ -119,7 +119,7 @@ const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string,
       slug: organization.slug,
       role: member.role,
       permissions: organizationToken.permissions,
-      environments: organizationToken.environments,
+      environmentId: organizationToken.environmentId,
     })
     .from(organizationToken)
     .innerJoin(organization, eq(organization.id, organizationToken.organizationId))
@@ -138,7 +138,7 @@ const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string,
   return {
     userId: row.userId,
     organization: { id: row.organizationId, slug: row.slug },
-    credential: { kind: "token", id: row.id, grant: { permissions: row.permissions, environments: row.environments } },
+    credential: { kind: "token", id: row.id, grant: { permissions: row.permissions, environment: row.environmentId } },
     role: row.role,
     support: null,
     via: ployzVia(row.kind, headers),

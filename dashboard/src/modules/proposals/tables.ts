@@ -23,7 +23,10 @@ export const operationProposals = pgTable(
     requestedByUserId: uuid("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
     credentialKind: text("credential_kind").notNull().$type<CredentialKind>(),
     credentialId: text("credential_id").notNull(),
-    /** The Environments the staging credential may write, as its grant named them; null for every one. Rechecked before each step. */
+    /**
+     * The one Environment the staging credential may write, by ID, as a one-item list; null for every one. Rechecked
+     * before each step, so a row from before tokens named their Environment by ID matches none.
+     */
     callerEnvironments: jsonb("caller_environments").$type<string[] | null>(),
     steps: jsonb("steps").default([]).notNull().$type<ProposalStep[]>(),
     status: text("status").default("draft").notNull().$type<ProposalStatus>(),

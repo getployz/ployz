@@ -2324,12 +2324,12 @@ it.live(
         const reader = (yield* mint({ preset: "read" })).secret;
         const deployer = yield* mint({});
         yield* drizzle.update(organizationToken)
-          .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], environments: ["staging"] })
+          .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
           .where(eq(organizationToken.id, deployer.id));
         // Holds each Organization-wide write below, but only for staging: none of them lands in an Environment.
         const scoped = yield* mint({});
         yield* drizzle.update(organizationToken)
-          .set({ permissions: ["github:connect", "approvals:answer", "servers:shell"], environments: ["staging"] })
+          .set({ permissions: ["github:connect", "approvals:answer", "servers:shell"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
           .where(eq(organizationToken.id, scoped.id));
 
         const [owner] = yield* drizzle.select({ userId: member.userId }).from(member).where(eq(member.organizationId, alice.organization.id));
@@ -2340,14 +2340,14 @@ it.live(
         for (const bearer of [reader, deployer.secret]) {
           assert.deepStrictEqual(refusedWith(yield* cli("DELETE", "github/acme", { bearer })), [403, "This token's grant doesn't include github:connect."]);
         }
-        assert.deepStrictEqual(refusedWith(yield* cli("DELETE", "github/acme", { bearer: scoped.secret })), [403, "This token can deploy only to staging."]);
+        assert.deepStrictEqual(refusedWith(yield* cli("DELETE", "github/acme", { bearer: scoped.secret })), [403, "This token can deploy only to the Environment it was made for."]);
         assert.lengthOf(yield* drizzle.select().from(organizationGithubInstallation), 1);
 
         const production = { project: "shop", environment: "production" };
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/sync", { bearer: reader }, { environment: production })),
           [403, "This token's grant doesn't include services:control."]);
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/sync", { bearer: deployer.secret }, { environment: production })),
-          [403, "This token can deploy only to staging."]);
+          [403, "This token can deploy only to the Environment it was made for."]);
         const deletes = ({ kind }: CliBody) => kind === "delete_mirror" || kind === "delete_old_copy";
         for (const body of cliVolumeRunBodies.filter(deletes)) {
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: reader }, body)),
@@ -2357,14 +2357,14 @@ it.live(
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: reader }, body)),
             [403, "This token's grant doesn't include services:control."], JSON.stringify(body));
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "volumes/vol-1/runs", { bearer: deployer.secret }, body)),
-            [403, "This token can deploy only to staging."], JSON.stringify(body));
+            [403, "This token can deploy only to the Environment it was made for."], JSON.stringify(body));
         }
         assert.lengthOf(yield* drizzle.select().from(volumeRun), 0);
 
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "server-access", { bearer: reader })),
           [403, "This token's grant doesn't include servers:shell."]);
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "server-access", { bearer: scoped.secret })),
-          [403, "This token can deploy only to staging."]);
+          [403, "This token can deploy only to the Environment it was made for."]);
         assert.strictEqual(fake.sets(), 0);
         assert.lengthOf(yield* drizzle.select().from(serverAccess), 0);
       }).pipe(Effect.provide(layer));

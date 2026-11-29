@@ -451,7 +451,7 @@ pub(crate) fn parents(
     query: &ParentQuery,
 ) -> Result<ParentView, RpcError> {
     let environment = crate::scope::environment(tx, who, &query.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     let namespace = super::namespace(tx, who, &environment.summary)?;
     let organization = who.organization.as_str();
     let records = ran_records(tx, &environment.summary)?;
@@ -539,7 +539,7 @@ pub(crate) fn running(
     query: &RunningQuery,
 ) -> Result<RunningView, RpcError> {
     let environment = crate::scope::environment(tx, who, &query.environment)?;
-    trusted.writes(&environment.summary.name)?;
+    trusted.writes(&environment.summary.id)?;
     let namespace = super::namespace(tx, who, &environment.summary)?;
     let organization = who.organization.as_str();
     let records = ran_records(tx, &environment.summary)?;

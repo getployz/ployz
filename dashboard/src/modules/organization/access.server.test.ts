@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { admit, beyondEnvironments, type Lands, refusalOf } from "#/modules/organization/access.server";
+import { admit, beyondEnvironment, type Lands, refusalOf } from "#/modules/organization/access.server";
 import { presetGrant, type TokenGrant } from "#/modules/identity/token-grant";
 import { type MemberRole, PERMISSIONS, type Permission, permissionsOf } from "#/modules/organization/permissions";
 import { SUPPORT_SHOWS_NONE } from "#/modules/support-access/support-access";
+
+const SHOP_PRODUCTION = "00000000-0000-4000-8000-0000000000a1";
+const SHOP_STAGING = "00000000-0000-4000-8000-0000000000a2";
+const BLOG_STAGING = "00000000-0000-4000-8000-0000000000a3";
 
 const organization = { id: "00000000-0000-4000-8000-000000000001", slug: "acme" };
 const userId = "user-1";
@@ -18,7 +22,7 @@ const admitted = (role: MemberRole | null, permission: Permission, support = { i
   });
 
 describe("admit", () => {
-  const member = (role: MemberRole) => ({ kind: "member", userId, role, organization, permissions: permissionsOf(role), environments: undefined });
+  const member = (role: MemberRole) => ({ kind: "member", userId, role, organization, permissions: permissionsOf(role), environment: undefined });
   const forbidden = (permission: Permission) => ({ kind: "forbidden", permission, message: refusalOf(permission) });
 
   it.each(["org:read", "changes:deploy", "tokens:create", "approvals:answer"] as const)("admits every role to %s", (permission) => {
@@ -43,7 +47,7 @@ describe("admit", () => {
   it("admits support, while allowed, to admin's work but not to owner's or to protecting Environments", () => {
     const allowed = { isStaff: true, allowed: true };
     expect(admitted(null, "servers:shell", allowed)).toEqual({
-      kind: "support", userId, organization, shows: SUPPORT_SHOWS_NONE, permissions: permissionsOf("support"), environments: undefined,
+      kind: "support", userId, organization, shows: SUPPORT_SHOWS_NONE, permissions: permissionsOf("support"), environment: undefined,
     });
     for (const permission of ["environments:protect", "org:billing", "org:delete"] as const) {
       expect(admitted(null, permission, allowed)).toEqual(forbidden(permission));
@@ -74,31 +78,32 @@ describe("admit with a token's grant", () => {
     expect(admitted("owner", "changes:deploy", none, read)).toEqual({ kind: "forbidden", permission: "changes:deploy", message: "This token's grant doesn't include changes:deploy." });
     expect(admitted("member", "servers:shell", none, read)).toEqual({ kind: "forbidden", permission: "servers:shell", message: refusalOf("servers:shell") });
     const held = admitted("owner", "logs:read", none, read);
-    expect(held).toMatchObject({ kind: "member", environments: undefined });
+    expect(held).toMatchObject({ kind: "member", environment: undefined });
     expect("permissions" in held && held.permissions.every((permission) => permission.endsWith(":read"))).toBe(true);
   });
 
   it("carries a Deploy token's Environment to a Store write, which the Store holds to it", () => {
-    expect(admitted("owner", "changes:deploy", none, presetGrant({ preset: "deploy", environment: "staging" }), "store"))
-      .toMatchObject({ kind: "member", environments: ["staging"] });
+    expect(admitted("owner", "changes:deploy", none, presetGrant({ preset: "deploy", environmentId: SHOP_STAGING }), "store"))
+      .toMatchObject({ kind: "member", environment: SHOP_STAGING });
   });
 
-  it("refuses a token held to Environments a write that lands in the Organization or another Environment", () => {
-    const scoped: TokenGrant = { permissions: ["servers:operate", "changes:deploy", "logs:read"], environments: ["staging"] };
-    const outside = (permission: Permission) => ({ kind: "forbidden", permission, message: "This token can deploy only to staging." });
+  it("refuses a token held to an Environment a write that lands in the Organization or another Environment, in its Project or another", () => {
+    const scoped: TokenGrant = { permissions: ["servers:operate", "changes:deploy", "logs:read"], environment: SHOP_STAGING };
+    const outside = (permission: Permission) => ({ kind: "forbidden", permission, message: "This token can deploy only to the Environment it was made for." });
     expect(admitted("owner", "servers:operate", none, scoped)).toEqual(outside("servers:operate"));
-    expect(admitted("owner", "changes:deploy", none, scoped, { environment: "production" })).toEqual(outside("changes:deploy"));
-    expect(admitted("owner", "changes:deploy", none, scoped, { environment: "staging" })).toMatchObject({ kind: "member" });
+    expect(admitted("owner", "changes:deploy", none, scoped, { environment: SHOP_PRODUCTION })).toEqual(outside("changes:deploy"));
+    expect(admitted("owner", "changes:deploy", none, scoped, { environment: BLOG_STAGING })).toEqual(outside("changes:deploy"));
+    expect(admitted("owner", "changes:deploy", none, scoped, { environment: SHOP_STAGING })).toMatchObject({ kind: "member" });
     expect(admitted("owner", "logs:read", none, scoped)).toMatchObject({ kind: "member" });
     expect(admitted("owner", "servers:operate", none, presetGrant({ preset: "full" }))).toMatchObject({ kind: "member" });
   });
 
   it("lets anything without Environments land anywhere", () => {
-    for (const lands of ["reads", "store", "organization", { environment: "production" }] as const) {
-      expect(beyondEnvironments(undefined, lands)).toBeNull();
+    for (const lands of ["reads", "store", "organization", { environment: SHOP_PRODUCTION }] as const) {
+      expect(beyondEnvironment(undefined, lands)).toBeNull();
     }
-    expect(beyondEnvironments(["staging"], "reads")).toBeNull();
-    expect(beyondEnvironments(["staging"], "organization")).toBe("This token can deploy only to staging.");
+    expect(beyondEnvironment(SHOP_STAGING, "reads")).toBeNull();
+    expect(beyondEnvironment(SHOP_STAGING, "organization")).toBe("This token can deploy only to the Environment it was made for.");
   });
 });
 

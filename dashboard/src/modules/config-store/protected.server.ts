@@ -4,8 +4,8 @@ import { Effect } from "effect";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { gitSourceEnvironment } from "#/modules/config-store/git-evidence.server";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
-import { beyondEnvironments, lacksPermission, refusalOf } from "#/modules/organization/access.server";
+import { type Caller, callerEnvironment } from "#/modules/identity/actor";
+import { beyondEnvironment, lacksPermission, refusalOf } from "#/modules/organization/access.server";
 import { can, type Permission } from "#/modules/organization/permissions";
 import { type EnvironmentRef, type StoreRead } from "./store.contract";
 import { StoreRefused, type StoreRefusal } from "#/lib/refusal";
@@ -14,16 +14,16 @@ import { matchesEnvironmentRef } from "./environment-ref";
 const notProtector: StoreRefusal = { code: "forbidden", message: refusalOf("environments:protect"), details: null };
 
 /**
- * The refusal of an agent's unprotect of `environment` for a `caller` who doesn't hold `environments:protect`, or whose
+ * The refusal of an agent's unprotect of Environment `environment` (an ID) for a `caller` who doesn't hold `environments:protect`, or whose
  * token's Environments leave it out, or null when they may. The Store would refuse the write too; this refuses before a
  * human is asked to approve it.
  */
 export const protectorOnly = (caller: Pick<Caller, "role" | "support" | "credential">, environment: string): StoreRefusal | null => {
   const lacking = lacksPermission(caller, "environments:protect");
   if (lacking !== null) return { code: "forbidden", message: lacking, details: null };
-  const environments = callerEnvironments(caller);
-  const beyond = beyondEnvironments(environments, { environment });
-  return beyond === null ? null : { code: "forbidden", message: beyond, details: { environments: environments ?? [] } };
+  const held = callerEnvironment(caller);
+  const beyond = beyondEnvironment(held, { environment });
+  return beyond === null ? null : { code: "forbidden", message: beyond, details: { environment: held ?? null } };
 };
 
 /**
@@ -66,7 +66,7 @@ const listed = Effect.fn("ConfigStore.listed")(function* (ref: typeof Environmen
  * is refused here: one created before the write lands was decided on by no one.
  */
 export const unprotectAsked = Effect.fn("ConfigStore.unprotectAsked")(function* (organizationId: string, command: ConfigCommand) {
-  if (command.command !== "set_environment_protected" || command.protected) return { asked: null, command };
+  if (command.command !== "set_environment_protected" || command.protected) return { asked: null, command, environmentId: null };
   const store = yield* cloudStore;
   const ref = command.environment;
   const { project, environments } = yield* storeTry(() => store.read(organizationId, { query: "environments", project: ref.project ?? null }));
@@ -75,7 +75,7 @@ export const unprotectAsked = Effect.fn("ConfigStore.unprotectAsked")(function* 
     return yield* new StoreRefused({ code: "not_found", message: `No Environment named ${ref.environment ?? "default"}`, details: null });
   }
   const decided = { ...command, seen: { environment: environment.id, protected: environment.protected, protections: environment.protections } };
-  if (!environment.protected) return { asked: null, command: decided };
+  if (!environment.protected) return { asked: null, command: decided, environmentId: environment.id };
   const asked = {
     subject: `environment:${environment.id}`,
     verb: "unprotect",
@@ -83,5 +83,5 @@ export const unprotectAsked = Effect.fn("ConfigStore.unprotectAsked")(function* 
     preview: { project: command.environment.project ?? null, environment: environment.name, protected: false, protection: environment.protections },
     effects: [{ kind: "unprotects_environment", name: environment.name, node: environment.id, path: `${environment.name}.protected` }],
   } satisfies OperationAsked;
-  return { asked, command: decided };
+  return { asked, command: decided, environmentId: environment.id };
 });

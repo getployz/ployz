@@ -218,7 +218,7 @@ export const callStore = <C extends StoreCall>(
   organizationId: string,
   userId: string | null,
   asked: C,
-  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "protector" | "environments" | "from_cli"> = { approval: "not_required" },
+  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "protector" | "environment" | "from_cli"> = { approval: "not_required" },
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;
   const read: StoreRead = (query) => store.read(organizationId, query);
@@ -267,7 +267,7 @@ export const callStoreAsMember = <C extends StoreCall>(actor: Actor, organizatio
 }).pipe(Effect.withSpan("ConfigStore.callAsMember"));
 
 const callStoreWith = <C extends StoreCall>(access: Access, actor: Actor, call: C) =>
-  Effect.map(callStore(access.organization.id, actor.userId, call, { approval: "not_required", permissions: access.permissions, environments: access.environments }), (result) =>
+  Effect.map(callStore(access.organization.id, actor.userId, call, { approval: "not_required", permissions: access.permissions, environment: access.environment }), (result) =>
     access.kind === "support" ? answerForSupport(call, result, access.shows) : result);
 
 /**

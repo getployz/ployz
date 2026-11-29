@@ -58,5 +58,12 @@ export const callerOrSupportCan = (caller: Holder, permission: Permission) =>
 
 export const callerPermissions = (caller: Holder): Permission[] => heldBy(caller);
 
-export const callerEnvironments = (caller: Pick<Caller, "credential">): string[] | undefined =>
-  caller.credential.kind === "token" && caller.credential.grant.environments !== null ? [...caller.credential.grant.environments] : undefined;
+/** The one Environment a token may write, by ID; undefined for a caller held to none. */
+export const callerEnvironment = (caller: Pick<Caller, "credential">): string | undefined =>
+  caller.credential.kind === "token" && caller.credential.grant.environment !== null ? caller.credential.grant.environment : undefined;
+
+/** What a proposal row keeps of the one Environment `caller`'s token may write, by ID; null for a caller held to none. */
+export const heldTo = (caller: Pick<Caller, "credential">): string[] | null => {
+  const environment = callerEnvironment(caller);
+  return environment === undefined ? null : [environment];
+};

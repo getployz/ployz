@@ -14,6 +14,7 @@ const NewToken = Schema.Struct({
   kind: Schema.optional(Schema.Literals(TOKEN_KINDS)),
   preset: Schema.optional(Schema.Literals(TOKEN_PRESETS)),
   environment: Schema.optional(Schema.String.check(Schema.isMaxLength(253))),
+  project: Schema.optional(Schema.String.check(Schema.isMaxLength(253))),
 });
 
 const NewTokenName = Schema.Struct({ name: NewToken.fields.name });
@@ -48,8 +49,8 @@ export const tokensCliRoutes = {
         "A token expires in 1 to 365 days, and its kind is cli or agent. No changes made.");
       const chosen = presetOf(input);
       if (!chosen.ok) return yield* new Validation({ message: chosen.message, userFacing: true });
-      const preset = yield* knownEnvironment(caller, chosen.preset);
-      return yield* createOrganizationToken(caller, { name: input.name, expiresInDays: input.expires_in_days, kind: input.kind, preset }).pipe(
+      const { preset, place } = yield* knownEnvironment(caller, chosen.preset);
+      return yield* createOrganizationToken(caller, { name: input.name, expiresInDays: input.expires_in_days, kind: input.kind, preset, place }).pipe(
         Effect.map((token) => ({ token })),
         Effect.catchTag("StoreRefused", (refused) => Effect.succeed(cliRefusalResponse(refused.refusal))),
       );

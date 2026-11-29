@@ -147,7 +147,8 @@ export const organizationToken = pgTable(
       withTimezone: true,
     }).notNull(),
     permissions: text("permissions").$type<Permission>().array(),
-    environments: text("environments").array(),
+    /** The one Config Store Environment a Deploy token may write, by ID; null for a token held to none. */
+    environmentId: uuid("environment_id"),
   },
   (table) => [
     unique().on(table.secretHash),

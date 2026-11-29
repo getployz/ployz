@@ -5,9 +5,9 @@ import { type StoreResult } from "#/modules/config-store/store.contract";
 import { olderApproval } from "#/modules/operations/gate.server";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
 import { readStore } from "#/modules/config-store/config-store.server";
-import { findService, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
+import { findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
 import { githubBranches, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
+import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { clusterExpectation, countOrganizationMachines, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
 
@@ -86,6 +86,7 @@ const runtimeAsk = (organizationId: string, query: CloudQuery, readable: Readonl
  */
 const findVolume = Effect.fn("CallCloud.findVolume")(function* (organizationId: string, volumeId: string) {
   let unread: OwnedNamespace | undefined;
+  const ids = yield* namespaceEnvironments(organizationId);
   for (const owned of yield* owners(organizationId)) {
     const environment: EnvironmentRef = { project: owned.project, environment: owned.environment };
     const volumes = yield* readStore(organizationId, { query: "volumes", environment }).pipe(
@@ -97,7 +98,7 @@ const findVolume = Effect.fn("CallCloud.findVolume")(function* (organizationId: 
       continue;
     }
     const volume = volumes.find(({ id }) => id === volumeId);
-    if (volume !== undefined) return { environment, name: volume.name };
+    if (volume !== undefined) return { environment, environmentId: ids.get(owned.namespace) ?? null, name: volume.name };
   }
   if (unread !== undefined) return yield* unreadableEnvironment(unread);
   return null;
@@ -107,7 +108,7 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
   const organizationId = caller.organization.id;
   const owned = (yield* owners(organizationId)).find((row) => row.namespace === namespace);
   // Which Server holds a copy is a read of its Environment, refused before any Server is looked at.
-  const refused = unheld(caller, "volumes:read", owned?.environment ?? null);
+  const refused = unheld(caller, "volumes:read", (yield* namespaceEnvironments(organizationId)).get(namespace) ?? null);
   if (refused !== null) return refused;
   if (owned === undefined) return noSuch("Namespace");
   const { volumes } = yield* readStore(organizationId, { query: "volumes", environment: { project: owned.project, environment: owned.environment } })
@@ -151,13 +152,13 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
 const readableNamespaces = Effect.fn("CallCloud.readableNamespaces")(function* (
   caller: Caller, permission: Permission, namespace: string | null, organizationWide: boolean,
 ) {
-  if (callerEnvironments(caller) === undefined) return { readable: null } as const;
-  const owned = yield* owners(caller.organization.id);
+  if (callerEnvironment(caller) === undefined) return { readable: null } as const;
+  const owned = yield* namespaceEnvironments(caller.organization.id);
   if (namespace !== null || organizationWide) {
-    const refused = unheld(caller, permission, owned.find((row) => row.namespace === namespace)?.environment ?? null);
+    const refused = unheld(caller, permission, namespace === null ? null : owned.get(namespace) ?? null);
     if (refused !== null) return { refused } as const;
   }
-  return { readable: owned.filter((row) => unheld(caller, permission, row.environment) === null).map((row) => row.namespace) } as const;
+  return { readable: [...owned].filter(([, environment]) => unheld(caller, permission, environment) === null).map(([namespace]) => namespace) } as const;
 });
 
 const runtimeRead = Effect.fn("CallCloud.runtimeRead")(function* (
@@ -366,7 +367,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
       const found = yield* beforeWrite(findVolume(organizationId, action.volume));
       if (found === null) return noSuch("Volume");
       if (quickSync) {
-        const unsynced = unheld(caller, OPERATIONS["volume.sync"].requires, found.environment.environment);
+        const unsynced = unheld(caller, OPERATIONS["volume.sync"].requires, found.environmentId);
         if (unsynced !== null) return unsynced;
         const synced = yield* refreshMirror({ userId: caller.userId, organizationId }, found.environment, action.volume);
         if (!synced.ok) return synced;

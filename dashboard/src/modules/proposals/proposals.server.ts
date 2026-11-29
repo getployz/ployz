@@ -6,7 +6,7 @@ import { Effect, Option, Schema } from "effect";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
 import { Uuid } from "#/lib/schema";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
-import { type AgentCaller, type Actor, type Caller, type Credential, callerEnvironments } from "#/modules/identity/actor";
+import { type AgentCaller, type Actor, type Caller, type Credential, callerEnvironment, heldTo } from "#/modules/identity/actor";
 import { callStore, readStore, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { protector } from "#/modules/config-store/protected.server";
 import { OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
@@ -22,7 +22,7 @@ import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { actService, unheld } from "#/modules/operations/operations.server";
-import { type Access, beyondEnvironments, requireAccessById } from "#/modules/organization/access.server";
+import { type Access, beyondEnvironment, requireAccessById } from "#/modules/organization/access.server";
 import { member } from "#/modules/organization/tables";
 import {
   DEPLOY_MOVED,
@@ -138,7 +138,7 @@ export const createProposal = Effect.fn("Proposals.create")(function* (caller: A
     Effect.catchTag("StoreRefused", (error) => Effect.succeed(error.refusal)),
   );
   if ("code" in view) return { ok: false, refusal: view } satisfies Refused;
-  const held = unheld(caller, OPERATIONS["service.restart"].requires, view.environment.name);
+  const held = unheld(caller, OPERATIONS["service.restart"].requires, view.environment.id);
   if (held !== null) return held;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(operationProposals).values({
@@ -150,7 +150,7 @@ export const createProposal = Effect.fn("Proposals.create")(function* (caller: A
     requestedByUserId: caller.userId,
     credentialKind: caller.credential.kind,
     credentialId: caller.credential.id,
-    callerEnvironments: callerEnvironments(caller) ?? null,
+    callerEnvironments: heldTo(caller),
   }).returning();
   if (row === undefined) return yield* Effect.die("an insert returned no row");
   return {
@@ -172,7 +172,7 @@ export const stageStep = Effect.fn("Proposals.stage")(function* (
   const draft = yield* ownDraft(caller, id);
   if (!draft.ok) return draft;
   const { row } = draft;
-  const held = unheld(caller, OPERATIONS[`service.${action.verb}`].requires, row.environment);
+  const held = unheld(caller, OPERATIONS[`service.${action.verb}`].requires, row.environmentId);
   if (held !== null) return held;
   if (row.environmentId !== action.environment) return refused("invalid_argument", `This proposal runs in ${placeOf(row)}. Stage steps for that environment, or create a proposal for this one.`);
   if (row.steps.length >= PROPOSAL_STEP_LIMIT) return refused("invalid_argument", `A proposal holds at most ${PROPOSAL_STEP_LIMIT} steps.`);
@@ -273,7 +273,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
-      callerEnvironments: callerEnvironments(caller) ?? null,
+      callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",
     }).returning({ id: operationProposals.id });
@@ -282,7 +282,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
 });
 
 /** What the Store weighs about who asks a Deploy: what they hold, and whether they protect its Environment. */
-export type AskerGate = Pick<ConfigTrusted, "permissions" | "environments" | "protector">;
+export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment" | "protector">;
 
 const LossAsked = Schema.Struct({ accept: Schema.Array(Schema.String), version: Schema.String });
 
@@ -421,12 +421,12 @@ const deniedDeploy = Effect.fn("Proposals.deniedDeploy")(function* (row: Proposa
 const liveCredential = Effect.fn("Proposals.liveCredential")(function* (row: ProposalRow, asker: string) {
   const { drizzle } = yield* Database;
   if (row.credentialKind === "token") {
-    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environments: organizationToken.environments })
+    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environmentId: organizationToken.environmentId })
       .from(organizationToken)
       .innerJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
       .where(and(eq(organizationToken.id, row.credentialId), eq(organizationToken.organizationId, row.organizationId), eq(organizationToken.userId, asker), tokenRuns))
       .limit(1);
-    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environments: token.environments } } satisfies Credential;
+    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environment: token.environmentId } } satisfies Credential;
   }
   if (row.credentialKind === "oauth") {
     const [consent] = yield* drizzle.select({ clientId: oauthConsent.clientId }).from(oauthConsent)
@@ -447,10 +447,9 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
   const credential = yield* liveCredential(row, asker);
   if (credential === null) return { refusal: "The sign-in or token that asked for it is gone." };
   const access = yield* requireAccessById({ userId: asker, credential }, row.organizationId, "changes:deploy");
-  const environments = credential.kind === "token" && credential.grant.environments !== null ? [...credential.grant.environments] : undefined;
-  const beyond = beyondEnvironments(environments, { environment: row.environment });
+  const beyond = beyondEnvironment(callerEnvironment({ credential }), { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
-  return { gate: { permissions: access.permissions, environments: access.environments, protector: protector(askerCaller(access, row.credentialId)) } satisfies AskerGate };
+  return { gate: { permissions: access.permissions, environment: access.environment, protector: protector(askerCaller(access, row.credentialId)) } satisfies AskerGate };
 });
 
 /**
@@ -469,7 +468,8 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
 
 /** The Service step `index` acts on, or why it can't go to the Servers now, checked before anything is sent. */
 const checkedService = Effect.fn("Proposals.checkedService")(function* (row: ProposalRow, step: ServiceStep) {
-  const beyond = beyondEnvironments(row.callerEnvironments ?? undefined, { environment: row.environment });
+  const held = row.callerEnvironments === null ? undefined : row.callerEnvironments[0] ?? "";
+  const beyond = beyondEnvironment(held, { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
   const found = yield* findService(row.organizationId, row.environmentId, step.service);
   if (found === null) return { refusal: "The service is gone." };

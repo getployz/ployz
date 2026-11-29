@@ -62,11 +62,11 @@ it("deploys to the first Environment that arrives while the dialog is open", asy
   act(() => queryClient.setQueryData(storeViewOptions("ada", scope, projectsQuery()).queryKey, production));
   fireEvent.change(screen.getByLabelText("Access"), { target: { value: "deploy" } });
 
-  expect(screen.getByLabelText<HTMLSelectElement>("Environment").value).toBe("production");
+  expect(screen.getByLabelText<HTMLSelectElement>("Environment").value).toBe("shop/production");
   expect(screen.getByRole("button", { name: "Make token" }).hasAttribute("disabled")).toBe(false);
 });
 
-it("says a Deploy token reaches its Environment in every project that has one", async () => {
+it("offers a Deploy token one project's Environment, and says it reaches only that one", async () => {
   const { queryClient, scope } = await openNewToken(null);
   const project = asTestDouble<ProjectsView["projects"][number]>();
   const shared: StoreResult<{ view: "projects" } & ProjectsView> = {
@@ -75,11 +75,11 @@ it("says a Deploy token reaches its Environment in every project that has one", 
   };
   act(() => queryClient.setQueryData(storeViewOptions("ada", scope, projectsQuery()).queryKey, shared));
   fireEvent.change(screen.getByLabelText("Access"), { target: { value: "deploy" } });
-  fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "production" } });
+  fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "blog/production" } });
 
-  expect(screen.getByRole("option", { name: "production (blog, shop)" })).toBeDefined();
-  expect(screen.getByRole("option", { name: "fix-api (shop)" })).toBeDefined();
-  expect(screen.getByText("It can deploy to production in blog and shop.")).toBeDefined();
+  expect(screen.getByRole("option", { name: "shop/production" })).toBeDefined();
+  expect(screen.getByRole("option", { name: "shop/fix-api" })).toBeDefined();
+  expect(screen.getByText("It can deploy only to blog/production.")).toBeDefined();
 });
 
 it("makes one token when Make token is double-clicked", async () => {

@@ -173,16 +173,11 @@ fn protecting_flips_either_way_and_returns_the_projects_environments() {
     );
 }
 
-/// A token holding only `environments:protect`, limited to `environments`.
-fn protecting_only(environments: &[&str]) -> Trusted {
+/// A token holding only `environments:protect`, limited to the Environment `n`.
+fn protecting_only(n: u8) -> Trusted {
     Trusted {
         permissions: Some([Permission::EnvironmentsProtect].into()),
-        environments: Some(
-            environments
-                .iter()
-                .map(|name| EnvironmentName::parse(*name).unwrap())
-                .collect(),
-        ),
+        environment: Some(EnvironmentId::parse(uuid(n)).unwrap()),
         ..Trusted::default()
     }
 }
@@ -191,7 +186,7 @@ fn protecting_only(environments: &[&str]) -> Trusted {
 fn a_token_limited_to_an_environment_protects_it_and_no_other() {
     let (store, who) = shop();
     let who = person(&who);
-    let token = protecting_only(&["staging"]);
+    let token = protecting_only(4);
 
     store
         .write_trusted(&who, &set("staging", true), &token)
@@ -213,7 +208,10 @@ fn a_token_limited_to_an_environment_protects_it_and_no_other() {
             .write_trusted(&who, &set("production", protected), &token)
             .unwrap_err();
         assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
-        assert_eq!(refused.message, "This token can deploy only to staging.");
+        assert_eq!(
+            refused.message,
+            "This token can deploy only to the Environment it was made for."
+        );
     }
     assert_eq!(
         protection(&store, &who),

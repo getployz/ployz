@@ -347,17 +347,17 @@ it.live("steps staged at once all land, each at its own index, and the plan hold
 it.live("a token limited to other Environments can't open or add to a proposal here, and a step rechecks that before it runs", () =>
   Effect.gen(function* () {
     const { provided, cluster, call, agent, owner, acts, approve, staged } = yield* shop();
-    const elsewhere: AgentCaller = { ...agent, credential: { kind: "token", id: "token-staging", grant: { permissions: null, environments: ["staging"] } } };
-    expect(yield* provided(createProposal(elsewhere, production))).toMatchObject({ ok: false, refusal: { code: "forbidden", details: { environments: ["staging"] } } });
-    const here: AgentCaller = { ...agent, credential: { kind: "token", id: "token-production", grant: { permissions: null, environments: ["production"] } } };
+    const elsewhere: AgentCaller = { ...agent, credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" } } };
+    expect(yield* provided(createProposal(elsewhere, production))).toMatchObject({ ok: false, refusal: { code: "forbidden", details: { environment: "00000000-0000-4000-8000-00000000b3ff" } } });
+    const here: AgentCaller = { ...agent, credential: { kind: "token", id: "token-production", grant: { permissions: null, environment: ENVIRONMENT } } };
     const opened = yield* provided(createProposal(here, production));
     const hereId = opened.ok && "value" in opened ? opened.value.proposal_id : expect.fail("no proposal");
     expect(yield* provided(stageStep(here, hereId, { environment: ENVIRONMENT, service: "web", verb: "stop", only: null }))).toMatchObject({ ok: true });
     // The token's Environments were narrowed after the plan was presented: the step stops rather than run as the member.
     const id = yield* staged;
     yield* call("proposal_present", { proposal: id });
-    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals).set({ callerEnvironments: ["staging"] }).where(eq(operationProposals.id, id))));
-    expect(yield* cluster(decideProposal(owner, id, approve))).toMatchObject({ ok: false, message: expect.stringMatching(/^It didn't run: .*staging.* It's still waiting for approval\.$/) });
+    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals).set({ callerEnvironments: ["00000000-0000-4000-8000-00000000b3ff"] }).where(eq(operationProposals.id, id))));
+    expect(yield* cluster(decideProposal(owner, id, approve))).toMatchObject({ ok: false, message: expect.stringMatching(/^It didn't run: .*Environment it was made for.* It's still waiting for approval\.$/) });
     expect(yield* acts).toEqual([]);
   }));
 
@@ -729,7 +729,7 @@ it.live("the CLI follows a Deploy's proposal only through the credential that as
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
     expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED } });
     // The same person's staging token can't read the production proposal its maker's sign-in asked for.
-    const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environments: ["staging"] } } };
+    const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" } } };
     const refused = yield* read(staging);
     if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });

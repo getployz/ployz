@@ -44,8 +44,8 @@ it.live("refuses an Organization-wide command to a token held to Environments, e
     const cloud = yield* storeTestCloudWith(AuthLive);
     yield* Effect.gen(function* () {
       const { policy, channels } = yield* shop();
-      const scoped = yield* policy({ permissions: ["servers:operate"], environments: ["staging"] }, "beta");
-      assert.deepStrictEqual(scoped, { status: 403, message: "This token can deploy only to staging." });
+      const scoped = yield* policy({ permissions: ["servers:operate"], environment: "00000000-0000-4000-8000-000000002210" }, "beta");
+      assert.deepStrictEqual(scoped, { status: 403, message: "This token can deploy only to the Environment it was made for." });
       assert.deepStrictEqual(yield* channels, []);
     }).pipe(Effect.provide(cloud));
   }), 60_000);
@@ -57,7 +57,7 @@ it.live("lets a Full token set the upgrade policy, and refuses Read and Deploy t
       const { policy, channels } = yield* shop();
       assert.strictEqual((yield* policy(presetGrant({ preset: "full" }), "beta")).status, 200);
       assert.strictEqual((yield* policy(presetGrant({ preset: "read" }), "stable")).status, 403);
-      assert.strictEqual((yield* policy(presetGrant({ preset: "deploy", environment: "staging" }), "stable")).status, 403);
+      assert.strictEqual((yield* policy(presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-000000002210" }), "stable")).status, 403);
       assert.deepStrictEqual(yield* channels, ["beta"]);
     }).pipe(Effect.provide(cloud));
   }), 60_000);

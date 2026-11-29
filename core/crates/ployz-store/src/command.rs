@@ -282,12 +282,12 @@ macro_rules! commands {
                                 $($same)::+(&mut *at.tx, at.who, self, first, id)
                             };
                             let answer = replayable(at, self, &ids, fits, run)?;
-                            at.trusted.refuse_written_outside_environments(&mut *at.tx, &answer)?;
+                            at.trusted.refuse_written_outside_environments(&answer)?;
                             return Ok(answer);
                         }
                     )?
                     let answer = run(at)?;
-                    at.trusted.refuse_written_outside_environments(&mut *at.tx, &answer)?;
+                    at.trusted.refuse_written_outside_environments(&answer)?;
                     Ok(answer)
                 }
 

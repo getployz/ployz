@@ -4,8 +4,8 @@ import { type SQL, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { refused } from "#/lib/refusal";
 import type { StoreResult } from "#/modules/config-store/store.contract";
-import { owners } from "#/modules/config-store/store-lookup.server";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
+import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
+import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { unheld, unpermitted } from "#/modules/operations/operations.server";
 import { Database } from "#/server/database.server";
 
@@ -159,13 +159,14 @@ export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller
   const before = query.before === null ? null : parseCursor(query.before);
   if (query.before !== null && before === null) return refused("invalid_argument", "That page cursor isn't one Activity wrote.");
   const owned = yield* owners(caller.organization.id);
+  const environments = yield* namespaceEnvironments(caller.organization.id);
   if (query.namespace !== null) {
-    const outside = unheld(caller, "metrics:read", owned.find((row) => row.namespace === query.namespace)?.environment ?? null);
+    const outside = unheld(caller, "metrics:read", environments.get(query.namespace) ?? null);
     if (outside !== null) return outside;
   }
-  const namespaces = callerEnvironments(caller) === undefined
+  const namespaces = callerEnvironment(caller) === undefined
     ? null
-    : owned.filter((row) => unheld(caller, "metrics:read", row.environment) === null).map((row) => row.namespace);
+    : [...environments].filter(([, environment]) => unheld(caller, "metrics:read", environment) === null).map(([namespace]) => namespace);
   const rows = yield* activityRows(caller.organization.id, {
     namespaces,
     namespace: query.namespace,

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { OwnedNamespace } from "@ployz/sdk";
+import type { EnvironmentRef, OwnedNamespace } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
@@ -23,6 +23,20 @@ export const unreadable = <E>(error: E) =>
 export const unreadableEnvironment = ({ project, environment }: { readonly project: string; readonly environment: string }) => new Conflict({
   userFacing: true,
   message: `Ployz Cloud can't read ${project}/${environment} from the Config Store, so it can't tell where that Environment's Volumes are. If Ployz Cloud was rolled back below the release that last wrote it, roll it forward, then try again; otherwise contact support.`,
+});
+
+/** The ID of the Environment `environment` names, as the Store resolves it. */
+export const environmentIdOf = Effect.fn("ConfigStore.environmentIdOf")(function* (organizationId: string, environment: EnvironmentRef) {
+  const view = yield* readStore(organizationId, { query: "environment", environment, path: null, all: false });
+  return view.environment.id;
+});
+
+/** The ID of the Environment that owns each of the Organization's Namespaces, by Namespace. */
+export const namespaceEnvironments = Effect.fn("ConfigStore.namespaceEnvironments")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.execute<{ namespace: string; environment_id: string }>(sql`
+    select namespace, environment_id from config_namespace where organization_id = ${organizationId}`, "objects");
+  return new Map(rows.map((row) => [row.namespace, row.environment_id]));
 });
 
 /**

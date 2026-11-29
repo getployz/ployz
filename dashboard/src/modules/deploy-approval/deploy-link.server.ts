@@ -8,7 +8,7 @@ import { protector, protectorOnly } from "#/modules/config-store/protected.serve
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
-import { type Caller, callerEnvironments, callerPermissions } from "#/modules/identity/actor";
+import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import type { DeployReview } from "#/modules/proposals/proposal";
 import { askedDeployProposal, presentDeployProposal, reviewDeploy } from "#/modules/proposals/proposals.server";
 import { approvalUrl } from "#/modules/proposals/proposal-link.server";
@@ -31,7 +31,8 @@ export type DeployLink = null | { readonly refused: StoreRefusal } | { readonly 
 export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller, command: AdmitDeploy) {
   if (caller.role === null || !(yield* hasApprover(caller.organization.id))) return null;
   // Only someone who can't protect the Environment may need a protector's say; anyone else's dashboard Deploy just runs.
-  const mayGuard = protectorOnly(caller, command.environment.environment ?? "") !== null;
+  // Its Environment's ID is read below; a token held to one may be outside it, so it may need a protector too.
+  const mayGuard = protectorOnly(caller, "") !== null;
   if (caller.via === "dashboard" && !mayGuard) return null;
   // A retry of a request already asked finds its proposal before anything is planned: once approved, its Deployment
   // holds this id, and a plan or a probe would read the retry as another Deploy.
@@ -64,7 +65,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
   if (place === null) return null;
-  const guarded = protectorOnly(caller, place.environment.name) !== null && (yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
+  const guarded = protectorOnly(caller, place.environment.id) !== null && (yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
     Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
   ));
   if (!agent && !signs && !makes && !guarded) return null;
@@ -88,7 +89,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   // A Pending value has no review yet: the approval page makes it, and the Store's review is read then.
   let review: DeployReview | undefined;
   if (plan !== null) {
-    const gate = { permissions: callerPermissions(caller), environments: callerEnvironments(caller), protector: protector(caller) };
+    const gate = { permissions: callerPermissions(caller), environment: callerEnvironment(caller), protector: protector(caller) };
     const reviewed = yield* reviewDeploy(caller.organization.id, caller.userId, gate, bound);
     if (reviewed === null) return null;
     if (reviewed.refused !== undefined) return { refused: reviewed.refused };

@@ -767,7 +767,7 @@ fn token_new_takes_the_three_presets_and_env_only_with_deploy() {
         (&["--preset", "deploy"], "--env"),
         (
             &["--preset", "read", "--env", "staging"],
-            "only --preset deploy takes --env",
+            "only --preset deploy takes --env and --project",
         ),
     ] {
         let mut full = vec!["token", "new", "ci"];

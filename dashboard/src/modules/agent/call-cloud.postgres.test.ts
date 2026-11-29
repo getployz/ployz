@@ -642,11 +642,11 @@ describe("callCloud", () => {
       const [production, staging] = ["shop-prod", "shop-staging"];
       const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant } });
       const reader = token(presetGrant({ preset: "read" }));
-      const deployer = token(presetGrant({ preset: "deploy", environment: "staging" }));
+      const deployer = token(presetGrant({ preset: "deploy", environmentId: STAGING }));
       const logs = (namespace: string): CloudQuery => ({ ...LOGS, namespace });
       const metrics = (namespace: string): CloudQuery => ({ query: "metrics", subject: { kind: "service", namespace, service: "web" }, since: { kind: "minutes_ago", minutes: 10 }, deployment: null });
       const containers = (namespace: string): CloudQuery => ({ query: "containers", namespace, service: null });
-      const refused = { ok: false, refusal: { code: "forbidden", message: "This token can deploy only to staging.", details: { environments: ["staging"] } } };
+      const refused = { ok: false, refusal: { code: "forbidden", message: "This token can deploy only to the Environment it was made for.", details: { environment: STAGING } } };
       const asked: Array<CloudQuery> = [];
       const heard = (caller: Caller, query: CloudQuery) => callCloud(caller, { ask: query }).pipe(runtime(connected(asked), []), Effect.provide(services));
 
@@ -701,7 +701,7 @@ describe("callCloud", () => {
     Effect.gen(function* () {
       const services = yield* storeTestCloud();
       yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environment: "staging" }) } };
+      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }) } };
       const to: ServerRef = { machine: MACHINE, name: "web-2" };
       const volume = (run: VolumeRun): Act => ({ attempt: "c".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run } });
       const lacking = (permission: string) =>

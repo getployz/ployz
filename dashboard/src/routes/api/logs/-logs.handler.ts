@@ -6,6 +6,7 @@ import { MAX_SEARCH_LENGTH, readLogPage } from "#/modules/runtime/log-history-pa
 import { clickhouseEndpoint, OBSERVE_NOT_CONFIGURED } from "#/modules/observe-store/clickhouse.server";
 import { logHistoryCursor } from "#/modules/runtime/log-history.server";
 import { lacks } from "#/modules/organization/access.server";
+import { environmentIdOf } from "#/modules/config-store/store-lookup.server";
 import { readCappedBody } from "#/server/capped-body";
 import { Forbidden, NotFound, Unavailable, Validation } from "#/server/public-error";
 
@@ -44,6 +45,11 @@ export const handleLogsRead = Effect.fn("Runtime.handleLogsRead")(function* (req
   if (endpoint === undefined) return yield* new Unavailable({ message: OBSERVE_NOT_CONFIGURED, userFacing: true });
   const { environment, service, machine, search, limit, cursor } = query.value;
   const organizationId = caller.organization.id;
+  const environmentId = yield* environmentIdOf(organizationId, environment).pipe(
+    Effect.mapError(() => new NotFound({ message: "Environment was not found." })),
+  );
+  const outside = lacks(caller, "logs:read", { environment: environmentId });
+  if (outside !== null) return yield* new Forbidden({ message: outside });
   const filter = yield* resolveLogFilter(organizationId, {
     organizationSlug: caller.organization.slug, projectSlug: environment.project, environmentSlug: environment.environment,
   });

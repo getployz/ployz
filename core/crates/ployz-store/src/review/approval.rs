@@ -1076,7 +1076,7 @@ pub(crate) fn move_asks<'a>(
     if !gate.protected() && !gate.carried() {
         return Ok(None);
     }
-    trusted.writes(&into.summary.name)?;
+    trusted.writes(&into.summary.id)?;
     let version = crate::review::review(tx, into)?.view.version;
     Ok(Some(MoveAsks { gate, version }))
 }

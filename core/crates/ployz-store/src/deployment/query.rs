@@ -383,7 +383,7 @@ pub(crate) fn plan(
         true => {
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
-            trusted.writes(&environment.summary.name)?;
+            trusted.writes(&environment.summary.id)?;
             let lowered = saved_target(tx, who, trusted, (&environment, &target), &query.services)?;
             let unsigned = deployment::versions::unsigned(
                 tx,
@@ -478,7 +478,7 @@ fn redeploy_plan(
     }
     let (target, volumes) = match query.target {
         true => {
-            trusted.writes(&environment.summary.name)?;
+            trusted.writes(&environment.summary.id)?;
             let saved = deployment::held_revision(tx, &stored)?;
             let target =
                 deployment::lowered(tx, &stored, &saved)?.created(!stored.targeting().is_full());

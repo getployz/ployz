@@ -8,7 +8,7 @@ import { callerMiddleware, OrganizationSlugInput, runActor } from "#/server/tans
 const Slug = Schema.NonEmptyString;
 const Preset = Schema.Union([
   Schema.Struct({ preset: Schema.Literals(["read", "full"]) }),
-  Schema.Struct({ preset: Schema.Literal("deploy"), environment: EnvironmentName }),
+  Schema.Struct({ preset: Schema.Literal("deploy"), environment: EnvironmentName, project: Schema.optional(Schema.String) }),
 ]);
 
 export const listTokensServerFn = createServerFn({ method: "GET" })
@@ -25,7 +25,7 @@ export const createTokenServerFn = createServerFn({ method: "POST" })
     preset: Preset,
   }))])
   .handler(({ context, data }) => runActor(context, knownEnvironment(context.caller, data.preset).pipe(
-    Effect.flatMap((preset) => createOrganizationToken(context.caller, { name: data.name, expiresInDays: data.expiresInDays, preset })),
+    Effect.flatMap(({ preset, place }) => createOrganizationToken(context.caller, { name: data.name, expiresInDays: data.expiresInDays, preset, place })),
   )));
 
 export const revokeTokenServerFn = createServerFn({ method: "POST" })

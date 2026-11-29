@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
-import { type Caller, callerEnvironments } from "#/modules/identity/actor";
+import { type Caller, heldTo } from "#/modules/identity/actor";
 import type { ServiceStep } from "#/modules/proposals/proposal";
 import { operationProposals } from "#/modules/proposals/tables";
 import { AppConfig } from "#/server/config.server";
@@ -46,7 +46,7 @@ export const proposeServiceAct = Effect.fn("Proposals.proposeServiceAct")(functi
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
-      callerEnvironments: callerEnvironments(caller) ?? null,
+      callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",
     }).returning({ id: operationProposals.id });
