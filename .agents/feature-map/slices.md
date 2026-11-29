@@ -8,7 +8,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | --- | --- | --- |
 | [S1](#s1) | CLI plumbing and output | 26 |
 | [S2](#s2) | Service lifecycle and settings from the CLI | 23 |
-| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 20 |
+| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 19 |
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
@@ -19,7 +19,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [C2](#c2) | Approvals, billing, deleting an Organization, sandboxes, uptime | 14 |
 | [C3](#c3) | Agents: `ployz mcp`, remote MCP, the Agent sidebar | 26 |
 | [C4](#c4) | Canvas, services, variables, configs and Volumes in the dashboard | 20 |
-| [C5](#c5) | Projects, Environments, Branches and Sync | 21 |
+| [C5](#c5) | Projects, Environments, Branches and Sync | 19 |
 | [C6](#c6) | GitHub, Git builds, deploy on push and previews | 27 |
 | [C7](#c7) | Deploys, approvals and history through Cloud | 28 |
 | [C8](#c8) | Enrollment and joins through Cloud | 27 |
@@ -111,7 +111,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-26](environments.md#env-26-a-new-environment-runs-in-the-first-servers-region) A new environment runs in the first server's region
 - [ENV-09](environments.md#env-09-branch-to-fix-a-failed-deployment) Branch to fix a failed deployment
 - [ENV-17](environments.md#env-17-secrets-and-generated-values-never-sync) Secrets and generated values never sync
-- [ENV-20](environments.md#env-20-productions-deploys-follow-into-a-branch) Production's deploys follow into a branch
 
 ## S4
 
@@ -390,9 +389,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-13](environments.md#env-13-a-branch-gets-its-own-generated-address) A branch gets its own generated address
 - [ENV-14](environments.md#env-14-make-a-shared-service-separate-in-a-branch) Make a shared service separate in a branch
 - [ENV-15](environments.md#env-15-sync-a-branchs-changes-into-its-parent) Sync a branch's changes into its parent
-- [ENV-16](environments.md#env-16-sync-into-any-other-environment) Sync into any other environment
-- [ENV-18](environments.md#env-18-keep-a-setting-out-of-every-sync) Keep a setting out of every sync
-- [ENV-19](environments.md#env-19-take-a-sync-back-out) Take a sync back out
+- [ENV-16](environments.md#env-16-sync-from-any-other-environment) Sync from any other environment
 - [ENV-21](environments.md#env-21-keep-a-branch-or-close-it) Keep a branch, or close it
 - [ENV-22](environments.md#env-22-protect-an-environment) Protect an environment
 - [ENV-23](environments.md#env-23-members-ask-an-owner-or-admin-in-a-protected-environment) Members ask an owner or admin in a Protected environment

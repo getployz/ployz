@@ -1,6 +1,6 @@
 # Environments
 
-Projects, Environments and Branches: creating, renaming and deleting Projects; empty Environments and Branches of one; what a Branch shares, copies and keeps secret; Sync between Environments and Production's changes following into a Branch; keeping, closing, shutting down and deleting; Protected Environments; an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
+Projects, Environments and Branches: creating, renaming and deleting Projects; empty Environments and Branches of one; what a Branch shares, copies and keeps secret; Sync between any two Environments; keeping, closing, shutting down and deleting; Protected Environments; an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
 
 Most entries are Config Store behavior, so a verify-dashboard run without Servers drives the panels (seed: project `shop` with `production`, Branches `fix-api` with api and web, kept `staging` with api and worker, and `search` below staging; Ada owner, Grace admin, Linus member via `scripts/verify/as.sh`). Handles are in `.agents/skills/verify-dashboard/features/branches.md`. Add `SERVERS=1` for anything that must run, remove or wait on a Server. CLI entries also work Standalone on `verify-cluster up`, where `ployz …` means `scripts/verify-cluster cli "$run" -- …`. PR Environments need `FAKE_GITHUB=1`; whether the fake GitHub can open and merge a pull request is unconfirmed, so a verifier that can't drive one reports those entries as not run.
 
@@ -52,7 +52,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-06 List a project's environments
 - **Surface:** CLI
 - **Reach:** `ployz env ls`, `ployz env ls --json`
-- **Proof:** rows for production, fix-api, staging and search with Parent, default and Protected marks; a Branch closing reads `pending (synced)` or `pending (idle)` under REMOVAL, then the removal Deployment and its status like `#4 running`
+- **Proof:** rows for production, fix-api, staging and search with Parent, default and Protected marks; a Branch closing reads `pending (idle)` under REMOVAL, then the removal Deployment and its status like `#4 running`
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -114,57 +114,30 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-15 Sync a branch's changes into its parent
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/shop/fix-api` → `button "Sync · 2"` → `dialog "Make production match fix-api"` → untick one → **Sync 1 change**; also CLI `ployz env sync --to --env fix-api --plan`, then `--version <V> --skip api.env.DEBUG --only web --close`
-- **Proof:** production's canvas opens with the change staged and **Details** shows `region "Included"` (`fix-api · 1 change`); the unticked change is offered again next time; nothing deploys until **Deploy**; replicas, limits, domains and the Git branch don't sync; `--version` with a stale value is refused; with `Close fix-api after syncing` on, fix-api starts closing
+- **Reach:** `/cloud/ada/shop/production` → `button "Sync"` → `dialog "Sync from fix-api"` → untick one → **Sync 1 change**; also CLI `ployz env sync --from fix-api --plan`, then `ployz env sync --from fix-api --only web --skip api.env.DEBUG --yes`
+- **Proof:** each row reads like `web TIMEOUT 30 → 60`, all ticked; production's canvas shows the ticked changes staged; the unticked one is listed again next time; nothing deploys until **Deploy**; replicas, limits, domains and the Git branch don't sync; a row either side changed after the dialog opened stays out and shows again as it is now while the rest land; `env never-sync`, `--to`, `--take`, `--undo`, `--close` and `--version` say what replaced them
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud: Config Store write
 - **Docs:** environments/environments.md#sync-the-change-to-production
 
-### ENV-16 Sync into any other environment
+### ENV-16 Sync from any other environment
 - **Surface:** dashboard
-- **Reach:** Sync dialog → combobox `Place to sync into` → `staging`; also CLI `ployz env sync --to staging --env fix-api`, `ployz env sync --from fix-api --env staging`
-- **Proof:** staging gets the changes staged; what fix-api only got from production is left out unless ticked; syncing from the default Environment into a Branch works too
+- **Reach:** Sync dialog → the environment picker in its title → `staging`; also CLI `ployz env sync --from fix-api --env staging`, `ployz env sync --from production --env fix-api`
+- **Proof:** staging gets fix-api's changes staged, including what fix-api got from production; a Branch brings in its Parent's changes the same way; syncing between two roots works too
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
-- **Docs:** environments/environments.md#sync-to-another-environment
+- **Docs:** environments/environments.md#bring-productions-changes-into-staging
 
 ### ENV-17 Secrets and generated values never sync
 - **Surface:** CLI
-- **Reach:** a sealed `TOKEN` added in fix-api; `ployz env sync --to --env fix-api`; then `printf '%s\n' "$PROD_TOKEN" | ployz env sync --to --env fix-api --value api.env.TOKEN`; also the dialog's secret row
-- **Proof:** without `--value`, production gets `TOKEN` **Not set** (card `TOKEN not set`) and its deploy skips it and warns; with `--value`, it arrives sealed with that value; `--value` with `--approval` is refused; a generated variable arrives as `${{ secret(…) }}` and production makes its own value
+- **Reach:** a sealed `TOKEN` added in fix-api; `ployz env sync --from fix-api --yes`; then `printf '%s\n' "$PROD_TOKEN" | ployz env sync --from fix-api --value api.env.TOKEN --yes`; also the dialog's secret row
+- **Proof:** the row reads `api TOKEN: secret, value not shown`; without `--value`, production gets `TOKEN` **Not set** (card `TOKEN not set`) and its deploy skips it and warns; with `--value`, it arrives sealed with that value; `--value` with `--approval` is refused; a secret production already has is never listed; a generated variable arrives as `${{ secret(…) }}` and production makes its own value
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
 - **Docs:** environments/environments.md#sync-the-change-to-production
-
-### ENV-18 Keep a setting out of every sync
-- **Surface:** CLI
-- **Reach:** `ployz env never-sync web.env.APP_ENV --env staging`, `--off` to undo; also **Never sync** in the Sync dialog or the variable's ⋮ menu
-- **Proof:** a later `ployz env sync --to --env staging --plan` doesn't list `web.env.APP_ENV`; a Branch of staging still gets its value; after `--off` it's offered again
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard
-- **Compat:** none
-- **Docs:** environments/environments.md#sync-the-change-to-production
-
-### ENV-19 Take a sync back out
-- **Surface:** dashboard
-- **Reach:** after ENV-15, production **Details** → `Actions for fix-api` → **Remove**, **Include newer changes**; or the toast's **Undo**; also CLI `ployz env sync --undo <SYNC>`
-- **Proof:** Remove gives production back what it had, keeping edits made there since; Undo after a second sync of the same Branch is refused; Remove is refused with a reason when production edited a service the sync brought or another included Environment changed it; **Save** or **Deploy** empties **Included**
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard
-- **Compat:** none
-- **Docs:** environments/environments.md#take-a-sync-back-out
-
-### ENV-20 Production's deploys follow into a branch
-- **Surface:** CLI
-- **Reach:** production changes `web.env.X` and deploys; then `ployz diff --env staging`; where staging also changed it, `ployz env sync --take production --env staging --only web.env.X`; also **Details** → **Use theirs**
-- **Proof:** staging's **Details** shows the change marked **From production's deploy** and nothing runs until staging deploys; where staging set the same row, staging's value stays and the parent's shows as a hint; `--take` stages it; a service production removes leaves staging only if staging never changed or referenced it
-- **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** environments/environments.md#productions-changes-follow-into-staging
 
 ### ENV-21 Keep a branch, or close it
 - **Surface:** dashboard

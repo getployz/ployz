@@ -3117,7 +3117,7 @@ fn what_the_old_sync_did_names_what_replaced_it() {
         ),
         (
             &["env", "sync", "--from", "x", "--version", "1:1"][..],
-            "keeps out any that moved since",
+            "keeps out any change that moved since",
         ),
     ] {
         let refused = failed(store, args, 2);

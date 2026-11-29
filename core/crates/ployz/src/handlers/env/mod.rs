@@ -2,8 +2,8 @@
 //! `default` and `rm` manage them; `rm` is the one teardown path. A Branch
 //! copies the Services and Volumes picked (and what they use that its Parent
 //! doesn't run) and uses the rest live; `sync` brings another Environment's changes
-//! into one, `copy` turns a Live Node into its own copy, and `keep` keeps it after
-//! syncing into its Parent.
+//! into one, `copy` turns a Live Node into its own copy, and `keep` keeps it when
+//! it goes idle.
 
 pub(super) mod branch;
 pub(super) mod pr;
@@ -129,7 +129,7 @@ pub(super) fn branch_command(command: Command) -> Command {
                 .value_name("NODE")
                 .help("A node the Branch must use live from its Parent; repeatable"),
         )
-        .arg(switch("keep", None).help("Keep it after syncing into its Parent"))
+        .arg(switch("keep", None).help("Keep it when it goes idle"))
         .arg(
             value("fix", None)
                 .value_name("DEPLOYMENT")
@@ -142,13 +142,12 @@ pub(super) fn sync_command(command: Command) -> Command {
         command
             .about("Bring another Environment's changes into this one")
             .long_about(
-                "Compare another Environment of the Project (--from) with this one and \
-                 bring its changes in as changes to deploy here. It lists each change, \
-                 asks once, then stages them: nothing is removed, saved or deployed. \
-                 Sizing, domains, generated addresses, the Git branch and Volume data \
-                 stay each Environment's own. A secret moves by name: it arrives Not set \
-                 unless --value gives it one. A change either side made after the list \
-                 was read stays out and is listed. Example: ployz env sync --from \
+                "List what another Environment of the Project (--from) changed compared with \
+                 this one, ask once, then stage those changes here. Nothing is removed or \
+                 deployed. Sizing, domains, generated addresses, the Git branch and Volume \
+                 data stay each Environment's own. A secret comes by name, Not set unless \
+                 --value gives it one. A change that moved since the list stays out and is \
+                 listed. Example: ployz env sync --from \
                  fix-api --env production --skip api.env.DEBUG",
             ),
     )
@@ -187,7 +186,7 @@ pub(super) fn copy_command(command: Command) -> Command {
 }
 
 pub(super) fn keep_command(command: Command) -> Command {
-    store::scoped(command.about("Keep the Branch after syncing into its Parent and when idle"))
+    store::scoped(command.about("Keep the Branch when it goes idle"))
         .arg(switch("off", None).help("Stop keeping it"))
 }
 
@@ -468,28 +467,26 @@ pub(super) fn gone(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<E
     };
     let said = match after_env {
         "never-sync" => {
-            "env never-sync is gone: a Sync lists every change and brings in only the ones \
-             you leave ticked, so skip a setting to keep yours: ployz env sync --from ENV \
-             --skip web.env.KEY"
+            "env never-sync is gone. To keep a setting yours, skip it when you sync: \
+             ployz env sync --from ENV --skip web.env.KEY"
         }
         "sync" if typed("--to") => {
-            "env sync --to is gone: run the Sync from the Environment that receives the \
-             changes: ployz env sync --from ENV --env INTO"
+            "env sync --to is gone. Sync from the Environment that receives the changes: \
+             ployz env sync --from ENV --env INTO"
         }
         "sync" if typed("--take") => {
-            "env sync --take is gone: a Branch no longer follows its Parent. Bring the \
-             Parent's changes in with ployz env sync --from PARENT"
+            "env sync --take is gone. Bring the Parent's changes in: ployz env sync --from PARENT"
         }
         "sync" if typed("--undo") => {
-            "env sync --undo is gone: a Sync only stages changes, so discard what you don't \
-             want before you deploy: ployz discard PATH --env ENV"
+            "env sync --undo is gone. A Sync only stages changes, so discard what you don't \
+             want: ployz discard PATH --env ENV"
         }
         "sync" if typed("--close") => {
-            "env sync --close is gone: remove a Branch you're done with: ployz env rm ENV"
+            "env sync --close is gone. Remove a Branch you're done with: ployz env rm ENV"
         }
         "sync" if typed("--version") => {
-            "env sync --version is gone: a Sync checks each change against what it listed, \
-             and keeps out any that moved since"
+            "env sync --version is gone. A Sync keeps out any change that moved since it \
+             listed it."
         }
         _ => return None,
     };

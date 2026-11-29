@@ -35,7 +35,7 @@ These scripts are dev tooling that an operator runs on their own checkout. They 
 
 Each `.md` holds one block per command with its exit code, stdout and stderr. Each `.ansi` holds the same commands run under a terminal. Exit 124 means the capture's own timeout killed the command.
 
-Totals: 696 command blocks (store 247, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x403, 1 x176, 2 x91, 3 x10, 124 x7, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs).
+Totals: 693 command blocks (store 244, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x403, 1 x171, 2 x93, 3 x10, 124 x7, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs).
 
 ## The contract as the code states it
 
@@ -91,7 +91,7 @@ Dominant: one past-tense sentence naming the object and its scope, ending with a
 - Status block. `organization = local` / `signed in as = local` / `environment = shop/production` / `staged = 13 changes`, then `next: ployz diff --project shop` ([store/context.md](store/context.md)).
 - Port forward. `Forwarding 127.0.0.1:37333 to shop-production/web (ployz-create-…) port 80.` on stdout, then `Ctrl-C stops it.` on stderr ([cluster/service.md](cluster/service.md)).
 
-Change arrows are `→` everywhere: diff and `deploy --plan` print `web.env.GREETING: null → "hello"` ([cloud-cluster/deploy.md](cloud-cluster/deploy.md)), and env sync prints `Synced fix-web → shop/production.` ([store/env.md](store/env.md)). A plan ends with `Decided by the Servers when it runs: which containers start and stop.`
+Change arrows are `→` everywhere: diff and `deploy --plan` print `web.env.GREETING: null → "hello"` ([cloud-cluster/deploy.md](cloud-cluster/deploy.md)), and env sync prints `web source nginx:1.27 → nginx:1.28` ([store/env.md](store/env.md)). A plan ends with `Decided by the Servers when it runs: which containers start and stop.`
 
 ## 3. Progress and following
 

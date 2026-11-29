@@ -350,20 +350,19 @@ Manage Environments and Branches
 Usage: ployz env [OPTIONS] [COMMAND]
 
 Commands:
-  branch      Make a Branch: copies of the nodes picked; what they use stays the Parent's
-  copy        Make a Live Node the Branch's own copy; a Volume it mounts comes empty
-  default     Make an Environment the Project's Default Environment
-  keep        Keep the Branch after syncing into its Parent and when idle
-  ls          List the Project's Environments
-  never-sync  Mark settings Never sync: Sync never carries them into or out of the Environment
-  new         Create an empty Environment
-  pr          Show or change the Environment a repository's previews copy
-  protect     Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch
-  region      Set the region an Environment's Services run in: the value of a Server's region label
-  rm          Remove an Environment: from the Servers first, then from Ployz
-  shutdown    Take an Environment off the Servers, keeping its configuration
-  sync        Stage one Environment's changes in another of the Project
-  help        Print this message or the help of the given subcommand(s)
+  branch    Make a Branch: copies of the nodes picked; what they use stays the Parent's
+  copy      Make a Live Node the Branch's own copy; a Volume it mounts comes empty
+  default   Make an Environment the Project's Default Environment
+  keep      Keep the Branch when it goes idle
+  ls        List the Project's Environments
+  new       Create an empty Environment
+  pr        Show or change the Environment a repository's previews copy
+  protect   Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch
+  region    Set the region an Environment's Services run in: the value of a Server's region label
+  rm        Remove an Environment: from the Servers first, then from Ployz
+  shutdown  Take an Environment off the Servers, keeping its configuration
+  sync      Bring another Environment's changes into this one
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --connect <connect>
@@ -404,29 +403,25 @@ $ ployz env sync -h
 
 stdout:
 ```
-Stage one Environment's changes in another of the Project
+Bring another Environment's changes into this one
 
-Usage: ployz env sync [OPTIONS]
+Usage: ployz env sync [OPTIONS] --from <ENV>
 
 Options:
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
       --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
       --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
       --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
-      --to [<ENV>]             Sync into ENV; with no value, the Branch's Parent
+      --from <ENV>             The Environment whose changes come in
   -c, --context <context>      Act through this local context instead of the current one
-      --from <ENV>             Sync ENV's changes into this Environment
-      --only <ROW>             Sync only this row (web.image), or every row under a prefix (web, web.env); repeatable
+      --only <ROW>             Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable
+      --skip <ROW>             Leave out this change, or every change under a prefix; repeatable
       --json                   Print the result as one JSON object on stdout; streams print one per line
-      --skip <ROW>             Leave out this row, or every row under a prefix; repeatable
+      --value <ROW>            Give a new secret its value, read as one line of stdin per --value, in order; repeatable
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
-      --value <ROW>            Give a secret the receiver lacks its value, read as one line of stdin per --value, in order; repeatable
-      --version <version>      Refuse unless this is still the version --plan showed
+      --plan                   List the changes; sync nothing
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
-      --plan                   List the changes and the version; sync nothing
-      --close                  Close the Branch once its changes landed in its Parent; refused for a kept Branch and for any other --to
-      --undo <SYNC>            Undo the Sync a sync printed
-      --take <PARENT>          Stage the hints `ployz diff` lists from the Parent PARENT in --env; --only picks them
+  -y, --yes                    Sync without asking
       --approval <DIGEST>      Go ahead with what you said yes to; the refusal that asks names it
   -h, --help                   Print help (see more with '--help')
 

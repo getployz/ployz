@@ -349,7 +349,7 @@ pub struct BranchView {
     pub environment: EnvironmentSummary,
     /// The Environment it was made from, in the same Project.
     pub parent: EnvironmentName,
-    /// Whether it stays after syncing into its Parent and never closes for being idle.
+    /// Whether it never closes for being idle.
     pub kept: bool,
     /// The nodes it uses live.
     pub live: Vec<LiveNode>,

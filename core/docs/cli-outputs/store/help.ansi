@@ -293,20 +293,19 @@ Manage Environments and Branches
 [1m[4mUsage:[0m [1mployz env[0m [OPTIONS] [COMMAND]
 
 [1m[4mCommands:[0m
-  [1mbranch[0m      Make a Branch: copies of the nodes picked; what they use stays the Parent's
-  [1mcopy[0m        Make a Live Node the Branch's own copy; a Volume it mounts comes empty
-  [1mdefault[0m     Make an Environment the Project's Default Environment
-  [1mkeep[0m        Keep the Branch after syncing into its Parent and when idle
-  [1mls[0m          List the Project's Environments
-  [1mnever-sync[0m  Mark settings Never sync: Sync never carries them into or out of the Environment
-  [1mnew[0m         Create an empty Environment
-  [1mpr[0m          Show or change the Environment a repository's previews copy
-  [1mprotect[0m     Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch
-  [1mregion[0m      Set the region an Environment's Services run in: the value of a Server's region label
-  [1mrm[0m          Remove an Environment: from the Servers first, then from Ployz
-  [1mshutdown[0m    Take an Environment off the Servers, keeping its configuration
-  [1msync[0m        Stage one Environment's changes in another of the Project
-  [1mhelp[0m        Print this message or the help of the given subcommand(s)
+  [1mbranch[0m    Make a Branch: copies of the nodes picked; what they use stays the Parent's
+  [1mcopy[0m      Make a Live Node the Branch's own copy; a Volume it mounts comes empty
+  [1mdefault[0m   Make an Environment the Project's Default Environment
+  [1mkeep[0m      Keep the Branch when it goes idle
+  [1mls[0m        List the Project's Environments
+  [1mnew[0m       Create an empty Environment
+  [1mpr[0m        Show or change the Environment a repository's previews copy
+  [1mprotect[0m   Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch
+  [1mregion[0m    Set the region an Environment's Services run in: the value of a Server's region label
+  [1mrm[0m        Remove an Environment: from the Servers first, then from Ployz
+  [1mshutdown[0m  Take an Environment off the Servers, keeping its configuration
+  [1msync[0m      Bring another Environment's changes into this one
+  [1mhelp[0m      Print this message or the help of the given subcommand(s)
 
 [1m[4mOptions:[0m
       [1m--connect[0m <connect>
@@ -338,29 +337,25 @@ Manage Environments and Branches
           Print help (see a summary with '-h')
 
 === env sync -h :: $ ployz env sync -h
-Stage one Environment's changes in another of the Project
+Bring another Environment's changes into this one
 
-[1m[4mUsage:[0m [1mployz env sync[0m [OPTIONS]
+[1m[4mUsage:[0m [1mployz env sync[0m [OPTIONS] [1m--from[0m <ENV>
 
 [1m[4mOptions:[0m
       [1m--connect[0m <connect>      Reach the Servers through this connection instead of Cloud or a context [2m[env: [0m[2mPLOYZ_CONNECT[0m[2m][0m
       [1m--project[0m <project>      Project [default: the only Project] [2m[env: [0m[2mPLOYZ_PROJECT[0m[2m][0m
       [1m--env[0m <env>              Environment [default: the Project's Default Environment] [2m[env: [0m[2mPLOYZ_ENV[0m[2m][0m
       [1m--ssh-timeout[0m <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [2m[default: [0m[2m20[0m[2m][0m
-      [1m--to[0m [<ENV>]             Sync into ENV; with no value, the Branch's Parent
+      [1m--from[0m <ENV>             The Environment whose changes come in
   [1m-c[0m, [1m--context[0m <context>      Act through this local context instead of the current one
-      [1m--from[0m <ENV>             Sync ENV's changes into this Environment
-      [1m--only[0m <ROW>             Sync only this row (web.image), or every row under a prefix (web, web.env); repeatable
+      [1m--only[0m <ROW>             Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable
+      [1m--skip[0m <ROW>             Leave out this change, or every change under a prefix; repeatable
       [1m--json[0m                   Print the result as one JSON object on stdout; streams print one per line
-      [1m--skip[0m <ROW>             Leave out this row, or every row under a prefix; repeatable
+      [1m--value[0m <ROW>            Give a new secret its value, read as one line of stdin per --value, in order; repeatable
       [1m--color[0m <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [2m[default: [0m[2mauto[0m[2m][0m [2m[possible values: [0m[2mauto[0m[2m, [0m[2malways[0m[2m, [0m[2mnever[0m[2m][0m
-      [1m--value[0m <ROW>            Give a secret the receiver lacks its value, read as one line of stdin per --value, in order; repeatable
-      [1m--version[0m <version>      Refuse unless this is still the version --plan showed
+      [1m--plan[0m                   List the changes; sync nothing
       [1m--why[0m <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
-      [1m--plan[0m                   List the changes and the version; sync nothing
-      [1m--close[0m                  Close the Branch once its changes landed in its Parent; refused for a kept Branch and for any other --to
-      [1m--undo[0m <SYNC>            Undo the Sync a sync printed
-      [1m--take[0m <PARENT>          Stage the hints `ployz diff` lists from the Parent PARENT in --env; --only picks them
+  [1m-y[0m, [1m--yes[0m                    Sync without asking
       [1m--approval[0m <DIGEST>      Go ahead with what you said yes to; the refusal that asks names it
   [1m-h[0m, [1m--help[0m                   Print help (see more with '--help')
 

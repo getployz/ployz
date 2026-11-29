@@ -143,7 +143,7 @@ fn picked<'view>(
     for asked in only.iter().chain(&skip) {
         if !view.rows.iter().any(|row| names(row, asked)) {
             return Err(Error::usage(format!(
-                "Nothing to sync is named {asked}. Run `ployz env sync --from {} --plan` to list the rows.",
+                "No change to sync is named {asked}. List them: ployz env sync --from {} --plan",
                 view.from.name
             )));
         }

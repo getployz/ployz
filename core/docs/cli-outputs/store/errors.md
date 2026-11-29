@@ -174,18 +174,18 @@ Usage: ployz [OPTIONS] [COMMAND]
 For more information, try '--help'.
 ```
 
-### conflicting flags (env sync --plan --close)
+### conflicting flags (env sync --plan --yes)
 
 ```console
-$ ployz env sync --to --plan --close
+$ ployz env sync --from fix-web --plan --yes
 # exit 2
 ```
 
 stderr:
 ```
-error: the argument '--plan' cannot be used with '--close'
+error: the argument '--plan' cannot be used with '--yes'
 
-Usage: ployz env sync --to [<ENV>] --plan
+Usage: ployz env sync --from <ENV> --plan
 
 For more information, try '--help'.
 ```

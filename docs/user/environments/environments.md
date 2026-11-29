@@ -1,6 +1,6 @@
 ---
 title: Environments and branches
-description: Run staging next to production with its own data, and sync what works back to production.
+description: Run staging next to production with its own data, and sync what works into production.
 ---
 
 An environment is a full set of your app's services, variables and volumes, running apart
@@ -8,12 +8,13 @@ from the others. Every project starts with one, `production`.
 
 To get another, branch one you have. A branch is a copy of another environment, called its
 parent, that you can change without touching the parent. When a change works there, you sync it
-back to the parent. What the parent deploys follows into the branch on its own.
+into the parent. Sync works both ways: from production, sync staging's changes in; from staging,
+sync production's.
 
 ```mermaid
 flowchart LR
-  prod["production"] -- "Follow: what production deploys" --> staging["staging, a branch of production"]
-  staging -- "Sync: your changes, ready to deploy" --> prod
+  staging["staging, a branch of production"] -- "Sync from staging: its changes, ready to deploy" --> prod["production"]
+  prod -- "Sync from production: its changes, ready to deploy" --> staging
 ```
 
 The steps below make `staging` for a project `my-app` with a `web` service and a `postgres`
@@ -25,7 +26,7 @@ database, so staging gets its own copy of both and its own data. Use your own se
    `staging`.
 2. Under **Services**, click **Everything**. `web` and `postgres` show **Separate**, and
    `postgres-data`, the database's volume, shows **New, empty**.
-3. Turn on **Keep it after syncing into production**, so staging stays after you sync from it.
+3. Turn on **Keep it when it goes idle**, so staging stays while nobody deploys it.
    Click **Create and deploy**, or **Just create** to set its secrets before it first deploys.
 
 ![The New branch panel set to Everything: each service is Separate](../images/new-branch-panel.png)
@@ -64,74 +65,44 @@ Try a change in staging first, like a new variable that turns on a feature:
    click **Add**.
 3. Click **Deploy**.
 
-![A branch's canvas, with the Sync button at the top right](../images/branch-canvas.png)
-
-Production doesn't change. The Sync button at the top right of staging's canvas now reads
-**Sync · 1**: one change a sync into production would carry.
+Production doesn't change until you sync the change into it.
 
 ## Sync the change to production
 
 Syncing stages staging's changes in production, like a draft. It never deploys them.
 
-1. On staging's canvas, click **Sync**. The dialog reads "Make production match staging". To sync
-   into another environment of the project, pick it in the title.
-2. Check each change, production's value against staging's. Untick one to leave it out; it's
-   offered again next time.
-3. Click **Sync 1 change**. A toast offers **Undo**; production's canvas opens with the change
-   staged.
+1. On production's canvas, click **Sync**. The dialog reads "Sync from staging". To bring in another
+   environment's changes, pick it in the title.
+2. Each change reads like `web NEW_CHECKOUT true` for a new one, or `web TIMEOUT 30 → 60` for one
+   production has another value for. Every change starts ticked: untick the ones to leave out.
+3. Click **Sync 1 change**. The change is staged in production.
 4. Click **Deploy**.
 
-Sync never moves data or deletes anything in production. Replicas, CPU and memory limits, domains
-and the Git branch stay as each environment has them. A change marked **Changed in production**
-replaces production's value when you sync it. A secret's value never syncs: one staging added
-arrives in production **Not set**, in its variables, in **Changes**, and as `TOKEN not set` on the
-service's card. Production still deploys: the deploy skips that variable, and any variable that
-references it, and warns. To set it as you sync, type production's value in the secret's row of
-the dialog. For a service that's new to production, set its sealed values after it arrives. A
-[generated value](../services/variables.md#generate-a-value) never syncs either: each environment
-keeps its own, and a new one arrives as `${{ secret(…) }}` for production to make its own.
+Sync never moves data or deletes anything in production. Replicas, CPU and memory limits, domains,
+generated addresses and the Git branch stay as each environment has them. A setting production
+has its own value for shows both, and syncing it replaces production's value. To keep yours,
+untick it.
 
-To keep a setting out of every sync, like a variable each environment sets its own way, click
-**Never sync** beside it in the dialog, or in the variable's ⋮ menu.
-The exclusion takes effect immediately. If it also discards an arrived change, the
-reversal stays in the draft until you Save it.
+A secret moves by name, never by value: one staging added arrives in production **Not set**, in its
+variables, in **Changes**, and as `TOKEN not set` on the service's card. Production still deploys:
+the deploy skips that variable, and any variable that references it, and warns. To set it as you
+sync, type production's value in the secret's row of the dialog. For a service that's new to
+production, set its sealed values after it arrives. A secret production already has stays as it
+is. A [generated value](../services/variables.md#generate-a-value) never syncs either: each
+environment keeps its own, and a new one arrives as `${{ secret(…) }}` for production to make its
+own.
 
-### Take a sync back out
+If staging or production changes a setting while the dialog is open, that one change isn't synced:
+the dialog shows it again as it is now, and the rest sync. Check it and sync again.
 
-Until you save or deploy them, the changes a sync staged stay grouped under where they came
-from. In production's bottom bar, click **Details**: **Included** lists `staging · 1 change`.
+A new service arrives with everything ticked under it. Untick the service to leave it all out.
 
-- **Remove:** in the row's ⋮ menu, click **Remove**. Production gets back what it had before
-  staging was included. A change you made in production since stays.
-- **Include newer changes:** when staging changed again, the row says so. Its ⋮ menu offers
-  **Include newer changes**, which opens the Sync dialog for just what's new. A pull request's
-  preview works the same way while it's open.
-- **Undo:** the toast's **Undo** removes staging, as long as you haven't synced staging again
-  since. After that, Undo is refused: Remove it in Details instead.
+To take a synced change back out before you deploy, [discard it](../deploy/deployments.md) like any
+staged change: open its **⋮** menu in **Details** and choose **Discard**.
 
-`ployz env sync` groups what it stages the same way, but its `--json` output leaves out what was
-included: check **Details** in Ployz Cloud.
-
-Remove is refused, and says why, when taking staging out would lose your work:
-
-- A service staging brought was edited in production since. Discard that service, or keep staging.
-- A service staging brought got its own registry credential or deployment setting (such as
-  auto-deploy) in production since. Those take effect at once, outside the draft. Discard that
-  service, or keep staging.
-- Staging turned on a registry credential for a service in production, replacing the one
-  production kept for it. Removing staging wouldn't bring production's back. Set that service's
-  credential again, or keep staging.
-- Another included environment changed a service staging brought. Remove that one first, or keep
-  staging.
-- Another service in production uses one staging brought. Change that service first, or Remove
-  what brought it.
-
-A change another included environment brought shows **Included with** that environment in the
-Sync dialog, and you can't tick it, even where production also changed it: Remove that one first
-to sync over it.
-
-Clicking **Save** or **Deploy** ends what was included: the changes are production's own, and
-**Included** is empty again. **Save** ends them even when no change is left to save.
+From the CLI, run `ployz env sync --from staging` in production. It lists the changes and asks
+once; `--skip web.env.KEY` leaves one out, `--plan` only lists them, and `--value web.env.KEY`
+reads a secret's value from stdin.
 
 ## Other choices
 
@@ -168,47 +139,27 @@ It starts with no services or variables, so you add them yourself.
 ### Keep a branch, or let it close
 
 A branch that isn't kept closes after 7 days without a deploy: it comes off your servers, and its
-copies and their data are deleted. It can also close as you sync it: tick **Close staging after
-syncing** in the Sync dialog. A branch that was never deployed, has branches of its own, or is the
-default environment doesn't close on its own.
+copies and their data are deleted. A branch that was never deployed, has branches of its own, or is
+the default environment doesn't close on its own.
 
-- **Keep it:** turn on **Keep it after syncing into production** when you create it. Later, open
+- **Keep it:** turn on **Keep it when it goes idle** when you create it. Later, open
   the Sync button's ▾ menu and check **Keep staging**.
 - **Close it now:** closing a branch removes it from your servers, like deleting an environment.
   Open the Sync button's ▾ menu, then **Close staging…**. Ployz lists what goes, including changes
   you haven't synced. Type `my-app/staging` and click **Close branch**.
 
-A branch that closes as you sync it starts coming off your servers right away. A branch idle for
-7 days closes at Ployz's next hourly sweep. If a removal can't start yet, for example because a
+A branch idle for 7 days closes at Ployz's next hourly sweep. If a removal can't start yet, for example because a
 deployment is still stopping, it waits for the next hourly sweep. Until it starts, the Sync button
-reads **Closing**, and `ployz env ls` shows `pending (synced)` or `pending (idle)` under REMOVAL.
+reads **Closing**, and `ployz env ls` shows `pending (idle)` under REMOVAL.
 If its removal hasn't started, close it again from the ▾ menu or with `ployz env rm`. Once its
 removal runs, REMOVAL shows that deployment and its status, such as `#4 running`.
 
-### Production's changes follow into staging
+### Bring production's changes into staging
 
-When production deploys something new, the change arrives in staging as a staged change, marked
-**From production's deploy** in **Details**. Deploy staging to run it. If staging changed the same
-setting, staging's value stays, and Details offers production's beside it: click **Use theirs**
-to take it.
-
-If something else is saving to staging for more than a second as production's deploy ends,
-production's deploy still completes, and staging gets nothing from it. Staging gets those changes
-the next time production deploys those services, or sooner with **Sync** from production.
-
-A removal doesn't follow, with one exception. When production removes a service, volume or config
-that reached staging only from production's deploys, staging never changed, saved or deployed it,
-and nothing else in staging references it, staging loses it too. One that something in staging
-still references goes at a later production deploy, once nothing does. Rolling production back to
-a revision without a service also removes it from staging, the same way, when staging only got it
-from production's deploys. Otherwise staging keeps it as its own: remove it there if you don't want
-it.
-
-### Sync to another environment
-
-Click **Sync**, then pick the environment in the dialog's title, "Make [production ▾] match
-staging". Any other environment of the project works, like a branch next to staging. Sync works on
-the default environment too, into any other place. What staging only got from production is left out unless you tick it.
+A branch doesn't change when its parent does. To get what production changed since, open staging's
+canvas, click **Sync**, and pick production in "Sync from production". Any other environment of the
+project works the same way, like a branch next to staging. Deploy staging to run what you brought
+in.
 
 ### Change the default environment
 
@@ -240,7 +191,7 @@ Once approved, it runs as the member who asked. `ployz deploy` from a member wai
 and prints the link.
 
 Anything else only an owner or admin can do there is refused with **An owner or admin does
-this.** That covers syncing or taking changes, growing a volume, `ployz env shutdown`, cancelling
+this.** That covers syncing changes in, growing a volume, `ployz env shutdown`, cancelling
 a deploy someone else started, and `ployz volume move`, `restore`, `release`, `mirror rm` and
 `ployz volume set --size`. A member sees **Sync** and the volume's **Storage limit** disabled.
 
@@ -249,7 +200,7 @@ A merge into a Protected environment's deploy branch still deploys. To control w
 
 Only an owner or admin can make a **Deploy** token for a Protected environment. A member who tries
 sees "production is Protected; only an owner or admin can make a Deploy token for it." The token
-deploys, syncs and takes there without waiting for another admin, and cancels a deploy someone else
+deploys and syncs there without waiting for another admin, and cancels a deploy someone else
 started. A Deploy token can't destroy, so a deploy that would remove something is refused, even
 when an admin already saved the removal. The refusal names what it would remove and who can run it:
 `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`
