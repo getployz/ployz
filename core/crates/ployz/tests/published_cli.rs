@@ -493,6 +493,7 @@ fn a_member_named_by_email_reaches_cloud_as_typed() {
             .skip(1)
             .map(|_| "admin".to_owned()),
     );
+    args.push("--yes".to_owned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let output = cloud.ployz(&args);
@@ -525,6 +526,7 @@ fn a_name_two_members_share_exits_2_and_lists_both_emails() {
             .skip(1)
             .map(|_| "admin".to_owned()),
     );
+    args.push("--yes".to_owned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let output = cloud.ployz(&args);
