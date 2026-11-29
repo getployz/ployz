@@ -23,15 +23,15 @@ describe("onGrid", () => {
 });
 
 describe("formatters", () => {
-  it("says bytes in the largest unit with one decimal under 10", () => {
-    expect([0, 812, 1536, 318 * 1024 * 1024, 1.4 * 1024 ** 3, 2 * 1024 ** 3].map(bytesText))
-      .toEqual(["0 B", "812 B", "1.5 KB", "318 MB", "1.4 GB", "2 GB"]);
-    expect(rateText(885 * 1024)).toBe("885 KB/s");
+  it("says bytes in decimal units, as the CLI does, with at most one decimal", () => {
+    expect([0, 812, 1500, 318e6, 1.44e9, 2e9, 47.36e9, 3.2e12].map(bytesText))
+      .toEqual(["0 B", "812 B", "1.5 KB", "318 MB", "1.4 GB", "2 GB", "47.4 GB", "3.2 TB"]);
+    expect(rateText(885e3)).toBe("885 KB/s");
   });
 
   it("says every tick on an axis in the unit of its top", () => {
-    expect([0, 500e6, 1e9].map(bytesIn(1.15 * 1024 ** 3))).toEqual(["0 GB", "0.5 GB", "0.9 GB"]);
-    expect([0, 512 * 1024, 2 * 1024 ** 2].map(rateIn(2.3 * 1024 ** 2))).toEqual(["0 MB/s", "0.5 MB/s", "2 MB/s"]);
+    expect([0, 500e6, 1e9].map(bytesIn(1.15e9))).toEqual(["0 GB", "0.5 GB", "1 GB"]);
+    expect([0, 512e3, 2e6].map(rateIn(2.3e6))).toEqual(["0 MB/s", "0.5 MB/s", "2 MB/s"]);
   });
 
   it("says CPU as a share of one core", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerMetrics, ServiceMetrics, ServiceSeries } from "./metrics-model";
-import { bytesText, gapNotes, serverRows, serviceRows } from "./metrics-summary";
+import { gapNotes, serverRows, serviceRows } from "./metrics-summary";
 
 const EMPTY: ServiceSeries = { cpu: [], memory: [], memoryLimit: [], netIn: [], netOut: [], diskRead: [], diskWrite: [] };
 const STEP = 10_000;
@@ -18,8 +18,13 @@ describe("serviceRows", () => {
       memory: [{ at: UNTIL - 10_000, value: 512_000_000 }],
       memoryLimit: [{ at: UNTIL - 10_000, value: 1_000_000_000 }],
     }), UNTIL);
-    expect(rows.find((row) => row.metric === "CPU")).toEqual({ metric: "CPU", now: "1.50 vCPU", avg: "1.00 vCPU", peak: "1.50 vCPU" });
-    expect(rows.find((row) => row.metric === "Memory")?.now).toBe("512 MB / 1.0 GB");
+    expect(rows.find((row) => row.metric === "CPU")).toEqual({
+      metric: "CPU", now: "1.50 vCPU", avg: "1.00 vCPU", peak: "1.50 vCPU",
+      raw: { unit: "cores", now: 1.5, limit: null, avg: 1, peak: 1.5 },
+    });
+    expect(rows.find((row) => row.metric === "Memory")).toMatchObject({
+      now: "512 MB / 1 GB", raw: { unit: "bytes", now: 512_000_000, limit: 1_000_000_000 },
+    });
   });
 
   it("leaves a metric with no reading empty rather than zero", () => {
@@ -35,7 +40,7 @@ describe("serviceRows", () => {
 
   it("has no now once the newest reading is older than three steps", () => {
     const [cpu] = serviceRows(service({ cpu: [{ at: UNTIL - 5 * STEP, value: 2 }] }), UNTIL);
-    expect(cpu).toEqual({ metric: "CPU", now: null, avg: "2.00 vCPU", peak: "2.00 vCPU" });
+    expect(cpu).toEqual({ metric: "CPU", now: null, avg: "2.00 vCPU", peak: "2.00 vCPU", raw: { unit: "cores", now: null, limit: null, avg: 2, peak: 2 } });
   });
 
   it("is empty when no Server reported anything", () => {
@@ -55,7 +60,7 @@ describe("serverRows", () => {
     const rows = serverRows(host, UNTIL);
     expect(rows.find((row) => row.metric === "CPU")?.now).toBe("25%");
     expect(rows.find((row) => row.metric === "Net eth0 in")?.now).toBe("2.5 MB/s");
-    expect(rows.find((row) => row.metric === "Disk")?.now).toBe("600 GB / 1.0 TB");
+    expect(rows.find((row) => row.metric === "Disk")?.now).toBe("600 GB / 1 TB");
     expect(rows.find((row) => row.metric === "Volumes")?.now).toBe("300 GB");
     expect(rows.find((row) => row.metric === "Mirrors")).toEqual({ metric: "Mirrors", now: null, avg: null, peak: null });
   });
@@ -66,11 +71,5 @@ describe("gapNotes", () => {
     expect(gapNotes([{ from: 0, to: 600_000 }, { from: 700_000, to: 1_000_000 }]))
       .toEqual(["No readings for 15m of the range."]);
     expect(gapNotes([])).toEqual([]);
-  });
-});
-
-describe("bytesText", () => {
-  it("uses decimal units, one decimal under ten", () => {
-    expect([bytesText(999), bytesText(1500), bytesText(12_000_000), bytesText(3.2e12)]).toEqual(["999 B", "1.5 KB", "12 MB", "3.2 TB"]);
   });
 });

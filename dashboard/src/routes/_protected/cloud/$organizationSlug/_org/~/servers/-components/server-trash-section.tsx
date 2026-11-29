@@ -9,7 +9,7 @@ import { SettingsRow, SettingsSection } from "#/components/settings/settings-sec
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
-import { bytesText } from "#/modules/metrics/metrics-summary";
+import { bytesText } from "#/modules/metrics/metric-chart-data";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { emptyServerTrashServerFn, restoreServerTrashServerFn } from "#/modules/trash/trash.functions";

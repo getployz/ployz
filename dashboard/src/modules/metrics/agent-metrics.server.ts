@@ -84,10 +84,12 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     since, until, metrics,
     oom_kills: counted.oomKills,
     exits: counted.exits,
-    restarts: 0,
     events: newest.slice(0, listed).map((crash) => eventOf(crash, names)),
     notes,
     seen: { seen_by: null, observed_at: until, read_at: until, age_seconds: 0, from: "cloud_cache", unanswered: [] },
   };
-  return { type: "answered", answer } satisfies AgentMetrics;
+  // `ployz` up to 0.4.0-beta.3 refuses a metrics answer without `restarts`, so it still gets the field. Cloud records no
+  // restarts; newer CLIs ignore it and the answer type no longer has it.
+  const released = { restarts: 0 };
+  return { type: "answered", answer: { ...answer, ...released } } satisfies AgentMetrics;
 });

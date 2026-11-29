@@ -18,14 +18,14 @@ export function onGrid(samples: readonly Sample[], window: TimeWindow): (number 
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
-/** Formats every value in the unit `top` reads in, so one axis never mixes MB and GB. */
+/**
+ * Formats every value in the unit `top` reads in, so one axis never mixes MB and GB. Decimal units, as storage limits
+ * are written, with at most one decimal: the CLI says bytes the same way.
+ */
 export function bytesIn(top: number) {
   let unit = 0;
-  while (Math.abs(top) >= 1024 ** (unit + 1) && unit < BYTE_UNITS.length - 1) unit += 1;
-  return (bytes: number) => {
-    const value = bytes / 1024 ** unit;
-    return `${Number(value.toFixed(Math.abs(value) < 10 && unit > 0 ? 1 : 0))} ${BYTE_UNITS[unit]}`;
-  };
+  while (Math.abs(top) >= 1000 ** (unit + 1) && unit < BYTE_UNITS.length - 1) unit += 1;
+  return (bytes: number) => `${Number((bytes / 1000 ** unit).toFixed(1))} ${BYTE_UNITS[unit]}`;
 }
 
 export const bytesText = (bytes: number) => bytesIn(bytes)(bytes);
