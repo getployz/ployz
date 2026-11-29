@@ -13,7 +13,7 @@ sees **Analytics is part of Production** on every **Analytics** page, with a lin
 Ployz keeps counting visits for an Environment that has analytics on, and the numbers show once
 Production is added, as far back as Ployz keeps them. A self-hosted Cloud has no billing: it runs
 analytics once its operator sets `ANALYTICS_ENABLED=true` and runs the
-[`observe` profile](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional), which keeps
+[`observe` profile](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional), which keeps
 the requests. Without ClickHouse, **Analytics** says it needs ClickHouse and names what to set up.
 
 ## Turn it on

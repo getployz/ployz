@@ -97,7 +97,7 @@ Live output always streams from your servers. Older lines and search come from P
 history. The Logs page says when Cloud has none, and a service's **Logs** tab says the rest:
 
 - **Log history isn’t set up.** This Cloud has no ClickHouse. On
-  [self-hosted](../self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional) Cloud, set
+  [self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, set
   `CLICKHOUSE_PASSWORD` and start with `--profile observe`. Live output still works, and search
   covers only the lines loaded in the page.
 - **This service isn’t sending logs yet.** A container started before this release still uses

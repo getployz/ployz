@@ -1,6 +1,6 @@
 # Observe (OBS)
 
-Seeing what runs: live and stored logs (the Environment's **Logs** page, a service's **Logs** tab, deployment logs, `ployz logs`, `ployz server logs`), the Collector every Server connected to Cloud runs to ship logs, metrics and request rows to Cloud's OTLP routes with Sealed values masked, metrics (charts, canvas badges, `ployz metrics`), uptime checks, web analytics, the crash and uptime emails, and the public trace page. Verifiers start with `verify-cluster up` for anything read live from Servers, and need a Cloud with ClickHouse for anything read from history (search, removed services' logs, metrics charts with real readings, analytics). Neither verify-dashboard nor the soak self-host setup starts ClickHouse today: add `--profile observe` and `CLICKHOUSE_PASSWORD` (self-hosting.md) or set `OBSERVE_CLICKHOUSE_URL` in `.verify/run/env`. Without it, verify-dashboard's metrics fixture and uptime seed prove the charts and states render, not that a Server ships. The daemon's OTLP pushes land on `/api/machines/otlp/v1/{logs,metrics,traces}`; analytics salts on `/api/machines/<id>/analytics-salts`.
+Seeing what runs: live and stored logs (the Environment's **Logs** page, a service's **Logs** tab, deployment logs, `ployz logs`, `ployz server logs`), the Collector every Server connected to Cloud runs to ship logs, metrics and request rows to Cloud's OTLP routes with Sealed values masked, metrics (charts, canvas badges, `ployz metrics`), uptime checks, web analytics, the crash and uptime emails, and the public trace page. Verifiers start with `verify-cluster up` for anything read live from Servers, and need a Cloud with ClickHouse for anything read from history (search, removed services' logs, metrics charts with real readings, analytics). Neither verify-dashboard nor the soak self-host setup starts ClickHouse today: add `--profile observe` and `CLICKHOUSE_PASSWORD` (self-hosting.md) or set `OBSERVE_CLICKHOUSE_URL` in `.verify/run/env`. Without it, verify-dashboard's metrics fixture and uptime seed prove the charts and states render, not that a Server ships. The daemon's OTLP pushes land on `/api/machines/otlp/v1/{logs,metrics}`; analytics salts on `/api/machines/<id>/analytics-salts`.
 
 ### OBS-01 Watch an Environment's logs live
 - **Surface:** dashboard
@@ -108,7 +108,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-server (`--cloud`, `partition on`)
 - **Compat:** upgrade: 0.3.19 Servers push to `/api/machines/<id>/observe`, which main Cloud no longer serves; after upgrading, old containers and the Ingress Proxy stay on `local` until redeployed (`server set --accepts-ingress=true` for the proxy)
-- **Docs:** observe/logs.md#logs-sent-to-ployz-cloud (self-hosting.md#keep-logs-metrics-and-traces-in-cloud-optional still says servers don't send them yet)
+- **Docs:** observe/logs.md#logs-sent-to-ployz-cloud (self-hosting.md#keep-logs-and-metrics-in-cloud-optional still says servers don't send them yet)
 
 ### OBS-13 Sealed values are masked before lines leave the Server
 - **Surface:** daemon

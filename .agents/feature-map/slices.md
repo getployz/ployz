@@ -611,4 +611,4 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [INS-20](install.md#ins-20-add-a-server-to-a-self-hosted-cloud) Add a server to a self-hosted Cloud
 - [INS-21](install.md#ins-21-upgrade-self-hosted-cloud-and-refuse-an-older-image) Upgrade self-hosted Cloud, and refuse an older image
 - [INS-22](install.md#ins-22-reseal-secrets-when-upgrading-self-hosted-cloud-from-v034-or-earlier) Reseal secrets when upgrading self-hosted Cloud from v0.3.4 or earlier
-- [INS-23](install.md#ins-23-keep-logs-metrics-and-traces-in-self-hosted-cloud) Keep logs, metrics and traces in self-hosted Cloud
+- [INS-23](install.md#ins-23-keep-logs-and-metrics-in-self-hosted-cloud) Keep logs and metrics in self-hosted Cloud
