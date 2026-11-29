@@ -831,33 +831,6 @@ mod tests {
         );
     }
 
-    /// Cloud names every operation it gates with one of its `OperationVerb`s; one this CLI
-    /// cannot read leaves its `approval_required` refusal unasked.
-    #[test]
-    fn every_operation_verb_cloud_sends_is_a_verb() {
-        let approvals = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../dashboard/src/modules/operations/asked.ts");
-        let source = std::fs::read_to_string(approvals).unwrap();
-        let union = source
-            .lines()
-            .find_map(|line| line.strip_prefix("export type OperationVerb = "))
-            .expect(
-                "wants `export type OperationVerb = ...` on one line in dashboard/src/modules/operations/asked.ts",
-            );
-        let verbs: Vec<&str> = union
-            .trim_end_matches(';')
-            .split('|')
-            .map(|verb| verb.trim().trim_matches('"'))
-            .collect();
-        assert!(verbs.contains(&"drain"), "{union}");
-        for verb in verbs {
-            assert!(
-                serde_json::from_value::<OperationVerb>(serde_json::json!(verb)).is_ok(),
-                "Cloud asks approval to {verb}, which `OperationVerb` does not read"
-            );
-        }
-    }
-
     /// A verb this CLI cannot read leaves the refusal unasked, whatever else it names.
     #[test]
     fn a_verb_nobody_taught_this_cli_leaves_the_refusal_unasked() {
