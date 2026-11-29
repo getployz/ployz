@@ -14,7 +14,7 @@ afterEach(() => {
 const GB = 1024 ** 3;
 const service = (name: string): DeletionItem => ({ kind: "service", name });
 const volume = (name: string, gb?: number): DeletionItem => ({ kind: "volume", name, bytes: gb === undefined ? undefined : gb * GB });
-const branch = (name: string): DeletionItem => ({ kind: "branch", name });
+const environment = (name: string): DeletionItem => ({ kind: "environment", name });
 
 /** A servers' check whose evidence names how many things it saw. */
 const check = (items: DeletionItem[]) => ({ items, evidence: `evidence:${items.length}` });
@@ -31,7 +31,7 @@ async function listed(items: DeletionItem[]) {
 
 describe("the deletion list", () => {
   it("names up to four things, data first, with their sizes", async () => {
-    const rows = await listed([service("web"), volume("pg-data", 12.4), branch("fix-api"), volume("cache", 300 / 1024)]);
+    const rows = await listed([service("web"), volume("pg-data", 12.4), environment("fix-api"), volume("cache", 300 / 1024)]);
     expect(rows.map((row) => row.replace(/\s*[\d.]+ [KMG]?B$/, ""))).toEqual(["pg-data", "cache", "web", "fix-api"]);
     expect(rows[0]).toContain("12.4 GB");
     expect(rows[1]).toContain("300 MB");
@@ -41,7 +41,7 @@ describe("the deletion list", () => {
     const rows = await listed([
       ...Array.from({ length: 71 }, (_, index) => service(`svc-${index}`)),
       volume("media", 4.8), volume("backups", 22.1), volume("logs", 0.1), volume("tmp", 0.2),
-      ...Array.from({ length: 26 }, (_, index) => branch(`pr-${index}`)),
+      ...Array.from({ length: 26 }, (_, index) => environment(`pr-${index}`)),
     ]);
     expect(rows).toHaveLength(5);
     expect(rows[0]).toContain("backups");
@@ -49,7 +49,7 @@ describe("the deletion list", () => {
     expect(rows[2]).toContain("2 more volumes");
     expect(rows[2]).toMatch(/30\d(\.\d)? MB/);
     expect(rows[3]).toContain("71 services");
-    expect(rows[4]).toContain("26 branches");
+    expect(rows[4]).toContain("26 environments");
   });
 
   it("totals a group's size only when every member has one", async () => {
@@ -100,11 +100,11 @@ describe("DeletionDialog", () => {
   });
 
   it("names disclosure controls by the group they show and hide", async () => {
-    const items = [service("web"), service("api"), service("worker"), branch("preview-one"), branch("preview-two")];
+    const items = [service("web"), service("api"), service("worker"), environment("preview-one"), environment("preview-two")];
     render(<DeletionDialog open onOpenChange={vi.fn()} title="Delete shop?" place="shop" confirmLabel="Delete" items={items}
       callbacks={{ load: vi.fn().mockResolvedValue(check(items)), confirm: vi.fn() }} />);
     const services = await screen.findByRole("button", { name: "Show 3 services" });
-    expect(screen.getByRole("button", { name: "Show 2 branches" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show 2 environments" })).toBeTruthy();
     fireEvent.click(services);
     expect(screen.getByText("api")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hide 3 services" }).getAttribute("aria-expanded")).toBe("true");

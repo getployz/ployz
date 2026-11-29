@@ -1,7 +1,7 @@
 import type { ConfigCommand, ConfigWritten, DeploymentStatus, EnvironmentListing, EnvironmentRemoval, JsonValue } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { removalDeployment, removeTarget, removing, storeEnvironmentNotes, storeEnvironmentTree } from "./store-workspace";
+import { removalDeployment, removeTarget, removing, storeEnvironmentNotes } from "./store-workspace";
 import { StoreRefused } from "#/lib/refusal";
 
 const refused = (code: string, details: JsonValue) => new StoreRefused({ code, message: code, details });
@@ -61,15 +61,9 @@ it("passes on a failure that isn't the Store's answer, such as Cloud's own error
   await expect(removeTarget(commit, { project: "shop", environment: "staging" }, none)).rejects.toBe(failure);
 });
 
-it("lists each Branch right under its Parent", () => {
-  const listing = (name: string, parent: string | null = null): EnvironmentListing => ({ id: name, name, default: false, parent, removal: null, merged: false, protected: false, protections: 0 });
-  const tree = storeEnvironmentTree([listing("fix", "staging"), listing("production"), listing("staging"), listing("orphan", "gone")]);
-  expect(tree.map(({ environment, depth }) => `${depth}:${environment.name}`)).toEqual(["0:production", "0:staging", "1:fix", "0:orphan"]);
-});
-
 it("notes a close waiting for the sweep apart from a removal that runs or ended", () => {
   const listing = (removal: EnvironmentListing["removal"]): EnvironmentListing =>
-    ({ id: "fix", name: "fix", default: false, parent: "production", removal, merged: false, protected: false, protections: 0 });
+    ({ id: "fix", name: "fix", default: false, copied_from: "production", removal, merged: false, protected: false, protections: 0 });
   const deployment = (status: DeploymentStatus, in_flight: boolean) =>
     asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
   const listings = [

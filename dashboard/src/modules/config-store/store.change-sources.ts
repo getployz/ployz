@@ -22,7 +22,6 @@ export const storeChangeSources = {
   config_applied: { key: ["environment_id"], family: "store_environment" },
   config_registry_login: { key: ["environment_id"], family: "store_environment" },
   config_service_policy: { key: ["environment_id"], family: "store_environment" },
-  config_environment_branch: { key: ["environment_id"], family: "store_environment" },
   config_build_order: { key: ["organization_id"], family: "store_organization" },
   config_region_name: { key: ["organization_id"], family: "store_region" },
   config_pr_plan: { key: ["project_id"], family: "store_project" },
@@ -88,11 +87,6 @@ export const storeViewRefreshedBy = {
   config: ["store_environment", "store_deployment"],
   removals: ["store_environment", "store_deployment"],
   removed: ["store_environment", "store_deployment"],
-  // A Branch's Live Nodes follow what its Parent and ancestors run; a PR Environment counts toward its pull
-  // request's Destination.
-  branch: ["store_environment", "store_deployment", "store_pull_request", "store_check_suite"],
-  // A plan reads the Environment's Working State and what it and its ancestors run.
-  branch_plan: ["store_environment", "store_deployment"],
   build_order: ["store_organization"],
   // Region names; the regions Servers are in come with the query, from the Runtime.
   regions: ["store_region"],

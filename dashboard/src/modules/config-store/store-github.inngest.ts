@@ -16,7 +16,7 @@ import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.serve
 
 /**
  * Each its own step after the Store's, so a failed one retries alone: the observation is already applied. Runs to
- * dispatch go to the worker; Branches the Store is closing come off the Servers.
+ * dispatch go to the worker; Environments the Store is removing come off the Servers.
  */
 export async function followUp(step: Pick<PloyzStepTools, "run" | "sendEvent">, done: Pick<StoreOutcome, "deployments" | "closing">, runEffect: EffectRunner<StoreServices>) {
   if (done.deployments.length > 0) await step.sendEvent("dispatch", done.deployments.map(configDeploymentAdmitted.create));
@@ -95,14 +95,14 @@ export const createStorePrCheck = (inngest: PloyzInngest) =>
     async ({ event, step }) => step.run("publish-check", () => runInngestEffect(publishRequestedStorePrCheck(event.data))),
   );
 
-/** Hourly: every Store closes idle Branches and deletes closing ones that left the Servers. */
+/** Hourly: every Store deletes the Environments being removed that left the Servers. */
 export const createStoreSweep = (inngest: PloyzInngest) =>
   inngest.createFunction(
     { id: "store-sweep", retries: 3, triggers: [{ cron: "30 * * * *" }], concurrency: [{ limit: 1 }] },
     async ({ step }) => followUp(step, await step.run("sweep", () => runInngestEffect(sweepStores(new Date()))), runInngestEffect),
   );
 
-/** A write closed a Branch at once: its Organization's Store sweeps now, and Cloud does what the sweep left it. */
+/** A write removed an Environment at once: its Organization's Store sweeps now, and Cloud does what the sweep left it. */
 export const createStoreSweepRequested = (inngest: PloyzInngest) =>
   inngest.createFunction(
     {

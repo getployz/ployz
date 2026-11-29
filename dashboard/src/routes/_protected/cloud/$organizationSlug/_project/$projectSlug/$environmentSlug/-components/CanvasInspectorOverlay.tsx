@@ -15,8 +15,7 @@ export function CanvasInspectorOverlay({
 }: {
   children: ReactNode;
   canvas: ReactNode;
-  /** `picking`: the canvas is where you pick (New branch), so it stays clickable and the panel narrows. */
-  selection: { key: string; nodeId: string; picking?: boolean } | null;
+  selection: { key: string; nodeId: string } | null;
 }) {
   const navigate = useNavigate();
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
@@ -66,20 +65,19 @@ export function CanvasInspectorOverlay({
     >
       {canvas}
       {selection ? <>
-        {!selection.picking && <button
+        <button
           className="canvas-inspector-shade"
           type="button"
           tabIndex={-1}
           aria-label="Close inspector and return to Canvas"
           onClick={closeInspector}
-        />}
+        />
         <section
           ref={inspectorRef}
           aria-label="Resource inspector"
           tabIndex={-1}
           data-canvas-inspector-pane
           data-takeover={takeover}
-          data-picking={selection.picking || undefined}
           className={cn("canvas-inspector-pane", isHydrated && "canvas-inspector-enter")}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

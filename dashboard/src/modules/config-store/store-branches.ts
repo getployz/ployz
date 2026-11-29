@@ -1,4 +1,4 @@
-import type { JsonValue, LiveNode } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { asRecord } from "#/lib/json";
 import { settingTitle } from "./catalog";
@@ -97,7 +97,3 @@ export function sourceChange(before: JsonValue, after: JsonValue): [string, stri
   return [sourceText(before), onlyPart ? now.part : sourceText(after)];
 }
 
-/** A Branch's Live Nodes as the canvas draws them, each with the ids of the Services here the Store says read it. */
-export function liveNodes(live: readonly LiveNode[], services: ReadonlyArray<{ id: string; name: string }>) {
-  return live.map((node) => ({ ...node, usedBy: services.filter((service) => node.used_by.includes(service.name)).map((service) => service.id) }));
-}

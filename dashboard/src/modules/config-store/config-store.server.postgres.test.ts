@@ -460,7 +460,7 @@ it.live(
 );
 
 it.live(
-  "a repository a member changes in a Branch syncs into Protected production only for an owner or admin",
+  "a repository a member changes in a Copy syncs into Protected production only for an owner or admin",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
@@ -474,12 +474,11 @@ it.live(
         const fixWeb = { project: null, environment: "fix-web" };
         const production = { project: null, environment: "production" };
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
-          command: "create_branch", id: "00000000-0000-4000-8000-000000000005", from: production, name: "fix-web",
-          copy: ["web"], live: [], keep: false,
+          command: "create_environment", id: "00000000-0000-4000-8000-000000000005", project: null, name: "fix-web", from: "production",
         })).ok);
         assert.isTrue((yield* writeStoreAsMember(bob, slug, {
           command: "edit", environment: fixWeb, expect: null, changes: [{ op: "set", path: "web.repository", value: "acme/docs" }],
-        })).ok, "a member changes the repository in an unprotected Branch");
+        })).ok, "a member changes the repository in an unprotected Environment");
         const sync = yield* callStoreAsMember(bob, slug, { operation: "read", query: { query: "sync", from: fixWeb, into: production } });
         const rows = sync.ok && sync.value.view === "sync" ? sync.value.rows.map(({ row, fingerprint }) => ({ row, fingerprint })) : assert.fail("no sync");
         const syncUp: ConfigCommand = { command: "sync", from: fixWeb, into: production, rows };
@@ -1348,18 +1347,17 @@ it.live(
         assert.strictEqual((yield* request("write", alice, generate)).json.domain?.hostname, hostname);
         assert.strictEqual(reservations(), before, "re-staging reserves nothing more");
 
-        // Before anything deployed, only Cloud's evidence knows the Cluster Domain a Branch's copies land under.
+        // Before anything deployed, only Cloud's evidence knows the Cluster Domain a Copy's Services land under.
         const { drizzle: db } = yield* Database;
         const long = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(53)}`;
         const reservedName = hostname.slice("web.".length);
         yield* db.update(organizationClusterDomain).set({ name: long });
-        const branched = yield* request("write", alice, {
-          command: "create_branch", id: "00000000-0000-4000-8000-000000000105", from: { project: null, environment: "production" },
-          name: "fixit", copy: ["web"], live: [], keep: false,
+        const copied = yield* request("write", alice, {
+          command: "create_environment", id: "00000000-0000-4000-8000-000000000105", project: null, name: "fixit", from: "production",
         });
         yield* db.update(organizationClusterDomain).set({ name: reservedName });
-        assert.strictEqual(branched.json.error?.code, "invalid_argument");
-        assert.include(branched.json.error?.message, "over a hostname's 253: choose a shorter branch name");
+        assert.strictEqual(copied.json.error?.code, "invalid_argument");
+        assert.include(copied.json.error?.message, "over a hostname's 253");
 
         const admit: ConfigCommand = {
           command: "admit", admit: "deploy", id: "00000000-0000-4000-8000-000000000101", environment: here, services: [], version: null,

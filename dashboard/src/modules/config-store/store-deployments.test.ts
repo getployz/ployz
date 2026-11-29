@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import {
   buildInterrupted, showCancelling,
-  canFixOnBranch, changeGroups, deploymentWarningText, deploymentActions, deploymentByline, deploymentLight, deploymentStatusLabel, deploysLabel, missingDeployLogs, outcomeReason, waitingServices,
+  changeGroups, deploymentWarningText, deploymentActions, deploymentByline, deploymentLight, deploymentStatusLabel, deploysLabel, missingDeployLogs, outcomeReason, waitingServices,
   deploymentLabel, freshRollback, nodeLight, nodeStatusLabels, reviewGroups, rollbackConfirm, shippedService, shownNodeStatus, shownValue,
   uploadLabel, warnedService, deployWarningNotices,
 } from "./store-deployments";
@@ -245,19 +245,10 @@ it("says who started a Deployment and what it ships: the Service's commit, else 
   expect(deploymentByline(deployment({}), undefined)).toBe("");
 });
 
-it("offers a fix only for what ran and failed", () => {
-  const nodes = [node("web", "deployed"), node("api", "not_attempted"), node("worker", "failed")];
-  expect(canFixOnBranch(deployment({ nodes }), node("worker", "failed"), false)).toBe(true);
-  expect(canFixOnBranch(deployment({ nodes }), node("web", "deployed"), false)).toBe(false);
-  // With no Server the way on is adding one; with nothing run, giving it a source.
-  expect(canFixOnBranch(deployment({ nodes }), node("worker", "failed"), true)).toBe(false);
-  expect(canFixOnBranch(deployment({ outcome: { type: "not_executed", reason: "x", cause: [], needs_upload: [] } }), node("api", "pending"), false)).toBe(false);
-});
-
 const NO_WRITER = "Volume data has no writer; fsn-2 holds its only copy. Make it the writer: ployz volume restore data --from fsn-2";
 const executed = { type: "executed" as const, summary: null, reason: null, cause: [], services: [] };
 
-it("offers a fix for a Service the planner refused, and none for one left waiting", () => {
+it("lists a Service left waiting, not one the planner refused", () => {
   const nodes = [node("api", "failed"), node("worker", "not_attempted"), node("cron", "not_attempted")];
   const preview = { blocked: [
     { service: "private-worker", error: { message: NO_WRITER }, kind: "wait" },
@@ -267,13 +258,7 @@ it("offers a fix for a Service the planner refused, and none for one left waitin
     nodes, preview, runtime_names: { worker: "private-worker" },
     outcome: { ...executed, reason: "api: failed", waiting: [{ service: "worker", reason: NO_WRITER }] },
   });
-  expect(canFixOnBranch(failed, node("worker", "not_attempted"), false)).toBe(false);
-  expect(canFixOnBranch(failed, node("cron", "not_attempted"), false)).toBe(true);
-  expect(canFixOnBranch(failed, node("api", "failed"), false)).toBe(true);
   expect(waitingServices(failed)).toEqual([{ service: "worker", reason: NO_WRITER }]);
-  // A Service that started in every region with a Server failed on its own: a Branch can fix it.
-  const part = deployment({ nodes, outcome: { ...executed, reason: "api: failed", waiting: [{ service: "api", reason: "no Server in syd", regions: { syd: { waiting: 1, outdated: 0 } } }] } });
-  expect(canFixOnBranch(part, node("api", "failed"), false)).toBe(true);
 });
 
 it("never reads a Deployment that left every Service waiting as deployed", () => {
@@ -297,7 +282,7 @@ it("says why a Service has no deploy logs: the Deployment never ran, or its turn
 });
 
 
-it("words a Deployment that takes its Environment off the Servers as the Branch panel does, and ships nothing", () => {
+it("words a Deployment that takes its Environment off the Servers as coming off, then off, and ships nothing", () => {
   expect(deploymentStatusLabel({ status: "running", remove: true, outcome: null })).toBe("Coming off the servers");
   expect(deploymentStatusLabel({ status: "applied", remove: true, outcome: null })).toBe("Off the servers");
   expect(deploymentStatusLabel({ status: "failed", remove: true, outcome: null })).toBe("Failed");

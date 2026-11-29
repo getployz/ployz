@@ -7,20 +7,8 @@ import {
   fitViewport,
   getNodePanDelta,
   nodesBox,
-  viewportAcrossPages,
   viewportShowing,
 } from "./useCanvasNavigation";
-
-it("saves the viewport a Deployment Page opens over and starts from it again once the page closes", () => {
-  const before = { x: 0, y: 0, zoom: 1 };
-  const revealed = { x: -300, y: 20, zoom: 0.6 };
-  const opened = viewportAcrossPages(null, true, before);
-  expect(opened).toEqual({ start: null, saved: before });
-  // Revealing (or the user panning) while the page stays open keeps the first saved viewport.
-  expect(viewportAcrossPages(opened.saved, true, revealed)).toEqual({ start: null, saved: before });
-  expect(viewportAcrossPages(opened.saved, false, revealed)).toEqual({ start: before, saved: null });
-  expect(viewportAcrossPages(null, false, revealed)).toEqual({ start: null, saved: null });
-});
 
 describe("getNodePanDelta", () => {
   it("keeps visible nodes still and moves obscured nodes only to the visible edge", () => {

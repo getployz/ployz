@@ -3,7 +3,6 @@ import { Link, useLoaderData, useParams } from "@tanstack/react-router";
 import { FolderIcon, HardDriveIcon, LinkIcon } from "lucide-react";
 import { listNames } from "#/lib/plural";
 import { cn } from "#/lib/utils";
-import { useNodePick } from "../new-branch/branch-picking";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { stagedSurface } from "./node-status";
 import { STAGED_CLASSES, StagedBadge } from "./node-status-view";
@@ -25,7 +24,6 @@ export function LitVolumeProvider({ children }: { children: ReactNode }) {
 export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, copies }, selected }: { tray: MountedVolume; selected: boolean }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [litVolumeId, setLitVolumeId] = use(LitVolume);
-  const pick = useNodePick(volume.name);
   const speech = copies === null ? null : traySpeech(copies);
   const placed = usePlacementStaged(params.organizationSlug, useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store, volume);
   const change = volume.change ?? (mountChanged || placed ? "update" : null);
@@ -40,16 +38,12 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, 
     leaving && "opacity-40",
     alsoMounted && litVolumeId === volume.id && "border-foreground text-foreground",
     selected && "ring-2 ring-foreground",
-    pick?.role === "own" && "ring-2 ring-foreground",
-    pick?.role === "live" && "border-dashed",
-    pick?.role === "left_out" && "opacity-40",
   );
   const content = <>
     <HardDriveIcon className="size-3.5 shrink-0" />
     <span className={cn("min-w-0 flex-1 truncate", surface && STAGED_CLASSES[surface].name)}>{name}</span>
     {surface === "changed" && change !== null && speech?.tone !== "staged" ? <StagedBadge change={change} /> : null}
-    {pick ? <span className="truncate">{pick.label}</span>
-      : surface === "destructive" ? <span>Removing</span>
+    {surface === "destructive" ? <span>Removing</span>
       : speech ? <span className={cn("flex shrink-0 items-center gap-1", speech.tone === "staged" && "text-changed-deep")}>
         {speech.tone === "busy" && <Spinner className="size-3" aria-hidden />}{speech.words}
       </span>
@@ -58,15 +52,6 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, 
   </>;
   const hover = { onMouseEnter: () => setLitVolumeId(volume.id), onMouseLeave: () => setLitVolumeId(null) };
 
-  if (pick) {
-    return (
-      <button type="button" aria-pressed={pick.role === "own"} aria-disabled={pick.fixed || undefined} data-canvas-node={volume.id} data-changed={surface === "changed" || undefined} {...hover}
-        className={cn(className, "w-[calc(100%-0.75rem)] text-left", pick.fixed ? "cursor-default" : "cursor-pointer")}
-        onClick={() => { if (!pick.fixed) pick.toggle(); }}>
-        {content}
-      </button>
-    );
-  }
   return (
     <Link to={ENVIRONMENT_RESOURCE_ROUTE_TO} params={{ ...params, resourceId: volume.id }}
       search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}

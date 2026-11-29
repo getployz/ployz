@@ -97,7 +97,7 @@ export function StoreTeardownSection({ organizationSlug, target, environments, n
     const detail = (environment: EnvironmentListing) => target.environment === null ? environment.name : undefined;
     const items: DeletionItem[] = [
       ...target.environment === null
-        ? each.map(({ environment }): DeletionItem => ({ kind: environment.parent ? "branch" : "environment", name: environment.name }))
+        ? each.map(({ environment }): DeletionItem => ({ kind: "environment", name: environment.name }))
         : [],
       ...each.flatMap(({ environment, services }) => services.map((service): DeletionItem =>
         ({ kind: "service", name: service.name, icon: serviceIcon(service.source), detail: detail(environment) }))),

@@ -55,19 +55,6 @@ export type CanvasStoreConfigNode = Node<{
   environmentId: string;
 }, "storeConfig">;
 
-/** A node a Branch uses live over the Config Store, by its name where it runs. */
-export type StoreLiveNode = {
-  name: string;
-  /** The Environment it runs in; null when none does. */
-  owner: string | null;
-  /** It holds its owner's real data. */
-  data: boolean;
-  /** The Services here that read it, by id. */
-  usedBy: string[];
-};
-
-export type CanvasStoreLiveNode = Node<{ live: StoreLiveNode }, "storeLive">;
-
 /** What the canvas draws from the Config Store while it backs this Environment. */
 export type StoreCanvas = {
   services: StoreCanvasService[];
@@ -77,8 +64,6 @@ export type StoreCanvas = {
   unmountedVolumes: VolumeListing[];
   /** The Configs no Service here mounts, which are nodes of their own. */
   unmountedConfigs: ConfigListing[];
-  /** A Branch's Live Nodes; none elsewhere. */
-  live: StoreLiveNode[];
   /** What the next Deploy changes: the bottom bar's count and its Details. */
   diff: DiffView;
   /** The Environment's region in Working State. */
@@ -98,7 +83,6 @@ export type CanvasResourceNode =
   | CanvasStoreServiceNode
   | CanvasStoreVolumeNode
   | CanvasStoreConfigNode
-  | CanvasStoreLiveNode
   | PendingNode;
 
 /** `reader` reads `keys` of `read`, by their names; `shown` while it is hovered or picked. */

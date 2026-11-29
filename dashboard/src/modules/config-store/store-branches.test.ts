@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@ployz/sdk";
-import { liveNodes, sourceChange, sourceText } from "./store-branches";
+import { sourceChange, sourceText } from "./store-branches";
 
 describe("A Service's Source in words", () => {
   const image = (ref: string, credentials: JsonValue = { type: "none" }) => ({ type: "image", image: ref, credentials });
@@ -40,9 +40,3 @@ describe("A Service's Source in words", () => {
   });
 });
 
-describe("Live Nodes over the Store", () => {
-  it("links each to the Services the Store says read it", () => {
-    const node = { name: "db", owner: "shop-production", data: true, used_by: ["web"] };
-    expect(liveNodes([node], [{ id: "w", name: "web" }, { id: "a", name: "api" }])).toEqual([{ ...node, usedBy: ["w"] }]);
-  });
-});

@@ -1,32 +1,36 @@
-# Branches
+# Environments: New environment, Copied from and Sync
 
-A Branch is a copy of a parent Environment that holds only the services a user picked; the rest run live from the parent. A user changes it freely, then syncs it into the parent, where the changes wait as the parent's changes to deploy. Behavior: `docs/user/environments/environments.md`.
+Environments stand alone. **New environment** makes one as a Copy of another Environment of the Project, whose Services, Volumes, Configs and plain variables arrive as staged changes, not deployed, with secrets Not set; or Empty. A Copy remembers what it was copied from as a label only. **Sync** brings another Environment's changes into this one. Behavior: `docs/user/environments/environments.md`.
 
 ## Sub-features
 
-- Branch canvas: the copied services, each `link "<service>, New, Not deployed"`; services read from the parent as `link "production's redis"`. Breadcrumb `link "Parent: production"` and `button "Environment: fix-api"`.
-- `button "Sync · N"` opens `dialog "Make production match fix-api"` ("These become production's changes to deploy."): combobox `Place to sync into`, one region per service with a ticked checkbox per change (`checkbox "LOG_LEVEL"`, `checkbox "Start command New"`), checkbox `Close fix-api after syncing` (on by default, shown only for a Branch that isn't kept), **Cancel**, **Sync N changes**. Unticking a change shows **Never sync** on its row and counts the button down.
-- After syncing, the parent's **Details** has `region "Included"` (`Actions for fix-api`) above the synced rows.
-- `button "More sync actions"`: `menuitemcheckbox "Keep fix-api"`, `menuitem "Close fix-api…"`
-- New branch: `/<env>/new-branch`, or the `button "Environment: production"` menu → "New branch of production". Panel: textbox `Name`, **Only what changes** / **Everything**, a `<resource>: Not included. Change` button per resource, switch `Keep it after syncing into production`; submit reads "Pick something to change" (disabled) until a resource is included.
+- Switcher: `button "Environment: production"` opens a list of `option "<name>"` in the Store's order, with notes in the name (`option "production, default"`, `option "pr-142, deleting"`, `option "pr-146, merged"`), then `option "New environment"`.
+- New environment: `dialog "New environment"` with `textbox "Name"`, `radio "Copy from …"` (checked when there is an Environment to copy) holding `combobox "Environment to copy"` (defaults to the Environment it was opened from; Environments being deleted aren't listed), `radio "Empty No services or variables."`, **Cancel**, **Create environment**. Create opens the new Environment's canvas.
+- After a Copy: every node reads `link "<service>, New, Not deployed"`, the bottom bar counts the changes and `N not set`, and a toast reads "Staged, not deployed" with "1 secret is Not set: SECRET_KEY." An Empty one shows no toast.
+- Copied from: Settings → Environment (`/<env>/settings`) has `region "Environment"` with the row "Copied from" and `link "<source>"`, or the name as plain text once the source is gone. An Environment that isn't a Copy has no such section.
+- Sync: `button "Sync"` (top right of the canvas, shown when the Project has another Environment) opens `dialog "Sync from <env>"` with `combobox "Environment to sync from"`, preset to the Environment this one was copied from while it still exists, else the first other one; **Sync N changes**.
 
 ## How to get to it (user POV)
 
-From production, open the Environment breadcrumb and pick "New branch of production". Open the Branch, then click **Sync** to bring its changes into production.
+Open the Environment breadcrumb and pick **New environment**. Name it, keep **Copy from** on the Environment you want, or pick **Empty**, then **Create environment**. Settings shows what a Copy was copied from.
 
 ## Driving it with agent-browser
 
 ```bash
-agent-browser --session $S open http://localhost:<port>/cloud/ada/shop/fix-api
-agent-browser --session $S snapshot -i               # button "Sync · 2" [ref=eN]
-agent-browser --session $S click @eN                  # dialog "Make production match fix-api"
-agent-browser --session $S snapshot -i               # button "Sync 2 changes" [ref=eM]
-agent-browser --session $S click @eM                  # syncs, closes fix-api, lands on /cloud/ada/shop/production
+agent-browser --session $S open http://localhost:<port>/cloud/ada/shop/production
+agent-browser --session $S snapshot -i               # button "Environment: production" [ref=eN]
+agent-browser --session $S click @eN
+agent-browser --session $S snapshot -i               # option "New environment" [ref=eM]
+agent-browser --session $S click @eM                  # dialog "New environment"
+agent-browser --session $S snapshot -i               # textbox "Name", radio "Empty …", button "Create environment"
+agent-browser --session $S fill @<name> review-app
+agent-browser --session $S click @<create>            # lands on /cloud/ada/shop/review-app with the toast
 ```
 
 ## Gotchas
 
-- Seeded state: fix-api copies api and web, with 2 changes (api `LOG_LEVEL`, web start command). Production moved on after the branch was made. staging (kept, api and worker) and search (a Branch of staging, synced into it then changed again) are also seeded.
-- Region order in the Sync dialog changes between runs; match on the service name.
-- **Sync N changes** with "Close fix-api after syncing" on deletes fix-api; reseed (`up.sh`) to get it back.
-- Code: `ENV/-components/sync/` (SyncButton, SyncDialog, branch-close), `ENV/_canvas/new-branch.tsx`, `ENV/-components/new-branch/StoreNewBranchPanel.tsx`, `dashboard/src/components/shell/environment-breadcrumbs.tsx`.
+- Seeded state: `fix-api` is a Copy of production with 2 edits (api `LOG_LEVEL`, web start command), and production moved on after it, so Sync from production on fix-api lists 3 changes. `staging` is a Copy of production and `search` a Copy of staging, synced into staging then changed again.
+- Without `SERVERS`, production's `SECRET_KEY` is sealed to the fake Cluster's key, so every Copy of it lists `SECRET_KEY` Not set.
+- Pressing Enter with focus on a radio doesn't submit; click **Create environment**.
+- An Empty Environment waits for the Servers' region to be read before **Create environment** is enabled; a Copy takes its source's region and doesn't wait.
+- Code: `dashboard/src/components/shell/create-environment-dialog.tsx`, `dashboard/src/components/shell/environment-breadcrumbs.tsx`, `ENV/-components/store-settings.tsx`, `ENV/-components/sync/` (SyncButton, SyncDialog).

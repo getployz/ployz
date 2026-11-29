@@ -3,8 +3,7 @@ import { createdAt, updatedAt } from "#/db/tables";
 import { organization } from "#/modules/organization/tables";
 
 /**
- * Where the canvas draws a Config Store Service, Volume or Config, keyed by the node's id, or a Branch's Live Node, keyed by
- * its name: presentation Cloud keeps.
+ * Where the canvas draws a Config Store Service, Volume or Config, keyed by the node's id: presentation Cloud keeps.
  */
 export const environmentCanvasNodePosition = pgTable(
   "environment_canvas_node_position",

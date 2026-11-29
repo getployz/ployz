@@ -27,7 +27,6 @@ describe("run search", () => {
         params: { ...scope, environmentSlug: "staging", resourceId: "r1" },
       });
     }
-    expect(back({ kind: "live", name: "pr-12" })).toMatchObject({ params: { lineageId: "pr-12" } });
   });
 
   it("goes back to Architecture without an origin", () => {

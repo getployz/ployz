@@ -155,8 +155,6 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     removals: same,
     removed: same,
     configs: same,
-    branch: same,
-    branch_plan: same,
     build_order: same,
     regions: same,
     new_region: same,
@@ -218,7 +216,6 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "history_staged":
     case "domain_added":
     case "domain":
-    case "branch":
     case "build_order":
     case "region_named":
     case "removal_cancelled":

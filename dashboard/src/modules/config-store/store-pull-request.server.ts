@@ -59,8 +59,8 @@ export const observeStorePullRequest = Effect.fn("StorePullRequest.observe")(fun
 });
 
 /**
- * Hourly: each Organization's Store closes Branches idle for a week, and deletes closing ones whose removal applied.
- * ponytail: every Organization each hour; list only those with Branches once that costs.
+ * Hourly: each Organization's Store deletes the Environments being removed whose removal applied.
+ * ponytail: every Organization each hour; list only those removing one once that costs.
  */
 export const sweepStores = Effect.fn("StorePullRequest.sweep")(function* (now: Date) {
   const { drizzle } = yield* Database;

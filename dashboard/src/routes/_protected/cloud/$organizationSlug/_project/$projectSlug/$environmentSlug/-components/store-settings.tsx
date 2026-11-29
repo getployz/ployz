@@ -1,6 +1,6 @@
 import { refusalFor } from "#/modules/organization/permissions";
 import { useState } from "react";
-import { Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
@@ -18,7 +18,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-/** An Environment's settings over the Config Store: its protection, automatic deploys, and deleting it once it is neither the Default, Protected, nor a Parent. */
+/** An Environment's settings over the Config Store: what it was copied from, its protection, automatic deploys, and deleting it once it is neither the Default nor Protected. */
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
@@ -26,16 +26,21 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   if (!listing.ok) return listing.refusal.code === "not_found" ? <Navigate to="/cloud/$organizationSlug/~" params={{ organizationSlug }} replace /> : null;
   const { environments } = listing.value;
   const environment = environments.find((row) => row.name === environmentSlug);
-  const branches = environments.filter((row) => row.parent === environmentSlug).map((row) => row.name);
   const defaultEnvironment = environments.find((row) => row.default)?.name;
   const disabledReason = environment?.default
     ? `${environmentSlug} is ${projectSlug}'s default environment. Make another the default to delete it, or delete the project.`
-    : environment?.protected ? `${environmentSlug} is Protected. Unprotect it first.`
-    : branches.length > 0 ? `Delete its branches first: ${branches.join(", ")}.` : undefined;
+    : environment?.protected ? `${environmentSlug} is Protected. Unprotect it first.` : undefined;
+  const copiedFrom = environment?.copied_from ?? null;
   return (
     <>
-    {/* Branches and PR Environments come and go; only a Project's own Environments are protected. */}
-    {environment && environment.parent === null ? (
+    {copiedFrom !== null ? (
+      <SettingsSection id="environment" title="Environment">
+        <SettingsRow label="Copied from" commit="none" control={environments.some((row) => row.name === copiedFrom)
+          ? <Link to={ENVIRONMENT_INDEX_ROUTE_TO} params={{ organizationSlug, projectSlug, environmentSlug: copiedFrom }} className="underline underline-offset-4">{copiedFrom}</Link>
+          : <span className="text-muted-foreground">{copiedFrom}</span>} />
+      </SettingsSection>
+    ) : null}
+    {environment ? (
       <StoreProtection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
         saved={environment.protected} />
     ) : null}

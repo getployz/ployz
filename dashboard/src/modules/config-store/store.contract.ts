@@ -42,11 +42,11 @@ export function commandEnvironment(command: ConfigCommand): StoreEnvironmentRef 
   return "environment" in command && command.environment ? command.environment : null;
 }
 
-/** Every Environment a command reads or writes: its own, a Sync's two sides, a Branch's Parent. */
+/** Every Environment a command reads or writes: its own, a Sync's two sides, the Environment a Copy copies. */
 export function commandEnvironments(command: ConfigCommand): StoreEnvironmentRef[] {
   switch (command.command) {
     case "sync": return [command.from, command.into];
-    case "create_branch": return [command.from];
+    case "create_environment": return command.from === undefined ? [] : [{ project: command.project, environment: command.from }];
     default: {
       const environment = commandEnvironment(command);
       return environment ? [environment] : [];

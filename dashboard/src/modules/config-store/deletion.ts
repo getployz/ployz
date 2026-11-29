@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 /** One thing a deletion takes with it, drawn with its canvas icon. */
 export type DeletionItem = {
-  kind: "service" | "volume" | "branch" | "environment" | "project" | "server";
+  kind: "service" | "volume" | "environment" | "project" | "server";
   name: string;
   /** Replaces the kind's icon, such as a service's source icon. */
   icon?: ReactNode;

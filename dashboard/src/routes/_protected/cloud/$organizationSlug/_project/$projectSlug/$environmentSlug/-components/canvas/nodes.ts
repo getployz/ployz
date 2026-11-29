@@ -1,5 +1,5 @@
 import { volumeWriters } from "#/modules/config-store/volume-sharing";
-import { Position, type Edge } from "@xyflow/react";
+import { Position } from "@xyflow/react";
 import type { DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { serviceChanges } from "#/modules/config-store/store-services";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
@@ -15,8 +15,6 @@ import type {
   MountedVolume,
   StoreCanvas,
   StoreCanvasService,
-  StoreLiveNode,
-  CanvasStoreLiveNode,
   PendingNode,
   ArrivingNode,
   ServiceEdge,
@@ -51,7 +49,7 @@ export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name
   };
 }
 
-type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "live" | "copies" | "arriving">>;
+type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "copies" | "arriving">>;
 
 /** A node grows by its trays and the row of copies under them; placing one keeps clear of each node's whole height. */
 function nodeSizes(store: CanvasStore) {
@@ -66,33 +64,26 @@ function nodeSizes(store: CanvasStore) {
   };
 }
 
-/**
- * What a Live Node's place is kept under. Places sync per Organization by type and id, and a Live Node's name repeats
- * across Branches, so its Branch is part of it.
- */
-const livePlaceId = (environmentId: string, name: string) => `${environmentId}/${name}`;
-
 /** Every node the canvas draws, by what its place is kept under, in drawing order. */
-function drawnPlaces(store: CanvasStore, environmentId: string): Pick<CanvasPlacement, "resourceType" | "resourceId">[] {
+function drawnPlaces(store: CanvasStore): Pick<CanvasPlacement, "resourceType" | "resourceId">[] {
   return [
     ...store.services.map(({ service }) => ({ resourceType: "service" as const, resourceId: service.id })),
     ...store.unmountedVolumes.map(({ id }) => ({ resourceType: "volume" as const, resourceId: id })),
     ...store.unmountedConfigs.map(({ id }) => ({ resourceType: "config" as const, resourceId: id })),
-    ...(store.live ?? []).map(({ name }) => ({ resourceType: "live" as const, resourceId: livePlaceId(environmentId, name) })),
     ...(store.arriving ?? []).map(({ node, id }) => ({ resourceType: node, resourceId: id })),
   ];
 }
 
 /**
- * A place for each node the canvas draws that has none: one made by the CLI, an agent, a Sync, a restore, or a Branch's
- * Live Node. New places go below the nodes already placed, which never move; the canvas keeps them, so each node is
+ * A place for each node the canvas draws that has none: one made by the CLI, an agent, a Sync or a restore. New
+ * places go below the nodes already placed, which never move; the canvas keeps them, so each node is
  * placed once. Only the nodes drawn here take space: a position outlives what it placed (a refused create, a deleted
  * node, a Volume or Config now in a tray), and nothing deletes it.
  */
-export function canvasPlacements(store: CanvasStore, canvasPositions: readonly CanvasPosition[], environmentId: string): CanvasPlacement[] {
+export function canvasPlacements(store: CanvasStore, canvasPositions: readonly CanvasPosition[]): CanvasPlacement[] {
   const { sizeOf } = nodeSizes(store);
   const stored = new Map(canvasPositions.map((position) => [canvasPositionKey(position), position]));
-  const drawn = drawnPlaces(store, environmentId);
+  const drawn = drawnPlaces(store);
   const placed = drawn.flatMap((node) => {
     const position = stored.get(canvasPositionKey(node));
     return position ? [{ x: position.x, y: position.y, ...sizeOf(node.resourceId) }] : [];
@@ -106,8 +97,7 @@ export function canvasPlacements(store: CanvasStore, canvasPositions: readonly C
 }
 
 /**
- * Config Store Services, Volumes and Configs where the canvas last put them, and a Branch's Live Nodes; positions stay
- * Cloud's, keyed by the node's id. A node without one is drawn where `canvasPlacements` puts it, which the canvas then
+ * Config Store Services, Volumes and Configs where the canvas last put them; positions stay Cloud's, keyed by the node's id. A node without one is drawn where `canvasPlacements` puts it, which the canvas then
  * keeps. A Volume or Config a Service here mounts is a tray under it, not a node. Which node is selected is the route's
  * to say, not React Flow's.
  */
@@ -117,7 +107,7 @@ export function buildStoreNodes(
   environmentId: string,
 ): CanvasResourceNode[] {
   const { sizeOf, hangOf } = nodeSizes(store);
-  const positions = new Map([...canvasPositions, ...canvasPlacements(store, canvasPositions, environmentId)]
+  const positions = new Map([...canvasPositions, ...canvasPlacements(store, canvasPositions)]
     .map((position) => [canvasPositionKey(position), { x: position.x, y: position.y }]));
   // Every node drawn is placed, stored or new, so a missing place is a node this function forgot to list.
   const place = (resourceType: CanvasPlacement["resourceType"], resourceId: string) =>
@@ -156,15 +146,6 @@ export function buildStoreNodes(
       position: place("config", config.id),
       data: { config, resourceType: "config", resourceId: config.id, environmentId },
     } satisfies CanvasStoreConfigNode)),
-    // A Branch's Live Nodes keep their first place; they are their owner's to move.
-    ...(store.live ?? []).map((live) => ({
-      ...node,
-      id: liveNodeId(live.name),
-      type: "storeLive",
-      position: place("live", livePlaceId(environmentId, live.name)),
-      draggable: false,
-      data: { live },
-    } satisfies CanvasStoreLiveNode)),
     // Where its creator put it, which is saved before the Store is asked, so the answer lands in the same spot. It
     // holds still until the Store answers, since a drag before then has no node to save.
     ...(store.arriving ?? []).map((arriving) => ({
@@ -202,25 +183,7 @@ export function hangOverhang(hang: readonly VolumeCopies[]) {
   return Math.max(0, (width - SERVICE_NODE_WIDTH) / 2);
 }
 
-/** Links into Live Nodes are dashed. */
-const LIVE_EDGE_STYLE = { stroke: "var(--muted-foreground)", strokeDasharray: "6 4" };
-
-/** A Live Node by name and the Environment it runs in: "production's redis". */
-export const liveName = (live: Pick<StoreLiveNode, "name" | "owner">) => live.owner ? `${live.owner}'s ${live.name}` : live.name;
-
-/**
- * Dashed links from each Live Node into the Services here that read it; a mount is a tray, not a link. Each is named
- * for its ends, "api reads production's redis", not React Flow's ids.
- */
-export function buildStoreEdges(store: { live?: StoreLiveNode[]; services?: Pick<StoreCanvasService, "service">[] }): Edge[] {
-  const names = new Map((store.services ?? []).map(({ service }) => [service.id, service.name]));
-  return (store.live ?? []).flatMap((live) => live.usedBy.map((serviceId) => ({
-    id: `${liveNodeId(live.name)}:${serviceId}`, source: liveNodeId(live.name), target: serviceId, style: LIVE_EDGE_STYLE,
-    ariaLabel: `${names.get(serviceId) ?? serviceId} reads ${liveName(live)}`,
-  })));
-}
-
-/** Links between Services are solid, apart from the dashed links into Live Nodes. */
+/** Links between Services are solid. */
 const SERVICE_EDGE_STYLE = { stroke: "var(--muted-foreground)", strokeWidth: 1.5 };
 
 /** Why `reader` links to `read`: "api references postgres.DATABASE_URL", each key it reads. */
@@ -255,5 +218,3 @@ export function canvasNodeOf(nodes: readonly CanvasResourceNode[], id: string): 
       && (node.data.trays.some((tray) => tray.volume.id === id) || node.data.configTrays.some((tray) => tray.config.id === id)));
   return shown?.id ?? null;
 }
-
-export const liveNodeId = (lineageId: string) => `live:${lineageId}`;

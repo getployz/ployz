@@ -159,42 +159,21 @@ function revealNodes(nodes: readonly CanvasResourceNode[], from: Viewport): View
 }
 
 /**
- * A Deployment Page saves the viewport it opened over; once it closes, the canvas starts again from that viewport.
- * `start`: where to start from (null: where the canvas is now). `saved`: what stays saved.
- */
-export function viewportAcrossPages(saved: Viewport | null, pageOpen: boolean, current: Viewport) {
-  return pageOpen ? { start: null, saved: saved ?? current } : { start: saved, saved: null };
-}
-
-/**
  * Keeps the canvas focus in view beside the inspector pane: the node that shows the selection (`focusNodeId`, at
- * `focusPositionKey`), else the nodes an open Deployment Page lights. Each is brought into view when it opens, when the
- * node moves, and when the pane resizes; closing a node's drawer fits the whole canvas again.
+ * `focusPositionKey`). It is brought into view when it opens, when the node moves, and when the pane resizes; closing
+ * a node's drawer fits the whole canvas again.
  */
 export function useCanvasNavigation(
   focusNodeId: string | null,
   focusPositionKey: string | null,
   flowReady: boolean,
-  /**
-   * The open Deployment Page (`key`) and the nodes it lights, or the New branch panel and every node; null while neither
-   * is open or the attempt loads.
-   */
-  deployment: { key: string; nodeIds: readonly string[] } | null,
 ) {
   const flow = useReactFlow<CanvasResourceNode>();
   const nodesInitialized = useNodesInitialized();
-  const pageOpen = !focusNodeId && deployment !== null;
-  const focusKey = focusNodeId ?? (deployment ? `deployment:${deployment.key}` : null);
-  const geometryVersion = useCanvasInspectorGeometryVersion(flowReady && focusKey !== null);
+  const geometryVersion = useCanvasInspectorGeometryVersion(flowReady && focusNodeId !== null);
   const previousFocusNodeId = useRef<string | null | symbol>(UNSET);
   const fitted = useRef(false);
   const shown = useRef<{ focusKey: string | null; positionKey: string | null; geometryVersion: number } | null>(null);
-  const savedViewport = useRef<Viewport | null>(null);
-  // The ids live in a ref so the effect below reruns on the focus changing, not on each render's new array.
-  const focusNodeIds = useRef<readonly string[]>([]);
-  useEffect(() => {
-    focusNodeIds.current = focusNodeId ? [focusNodeId] : deployment?.nodeIds ?? [];
-  });
 
   useEffect(() => {
     if (!flowReady) {
@@ -213,37 +192,35 @@ export function useCanvasNavigation(
       if (focusNodeId === null || !flow.getNode(focusNodeId)) fit(0);
     }
     // A closed drawer gives the canvas back whole: undo the pan that opening it caused, and show every node again.
-    // A Deployment Page or the New branch panel opening instead keeps its own focus.
-    if (focusNodeId === null && !pageOpen && previousFocusNodeId.current !== UNSET && previousFocusNodeId.current !== null) {
+    if (focusNodeId === null && previousFocusNodeId.current !== UNSET && previousFocusNodeId.current !== null) {
       fit(prefersReducedMotion() ? 0 : 360);
     }
     previousFocusNodeId.current = focusNodeId;
-  }, [flow, flowReady, nodesInitialized, focusNodeId, pageOpen]);
+  }, [flow, flowReady, nodesInitialized, focusNodeId]);
 
   useEffect(() => {
     if (!flowReady) {
       return;
     }
-    const across = viewportAcrossPages(savedViewport.current, pageOpen, flow.getViewport());
-    savedViewport.current = across.saved;
-    const start = across.start;
     const positionKey = focusNodeId ? focusPositionKey : null;
     const previous = shown.current;
-    const changed = start !== null || previous?.focusKey !== focusKey || previous.positionKey !== positionKey
+    const changed = previous?.focusKey !== focusNodeId || previous.positionKey !== positionKey
       || previous.geometryVersion !== geometryVersion;
-    const nodes = () => focusNodeIds.current.flatMap((id) => flow.getNode(id) ?? []);
+    const nodes = () => {
+      const node = focusNodeId ? flow.getNode(focusNodeId) : undefined;
+      return node ? [node] : [];
+    };
     if (!changed || nodes().some((node) => node.dragging)) {
       return;
     }
 
     function show() {
-      const next = revealNodes(nodes(), start ?? flow.getViewport());
-      const target = next ?? start;
       const current = flow.getViewport();
-      if (target && (target.x !== current.x || target.y !== current.y || target.zoom !== current.zoom)) {
-        void flow.setViewport(target, { duration: prefersReducedMotion() ? 0 : 360 });
+      const next = revealNodes(nodes(), current);
+      if (next && (next.x !== current.x || next.y !== current.y || next.zoom !== current.zoom)) {
+        void flow.setViewport(next, { duration: prefersReducedMotion() ? 0 : 360 });
       }
-      if (next) shown.current = { focusKey, positionKey, geometryVersion };
+      if (next) shown.current = { focusKey: focusNodeId, positionKey, geometryVersion };
       return next !== null;
     }
 
@@ -255,7 +232,7 @@ export function useCanvasNavigation(
       frameId = window.requestAnimationFrame(show);
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, [flow, flowReady, nodesInitialized, focusKey, pageOpen, focusNodeId, focusPositionKey, geometryVersion]);
+  }, [flow, flowReady, nodesInitialized, focusNodeId, focusPositionKey, geometryVersion]);
 
   function getViewportCenter(): FlowPosition {
     const viewport = flow.getViewport();
