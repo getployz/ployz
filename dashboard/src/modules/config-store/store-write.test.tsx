@@ -238,7 +238,7 @@ it("sends nothing when a prepared edit fails, undoes it and says why", async () 
 it("keeps only the shown command in the mutation, and sends the prepared one", async () => {
   const test = setup(view(2, 1));
   test.write.mockResolvedValueOnce({ ok: true, value: { written: "synced" } as never });
-  const shown: ConfigCommand = { command: "sync", from: ref, into: null, version: "1", picks: null };
+  const shown: ConfigCommand = { command: "sync", from: ref, into: { project: "shop", environment: "preview" }, rows: [] };
   const committed = test.writer.commit(shown, [], async () => ({ ...shown, values: { "row:at": "tok_live_123456" } }));
 
   await committed;
@@ -261,7 +261,7 @@ it("runs a Sync after pending edits in every Environment", async () => {
   const edit = deferred<StoreResult<ConfigWritten>>();
   test.write.mockImplementationOnce(() => edit.promise).mockResolvedValueOnce({ ok: true, value: { written: "synced" } as never });
   act(() => { void test.edit({ environment: { project: "shop", environment: "staging" }, changes: replicas(3) }).catch(() => {}); });
-  const synced = test.writer.commit({ command: "sync", from: ref, into: null, version: "1", picks: null });
+  const synced = test.writer.commit({ command: "sync", from: ref, into: { project: "shop", environment: "preview" }, rows: [] });
   await vi.advanceTimersByTimeAsync(10);
   expect(test.write).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
@@ -279,7 +279,7 @@ it("runs a Sync after a pending Batch that edits, as after an edit", async () =>
   act(() => {
     void test.writer.commit({ command: "batch", environment: staging, commands: [{ command: "edit", environment: staging, expect: null, changes: replicas(3) }] }).catch(() => {});
   });
-  const synced = test.writer.commit({ command: "sync", from: ref, into: null, version: "1", picks: null });
+  const synced = test.writer.commit({ command: "sync", from: ref, into: { project: "shop", environment: "preview" }, rows: [] });
   await vi.advanceTimersByTimeAsync(10);
   expect(test.write).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
@@ -306,7 +306,7 @@ it("runs a copied node after the edits made before it, not the ones queued behin
 
 it("puts the write's committed review in the cache as it answers, before any refetch", async () => {
   const test = setup(view(2, 1));
-  const diff = { environment: view(3, 1).environment, version: "3:1:1", saved: 1, holds_staged: false, incoming: [], follow_hints: [], total_count: 1, changes: [] };
+  const diff = { environment: view(3, 1).environment, version: "3:1:1", saved: 1, holds_staged: false, total_count: 1, changes: [] };
   const key = storeViewOptions("acme", test.scope, diffQuery(ref)).queryKey;
   test.scope.queryClient.setQueryData<unknown>(key, { ok: true, value: { ...diff, total_count: 0 } });
   test.write.mockResolvedValueOnce({ ok: true, value: { written: "published" } as never, answers: [{ query: diffQuery(ref), result: { ok: true, value: { view: "diff", ...diff } } }] } as never);
@@ -444,7 +444,7 @@ it("keeps a newer view when a write's answer or a read lands older", async () =>
 });
 
 const diffAt = (revision: number, saved: number, head: string, total: number): StoreResult<{ view: "diff" } & DiffView> => ({ ok: true, value: { view: "diff",
-  environment: view(revision, 1).environment, version: `${revision}:${saved}:${head}`, saved, holds_staged: false, incoming: [], follow_hints: [], included: [],
+  environment: view(revision, 1).environment, version: `${revision}:${saved}:${head}`, saved, holds_staged: false,
   total_count: total, changes: [] } });
 
 it("orders a diff by its Saved revision, and lets a Deploy's ending replace it at the same revisions", async () => {
@@ -531,7 +531,7 @@ type Mark = ReturnType<typeof useStorePendingDomains> | boolean;
 const marked: { name: string; command: ConfigCommand; shown: () => Mark; idle: Mark; busy: Mark }[] = [
   { name: "Save", command: { command: "publish", environment: ref, version: null }, shown: () => [...useStoreBusy("acme", ref)], idle: [], busy: ["saving"] },
   { name: "Deploy", command: { command: "admit", admit: "deploy", id: "dep_1", environment: ref }, shown: () => [...useStoreBusy("acme", ref)], idle: [], busy: ["deploying"] },
-  { name: "Sync", command: { command: "sync", from: ref, into, version: "4:2:1.0" }, shown: () => [...useStoreBusy("acme", into)], idle: [], busy: ["syncing"] },
+  { name: "Sync", command: { command: "sync", from: ref, into, rows: [] }, shown: () => [...useStoreBusy("acme", into)], idle: [], busy: ["syncing"] },
   { name: "Restore", command: { command: "stage_history", environment: ref, revision: 2, action: "restore", version: "4:2:1.0" },
     shown: () => [...useStoreBusy("acme", ref)], idle: [], busy: ["restoring"] },
   { name: "Cancel", command: { command: "cancel", deployment: "dep_1" }, shown: () => useStoreCancelling("acme", "dep_1"), idle: false, busy: true },

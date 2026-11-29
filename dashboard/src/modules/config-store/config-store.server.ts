@@ -199,11 +199,10 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
     yield* dispatchAdmitted(organizationId, written, command.command === "start");
   }
   // A removal that applied at admission (nothing on a Server) is deleted by the next sweep, and admits what is due
-  // after it, as is the removal a Sync's close marked: no worker will ask for that sweep, so ask now.
+  // after it, as does an automated close: no worker will ask for that sweep, so ask now.
   const removed = written.written === "deployment" ? written.remove && written.status === "applied"
     : written.written === "removal" ? written.removal === "removing" && written.left.some((left) => left.deployment?.status === "applied")
-    : written.written === "automated" ? written.closing.length > 0
-    : written.written === "synced" && written.closing;
+    : written.written === "automated" && written.closing.length > 0;
   if (removed) yield* sendInngestEvent(configSweepRequested.create({ organizationId }));
   yield* requestChecks(organizationId, written.checks);
 });

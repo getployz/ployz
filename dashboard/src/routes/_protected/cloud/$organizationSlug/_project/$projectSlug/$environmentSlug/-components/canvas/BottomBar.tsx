@@ -12,7 +12,7 @@ import { ConfirmDialog } from "#/components/confirm-dialog";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
-import type { DeploymentSummary, Included } from "@ployz/sdk";
+import type { DeploymentSummary } from "@ployz/sdk";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, uploadLabel, type ChangeGroup } from "#/modules/config-store/store-deployments";
 import { listNames, plural } from "#/lib/plural";
@@ -69,10 +69,8 @@ type BottomBarProps = {
   latest?: DeploymentSummary | null;
   /** A running Deploy's storage step, in words, while it moves or copies a Volume before its Services. */
   storage?: (deploymentId: string) => string | null;
-  /** Details' notes: where changes came from, and the Parent's deployed values. */
-  notes: Pick<ReviewProps, "noteFor" | "neverSyncFor" | "originFor" | "after">;
-  /** Details' Included list: the sources Syncs included here, with Include newer changes and Remove. */
-  proposals?: Pick<ReviewProps, "included" | "onRemoveIncluded" | "onIncludeNewer">;
+  /** Listed in Details after the changes: the broken references. */
+  after?: ReactNode;
   /** The Organization has no Server to deploy to: Deploy becomes Add a server; Save only still works. */
   noServers?: boolean;
   /** The Environment is Protected and you can't protect it: Deploy asks an owner or admin first. */
@@ -108,8 +106,7 @@ export function BottomBar({
   active: newestFirst,
   latest: newest,
   storage = () => null,
-  notes,
-  proposals,
+  after,
   noServers = false,
   asks = false,
   notSet = 0,
@@ -268,7 +265,6 @@ export function BottomBar({
   ) : null;
   const host = dock ?? slot;
 
-  const includeNewer = proposals?.onIncludeNewer;
   const reviewProps = {
     environment: params.environmentSlug, groups, totalChanges, unsavedChanges: Math.min(stagedChanges, totalChanges), waits,
     canDeploy: deployable, asks, canSave: saveable, ranNothingSave,
@@ -276,12 +272,7 @@ export function BottomBar({
     onSave: save,
     onDiscardAll: nothingToDiscard ? undefined : discardAll,
     onDiscardNode, onDiscardRow,
-    ...notes,
-    ...proposals,
-    onIncludeNewer: includeNewer && ((included: Included) => {
-      setOpen(false);
-      includeNewer(included);
-    }),
+    after,
   };
   return (
     <>
@@ -297,7 +288,7 @@ export function BottomBar({
 /**
  * What the changes to deploy are: edits not yet saved, else the latest Save part of which is left to deploy, with the
  * oldest Deployment in flight that ships it, if any (one that takes the Environment off the Servers ships none);
- * `nothing` when neither, as when only what a Sync included is left to save.
+ * `nothing` when neither.
  */
 type ToDeploy =
   | { kind: "changes"; count: number }

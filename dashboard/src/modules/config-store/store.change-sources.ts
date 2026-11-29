@@ -23,14 +23,6 @@ export const storeChangeSources = {
   config_registry_login: { key: ["environment_id"], family: "store_environment" },
   config_service_policy: { key: ["environment_id"], family: "store_environment" },
   config_environment_branch: { key: ["environment_id"], family: "store_environment" },
-  config_sync_base: { key: ["environment_id"], family: "store_environment" },
-  config_never_sync: { key: ["environment_id"], family: "store_environment" },
-  // ponytail: logs the receiver only; another tab on the sender sees what it synced once the sender changes too.
-  config_sync_arrival: { key: ["environment_id"], family: "store_environment" },
-  config_proposal: { key: ["environment_id"], family: "store_environment" },
-  // No family: Cloud never reads a merge's deferred deploy; the next push to the branch does.
-  // No family: a receipt outlives its Environments and no view reads it.
-  config_sync_receipt: { key: ["environment_id"] },
   config_build_order: { key: ["organization_id"], family: "store_organization" },
   config_region_name: { key: ["organization_id"], family: "store_region" },
   config_pr_plan: { key: ["project_id"], family: "store_project" },

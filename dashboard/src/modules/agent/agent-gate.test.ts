@@ -1,4 +1,4 @@
-import type { ConfigCommand } from "@ployz/sdk";
+import type { ConfigCommand, RowId } from "@ployz/sdk";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { CloudStore } from "#/modules/config-store/store-sdk.server";
@@ -14,7 +14,7 @@ const sealed = { sealedFor: "00000000-0000-4000-8000-00000000a704", value: { sea
 it.each<[string, ConfigCommand]>([
   ["a browser-sealed value", { command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.env.TOKEN", value: { secret: sealed } }] }],
   ["a secret's value as text", { command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.env.TOKEN", value: { secret: "tok_live_123456" } }] }],
-  ["a sealed value in a Sync", { command: "sync", from: { project: "shop", environment: "fix-api" }, into: production, picks: [], values: { "a:variables.TOKEN": sealed }, version: "1", id: "00000000-0000-4000-8000-00000000a706", close_after: false }],
+  ["a sealed value in a Sync", { command: "sync", from: { project: "shop", environment: "fix-api" }, into: production, rows: [{ row: "a:variables.TOKEN" as RowId, fingerprint: "f" }], values: { "a:variables.TOKEN": sealed } }],
 ])("refuses a gated Store write carrying %s before any Store call", async (_, asked) => {
   // Every Store call opens the Store first.
   let opened = 0;

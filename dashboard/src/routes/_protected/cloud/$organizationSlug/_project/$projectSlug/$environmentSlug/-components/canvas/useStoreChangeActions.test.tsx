@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { JsonValue, RowId } from "@ployz/sdk";
+import type { JsonValue } from "@ployz/sdk";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ const NO_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], vers
 const shown = (version: string) => `${version}#loss-shown`;
 
 function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: PlacementLoss; version?: string }) {
-  const { deploy, save, discard, neverSync, dialog } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id), placementLoss);
+  const { deploy, save, discard, dialog } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id), placementLoss);
   const writer = useStoreWriter("acme");
   return <>
     <button type="button" onClick={() => deploy("  Ship the api  ")}>Deploy now</button>
@@ -47,7 +47,6 @@ function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: Placement
     <button type="button" onClick={() => writer.commit({ command: "set_volume_storage", environment: ref, volume: "pg-data", storage: { kind: "docker" } })}>Stage storage</button>
     <button type="button" onClick={() => void save("  Save this draft  ").then((saved) => saves.push(saved))}>Save now</button>
     <button type="button" onClick={() => discard("web.replicas")}>Discard replicas</button>
-    <button type="button" onClick={() => neverSync("api.env.CACHE_TTL", "a:variables.CACHE_TTL" as RowId)}>Never sync CACHE_TTL</button>
     {dialog}
   </>;
 }
@@ -351,18 +350,6 @@ it("discards a Setting by its Store path, through the Environment's queue", asyn
   act(() => { fireEvent.click(screen.getByText("Discard replicas")); });
   await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
   expect(test.admits()).toEqual([{ command: "discard", environment: ref, path: "web.replicas", version: "2:1:0", target: "head" }]);
-});
-
-it("marks an arrived change's row Never sync here and discards it in one Batch, so it goes and nothing follows into it again", async () => {
-  const test = setup();
-  test.write.mockResolvedValueOnce({ ok: true, value: { written: "batch", results: [] } } as never);
-
-  act(() => { fireEvent.click(screen.getByText("Never sync CACHE_TTL")); });
-  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
-  expect(test.admits()).toEqual([{ command: "batch", environment: ref, commands: [
-    { command: "never_sync", environment: ref, rows: ["a:variables.CACHE_TTL"] },
-    { command: "discard", environment: ref, path: "api.env.CACHE_TTL", version: "2:1:0" },
-  ] }]);
 });
 
 it("fails closed when the Servers can't be checked: nothing to accept, and the Store's reason shows", async () => {

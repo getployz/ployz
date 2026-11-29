@@ -5,13 +5,11 @@ import {
   createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider,
 } from "@tanstack/react-router";
 import type {
-  BranchView, ConfigCommand, ConfigQuery, ConfigView, EnvironmentListing, RowId, SyncRow, SyncView,
+  BranchView, ConfigCommand, ConfigQuery, ConfigView, EnvironmentListing, RowId, SyncRow, SyncView, Synced,
 } from "@ployz/sdk";
-import type { MouseEvent } from "react";
-import { toast, type Action } from "sonner";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
-import { asTestDouble } from "#/lib/test-double";
 import * as functions from "#/modules/config-store/store.functions";
 import * as sealingFunctions from "#/modules/sealing/sealing.functions";
 import { branchQuery, environmentsQuery, storeViewPrefix, syncQuery } from "#/modules/config-store/store-view.queries";
@@ -33,26 +31,23 @@ const branchView = (extra: Partial<BranchView> = {}): BranchView => ({
   closes_at: Date.now() / 1000 + 5 * 24 * 60 * 60 - 60, pull_request: null, ...extra,
 });
 const row = (name: string, extra: Partial<SyncRow> = {}): SyncRow => ({
-  row: `a:${name}` as RowId, node: "api", kind: "service", name, change: "changed", from: null, into: null, ticked: true, requires: null, secret: null, held_by: null,
-  ...extra,
+  row: `a:${name}` as RowId, node: "api", kind: "service", name, change: "edited", text: `api ${name}`, from: null, into: null,
+  ticked: true, requires: null, secret: false, fingerprint: `f-${name}`, ...extra,
 });
+const cache = row("node", { row: "c:node" as RowId, node: "cache", name: null, change: "new", text: "Service cache", fingerprint: "f-cache" });
 const rows = [
-  row("source", { from: { type: "image", image: "shop/api:1.9", credentials: false }, into: { type: "image", image: "shop/api:1.8", credentials: false } }),
-  row("env.LOG_LEVEL", { from: "debug", into: "warn", change: "conflict" }),
-  row("env.APP_ENV", { from: "staging", into: "production" }),
-  row("env.STRIPE_WEBHOOK_SECRET", { from: { secret: true }, change: "new", secret: {} }),
+  row("source", { text: "api source shop/api:1.8 → shop/api:1.9" }),
+  row("env.LOG_LEVEL", { text: "api LOG_LEVEL warn → debug" }),
+  row("env.STRIPE_WEBHOOK_SECRET", { text: "api STRIPE_WEBHOOK_SECRET: secret, value not shown", change: "new", secret: true, from: { secret: true } }),
+  cache,
+  row("env.MODE", { row: "c:variables.MODE" as RowId, node: "cache", text: "cache MODE lru", change: "new", requires: cache.row, fingerprint: "f-mode" }),
 ];
-const neverSynced = (name: string) =>
-  ({ row: `a:${name}` as RowId, node: "api", kind: "service" as const, name, marks: [{ environment: "fix-api", row: `a:${name}` as RowId }] });
-const syncView = (extra: Partial<SyncView> = {}): SyncView => ({
-  from: summary("fix-api"), into: summary("production"), version: "4:abc", rows,
-  never_synced: [neverSynced("env.STRIPE_KEY")], proposal: null, ...extra,
-});
-/** What a Sync answers: its id. */
-const synced = { ok: true, value: {
-  written: "synced", sync: "sync-1", from: fixApi, into: { project: "shop", environment: "production" }, staged: [], closing: false, proposal: null,
-} };
-const pr142 = { repository_id: 1, number: 142 };
+const production = { project: "shop", environment: "production" };
+const syncView = (extra: Partial<SyncView> = {}): SyncView => ({ from: summary("production"), into: summary("fix-api"), rows, ...extra });
+/** What a Sync answers: every row landed. */
+const synced = (landed: SyncRow[], clashed: Synced["clashed"] = []) => ({ ok: true, value: {
+  written: "synced", from: summary("production"), into: summary("fix-api"), landed, clashed, staged: [],
+} });
 
 function open({ at = "fix-api", branch = branchView(), sync = syncView(), environments = [
   listing("production", { default: true }), listing("fix-api", { parent: "production" }), listing("staging"), listing("demo"),
@@ -65,7 +60,7 @@ function open({ at = "fix-api", branch = branchView(), sync = syncView(), enviro
     queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", query], { ok: true, value });
   seed(branchQuery(fixApi), { view: "branch", ...branch });
   seed(environmentsQuery("shop"), { view: "environments", project: { id: "shop", name: "shop" }, environments });
-  seed(syncQuery(fixApi, "production"), { view: "sync", ...sync });
+  seed(syncQuery(production, "fix-api"), { view: "sync", ...sync });
   // The Sync view as the Store has it now: a test changes it to what a write leaves.
   const store = { sync };
   // What a refetch reads: that Sync view, fix-api's own views as seeded, and no Branch elsewhere.
@@ -75,7 +70,7 @@ function open({ at = "fix-api", branch = branchView(), sync = syncView(), enviro
     return Promise.resolve((data.query.query === "sync" ? { ok: true, value: { view: "sync", ...store.sync } }
       : seeded ?? { ok: false, refusal: { code: "invalid_argument", message: "Not a Branch", details: {} } }) as never);
   });
-  const write = vi.spyOn(functions, "writeStoreServerFn").mockResolvedValue(synced as never);
+  const write = vi.spyOn(functions, "writeStoreServerFn").mockResolvedValue(synced(rows) as never);
   const commands = () => write.mock.calls.map(([call]): ConfigCommand | undefined => call?.data.command);
 
   const root = createRootRoute({ component: Outlet });
@@ -101,39 +96,64 @@ async function menu() {
   return within(await screen.findByRole("menu"));
 }
 
-async function dialog() {
-  fireEvent.click(await screen.findByRole("button", { name: "Sync · 3" }));
-  return within(await screen.findByRole("dialog", { name: /match fix-api$/u }));
+async function dialog(button = "Sync · 5") {
+  fireEvent.click(await screen.findByRole("button", { name: button }));
+  return within(await screen.findByRole("dialog", { name: /^Sync from/u }));
 }
 
-/** The open dialog, made to sync into `place` instead. */
-async function pick(place: string) {
-  const sync = await dialog();
-  fireEvent.change(sync.getByRole("combobox", { name: "Place to sync into" }), { target: { value: place } });
-  await waitFor(() => expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Place to sync into" }).value).toBe(place));
-  return sync;
-}
-
-it("says what a Sync into the Parent carries, and opens the dialog into the Parent", async () => {
-  open();
+it("says what a Sync from the Parent brings in, and opens Sync from the Parent with every row ticked", async () => {
+  const app = open();
   const sync = await dialog();
   expect(sync.getAllByRole("option").map((option) => option.textContent)).toEqual(["production", "staging", "demo"]);
-  expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Place to sync into" }).value).toBe("production");
-  expect(sync.getByText("These become production's changes to deploy.")).toBeTruthy();
-  const changes = within(sync.getByRole("region", { name: "api" })).getAllByRole("listitem").map((item) => item.textContent);
-  expect(changes).toEqual([
-    "Sourceshop/api:1.81.9",
-    "LOG_LEVELChanged in productionwarndebug",
-    "APP_ENVproductionstaging",
-    "STRIPE_WEBHOOK_SECRETSealed",
+  expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Environment to sync from" }).value).toBe("production");
+  expect(sync.getByText("These become fix-api's changes to deploy.")).toBeTruthy();
+  expect(within(sync.getByRole("region", { name: "api" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "api source shop/api:1.8 → shop/api:1.9",
+    "api LOG_LEVEL warn → debug",
+    "api STRIPE_WEBHOOK_SECRET: secret, value not shownNew",
   ]);
-  // A secret arrives by name only: the row takes production's own value.
-  expect(sync.getByLabelText("Set production's value of STRIPE_WEBHOOK_SECRET").getAttribute("placeholder")).toBe("Set production's value");
-  expect(sync.getByRole("button", { name: "Sync 4 changes" })).toBeTruthy();
+  // A secret arrives by name only: the row takes fix-api's own value.
+  expect(sync.getByLabelText("fix-api's value of STRIPE_WEBHOOK_SECRET")).toBeTruthy();
+  fireEvent.click(sync.getByRole("button", { name: "Sync 5 changes" }));
+  await waitFor(() => expect(app.commands()).toEqual([{
+    command: "sync", from: production, into: fixApi, values: {},
+    rows: rows.map(({ row: id, fingerprint }) => ({ row: id, fingerprint })),
+  }]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(app.success.mock.calls.at(0)).toEqual(["Synced 5 changes from production"]);
+  expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/fix-api");
 });
 
-it("reads In sync once nothing is left to sync", async () => {
-  open({ branch: branchView({ to_parent: 0 }) });
+it("leaves a new node's rows out with it when it's unticked", async () => {
+  const app = open();
+  const sync = await dialog();
+  fireEvent.click(sync.getByRole("checkbox", { name: /^Service cache/u }));
+  expect(sync.getByRole("checkbox", { name: /^cache MODE lru/u }).getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(sync.getByRole("button", { name: "Sync 3 changes" }));
+  await waitFor(() => expect(app.commands()[0]).toMatchObject({ rows: [
+    { row: "a:source", fingerprint: "f-source" }, { row: "a:env.LOG_LEVEL", fingerprint: "f-env.LOG_LEVEL" },
+    { row: "a:env.STRIPE_WEBHOOK_SECRET", fingerprint: "f-env.STRIPE_WEBHOOK_SECRET" },
+  ] }));
+});
+
+it("keeps the dialog open on a clash, showing that row as it is now", async () => {
+  const app = open();
+  const now = row("env.LOG_LEVEL", { text: "api LOG_LEVEL info → debug", fingerprint: "f-fresh" });
+  app.write.mockResolvedValueOnce(synced(rows.filter((one) => one.row !== now.row), [{ row: now.row, now }]) as never);
+  // What the Store reads once the rest landed.
+  app.store.sync = syncView({ rows: [now] });
+  const sync = await dialog();
+  fireEvent.click(sync.getByRole("button", { name: "Sync 5 changes" }));
+  expect(await sync.findByText("Some changed since you looked and didn't sync.")).toBeTruthy();
+  expect(app.success.mock.calls.at(0)).toEqual(["Synced 4 changes from production"]);
+  await waitFor(() => expect(sync.getByText("api LOG_LEVEL info → debug")).toBeTruthy());
+  expect(sync.getByText("Changed since you looked")).toBeTruthy();
+  expect(sync.getByRole("button", { name: "Sync 1 change" })).toBeTruthy();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+it("reads In sync once nothing is left to bring in", async () => {
+  open({ sync: syncView({ rows: [] }) });
   expect(await screen.findByRole("button", { name: "In sync" })).toBeTruthy();
 });
 
@@ -147,16 +167,6 @@ it("shows a shutdown under way, and Off, ahead of the count", async () => {
   const items = await menu();
   // Off until the next push: a Deploy brings it back before that.
   expect(items.getByRole("menuitem", { name: "Deploy fix-api" })).toBeTruthy();
-});
-
-it("reads Closing while a close waits for the sweep, and can close it again", async () => {
-  open({ environments: [
-    listing("production", { default: true }),
-    listing("fix-api", { parent: "production", removal: { kind: "pending", because: "synced", since: 0 } }),
-  ] });
-  expect(await screen.findByRole("button", { name: "Closing" })).toBeTruthy();
-  const items = await menu();
-  expect(items.getByRole("menuitem", { name: "Close fix-api…" }).getAttribute("aria-disabled")).toBeNull();
 });
 
 it("reads Shutting down while a closed pull request's close waits for the sweep, and can shut it down again", async () => {
@@ -181,130 +191,13 @@ it("holds Keep, Closes in and Close in its menu", async () => {
   expect(items.queryByRole("menuitem", { name: /Shut down/u })).toBeNull();
 });
 
-it("ticks Keep at once, while the Store answers", async () => {
-  const app = open();
-  app.write.mockReturnValueOnce(new Promise(() => {}));
-  const items = await menu();
-  fireEvent.click(items.getByRole("menuitemcheckbox", { name: /Keep fix-api/u }));
-  const keep = await screen.findByRole("menuitemcheckbox", { name: /Keep fix-api/u });
-  await waitFor(() => expect(keep.getAttribute("aria-checked")).toBe("true"));
-  // Kept, it never closes for sitting idle, nor after a Sync.
-  expect(keep.textContent).toBe("Keep fix-api");
-  fireEvent.keyDown(keep, { key: "Escape" });
-  const sync = await dialog();
-  expect(sync.queryByRole("checkbox", { name: /Close fix-api/u })).toBeNull();
-});
-
-it("syncs sideways from the picker, without offering to close the Branch", async () => {
-  open();
-  const sync = await pick("staging");
-  expect(sync.getByText("These become staging's changes to deploy.")).toBeTruthy();
-  expect(sync.queryByRole("checkbox", { name: /Close fix-api/u })).toBeNull();
-});
-
-it("marks an unticked change Never sync, and syncs a never-synced one again", async () => {
-  const app = open();
-  const sync = await dialog();
-  fireEvent.click(sync.getByRole("checkbox", { name: "APP_ENV" }));
-  expect(sync.getByRole("button", { name: "Sync 3 changes" })).toBeTruthy();
-  // What the Store answers once it's marked.
-  app.store.sync = syncView({ rows: rows.filter(({ name }) => name !== "env.APP_ENV"), never_synced: [
-    ...syncView().never_synced, neverSynced("env.APP_ENV"),
-  ] });
-  fireEvent.click(sync.getByRole("button", { name: "Never sync" }));
-  expect(await sync.findByRole("button", { name: "2 never synced" })).toBeTruthy();
-  expect(sync.queryByText("APP_ENV")).toBeNull();
-  await waitFor(() => expect(app.commands()).toEqual([
-    { command: "never_sync", environment: fixApi, rows: ["a:env.APP_ENV"], off: false },
-  ]));
-  fireEvent.click(sync.getByRole("button", { name: "2 never synced" }));
-  const list = within(await sync.findByRole("list", { name: "Never synced" }));
-  fireEvent.click(within(list.getByText("STRIPE_KEY").closest("li") ?? document.body).getByRole("button", { name: "Sync again" }));
-  await waitFor(() => expect(app.commands()[1]).toEqual(
-    { command: "never_sync", environment: fixApi, rows: ["a:env.STRIPE_KEY"], off: true }));
-});
-
-it("syncs what's ticked, closes the Branch after, lands on the receiver, and Undo undoes that Sync", async () => {
-  const app = open();
-  const sync = await dialog();
-  fireEvent.click(sync.getByRole("checkbox", { name: "APP_ENV" }));
-  expect(sync.getByRole("checkbox", { name: "Close fix-api after syncing" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(sync.getByRole("button", { name: "Sync 3 changes" }));
-  await waitFor(() => expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/production"));
-  expect(app.commands()).toEqual([{
-    command: "sync", from: fixApi, into: { project: "shop", environment: "production" }, version: "4:abc",
-    close_after: true, picks: ["a:source", "a:env.LOG_LEVEL", "a:env.STRIPE_WEBHOOK_SECRET"], values: {},
-    id: expect.any(String),
-  }]);
-  expect(app.success.mock.calls.at(0)?.[0]).toBe("Synced 3 changes from fix-api");
-  // SAFETY: the Sync button's toast action is a label and a click, never a node.
-  const action = app.success.mock.calls.at(0)?.[1]?.action as Action | undefined;
-  expect(action?.label).toBe("Undo");
-  action?.onClick(asTestDouble<MouseEvent<HTMLButtonElement>>()({}));
-  await waitFor(() => expect(app.commands().slice(1)).toEqual([{ command: "undo_sync", sync: "sync-1" }]));
-});
-
-it("keeps a kept Branch open after syncing: no Close checkbox", async () => {
-  open({ branch: branchView({ kept: true, closes_at: null }) });
-  const sync = await dialog();
-  expect(sync.queryByRole("checkbox", { name: /Close fix-api/u })).toBeNull();
-});
-
-it("syncs a PR Environment into production now and opens production, with no Close", async () => {
-  const app = open({ branch: branchView({ pull_request: pr142 }) });
-  const sync = await dialog();
-  expect(sync.getByText("These become production's changes to deploy.")).toBeTruthy();
-  // A PR Environment closes with its pull request.
-  expect(sync.queryByRole("checkbox", { name: /Close fix-api/u })).toBeNull();
-  fireEvent.click(sync.getByRole("button", { name: "Sync 4 changes" }));
-  await waitFor(() => expect(app.success).toHaveBeenCalled());
-  const production = { project: "shop", environment: "production" };
-  expect(app.commands()[0]).toMatchObject({ command: "sync", from: fixApi, into: production, close_after: false });
-  expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/production");
-  expect(app.success.mock.calls.at(0)?.[0]).toBe("Synced 4 changes from fix-api");
-});
-
-it("syncs a PR Environment into another Environment now, and its menu shuts it down", async () => {
-  const app = open({ branch: branchView({ pull_request: pr142 }) });
-  const items = await menu();
-  expect(items.getByRole("menuitem", { name: "Shut down until the next push" })).toBeTruthy();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-  const sync = await pick("staging");
-  fireEvent.click(sync.getByRole("button", { name: "Sync 4 changes" }));
-  await waitFor(() => expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/staging"));
-  const staging = { project: "shop", environment: "staging" };
-  expect(app.commands()).toEqual([{
-    command: "sync", from: fixApi, into: staging, close_after: false, version: "4:abc",
-    picks: ["a:source", "a:env.LOG_LEVEL", "a:env.APP_ENV", "a:env.STRIPE_WEBHOOK_SECRET"],
-    values: {}, id: expect.any(String),
-  }]);
-  expect(app.success.mock.calls.at(0)?.[0]).toBe("Synced 4 changes from fix-api");
-});
-
-it("shows the fresh rows when the review went stale, and stays open", async () => {
-  const app = open();
-  app.write.mockResolvedValueOnce({ ok: false, refusal: { code: "conflict", message: "stale", details: { version: "5:def" } } } as never);
-  app.store.sync = syncView({ version: "5:def", rows: rows.slice(0, 1) });
-  const sync = await dialog();
-  fireEvent.click(sync.getByRole("button", { name: "Sync 4 changes" }));
-  expect(await sync.findByText("These changed since you opened them. Here they are now.")).toBeTruthy();
-  expect(await sync.findByRole("button", { name: "Sync 1 change" })).toBeTruthy();
-  expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/fix-api");
-  expect(toast.error).not.toHaveBeenCalled();
-});
-
-it("syncs from an Environment that isn't a Branch with Sync alone, picking any other place", async () => {
+it("syncs into an Environment that isn't a Branch with Sync alone, from the first other place", async () => {
   const app = open({ at: "production" });
-  fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
+  app.store.sync = syncView({ from: summary("fix-api"), into: summary("production") });
+  const sync = await dialog("Sync");
   expect(screen.queryByRole("button", { name: "More sync actions" })).toBeNull();
-  const sync = within(await screen.findByRole("dialog", { name: /match production$/u }));
+  expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Environment to sync from" }).value).toBe("fix-api");
   expect(sync.getAllByRole("option").map((option) => option.textContent)).toEqual(["fix-api", "staging", "demo"]);
-  fireEvent.change(sync.getByRole("combobox", { name: "Place to sync into" }), { target: { value: "staging" } });
-  expect(await sync.findByText("These become staging's changes to deploy.")).toBeTruthy();
-  fireEvent.click(sync.getByRole("button", { name: "Sync 4 changes" }));
-  await waitFor(() => expect(app.router.state.location.pathname).toBe("/cloud/acme/shop/staging"));
-  expect(app.commands()[0]).toMatchObject({
-    command: "sync", from: { project: "shop", environment: "production" }, into: { project: "shop", environment: "staging" }, close_after: false,
-  });
+  fireEvent.click(await sync.findByRole("button", { name: "Sync 5 changes" }));
+  await waitFor(() => expect(app.commands()[0]).toMatchObject({ command: "sync", from: fixApi, into: production }));
 });

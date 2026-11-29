@@ -24,8 +24,6 @@ const isValueless = Schema.is(Schema.Struct({ secret: Schema.Literal(false) }));
 export function serviceVariables(rows: ReadonlyMap<string, SettingRow>, serviceId: string,
   /** What the next Deploy changes, by Setting (`env.KEY`): those rows are pink. */
   changes: ReadonlyMap<string, unknown> = new Map(),
-  /** What its Environment marks Never sync (`EnvironmentView.never_synced`). */
-  neverSynced: ReadonlySet<RowId> = new Set(),
   /** Why each variable with a broken reference is broken, by key (`brokenVariables`). */
   broken: ReadonlyMap<string, string> = new Map()): VariableRecord[] {
   return [...rows].flatMap(([name, row]) => {
@@ -37,7 +35,6 @@ export function serviceVariables(rows: ReadonlyMap<string, SettingRow>, serviceI
       exported: rows.get(`${name}.exported`)?.value === true,
       value: isText(value) ? { type: "plain" as const, value } : { type: "sealed" as const, notSet: isValueless(value) },
       changed: changes.has(name) || changes.has(`${name}.exported`),
-      neverSynced: row.row !== undefined && neverSynced.has(row.row),
       broken: broken.get(key),
     }];
   }).sort((a, b) => a.key.localeCompare(b.key));
@@ -71,8 +68,6 @@ export function notSetVariables(rows: ReadonlyMap<string, SettingRow>, changes: 
  */
 export function storeVariableWriter(
   writer: ReturnType<typeof useStoreWriter>, environment: EnvironmentRef, service: string, variables: readonly VariableRecord[],
-  /** The Service's Setting rows (`serviceSettingRows`): each variable's row, which Never sync names. */
-  settings: ReadonlyMap<string, SettingRow>,
   /** How a Sealed value is sent, and the ids it is sealed for: this Environment's and this Service's own. */
   sealing: { readonly prepare: Sealing["prepare"]; readonly target: SealItem["target"] },
 ) {
@@ -131,12 +126,6 @@ export function storeVariableWriter(
     /** Seals a plain variable's value, or sets a Not set one's. */
     seal: (key: string, value: string) => write([{ key, sealed: value }]),
     export: (key: string, exported: boolean) => edit({ op: "set", path: `${path(key)}.exported`, value: exported }),
-    /** Marks the variable Never sync, or with `marked` false syncs it again: at once, nothing to deploy. */
-    neverSync: (key: string, marked: boolean) => {
-      const row = settings.get(envSetting(key))?.row;
-      if (!row) throw new Error("Variable is not loaded.");
-      return writer.commit({ command: "never_sync", environment, rows: [row], off: !marked });
-    },
     /** The raw editor's changes: sets, the new ones it marks Sealed sealed, and removals in one edit. */
     replace: (sets: readonly { key: string; value: string; sealed?: boolean }[], removed: readonly string[]) => write([
       ...sets.map(({ key, value, sealed }): VariableWrite => sealed ? { key, sealed: value } : { op: "set", path: path(key), value }),

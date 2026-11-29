@@ -73,8 +73,7 @@ function open(url: string, groups: ChangeGroup[] = [], totalChanges = 0, canSave
         {agent ? <aside aria-label="Agent"><div ref={setDock} /></aside> : null}
         <section aria-label="Canvas"><div ref={setSlot} /></section>
         <BottomBar groups={groups} totalChanges={totalChanges} stagedChanges={stagedChanges} undeployedSave={undeployedSave} ranNothingSave={ranNothingSave} canSave={canSave} onDeploy={onDeploy} onSave={onSave}
-          onDiscardAll={onDiscardAll} onDiscardNode={() => {}} onDiscardRow={() => {}} active={lists.active} latest={lists.latest} storage={storage} notes={{}} notSet={notSet} busy={busy}
-          proposals={{ included: [] }} />
+          onDiscardAll={onDiscardAll} onDiscardNode={() => {}} onDiscardRow={() => {}} active={lists.active} latest={lists.latest} storage={storage} notSet={notSet} busy={busy} />
         <Outlet />
       </BottomBarSlot.Provider>
       </AgentDock.Provider>

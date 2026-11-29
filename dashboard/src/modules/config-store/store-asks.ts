@@ -14,12 +14,12 @@ const askedRemoval = (via: Caller["via"], command: ConfigCommand) =>
     || (command.command === "admit" && (command.admit === "shut_down" || command.admit === "retry")));
 
 /**
- * The writes that may need a person's yes: a Save (the Store's publish), a manual Deploy, a Sync or Take (into a
+ * The writes that may need a person's yes: a Save (the Store's publish), a manual Deploy, a Sync (into a
  * Protected Environment), a retry, a cancel, and a Project or Environment removal or shutdown from `ployz` or an agent.
  */
 export function asksApproval(via: Caller["via"], command: ConfigCommand) {
   return command.command === "publish" || (command.command === "admit" && command.admit === "deploy")
-    || command.command === "sync" || command.command === "take"
+    || command.command === "sync"
     || agentShips(via, command) || askedRemoval(via, command);
 }
 
