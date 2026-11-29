@@ -20,7 +20,7 @@ A service with a public address leads with its [uptime](uptime.md) and **Respons
 Organization has [Production](../account/organizations.md#billing). Then come **CPU**, **Memory**, **Network** and **Disk**, all on one time axis, so hovering one chart
 moves the cursor on every chart. **CPU** reads as a share of one core, so 100% is one full
 core. A dashed line on **CPU** and **Memory** marks the service's limit. A vertical rule marks
-each deploy, and a marker shows each OOM kill and exit. A service with a managed volume ends with a **Managed volume** row that names the volume and its
+each deploy, and a marker shows each OOM kill and exit. [Activity](activity.md) lists the same crashes beside deploys and healthcheck changes, for every service at once. A service with a managed volume ends with a **Managed volume** row that names the volume and its
 size limit.
 
 The charts cover the last hour. Pick a range from 5 minutes to 30 days with the same picker as

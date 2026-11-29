@@ -53,6 +53,7 @@ export const crashEvent = pgTable(
     uniqueIndex("crash_event_machine_event_idx").on(table.organizationId, table.machineId, table.eventId),
     index("crash_event_service_idx").on(table.organizationId, table.serviceId, table.mailedAt),
     index("crash_event_occurred_idx").on(table.occurredAt),
+    index("crash_event_org_occurred_idx").on(table.organizationId, table.occurredAt),
     foreignKey({
       columns: [table.organizationId, table.machineId],
       foreignColumns: [organizationMachine.organizationId, organizationMachine.machineId],
@@ -81,6 +82,7 @@ export const healthEvent = pgTable(
   (table) => [
     uniqueIndex("health_event_machine_event_idx").on(table.organizationId, table.machineId, table.eventId),
     index("health_event_occurred_idx").on(table.occurredAt),
+    index("health_event_org_occurred_idx").on(table.organizationId, table.occurredAt),
     check("health_event_health_check", sql`${table.health} in ('healthy', 'failing', 'unhealthy')`),
     foreignKey({
       columns: [table.organizationId, table.machineId],

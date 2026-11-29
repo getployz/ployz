@@ -89,6 +89,9 @@ pub async fn ask(
         CloudQuery::Copies { .. } => Err(RpcError::unsupported(
             "Copies join the Config Store; Ployz Cloud answers them",
         )),
+        CloudQuery::Events(_) => Err(RpcError::unsupported(
+            "Activity lives in Ployz Cloud; the Servers do not keep it",
+        )),
         CloudQuery::Operations(_)
         | CloudQuery::GithubTree(_)
         | CloudQuery::GithubFile(_)

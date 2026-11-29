@@ -243,6 +243,41 @@ pub struct MetricEvent {
     pub kind: MarkerKind,
 }
 
+/// The answer to `CloudQuery::Events`: Activity, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct EventsAnswer {
+    pub events: Vec<ActivityEvent>,
+    /// The `before` that reads the rows older than these. Absent on the last page.
+    pub next: Option<String>,
+}
+
+/// One row of Activity: when, what, and who or where.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ActivityEvent {
+    pub at: Timestamp,
+    pub kind: ActivityKind,
+    /// A short sentence, such as `Out of memory`.
+    pub text: String,
+    /// The Server that saw it, or that joined or left.
+    pub server: Option<String>,
+    /// `project/environment`.
+    pub environment: Option<String>,
+    pub service: Option<String>,
+    /// The Deployment's number in its Environment.
+    pub deployment: Option<u64>,
+    /// Who started the Deployment, on its start row, when Cloud knows.
+    pub actor: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Crash,
+    Health,
+    Deployment,
+    Server,
+}
+
 /// The answer to `CloudQuery::Copies`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct CopiesAnswer {

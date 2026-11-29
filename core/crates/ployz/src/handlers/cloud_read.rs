@@ -30,7 +30,10 @@ use crate::{
 
 const NO_SCOPE: &str = "This token reads through Cloud, which reads one Environment at a time; add --project and --env";
 
-fn ask<T: DeserializeOwned>(credential: &Credential, query: CloudQuery) -> Result<T, Error> {
+pub(super) fn ask<T: DeserializeOwned>(
+    credential: &Credential,
+    query: CloudQuery,
+) -> Result<T, Error> {
     refusable(credential, query)?.map_err(Error::from)
 }
 

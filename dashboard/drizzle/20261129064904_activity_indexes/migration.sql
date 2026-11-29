@@ -1,0 +1,2 @@
+CREATE INDEX "crash_event_org_occurred_idx" ON "crash_event" ("organization_id","occurred_at");--> statement-breakpoint
+CREATE INDEX "health_event_org_occurred_idx" ON "health_event" ("organization_id","occurred_at");
