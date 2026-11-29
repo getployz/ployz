@@ -44,11 +44,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "f777e503-3f3e-4544-a88a-a82f5008d121",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "f777e503-3f3e-4544-a88a-a82f5008d121:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "settings": [
         {
           "after": "postgres:16",
@@ -56,7 +56,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.image",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:source"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:source"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -64,7 +64,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:mounts.c1045965-ccbe-44a8-b17d-7476d0f61c5c"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:mounts.2a2f24ee-0092-4313-be6f-0fd98b827178"
         }
       ],
       "type": "service"
@@ -72,11 +72,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "8880a5c2-5cad-4732-a1f2-f525abf61812",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "settings": [
         {
           "after": "nginx:1.27",
@@ -84,7 +84,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.image",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:source"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:source"
         },
         {
           "after": {
@@ -95,7 +95,7 @@ stdout:
           "canRestore": true,
           "kind": "update",
           "path": "web.healthcheck",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:healthcheck"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:healthcheck"
         },
         {
           "after": "1",
@@ -103,7 +103,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.A",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.A"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A"
         },
         {
           "after": "two",
@@ -111,7 +111,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.B",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.B"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -119,7 +119,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.DB_URL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL"
         },
         {
           "after": "info",
@@ -127,7 +127,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.LOG_LEVEL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.LOG_LEVEL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL"
         }
       ],
       "type": "service"
@@ -135,11 +135,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "c1045965-ccbe-44a8-b17d-7476d0f61c5c",
+      "id": "2a2f24ee-0092-4313-be6f-0fd98b827178",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:node",
+      "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:node",
       "settings": [],
       "type": "volume"
     }
@@ -148,11 +148,11 @@ stdout:
     {
       "comparison": "saved",
       "data": null,
-      "id": "f777e503-3f3e-4544-a88a-a82f5008d121",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "f777e503-3f3e-4544-a88a-a82f5008d121:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "settings": [
         {
           "after": {
@@ -164,7 +164,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.source",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:source"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:source"
         },
         {
           "after": "db",
@@ -172,7 +172,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.privateDns",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:privateDns"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:privateDns"
         },
         {
           "after": [],
@@ -180,7 +180,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.managedHostnames",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:managedHostnames"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:managedHostnames"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -188,7 +188,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:mounts.c1045965-ccbe-44a8-b17d-7476d0f61c5c"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:mounts.2a2f24ee-0092-4313-be6f-0fd98b827178"
         }
       ],
       "type": "service"
@@ -196,11 +196,11 @@ stdout:
     {
       "comparison": "saved",
       "data": null,
-      "id": "8880a5c2-5cad-4732-a1f2-f525abf61812",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "settings": [
         {
           "after": {
@@ -212,7 +212,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.source",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:source"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:source"
         },
         {
           "after": {
@@ -223,7 +223,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.healthcheck",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:healthcheck"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:healthcheck"
         },
         {
           "after": "web",
@@ -231,7 +231,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.privateDns",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:privateDns"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:privateDns"
         },
         {
           "after": [],
@@ -239,7 +239,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.managedHostnames",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:managedHostnames"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:managedHostnames"
         },
         {
           "after": "1",
@@ -247,7 +247,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.env.A",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.A"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A"
         },
         {
           "after": "two",
@@ -255,7 +255,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.env.B",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.B"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -263,7 +263,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.DB_URL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL"
         },
         {
           "after": "info",
@@ -271,7 +271,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.env.LOG_LEVEL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.LOG_LEVEL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL"
         }
       ],
       "type": "service"
@@ -279,11 +279,11 @@ stdout:
     {
       "comparison": "saved",
       "data": null,
-      "id": "c1045965-ccbe-44a8-b17d-7476d0f61c5c",
+      "id": "2a2f24ee-0092-4313-be6f-0fd98b827178",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:node",
+      "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:node",
       "settings": [
         {
           "after": {
@@ -294,7 +294,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "volumes.pgdata.storage",
-          "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:storage"
+          "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:storage"
         }
       ],
       "type": "volume"
@@ -303,7 +303,7 @@ stdout:
   "draft_count": 3,
   "effects": [],
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -349,7 +349,7 @@ stdout:
     "web.env.B"
   ],
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 21
@@ -458,7 +458,7 @@ stdout:
 {
   "created": false,
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 21
@@ -480,7 +480,7 @@ stdout:
 {
   "created": true,
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 22
@@ -518,7 +518,7 @@ stdout:
   "draft_count": 0,
   "effects": [],
   "environment": {
-    "id": "f111e3a5-00d2-4a65-afb7-6da6b2a2b933",
+    "id": "1ff30c32-f372-4d80-a231-47ea90d31b2c",
     "name": "production",
     "project": "empty",
     "revision": 1
@@ -556,7 +556,7 @@ stdout:
   "comes_back": [],
   "dropped": [],
   "environment": {
-    "id": "f111e3a5-00d2-4a65-afb7-6da6b2a2b933",
+    "id": "1ff30c32-f372-4d80-a231-47ea90d31b2c",
     "name": "production",
     "project": "empty",
     "revision": 1
@@ -641,7 +641,7 @@ stderr:
 next: ployz deploy --skip-deploy --project shop
 ```
 
-### diff in the Parent after a Sync
+### diff in production after a Sync
 
 ```console
 $ ployz diff
@@ -666,7 +666,7 @@ stderr:
 next: ployz deploy --project shop
 ```
 
-### diff --json in the Parent after a Sync
+### diff --json in production after a Sync
 
 ```console
 $ ployz --json diff
@@ -681,11 +681,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "3b0c39b7-21b9-4452-91db-0ff1e728b764",
+      "id": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:node",
+      "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:node",
       "settings": [
         {
           "after": "postgres:16",
@@ -693,7 +693,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "db.image",
-          "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:source"
+          "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:source"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -701,7 +701,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:mounts.29a006a2-5e36-4451-80c7-6cabf2475f18"
+          "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:mounts.f8eb42b6-393b-4d28-bd94-75c0f803de26"
         }
       ],
       "type": "service"
@@ -709,11 +709,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "324df892-7f2e-4e98-b596-284d887e6e79",
+      "id": "bee4323e-f6f8-4b69-929b-980110d64610",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "324df892-7f2e-4e98-b596-284d887e6e79:node",
+      "row": "bee4323e-f6f8-4b69-929b-980110d64610:node",
       "settings": [
         {
           "after": {
@@ -729,7 +729,7 @@ stdout:
           "canRestore": true,
           "kind": "update",
           "path": "web.source",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:source"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:source"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -737,7 +737,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DB_URL"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DB_URL"
         },
         {
           "after": "1",
@@ -745,7 +745,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DEBUG",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DEBUG"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG"
         },
         {
           "after": "1",
@@ -753,7 +753,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.NEW",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.NEW"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW"
         }
       ],
       "type": "service"
@@ -761,11 +761,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "29a006a2-5e36-4451-80c7-6cabf2475f18",
+      "id": "f8eb42b6-393b-4d28-bd94-75c0f803de26",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "29a006a2-5e36-4451-80c7-6cabf2475f18:node",
+      "row": "f8eb42b6-393b-4d28-bd94-75c0f803de26:node",
       "settings": [],
       "type": "volume"
     }
@@ -774,11 +774,11 @@ stdout:
     {
       "comparison": "saved",
       "data": null,
-      "id": "324df892-7f2e-4e98-b596-284d887e6e79",
+      "id": "bee4323e-f6f8-4b69-929b-980110d64610",
       "lifecycle": "update",
       "name": "web",
       "restarts": [],
-      "row": "324df892-7f2e-4e98-b596-284d887e6e79:node",
+      "row": "bee4323e-f6f8-4b69-929b-980110d64610:node",
       "settings": [
         {
           "after": {
@@ -798,7 +798,7 @@ stdout:
           "canRestore": true,
           "kind": "update",
           "path": "web.source",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:source"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:source"
         },
         {
           "after": "1",
@@ -806,7 +806,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DEBUG",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DEBUG"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG"
         },
         {
           "after": "1",
@@ -814,7 +814,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.env.NEW",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.NEW"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW"
         }
       ],
       "type": "service"
@@ -823,7 +823,7 @@ stdout:
   "draft_count": 3,
   "effects": [],
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 31

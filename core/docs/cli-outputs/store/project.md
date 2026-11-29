@@ -57,13 +57,13 @@ stdout:
 ```
 {
   "environment": {
-    "id": "4c6af2ad-a3a0-453b-b067-41b1e6fc641c",
+    "id": "a402a0ec-03af-4a43-af6d-72354a5d8561",
     "name": "production",
     "project": "blog",
     "revision": 1
   },
   "project": {
-    "id": "493587ed-745f-4f20-9a1c-ea1238d53890",
+    "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
     "name": "blog"
   }
 }
@@ -147,7 +147,7 @@ stdout:
       "environments": [
         "production"
       ],
-      "id": "493587ed-745f-4f20-9a1c-ea1238d53890",
+      "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
       "name": "blog"
     },
     {
@@ -155,7 +155,7 @@ stdout:
       "environments": [
         "production"
       ],
-      "id": "1ceecd8e-9202-4c12-8856-3a081b1bbeea",
+      "id": "91013f77-8aea-406a-bd4d-a82d55630975",
       "name": "shop"
     }
   ]
@@ -186,7 +186,7 @@ stdout:
 {
   "links": 0,
   "project": {
-    "id": "493587ed-745f-4f20-9a1c-ea1238d53890",
+    "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
     "name": "blog"
   }
 }
@@ -243,7 +243,7 @@ $ ployz --json project rm scratch1
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"0f443a50-33ab-4b3d-8711-62e24f55c294","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz project rm scratch1 --confirm scratch1"},"message":"Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"16b7528e-1d55-4ae3-adad-93ec33f9d823","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz --json project rm scratch1 --confirm scratch1"},"message":"Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made."}}
 ```
 
 ### project rm: --confirm mismatch
@@ -309,9 +309,7 @@ error: No Project named nope
 
 ```console
 $ ployz project rm blog
-Removing Project blog deletes, for good:
-└─ production
-Type blog to continue: [2KType blog to continue: 
-Cancelled. Nothing was removed.
+error: Removing Project blog deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made.
+retry: ployz project rm blog --confirm blog
 ```
 

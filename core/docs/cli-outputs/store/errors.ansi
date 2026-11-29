@@ -1,120 +1,120 @@
 === get: two Projects, none chosen :: $ ployz get
-[1m[31merror:[0m Name a Project: this Organization has more than one
-[1m[36mnext:[0m ployz link --project PROJECT
+error: Name a Project: this Organization has more than one
+next: ployz link --project PROJECT
 
 === get --json: two Projects, none chosen :: $ ployz --json get
 {"error":{"cause":[],"code":"ambiguous","details":{"next":"ployz link --project PROJECT","projects":["blog","shop"]},"message":"Name a Project: this Organization has more than one"}}
 
 === service ls: unknown --project :: $ ployz service ls --project nope
-[1m[31merror:[0m No Project named nope
+error: No Project named nope
 
 === service ls --json: unknown --project :: $ ployz --json service ls --project nope
 {"error":{"cause":[],"code":"not_found","details":{},"message":"No Project named nope"}}
 
 === get: unknown --env :: $ ployz get --project shop --env nope
-[1m[31merror:[0m No Environment named nope in Project shop
-[1m[36mnext:[0m ployz env ls --project shop
-[1m[36mvalid:[0m production
+error: No Environment named nope in Project shop
+next: ployz env ls --project shop
+valid: production
 
 === completion: unknown shell :: $ ployz completion tcsh
-[1m[31merror:[0m invalid value '[33m<VALUE>[0m' for '[1m<shell>[0m'
-  [possible values: [32mbash[0m, [32melvish[0m, [32mfish[0m, [32mpowershell[0m, [32mzsh[0m]
+error: invalid value '<VALUE>' for '<shell>'
+  [possible values: bash, elvish, fish, powershell, zsh]
 
-  [32mtip:[0m a similar value exists: '[32mzsh[0m'
+  tip: a similar value exists: 'zsh'
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === missing required arg (project new) :: $ ployz project new
-[1m[31merror:[0m the following required arguments were not provided:
-  [32m<name>[0m
+error: the following required arguments were not provided:
+  <name>
 
-[1m[4mUsage:[0m [1mployz project new[0m <name>
+Usage: ployz project new <name>
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === missing required arg --json (project new) :: $ ployz --json project new
 {"error":{"cause":[],"code":"invalid_argument","details":null,"message":"the following required arguments were not provided:\n  <name>\n\nUsage: ployz project new <name>\n\nFor more information, try '--help'."}}
 
 === unknown flag :: $ ployz get --bogus
-[1m[31merror:[0m unexpected argument '[33m--bogus[0m' found
+error: unexpected argument '--bogus' found
 
 
-[1m[4mUsage:[0m [1mployz get[0m [OPTIONS] [path]
+Usage: ployz get [OPTIONS] [path]
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === unknown flag --json :: $ ployz --json get --bogus
 {"error":{"cause":[],"code":"invalid_argument","details":null,"message":"unexpected argument '--bogus' found\n\n\nUsage: ployz get [OPTIONS] [path]\n\nFor more information, try '--help'."}}
 
 === unknown subcommand :: $ ployz project frobnicate
-[1m[31merror:[0m unrecognized subcommand '[33m<WORD>[0m'
+error: unrecognized subcommand '<WORD>'
 
-[1m[4mUsage:[0m [1mployz project[0m [OPTIONS] [COMMAND]
+Usage: ployz project [OPTIONS] [COMMAND]
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === typo'd top-level command :: $ ployz stauts
-[1m[31merror:[0m unrecognized subcommand '[33m<WORD>[0m'
+error: unrecognized subcommand '<WORD>'
 
-  [32mtip:[0m a similar subcommand exists: '[32mstatus[0m'
+  tip: a similar subcommand exists: 'status'
 
-[1m[4mUsage:[0m [1mployz[0m [OPTIONS] [COMMAND]
+Usage: ployz [OPTIONS] [COMMAND]
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === conflicting flags (env sync --plan --yes) :: $ ployz env sync --from fix-web --plan --yes
-[1m[31merror:[0m the argument '[33m--plan[0m' cannot be used with '[33m--yes[0m'
+error: the argument '--plan' cannot be used with '--yes'
 
-[1m[4mUsage:[0m [1mployz env sync[0m [1m--from[0m <ENV> [1m--plan[0m
+Usage: ployz env sync --from <ENV> --plan
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === missing positional (set --secret --from-env-file without SERVICE) :: $ ployz set --secret --from-env-file x
-[1m[31merror:[0m the following required arguments were not provided:
-  [32m<PATH=VALUE>...[0m
+error: the following required arguments were not provided:
+  <PATH=VALUE>...
 
-[1m[4mUsage:[0m [1mployz set[0m [1m--secret[0m [1m--from-env-file[0m <FILE> <PATH=VALUE>...
+Usage: ployz set --secret --from-env-file <FILE> <PATH=VALUE>...
 
-For more information, try '[1m--help[0m'.
+For more information, try '--help'.
 
 === store unreachable (bad PLOYZ_STORE) :: $ env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db ployz project ls
-[1m[31merror:[0m The Config Store's key file can't be read or created
+error: The Config Store's key file can't be read or created
 
 === store unreachable --json :: $ env PLOYZ_STORE=sqlite:/nonexistent/dir/x.db ployz --json project ls
 {"error":{"cause":[],"code":"unavailable","details":null,"message":"The Config Store's key file can't be read or created"}}
 
 === bad PLOYZ_STORE scheme :: $ env PLOYZ_STORE=postgres://x ployz project ls
-[1m[31merror:[0m The Config Store is unavailable; retry the command
+error: The Config Store is unavailable; retry the command
 
 === no Store, no sign-in (no PLOYZ_STORE) :: $ env -u PLOYZ_STORE ployz project ls
-[1m[31merror:[0m Not signed in to Cloud.
-[1m[36mnext:[0m ployz login
+error: Not signed in to Cloud.
+next: ployz login
 
 === no Store, no sign-in --json :: $ env -u PLOYZ_STORE ployz --json project ls
 {"error":{"cause":[],"code":"unauthenticated","details":{"next":"ployz login"},"message":"Not signed in to Cloud."}}
 
 === cluster command against no cluster (ps) :: $ timeout 30 ployz ps --project shop
-[1m[31merror:[0m no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
-[1m[36mnext:[0m ployz login
+error: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
+next: ployz login
 
 === cluster command --json (ps) :: $ timeout 30 ployz --json ps --project shop
 {"error":{"cause":[],"code":"not_found","details":{"next":"ployz login"},"message":"no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml"}}
 
 === deploy without a cluster :: $ timeout 30 ployz deploy --project shop
-Deploying #2 of shop/production  3/3                                            [2m· Volume pgdata  not attempted[0m                                                  [2m  ⊘ db  not started[0m                                                             [2m  ⊘ web  not started[0m[K[3A[2K[1B[2K[1B[2K[1B[2K[3ADeploying #2 of shop/production
-[2m· Volume pgdata  not attempted[0m
-[2m  ⊘ db  not started[0m
-[2m  ⊘ web  not started[0m
+Deploying #2 of shop/production
+  db: not started
+  web: not started
+  Volume pgdata: not attempted
 ───────────────
 3 not attempted
-[1m[31merror:[0m No Server is enrolled in this Organization.
-[1m[36mretry:[0m ployz deploy --project shop
+error: No Server is enrolled in this Organization.
+retry: ployz deploy --project shop
 
 === service restart without a cluster :: $ timeout 30 ployz service restart web --project shop
-[1m[31merror:[0m no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
-[1m[36mnext:[0m ployz login
+error: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
+next: ployz login
 
 === logs without a cluster :: $ timeout 30 ployz logs web --project shop
-[1m[31merror:[0m no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
-[1m[36mnext:[0m ployz login
+error: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
+next: ployz login
 

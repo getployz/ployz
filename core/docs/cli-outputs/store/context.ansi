@@ -1,8 +1,8 @@
 === status (no Project yet) :: $ ployz status
-[2morganization[0m     local
-[2msigned in as[0m     local
-[2mneeds attention[0m  [1m[31mThis Organization has no Project yet[0m
-[1m[36mnext:[0m ployz project new NAME
+organization     local
+signed in as     local
+needs attention  This Organization has no Project yet
+next: ployz project new NAME
 
 === status --json (no Project yet) :: $ ployz --json status
 {
@@ -32,18 +32,18 @@
 }
 
 === status (staged changes) :: $ ployz status
-[2morganization[0m  local
-[2msigned in as[0m  local
-[2menvironment[0m   shop/production
-[2mstaged[0m        11 changes
-[1m[36mnext:[0m ployz diff --project shop
+organization  local
+signed in as  local
+environment   shop/production
+staged        11 changes
+next: ployz diff --project shop
 
 === status --json (staged changes) :: $ ployz --json status
 {
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -72,25 +72,25 @@
 }
 
 === status (two Projects, no link) :: $ ployz status
-[2morganization[0m     local
-[2msigned in as[0m     local
-[2mneeds attention[0m  [1m[31mName a Project: this Organization has more than one[0m
-[1m[36mnext:[0m ployz link --project PROJECT
+organization     local
+signed in as     local
+needs attention  Name a Project: this Organization has more than one
+next: ployz link --project PROJECT
 
 === status (linked, staged changes) :: $ ployz status
-[2morganization[0m  local
-[2msigned in as[0m  local
-[2menvironment[0m   shop/production
-[2mlinked from[0m   /tmp/ployz-cli-outputs-store/work
-[2mstaged[0m        11 changes
-[1m[36mnext:[0m ployz diff
+organization  local
+signed in as  local
+environment   shop/production
+linked from   /tmp/ployz-cli-outputs-store/work
+staged        11 changes
+next: ployz diff
 
 === status --json (linked) :: $ ployz --json status
 {
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -122,25 +122,25 @@
 }
 
 === status with --env override :: $ ployz status --env staging
-[2morganization[0m  local
-[2msigned in as[0m  local
-[2menvironment[0m   shop/staging
-[2mlinked from[0m   /tmp/ployz-cli-outputs-store/work
-[2mstaged[0m        0 changes
+organization  local
+signed in as  local
+environment   shop/staging
+linked from   /tmp/ployz-cli-outputs-store/work
+staged        0 changes
 
 === status with PLOYZ_ENV :: $ env PLOYZ_ENV=fix-web ployz status
-[2morganization[0m  local
-[2msigned in as[0m  local
-[2menvironment[0m   shop/fix-web
-[2mlinked from[0m   /tmp/ployz-cli-outputs-store/work
-[2mstaged[0m        7 changes
-[1m[36mnext:[0m ployz diff --env fix-web
+organization  local
+signed in as  local
+environment   shop/fix-web
+linked from   /tmp/ployz-cli-outputs-store/work
+staged        7 changes
+next: ployz diff --env fix-web
 
 === ctx (no contexts) :: $ ployz ctx
-[2morganization[0m  local
-[2mproject[0m       shop (link)
-[2menvironment[0m   production (link)
-[2mservers[0m       (none: no local daemon socket)
+organization  local
+project       shop (link)
+environment   production (link)
+servers       (none: no local daemon socket)
 
 === ctx --json (no contexts) :: $ ployz --json ctx
 {
@@ -167,7 +167,7 @@
 
 === ctx ls (no contexts) :: $ ployz ctx ls
 No contexts yet. Contexts reach Clusters outside Ployz Cloud; your Cloud Servers need none.
-[1m[36mnext:[0m ployz login
+next: ployz login
 
 === ctx ls --json (no contexts) :: $ ployz --json ctx ls
 {
@@ -176,9 +176,9 @@ No contexts yet. Contexts reach Clusters outside Ployz Cloud; your Cloud Servers
 }
 
 === ctx ls :: $ ployz ctx ls
-[1mNAME   CURRENT     DEFAULT                 CONNECTIONS[0m
+NAME   CURRENT     DEFAULT                 CONNECTIONS
 dev    -           unix:///tmp/dev.sock    1
-prod   [32m✔ current[0m   unix:///tmp/prod.sock   2
+prod   ✔ current   unix:///tmp/prod.sock   2
 
 === ctx ls --json :: $ ployz --json ctx ls
 {
@@ -202,10 +202,10 @@ prod   [32m✔ current[0m   unix:///tmp/prod.sock   2
 }
 
 === ctx :: $ ployz ctx
-[2morganization[0m  local
-[2mproject[0m       shop (link)
-[2menvironment[0m   production (link)
-[2mservers[0m       via context prod
+organization  local
+project       shop (link)
+environment   production (link)
+servers       via context prod
 
 === ctx --json :: $ ployz --json ctx
 {
@@ -231,25 +231,25 @@ prod   [32m✔ current[0m   unix:///tmp/prod.sock   2
 
 === ctx ls (all removed) :: $ ployz ctx ls
 No contexts yet. Contexts reach Clusters outside Ployz Cloud; your Cloud Servers need none.
-[1m[36mnext:[0m ployz login
+next: ployz login
 
 === status (with a context removed) :: $ ployz status
-[33m![0m Could not check which copies serve or which Servers picked up the new copies: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
-[2morganization[0m  local
-[2msigned in as[0m  local
-[2menvironment[0m   shop/production
-[2mlinked from[0m   /tmp/ployz-cli-outputs-store/work
-[2mstaged[0m        11 changes
-[1m[36mnext:[0m ployz diff
+! Could not check which copies serve or which Servers picked up the new copies: no contexts found in Ployz config /tmp/ployz-cli-outputs-store/home/config.yaml
+organization  local
+signed in as  local
+environment   shop/production
+linked from   /tmp/ployz-cli-outputs-store/work
+staged        11 changes
+next: ployz diff
 
 === status (no Server answers) :: $ ployz status
-[2morganization[0m     local
-[2msigned in as[0m     local
-[2menvironment[0m      shop/production
-[2mlinked from[0m      /tmp/ployz-cli-outputs-store/work
-[2mstaged[0m           11 changes
-[2mneeds attention[0m  [1m[31mServer web-1 isn't answering. Check that its Ployz daemon is running.[0m
-[1m[36mnext:[0m ployz diff
+organization     local
+signed in as     local
+environment      shop/production
+linked from      /tmp/ployz-cli-outputs-store/work
+staged           11 changes
+needs attention  Server web-1 isn't answering. Check that its Ployz daemon is running.
+next: ployz diff
 
 === status --json (no Server answers) :: $ ployz --json status
 {
@@ -264,7 +264,7 @@ No contexts yet. Contexts reach Clusters outside Ployz Cloud; your Cloud Servers
   ],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -296,7 +296,7 @@ No contexts yet. Contexts reach Clusters outside Ployz Cloud; your Cloud Servers
 }
 
 === deploy --plan (no Server answers) :: $ ployz deploy --plan
-[33m![0m Server web-1 isn't answering, so this deploy can't run until it does. Check that its Ployz daemon is running.
+! Server web-1 isn't answering, so this deploy can't run until it does. Check that its Ployz daemon is running.
 db (create)
   db.image: null → "postgres:16"
   db.mounts.pgdata: null → "/var/lib/postgresql/data"
@@ -308,8 +308,9 @@ web (create)
   web.env.FEATURE: null → "on"
   web.env.NEW: null → "1"
 pgdata (create)
+db → default
+web → default
 Also removes any other service running in this environment; --no-prune keeps them.
 Couldn't check ingress: Server web-1 isn't answering (Connection refused (os error 111)).
-Decided by the Servers when it runs: which containers start and stop.
-[1m[36mnext:[0m ployz deploy --expect-version 32:3:0.0
+next: ployz deploy --expect-version 32:3:0.0
 

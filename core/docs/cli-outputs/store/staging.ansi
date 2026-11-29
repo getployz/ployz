@@ -10,7 +10,7 @@ web (create)
   web.env.DB_URL: null → "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
   web.env.LOG_LEVEL: null → "info"
 pgdata (create)
-[1m[36mnext:[0m ployz deploy --project shop
+next: ployz deploy --project shop
 
 === diff --json (staged changes) :: $ ployz --json diff
 {
@@ -19,11 +19,11 @@ pgdata (create)
     {
       "comparison": "introduction",
       "data": null,
-      "id": "f777e503-3f3e-4544-a88a-a82f5008d121",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "f777e503-3f3e-4544-a88a-a82f5008d121:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "settings": [
         {
           "after": "postgres:16",
@@ -31,7 +31,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.image",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:source"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:source"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -39,7 +39,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:mounts.c1045965-ccbe-44a8-b17d-7476d0f61c5c"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:mounts.2a2f24ee-0092-4313-be6f-0fd98b827178"
         }
       ],
       "type": "service"
@@ -47,11 +47,11 @@ pgdata (create)
     {
       "comparison": "introduction",
       "data": null,
-      "id": "8880a5c2-5cad-4732-a1f2-f525abf61812",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "settings": [
         {
           "after": "nginx:1.27",
@@ -59,7 +59,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.image",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:source"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:source"
         },
         {
           "after": {
@@ -70,7 +70,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "update",
           "path": "web.healthcheck",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:healthcheck"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:healthcheck"
         },
         {
           "after": "1",
@@ -78,7 +78,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.A",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.A"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A"
         },
         {
           "after": "two",
@@ -86,7 +86,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.B",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.B"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -94,7 +94,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.DB_URL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL"
         },
         {
           "after": "info",
@@ -102,7 +102,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.LOG_LEVEL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.LOG_LEVEL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL"
         }
       ],
       "type": "service"
@@ -110,11 +110,11 @@ pgdata (create)
     {
       "comparison": "introduction",
       "data": null,
-      "id": "c1045965-ccbe-44a8-b17d-7476d0f61c5c",
+      "id": "2a2f24ee-0092-4313-be6f-0fd98b827178",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:node",
+      "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:node",
       "settings": [],
       "type": "volume"
     }
@@ -123,11 +123,11 @@ pgdata (create)
     {
       "comparison": "saved",
       "data": null,
-      "id": "f777e503-3f3e-4544-a88a-a82f5008d121",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "f777e503-3f3e-4544-a88a-a82f5008d121:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "settings": [
         {
           "after": {
@@ -139,7 +139,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.source",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:source"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:source"
         },
         {
           "after": "db",
@@ -147,7 +147,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.privateDns",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:privateDns"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:privateDns"
         },
         {
           "after": [],
@@ -155,7 +155,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.managedHostnames",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:managedHostnames"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:managedHostnames"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -163,7 +163,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "f777e503-3f3e-4544-a88a-a82f5008d121:mounts.c1045965-ccbe-44a8-b17d-7476d0f61c5c"
+          "row": "7428e083-7aa4-4202-bfab-1952082002fb:mounts.2a2f24ee-0092-4313-be6f-0fd98b827178"
         }
       ],
       "type": "service"
@@ -171,11 +171,11 @@ pgdata (create)
     {
       "comparison": "saved",
       "data": null,
-      "id": "8880a5c2-5cad-4732-a1f2-f525abf61812",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "settings": [
         {
           "after": {
@@ -187,7 +187,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.source",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:source"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:source"
         },
         {
           "after": {
@@ -198,7 +198,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.healthcheck",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:healthcheck"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:healthcheck"
         },
         {
           "after": "web",
@@ -206,7 +206,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.privateDns",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:privateDns"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:privateDns"
         },
         {
           "after": [],
@@ -214,7 +214,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.managedHostnames",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:managedHostnames"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:managedHostnames"
         },
         {
           "after": "1",
@@ -222,7 +222,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.env.A",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.A"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A"
         },
         {
           "after": "two",
@@ -230,7 +230,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.env.B",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.B"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -238,7 +238,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.DB_URL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL"
         },
         {
           "after": "info",
@@ -246,7 +246,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "web.env.LOG_LEVEL",
-          "row": "8880a5c2-5cad-4732-a1f2-f525abf61812:variables.LOG_LEVEL"
+          "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL"
         }
       ],
       "type": "service"
@@ -254,11 +254,11 @@ pgdata (create)
     {
       "comparison": "saved",
       "data": null,
-      "id": "c1045965-ccbe-44a8-b17d-7476d0f61c5c",
+      "id": "2a2f24ee-0092-4313-be6f-0fd98b827178",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:node",
+      "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:node",
       "settings": [
         {
           "after": {
@@ -269,7 +269,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "volumes.pgdata.storage",
-          "row": "c1045965-ccbe-44a8-b17d-7476d0f61c5c:storage"
+          "row": "2a2f24ee-0092-4313-be6f-0fd98b827178:storage"
         }
       ],
       "type": "volume"
@@ -278,7 +278,7 @@ pgdata (create)
   "draft_count": 3,
   "effects": [],
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -301,7 +301,7 @@ web (create)
   web.env.LOG_LEVEL: null → "info"
 pgdata (create)
 Saved as version #1. Not deployed.
-[1m[36mnext:[0m ployz deploy --project shop
+next: ployz deploy --project shop
 
 === diff (nothing staged) :: $ ployz diff --project empty
 No staged changes in empty/production.
@@ -314,7 +314,7 @@ No staged changes in empty/production.
   "draft_count": 0,
   "effects": [],
   "environment": {
-    "id": "f111e3a5-00d2-4a65-afb7-6da6b2a2b933",
+    "id": "1ff30c32-f372-4d80-a231-47ea90d31b2c",
     "name": "production",
     "project": "empty",
     "revision": 1
@@ -340,9 +340,9 @@ web (delete)
 pgdata (delete)
   volumes.pgdata.storage: {"kind":"provisioned","maximumBytes":5000000000} → null
   deletes this Volume's data on the Servers: deploy asks to accept it by name
-[1m[36mnext:[0m ployz deploy --skip-deploy --project shop
+next: ployz deploy --skip-deploy --project shop
 
-=== diff in the Parent after a Sync :: $ ployz diff
+=== diff in production after a Sync :: $ ployz diff
 db (create)
   db.image: null → "postgres:16"
   db.mounts.pgdata: null → "/var/lib/postgresql/data"
@@ -352,20 +352,20 @@ web (create)
   web.env.DEBUG: null → "1"
   web.env.NEW: null → "1"
 pgdata (create)
-[1m[36mnext:[0m ployz deploy --project shop
+next: ployz deploy --project shop
 
-=== diff --json in the Parent after a Sync :: $ ployz --json diff
+=== diff --json in production after a Sync :: $ ployz --json diff
 {
   "broken": [],
   "changes": [
     {
       "comparison": "introduction",
       "data": null,
-      "id": "3b0c39b7-21b9-4452-91db-0ff1e728b764",
+      "id": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d",
       "lifecycle": "create",
       "name": "db",
       "restarts": [],
-      "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:node",
+      "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:node",
       "settings": [
         {
           "after": "postgres:16",
@@ -373,7 +373,7 @@ pgdata (create)
           "canRestore": false,
           "kind": "add",
           "path": "db.image",
-          "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:source"
+          "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:source"
         },
         {
           "after": "/var/lib/postgresql/data",
@@ -381,7 +381,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "db.mounts.pgdata",
-          "row": "3b0c39b7-21b9-4452-91db-0ff1e728b764:mounts.29a006a2-5e36-4451-80c7-6cabf2475f18"
+          "row": "9c0d2347-3bb6-4e2c-a506-8ea45ec7ae1d:mounts.f8eb42b6-393b-4d28-bd94-75c0f803de26"
         }
       ],
       "type": "service"
@@ -389,11 +389,11 @@ pgdata (create)
     {
       "comparison": "introduction",
       "data": null,
-      "id": "324df892-7f2e-4e98-b596-284d887e6e79",
+      "id": "bee4323e-f6f8-4b69-929b-980110d64610",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "324df892-7f2e-4e98-b596-284d887e6e79:node",
+      "row": "bee4323e-f6f8-4b69-929b-980110d64610:node",
       "settings": [
         {
           "after": {
@@ -409,7 +409,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "update",
           "path": "web.source",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:source"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:source"
         },
         {
           "after": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app",
@@ -417,7 +417,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DB_URL",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DB_URL"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DB_URL"
         },
         {
           "after": "1",
@@ -425,7 +425,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DEBUG",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DEBUG"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG"
         },
         {
           "after": "1",
@@ -433,7 +433,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.NEW",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.NEW"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW"
         }
       ],
       "type": "service"
@@ -441,11 +441,11 @@ pgdata (create)
     {
       "comparison": "introduction",
       "data": null,
-      "id": "29a006a2-5e36-4451-80c7-6cabf2475f18",
+      "id": "f8eb42b6-393b-4d28-bd94-75c0f803de26",
       "lifecycle": "create",
       "name": "pgdata",
       "restarts": [],
-      "row": "29a006a2-5e36-4451-80c7-6cabf2475f18:node",
+      "row": "f8eb42b6-393b-4d28-bd94-75c0f803de26:node",
       "settings": [],
       "type": "volume"
     }
@@ -454,11 +454,11 @@ pgdata (create)
     {
       "comparison": "saved",
       "data": null,
-      "id": "324df892-7f2e-4e98-b596-284d887e6e79",
+      "id": "bee4323e-f6f8-4b69-929b-980110d64610",
       "lifecycle": "update",
       "name": "web",
       "restarts": [],
-      "row": "324df892-7f2e-4e98-b596-284d887e6e79:node",
+      "row": "bee4323e-f6f8-4b69-929b-980110d64610:node",
       "settings": [
         {
           "after": {
@@ -478,7 +478,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "update",
           "path": "web.source",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:source"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:source"
         },
         {
           "after": "1",
@@ -486,7 +486,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.DEBUG",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.DEBUG"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG"
         },
         {
           "after": "1",
@@ -494,7 +494,7 @@ pgdata (create)
           "canRestore": true,
           "kind": "add",
           "path": "web.env.NEW",
-          "row": "324df892-7f2e-4e98-b596-284d887e6e79:variables.NEW"
+          "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW"
         }
       ],
       "type": "service"
@@ -503,7 +503,7 @@ pgdata (create)
   "draft_count": 3,
   "effects": [],
   "environment": {
-    "id": "6d33dff1-100a-4747-819a-9b7c370cb093",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 31

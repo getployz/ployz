@@ -1247,6 +1247,7 @@ fn removed_but_unswept() -> ConfigStore {
                 project: None,
                 name: EnvironmentName::parse("staging").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -2229,6 +2230,7 @@ mod tool_facts {
         "deployment_retry",
         "deployment_start",
         "deployment_cancel",
+        "environment_create",
         "environment_protect",
         "environment_region",
         "environment_setup",

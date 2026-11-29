@@ -760,7 +760,7 @@ fn swept_by_cloud(
 const SLOW: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What goes before an Environment of `project` the Store won't remove alone: its
-/// first Branch, its protection, or for a Default Environment another Default.
+/// its protection, or for a Default Environment another Default.
 fn goes_first(error: &StoreCallError, project: &ProjectName) -> Option<String> {
     let StoreCallError::Refused(refusal) = error else {
         return None;
@@ -770,7 +770,6 @@ fn goes_first(error: &StoreCallError, project: &ProjectName) -> Option<String> {
     }
     let first = GoesFirst::of(&refusal.details);
     let words: &[&str] = match &first {
-        Some(GoesFirst::Branch(branch)) => &["env", "rm", branch.as_str()],
         Some(GoesFirst::Protection(protected)) => &["env", "protect", protected.as_str(), "--off"],
         None => &["env", "default", "ENV"],
     };

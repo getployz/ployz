@@ -8,7 +8,7 @@
 # `ada`, Project `shop`, Environment `production` holding web (nginx, custom
 # domain acme.com and a generated domain on port 80), api, postgres (Volume
 # pg-data), worker (whoami on port 80, checked at /health) and redis (checked
-# with redis-cli ping), plus a staged, undeployed Branch `fix-api`. Then,
+# with redis-cli ping), plus a staged, undeployed Copy `fix-api`. Then,
 # through `scripts/verify-cluster cli "$run" --`, run `link --project shop`
 # and `deploy`. This script never starts, restarts or tears the setup down.
 #
@@ -350,60 +350,42 @@ domain_section() {
 
 env_section() {
   local f=env.md E=$CAPTURES/env.md
-  start env "Environments and Branches through Cloud (deployed Parent)"
+  start env "Environments through Cloud (deployed production)"
   settle
   # Leftovers from an earlier run; usually there are none to remove.
   try env rm hotfix --confirm shop/hotfix; try env rm preview --confirm shop/preview
-
-  # A Branch uses a node live only when a node it copies references it, so
-  # give production's worker a reference to api first (undone at the end).
-  q set 'worker.env.API_HOST=${{ api.PLOYZ_PRIVATE_DOMAIN }}'; q deploy
+  try env rm scratch --confirm shop/scratch
 
   h $f "ls"
   c $E "env ls" -- $P env ls
   c $E "env ls --json" -- $P --json env ls
 
-  h $f "branch"
-  m $E "env branch --live of a node nothing copied uses (refused)" -- $P env branch hotfix --live postgres --copy api
-  m $E "env branch --json --live of a node nothing copied uses (refused)" -- $P --json env branch hotfix --live postgres --copy api
-  m $E "env branch --copy (api, which worker references, stays live)" -- $P env branch hotfix --copy worker
-  m $E "env branch --json --copy --live (a Volume by its bare name, refused)" -- $P --json env branch preview --copy postgres --live pg-data
-  m $E "env branch --json --live of a Volume the Branch copies (refused)" -- $P --json env branch preview --copy postgres --live volumes.pg-data
-  m $E "env branch --json --copy" -- $P --json env branch preview --copy web
-  c $E "env ls with Branches" -- $P env ls
-  c $E "service ls in a Branch" -- $P service ls --env hotfix
-  c $E "diff in a Branch" -- $P diff --env hotfix
-  m $E "deploy the Branch" -- $P deploy --env hotfix
-  c $E "ps in a Branch" -- $P ps --env hotfix
-
-  h $f "copy"
-  m $E "env copy a Live Node" -- $P env copy api --env hotfix
-  c $E "diff after env copy" -- $P diff --env hotfix
-  m $E "env copy --json a Volume (refused: takes a Service)" -- $P --json env copy volumes.pg-data --env hotfix
-  m $E "env copy --json a Live Node, already copied" -- $P --json env copy api --env hotfix
-  m $E "env copy a node that is not live" -- $P env copy worker --env hotfix
-  m $E "deploy the Branch after copy" -- $P deploy --env hotfix
+  h $f "new"
+  m $E "env new --from (a Copy of production)" -- $P env new hotfix --from production
+  m $E "env new --json --from" -- $P --json env new preview --from production
+  m $E "env new (Empty)" -- $P env new scratch
+  m $E "env branch (gone)" -- $P env branch other --copy api
+  m $E "env copy (gone)" -- $P env copy api --env hotfix
+  c $E "env ls with Copies" -- $P env ls
+  c $E "service ls in a Copy" -- $P service ls --env hotfix
+  c $E "diff in a Copy" -- $P diff --env hotfix
+  m $E "deploy the Copy" -- $P deploy --env hotfix
+  c $E "ps in a Copy" -- $P ps --env hotfix
 
   h $f "sync"
   q set api.env.LOG_LEVEL=info --env hotfix
-  c $E "env sync --plan to the Parent" -- $P env sync --env hotfix --to --plan
-  c $E "env sync --plan --json to the Parent" -- $P --json env sync --env hotfix --to --plan
-  m $E "env sync to the Parent" -- $P env sync --env hotfix --to
+  c $E "env sync --plan from the Copy" -- $P env sync --from hotfix --plan
+  c $E "env sync --plan --json from the Copy" -- $P --json env sync --from hotfix --plan
+  m $E "env sync from the Copy" -- $P env sync --from hotfix --yes
   c $E "diff in production after sync" -- $P diff
   m $E "discard in production" -- $P discard
-  q set api.env.LOG_LEVEL=error --env hotfix
-  m $E "env sync --json to the Parent" -- $P --json env sync --env hotfix --to
-  q discard
-  m $E "env sync --from the Parent" -- $P env sync --env fix-api --from production --plan
-  c $E "env sync --plan of the seeded fix-api Branch" -- $P env sync --env fix-api --to --plan
 
   h $f "rm"
   m $E "env rm without --confirm" -- $P env rm hotfix
   gated $E "env rm (Ada approves it)" -- $P env rm hotfix --confirm shop/hotfix
   m $E "env rm --json" -- $P --json env rm preview --confirm shop/preview
+  m $E "env rm --json (Empty)" -- $P --json env rm scratch --confirm shop/scratch
   c $E "env ls after" -- $P env ls
-
-  q unset worker.env.API_HOST; q deploy
 }
 
 errors_section() {
@@ -432,9 +414,7 @@ errors_section() {
     c $X "domain set on an unknown Service $j" -- $P $j domain set nosuch foo
     c $X "domain rm of an unknown domain $j" -- $P $j domain rm nosuch.example.com
     c $X "server show of an unknown Server $j" -- $P $j server show nosuch
-    c $X "env copy of an unknown node $j" -- $P $j env copy nosuch --env fix-api
-    c $X "env copy in a non-Branch $j" -- $P $j env copy web
-    c $X "env sync --to from a non-Branch $j" -- $P $j env sync --to --plan
+    c $X "env new --from an unknown Environment $j" -- $P $j env new nosuch --from nowhere
     c $X "ps in an unknown Environment $j" -- $P $j ps --env nosuch
     c $X "logs --since garbage $j" -- $P $j logs web --since yesterday
   done

@@ -1,58 +1,21 @@
-//! Branches: create one, sync changes between two Environments of a Project, copy a
-//! Live Node into it, keep it.
+//! Sync changes between two Environments of a Project, and what a Copy or a Sync says
+//! about the secrets it brought without a value.
 
 use crate::ui::Next;
 use clap::ArgMatches;
 use ployz_store::{
-    Branched, CopyNode, CreateBranch, DeploymentId, EnvironmentId, EnvironmentName, EnvironmentRef,
-    EnvironmentSummary, KeepBranch, NotSetVariable, ProjectName, ServicesQuery, SourceKind,
-    SyncChanges, SyncQuery, SyncRow, SyncView, Synced,
+    EnvironmentName, EnvironmentRef, EnvironmentSummary, NotSetVariable, ProjectName,
+    ServicesQuery, SourceKind, SyncChanges, SyncQuery, SyncRow, SyncView, Synced,
 };
 
-use super::super::config::expected;
 use super::super::input::{self, Source};
-use super::super::store::{self, Store, mint, project, store};
+use super::super::store::{self, Store, project, store};
 use super::super::{Error, leaf_matches, required};
 use crate::cloud::account::StoreCallError;
 
-pub(crate) fn branch(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let name = EnvironmentName::parse(required(matches, "name")?)?;
-    let from = matches
-        .get_one::<String>("from")
-        .map(|from| EnvironmentName::parse(from.as_str()))
-        .transpose()?;
-    let nodes = |flag: &str| super::super::string_values(matches, flag);
-    let fix = matches
-        .get_one::<String>("fix")
-        .map(|id| {
-            DeploymentId::parse(id.as_str())
-                .map_err(|_| Error::usage("Expected --fix DEPLOYMENT to be a Deployment ID"))
-        })
-        .transpose()?;
-    let create = CreateBranch {
-        id: EnvironmentId::parse(mint())?,
-        from: EnvironmentRef {
-            project: project(matches)?,
-            environment: from,
-        },
-        name,
-        copy: super::node_names(&nodes("copy"))?,
-        live: super::node_names(&nodes("live"))?,
-        keep: matches.get_flag("keep"),
-        fix,
-    };
-    let store = store(root)?;
-    let made = store.write(&create)?;
-    let branch = &made.branch.environment;
-    let ship = ship(&store, EnvironmentRef::of(branch));
-    let deploy = store::next(matches, &[ship, "--env", create.name.as_str()]);
-    finish(&made, Some(deploy), "Made Branch")
-}
-
 /// `deploy`, or `up` when a Service the next Deploy ships has no source, as a copy of
 /// one `ployz up` uploaded has: only a new upload gives it something to run.
-fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static str {
+pub(super) fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static str {
     let sourceless = store
         .try_read(&ServicesQuery { environment })
         .is_ok_and(|view| {
@@ -288,93 +251,11 @@ fn in_project(matches: &ArgMatches, words: &[&str]) -> String {
     shell_words::join(std::iter::once("ployz".to_owned()).chain(words))
 }
 
-pub(crate) fn copy(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let node = store::service_name(matches, "node")?;
-    let copy = CopyNode {
-        environment: store::environment(matches)?,
-        node,
-        expect: expected(matches)?,
-    };
-    let store = store(root)?;
-    let copied = store
-        .try_write(&copy)
-        .map_err(|error| store.fail(stale(error, matches)))?;
-    finish(
-        &copied,
-        Some(store::next(matches, &["deploy"])),
-        "Copied into Branch",
-    )
-}
-
-pub(crate) fn keep(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let keep = KeepBranch {
-        environment: store::environment(matches)?,
-        kept: !matches.get_flag("off"),
-    };
-    let kept = store(root)?.write(&keep)?;
-    let what = if keep.kept {
-        "Keeping Branch"
-    } else {
-        "Not keeping Branch"
-    };
-    finish(&kept, None, what)
-}
-
-/// A refused `--expect` names the read that shows the fresh revision; other
-/// conflicts keep the Store's own next step.
-fn stale(error: StoreCallError, matches: &ArgMatches) -> store::Refusal {
-    if matches.get_one::<String>("expect").is_some() {
-        store::with_refresh_hint(error, matches, "get")
-    } else {
-        error.into()
-    }
-}
-
-/// A Branch after a change, and `deploy` when it staged something.
-fn finish(result: &Branched, deploy: Option<String>, what: &str) -> Result<(), Error> {
-    let next = deploy.filter(|_| !result.staged.is_empty());
-    let followed = Next::new(result, next);
-    crate::ui::finish(&followed, || {
-        let branch = &result.branch;
-        crate::ui::stream(format_args!(
-            "{what} {}/{} of {}.",
-            branch.environment.project, branch.environment.name, branch.parent
-        ));
-        if !result.staged.is_empty() {
-            crate::ui::stream(format_args!(
-                "Staged: {}",
-                crate::handlers::joined(&result.staged)
-            ));
-        }
-        if let Some(note) = not_set_note(
-            &branch.environment.project,
-            &branch.environment.name,
-            &result.not_set,
-        ) {
-            crate::ui::stream(crate::ui::escaped(&note));
-        }
-        for live in &branch.live {
-            match &live.owner {
-                Some(owner) => {
-                    crate::ui::stream(format_args!("Uses {} live from {owner}.", live.name))
-                }
-                None => crate::ui::stream(format_args!(
-                    "Uses {} live, but nothing runs it.",
-                    live.name
-                )),
-            }
-        }
-        followed.say();
-    })
-}
-
-/// How many secrets a Branch holds without a value, which they are, and how to set
+/// How many secrets an Environment holds without a value, which they are, and how to set
 /// one: a copy never carries a secret's value.
-fn not_set_note(
+pub(super) fn not_set_note(
     project: &ProjectName,
-    branch: &EnvironmentName,
+    environment: &EnvironmentName,
     not_set: &[NotSetVariable],
 ) -> Option<String> {
     let first = not_set.first()?;
@@ -384,9 +265,9 @@ fn not_set_note(
         1 => ("secret", "it", "it"),
         _ => ("secrets", "them", "each"),
     };
-    let set = store::next_in(project, branch, &["set", &path(first), "--secret"]);
+    let set = store::next_in(project, environment, &["set", &path(first), "--secret"]);
     Some(format!(
-        "{} {secrets} not set in {branch}: {}. Deploys leave {them} out until you set {each}: \
+        "{} {secrets} not set in {environment}: {}. Deploys leave {them} out until you set {each}: \
          printf %s \"$VALUE\" | {set}",
         not_set.len(),
         paths.join(", "),
@@ -408,14 +289,14 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_with_every_secret_set_says_nothing() {
+    fn an_environment_with_every_secret_set_says_nothing() {
         let shop = ProjectName::parse("shop").unwrap();
         let feat = EnvironmentName::parse("feat").unwrap();
         assert_eq!(not_set_note(&shop, &feat, &[]), None);
     }
 
     #[test]
-    fn a_branch_counts_its_secrets_without_a_value_and_says_how_to_set_one() {
+    fn a_copy_counts_its_secrets_without_a_value_and_says_how_to_set_one() {
         let shop = ProjectName::parse("shop").unwrap();
         let feat = EnvironmentName::parse("feat").unwrap();
         assert_eq!(

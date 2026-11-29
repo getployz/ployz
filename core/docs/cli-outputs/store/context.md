@@ -90,7 +90,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -202,7 +202,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -266,7 +266,7 @@ stderr:
 ```
 error: No Environment named nope in Project shop
 next: ployz env ls --project shop
-valid: fix-web, long, production, staging
+valid: fix-web, production, staging
 ```
 
 ### status with --env override
@@ -533,26 +533,18 @@ valid: dev, prod
 
 ```console
 $ ployz ctx use
-[?25lSelect a context:
-  dev
-> prod (current)
-[2A[2K[1B[2K[1B[2A> dev
-  prod (current)
-[3A[2K[1B[2K[1B[2K[1B[3ASelect a context: dev
-[?25hCurrent context is now dev.
+error: Choosing a context needs a terminal; name one instead.
+retry: ployz ctx use '<CONTEXT>'
+valid: dev, prod
 ```
 
 ### ctx use picker ignores a digit (TTY, typed: 9)
 
 ```console
 $ ployz ctx use
-[?25lSelect a context:
-> dev (current)
-  prod
-[2A[2K[1B[2K[1B[2A> dev (current)
-  prod
-[3A[2K[1B[2K[1B[2K[1B[3ASelect a context: dev (current)
-[?25hCurrent context is now dev.
+error: Choosing a context needs a terminal; name one instead.
+retry: ployz ctx use '<CONTEXT>'
+valid: dev, prod
 ```
 
 ### ctx rm
@@ -567,11 +559,6 @@ stdout:
 Removed context dev.
 ```
 
-stderr:
-```
-Current context is now unset.
-```
-
 ### ctx rm --json
 
 ```console
@@ -583,7 +570,7 @@ stdout:
 ```
 {
   "removed": "prod",
-  "was_current": false
+  "was_current": true
 }
 ```
 
@@ -682,7 +669,7 @@ stdout:
   ],
   "deploying": [],
   "environment": {
-    "id": "7e908a34-6efd-4ab7-bc5f-417856821324",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -734,9 +721,10 @@ web (create)
   web.env.FEATURE: null → "on"
   web.env.NEW: null → "1"
 pgdata (create)
+db → default
+web → default
 Also removes any other service running in this environment; --no-prune keeps them.
 Couldn't check ingress: Server web-1 isn't answering (Connection refused (os error 111)).
-Decided by the Servers when it runs: which containers start and stop.
 ```
 
 stderr:

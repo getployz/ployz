@@ -5,7 +5,7 @@ next: ployz service add NAME --image REF --project shop
 === service ls --json (no Services) :: $ ployz --json service ls
 {
   "environment": {
-    "id": "6e65756d-4c02-4368-96ca-9d9dc3ecddad",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 1
@@ -22,7 +22,7 @@ worker    worker        empty    create
 === service ls --json :: $ ployz --json service ls
 {
   "environment": {
-    "id": "6e65756d-4c02-4368-96ca-9d9dc3ecddad",
+    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
     "name": "production",
     "project": "shop",
     "revision": 4
@@ -30,28 +30,28 @@ worker    worker        empty    create
   "services": [
     {
       "change": "create",
-      "id": "fdf7675e-ccc7-4f64-afa5-ca281d550ace",
+      "id": "7428e083-7aa4-4202-bfab-1952082002fb",
       "name": "db",
       "private_dns": "db",
-      "row": "fdf7675e-ccc7-4f64-afa5-ca281d550ace:node",
+      "row": "7428e083-7aa4-4202-bfab-1952082002fb:node",
       "source": "image",
       "template": null
     },
     {
       "change": "create",
-      "id": "87070af3-9604-42c2-b3dc-918e60918fc0",
+      "id": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b",
       "name": "web",
       "private_dns": "web",
-      "row": "87070af3-9604-42c2-b3dc-918e60918fc0:node",
+      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:node",
       "source": "image",
       "template": null
     },
     {
       "change": "create",
-      "id": "6b56d40b-9c56-4df3-a375-cd13a984d1ca",
+      "id": "f85ab028-8869-4bd9-a631-3b7e740f6a9c",
       "name": "worker",
       "private_dns": "worker",
-      "row": "6b56d40b-9c56-4df3-a375-cd13a984d1ca:node",
+      "row": "f85ab028-8869-4bd9-a631-3b7e740f6a9c:node",
       "source": "empty",
       "template": null
     }

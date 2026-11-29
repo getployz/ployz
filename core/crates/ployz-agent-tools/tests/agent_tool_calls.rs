@@ -1636,6 +1636,7 @@ fn an_undeployed_environment_is_removed_from_a_local_store() {
                 project: None,
                 name: EnvironmentName::parse("preview").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
@@ -3079,6 +3080,7 @@ fn a_keyed_retry_of_the_latest_replays_after_it_becomes_the_latest() {
                 project: None,
                 name: EnvironmentName::parse("preview").unwrap(),
                 region: None,
+                from: None,
             },
         )
         .unwrap();
