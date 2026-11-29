@@ -671,7 +671,7 @@ export type ProposalDecision =
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
-export const MISMATCHED_APPROVAL = "This proposal changed since your passkey signed it. Nothing was approved. Check it again.";
+export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 
 const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String })));
 
