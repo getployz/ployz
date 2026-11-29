@@ -20,7 +20,7 @@ use bollard::{
 use futures_util::{Stream, StreamExt};
 use ployz_core::{
     ContainerId, MachineId, labels,
-    metrics::{MarkerKind, MetricMarker},
+    metrics::{HealthChange, MarkerKind, MetricMarker},
 };
 use tokio::{sync::mpsc, time::Instant};
 
@@ -39,6 +39,7 @@ const EVENTS_RETRY: Duration = Duration::from_secs(2);
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(5);
 const EXIT_CODE_ATTRIBUTE: &str = "exitCode";
 const SIGNAL_ATTRIBUTE: &str = "signal";
+const HEALTH_ACTION: &str = "health_status";
 /// The settlements a resumed stream may pin before it is reopened from the
 /// newest event.
 const SETTLED_LIMIT: usize = 64;
@@ -112,6 +113,16 @@ pub(super) struct Harvester {
     /// events; the rescan that finds it gone from Docker does.
     delivered: HashMap<(ContainerId, String), i64>,
     ledger: ExitLedger,
+    /// Each container's healthcheck since the start this harvester saw. One
+    /// started before it is taken to have passed, as the live read takes it.
+    health: HashMap<ContainerId, ChecksSinceStart>,
+    crashes: Arc<Outbox>,
+}
+
+#[derive(Default)]
+struct ChecksSinceStart {
+    passed: bool,
+    last: Option<HealthChange>,
 }
 
 impl Harvester {
@@ -161,7 +172,8 @@ impl Harvester {
         let resume_from = read_resume_from(&store);
         Self {
             docker,
-            ledger: ExitLedger::new(&store, crashes),
+            ledger: ExitLedger::new(&store, crashes.clone()),
+            crashes,
             store,
             inspecting: HashMap::new(),
             inspected,
@@ -171,6 +183,7 @@ impl Harvester {
             stream_since: resume_from,
             resume_from,
             delivered: HashMap::new(),
+            health: HashMap::new(),
         }
     }
 
@@ -210,7 +223,10 @@ impl Harvester {
     fn docker_events(&mut self) -> DockerEvents {
         let filters = HashMap::from([
             ("type", vec!["container"]),
-            ("event", vec!["start", "kill", "stop", "oom", "die"]),
+            (
+                "event",
+                vec!["start", "kill", "stop", "oom", "die", HEALTH_ACTION],
+            ),
         ]);
         let mut options = EventsOptionsBuilder::default().filters(&filters);
         self.stream_since = self.last_event_nanos;
@@ -233,6 +249,7 @@ impl Harvester {
 
     fn meet(&mut self, present: HashSet<ContainerId>) -> Vec<ContainerId> {
         self.delivered.retain(|(id, _), _| present.contains(id));
+        self.health.retain(|id, _| present.contains(id));
         self.ledger.keep_present(&present);
         let met = present.difference(&self.listed).copied().collect();
         self.listed = present;
@@ -321,8 +338,50 @@ impl Harvester {
                 }),
                 self.stream_since.is_some(),
             ),
-            Some("start") => self.ledger.started(id),
-            _ => {}
+            Some("start") => {
+                self.ledger.started(id);
+                self.health.insert(id, ChecksSinceStart::default());
+            }
+            Some(action) => {
+                if let Some(health) = action
+                    .strip_prefix(HEALTH_ACTION)
+                    .and_then(|status| status.strip_prefix(": "))
+                {
+                    self.health_status(id, health, marker);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Queues a change of the container's healthcheck result for Cloud,
+    /// worded as the live read words it: `failing` once it passed since its
+    /// start, `unhealthy` before.
+    fn health_status(
+        &mut self,
+        id: ContainerId,
+        status: &str,
+        marker: impl FnOnce(MarkerKind) -> MetricMarker,
+    ) {
+        let checks = self.health.entry(id).or_insert(ChecksSinceStart {
+            passed: true,
+            last: None,
+        });
+        let health = match status {
+            "healthy" => {
+                checks.passed = true;
+                HealthChange::Healthy
+            }
+            "unhealthy" if checks.passed => HealthChange::Failing,
+            "unhealthy" => HealthChange::Unhealthy,
+            _ => return,
+        };
+        if checks.last == Some(health) {
+            return;
+        }
+        checks.last = Some(health);
+        if let Err(error) = self.crashes.push(marker(MarkerKind::Health { health })) {
+            tracing::warn!(container = %id, %error, "cannot queue a health change for Cloud");
         }
     }
 
@@ -522,7 +581,10 @@ mod tests {
         Docker,
         models::{ContainerState, EventActor, EventMessage},
     };
-    use ployz_core::{ContainerId, MachineId, metrics::MarkerKind};
+    use ployz_core::{
+        ContainerId, MachineId,
+        metrics::{HealthChange, MarkerKind},
+    };
     use tokio::sync::mpsc;
 
     use super::{Harvester, Inspected, SETTLED_LIMIT, UNFINISHED_FOR_NANOS, read_resume_from};
@@ -795,6 +857,38 @@ mod tests {
             .into_iter()
             .map(|entry| entry.marker.kind)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn health_changes_are_queued_once_each_and_worded_as_the_live_read() {
+        let host = host().with_machine();
+        let mut running = host.harvester();
+        let service = [("ployz.service.id", SERVICE_ID)];
+        let mut send = |action: &str, at: i64| {
+            running
+                .harvester
+                .on_docker_event(event(action, T0 + at, &service));
+        };
+        // Started before this harvester: taken to have passed.
+        send("health_status: unhealthy", 1);
+        send("start", 2);
+        send("health_status: unhealthy", 3);
+        send("health_status: healthy", 4);
+        // A resumed stream delivers the newest event again.
+        send("health_status: healthy", 4);
+        send("health_status: unhealthy", 5);
+        send("health_status: starting", 6);
+        let health = |health| MarkerKind::Health { health };
+        assert_eq!(
+            crashes(&host),
+            [
+                health(HealthChange::Failing),
+                health(HealthChange::Unhealthy),
+                health(HealthChange::Healthy),
+                health(HealthChange::Failing),
+            ]
+        );
+        assert_eq!(host.markers(), []);
     }
 
     #[tokio::test]
@@ -2038,7 +2132,7 @@ mod tests {
             .into_iter()
             .filter_map(|(ts, kind)| match kind {
                 MarkerKind::Exit { oom, stopped, .. } => Some((ts, oom, stopped)),
-                MarkerKind::Oom | MarkerKind::Restart => None,
+                MarkerKind::Oom | MarkerKind::Restart | MarkerKind::Health { .. } => None,
             })
             .collect()
     }

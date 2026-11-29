@@ -69,12 +69,12 @@ pub(super) struct Key {
 }
 
 impl Key {
-    /// A restart has no key: nothing settles it.
+    /// A restart or a health change has no key: nothing settles it.
     pub(super) fn of(marker: &MetricMarker) -> Option<Self> {
         let kind = match marker.kind {
             MarkerKind::Exit { .. } => Kind::Exit,
             MarkerKind::Oom => Kind::Oom,
-            MarkerKind::Restart => return None,
+            MarkerKind::Restart | MarkerKind::Health { .. } => return None,
         };
         Some(Self {
             container: marker.container_id,
