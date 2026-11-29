@@ -134,7 +134,7 @@ async function seed() {
     })),
   ]);
   // Two Namespaces' Services on one Server, and another Organization's on a Machine of the same id.
-  await insert("otel_metrics_sum", ORGANIZATIONS.flatMap((org) => TIMES.flatMap((time, index) => [NAMESPACE, OTHER_NAMESPACE].flatMap((namespace) => [
+  await insert("otel_metrics_sum", ORGANIZATIONS.flatMap((org) => TIMES.flatMap((time, index) => ([NAMESPACE, OTHER_NAMESPACE] as const).flatMap((namespace) => [
     { metric: SERVICE_METRICS.memory, value: SHARED_MEMORY[namespace], monotonic: false },
     { metric: SERVICE_METRICS.cpu, value: 1000 + index * 60e9, monotonic: true },
   ].map(({ metric, value, monotonic }) => ({
