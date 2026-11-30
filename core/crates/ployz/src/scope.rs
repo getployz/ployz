@@ -290,6 +290,9 @@ pub(crate) fn acting_organization(config: &Path) -> Result<Option<Organization>,
             slug: LOCAL_ORGANIZATION.to_owned(),
         }));
     }
+    if crate::agent_login::acting() {
+        return Ok(crate::agent_login::AgentLogin::load(config)?.map(|login| login.organization));
+    }
     // ponytail: an Organization Token's Organization is only known to Cloud, so a link
     // is not checked against it; ask `GET organizations` here if tokens meet links.
     if crate::cloud::account::acts_with_token() {

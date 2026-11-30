@@ -26,11 +26,6 @@ struct Report<'a> {
 pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
-    if crate::agent_login::acting() {
-        return Err(Error::usage(
-            "ployz login --agent runs on your own login. Unset PLOYZ_LOGIN and run it again.",
-        ));
-    }
     if let Some(held) = AgentLogin::load(&config)? {
         return Err(Error::conflict(format!(
             "This computer already has an agent login, with key {}. Nothing changed.",
@@ -40,6 +35,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     }
     let store = CredentialStore::beside(&config);
     let signed_in = runtime()?.block_on(cloud::login::signed_in(&store))?;
+    let organization = signed_in.organization.clone();
     let person = Credential::Device(signed_in);
     let (made, gaps) = key::make(root, GrantKind::Agent)?;
     let code = made.code;
@@ -73,7 +69,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     }
     let login = AgentLogin {
         cloud: person.cloud().to_owned(),
-        organization: token.organization.clone(),
+        organization,
         token_id: token.id.clone(),
         token: Secret::new(token.secret),
         key: Secret::new(made.ployz_key.clone()),
@@ -91,7 +87,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
         }));
     }
     let report = Report {
-        organization: &login.organization,
+        organization: &login.organization.slug,
         key: code.to_string(),
         token: &login.token_id,
         servers: &made.servers,
@@ -100,7 +96,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
         ui::rows(&key::results(&made.servers));
         ui::stream(format_args!(
             "Logged in as an agent in {}, with key {code}.",
-            login.organization
+            login.organization.slug
         ));
         ui::note("ployz mcp, and any command run with PLOYZ_LOGIN=agent, now acts as this agent.");
     })
@@ -130,7 +126,18 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
     };
     let code = login.code()?;
     let store = CredentialStore::beside(&config);
-    let person = Credential::Device(runtime()?.block_on(cloud::login::signed_in(&store))?);
+    let signed_in = runtime()?.block_on(cloud::login::signed_in(&store))?;
+    if signed_in.cloud != login.cloud || signed_in.organization.id != login.organization.id {
+        return Err(Error::conflict(format!(
+            "This computer's agent login is in {}, and you're signed in to {}. Nothing changed.",
+            login.organization.slug, signed_in.organization.slug
+        ))
+        .hint(Hint::Next(format!(
+            "ployz org use {}",
+            login.organization.slug
+        ))));
+    }
+    let person = Credential::Device(signed_in);
     match runtime()?.block_on(cloud::account::remove_token(&person, &login.token_id)) {
         Ok(_) | Err(LoginError::UnknownCredential(_)) => {}
         Err(error) => return Err(error.into()),

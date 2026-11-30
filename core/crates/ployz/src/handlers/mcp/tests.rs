@@ -233,7 +233,7 @@ fn fixed(place: Place) -> Locate {
 fn agent_login(config: &std::path::Path, cloud: &str, token: &str, organization: &str) {
     let login = json!({
         "cloud": cloud,
-        "organization": organization,
+        "organization": { "id": format!("org_{organization}"), "slug": organization },
         "token_id": format!("tok_{organization}"),
         "token": token,
         "key": "00".repeat(32),

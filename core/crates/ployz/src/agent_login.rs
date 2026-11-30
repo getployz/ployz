@@ -12,7 +12,7 @@ use ployz_core::{DeviceCode, DeviceKey};
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::account::{Credential, TokenFrom};
-use crate::cloud::login::{LoginError, Secret};
+use crate::cloud::login::{LoginError, Organization, Secret};
 use crate::device::DeviceSigning;
 use crate::failure::Failure;
 
@@ -49,8 +49,7 @@ pub(crate) fn acting() -> bool {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct AgentLogin {
     pub(crate) cloud: String,
-    /// The Organization's slug.
-    pub(crate) organization: String,
+    pub(crate) organization: Organization,
     pub(crate) token_id: String,
     pub(crate) token: Secret,
     /// The agent key's seed, as 64 hex digits.
