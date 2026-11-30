@@ -45,7 +45,7 @@ impl Store<'_> {
     pub(crate) fn then(&self, words: &[&str]) -> Rerun {
         let then = Rerun::then(self.matches, words);
         match self.matches.get_one::<String>("why") {
-            Some(_) => then.placeholder("why", "<REASON>"),
+            Some(_) => then.placeholder("why", "REASON"),
             None => then,
         }
     }
