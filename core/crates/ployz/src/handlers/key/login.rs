@@ -104,6 +104,13 @@ pub(in crate::handlers) async fn trust_this_device(
             ));
             return Ok(step("skipped", Vec::new(), Gaps::default()));
         }
+        Err(error) if error.report().code == RpcErrorCode::Unavailable => {
+            ui::note(format_args!(
+                "{} This computer isn't approved on your servers yet; run ployz login again once one is back.",
+                error.report().message
+            ));
+            return Ok(step("unreachable", Vec::new(), Gaps::default()));
+        }
         Err(error) => return Err(error),
     };
     let Some(mut client) = client else {
