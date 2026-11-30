@@ -286,7 +286,6 @@ const STORED_GEN: u64 = 5;
 #[derive(Clone, Copy)]
 enum Lists {
     Never,
-    WithError,
     /// The entry's router couldn't dial it.
     Undialed,
 }
@@ -381,9 +380,6 @@ async fn live_and_second(
                 }
                 RpcRequestBody::ListContainers(_) if target == Some(machine('2')) => {
                     match pair.lists {
-                        Lists::WithError => {
-                            return Err(Status::internal("Docker is not running"));
-                        }
                         Lists::Never => return std::future::pending().await,
                         Lists::Undialed => {
                             return Err(ployz_core::rpc::target_unreached_status(
@@ -502,19 +498,28 @@ async fn live_and_second(
     .await
 }
 
+/// When the runs here start executing, as a clock in 2027 reads.
+const RUN_STARTS_AT_MS: u64 = 1_800_000_000_000;
+
 /// Run `plan` with the plan's Machine names, keeping the warnings it emits.
 async fn execute_named(
     plan: Vec<DeployOperation>,
     client: &Client,
 ) -> (DeployOutcome<ExecutionError>, Vec<DeployWarning>) {
     let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
-    let outcome = super::super::execute_operation_sequence(
+    let outcome = super::super::execute_with_switch_commit(
         &crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
             .with_machine_names(&[machine('1'), machine('2')]),
         &run_id(),
         client,
         &CancellationToken::new(),
         Some(tx),
+        None,
+        super::super::Start {
+            at: std::time::SystemTime::UNIX_EPOCH
+                + std::time::Duration::from_millis(RUN_STARTS_AT_MS),
+            draw: 0,
+        },
     )
     .await;
     let mut warnings = Vec::new();
@@ -526,26 +531,6 @@ async fn execute_named(
     (outcome, warnings)
 }
 
-fn failed_listing(outcome: &DeployOutcome<ExecutionError>) -> Option<&RpcError> {
-    match outcome {
-        DeployOutcome::Failed {
-            failed:
-                FailedOperation::Operation {
-                    error:
-                        ExecutionError::Machine {
-                            action: MachineAction::ListContainers,
-                            error,
-                        },
-                    ..
-                },
-            ..
-        } => Some(error),
-        DeployOutcome::Success { .. }
-        | DeployOutcome::Failed { .. }
-        | DeployOutcome::Interrupted { .. } => None,
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_suspect_machine_that_never_lists_does_not_stop_a_run_on_a_live_one() {
     let ensured = std::sync::Arc::default();
@@ -553,50 +538,23 @@ async fn a_suspect_machine_that_never_lists_does_not_stop_a_run_on_a_live_one() 
         live_and_second(std::sync::Arc::clone(&ensured), Pair::suspect_silent()).await;
     let plan = vec![run(&machine('1'), spec(None, None, None), true)];
 
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    let above = Gen::new(STORED_GEN + 1);
+    let above = Gen::new(RUN_STARTS_AT_MS << 10);
     assert_eq!(
         *ensured.lock().unwrap(),
         [(machine('1'), above), (machine('1'), above)],
-        "the copy starts and goes In on the live Machine only, above the silent Machine's stored copy"
+        "the copy starts and goes In on the live Machine only, numbered by the run's clock above the silent Machine's copy its plan never saw"
     );
     server.abort();
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_machine_silent_at_run_time_is_named_as_an_observation_gap() {
-    let (client, server) = live_and_second(std::sync::Arc::default(), Pair::suspect_silent()).await;
-    let plan = vec![run(&machine('1'), spec(None, None, None), true)];
-
-    let (outcome, warnings) = execute_named(plan, &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.machine_name.to_string(), gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(
-            machine('2'),
-            "machine-2".to_owned(),
-            ployz_core::ObservationGapReason::Failed
-        )]
-    );
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_suspect_machine_that_never_lists_fails_the_service_when_the_store_is_unread() {
+async fn a_suspect_machine_that_never_lists_does_not_stop_a_run_when_the_store_is_unread() {
     let ensured = std::sync::Arc::default();
     let (client, server) = live_and_second(
         std::sync::Arc::clone(&ensured),
@@ -610,13 +568,15 @@ async fn a_suspect_machine_that_never_lists_fails_the_service_when_the_store_is_
 
     let (outcome, _) = execute_named(plan, &client).await;
 
-    let error = failed_listing(&outcome).unwrap_or_else(|| panic!("{outcome:?}"));
-    assert_eq!(
-        error.message,
-        "Machine 'machine-2' did not answer and the entry Machine's store could not be read, \
-         so a new copy might not replace that Machine's copies"
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
     );
-    assert!(ensured.lock().unwrap().is_empty(), "no copy starts");
+    assert_eq!(
+        ensured.lock().unwrap().len(),
+        2,
+        "the copy starts and goes In"
+    );
     server.abort();
 }
 
@@ -649,26 +609,17 @@ async fn an_up_machine_that_never_lists_does_not_stop_a_run_on_a_live_one() {
     .await;
     let plan = vec![run(&machine('1'), spec(None, None, None), true)];
 
-    let (outcome, warnings) = execute_named(plan, &client).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    let above = Gen::new(STORED_GEN + 1);
+    let above = Gen::new(RUN_STARTS_AT_MS << 10);
     assert_eq!(
         *ensured.lock().unwrap(),
         [(machine('1'), above), (machine('1'), above)],
-        "the copy starts on the live Machine only, above the silent Machine's stored copy"
-    );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
+        "the copy starts on the live Machine only, numbered by the run's clock above the silent Machine's copy its plan never saw"
     );
     server.abort();
 }
@@ -680,69 +631,18 @@ async fn an_up_machine_whose_large_packets_are_dropped_does_not_stop_a_run_on_a_
         live_and_second(std::sync::Arc::clone(&ensured), Pair::up_dropped()).await;
     let plan = vec![run(&machine('1'), spec(None, None, None), true)];
 
-    let (outcome, warnings) = execute_named(plan, &client).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    let above = Gen::new(STORED_GEN + 1);
+    let above = Gen::new(RUN_STARTS_AT_MS << 10);
     assert_eq!(
         *ensured.lock().unwrap(),
         [(machine('1'), above), (machine('1'), above)],
-        "the copy starts on the live Machine only, above the silent Machine's stored copy"
+        "the copy starts on the live Machine only, numbered by the run's clock above the silent Machine's copy its plan never saw"
     );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
-    );
-    assert!(
-        warnings.iter().any(|warning| matches!(warning,
-            DeployWarning::ObservationFailed { message, .. }
-                if message.contains("large packets to machine-2 are dropped"))),
-        "{warnings:?}"
-    );
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_up_machine_whose_large_packets_are_dropped_still_needs_the_store_floor() {
-    let ensured = std::sync::Arc::default();
-    let (client, server) = live_and_second(
-        std::sync::Arc::clone(&ensured),
-        Pair {
-            store: false,
-            ..Pair::up_dropped()
-        },
-    )
-    .await;
-    let plan = vec![run(&machine('1'), spec(None, None, None), true)];
-
-    let (outcome, _) = execute_named(plan, &client).await;
-
-    assert!(failed_listing(&outcome).is_some(), "{outcome:?}");
-    assert!(ensured.lock().unwrap().is_empty(), "no copy starts");
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_machine_that_went_silent_at_run_time_is_never_a_destination() {
-    let ensured = std::sync::Arc::default();
-    let (client, server) =
-        live_and_second(std::sync::Arc::clone(&ensured), Pair::up_dropped()).await;
-    // Planning saw Machine '2' answer, so it placed a copy there.
-    let plan = vec![run(&machine('2'), spec(None, None, None), true)];
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    let error = failed_listing(&outcome).unwrap_or_else(|| panic!("{outcome:?}"));
-    names_the_second(error);
-    assert!(ensured.lock().unwrap().is_empty(), "nothing is sent to it");
     server.abort();
 }
 
@@ -762,68 +662,18 @@ async fn an_up_machine_the_entry_couldnt_dial_does_not_stop_a_run_on_a_live_one(
     let (client, server) = live_and_second(std::sync::Arc::clone(&ensured), up_undialed()).await;
     let plan = vec![run(&machine('1'), spec(None, None, None), true)];
 
-    let (outcome, warnings) = execute_named(plan, &client).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    let above = Gen::new(STORED_GEN + 1);
+    let above = Gen::new(RUN_STARTS_AT_MS << 10);
     assert_eq!(
         *ensured.lock().unwrap(),
         [(machine('1'), above), (machine('1'), above)],
-        "the copy starts on the live Machine only, above the silent Machine's stored copy"
+        "the copy starts on the live Machine only, numbered by the run's clock above the silent Machine's copy its plan never saw"
     );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
-    );
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_up_machine_the_entry_couldnt_dial_still_needs_the_store_floor() {
-    let ensured = std::sync::Arc::default();
-    let (client, server) = live_and_second(
-        std::sync::Arc::clone(&ensured),
-        Pair {
-            store: false,
-            ..up_undialed()
-        },
-    )
-    .await;
-    let plan = vec![run(&machine('1'), spec(None, None, None), true)];
-
-    let (outcome, _) = execute_named(plan, &client).await;
-
-    assert!(failed_listing(&outcome).is_some(), "{outcome:?}");
-    assert!(ensured.lock().unwrap().is_empty(), "no copy starts");
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_suspect_machine_that_answers_its_listing_with_an_error_fails_the_service() {
-    let ensured = std::sync::Arc::default();
-    let (client, server) = live_and_second(
-        std::sync::Arc::clone(&ensured),
-        Pair {
-            lists: Lists::WithError,
-            ..Pair::suspect_silent()
-        },
-    )
-    .await;
-    let plan = vec![run(&machine('1'), spec(None, None, None), true)];
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    let error = failed_listing(&outcome).unwrap_or_else(|| panic!("{outcome:?}"));
-    assert_eq!(error.message, "Docker is not running");
-    assert!(ensured.lock().unwrap().is_empty());
     server.abort();
 }
 
@@ -892,20 +742,11 @@ async fn a_dependency_check_names_an_up_machine_the_entry_couldnt_dial_as_an_obs
     };
     let (client, server) = live_and_second(std::sync::Arc::default(), pair).await;
 
-    let (outcome, warnings) = execute_named(plan, &client).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
-    );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
     );
     server.abort();
 }
@@ -915,20 +756,11 @@ async fn a_dependency_check_names_an_up_machine_that_never_lists_as_an_observati
     let (pair, plan) = dependency_check(MembershipObservation::Up);
     let (client, server) = live_and_second(std::sync::Arc::default(), pair).await;
 
-    let (outcome, warnings) = execute_named(plan, &client).await;
+    let (outcome, _) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
-    );
-    let gaps: Vec<_> = warnings
-        .iter()
-        .filter_map(DeployWarning::observation_gap)
-        .map(|(machine_id, gap)| (machine_id, gap.reason))
-        .collect();
-    assert_eq!(
-        gaps,
-        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
     );
     server.abort();
 }

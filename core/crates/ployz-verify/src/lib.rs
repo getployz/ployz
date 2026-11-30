@@ -5,7 +5,8 @@
 //! pure: `ployz_decide::issuance` and `issuance_gate` in `acme_issuance`,
 //! `ployz_decide::bound_work` in `bound_work`,
 //! `ployz_decide::bridge` and `RestartPolicy` in `bridge_notes`, `ployz_decide::github_build` in
-//! `build_handoff`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::fate` in
+//! `build_handoff`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::copy_gen` in
+//! `copy_order`, `ployz_decide::fate` in
 //! `mcp_login`, `ployz_decide::standing` in `runner_standing`, `ployz_decide::volume_root`
 //! and `volume_floor` in `volume_marks`, `plan`, `ployz_decide::volume_size` and
 //! `volume_floor` in `volume_runs`, `MachineUpgradeOutcome::is_terminal` in
@@ -26,6 +27,8 @@ mod bridge_notes;
 mod build_handoff;
 #[cfg(test)]
 mod caddy_load;
+#[cfg(test)]
+mod copy_order;
 #[cfg(test)]
 mod drain_copy;
 #[cfg(test)]

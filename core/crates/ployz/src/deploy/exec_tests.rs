@@ -18,7 +18,6 @@ use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::deploy::{DeployOutcome, FailedOperation};
 use ployz_decide::rotation::{Checked, RotationWant, in_rotation, in_rotation_refusal};
 
-use super::gens::STORED_GENS_WAIT;
 use super::*;
 use crate::deploy::cleanup::ACK_POLL;
 use crate::deploy::machine_calls::{
@@ -1278,9 +1277,8 @@ impl CopyLifecycle for Scripted {
         let unanswered = self
             .undialed
             .iter()
-            .map(|machine| (machine, true))
-            .chain(self.suspect.iter().map(|machine| (machine, false)))
-            .map(|((machine_id, name), acks_unwritten)| Unanswered {
+            .chain(&self.suspect)
+            .map(|(machine_id, name)| Unanswered {
                 name: ployz_core::MachineName::parse(*name).unwrap(),
                 failure: ployz_core::MachineFailure {
                     machine_id: *machine_id,
@@ -1290,7 +1288,6 @@ impl CopyLifecycle for Scripted {
                     ),
                 },
                 message: "tcp connect error".into(),
-                acks_unwritten,
             })
             .collect();
         Ok(Listed {
@@ -1615,8 +1612,6 @@ fn slot_key(
 mod dispatch;
 #[path = "exec_tests/flip.rs"]
 mod flip;
-#[path = "exec_tests/gen_floor.rs"]
-mod gen_floor;
 #[path = "exec_tests/health.rs"]
 mod health;
 #[path = "exec_tests/hooks.rs"]
@@ -1631,6 +1626,8 @@ mod moving;
 mod replacement;
 #[path = "exec_tests/restart.rs"]
 mod restart;
+#[path = "exec_tests/run_gen.rs"]
+mod run_gen;
 #[path = "exec_tests/silent.rs"]
 mod silent;
 #[path = "exec_tests/user_commands.rs"]

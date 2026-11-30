@@ -41,10 +41,6 @@ pub(crate) struct Unanswered {
     pub(crate) failure: MachineFailure<RpcError>,
     /// The failure as planning words it too, so their notices are one.
     pub(crate) message: String,
-    /// It reads Up but its daemon didn't answer, as while it is stopped or frozen, and
-    /// no path dropping large packets explains that: its proxy keeps serving its last
-    /// routes and nothing writes its ack.
-    pub(crate) acks_unwritten: bool,
 }
 
 impl Unanswered {
@@ -259,8 +255,6 @@ impl CopyLifecycle for Client {
                     unanswered.push(Unanswered {
                         name: machine.machine.name.clone(),
                         message: crate::deploy::unanswered_message(machine, &failure.error),
-                        acks_unwritten: machine.membership == MembershipObservation::Up
-                            && !crate::deploy::dropped_large_packets(machine, &failure.error),
                         failure,
                     });
                 }

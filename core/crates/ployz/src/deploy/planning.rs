@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ployz_core::{
-    BlockedKind, BlockedService, ContainerAction, ContainerId, CopyRotation, DataLoss,
-    DependencyCondition, DockerVolumeName, HookContainer, IngressHost, MachineId,
-    MachineObservation, MembershipObservation, Namespace, ObservedDataLoss, PlanMode,
+    BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
+    CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer, IngressHost,
+    MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss, PlanMode,
     PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec, RpcError,
     ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
     ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
@@ -132,6 +132,14 @@ pub(super) struct Facts {
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
+    /// Machines that read Up but left the Container listing unanswered with no dropped
+    /// large packets to explain it, as while a daemon is stopped or frozen: their proxy
+    /// keeps serving its last routes and nothing writes their ack, so no publish waits
+    /// on them.
+    pub(super) acks_unwritten: BTreeSet<MachineId>,
+    /// The Namespace's copy at the highest gen the snapshot listed, which every new copy
+    /// of this run is numbered above.
+    pub(super) newest_copy: Option<ContainerObservation>,
     /// The removals of copies ended runs left Pending, by operation, with each copy's
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
@@ -253,6 +261,21 @@ impl DeployPlan {
     #[cfg(test)]
     pub(super) fn with_unobserved(mut self, machines: &[MachineId]) -> Self {
         self.facts.unobserved_containers.extend(machines);
+        self
+    }
+
+    /// `machines` read Up but left the plan's listing unanswered, so they ack nothing.
+    #[cfg(test)]
+    pub(super) fn with_acks_unwritten(mut self, machines: &[MachineId]) -> Self {
+        self.facts.unobserved_containers.extend(machines);
+        self.facts.acks_unwritten.extend(machines);
+        self
+    }
+
+    /// The plan's snapshot listed `copy` as its Namespace's newest.
+    #[cfg(test)]
+    pub(super) fn with_newest_copy(mut self, copy: ContainerObservation) -> Self {
+        self.facts.newest_copy = Some(copy);
         self
     }
 }
@@ -740,6 +763,25 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .filter(|gap| gap.large_packets)
                 .map(|gap| gap.machine)
                 .collect(),
+            acks_unwritten: snapshot
+                .listing_gaps()
+                .filter(|gap| {
+                    gap.silent
+                        && !gap.large_packets
+                        && snapshot
+                            .machine(gap.machine)
+                            .is_some_and(|machine| machine.membership == MembershipObservation::Up)
+                })
+                .map(|gap| gap.machine)
+                .collect(),
+            newest_copy: snapshot
+                .containers
+                .iter()
+                .filter(|copy| {
+                    copy.kind == ContainerKind::ServiceContainer && copy.namespace == *namespace
+                })
+                .max_by_key(|copy| copy.copy_gen())
+                .cloned(),
             strays: planned.strays,
         },
     }
