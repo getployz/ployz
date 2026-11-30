@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import type { ConfigTrusted } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
-import { approvalAsks, asksApproval } from "#/modules/config-store/store-asks";
-import { gateOperation, hasApprover, needsPerson, OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { approvalAsks } from "#/modules/config-store/store-asks";
+import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
 import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { refusal } from "#/lib/refusal";
@@ -14,7 +14,7 @@ import { receiveUpload } from "#/modules/config-store/upload.server";
 import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { lacks } from "#/modules/organization/access.server";
+import { decide, denied, OWNER_OR_ADMIN, storeChange } from "#/modules/policy/decide";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
 import { readCappedBody } from "#/server/capped-body";
 import { NotFound, Validation } from "#/server/public-error";
@@ -40,7 +40,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   const caller = yield* resolveCaller(request.headers);
   if (upload !== undefined) {
     // A blob lands in no Environment: unreferenced, it's released after a day, and the Deployment that names it meets the Store's Environment check.
-    const lacking = lacks(caller, "changes:deploy", "store");
+    const lacking = denied(decide(caller, "changes:deploy", { lands: "store" }));
     if (lacking !== null) return cliRefusalResponse({ code: "forbidden", message: lacking, details: { permission: "changes:deploy" } });
     const refused = yield* receiveUpload(yield* cloudStore, caller.organization.id, decodeURIComponent(upload), request.body);
     return refused === undefined
@@ -77,7 +77,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
       return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, url: link.linked.url }));
     }
   }
-  const asks = call.operation === "write" && asksApproval(caller.via, call.command);
+  const change = call.operation === "write" ? storeChange(call.command) : null;
   // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
   const unprotect = call.operation === "write"
     ? yield* unprotectAsked(caller.organization.id, call.command).pipe(
@@ -88,12 +88,13 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (unprotect?.asked) {
     const refused = protectorOnly(caller, unprotect.place.environmentId);
     if (refused !== null) return cliRefusalResponse(refused);
-    const gated = yield* gateOperation(caller, null, unprotect.asked);
+    const gated = yield* gateOperation(caller, null, unprotect.asked, { environment: unprotect.place.environmentId });
     if (!gated.ok && gated.asksPerson !== undefined) return cliRefusalResponse(yield* proposeUnprotect(caller, unprotect.asked, unprotect.command, unprotect.place));
     if (!gated.ok) return cliRefusalResponse(gated.refusal);
   }
   // Only an agent's write asks a person; the Store still asks an owner or admin for a member's in a Protected Environment.
-  const approval: ConfigTrusted["approval"] = byAgent && asks && (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
+  const asked = byAgent && change !== null && decide(caller, change, { approver: yield* hasApprover(caller.organization.id) }).effect === "ask";
+  const approval: ConfigTrusted["approval"] = asked ? "required" : "not_required";
   // Every write here is a CLI's: a plain-text secret from one that predates sealing is refused with the update to run.
   const gate = (approval: ConfigTrusted["approval"]) => ({
     approval, asks: call.operation === "write" ? approvalAsks(caller.via, call.command) : "destroys", permissions: callerPermissions(caller),

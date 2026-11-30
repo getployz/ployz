@@ -4,13 +4,13 @@ import { Effect, Schema } from "effect";
 import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { StoreRefused } from "#/lib/refusal";
-import { type Caller, callerCan } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import { callerOrganizations } from "#/modules/identity/caller.server";
 import { emailInvite } from "#/modules/organization/invitation-mail.server";
 import { createInvite, INVITE_DAYS, listPendingInvites, revokeInvite } from "#/modules/organization/invitation.server";
-import { refusalOf } from "#/modules/organization/access.server";
+import { decide } from "#/modules/policy/decide";
 import { isLastOwner, listMembers, OWN, OWNERLESS, removeMembership, setMemberRole } from "#/modules/organization/membership.server";
-import { InviteRole, MemberRole } from "#/modules/organization/permissions";
+import { InviteRole, MemberRole, refusalFor } from "#/modules/organization/permissions";
 import { AppConfig } from "#/server/config.server";
 import { type Conflict, NotFound } from "#/server/public-error";
 
@@ -60,7 +60,7 @@ const refuse = (code: string, message: string, details: JsonValue = null) => new
  * caller manages members, and unless they are an owner when `touchesOwner` says the change makes or removes one.
  */
 const managed = Effect.fn("Members.managed")(function* (caller: Caller, selector: string, touchesOwner: (role: MemberRole) => boolean) {
-  if (!callerCan(caller, "members:manage")) return yield* refuse("forbidden", refusalOf("members:manage"));
+  if (decide({ ...caller, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
   const members = yield* listMembers(caller.organization.id);
   const wanted = selector.trim().toLowerCase();
   const named = members.filter((row) => (wanted.includes("@") ? row.email : row.name.trim()).toLowerCase() === wanted);
@@ -74,7 +74,7 @@ const managed = Effect.fn("Members.managed")(function* (caller: Caller, selector
 });
 
 const pendingInvite = Effect.fn("Members.pendingInvite")(function* (caller: Caller, selector: string) {
-  if (!callerCan(caller, "members:manage")) return yield* refuse("forbidden", refusalOf("members:manage"));
+  if (decide({ ...caller, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
   const wanted = selector.trim();
   const invites = yield* listPendingInvites(caller.organization.id);
   const found = invites.find((row) => row.id === wanted) ?? invites.find((row) => row.email === wanted.toLowerCase());
@@ -131,7 +131,7 @@ export const orgMemberInvite = defineCommand({
   output: Invited,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
-    if (!callerCan(caller, "members:manage")) return refused("forbidden", refusalOf("members:manage"));
+    if (decide({ ...caller, support: null }, "members:manage").effect !== "allow") return refused("forbidden", refusalFor("members:manage"));
     const config = yield* AppConfig;
     const invite = yield* createInvite(caller.organization.id, caller.userId, { email: input.email ?? null, role: input.role ?? "member" });
     const link = new URL(`/invite/${invite.token}`, config.app.url).toString();
@@ -241,7 +241,7 @@ export const orgInviteLs = defineCommand({
   input: Schema.Struct({}),
   output: Schema.Array(Invite),
   render: "table",
-  run: (caller) => !callerCan(caller, "members:manage") ? Effect.succeed(refused("forbidden", refusalOf("members:manage"))) : listPendingInvites(caller.organization.id).pipe(Effect.map((invites) => ({
+  run: (caller) => decide({ ...caller, support: null }, "members:manage").effect !== "allow" ? Effect.succeed(refused("forbidden", refusalFor("members:manage"))) : listPendingInvites(caller.organization.id).pipe(Effect.map((invites) => ({
     ok: true,
     output: invites.map((row) => ({
       id: row.id,

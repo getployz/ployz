@@ -97,10 +97,14 @@ const roleOf = (who: Who): PermissionRole | null => who.role ?? (who.support ===
 const grantOf = (who: Who) => who.credential?.kind === "token" ? who.credential.grant : null;
 
 /** Why a token limited to Environment `environment` (an ID) may not make a use that `lands` there, or null when it may. */
-const beyond = (environment: string | null | undefined, lands: Lands) => {
-  if (environment === null || environment === undefined || lands === "reads" || lands === "store") return false;
-  return lands === "organization" || lands.environment !== environment;
+export const beyondEnvironment = (environment: string | null | undefined, lands: Lands) => {
+  if (environment === null || environment === undefined || lands === "reads" || lands === "store") return null;
+  return lands !== "organization" && lands.environment === environment ? null : OUTSIDE_ENVIRONMENT;
 };
+
+/** Where a use in Environment `environment` (an ID) lands: the Organization when it names none. */
+export const landsIn = (environment: string | null | undefined): Lands =>
+  environment === undefined || environment === null ? "organization" : { environment };
 
 /** Whether `lands` names one Environment. */
 export const inEnvironment = (lands: Lands | undefined): lands is { readonly environment: string } =>
@@ -206,7 +210,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     place: "outside that Environment",
     source: "built-in",
     covers: isPermission,
-    holds: ({ who, action, place }) => isPermission(action) && beyond(grantOf(who)?.environment, landsOf(action, place)),
+    holds: ({ who, action, place }) => isPermission(action) && beyondEnvironment(grantOf(who)?.environment, landsOf(action, place)) !== null,
     reason: () => OUTSIDE_ENVIRONMENT,
   },
   {
@@ -218,7 +222,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     source: "built-in",
     covers: (action) => action === "environment.unprotect",
     holds: ({ who, place }) => decide(who, "environments:protect", { lands: place.lands }).effect !== "allow",
-    reason: ({ who, place }) => refusalOf(decide(who, "environments:protect", { lands: place.lands })),
+    reason: ({ who, place }) => denied(decide(who, "environments:protect", { lands: place.lands })) ?? "",
   },
   {
     id: "protected:remove",
@@ -313,9 +317,6 @@ export const BUILT_IN: ReadonlyArray<Built> = [
   CHANGE_DEFAULT,
 ];
 
-/** What a denial says. */
-const refusalOf = (decision: Decision) => decision.effect === "deny" ? decision.reason : "";
-
 const shown = ({ id, effect, action, who, place, source }: Built): Rule => ({ id, effect, action, who, place, source });
 
 /**
@@ -338,6 +339,9 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   }
   return { effect: "allow", rule: shown(allowed ?? CHANGE_DEFAULT) };
 };
+
+/** What a denial says, or null when the decision allows or asks. */
+export const denied = (decision: Decision) => decision.effect === "deny" ? decision.reason : null;
 
 /** The change a Config Store command is, or null for a write that never asks anyone. */
 export const storeChange = (command: ConfigCommand): StoreChange | null => {

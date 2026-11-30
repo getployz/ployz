@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import type { Caller } from "#/modules/identity/actor";
 import type { resolveCaller } from "#/modules/identity/caller.server";
-import { lacks } from "#/modules/organization/access.server";
+import { decide, denied } from "#/modules/policy/decide";
 import { type Gate, gateOperation } from "#/modules/operations/gate.server";
 import { type Admission, REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
 import type { OperationCall } from "#/modules/operations/operations.server";
@@ -57,7 +57,7 @@ export const personOnly = (caller: Caller, message: string) =>
 export const shellPersonOnly = (caller: Caller, message: string) => {
   const refused = personOnly(caller, message);
   if (refused !== null) return refused;
-  const lacking = lacks({ ...caller, support: null }, "servers:shell");
+  const lacking = denied(decide({ ...caller, support: null }, "servers:shell"));
   return lacking === null ? null : cliRefusalResponse({ code: "forbidden", message: lacking, details: null });
 };
 

@@ -24,10 +24,10 @@ import {
   removeServer,
   runVolume,
   setServer,
-  unheld,
-  unpermitted,
+  refusedFor,
   upgradeServer,
 } from "#/modules/operations/operations.server";
+import { landsIn } from "#/modules/policy/decide";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { Permission } from "#/modules/organization/permissions";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -107,7 +107,7 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
   const organizationId = caller.organization.id;
   const owned = (yield* owners(organizationId)).find((row) => row.namespace === namespace);
   // Which Server holds a copy is a read of its Environment, refused before any Server is looked at.
-  const refused = unheld(caller, "volumes:read", (yield* namespaceEnvironments(organizationId)).get(namespace) ?? null);
+  const refused = refusedFor(caller, "volumes:read", landsIn((yield* namespaceEnvironments(organizationId)).get(namespace) ?? null));
   if (refused !== null) return refused;
   if (owned === undefined) return noSuch("Namespace");
   const { volumes } = yield* readStore(organizationId, { query: "volumes", environment: { project: owned.project, environment: owned.environment } })
@@ -154,17 +154,17 @@ const readableNamespaces = Effect.fn("CallCloud.readableNamespaces")(function* (
   if (callerEnvironment(caller) === undefined) return { readable: null } as const;
   const owned = yield* namespaceEnvironments(caller.organization.id);
   if (namespace !== null || organizationWide) {
-    const refused = unheld(caller, permission, namespace === null ? null : owned.get(namespace) ?? null);
+    const refused = refusedFor(caller, permission, landsIn(namespace === null ? null : owned.get(namespace) ?? null));
     if (refused !== null) return { refused } as const;
   }
-  return { readable: [...owned].filter(([, environment]) => unheld(caller, permission, environment) === null).map(([namespace]) => namespace) } as const;
+  return { readable: [...owned].filter(([, environment]) => refusedFor(caller, permission, landsIn(environment)) === null).map(([namespace]) => namespace) } as const;
 });
 
 const runtimeRead = Effect.fn("CallCloud.runtimeRead")(function* (
   caller: Caller, query: CloudQuery, permission: Permission, namespace: string | null,
   { organizationWide = false, sealed = null }: { readonly organizationWide?: boolean; readonly sealed?: ReadonlyArray<string> | null } = {},
 ) {
-  const lacking = unpermitted(caller, permission);
+  const lacking = refusedFor(caller, permission, "store");
   if (lacking !== null) return lacking;
   const scope = yield* readableNamespaces(caller, permission, namespace, organizationWide);
   if (scope.refused !== undefined) return scope.refused;
@@ -177,7 +177,7 @@ const runtimeRead = Effect.fn("CallCloud.runtimeRead")(function* (
  * only in theirs.
  */
 const metricsRead = Effect.fn("CallCloud.metricsRead")(function* (caller: Caller, query: Extract<CloudQuery, { query: "metrics" }>) {
-  const lacking = unpermitted(caller, "metrics:read");
+  const lacking = refusedFor(caller, "metrics:read", "store");
   if (lacking !== null) return lacking;
   const scope = yield* readableNamespaces(caller, "metrics:read", query.subject.kind === "service" ? query.subject.namespace : null, false);
   if (scope.refused !== undefined) return scope.refused;
@@ -232,7 +232,7 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
     }
     case "servers": {
       // An Organization with no Servers yet lists none, as any empty list does; the agent's tool says how to add one.
-      const lacking = unpermitted(caller, "servers:read");
+      const lacking = refusedFor(caller, "servers:read", "store");
       if (lacking !== null) return lacking;
       if ((yield* countOrganizationMachines(organizationId)) === 0) return answer<ServersAnswer>(noServers());
       return yield* runtimeRead(caller, query, "servers:read", null);
@@ -309,7 +309,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
   });
   switch (action.action) {
     case "service": {
-      const lacking = unpermitted(caller, OPERATIONS[`service.${action.verb}`].requires);
+      const lacking = refusedFor(caller, OPERATIONS[`service.${action.verb}`].requires, "store");
       if (lacking !== null) return lacking;
       const found = yield* beforeWrite(findService(organizationId, action.environment, action.service));
       if (found === null) return noSuch("Service");
@@ -338,7 +338,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
       return yield* admitted(yield* cleanNamespace(caller, action.leftover, call), { kind: "leftover", namespace: action.leftover }, "leftover");
     case "remove_server": {
       // Before the Servers are asked what the removal loses, so a token that can't remove Servers hears why, not that they're down.
-      const refused = unheld(caller, OPERATIONS["server.remove"].requires);
+      const refused = refusedFor(caller, OPERATIONS["server.remove"].requires, "organization");
       if (refused !== null) return refused;
       const connected = yield* beforeWrite(session(organizationId));
       if (connected === null) return yield* beforeWrite(notConnected(organizationId));
@@ -360,12 +360,12 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
     case "volume": {
       // Its Environment is known only once found; the permission is known now, so a token without it never waits on Servers.
       const quickSync = action.run.run === "sync" && !action.run.full;
-      const lacking = unpermitted(caller, quickSync ? OPERATIONS["volume.sync"].requires : VOLUME_OPERATIONS[volumeRunInput(action.run, "").kind].requires);
+      const lacking = refusedFor(caller, quickSync ? OPERATIONS["volume.sync"].requires : VOLUME_OPERATIONS[volumeRunInput(action.run, "").kind].requires, "store");
       if (lacking !== null) return lacking;
       const found = yield* beforeWrite(findVolume(organizationId, action.volume));
       if (found === null) return noSuch("Volume");
       if (quickSync) {
-        const unsynced = unheld(caller, OPERATIONS["volume.sync"].requires, found.environmentId);
+        const unsynced = refusedFor(caller, OPERATIONS["volume.sync"].requires, landsIn(found.environmentId));
         if (unsynced !== null) return unsynced;
         const synced = yield* refreshMirror({ userId: caller.userId, organizationId }, found.environment, action.volume);
         if (!synced.ok) return synced;

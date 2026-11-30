@@ -1,177 +1,110 @@
-import type { ConfigCommand } from "@ployz/sdk";
-import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { approvalAsks, asksApproval } from "#/modules/config-store/store-asks";
-import { protectorOnly } from "#/modules/config-store/protected.server";
-import { type Caller, callerCan, type Credential } from "#/modules/identity/actor";
-import { presetGrant } from "#/modules/identity/token-grant";
-import type { OperationAsked } from "#/modules/operations/asked";
-import { gateOperation } from "#/modules/operations/gate.server";
-import { unheld } from "#/modules/operations/operations.server";
-import { admit, lacks, type Lands } from "#/modules/organization/access.server";
-import { type MemberRole, PERMISSIONS } from "#/modules/organization/permissions";
+import type { Caller } from "#/modules/identity/actor";
+import { presetGrant, type TokenGrant } from "#/modules/identity/token-grant";
+import { type MemberRole, PERMISSIONS, type Permission, refusalFor } from "#/modules/organization/permissions";
 import { SUPPORT_SHOWS_NONE } from "#/modules/support-access/support-access";
-import { Database } from "#/server/database.server";
-import { decide, type Decision, inEnvironment, OWNER_OR_ADMIN, storeChange } from "./decide";
+import { beyondEnvironment, decide, denied, type Lands, OWNER_OR_ADMIN, type Who } from "./decide";
 
-const HERE = "00000000-0000-4000-8000-0000000000a1";
-const THERE = "00000000-0000-4000-8000-0000000000a2";
-const organization = { id: "00000000-0000-4000-8000-000000000001", slug: "acme" };
+const SHOP_PRODUCTION = "00000000-0000-4000-8000-0000000000a1";
+const SHOP_STAGING = "00000000-0000-4000-8000-0000000000a2";
+const BLOG_STAGING = "00000000-0000-4000-8000-0000000000a3";
+const OUTSIDE = "This token can deploy only to the Environment it was made for.";
 
-const ROLES = ["owner", "admin", "member", "support", "nobody", "billing"] as const;
-const CREDENTIALS: ReadonlyArray<Credential> = [
-  { kind: "session", id: "session" },
-  { kind: "oauth", id: "grant", client: "claude" },
-  { kind: "token", id: "full", grant: presetGrant({ preset: "full" }) },
-  { kind: "token", id: "read", grant: presetGrant({ preset: "read" }) },
-  { kind: "token", id: "deploy", grant: presetGrant({ preset: "deploy", environmentId: HERE }) },
-  { kind: "token", id: "protects", grant: { permissions: ["environments:protect", "changes:deploy", "services:control"], environment: HERE } },
-];
-const VIAS = ["dashboard", "cli", "agent"] as const;
-const LANDS: ReadonlyArray<Lands> = ["reads", "store", "organization", { environment: HERE }, { environment: THERE }];
-const BOOLS = [true, false] as const;
+const member = (role: MemberRole, grant?: TokenGrant): Who => ({
+  role,
+  support: null,
+  credential: grant === undefined ? { kind: "session", id: "session" } : { kind: "token", id: "token", grant },
+});
+const SUPPORT: Who = { role: null, support: SUPPORT_SHOWS_NONE, credential: { kind: "session", id: "session" } };
 
-/** Every caller the matrix weighs: the Organization's roles, support, a stored role outside them, and no one, by every credential and surface. */
-const callers = ROLES.flatMap((role) => CREDENTIALS.flatMap((credential) => VIAS.map((via): Caller => ({
-  userId: "user-1",
-  organization,
-  credential,
-  role: role === "support" || role === "nobody" ? null : asTestDouble<MemberRole>()(role),
-  support: role === "support" ? SUPPORT_SHOWS_NONE : null,
-  via,
-}))));
+const refusal = (who: Who, permission: Permission, lands?: Lands) => denied(decide(who, permission, { lands }));
 
-const named = (caller: Caller) => `${caller.role ?? (caller.support === null ? "nobody" : "support")} ${caller.credential.id} ${caller.via}`;
+describe("decide on a permission", () => {
+  it.each(["org:read", "changes:deploy", "tokens:create", "approvals:answer"] as const)("allows every role %s", (permission) => {
+    for (const role of ["member", "admin", "owner"] as const) expect(refusal(member(role), permission)).toBeNull();
+  });
 
-/** The refusal a decision words, or null when it allows. */
-const refusal = (decision: Decision) => decision.effect === "deny" ? decision.reason : null;
+  it.each(["members:manage", "servers:add", "servers:shell", "servers:remove", "github:connect", "environments:protect"] as const)(
+    "allows admins and owners %s but not members",
+    (permission) => {
+      expect(refusal(member("member"), permission)).toBe(refusalFor(permission));
+      expect(refusal(member("admin"), permission)).toBeNull();
+      expect(refusal(member("owner"), permission)).toBeNull();
+    },
+  );
 
-/** A Database that answers who owns the Organization: a person when `approver`, else only an agent's anonymous user. */
-const owners = (approver: boolean) => {
-  const rows = [{ anonymous: !approver }];
-  const query = {
-    [Symbol.iterator]: () => Effect.succeed(rows)[Symbol.iterator](),
-    selectDistinct: () => query,
-    from: () => query,
-    innerJoin: () => query,
-    where: () => query,
-  };
-  return asTestDouble<Database["Service"]>()({ drizzle: query });
-};
+  it.each(["org:billing", "org:delete"] as const)("allows only owners %s", (permission) => {
+    expect(refusal(member("member"), permission)).toBe(refusalFor(permission));
+    expect(refusal(member("admin"), permission)).toBe(refusalFor(permission));
+    expect(refusal(member("owner"), permission)).toBeNull();
+  });
 
-describe("decide restates the permission helpers", () => {
-  it("words every permission as lacks, unheld and the Organization gate do, wherever it lands", () => {
-    for (const caller of callers) for (const permission of PERMISSIONS) for (const lands of LANDS) {
-      const decided = decide(caller, permission, { lands });
-      const at = `${named(caller)} ${permission} ${JSON.stringify(lands)}`;
-      expect(refusal(decided), at).toBe(lacks(caller, permission, lands));
-      if (lands === "organization" || inEnvironment(lands)) {
-        const old = unheld(caller, permission, inEnvironment(lands) ? lands.environment : undefined);
-        expect(refusal(decided), at).toBe(old === null ? null : old.refusal.message);
-      }
-      const grant = caller.credential.kind === "token" ? caller.credential.grant : undefined;
-      const gate = admit({
-        userId: caller.userId,
-        facts: { organization, role: caller.role, supportAllowed: caller.support !== null, supportShows: SUPPORT_SHOWS_NONE },
-        isStaff: caller.support !== null,
-        permission,
-        grant,
-        lands,
-      });
-      if (gate.kind !== "not_found") expect(refusal(decided), at).toBe(gate.kind === "forbidden" ? gate.message : null);
+  it("allows support an admin's work but not an owner's or protecting Environments", () => {
+    expect(refusal(SUPPORT, "servers:shell")).toBeNull();
+    for (const permission of ["environments:protect", "org:billing", "org:delete"] as const) {
+      expect(refusal(SUPPORT, permission)).toBe(refusalFor(permission));
     }
   });
 
-  it("answers callerCan for members, and protectorOnly in each Environment", () => {
-    for (const caller of callers) for (const permission of PERMISSIONS) {
-      expect(decide({ ...caller, support: null }, permission, { lands: "store" }).effect === "allow", named(caller)).toBe(callerCan(caller, permission));
+  it.each(["billing", "constructor", "__proto__"])("refuses a stored role outside the three (%s) without throwing", (stored) => {
+    for (const permission of PERMISSIONS) expect(refusal(member(asTestDouble<MemberRole>()(stored)), permission)).toBe(refusalFor(permission));
+  });
+
+  it("holds what a token's grant leaves of the role, and refuses the rest by the grant", () => {
+    const read = presetGrant({ preset: "read" });
+    expect(refusal(member("owner", read), "changes:deploy")).toBe("This token's grant doesn't include changes:deploy.");
+    expect(refusal(member("member", read), "servers:shell")).toBe(refusalFor("servers:shell"));
+    expect(refusal(member("owner", read), "logs:read")).toBeNull();
+  });
+
+  it("lets a Deploy token's Store write through, which the Store holds to its Environment", () => {
+    expect(refusal(member("owner", presetGrant({ preset: "deploy", environmentId: SHOP_STAGING })), "changes:deploy", "store")).toBeNull();
+  });
+
+  it("refuses a token held to an Environment a write that lands in the Organization or another Environment", () => {
+    const scoped = member("owner", { permissions: ["servers:operate", "changes:deploy", "logs:read"], environment: SHOP_STAGING });
+    expect(refusal(scoped, "servers:operate")).toBe(OUTSIDE);
+    expect(refusal(scoped, "changes:deploy", { environment: SHOP_PRODUCTION })).toBe(OUTSIDE);
+    expect(refusal(scoped, "changes:deploy", { environment: BLOG_STAGING })).toBe(OUTSIDE);
+    expect(refusal(scoped, "changes:deploy", { environment: SHOP_STAGING })).toBeNull();
+    expect(refusal(scoped, "logs:read")).toBeNull();
+    expect(refusal(member("owner", presetGrant({ preset: "full" })), "servers:operate")).toBeNull();
+  });
+
+  it("lets anything without an Environment land anywhere", () => {
+    for (const lands of ["reads", "store", "organization", { environment: SHOP_PRODUCTION }] as const) {
+      expect(beyondEnvironment(undefined, lands)).toBeNull();
     }
-    for (const caller of callers) for (const environment of [HERE, THERE, ""]) {
-      expect(refusal(decide(caller, "environments:protect", { lands: { environment } })), named(caller)).toBe(protectorOnly(caller, environment)?.message ?? null);
-    }
+    expect(beyondEnvironment(SHOP_STAGING, "reads")).toBeNull();
+    expect(beyondEnvironment(SHOP_STAGING, "organization")).toBe(OUTSIDE);
+  });
+
+  it("names owners and admins for an admin permission and owners alone for an owner one", () => {
+    expect(refusalFor("servers:add")).toBe("Only an owner or admin of this Organization can do this.");
+    expect(refusalFor("org:billing")).toBe("Only an owner of this Organization can do this.");
   });
 });
 
-const COMMANDS = [
-  { command: "publish" },
-  { command: "sync" },
-  { command: "remove" },
-  { command: "cancel" },
-  { command: "admit", admit: "deploy" },
-  { command: "admit", admit: "retry" },
-  { command: "admit", admit: "shut_down" },
-  { command: "admit", admit: "remove" },
-  { command: "admit", admit: "reapply" },
-  { command: "edit" },
-  { command: "set_environment_protected" },
-  { command: "discard" },
-].map((command) => asTestDouble<ConfigCommand>()(command));
+const caller = (role: MemberRole, via: Caller["via"]): Who => ({ ...member(role), via });
 
-describe("decide restates which Store writes ask", () => {
-  it("asks a person exactly when the CLI handler marks a write required, and how much of it", () => {
-    for (const caller of callers) for (const command of COMMANDS) for (const approver of BOOLS) {
-      // Outside a Protected Environment the Store asks nothing of a Sync or a Cancel, required or not (approval.rs
-      // move_asks and approve_cancel), so Cloud's flag on them changes nothing and decide doesn't ask.
-      const ignored = command.command === "sync" || command.command === "cancel";
-      const required = caller.via === "agent" && asksApproval(caller.via, command) && approver && !ignored;
-      const change = storeChange(command);
-      const decided = change === null ? null : decide(caller, change, { approver });
-      const at = `${named(caller)} ${JSON.stringify(command)} approver=${approver}`;
-      expect(decided?.effect === "ask", at).toBe(required);
-      if (decided?.effect === "ask") expect(decided.destroys === true ? "destroys" : "every_deploy", at).toBe(approvalAsks(caller.via, command));
-    }
-  });
-});
-
-describe("decide restates the Store's Protected cancel", () => {
-  it("refuses a member's cancel of another member's Deploy, never of their own (removal/mod.rs cancel)", () => {
-    const member: Caller = { userId: "user-1", organization, credential: { kind: "session", id: "session" }, role: "member", support: null, via: "cli" };
-    const place = { lands: { environment: HERE }, protected: true, approver: true };
-    expect(decide(member, "cancel", { ...place, guarded: true })).toMatchObject({ effect: "deny", reason: OWNER_OR_ADMIN });
-    expect(decide(member, "cancel", { ...place, guarded: false }).effect).toBe("allow");
-  });
-});
-
-const NO_EFFECTS = { effects: [] };
-const ASKS = [
-  { name: "nothing", asks: NO_EFFECTS, destroys: false },
-  { name: "effects", asks: { effects: [{ kind: "stops_service" as const, name: "web", node: `${HERE}/web`, path: "services.web" }] }, destroys: true },
-  { name: "alwaysAsks", asks: { ...NO_EFFECTS, alwaysAsks: true as const }, destroys: true },
-  { name: "asksAgents", asks: { ...NO_EFFECTS, asksAgents: true as const }, destroys: true },
-];
-
-const gated = (caller: Caller, approver: boolean, asked: OperationAsked) =>
-  Effect.runPromise(gateOperation(caller, null, asked).pipe(Effect.provideService(Database, owners(approver))));
-
-const effectOf = (old: Effect.Success<ReturnType<typeof gateOperation>>) => old.ok ? "allow" : old.asksPerson === true ? "ask" : "deny";
-
-describe("decide restates the operation gate", () => {
-  it("allows, asks or refuses an operation as gateOperation does, Protected or not", async () => {
-    for (const caller of callers) for (const isProtected of BOOLS) for (const guarded of BOOLS) for (const approver of BOOLS) for (const { name, asks, destroys } of ASKS) {
-      // As guardedVolume marks a Volume Run that interrupts what runs, for a caller who can't protect its Environment.
-      const marked = isProtected && guarded && protectorOnly(caller, HERE) !== null;
-      const asked: OperationAsked = { subject: `volume:${HERE}/data`, verb: "restore", name: "data", preview: null, ...asks, ...(marked && { protected: "production" }) };
-      const old = await gated(caller, approver, asked);
-      const decided = decide(caller, "volume.restore", { lands: { environment: HERE }, protected: isProtected, guarded, approver, destroys });
-      const at = `${named(caller)} protected=${isProtected} guarded=${guarded} approver=${approver} asks=${name}`;
-      expect(decided.effect, at).toBe(effectOf(old));
-      if (!old.ok && decided.effect === "deny") expect(decided.reason, at).toBe(old.refusal.message);
-    }
+describe("decide on a change", () => {
+  it("asks a person before an agent's Deploy, and lets a person's run", () => {
+    expect(decide(caller("member", "agent"), "deploy", { approver: true })).toMatchObject({ effect: "ask", who: "person" });
+    expect(decide(caller("member", "cli"), "deploy", { approver: true }).effect).toBe("allow");
+    expect(decide(caller("member", "agent"), "deploy", { approver: false }).effect).toBe("allow");
   });
 
-  it("refuses an unprotect to whoever can't protect the Environment, then gates it as the CLI and the sidebar do", async () => {
-    for (const caller of callers) for (const environment of [HERE, THERE]) for (const approver of BOOLS) {
-      const asked: OperationAsked = {
-        subject: `environment:${environment}`, verb: "unprotect", name: "shop/production", preview: null,
-        effects: [{ kind: "unprotects_environment", name: "production", node: environment, path: "production.protected" }],
-      };
-      const refused = protectorOnly(caller, environment);
-      const old = refused === null ? effectOf(await gated(caller, approver, asked)) : "deny";
-      const decided = decide(caller, "environment.unprotect", { lands: { environment }, protected: true, approver, destroys: true });
-      const at = `${named(caller)} ${environment} approver=${approver}`;
-      expect(decided.effect, at).toBe(old);
-      if (refused !== null) expect(refusal(decided), at).toBe(refused.message);
-    }
+  it("asks an owner or admin before a member's Deploy into a Protected Environment, and refuses the member's other writes there", () => {
+    const place = { lands: { environment: SHOP_PRODUCTION }, protected: true, approver: true };
+    expect(decide(caller("member", "cli"), "deploy", place)).toMatchObject({ effect: "ask", who: "protector" });
+    expect(decide(caller("member", "cli"), "save", place)).toMatchObject({ effect: "deny", reason: OWNER_OR_ADMIN });
+    expect(decide(caller("admin", "cli"), "deploy", place).effect).toBe("allow");
+  });
+
+  it("refuses a member's cancel of another member's Deploy in a Protected Environment, never of their own (removal/mod.rs cancel)", () => {
+    const place = { lands: { environment: SHOP_PRODUCTION }, protected: true, approver: true };
+    expect(decide(caller("member", "cli"), "cancel", { ...place, guarded: true })).toMatchObject({ effect: "deny", reason: OWNER_OR_ADMIN });
+    expect(decide(caller("member", "cli"), "cancel", { ...place, guarded: false }).effect).toBe("allow");
   });
 });

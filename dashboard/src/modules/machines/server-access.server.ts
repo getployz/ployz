@@ -3,13 +3,13 @@ import { and, eq, inArray, isNotNull, isNull, not, sql, type SQLWrapper } from "
 import { Cause, Clock, Effect, Schema } from "effect";
 import type { DialTiming, MachineId } from "@ployz/sdk";
 import type { StoreRefusal } from "#/lib/refusal";
-import { type Caller, callerCan } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import { organizationToken, session } from "#/modules/identity/tables";
 import { MANAGING_ROLES } from "#/modules/organization/permissions";
 import { member } from "#/modules/organization/tables";
 import { clusterExpectation, decryptPairingSecret, loadOrganizationConnections } from "#/modules/runtime/connections.server";
 import { dialCorrelation, dialTimingFields, nativeDialTimingFields, sampleDialTiming, shouldLogDialTiming, type DialTimingInput } from "#/modules/machines/server-access-diagnostics";
-import { lacks } from "#/modules/organization/access.server";
+import { decide, denied } from "#/modules/policy/decide";
 import { enrollmentAllocation, organizationMachine, serverAccess } from "#/modules/machines/tables";
 import { clusterRead, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { managementClientCleared, type PloyzSdkError, Ployz, RpcError, rpcErrorMessage, sdkFailureMessage } from "#/modules/runtime/ployz.server";
@@ -141,12 +141,12 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
   caller: ServerAccessCaller,
   { checkHolders }: { readonly checkHolders: boolean },
 ) {
-  const lacking = lacks({ ...caller, support: null }, "servers:shell");
+  const lacking = denied(decide({ ...caller, support: null }, "servers:shell"));
   if (lacking !== null) {
     const slug = caller.organization.slug;
     return { ok: false as const, refusal: {
       code: "forbidden",
-      message: callerCan({ role: caller.role }, "servers:shell") ? lacking : `Server access needs an admin. Ask an owner or admin of ${slug}.`,
+      message: decide({ role: caller.role, support: null }, "servers:shell").effect === "allow" ? lacking : `Server access needs an admin. Ask an owner or admin of ${slug}.`,
       details: { organization: slug },
     } satisfies StoreRefusal };
   }

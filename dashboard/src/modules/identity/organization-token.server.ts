@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
 import { and, asc, eq, gt, isNull, like, notLike, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { type Caller, callerCan, type TokenKind } from "#/modules/identity/actor";
+import { decide } from "#/modules/policy/decide";
+import type { Caller, TokenKind } from "#/modules/identity/actor";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
@@ -116,7 +117,7 @@ export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(
   if (environment === undefined) {
     return yield* new Validation({ message: `${project.name} has no Environment named ${preset.environment}.`, userFacing: true });
   }
-  if (environment.protected && !callerCan(caller, "environments:protect")) {
+  if (environment.protected && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
     return yield* new Validation({
       message: `${project.name}/${preset.environment} is Protected; only an owner or admin can make a Deploy token for it.`,
       userFacing: true,
@@ -139,7 +140,7 @@ const placesOf = Effect.fn("OrganizationToken.placesOf")(function* (organization
 /** Owners and admins reach every token in the Organization; anyone else only their own. */
 const tokensReachableBy = (caller: Caller) => {
   const inOrganization = eq(organizationToken.organizationId, caller.organization.id);
-  return callerCan(caller, "tokens:manage") ? inOrganization : and(inOrganization, eq(organizationToken.userId, caller.userId));
+  return decide({ ...caller, support: null }, "tokens:manage").effect === "allow" ? inOrganization : and(inOrganization, eq(organizationToken.userId, caller.userId));
 };
 
 /** A teammate's name as `scope` carries it: a CLI before 0.3.2 prints `scope` raw, so no control character reaches a terminal. */

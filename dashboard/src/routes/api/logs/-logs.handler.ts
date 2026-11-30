@@ -5,7 +5,7 @@ import { resolveLogFilter } from "#/modules/runtime/container-logs.server";
 import { MAX_SEARCH_LENGTH, readLogPage } from "#/modules/runtime/log-history-page.server";
 import { clickhouseEndpoint, OBSERVE_NOT_CONFIGURED } from "#/modules/observe-store/clickhouse.server";
 import { logHistoryCursor } from "#/modules/runtime/log-history.server";
-import { lacks } from "#/modules/organization/access.server";
+import { decide, denied } from "#/modules/policy/decide";
 import { environmentIdOf } from "#/modules/config-store/store-lookup.server";
 import { readCappedBody } from "#/server/capped-body";
 import { Forbidden, NotFound, Unavailable, Validation } from "#/server/public-error";
@@ -32,7 +32,7 @@ const logsReadSchema = Schema.Struct({
 export const handleLogsRead = Effect.fn("Runtime.handleLogsRead")(function* (request: Request) {
   if (request.method !== "POST") return yield* new NotFound({ message: "Not found." });
   const caller = yield* resolveCaller(request.headers);
-  const lacking = lacks(caller, "logs:read");
+  const lacking = denied(decide(caller, "logs:read"));
   if (lacking !== null) return yield* new Forbidden({ message: lacking });
   const bytes = yield* Effect.tryPromise(() => readCappedBody(request, MAX_REQUEST_BYTES)).pipe(Effect.orElseSucceed(() => null));
   const input: unknown = bytes === null ? undefined : yield* Effect.try({
@@ -48,7 +48,7 @@ export const handleLogsRead = Effect.fn("Runtime.handleLogsRead")(function* (req
   const environmentId = yield* environmentIdOf(organizationId, environment).pipe(
     Effect.mapError(() => new NotFound({ message: "Environment was not found." })),
   );
-  const outside = lacks(caller, "logs:read", { environment: environmentId });
+  const outside = denied(decide(caller, "logs:read", { lands: { environment: environmentId } }));
   if (outside !== null) return yield* new Forbidden({ message: outside });
   const filter = yield* resolveLogFilter(organizationId, {
     organizationSlug: caller.organization.slug, projectSlug: environment.project, environmentSlug: environment.environment,
