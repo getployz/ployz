@@ -66,6 +66,7 @@ struct Shared {
     run_dir: std::path::PathBuf,
     admission_lock: Arc<tokio::sync::RwLock<()>>,
     installed_work: Arc<tokio::sync::RwLock<()>>,
+    claims: Arc<super::local_machine::Claims>,
     mutation_gate: MutationGate,
     thread: Mutex<Option<thread::JoinHandle<()>>>,
     /// Live handles. Counted explicitly so exactly one drop observes being last.
@@ -128,6 +129,7 @@ impl RecordOwner {
                 run_dir,
                 admission_lock,
                 installed_work: Arc::default(),
+                claims: Arc::default(),
                 mutation_gate,
                 thread: Mutex::new(Some(thread)),
                 handles: AtomicUsize::new(1),
@@ -269,6 +271,13 @@ impl RecordOwner {
     #[must_use]
     pub(crate) fn installed_work(&self) -> Arc<tokio::sync::RwLock<()>> {
         Arc::clone(&self.shared.installed_work)
+    }
+
+    /// The create lock and the Service claims, which admitted work takes before the
+    /// admission lock.
+    #[must_use]
+    pub(crate) fn claims(&self) -> &super::local_machine::Claims {
+        &self.shared.claims
     }
 
     #[must_use]

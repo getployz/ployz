@@ -134,9 +134,7 @@ impl LocalMachine {
             + Send
             + 'static,
     {
-        let switch = self.take_switch().await;
-        self.finish_mutation(move |local| async move {
-            let _switch = switch;
+        self.finish_keys(move |local| async move {
             let containers = local.containers().cloned();
             #[cfg(test)]
             local.floor_asked.send_modify(|asked| *asked += 1);
@@ -156,7 +154,7 @@ impl LocalMachine {
     }
 
     /// The switch lock itself, checking nothing.
-    async fn take_switch(&self) -> OwnedMutexGuard<()> {
+    pub(super) async fn take_switch(&self) -> OwnedMutexGuard<()> {
         #[cfg(test)]
         self.switch_asked.send_modify(|asked| *asked += 1);
         Arc::clone(&self.switch).lock_owned().await

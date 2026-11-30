@@ -1,10 +1,12 @@
 //! The owner's half of serving rotation. A copy's rotation moves only here, along
 //! [`CopyRotation::edge`]. Each want is checked before any effect, and again under
-//! the exclusive admission turn right before the write, against the rotation this
-//! Machine recorded. Replicated rows from other Machines are read before the turn
-//! and only narrow what it does, but they lag: an Out written on another Machine is
-//! invisible here until it replicates. So `LastIn` marks its copy leaving under
-//! exclusive admission, just before the turn, then asks each remote sibling's owner, and counts a sibling only if its owner
+//! the Service's claim right before the write, against the rotation this Machine
+//! recorded. Every rotation write, start, stop and removal of the Service's copies on
+//! this Machine takes that claim, so a write waits only on its own Service's work.
+//! Replicated rows from other Machines are read before the claim and only narrow what
+//! it does, but they lag: an Out written on another Machine is invisible here until it
+//! replicates. So `LastIn` marks its copy leaving under the claim, just before the
+//! turn, then asks each remote sibling's owner, and counts a sibling only if its owner
 //! answers that it is In and not leaving. Of two Outs racing on the last two copies,
 //! each marks before it asks, so at least one sees the other's mark and refuses.
 
@@ -212,16 +214,17 @@ impl LocalMachine {
         self.write(copy, want, expect, Some(health)).await
     }
 
-    /// Starts an existing copy for an In want, as [`start_fenced`] does, holding
-    /// `switch` until the start ends.
+    /// Starts an existing copy of `service` for an In want, as [`start_fenced`] does,
+    /// holding `switch` until the start ends.
     pub(super) async fn start_routed(
         &self,
+        service: QualifiedService,
         id: ContainerId,
         run: Option<DeploymentLogId>,
         expect: Option<CopyRotation>,
         switch: Option<super::SwitchGuard>,
     ) -> Result<Option<ContainerRefusal>, Error> {
-        self.finish_mutation(move |local| async move {
+        self.finish_service(&service, move |local| async move {
             let _switch = switch;
             let containers = local.docker()?;
             local.refuse_operator_hook(&id).await?;
@@ -230,9 +233,8 @@ impl LocalMachine {
         .await
     }
 
-    /// Re-checks `want` under the exclusive turn against this Machine's record,
-    /// holding the lock `remove` takes from read to write. In is written only on a
-    /// copy that still runs.
+    /// Re-checks `want` under the Service's claim against this Machine's record, which
+    /// every removal of the copy takes too. In is written only on a copy that still runs.
     async fn write(
         &self,
         copy: CopyState,
@@ -246,15 +248,14 @@ impl LocalMachine {
         let locator = ContainerLocator::Id(id);
         let reads = self.guard_reads(&copy, &want).await?;
         let written = self
-            .finish_mutation({
+            .finish_service(&copy.service.clone(), {
                 let locator = locator.clone();
                 move |local| async move {
                     let containers = local.docker()?;
-                    // Only admitted work takes a copy away from In, so a copy read In here is
-                    // In at the turn. Adoption can give In to a copy with no record without
-                    // admission; `check` refuses if the turn finds In where this read didn't.
-                    // Marking and asking before the turn keeps the peer round trips off the
-                    // config lock that observation syncs and creates take.
+                    // Only work under this claim takes a copy away from In, so a copy read In
+                    // here is In at the turn. Adoption can give In to a copy with no record
+                    // without a claim; `check` refuses if the turn finds In where this read
+                    // didn't, and the write refuses if adoption lands after the turn's read.
                     let (_leaving, reads) = match reads {
                         GuardReads::LastIn(routed) => {
                             let recorded = containers
@@ -649,8 +650,8 @@ fn is_sibling(copy: &CopyState, observed: &ContainerObservation) -> bool {
 }
 
 /// Starts `id` for an In want with `run` and `expect` only if the want still holds
-/// against this Machine's record, read under the copy's rotation turn, so a refused
-/// In starts nothing. The caller holds the admission turn.
+/// against this Machine's record, so a refused In starts nothing. The caller holds the
+/// copy's Service claim.
 pub(super) async fn start_fenced(
     local: &crate::machine::local_machine::Checked,
     containers: &ContainerRuntime,

@@ -343,8 +343,8 @@ impl Lifecycle {
         Ok(())
     }
 
-    /// Take the lock `remove` takes and read a copy's rotation under it, so no other
-    /// rotation write or removal lands before the turn is spent.
+    /// Read a copy's rotation for a write or removal the caller decides under the copy's
+    /// Service claim.
     ///
     /// # Errors
     ///
@@ -354,14 +354,13 @@ impl Lifecycle {
         &self,
         container_id: &ContainerId,
     ) -> Result<RotationTurn<'_>, Error> {
-        let operation = self.specs.config_operation().await;
         self.observation.ensure_managed(container_id).await?;
-        let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
+        let read = self.specs.rotation(container_id).await?;
         Ok(RotationTurn {
             runtime: self,
-            operation,
             container_id: *container_id,
-            rotation,
+            rotation: read.clone().unwrap_or_default(),
+            read,
         })
     }
 
@@ -376,12 +375,7 @@ impl Lifecycle {
         container_id: &ContainerId,
         run: &ployz_core::ContainerRun,
     ) -> Result<(), Error> {
-        Ok(self
-            .specs
-            .config_operation()
-            .await
-            .set_stopped(container_id, run)
-            .await?)
+        Ok(self.specs.set_stopped(container_id, run).await?)
     }
 
     /// Report this Container as `stopping` until the returned Withdrawal drops,
@@ -391,15 +385,8 @@ impl Lifecycle {
         self.standing.withdraw(container_id)
     }
 
-    /// As [`Self::withdraw`], for a caller that holds no config lock: the mark is set
-    /// under it, so a removal that read this Container unmarked has finished first.
-    pub async fn withdraw_locked(&self, container_id: ContainerId) -> Withdrawal {
-        let _operation = self.specs.config_operation().await;
-        self.standing.withdraw(container_id)
-    }
-
     /// Mark this Container leaving until the returned guard drops, so a peer's inspect
-    /// reports it. The caller holds the Machine's exclusive admission turn.
+    /// reports it. The caller holds the copy's Service claim.
     #[must_use]
     pub fn leave(&self, container_id: ContainerId) -> Leaving {
         self.standing.leave(container_id)
@@ -697,6 +684,7 @@ impl Lifecycle {
         self.volumes
             .pin_external_drivers(&machine.id, spec, mounts)
             .await?;
+        let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&mut config_operation, spec).await?);
         let replaced = self.slot_taken(&creating).await;
         let result = self
@@ -908,24 +896,20 @@ impl Lifecycle {
             None,
         );
         let slot = super::spec_store::CreationSlot::new(namespace, kind, creation_key);
+        // One write, so a daemon killed before it leaves no record and the old copy's
+        // anonymous volumes stay.
         if let Err(error) = config_operation
-            .put(
+            .put_created(
                 &container_id,
-                Some(&slot),
+                &slot,
                 spec,
-                Some(creating.admitted.by()),
+                creating.admitted.by(),
+                replaced.as_ref(),
             )
             .await
         {
             self.remove_if_present(&container_id).await?;
             return Err(error.into());
-        }
-        // A daemon killed before this write leaves no record, so the old copy's anonymous
-        // volumes stay.
-        if let Some(replaced) = replaced {
-            config_operation
-                .record_replacement(&container_id, &replaced)
-                .await?;
         }
         Ok(ContainerCreated {
             container_id,
@@ -933,10 +917,10 @@ impl Lifecycle {
         })
     }
 
-    /// The copy whose slot this creation takes: the one the caller names, when it is a
-    /// Container of the same Service and kind on this Machine that is In or Held, so it
-    /// is what the slot routes. Read under the config lock, which every rotation write
-    /// takes. A copy this Machine can't read takes no record, so its volumes stay.
+    /// The copy whose slot this creation may take: the one the caller names, when it is a
+    /// Container of the same Service and kind on this Machine. The spec's write records it
+    /// only if it is In or Held then, so it is what the slot routes. A copy this Machine
+    /// can't read takes no record, so its volumes stay.
     async fn slot_taken(&self, creating: &Creating<'_>) -> Option<ContainerId> {
         let replaced = creating.replaces?;
         let inspected = self.observation.ensure_managed(replaced).await.ok()?;
@@ -948,8 +932,7 @@ impl Lifecycle {
             ),
             kind: creating.kind,
         };
-        let rotation = self.specs.rotation(replaced).await.ok()??;
-        (labels == new && slotted(&rotation)).then_some(*replaced)
+        (labels == new).then_some(*replaced)
     }
 
     /// The image ID `container_id` runs, as Docker resolved it when it made the Container.
@@ -1387,24 +1370,8 @@ impl Lifecycle {
         volumes: VolumeDisposal,
         force: bool,
     ) -> Result<(), Error> {
-        let mut config_operation = self.specs.config_operation().await;
-        self.remove_locked(&mut config_operation, container_id, volumes, force)
+        self.retire(container_id, How::Asked { volumes, force })
             .await
-    }
-
-    pub(super) async fn remove_locked(
-        &self,
-        config_operation: &mut super::spec_store::ConfigOperation<'_>,
-        container_id: &ContainerId,
-        volumes: VolumeDisposal,
-        force: bool,
-    ) -> Result<(), Error> {
-        self.retire(
-            config_operation,
-            container_id,
-            How::Asked { volumes, force },
-        )
-        .await
     }
 
     /// Force-remove every managed Container in `namespace`, keeping their Volumes. The
@@ -1414,7 +1381,7 @@ impl Lifecycle {
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
-        let mut config_operation = self.specs.config_operation().await;
+        let _operation = self.specs.config_operation().await;
         let managed = self
             .docker
             .labelled(vec![
@@ -1427,15 +1394,14 @@ impl Lifecycle {
                 volumes: VolumeDisposal::Keep,
                 force: true,
             };
-            self.retire(&mut config_operation, &container_id, how)
-                .await?;
+            self.retire(&container_id, how).await?;
         }
         Ok(())
     }
 
     pub async fn remove_all_managed(&self) -> Result<(), Error> {
         self.departure.begin();
-        let mut config_operation = self.specs.config_operation().await;
+        let _operation = self.specs.config_operation().await;
         // A Caddy in a holder's network goes before the holder, and a connector before
         // its Tunnel Origin, so no Container is ever left in a removed Container's
         // network.
@@ -1445,8 +1411,7 @@ impl Lifecycle {
                 .is_ok_and(|managed| Door::of(&managed.identity).is_some_and(Door::owns_netns))
         });
         for (container_id, _) in managed {
-            self.retire(&mut config_operation, &container_id, How::Departing)
-                .await?;
+            self.retire(&container_id, How::Departing).await?;
         }
         Ok(())
     }
@@ -1457,19 +1422,13 @@ impl Lifecycle {
     /// leave a Container no record describes. A Container Docker no longer has is
     /// settled only if a record of it remained, so a name that was never ours still
     /// answers not found.
-    async fn retire(
-        &self,
-        config_operation: &mut super::spec_store::ConfigOperation<'_>,
-        container_id: &ContainerId,
-        how: How,
-    ) -> Result<(), Error> {
+    async fn retire(&self, container_id: &ContainerId, how: How) -> Result<(), Error> {
         let (removed, kept) = match how {
             How::Asked { volumes, force } => {
                 match self.observation.ensure_managed(container_id).await {
                     Ok(inspected) => {
-                        let remove_volumes = self
-                            .replaced(config_operation, container_id, &inspected, volumes)
-                            .await?;
+                        let remove_volumes =
+                            self.replaced(container_id, &inspected, volumes).await?;
                         let kept = if remove_volumes {
                             Vec::new()
                         } else {
@@ -1501,9 +1460,9 @@ impl Lifecycle {
             Ok(()) => {
                 // A daemon killed before this write keeps the Volumes unrecorded, which
                 // only this Machine's record would let anything remove.
-                config_operation.remove_keeping(container_id, kept).await?;
+                self.specs.remove_keeping(container_id, kept).await?;
             }
-            Err(Error::ContainerNotFound(_)) if config_operation.remove(container_id).await? => {}
+            Err(Error::ContainerNotFound(_)) if self.specs.remove(container_id).await? => {}
             Err(error) => return Err(error),
         }
         self.forget(container_id).await;
@@ -1513,13 +1472,12 @@ impl Lifecycle {
     /// Whether `retiree`'s anonymous volumes go with it. Only when the removal names the
     /// Container it relies on, this Machine recorded when it made that Container that it
     /// takes `retiree`'s place (see [`Self::slot_taken`]), and that Container runs, In or
-    /// Held, and no stop is taking it out of routing. Read under the config lock, which
-    /// every create, removal, rotation write and stopping mark takes, so none lands
-    /// between this read and the removal. A system Container's, whose spec is the
+    /// Held, and no stop is taking it out of routing. That Container is a copy of the same
+    /// Service, whose claim the caller holds and every rotation write, removal and stopping
+    /// mark of it takes, so none lands between this read and the removal. A system Container's, whose spec is the
     /// daemon's own, go when the daemon asks.
     async fn replaced(
         &self,
-        config_operation: &mut ConfigOperation<'_>,
         retiree: &ContainerId,
         inspected: &Inspected,
         volumes: VolumeDisposal,
@@ -1532,7 +1490,7 @@ impl Lifecycle {
             }
             VolumeDisposal::ReplacedBy(named) => named,
         };
-        let Some(replacement) = config_operation.replacement(retiree).await? else {
+        let Some(replacement) = self.specs.replaced_by(retiree).await? else {
             return Ok(false);
         };
         if replacement != named
@@ -1541,7 +1499,7 @@ impl Lifecycle {
                 .specs
                 .rotation(&replacement)
                 .await?
-                .is_some_and(|rotation| slotted(&rotation))
+                .is_some_and(|rotation| super::spec_store::slotted(&rotation))
         {
             return Ok(false);
         }
@@ -1687,15 +1645,6 @@ pub(super) fn idempotent_lifecycle_result(
         Err(error) if classify(&error) == Status::Unchanged => Ok(()),
         Err(error) => Err(docker_error(container_id, error)),
     }
-}
-
-/// Whether a copy in `rotation` is what its slot routes: In, or Held by a run that may
-/// route it again.
-fn slotted(rotation: &ployz_core::CopyRotation) -> bool {
-    matches!(
-        rotation,
-        ployz_core::CopyRotation::In | ployz_core::CopyRotation::Held(_)
-    )
 }
 
 /// Whether `observed` is what a create of `spec` makes. The pull policy decides only how
@@ -2176,8 +2125,6 @@ mod tests {
             .unwrap();
         runtime
             .specs
-            .config_operation()
-            .await
             .remove(&first.container_id)
             .await
             .unwrap();
@@ -2277,8 +2224,6 @@ mod tests {
             .unwrap();
         runtime
             .specs
-            .config_operation()
-            .await
             .remove(&created.container_id)
             .await
             .unwrap();

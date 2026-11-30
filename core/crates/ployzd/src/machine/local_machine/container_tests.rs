@@ -3597,8 +3597,7 @@ mod anonymous_volumes {
             .docker()
             .unwrap()
             .lifecycle()
-            .withdraw_locked(new)
-            .await;
+            .withdraw(new);
 
         assert!(!machine.remove(old, Some(new)).await);
         machine.finish();

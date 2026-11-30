@@ -1,29 +1,37 @@
-//! Machine admission, taken only here: the in-process turn that orders admitted work,
-//! exclusive for changes and shared for image transfers, in-place updates, policy
-//! edits and the stop of a copy out of routing, then the installation guard that
-//! keeps an upgrade or `ployzd install` out. The turn always comes first, and the switch,
-//! when work takes it, before both, as [`super::switch`] sets out, so no two callers take
-//! them in different orders.
+//! Machine admission, taken only here. Each piece of work takes the claims
+//! [`ployz_decide::order::Work`] gives it, in that order: the create lock, then its
+//! Service's claim, then the access gate (the admission lock), shared for effects and
+//! exclusive for work that runs alone, then the installation guard that keeps an upgrade
+//! or `ployzd install` out. The switch, when work takes it, comes before all of them, as
+//! [`super::switch`] sets out, so no two callers take them in different orders.
+//!
+//! A rotation write, start, stop or removal holds only its own Service's claim and the
+//! gate shared, so it waits on its own Service's work and on work that runs alone, never
+//! on another Service's Docker create. Creates run one at a time under the create lock,
+//! and take their Service's claim and the gate only for the start that follows. Work that
+//! runs alone takes the create lock first, so it waits out the create under way without
+//! holding the gate, and every effect queued behind it still runs.
 //!
 //! Admitted work is detached from its RPC: a caller that stops waiting does not abandon
-//! it halfway, and the task holds its guards until the work ends. Work run through
+//! it halfway, and the task holds its claims until the work ends. Work run through
 //! [`LocalMachine::finish_shared_with_caller`] is the one exception: it learns when its
 //! caller stops waiting, and a peer image transfer not yet tagging then stops. The sweep
-//! of its staging names runs off the turn.
+//! of its staging names runs off the gate.
 //!
-//! Each turn admitted work acts under checks the caller's access once taken, against the
-//! keys as they stand, and the work acts at the scope that check found: removing a key
-//! takes the switch and its own exclusive turn, so a caller removed while its work waited
-//! is refused before any effect, and one that lost only its Device slot acts as an
-//! Operator.
+//! Each piece of admitted work checks the caller's access once its claims are taken,
+//! against the keys as they stand, and acts at the scope that check found: removing a key
+//! takes the switch, the create lock and the gate exclusive, so a caller removed while its
+//! work waited is refused before any effect, and one that lost only its Device slot acts
+//! as an Operator.
 
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
+use ployz_core::QualifiedService;
+use ployz_decide::order::{Claim, Side, Work};
 
 use super::{Checked, Error, LocalMachine};
 
 /// This Machine inside work admitted to run, which no one else can build: `finish_*` hands
-/// one to the work after the call passed admission under its turn, at the scope its caller
-/// holds then, owning the handle so the work outlives its RPC.
+/// one to the work after the call passed admission under its claims, at the scope its
+/// caller holds then, owning the handle so the work outlives its RPC.
 pub(crate) struct Admission(Checked);
 
 impl std::ops::Deref for Admission {
@@ -34,26 +42,36 @@ impl std::ops::Deref for Admission {
     }
 }
 
-/// This Machine inside work that holds the installation guard and no turn, which only
-/// [`LocalMachine::finish_installed`] makes. The work takes the turns it needs itself, so
-/// a drain inside it never holds one, and takes each through [`Installed::exclusive_turn`]
-/// or [`Installed::shared_turn`]. It reads no scope until then.
+/// This Machine inside work that holds the installation guard and no claim, which only
+/// [`LocalMachine::finish_installed`] makes. The work takes the claims it needs for each
+/// effect itself, so a drain inside it holds none, and takes each through
+/// [`Installed::exclusive_turn`] or [`Installed::service_turn`]. It reads no scope until
+/// then.
 pub(crate) struct Installed(LocalMachine);
 
-/// The exclusive admission turn, held by work [`LocalMachine::finish_installed`] runs,
-/// and this Machine serving the call at the access its caller holds under it. Only
-/// [`Installed::exclusive_turn`] makes one, so an effect that takes one never runs for a
-/// caller removed while the work waited, nor at a scope the caller lost meanwhile.
-pub(crate) struct ExclusiveTurn {
-    local: Checked,
-    _turn: OwnedRwLockWriteGuard<()>,
+/// Claims taken in [`Claim`]'s order, held until dropped.
+pub(crate) struct Claimed {
+    _held: Vec<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-/// The shared admission turn, held by work [`LocalMachine::finish_installed`] runs beside
-/// other shared work. Only [`Installed::shared_turn`] makes one, after the same check as
-/// [`ExclusiveTurn`].
-pub(crate) struct SharedTurn {
-    _turn: OwnedRwLockReadGuard<()>,
+impl super::call::Held for Claimed {}
+
+/// Every effect's claims for work that runs alone, held by work
+/// [`LocalMachine::finish_installed`] runs, and this Machine serving the call at the
+/// access its caller holds under them. Only [`Installed::exclusive_turn`] makes one, so
+/// an effect that takes one never runs for a caller removed while the work waited, nor
+/// at a scope the caller lost meanwhile.
+pub(crate) struct ExclusiveTurn {
+    local: Checked,
+    _claims: Claimed,
+}
+
+/// One Service's claim and the gate shared, held for one effect on a copy of that
+/// Service (or the gate alone, for a Container Docker no longer has), and this Machine serving the call at the access its caller holds under them.
+/// Only [`Installed::service_turn`] and [`Admission::service_turn`] make one.
+pub(crate) struct ServiceTurn {
+    local: Checked,
+    _claims: Claimed,
 }
 
 impl std::ops::Deref for Installed {
@@ -72,35 +90,73 @@ impl std::ops::Deref for ExclusiveTurn {
     }
 }
 
+impl std::ops::Deref for ServiceTurn {
+    type Target = Checked;
+
+    fn deref(&self) -> &Checked {
+        &self.local
+    }
+}
+
 impl Installed {
-    /// The exclusive admission turn, with the caller's access checked under it.
+    /// The claims of work that runs alone, with the caller's access checked under them.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
     pub(crate) async fn exclusive_turn(&self) -> Result<ExclusiveTurn, Error> {
-        let turn = self.0.unchecked_exclusive_turn().await;
+        let claims = self.0.claim_all(&Work::Whole).await;
         Ok(ExclusiveTurn {
-            local: self.0.clone().checked_under(&turn)?,
-            _turn: turn,
+            local: self.0.clone().checked_under(&claims)?,
+            _claims: claims,
         })
     }
 
-    /// The shared admission turn, with the caller's access checked under it.
+    /// `service`'s claim and the gate shared, with the caller's access checked under them.
     ///
     /// # Errors
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
-    pub(crate) async fn shared_turn(&self) -> Result<SharedTurn, Error> {
-        let turn = self.0.owner.admission_lock().read_owned().await;
-        self.0.clone().checked_under(&turn)?;
-        Ok(SharedTurn { _turn: turn })
+    pub(crate) async fn service_turn(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<ServiceTurn, Error> {
+        self.0.service_turn(service).await
+    }
+
+    /// The gate shared alone, for an effect on records of a Container Docker no longer
+    /// has, with the caller's access checked under it.
+    ///
+    /// # Errors
+    /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
+    /// caller's key.
+    pub(crate) async fn free_turn(&self) -> Result<ServiceTurn, Error> {
+        let claims = self.0.claim(Work::Free.commit()).await;
+        Ok(ServiceTurn {
+            local: self.0.clone().checked_under(&claims)?,
+            _claims: claims,
+        })
+    }
+}
+
+impl Admission {
+    /// `service`'s claim and the gate shared, for the start that follows a create, with
+    /// the caller's access checked again under them.
+    ///
+    /// # Errors
+    /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
+    /// caller's key.
+    pub(crate) async fn service_turn(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<ServiceTurn, Error> {
+        self.0.service_turn(service).await
     }
 }
 
 impl LocalMachine {
-    /// Admit work under installation exclusion only, taking no turn in Machine
-    /// admission. Builds and image ingest use it alone; admitted work adds its turn.
+    /// Admit work under installation exclusion only, taking no claim in Machine
+    /// admission. Builds and image ingest use it alone; admitted work adds its claims.
     pub(crate) fn admit_installation(&self) -> Result<crate::mutation::MutationGuard, Error> {
         self.require_management_access()?;
         Ok(self.owner.mutation_gate().try_mutation()?)
@@ -113,23 +169,67 @@ impl LocalMachine {
         F: FnOnce(Admission) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        let exclusive = self.unchecked_exclusive_turn().await;
-        self.finish_admitted(exclusive, work).await
+        let claims = self.claim_all(&Work::Whole).await;
+        self.finish_admitted(claims, work).await
     }
 
-    /// Run `work` beside other shared work, while no exclusive work runs.
+    /// Run `work`, a change to the keys this Machine trusts, alone and between switch
+    /// steps.
+    pub(super) async fn finish_keys<T, F, Fut>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = self.claim_all(&Work::Keys).await;
+        self.finish_admitted(claims, work).await
+    }
+
+    /// Run `work` on one of `service`'s copies, beside work on other Services.
+    pub(super) async fn finish_service<T, F, Fut>(
+        &self,
+        service: &QualifiedService,
+        work: F,
+    ) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = self.claim_all(&Work::Service(service.clone())).await;
+        self.finish_admitted(claims, work).await
+    }
+
+    /// Run a create of a copy of `service` under the create lock, one at a time. The work
+    /// takes `service`'s claim and the gate for its start through
+    /// [`Admission::service_turn`].
+    pub(super) async fn finish_create<T, F, Fut>(
+        &self,
+        service: &QualifiedService,
+        work: F,
+    ) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = self.claim(Work::Create(service.clone()).admit()).await;
+        self.finish_admitted(claims, work).await
+    }
+
+    /// Run `work` beside other shared work, while no work that runs alone runs.
     pub(super) async fn finish_shared<T, F, Fut>(&self, work: F) -> Result<T, Error>
     where
         T: Send + 'static,
         F: FnOnce(Admission) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        let shared = self.owner.admission_lock().read_owned().await;
-        self.finish_admitted(shared, work).await
+        let claims = self.claim_all(&Work::Free).await;
+        self.finish_admitted(claims, work).await
     }
 
     /// [`Self::finish_shared`], handing `work` a token cancelled once this call's caller
-    /// stops waiting, so work that stops on it frees its turn for the next caller.
+    /// stops waiting, so work that stops on it frees the gate for the next caller.
     pub(super) async fn finish_shared_with_caller<T, F, Fut>(&self, work: F) -> Result<T, Error>
     where
         T: Send + 'static,
@@ -141,24 +241,23 @@ impl LocalMachine {
         self.finish_shared(move |local| work(local, gone)).await
     }
 
-    async fn finish_admitted<T, F, Fut, G>(&self, turn: G, work: F) -> Result<T, Error>
+    async fn finish_admitted<T, F, Fut>(&self, claims: Claimed, work: F) -> Result<T, Error>
     where
         T: Send + 'static,
         F: FnOnce(Admission) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-        G: super::call::Held + Send + 'static,
     {
-        let local = self.clone().checked_under(&turn)?;
+        let local = self.clone().checked_under(&claims)?;
         let installation = local.admit_installation()?;
         let admission = Admission(local);
         tokio::spawn(async move {
-            let _held = (turn, installation);
+            let _held = (claims, installation);
             work(admission).await
         })
         .await?
     }
 
-    /// Run `work` holding the installation guard and no turn. The caller's access is
+    /// Run `work` holding the installation guard and no claim. The caller's access is
     /// checked now, so a removed caller drains nothing, and again under each turn the work
     /// takes, which serves the call at the scope that check finds.
     pub(super) async fn finish_installed<T, F, Fut>(&self, work: F) -> Result<T, Error>
@@ -177,23 +276,51 @@ impl LocalMachine {
         .await?
     }
 
-    /// The exclusive admission turn, checking nothing: [`Self::finish_admitted`],
-    /// [`Installed::exclusive_turn`] and [`Self::try_exclusive_installation`] check the
-    /// caller under it, and waiting for idle work acts on nothing. Work holding one
-    /// never asks for the installation guard after it, since only `finish_*` takes that.
-    async fn unchecked_exclusive_turn(&self) -> OwnedRwLockWriteGuard<()> {
-        self.owner.admission_lock().write_owned().await
+    async fn service_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+        let claims = self.claim(Work::Service(service.clone()).commit()).await;
+        Ok(ServiceTurn {
+            local: self.clone().checked_under(&claims)?,
+            _claims: claims,
+        })
     }
 
-    /// Wait until no admitted work holds a turn.
-    pub(super) async fn wait_for_admitted_work(&self) {
-        drop(self.unchecked_exclusive_turn().await);
+    /// `work`'s admission and commit claims, for work whose one effect holds both.
+    async fn claim_all(&self, work: &Work<QualifiedService>) -> Claimed {
+        self.claim(work.admit().into_iter().chain(work.commit()).collect())
+            .await
+    }
+
+    /// Take `claims`, which the decision gives in order, checking nothing. Work holding
+    /// them never asks for the installation guard after them, since only `finish_*`
+    /// takes that.
+    async fn claim(&self, claims: Vec<Claim<QualifiedService>>) -> Claimed {
+        let mut held: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::with_capacity(claims.len());
+        for claim in claims {
+            held.push(match claim {
+                Claim::Switch => Box::new(self.take_switch().await),
+                Claim::Creates => Box::new(self.owner.claims().creates().await),
+                Claim::Service(service) => Box::new(self.owner.claims().service(&service).await),
+                Claim::Gate(Side::Shared) => {
+                    Box::new(self.owner.admission_lock().read_owned().await)
+                }
+                Claim::Gate(Side::Exclusive) => {
+                    Box::new(self.owner.admission_lock().write_owned().await)
+                }
+            });
+        }
+        Claimed { _held: held }
+    }
+
+    /// Wait until no create is under way: one that has made a slot's Container has also
+    /// written its spec.
+    pub(super) async fn wait_for_creates(&self) {
+        drop(self.owner.claims().creates().await);
     }
 
     /// Release the data directory once no admitted work runs, waiting at most `within`.
-    /// Work from [`Self::finish_installed`] holds no turn between its steps, so a stop
-    /// that drops its turn before the removal that follows it would otherwise lose that
-    /// turn to this wait, and the daemon would exit with the copy stopped, not removed.
+    /// Work from [`Self::finish_installed`] holds no claim between its steps, so a stop
+    /// that drops its claims before the removal that follows it would otherwise lose them
+    /// to this wait, and the daemon would exit with the copy stopped, not removed.
     /// `None` when work still runs then: the record stays claimed until exit rather than
     /// failing that work halfway through.
     pub(crate) async fn close_when_idle(
@@ -202,27 +329,35 @@ impl LocalMachine {
     ) -> Option<Result<(), crate::machine::RecordOwnerStopped>> {
         let _idle = tokio::time::timeout(within, async {
             let installed = self.owner.installed_work().write_owned().await;
-            (installed, self.unchecked_exclusive_turn().await)
+            (installed, self.claim_all(&Work::Whole).await)
         })
         .await
         .ok()?;
         Some(self.owner.close().await)
     }
 
-    /// The exclusive turn and the installation itself, taken only when both are free now,
-    /// for an upgrade that replaces this daemon, with this Machine serving the call at the
-    /// scope its caller holds under the turn.
+    /// The claims of work that runs alone and the installation itself, taken only when
+    /// all are free now, for an upgrade that replaces this daemon, with this Machine
+    /// serving the call at the scope its caller holds under them.
     ///
     /// # Errors
-    /// Returns [`crate::mutation::Error::Busy`] when admitted work holds a turn,
+    /// Returns [`crate::mutation::Error::Busy`] when admitted work holds a claim,
     /// [`Error::ManagementRevoked`] for a revoked management client, and the gate's
     /// refusal when an installation or mutation is active.
     pub(super) fn try_exclusive_installation(&self) -> Result<ExclusiveInstallation, Error> {
-        let turn = self
+        let creates = self
+            .owner
+            .claims()
+            .try_creates()
+            .ok_or(crate::mutation::Error::Busy)?;
+        let gate = self
             .owner
             .admission_lock()
             .try_write_owned()
             .map_err(|_| crate::mutation::Error::Busy)?;
+        let turn = Claimed {
+            _held: vec![Box::new(creates), Box::new(gate)],
+        };
         let local = self.clone().checked_under(&turn)?;
         let installation = self.owner.mutation_gate().try_installation()?;
         Ok(ExclusiveInstallation {
@@ -230,6 +365,12 @@ impl LocalMachine {
             turn,
             installation,
         })
+    }
+
+    /// Wait until no admitted work holds a claim.
+    #[cfg(test)]
+    pub(crate) async fn wait_for_admitted_work(&self) {
+        drop(self.claim_all(&Work::Whole).await);
     }
 
     #[cfg(test)]
@@ -247,11 +388,11 @@ impl LocalMachine {
     }
 }
 
-/// The exclusive turn and the installation, which an upgrade holds until the worker it
-/// launches takes the installation over, and this Machine serving the call at the scope
-/// its caller holds under the turn.
+/// The claims of work that runs alone and the installation, which an upgrade holds until
+/// the worker it launches takes the installation over, and this Machine serving the call
+/// at the scope its caller holds under them.
 pub(super) struct ExclusiveInstallation {
     pub(super) local: Checked,
-    pub(super) turn: OwnedRwLockWriteGuard<()>,
+    pub(super) turn: Claimed,
     pub(super) installation: crate::mutation::InstallationGuard,
 }
