@@ -2426,13 +2426,7 @@ mod private_access {
                 store.approve_device(device).unwrap();
                 store.approve_device(kept).unwrap();
                 let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud,
-                        device.into(),
-                    )
-                    .unwrap();
+                store.stage_management_client(cloud, device.into()).unwrap();
                 store
                     .activate_management_client(
                         &crate::machine::KeyChangeHeld::for_test(),
@@ -5475,13 +5469,7 @@ mod set_volume_copy {
                 store.approve_device(device).unwrap();
                 store.approve_device(kept).unwrap();
                 let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud,
-                        device.into(),
-                    )
-                    .unwrap();
+                store.stage_management_client(cloud, device.into()).unwrap();
                 store
                     .activate_management_client(
                         &crate::machine::KeyChangeHeld::for_test(),

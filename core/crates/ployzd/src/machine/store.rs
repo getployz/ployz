@@ -963,7 +963,6 @@ impl LocalMachineStore {
     /// Returns a storage error if the updated record cannot be saved atomically.
     pub(crate) fn stage_management_client(
         &mut self,
-        _held: &KeyChangeHeld,
         label: ManagementClientLabel,
         pending: ClientKey,
     ) -> Result<(), StoreError> {
@@ -1001,6 +1000,34 @@ impl LocalMachineStore {
                 .insert(label.clone(), ManagementClientSlot::Cleared { was });
             Ok(())
         })
+    }
+
+    /// Commit a pending key for its holder's first operational RPC, after identity
+    /// verification, in a slot that accepted no key, so the write trusts the key and retires
+    /// none. Returns `false`, without a write, when the slot accepted a key, which only
+    /// [`Self::activate_management_client`] retires; `true` when the write landed or the key
+    /// is no longer pending.
+    ///
+    /// # Errors
+    /// Returns a storage error if the updated record cannot be saved atomically.
+    pub(crate) fn activate_unrotated_client(
+        &mut self,
+        remote: ClientKey,
+    ) -> Result<bool, StoreError> {
+        let Some(label) = self.record.pending_label(&remote).cloned() else {
+            return Ok(true);
+        };
+        if self.record.accepted_client(&label).is_some() {
+            return Ok(false);
+        }
+        self.commit::<_, StoreError>(|record| {
+            record.management_clients.insert(
+                label,
+                ManagementClientSlot::Live(LiveSlot::Active { accepted: remote }),
+            );
+            Ok(())
+        })?;
+        Ok(true)
     }
 
     /// Commit a pending key for its holder's first operational RPC, after identity verification.

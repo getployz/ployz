@@ -10,7 +10,10 @@
 //! on another Service's Docker create. Creates run one at a time under the create lock,
 //! and take their Service's claim and the gate only for the start that follows. Work that
 //! runs alone takes the create lock first, so it waits out the create under way without
-//! holding the gate, and every effect queued behind it still runs.
+//! holding the gate, and every effect queued behind it still runs. Membership work (a
+//! Register, a join approval, a Forget) takes the membership lock and the gate shared, so
+//! a join answers while a Deploy's creates queue, and still waits for work that runs alone
+//! and for a key change, which hold the gate exclusive.
 //!
 //! Admitted work is detached from its RPC: a caller that stops waiting does not abandon
 //! it halfway, and the task holds its claims until the work ends. Work run through
@@ -187,6 +190,18 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
+    /// Run `work`, membership work, one at a time and beside effects: it waits for work
+    /// that runs alone and a key change, never for a create.
+    pub(super) async fn finish_members<T, F, Fut>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = self.claim_all(&Work::Members).await;
+        self.finish_admitted(claims, work).await
+    }
+
     /// Run `work`, a change to the keys this Machine trusts, alone and between switch
     /// steps.
     pub(super) async fn finish_keys<T, F, Fut>(&self, work: F) -> Result<T, Error>
@@ -324,6 +339,7 @@ impl LocalMachine {
             held.push(match claim {
                 Claim::Switch => Box::new(self.take_switch().await),
                 Claim::Creates => Box::new(self.owner.claims().creates().await),
+                Claim::Members => Box::new(self.owner.claims().members().await),
                 Claim::Service(service, Side::Shared) => {
                     Box::new(self.owner.claims().service(&service).read_owned().await)
                 }
