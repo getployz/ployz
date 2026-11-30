@@ -129,6 +129,8 @@ pub(super) struct Facts {
     pub(super) retiring: BTreeSet<QualifiedService>,
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
+    /// The Machines the snapshot saw each Service's In copies on.
+    pub(super) serving: BTreeMap<QualifiedService, BTreeSet<MachineId>>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -758,6 +760,20 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             machine_names: super::progress::machine_names(snapshot),
             retiring: planned.retiring.into_iter().collect(),
             unobserved_containers: snapshot.listing_gaps().map(|gap| gap.machine).collect(),
+            serving: snapshot
+                .containers
+                .iter()
+                .filter(|copy| {
+                    copy.kind == ployz_core::ContainerKind::ServiceContainer
+                        && *copy.rotation() == ployz_core::CopyRotation::In
+                })
+                .fold(BTreeMap::new(), |mut serving, copy| {
+                    serving
+                        .entry(copy.identity())
+                        .or_insert_with(BTreeSet::new)
+                        .insert(copy.machine_id);
+                    serving
+                }),
             dropped_large_packets: snapshot
                 .listing_gaps()
                 .filter(|gap| gap.large_packets)

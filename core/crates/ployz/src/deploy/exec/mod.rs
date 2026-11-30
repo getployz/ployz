@@ -1094,8 +1094,8 @@ struct PlanFacts<'a> {
     removals: BTreeMap<usize, &'a ServiceName>,
     /// The removals of copies ended runs left Pending, with each copy's Service.
     strays: &'a BTreeMap<usize, ServiceName>,
-    /// The Machines whose proxy acks nothing, so no publish waits on them.
-    gaps: &'a BTreeSet<MachineId>,
+    operations: &'a [DeployOperation],
+    facts: &'a super::planning::Facts,
 }
 
 impl<'a> PlanFacts<'a> {
@@ -1129,8 +1129,38 @@ impl<'a> PlanFacts<'a> {
             run,
             removals,
             strays: &plan.facts().strays,
-            gaps: &plan.facts().acks_unwritten,
+            operations,
+            facts: plan.facts(),
         }
+    }
+
+    /// The Machines that can hold `service`'s copies a health wait counts: where this run
+    /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
+    fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
+        let started = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+                ) && service.namespace == *self.namespace
+                    && operation
+                        .spec()
+                        .is_some_and(|spec| spec.name == service.name)
+            })
+            .map(DeployOperation::machine_id);
+        started
+            .chain(
+                self.facts
+                    .serving
+                    .get(service)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .chain(self.facts.unobserved_containers.iter().copied())
+            .collect()
     }
 
     fn run(&self) -> &'a DeploymentLogId {
@@ -1141,7 +1171,7 @@ impl<'a> PlanFacts<'a> {
     /// publish waits on them. A Suspect Machine still turns Down, and one behind a path
     /// dropping large packets still acks.
     fn gaps(&self) -> &'a BTreeSet<MachineId> {
-        self.gaps
+        &self.facts.acks_unwritten
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {
@@ -1209,6 +1239,7 @@ async fn execute_operation<C: MachineOperations>(
             index,
             progress,
             dependency,
+            &shared.plan.holding(dependency),
             shared.plan.run(),
             cancellation,
         )
