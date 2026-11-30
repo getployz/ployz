@@ -59,6 +59,17 @@ class Enrollment(unittest.TestCase):
         result = cluster.subprocess.CompletedProcess([], 3, cluster.json.dumps(response).encode(), b"")
         self.assertEqual(cluster.enrolled(dict(name="machine-1"), result, "/evidence"), response)
 
+    def test_a_pretty_printed_result_is_read_whole(self):
+        response = dict(server=dict(machine=dict(id="m1")))
+        result = cluster.subprocess.CompletedProcess([], 0, cluster.json.dumps(response, indent=2).encode(), b"")
+        self.assertEqual(cluster.enrolled(dict(name="machine-1"), result, "/evidence"), response)
+
+    def test_a_streamed_result_is_the_last_line(self):
+        response = dict(server=dict(machine=dict(id="m1")))
+        events = b'{"phase":"installing"}\n{"phase":"joining"}\n' + cluster.json.dumps(response).encode() + b"\n"
+        result = cluster.subprocess.CompletedProcess([], 0, events, b"")
+        self.assertEqual(cluster.enrolled(dict(name="machine-1"), result, "/evidence"), response)
+
 
 
 class PublicIp(unittest.TestCase):
