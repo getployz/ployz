@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ReplicatedStore, Retry, Wake,
+        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ReplicatedStore, Wake,
         WatchPolicy,
     },
     filesystem::set_ployz_group,
@@ -312,12 +312,12 @@ where
                 settle_snapshots: true,
             }),
             refresh: WATCH_RESNAPSHOT,
-            retry: Retry::InPlace(WATCH_RETRY),
+            retry: WATCH_RETRY,
         },
         shutdown.clone(),
     );
     // The first wake is the subscriptions opening, so the first pass reads after they exist.
-    if !woke(changes.next().await)? {
+    if changes.next().await == Wake::Shutdown {
         return Ok(());
     }
     loop {
@@ -459,19 +459,9 @@ where
                 );
             }
         }
-        if !woke(changes.next().await)? {
+        if changes.next().await == Wake::Shutdown {
             return Ok(());
         }
-    }
-}
-
-/// Whether the watch woke the pass, and not shutdown. A watch that reopens in place has no
-/// error to give.
-fn woke(wake: Result<Wake, CorrosionError>) -> io::Result<bool> {
-    match wake {
-        Ok(Wake::Changed | Wake::Tick) => Ok(true),
-        Ok(Wake::Shutdown) => Ok(false),
-        Err(error) => Err(io::Error::other(error)),
     }
 }
 

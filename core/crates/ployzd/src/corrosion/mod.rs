@@ -36,7 +36,7 @@ pub(crate) use store::{
     LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard,
 };
 pub use store::{ReplicatedObservations, ReplicatedStore};
-pub(crate) use watch::{ChangeWatch, Debounce, Retry, Wake, WatchPolicy};
+pub(crate) use watch::{ChangeWatch, Debounce, Wake, WatchPolicy};
 
 use std::time::Duration;
 

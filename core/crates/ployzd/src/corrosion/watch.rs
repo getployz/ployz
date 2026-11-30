@@ -24,22 +24,15 @@ pub(crate) struct Debounce {
     pub(crate) settle_snapshots: bool,
 }
 
-/// What a watch does with a subscription that failed to open, ended or stalled.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Retry {
-    /// Reopen after this wait, and wake the reader once it has reopened.
-    InPlace(Duration),
-    /// Hand the error to the reader, which ends its own stream.
-    Surface,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WatchPolicy {
     pub(crate) debounce: Option<Debounce>,
     /// How often the reader re-reads whatever the tables do, and how soon a stalled
     /// snapshot is noticed.
     pub(crate) refresh: Duration,
-    pub(crate) retry: Retry,
+    /// How long the watch waits before it reopens subscriptions that failed to open or
+    /// ended. It wakes the reader once they have reopened.
+    pub(crate) retry: Duration,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -104,48 +97,38 @@ where
         self.refresh = interval_from_now(self.policy.refresh);
     }
 
-    /// The next reason to re-read.
-    ///
-    /// # Errors
-    ///
-    /// Under [`Retry::Surface`], the opener's error, a subscription's error, or
-    /// [`Error::SnapshotStalled`]. Under [`Retry::InPlace`] none: the watch reopens.
-    pub(crate) async fn next(&mut self) -> Result<Wake, Error> {
+    /// The next reason to re-read. A failed opening, an ended subscription or a stalled
+    /// snapshot is no error to the reader: the watch reopens in place.
+    pub(crate) async fn next(&mut self) -> Wake {
         loop {
             if self.held.is_empty() {
                 let opening = (self.open)();
                 let opened = tokio::select! {
                     biased;
-                    () = self.shutdown.cancelled() => return Ok(Wake::Shutdown),
+                    () = self.shutdown.cancelled() => return Wake::Shutdown,
                     opened = opening => opened,
                 };
                 match opened {
                     Ok(held) => {
                         self.opened(held);
-                        return Ok(Wake::Changed);
+                        return Wake::Changed;
                     }
                     Err(error) => {
-                        let Retry::InPlace(wait) = self.policy.retry else {
-                            return Err(error);
-                        };
                         tracing::warn!(
                             watch = self.name,
                             error = %ployz_core::error_chain::inline(&error),
                             "subscription failed, retrying"
                         );
-                        if !pause(&self.shutdown, wait).await {
-                            return Ok(Wake::Shutdown);
+                        if !pause(&self.shutdown, self.policy.retry).await {
+                            return Wake::Shutdown;
                         }
                         continue;
                     }
                 }
             }
             match self.wake().await {
-                Ok(wake) => return Ok(wake),
+                Ok(wake) => return wake,
                 Err(error) => {
-                    let Retry::InPlace(wait) = self.policy.retry else {
-                        return Err(error);
-                    };
                     self.held.clear();
                     tracing::warn!(
                         watch = self.name,
@@ -154,9 +137,9 @@ where
                     );
                     // A stalled stream is no failure of the opener, so it reopens at once.
                     if !matches!(error, Error::SnapshotStalled)
-                        && !pause(&self.shutdown, wait).await
+                        && !pause(&self.shutdown, self.policy.retry).await
                     {
-                        return Ok(Wake::Shutdown);
+                        return Wake::Shutdown;
                     }
                 }
             }
@@ -286,11 +269,11 @@ mod tests {
         )
     }
 
-    fn policy(retry: Retry, debounce: Option<Debounce>) -> WatchPolicy {
+    fn policy(debounce: Option<Debounce>) -> WatchPolicy {
         WatchPolicy {
             debounce,
             refresh: REFRESH,
-            retry,
+            retry: RETRY,
         }
     }
 
@@ -312,7 +295,7 @@ mod tests {
         WatchPolicy {
             debounce: Some(INGRESS_DEBOUNCE),
             refresh: INGRESS_REFRESH,
-            retry: Retry::InPlace(RETRY),
+            retry: RETRY,
         }
     }
 
@@ -384,18 +367,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_first_wake_is_the_opening_and_a_quiet_table_ticks_on_the_interval() {
         let script = Script::of([Ok(vec![quiet()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         assert_eq!(started.elapsed(), Duration::ZERO);
-        assert_eq!(changes.next().await.unwrap(), Wake::Tick);
+        assert_eq!(changes.next().await, Wake::Tick);
         assert_eq!(started.elapsed(), REFRESH);
-        assert_eq!(changes.next().await.unwrap(), Wake::Tick);
+        assert_eq!(changes.next().await, Wake::Tick);
         assert_eq!(started.elapsed(), REFRESH * 2);
         assert_eq!(script.opens(), 1);
     }
@@ -403,16 +382,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_connected_watch_does_not_report_its_opening_as_a_wake() {
         let script = Script::of([Ok(vec![quiet()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let started = Instant::now();
 
         changes.connect().await.unwrap();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Tick);
+        assert_eq!(changes.next().await, Wake::Tick);
         assert_eq!(started.elapsed(), REFRESH);
         assert_eq!(script.opens(), 1);
     }
@@ -420,11 +395,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn connect_reports_a_failed_opening_whatever_the_retry_policy() {
         let script = Script::of([Err(Error::Api("no subscriptions".into()))]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
 
         let error = changes.connect().await.unwrap_err();
 
@@ -432,38 +403,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_snapshot_still_open_at_the_tick_is_surfaced_as_a_stall() {
-        let script = Script::of([Ok(vec![quiet(), stalled()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, None),
-            CancellationToken::new(),
-        );
-        let started = Instant::now();
-
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
-        let error = changes.next().await.unwrap_err();
-
-        assert!(matches!(error, Error::SnapshotStalled), "{error}");
-        assert_eq!(
-            error.to_string(),
-            "invalid Corrosion protocol response: subscription snapshot stalled"
-        );
-        assert_eq!(started.elapsed(), REFRESH);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_stalled_snapshot_is_reopened_at_once_and_wakes_the_reader() {
         let script = Script::of([Ok(vec![stalled()]), Ok(vec![quiet()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), REFRESH, "a stall costs no retry wait");
         assert_eq!(script.opens(), 2);
@@ -472,12 +418,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn changes_on_another_table_do_not_put_off_the_stall_check() {
         let (sender, chatty) = feed();
-        let script = Script::of([Ok(vec![chatty, stalled()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, None),
-            CancellationToken::new(),
-        );
+        let script = Script::of([Ok(vec![chatty, stalled()]), Ok(vec![quiet()])]);
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let writer = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(REFRESH / 3).await;
@@ -488,13 +430,10 @@ mod tests {
         });
         let started = Instant::now();
 
-        let error = loop {
-            if let Err(error) = changes.next().await {
-                break error;
-            }
-        };
+        while script.opens() < 2 {
+            assert_eq!(changes.next().await, Wake::Changed);
+        }
 
-        assert!(matches!(error, Error::SnapshotStalled), "{error}");
         assert_eq!(started.elapsed(), REFRESH);
         writer.abort();
     }
@@ -502,15 +441,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_ended_subscription_is_reopened_after_the_retry_wait() {
         let script = Script::of([Ok(vec![closed()]), Ok(vec![quiet()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), RETRY);
         assert_eq!(script.opens(), 2);
@@ -523,54 +458,25 @@ mod tests {
             Err(Error::Api("still down".into())),
             Ok(vec![quiet()]),
         ]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), None),
-            CancellationToken::new(),
-        );
+        let mut changes = watch(&script, policy(None), CancellationToken::new());
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), RETRY * 2);
         assert_eq!(script.opens(), 3);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn surface_hands_back_a_failed_opening_and_an_ended_subscription() {
-        let script = Script::of([Err(Error::Api("down".into())), Ok(vec![closed()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, None),
-            CancellationToken::new(),
-        );
-
-        let error = changes.next().await.unwrap_err();
-        assert_eq!(error.to_string(), "Corrosion API error: down");
-
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
-        let error = changes.next().await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "invalid Corrosion protocol response: subscription stream closed"
-        );
-        assert_eq!(script.opens(), 2);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_change_wakes_the_reader_once_the_quiet_window_passes() {
         let (sender, subscription) = feed();
         let script = Script::of([Ok(vec![subscription])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, Some(DEBOUNCE)),
-            CancellationToken::new(),
-        );
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        let mut changes = watch(&script, policy(Some(DEBOUNCE)), CancellationToken::new());
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
         sender.send(Ok(Bytes::from_static(CHANGE))).unwrap();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), DEBOUNCE.quiet);
     }
@@ -579,12 +485,8 @@ mod tests {
     async fn a_steady_stream_of_changes_cannot_defer_the_wake_past_the_limit() {
         let (sender, subscription) = feed();
         let script = Script::of([Ok(vec![subscription])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::Surface, Some(DEBOUNCE)),
-            CancellationToken::new(),
-        );
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        let mut changes = watch(&script, policy(Some(DEBOUNCE)), CancellationToken::new());
+        assert_eq!(changes.next().await, Wake::Changed);
         // Faster than the quiet window, for longer than the limit.
         let writer = tokio::spawn(async move {
             for _ in 0..60 {
@@ -596,8 +498,7 @@ mod tests {
 
         let wake = tokio::time::timeout(Duration::from_millis(2900), changes.next())
             .await
-            .expect("the limit wakes the reader while writes continue")
-            .unwrap();
+            .expect("the limit wakes the reader while writes continue");
 
         assert_eq!(wake, Wake::Changed);
         assert_eq!(started.elapsed(), DEBOUNCE.limit);
@@ -609,19 +510,16 @@ mod tests {
     async fn a_snapshot_cut_short_by_the_quiet_window_is_waited_out_only_when_asked_and_only_to_the_limit()
      {
         let (sender, subscription) = feed();
-        let script = Script::of([Ok(vec![subscription])]);
+        let script = Script::of([Ok(vec![subscription]), Ok(vec![quiet()])]);
         let mut changes = watch(
             &script,
-            policy(
-                Retry::Surface,
-                Some(Debounce {
-                    settle_snapshots: true,
-                    ..DEBOUNCE
-                }),
-            ),
+            policy(Some(Debounce {
+                settle_snapshots: true,
+                ..DEBOUNCE
+            })),
             CancellationToken::new(),
         );
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
         sender.send(Ok(Bytes::from_static(CHANGE))).unwrap();
         // A snapshot begins after the change and does not end.
@@ -631,27 +529,27 @@ mod tests {
             )))
             .unwrap();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         assert_eq!(started.elapsed(), DEBOUNCE.limit);
 
-        let error = changes.next().await.unwrap_err();
-        assert!(matches!(error, Error::SnapshotStalled), "{error}");
-        assert_eq!(started.elapsed(), REFRESH);
+        assert_eq!(changes.next().await, Wake::Changed);
+        assert_eq!(
+            started.elapsed(),
+            REFRESH,
+            "the stalled snapshot reopened at the tick"
+        );
+        assert_eq!(script.opens(), 2);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_change_then_an_open_snapshot_wakes_a_watch_that_does_not_settle_after_the_quiet_window()
      {
         let script = Script::of([Ok(vec![change_then_open_snapshot()])]);
-        let mut changes = watch(
-            &script,
-            policy(Retry::InPlace(RETRY), Some(DEBOUNCE)),
-            CancellationToken::new(),
-        );
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        let mut changes = watch(&script, policy(Some(DEBOUNCE)), CancellationToken::new());
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), DEBOUNCE.quiet);
         assert_eq!(script.opens(), 1);
@@ -661,10 +559,10 @@ mod tests {
     async fn a_container_change_wakes_ingress_at_the_quiet_window_when_no_snapshot_is_open() {
         let script = Script::of([Ok(vec![one_change(), quiet(), quiet()])]);
         let mut changes = watch(&script, ingress_policy(), CancellationToken::new());
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), INGRESS_DEBOUNCE.quiet);
     }
@@ -673,10 +571,10 @@ mod tests {
     async fn an_open_snapshot_on_one_subscription_cannot_hold_ingress_past_the_limit() {
         let script = Script::of([Ok(vec![one_change(), quiet(), stalled()])]);
         let mut changes = watch(&script, ingress_policy(), CancellationToken::new());
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), INGRESS_DEBOUNCE.limit);
         assert_eq!(script.opens(), 1);
@@ -686,10 +584,10 @@ mod tests {
     async fn a_change_then_an_open_snapshot_cannot_hold_ingress_past_the_limit() {
         let script = Script::of([Ok(vec![change_then_open_snapshot()])]);
         let mut changes = watch(&script, ingress_policy(), CancellationToken::new());
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
         let started = Instant::now();
 
-        assert_eq!(changes.next().await.unwrap(), Wake::Changed);
+        assert_eq!(changes.next().await, Wake::Changed);
 
         assert_eq!(started.elapsed(), INGRESS_DEBOUNCE.limit);
         assert_eq!(script.opens(), 1);
@@ -704,7 +602,7 @@ mod tests {
         Open: FnMut() -> Opening + Send + 'static,
         Opening: Future<Output = Result<Vec<Subscription>, Error>> + Send + 'static,
     {
-        let waiting = tokio::spawn(async move { changes.next().await.unwrap() });
+        let waiting = tokio::spawn(async move { changes.next().await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         shutdown.cancel();
         waiting.await.unwrap()
@@ -717,7 +615,7 @@ mod tests {
         let opening = ChangeWatch::new(
             "test",
             std::future::pending::<Result<Vec<Subscription>, Error>>,
-            policy(Retry::InPlace(RETRY), None),
+            policy(None),
             shutdown.clone(),
         );
         assert_eq!(shut_down_during(opening, shutdown).await, Wake::Shutdown);
@@ -725,8 +623,8 @@ mod tests {
         // While waiting for a change.
         let shutdown = CancellationToken::new();
         let script = Script::of([Ok(vec![quiet()])]);
-        let mut waiting = watch(&script, policy(Retry::Surface, None), shutdown.clone());
-        assert_eq!(waiting.next().await.unwrap(), Wake::Changed);
+        let mut waiting = watch(&script, policy(None), shutdown.clone());
+        assert_eq!(waiting.next().await, Wake::Changed);
         assert_eq!(shut_down_during(waiting, shutdown).await, Wake::Shutdown);
 
         // Between a change and the end of its quiet window.
@@ -735,17 +633,14 @@ mod tests {
         let script = Script::of([Ok(vec![subscription])]);
         let mut debouncing = watch(
             &script,
-            policy(
-                Retry::Surface,
-                Some(Debounce {
-                    quiet: Duration::from_secs(5),
-                    limit: Duration::from_secs(9),
-                    settle_snapshots: false,
-                }),
-            ),
+            policy(Some(Debounce {
+                quiet: Duration::from_secs(5),
+                limit: Duration::from_secs(9),
+                settle_snapshots: false,
+            })),
             shutdown.clone(),
         );
-        assert_eq!(debouncing.next().await.unwrap(), Wake::Changed);
+        assert_eq!(debouncing.next().await, Wake::Changed);
         sender.send(Ok(Bytes::from_static(CHANGE))).unwrap();
         assert_eq!(shut_down_during(debouncing, shutdown).await, Wake::Shutdown);
 
@@ -754,7 +649,10 @@ mod tests {
         let script = Script::of([Err(Error::Api("down".into()))]);
         let retrying = watch(
             &script,
-            policy(Retry::InPlace(RETRY * 10), None),
+            WatchPolicy {
+                retry: RETRY * 10,
+                ..policy(None)
+            },
             shutdown.clone(),
         );
         assert_eq!(shut_down_during(retrying, shutdown).await, Wake::Shutdown);

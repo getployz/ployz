@@ -12,6 +12,7 @@ use tombstone::Tombstone;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+    time::Duration,
 };
 
 use futures_util::Stream;
@@ -28,9 +29,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch, Error,
-    REFRESH_INTERVAL, Retry, Statement, Subscription, Wake, WatchPolicy,
+    REFRESH_INTERVAL, Statement, Subscription, Wake, WatchPolicy,
 };
 use crate::machine::{LocalMachineBody, LocalMachineError, LocalMachineRecord, RecordOwner};
+
+/// How long Runtime Watch waits before it reopens subscriptions that failed or ended.
+const RUNTIME_WATCH_RETRY: Duration = Duration::from_secs(1);
 
 /// The Cluster's declared Doors as this replica holds them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1541,11 +1545,13 @@ impl ReplicatedStore {
 
     /// Wake when any replicated observation table changes.
     ///
-    /// The Corrosion `Change` payload is discarded; callers re-read the store.
+    /// The Corrosion `Change` payload is discarded; callers re-read the store. A
+    /// subscription that ends or stalls after the first opening is reopened in place, and
+    /// the reopening wakes the caller, so the stream itself does not fail.
     ///
     /// # Errors
     ///
-    /// Returns if a subscription cannot be opened.
+    /// Returns if the subscriptions cannot be opened the first time.
     pub(crate) async fn subscribe_runtime_watch_changes(
         &self,
     ) -> Result<impl Stream<Item = Result<(), Error>> + Send + use<>, Error> {
@@ -1559,16 +1565,15 @@ impl ReplicatedStore {
             WatchPolicy {
                 debounce: None,
                 refresh: REFRESH_INTERVAL,
-                retry: Retry::Surface,
+                retry: RUNTIME_WATCH_RETRY,
             },
             CancellationToken::new(),
         );
         changes.connect().await?;
         Ok(futures_util::stream::unfold(changes, |mut changes| async {
             match changes.next().await {
-                Ok(Wake::Changed | Wake::Tick) => Some((Ok(()), changes)),
-                Ok(Wake::Shutdown) => None,
-                Err(error) => Some((Err(error), changes)),
+                Wake::Changed | Wake::Tick => Some((Ok(()), changes)),
+                Wake::Shutdown => None,
             }
         }))
     }
