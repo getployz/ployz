@@ -198,6 +198,11 @@ pub(super) struct Bundle {
 }
 
 impl Bundle {
+    /// Steps a passkey answered elsewhere, as one bundle to hand out.
+    pub(super) fn of(steps: Vec<Signed<KeyStep>>) -> Self {
+        Self { steps }
+    }
+
     /// `changes` as the steps of one bundle `signing` signs for `cluster`, issued now.
     ///
     /// # Errors

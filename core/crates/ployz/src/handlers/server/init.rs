@@ -152,7 +152,7 @@ pub(in crate::handlers) fn init(root: &ArgMatches) -> Result<(), Error> {
                         .context(
                             "Server initialized; this computer's device isn't approved on it yet.",
                         )
-                        .hint(Hint::Next("ployz device request".to_owned()))
+                        .hint(Hint::Next("ployz login".to_owned()))
                 })?;
         crate::ui::note(format_args!(
             "Approved this computer's device {code} on {}.",

@@ -39,12 +39,6 @@ pub(crate) fn group(command: Command) -> Command {
     command.about("Approve the devices that can exec and port-forward")
 }
 
-pub(crate) fn request_command(command: Command) -> Command {
-    command
-        .about("Ask to approve this device")
-        .after_help(concat!("Examples:\n", "  ployz device request"))
-}
-
 pub(crate) fn approve_command(command: Command) -> Command {
     base(command, "Approve a device on every server")
         .after_help(concat!(
@@ -83,61 +77,6 @@ pub(crate) fn remove_command(command: Command) -> Command {
                 "The device's or passkey's code from ployz device ls, or the device's full code",
             ),
         )
-}
-
-pub(crate) fn request(root: &ArgMatches) -> Result<(), Error> {
-    let config = config_path(leaf_matches(root))?;
-    let store = CredentialStore::beside(&config);
-    let requested = runtime()?.block_on(async {
-        let credential = cloud::account::from_env(&store).await?;
-        request_at(&credential, &key::path(&config)).await
-    })?;
-    let code = requested.code;
-    ui::finish(&requested, || {
-        ui::stream(code);
-        ui::note(format_args!(
-            "Approve it from an approved device, or over SSH on a server:\n  ployz device approve {code}"
-        ));
-    })
-}
-
-/// File the key at `path` with Cloud, writing a new one there only once Cloud has filed it:
-/// a refused request must leave no key for exec and port-forward to sign with.
-async fn request_at(credential: &Credential, path: &Path) -> Result<Requested, Error> {
-    if let Some(secret) = key::load(path)? {
-        return request_with(credential, key::public(&secret)).await;
-    }
-    let secret = key::generate();
-    let requested = request_with(credential, key::public(&secret)).await?;
-    if key::store(path, &secret)? {
-        return Ok(requested);
-    }
-    // A concurrent request wrote its key first: file that one, the key exec will sign with.
-    let kept = key::load(path)?.ok_or_else(|| key::KeyError::Write {
-        path: path.to_owned(),
-        source: std::io::ErrorKind::NotFound.into(),
-    })?;
-    request_with(credential, key::public(&kept)).await
-}
-
-/// File `key` with Cloud and show the code computed here from it. A reply naming another
-/// code is refused: the approver's check only means something against the local code.
-async fn request_with(credential: &Credential, key: DeviceKey) -> Result<Requested, Error> {
-    let code = key.code();
-    let body = json!({ "key": key.to_string() });
-    let filed =
-        cloud::account::call::<Filed>(credential, Method::POST, "device-requests", Some(&body))
-            .await?;
-    if filed.code != code {
-        return Err(Error::conflict(format!(
-            "Ployz Cloud filed this device as {} but its key hashes to {code}. Nothing changed.",
-            filed.code
-        )));
-    }
-    Ok(Requested {
-        code: key.check_code(),
-        expires_at: filed.expires_at,
-    })
 }
 
 pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
@@ -427,19 +366,6 @@ fn typed_code(leaf: &ArgMatches) -> Result<DeviceCode, Error> {
     Ok(DeviceCode::parse(typed(leaf))?)
 }
 
-/// Cloud's answer to a filed request, which names the request by the key's name.
-#[derive(Deserialize)]
-struct Filed {
-    code: DeviceCode,
-    expires_at: String,
-}
-
-#[derive(Debug, Serialize)]
-struct Requested {
-    code: CheckCode,
-    expires_at: String,
-}
-
 #[derive(Deserialize)]
 struct Pending {
     key: DeviceKey,
@@ -697,7 +623,7 @@ async fn devices_on(
 }
 
 pub(super) fn request_hint() -> Hint {
-    Hint::Next("ployz device request".into())
+    Hint::Next("ployz login".into())
 }
 
 /// Daemons from before Devices, or before Device enforcement. Delete once every supported

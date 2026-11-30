@@ -192,3 +192,137 @@ fn a_key_step_for_another_cluster_is_refused() {
         }
     );
 }
+
+/// A passkey-trusted Machine, and the passkey's answer to a browser's draft trusting the
+/// Device `[3; 32]` here, as the approve page sends it: the step, with the bundle and its
+/// one assertion beside it.
+mod passkey_device {
+    use super::*;
+    use crate::authority::{PasskeyApprover, TrustedPasskey};
+
+    fn authenticator() -> Authenticator {
+        Authenticator::eddsa([9; 32])
+    }
+
+    fn trusting(authenticator: &Authenticator) -> TrustedKeys {
+        TrustedKeys::new(
+            Vec::new(),
+            vec![TrustedPasskey {
+                passkey: authenticator.passkey(),
+                approved_by: PasskeyApprover::Server,
+            }],
+            [],
+        )
+    }
+
+    fn draft() -> PasskeyDeviceDraft {
+        KeyStep::passkey_device(
+            cluster(),
+            DeviceKey::from_bytes([3; 32]),
+            vec![here()],
+            operation(),
+            (at(ISSUED), at(ISSUED + WINDOW)),
+        )
+        .unwrap()
+    }
+
+    fn sent(step: &str, bundle: &str, by: &Authenticator) -> Signed<KeyStep> {
+        let unsigned: Signed<ProposalApproval> =
+            serde_json::from_value(serde_json::json!({ "body": bundle, "signatures": [] }))
+                .unwrap();
+        let challenge = unsigned.challenge();
+        let assertion = by.answer(&Answer {
+            challenge: &challenge,
+            ..HONEST
+        });
+        serde_json::from_value(serde_json::json!({
+            "body": step,
+            "signatures": [],
+            "proposal": { "body": bundle, "signatures": [], "assertions": [assertion] },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_trusted_passkey_trusts_exactly_the_device_its_page_showed() {
+        let authenticator = authenticator();
+        let draft = draft();
+        assert_eq!(draft.code, DeviceKey::from_bytes([3; 32]).check_code());
+        let step = sent(&draft.step, &draft.bundle, &authenticator);
+        let (verified, by) = verify(&step, &facts(&trusting(&authenticator), ISSUED)).unwrap();
+        assert_eq!(by, Approver::Passkey(authenticator.passkey().code()));
+        let KeyVerified::Trust { key, .. } = verified else {
+            panic!("a trust");
+        };
+        assert_eq!(
+            *key,
+            NewKey::Device {
+                key: DeviceKey::from_bytes([3; 32])
+            }
+        );
+    }
+
+    #[test]
+    fn a_step_naming_another_device_under_the_signed_bundle_is_refused() {
+        let authenticator = authenticator();
+        let draft = draft();
+        let swapped = KeyStep::passkey_device(
+            cluster(),
+            DeviceKey::from_bytes([4; 32]),
+            vec![here()],
+            operation(),
+            (at(ISSUED), at(ISSUED + WINDOW)),
+        )
+        .unwrap();
+        let step = sent(&swapped.step, &draft.bundle, &authenticator);
+        assert!(verify(&step, &facts(&trusting(&authenticator), ISSUED)).is_err());
+    }
+
+    #[test]
+    fn a_forged_answer_is_refused() {
+        let authenticator = authenticator();
+        let draft = draft();
+        let mut step = sent(&draft.step, &draft.bundle, &authenticator);
+        let forged = sent(&draft.step, &draft.bundle, &Authenticator::eddsa([8; 32]));
+        let bundle = step.proposal.as_mut().unwrap();
+        let mut assertion = forged.proposal.unwrap().assertions.remove(0);
+        assertion.credential_id = bundle.assertions.remove(0).credential_id;
+        bundle.assertions = vec![assertion];
+        assert!(verify(&step, &facts(&trusting(&authenticator), ISSUED)).is_err());
+    }
+
+    #[test]
+    fn a_passkey_the_machine_does_not_trust_is_refused() {
+        let draft = draft();
+        let step = sent(&draft.step, &draft.bundle, &Authenticator::eddsa([8; 32]));
+        assert_eq!(
+            verify(&step, &facts(&trusting(&authenticator()), ISSUED)).unwrap_err(),
+            AuthorityRefusal::UnknownPasskey
+        );
+    }
+
+    #[test]
+    fn a_replay_after_its_window_or_to_another_machine_is_refused() {
+        let authenticator = authenticator();
+        let draft = draft();
+        let step = sent(&draft.step, &draft.bundle, &authenticator);
+        let trusted = trusting(&authenticator);
+        assert_eq!(
+            verify(&step, &facts(&trusted, ISSUED + WINDOW + 3 * 60_000)).unwrap_err(),
+            AuthorityRefusal::Expired
+        );
+        let elsewhere = KeyFacts {
+            member: KeyMember {
+                public_key: WireGuardPublicKey([8; 32]),
+                ..here()
+            },
+            ..facts(&trusted, ISSUED)
+        };
+        assert_eq!(
+            verify(&step, &elsewhere).unwrap_err(),
+            AuthorityRefusal::Mismatch {
+                field: MismatchField::ThisMachine
+            }
+        );
+    }
+}
