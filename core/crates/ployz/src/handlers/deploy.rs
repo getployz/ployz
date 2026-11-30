@@ -754,11 +754,16 @@ impl Shipped {
 /// What a Deploy that failed names to run again: `deploy` as typed, without the yes it
 /// carried, which Cloud weighs against the plan as it stands now; another command that
 /// deployed names `deploy` of the Services it named.
-fn again<'a>(store: &Store, named: &'a [&'a str]) -> progress::Again<'a> {
-    if store.command_path() == "deploy" {
-        progress::Again::Typed(Box::new(store.again().without("approval")))
-    } else {
-        progress::Again::Services(named)
+fn again<'a>(store: &Store, named: &'a [&'a str], id: &DeploymentId) -> progress::Again<'a> {
+    match store.command_path().as_str() {
+        "deploy" => progress::Again::Typed(Box::new(store.again().without("approval"))),
+        // It names no Environment of its own, so `deploy` would ship whichever this directory links.
+        "approval wait" => progress::Again::Typed(Box::new(store.then(&[
+            "deployment",
+            "redeploy",
+            id.as_str(),
+        ]))),
+        _ => progress::Again::Services(named),
     }
 }
 
@@ -910,9 +915,12 @@ pub(super) fn execute(
             .flatten()
             .map(String::as_str)
             .collect();
-        progress::completion(&view, successor.as_ref(), again(store, &named), |args| {
-            Rerun::then(matches, args)
-        })
+        progress::completion(
+            &view,
+            successor.as_ref(),
+            again(store, &named, &view.deployment.id),
+            |args| Rerun::then(matches, args),
+        )
     };
     // A run that found no upload or usable image for its Services says to upload.
     let needs_upload = matches!(
@@ -1935,12 +1943,14 @@ pub(super) fn show_hint(matches: &ArgMatches, number: u64) -> String {
     next(matches, &["deployment", "show", &number.to_string()])
 }
 
-/// `ployz deployment show` for `deployment`: by number once it queued, by ID while it waits for CI.
+/// `ployz deployment show` for `deployment`: by number once it queued, by ID while it waits for CI
+/// or when this command names no Environment, as `approval wait`, so a number would read another's.
 pub(super) fn hint_for(matches: &ArgMatches, deployment: &DeploymentSummary) -> String {
-    deployment.number.map_or_else(
-        || id_hint(&deployment.id),
-        |number| show_hint(matches, number),
-    )
+    let scoped = matches.try_get_one::<String>("env").is_ok();
+    match deployment.number {
+        Some(number) if scoped => show_hint(matches, number),
+        _ => id_hint(&deployment.id),
+    }
 }
 
 fn id_hint(id: &DeploymentId) -> String {

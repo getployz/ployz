@@ -64,6 +64,7 @@ const MACHINE = "b".repeat(32);
 const production = { project: "shop", environment: "production" };
 const page = { at: "here", ...production } as const;
 
+const LinkRefusal = Schema.Struct({ details: Schema.Struct({ proposal_id: Schema.String }) });
 const Created = Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String }) });
 const idOf = (result: ToolOutcome) =>
   Schema.decodeUnknownOption(Created)(result).pipe(Option.map((created) => created.value.proposal_id), Option.getOrElse(() => expect.fail("no proposal")));
@@ -771,9 +772,7 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     const retry: ConfigCommand = { command: "admit", admit: "retry", id: ASKED, deployment: DEPLOYMENT };
     const review = { approval: "v1:digest", effects: [], diff: { version: "v1", environment: { id: ENVIRONMENT, project: "shop", name: "production" } } };
     const linked = yield* provided(proposeStoreWrite(agent, retry, { code: "approval_required", message: "A human must approve this redeploy first.", details: review }));
-    const details = linked?.details;
-    const id = typeof details === "object" && details !== null && !Array.isArray(details) ? details["proposal_id"] : undefined;
-    if (typeof id !== "string") return expect.fail(`no link: ${JSON.stringify(linked)}`);
+    const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
     const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "session", id: BROWSER } };
     const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
     expect(yield* read).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });

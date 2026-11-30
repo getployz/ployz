@@ -87,6 +87,8 @@ impl Linked {
         match (last, lost) {
             (Stand::Admitted(deployment), _) => Ok(*deployment),
             (Stand::Denied(reason), _) => Err(StoreCallError::Stopped(denied(reason))),
+            // A person said yes: what's left is Cloud starting it, not anyone's approval.
+            (Stand::Approved, None) => Err(self.not_yet(Error::conflict(left))),
             (_, None) => Err(self.not_yet(unapproved(left))),
             (_, Some(error)) => Err(self.not_yet(Error::from(error).context(left))),
         }
