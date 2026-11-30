@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { EllipsisIcon } from "lucide-react";
 import { PloyzMark } from "../icons/ployz-logo";
 import type { DashboardNavItem, DashboardNavSection } from "./dashboard-navigation-model";
 import { buttonVariants } from "../ui/button-variants";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../ui/sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "#/lib/utils";
 
@@ -92,19 +94,47 @@ function SectionLink({ section, className }: { section: DashboardNavSection; cla
   );
 }
 
-/** Phones: the scope's places along the bottom. */
-export function PhoneTabBar({ places }: { places: DashboardNavItem[] }) {
+const tabClass = "flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring aria-[current=page]:text-foreground";
+
+/**
+ * Phones: the scope's places along the bottom, four at most so every label fits. Past four, the first three stay and
+ * More opens the rest from the bottom, with the organization's places below them; More takes the name of the open one.
+ */
+export function PhoneTabBar({ places, organization }: { places: DashboardNavItem[]; organization: DashboardNavItem[] }) {
+  const [more, setMore] = useState(false);
+  const tabs = places.length > 4 ? places.slice(0, 3) : places;
+  const rest = places.length > 4 ? [...places.slice(3), ...organization] : [];
+  const restCurrent = rest.find((place) => place.current);
+  const MoreIcon = restCurrent?.icon ?? EllipsisIcon;
   return (
     <nav aria-label="Places"
       className="flex shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)] min-wf-nav:hidden">
-      {places.map((place) => (
+      {tabs.map((place) => (
         <Link key={place.section} to={place.to} params={place.params} search={place.search}
-          activeOptions={{ exact: true }} aria-current={place.current ? "page" : undefined}
-          className="flex h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring aria-[current=page]:text-foreground">
+          activeOptions={{ exact: true }} aria-current={place.current ? "page" : undefined} className={tabClass}>
           <place.icon className="size-5" aria-hidden />
           {place.label}
         </Link>
       ))}
+      {rest.length ? (
+        <Sheet open={more} onOpenChange={setMore}>
+          <SheetTrigger aria-current={restCurrent ? "page" : undefined} className={tabClass}>
+            <MoreIcon className="size-5" aria-hidden />
+            <span className="max-w-full truncate px-1">{restCurrent?.label ?? "More"}</span>
+          </SheetTrigger>
+          <SheetContent side="bottom" showCloseButton={false} className="gap-0 rounded-t-xl p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <SheetTitle className="sr-only">More places</SheetTitle>
+            <div aria-hidden="true" className="mx-auto mb-2 h-1 w-10 shrink-0 rounded-full bg-border" />
+            {rest.map((place, index) => <Fragment key={place.section}>
+              {index === places.length - 3 && organization.length ? <div role="separator" className="mx-2 my-1 h-px bg-border" /> : null}
+              <Link to={place.to} params={place.params} search={place.search} onClick={() => setMore(false)}
+                aria-current={place.current ? "page" : undefined} className={cn(row, "h-12", rowLink)}>
+                <place.icon className="size-5 shrink-0" aria-hidden />{place.label}
+              </Link>
+            </Fragment>)}
+          </SheetContent>
+        </Sheet>
+      ) : null}
     </nav>
   );
 }

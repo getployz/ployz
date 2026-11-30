@@ -30,13 +30,13 @@ describe("dashboard navigation model", () => {
     });
   });
 
-  it("marks the organization's current place, and an Environment links back to the organization without Organization settings", () => {
+  it("marks the organization's current place, and an Environment links back to the organization and its settings", () => {
     const { places, organization: none } = createDashboardNavigation(organization, { section: "servers" });
     expect(places.filter((place) => place.current).map((place) => place.label)).toEqual(["Servers"]);
     expect(none).toEqual([]);
 
     const back = createDashboardNavigation(environment, { section: "logs" }).organization;
-    expect(back.map((place) => place.label)).not.toContain("Organization");
+    expect(back.map((place) => place.label)).toEqual(["Projects", "Servers", "Activity", "Organization"]);
     expect(back.length).toBeGreaterThan(0);
     expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
   });
