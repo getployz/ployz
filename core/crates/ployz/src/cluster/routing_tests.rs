@@ -233,7 +233,10 @@ async fn a_unary_call_goes_direct_only_on_a_full_route_and_only_to_a_target_a_fu
 
     // An Operator route is forwarded by the entry, with the target named.
     let _ = client
-        .call_shared::<op::ListMachines>(ListMachinesRequest {}, Call::once().to(&target('b')))
+        .call_shared::<op::ListMachines>(
+            ListMachinesRequest::default(),
+            Call::once().to(&target('b')),
+        )
         .await;
     assert_eq!(
         pinned.seen(),

@@ -435,7 +435,7 @@ async fn deploy(
     requested: &RequestedServiceSpec,
 ) -> ServiceId {
     let machines = client
-        .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
         .await
         .unwrap()
         .machines;
@@ -615,7 +615,7 @@ async fn wait_accepts_services(client: &mut ployz::connect::Client, id: &Machine
         "Machine's accepts_services flag",
         async || {
             let machines = client
-                .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+                .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
                 .await
                 .unwrap()
                 .machines;

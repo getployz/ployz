@@ -34,7 +34,7 @@ async fn volume_mounts_and_partial_results_stay_machine_local() {
     .await
     .unwrap();
     let machines = client
-        .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
         .await
         .unwrap()
         .machines;
