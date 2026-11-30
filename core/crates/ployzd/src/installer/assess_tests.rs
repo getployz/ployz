@@ -186,31 +186,6 @@ fn docker_without_the_containerd_store_blocks() {
     );
 }
 
-/// Without live-restore, a dockerd crash leaves `unless-stopped` Services stopped for good.
-/// Only Docker's own `false` blocks: a probe that never asked claims nothing.
-#[test]
-fn docker_with_live_restore_off_blocks() {
-    for (live_restore, expected) in [
-        (Some(false), vec!["docker_live_restore_off"]),
-        (Some(true), vec![]),
-        (None, vec![]),
-    ] {
-        let mut facts = host();
-        let DockerFacts::Present {
-            live_restore: read, ..
-        } = &mut facts.docker
-        else {
-            unreachable!()
-        };
-        *read = live_restore;
-        assert_eq!(
-            codes(&assess(&facts).blockers),
-            expected,
-            "{live_restore:?}"
-        );
-    }
-}
-
 #[test]
 fn a_docker_that_stopped_answering_blocks_with_its_error() {
     let mut facts = host();

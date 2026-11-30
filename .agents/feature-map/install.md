@@ -94,8 +94,8 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-12 Stop before changing a Docker Ployz can't use
 - **Surface:** install
-- **Reach:** on a host with Docker already installed: live-restore off; Docker < 29.2; buildx < 0.18; containerd image store off; Docker stopped; then run the install line or `ployz server add`
-- **Proof:** each stops before changing anything with its line, e.g. `Docker's live-restore is off, so your Services stay stopped if Docker crashes. Add "live-restore": true to /etc/docker/daemon.json and run sudo systemctl reload docker…`, `Docker ... is too old: Ployz needs Docker 29.2 or newer…`, `Docker isn't using the containerd image store…`, `Docker is installed but not running…`; after the fix `docker info -f '{{.LiveRestoreEnabled}}'` prints `true` and the rerun completes; a host with no Docker gets a current one installed
+- **Reach:** on a host with Docker already installed: Docker < 29.2; buildx < 0.18; containerd image store off; Docker stopped; live-restore off; then run the install line or `ployz server add`
+- **Proof:** each blocker stops before changing anything with its line, e.g. `Docker ... is too old: Ployz needs Docker 29.2 or newer…`, `Docker isn't using the containerd image store…`, `Docker is installed but not running…`; live-restore off is no blocker: the install prints `Turned on Docker's live-restore`, `/etc/docker/daemon.json` keeps its other keys beside `"live-restore": true`, running containers stay up, and `docker info -f '{{.LiveRestoreEnabled}}'` prints `true`; a host with no Docker gets a current one installed
 - **Needs:** 1 Machine (`--bare` with distro Docker installed first) · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server `--bare`
 - **Compat:** upgrade: Servers that joined before the live-restore check (#4584) can still have it off

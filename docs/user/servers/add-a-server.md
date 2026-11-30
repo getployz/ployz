@@ -486,9 +486,12 @@ images from ghcr.io.
 
 - **Operating system updates stay with you.** Ployz doesn't install them.
 - **Already running Docker?** Ployz keeps it and its settings, if it's Docker 29.2 or newer
-  with buildx 0.18 or newer, the containerd image store turned on and live-restore on. Otherwise
-  setup stops before changing anything; see
+  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup stops
+  before changing anything; see
   [The install stops while checking Docker](../troubleshooting/servers.md#the-install-stops-while-checking-docker).
+  Ployz turns on Docker's live-restore, adding `"live-restore": true` to
+  `/etc/docker/daemon.json` beside your other settings and reloading Docker, so containers keep
+  running when Docker restarts or crashes. The reload doesn't stop running containers.
   Keep Docker's default iptables firewall. Ployz
   [keeps unsigned containers away from databases](../services/private-networking.md#who-can-reach-a-service-that-holds-a-volume)
   with rules in Docker's `DOCKER-USER` chain, so don't add your own iptables rules that accept
