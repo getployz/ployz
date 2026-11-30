@@ -73,9 +73,13 @@ pub(super) async fn wait_direct_participating(
         MACHINE_START_WAIT,
         ConnectError::is_start_retryable,
         async |joining| {
-            let mut client = joining.unanswered(connect_direct(matches, connection).await)?;
-            check_listed(&mut client, joining).await?;
-            Ok(client)
+            let attempt = async {
+                let mut client = connect_direct(matches, connection).await?;
+                check_listed(&mut client, joining).await?;
+                Ok(client)
+            }
+            .await;
+            joining.attempted(attempt)
         },
     )
     .await

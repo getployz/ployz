@@ -1263,11 +1263,14 @@ async fn wait_phase(
         ConnectError::is_start_retryable,
         async |joining| {
             if let Awaited::Enrolled { id, via } = awaited {
-                let mut client = joining.unanswered(
-                    machine::connect_direct_within(plan.reach().ssh_timeout(), via).await,
-                )?;
-                check_enrolled(&mut client, id, joining).await?;
-                return Ok(client);
+                let attempt = async {
+                    let mut client =
+                        machine::connect_direct_within(plan.reach().ssh_timeout(), via).await?;
+                    check_enrolled(&mut client, id, joining).await?;
+                    Ok(client)
+                }
+                .await;
+                return joining.attempted(attempt);
             }
             let mut client = dial(plan).await?;
             let details = client
@@ -1299,20 +1302,19 @@ async fn check_enrolled(
     expected: ployz_core::MachineId,
     joining: &mut machine::Joining,
 ) -> Result<(), ConnectError> {
-    let details = joining.unanswered(
-        client
-            .call::<op::Inspect>(
-                InspectRequest::default(),
-                Call::once().within(Deadline::SetupRead),
-            )
-            .await,
-    )?;
+    let details = client
+        .call::<op::Inspect>(
+            InspectRequest::default(),
+            Call::once().within(Deadline::SetupRead),
+        )
+        .await?;
     let reached = details.machine.map_or(details.id, |machine| machine.id);
     if reached != expected {
         return Err(ConnectError::Attempt(
             format!("reached Machine {reached}, not the enrolled Machine {expected}").into(),
         ));
     }
+    joining.seen(&details.phase);
     machine::check_listed(client, joining).await
 }
 

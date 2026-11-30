@@ -49,9 +49,9 @@ flag that shapes the server too, such as `--storage`, `--label-add` or `--accept
 finishes, the server shows on the **Servers** page, ready for builds, services and web traffic. If
 it doesn't show up, see [Troubleshooting servers](../troubleshooting/servers.md).
 
-While the server joins, the line prints `Waiting for the Server's daemon to start…`, since the
-Ployz daemon restarts once after it enrolls, then `Catching up with your other Servers…`, which
-usually takes under a minute. If it is still catching up after a minute, the line says so
+While the server joins, the line prints `Waiting for the Server's daemon to start…` if it
+catches the Ployz daemon restarting after it enrolls, and `Catching up with your other Servers…`
+while the server catches up, which usually takes under a minute. If it is still catching up after a minute, the line says so
 and names UDP 51820, which your servers use to reach each other. The wait gives up after 5
 minutes.
 
