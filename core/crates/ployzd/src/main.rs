@@ -123,7 +123,7 @@ struct InstallArgs {
     #[arg(long, value_name = "USER")]
     group_user: Option<String>,
     /// Install from the release `ployz` staged here (the daemon archive, `checksums.txt` and
-    /// its signature) instead of downloading it. Other releases' `ployz` pass it.
+    /// its signature) instead of downloading it. `ployz` passes it to its own release's daemon.
     #[arg(long, hide = true, value_name = "DIR")]
     release_dir: Option<PathBuf>,
     /// Print what this host is and what blocks Ployz on it, without changing anything.
