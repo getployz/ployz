@@ -46,7 +46,7 @@ doesn't check that a server has room for them, so leave some headroom.
 
    A replica the deploy restarts, for a new image or `--recreate`, starts wherever a new
    replica of that service would go, which may be another server. The deploy names each move,
-   as in `web: deployed (moved copy from s001 to s017)`, and the old replica stops once the
+   as in `web: switched 1/1 (moved copy from s001 to s017)`, and the old replica stops once the
    new ones serve. Replicas that don't need a restart stay where they run. So do replicas with a
    volume or a host port, and replicas that a placement constraint other than a region holds:
    they restart on the server they ran on.
