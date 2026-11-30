@@ -2,7 +2,7 @@ import type { DeploymentView, DeployWarning, ServerRow } from "@ployz/sdk";
 import {
   deploymentWarningText, heldBack, nodeApplied, nodeStatusLabels, outcomeReason, runtimeName, shownNodeStatus, waitingServices, warnedService,
 } from "#/modules/config-store/store-deployments";
-import { rowLabel, rowTiming, type RunGraph, type RunNode } from "./run-graph";
+import { rowLabel, type RunGraph, type RunNode } from "./run-graph";
 
 /** Where a row sorts: what needs a look first, then what runs, waits, finished, and what never ran. */
 export type RunGroup = "problems" | "running" | "queued" | "done" | "other";
@@ -11,16 +11,13 @@ export const runGroups: readonly RunGroup[] = ["problems", "running", "queued", 
 /** A span on the run's time axis, in seconds from its start; `open` while it still runs. `gap` draws a Server it skipped. */
 export type RunBar = { start: number; end: number; open: boolean; light: RunNode["light"] | "gap" };
 
-/** One Server's work on a node. */
-export type RunSubRow = { key: string; server: string; label: string; light: RunNode["light"]; bar?: RunBar; failure?: string[] };
-
 /**
  * A waterfall row: a node of the Deployment, or a Server or the Cluster's ingress that a warning is about. Each warning
  * sits on the row it is about, and nowhere else; one about the whole Deployment, or a Server or Service the run doesn't
  * show, sits on a "Deployment" row.
  */
 export type RunRow = {
-  id: string; name: string; group: RunGroup; label: string; bar?: RunBar; warnings: string[]; subs: RunSubRow[];
+  id: string; name: string; group: RunGroup; label: string; bar?: RunBar; warnings: string[];
 } & ({ kind: "node"; node: RunNode } | { kind: "server" | "ingress" | "deployment" });
 
 /** The rows by group, the axis span in seconds and whether it still runs. */
@@ -51,6 +48,9 @@ function nodeRows(node: RunNode): ServerRow[] {
   if (node.type === "build") return [];
   return node.type === "untargeted" ? node.rows : node.node.rows;
 }
+
+/** Why a node's first failed Server failed, unless the run's cancel or loss stopped it. */
+const failure = (node: RunNode) => nodeRows(node).flatMap((row) => row.state === "failed" && !row.cancelled && !row.interrupted ? [row.reason] : [])[0];
 
 /** A Server the run couldn't check, in the words its own row uses: the row already names the Server. */
 function gapText(warning: Extract<DeployWarning, { type: "observation_failed" | "observation_omitted" }>, planned: boolean) {
@@ -153,17 +153,6 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
 
   const planning = deployment.steps.find((step) => step.name === "planning");
   const nodeRowsOut = graph.nodes.map((node): RunRow => {
-    const subs = nodeRows(node).map((row): RunSubRow => {
-      const timing = rowTiming([row]);
-      const light = row.state === "running" && !live ? "unknown" : row.state === "pending" ? "queued" : row.state === "running" ? "deploying"
-        : row.state === "completed" ? "deployed" : row.state === "failed" ? (row.cancelled || row.interrupted ? "not_applied" : "failed")
-        : row.state === "unknown" ? "unknown" : "not_applied";
-      return {
-        key: row.machine_id, server: row.server, label: rowLabel(row), light,
-        bar: timing ? { start: at(timing.started), end: at(timing.finished ?? end), open: timing.finished === null && live, light } : undefined,
-        failure: row.state === "failed" && !row.cancelled && !row.interrupted ? [row.reason, ...row.cause] : undefined,
-      };
-    });
     const group = warningsOf.has(node.id) ? "problems" : groupOf(node, live);
     const timing = node.timing;
     const status = node.type === "build" ? undefined : node.type === "untargeted" ? node.status : shownNodeStatus(node.node);
@@ -171,25 +160,25 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     const done = nodeRows(node);
     const label = running && live ? `${rowLabel(running)} on ${running.server}`
       : live && finishing(node) ? `Done on ${done.length === 1 ? done[0]?.server : `${done.length} Servers`}, finishing up`
-      : node.light === "failed" ? (subs.find((sub) => sub.failure)?.failure?.[0] ?? "Failed")
+      : node.light === "failed" ? (failure(node) ?? "Failed")
       : status && nodeApplied(status) ? (timing?.finished != null ? `Done in ${formatRunSpan(timing.finished - timing.started)}` : nodeStatusLabels[status])
       : node.type === "build" ? node.build.status === "building" ? "Building" : node.light === "deployed" ? "Built" : "Waiting to build"
       : live ? "Queued" : status === "not_attempted" ? "Not attempted" : status === "cancelled" ? "Cancelled" : "Unknown";
     return {
-      kind: "node", node, id: node.id, name: node.name, group, label, subs,
+      kind: "node", node, id: node.id, name: node.name, group, label,
       warnings: warningsOf.get(node.id) ?? [],
       bar: timing ? { start: at(timing.started), end: at(timing.finished ?? end), open: timing.finished === null && live, light: node.light } : undefined,
     };
   });
   const serverRows = [...servers].map(([name, { planned }]): RunRow => ({
-    kind: "server", id: `server:${name}`, name, group: "problems", subs: [], warnings: warningsOf.get(`server:${name}`) ?? [],
+    kind: "server", id: `server:${name}`, name, group: "problems", warnings: warningsOf.get(`server:${name}`) ?? [],
     label: planned ? "Skipped by this deployment" : "Server",
     // A Server the plan couldn't check is skipped from the end of planning on.
     bar: planned && planning?.ended_at ? { start: at(planning.ended_at / 1000), end: at(end), open: live, light: "gap" } : undefined,
   }));
   const ingressRows = (["deployment", "ingress"] as const).filter((id) => warningsOf.has(id)).map((id): RunRow => {
     const name = id === "ingress" ? "Ingress" : "Deployment";
-    return { kind: id, id, name, group: "problems", subs: [], warnings: warningsOf.get(id) ?? [], label: name };
+    return { kind: id, id, name, group: "problems", warnings: warningsOf.get(id) ?? [], label: name };
   });
   const rows = [...ingressRows, ...serverRows, ...nodeRowsOut.sort((a, b) =>
     (a.bar?.start ?? Infinity) - (b.bar?.start ?? Infinity) || (a.kind === "node" && b.kind === "node" ? a.node.column - b.node.column : 0))];
