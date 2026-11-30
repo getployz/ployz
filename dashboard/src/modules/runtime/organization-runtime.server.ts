@@ -178,7 +178,8 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
   const clock = yield* Clock.Clock;
   type Asked = { readonly until: number; readonly wait: number };
   type Organization = {
-    generation: string; rows?: MachineRows; live: () => boolean; due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean;
+    generation: string; rows?: MachineRows; hub?: { rows: MachineRows; live: () => boolean };
+    due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean;
   };
   const organizations = new Map<string, Organization>();
   const writeAll = (organizationId: string, organization: Organization): Effect.Effect<void> => Effect.gen(function* () {
@@ -208,7 +209,9 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
         const generation = next.generation;
         run(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(() => {
           // Kept rows from a read that ended may predate a Server that joined since; only a live fold's are current.
-          if (organization.generation !== generation || !organization.live()) return;
+          const { hub } = organization;
+          if (organization.generation !== generation || hub === undefined || !hub.live()) return;
+          organization.rows = hub.rows;
           organization.due.add(record);
           start(organizationId, organization);
         }))));
@@ -223,12 +226,12 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
   return (organizationId: string, generation: string, rows: MachineRows, live?: () => boolean) => {
     let organization = organizations.get(organizationId);
     if (organization === undefined || organization.generation !== generation) {
-      organization = { generation, live: () => false, due: new Set(), asked: new Map(), writing: false };
+      organization = { generation, due: new Set(), asked: new Map(), writing: false };
       organizations.set(organizationId, organization);
     }
     organization.rows = rows;
-    // A one-shot read hands no `live`; it must not mark a hub that is still live as ended.
-    if (live !== undefined) organization.live = live;
+    // Only a live fold's rows are replayed later: a one-shot read's may already be older than the hub's.
+    if (live !== undefined) organization.hub = { rows, live };
     const now = clock.currentTimeMillisUnsafe();
     for (const record of records) {
       const asked = organization.asked.get(record);

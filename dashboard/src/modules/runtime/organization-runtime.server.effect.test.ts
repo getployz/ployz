@@ -651,6 +651,24 @@ it.effect("rewrites a record that asked only from a fold still live, never from 
   })),
 );
 
+it.effect("replays a live hub's own rows, not a one-shot read's that came after them", () =>
+  Effect.scoped(Effect.gen(function* () {
+    const writes = yield* Queue.unbounded<string>();
+    const record = yield* makeRuntimeRecorder([{
+      write: (_organizationId, _generation, rows) => Queue.offer(writes, rows.machines.map(({ machine }) => machine.name).join(",")).pipe(Effect.as("asked" as const)),
+    }]);
+    const rowsOf = (...names: string[]) => ({ machines: names.map((name) => machineRowFixture({ machine: machineFixture(name, name) })), incomplete: [] });
+    record("org-1", "g", rowsOf("founder", "joined"), () => true);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    record("org-1", "g", rowsOf("founder"));
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    yield* Queue.takeAll(writes);
+    yield* TestClock.adjust(RECORD_REASK_MS);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    assert.deepStrictEqual([...(yield* Queue.takeAll(writes))], ["founder,joined"]);
+  })),
+);
+
 it.effect("waits twice as long before each re-ask, up to the ceiling", () =>
   Effect.gen(function* () {
     const writes = yield* Queue.unbounded<string>();
