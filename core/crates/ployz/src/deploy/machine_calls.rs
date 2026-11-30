@@ -1,6 +1,6 @@
-use std::time::Duration;
-
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::cluster::{Call, Carried, Deadline};
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT, stop_rpc_timeout};
@@ -9,11 +9,11 @@ use ployz_core::{
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
     DockerVolumeId, EnsuredContainer, EnvironmentValues, HealthVerdict, ImagePulled,
     IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure, MachineId,
-    MachineName, MachineTarget, MembershipObservation, Namespace, ObservationGap,
-    ObservationGapReason, ObservationKind, PrivateAccessSet, QualifiedService, ReadRoutesRequest,
-    RemoveVolumeRequest, ResolvedServiceSpec, RoutesRead, RpcError, RunTarget, SealedLogin,
-    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
-    UpdateContainerPlacementRequest, op,
+    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    ObservationGap, ObservationGapReason, ObservationKind, PartialResult, PrivateAccessSet,
+    QualifiedService, ReadRoutesRequest, RemoveVolumeRequest, ResolvedServiceSpec, RoutesRead,
+    RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
+    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -98,6 +98,22 @@ pub(crate) trait CopyLifecycle: Session {
             copies: self.service_containers(service).await?,
             unanswered: Vec::new(),
         })
+    }
+    /// [`Self::listed_copies`] on `machines` alone, so no other Machine is asked and no
+    /// other Machine's silence is a gap. The default asks every Machine and keeps theirs.
+    async fn listed_copies_on(
+        &self,
+        machines: &BTreeSet<MachineId>,
+        service: &QualifiedService,
+    ) -> Result<Listed, RpcError> {
+        let mut listed = self.listed_copies(service).await?;
+        listed
+            .copies
+            .retain(|copy| machines.contains(&copy.machine_id));
+        listed
+            .unanswered
+            .retain(|silent| machines.contains(&silent.failure.machine_id));
+        Ok(listed)
     }
     /// `service`'s copies on `machine_id`, listed by that Machine alone, so no other
     /// Machine's silence fails it. The default asks every Machine and keeps its copies.
@@ -249,47 +265,51 @@ impl CopyLifecycle for Client {
             .await
             .map_err(RpcError::from)?
             .containers;
-        let mut unanswered = Vec::new();
-        for failure in listed.failures {
-            match machines
-                .iter()
-                .find(|machine| machine.machine.id == failure.machine_id)
-            {
-                Some(machine) if crate::deploy::listing_gap(&failure.error) => {
-                    unanswered.push(Unanswered {
-                        name: machine.machine.name.clone(),
-                        message: crate::deploy::unanswered_message(machine, &failure.error),
-                        acks_unwritten: machine.membership == MembershipObservation::Up
-                            && !crate::deploy::dropped_large_packets(machine, &failure.error),
-                        failure,
-                    });
-                }
-                Some(_) | None => return Err(failure.error),
+        listed_of(&machines, listed, service)
+    }
+
+    async fn listed_copies_on(
+        &self,
+        machines: &BTreeSet<MachineId>,
+        service: &QualifiedService,
+    ) -> Result<Listed, RpcError> {
+        let answers = futures_util::future::join_all(machines.iter().map(|machine_id| {
+            crate::cluster::list_on_machine(
+                self.clone(),
+                *machine_id,
+                EnvironmentValues::Redacted,
+                crate::connect::target_read_timeout(),
+            )
+        }))
+        .await;
+        let mut listed = PartialResult {
+            successes: Vec::new(),
+            failures: Vec::new(),
+            omissions: Vec::new(),
+        };
+        for answer in answers {
+            match answer {
+                Ok(success) => listed.successes.push(success),
+                Err(failure) => listed.failures.push(failure),
             }
         }
-        if let Some(machine_id) = listed.omissions.into_iter().find(|machine_id| {
-            omission_requires_observation(
-                machines
-                    .iter()
-                    .find(|machine| machine.machine.id == *machine_id)
-                    .map(|machine| &machine.membership),
-            )
-        }) {
-            return Err(RpcError::unavailable(format!(
-                "container observation omitted {machine_id}"
-            )));
+        if listed.failures.is_empty() {
+            return listed_of(&[], listed, service);
         }
-        let copies = listed
-            .successes
-            .into_iter()
-            .flat_map(|success| success.value)
-            .filter(|container| {
-                container.kind == ContainerKind::ServiceContainer
-                    && container.namespace == service.namespace
-                    && container.resolved_spec.name == service.name
-            })
-            .collect();
-        Ok(Listed { copies, unanswered })
+        // Only a failure needs the Machines: to name a gap, and to leave out one that
+        // invites no call, as a listing of every Machine never asks it.
+        let observed = self.clone().machines().await.map_err(RpcError::from)?;
+        listed.failures.retain(|failure| {
+            let invites = observed
+                .iter()
+                .find(|machine| machine.machine.id == failure.machine_id)
+                .is_none_or(MachineObservation::invites_rpc);
+            if !invites {
+                listed.omissions.push(failure.machine_id);
+            }
+            invites
+        });
+        listed_of(&observed, listed, service)
     }
 
     async fn target_copies(
@@ -532,6 +552,57 @@ impl ProxyPlacement for Client {
     }
 }
 
+/// `listed`'s copies of `service`, keeping each Machine whose silence is a
+/// [`crate::deploy::listing_gap`]. `machines` names every Machine that failed or was left
+/// out; an answered error, any other silence, or a Machine `machines` lacks fails it.
+fn listed_of(
+    machines: &[MachineObservation],
+    listed: PartialResult<Vec<ContainerObservation>, RpcError>,
+    service: &QualifiedService,
+) -> Result<Listed, RpcError> {
+    let mut unanswered = Vec::new();
+    for failure in listed.failures {
+        match machines
+            .iter()
+            .find(|machine| machine.machine.id == failure.machine_id)
+        {
+            Some(machine) if crate::deploy::listing_gap(&failure.error) => {
+                unanswered.push(Unanswered {
+                    name: machine.machine.name.clone(),
+                    message: crate::deploy::unanswered_message(machine, &failure.error),
+                    acks_unwritten: machine.membership == MembershipObservation::Up
+                        && !crate::deploy::dropped_large_packets(machine, &failure.error),
+                    failure,
+                });
+            }
+            Some(_) | None => return Err(failure.error),
+        }
+    }
+    if let Some(machine_id) = listed.omissions.into_iter().find(|machine_id| {
+        omission_requires_observation(
+            machines
+                .iter()
+                .find(|machine| machine.machine.id == *machine_id)
+                .map(|machine| &machine.membership),
+        )
+    }) {
+        return Err(RpcError::unavailable(format!(
+            "container observation omitted {machine_id}"
+        )));
+    }
+    let copies = listed
+        .successes
+        .into_iter()
+        .flat_map(|success| success.value)
+        .filter(|container| {
+            container.kind == ContainerKind::ServiceContainer
+                && container.namespace == service.namespace
+                && container.resolved_spec.name == service.name
+        })
+        .collect();
+    Ok(Listed { copies, unanswered })
+}
+
 pub(in crate::deploy) fn omission_requires_observation(
     membership: Option<&MembershipObservation>,
 ) -> bool {
@@ -580,6 +651,14 @@ impl CopyLifecycle for Approved {
 
     async fn listed_copies(&self, service: &QualifiedService) -> Result<Listed, RpcError> {
         self.client.listed_copies(service).await
+    }
+
+    async fn listed_copies_on(
+        &self,
+        machines: &BTreeSet<MachineId>,
+        service: &QualifiedService,
+    ) -> Result<Listed, RpcError> {
+        self.client.listed_copies_on(machines, service).await
     }
 
     async fn target_copies(
