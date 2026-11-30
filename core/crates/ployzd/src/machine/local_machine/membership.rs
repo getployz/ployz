@@ -7,8 +7,8 @@ use std::{
 };
 
 use ployz_core::{
-    Machine, MachineId, MachineIdentity, MachineList, MachineObservation, RttObservation,
-    RttStatistics, SelectedEndpoint, synthesize_membership,
+    ListedEnrollment, Machine, MachineId, MachineIdentity, MachineList, MachineObservation,
+    RttObservation, RttStatistics, SelectedEndpoint, synthesize_membership,
 };
 
 use crate::corrosion::{
@@ -52,7 +52,11 @@ impl LocalMachine {
     /// founder publishes the Cluster network, [`Error::ClusterStoreEmpty`] when
     /// this joined Machine's store never held another Machine, and [`Error::Cluster`] when
     /// replicated I/O fails.
-    pub async fn list_machines(&self, viewed: MachinesSnapshot) -> Result<MachineList, Error> {
+    pub async fn list_machines(
+        &self,
+        viewed: MachinesSnapshot,
+        enrollment: ListedEnrollment,
+    ) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
         let replicated = self.replicated()?;
@@ -63,6 +67,18 @@ impl LocalMachine {
         };
         let states = self.membership_states().await?;
         let entry_id = local.id();
+        let telemetry = RuntimeWatchTelemetry {
+            states,
+            selected_endpoints: local.selected_endpoints.clone(),
+            rtts: Vec::new(),
+            mesh_rtts: BTreeMap::new(),
+        };
+        if enrollment == ListedEnrollment::Omitted {
+            return Ok(MachineList {
+                enrollment: None,
+                machines: telemetry.overlay(machines, &entry_id),
+            });
+        }
         // A listing never fails for the declaration: without it, readers infer the Doors.
         let doors = match replicated.cluster_doors().await {
             Ok(declared) => declared.followed(),
@@ -81,13 +97,7 @@ impl LocalMachine {
                 target_versions: replicated.version().await?,
                 doors,
             }),
-            machines: RuntimeWatchTelemetry {
-                states,
-                selected_endpoints: local.selected_endpoints.clone(),
-                rtts: Vec::new(),
-                mesh_rtts: BTreeMap::new(),
-            }
-            .overlay(machines, &entry_id),
+            machines: telemetry.overlay(machines, &entry_id),
         })
     }
 

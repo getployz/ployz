@@ -411,21 +411,26 @@ impl MachineRpc for MachineService {
 
     async fn list_machines(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        expect::<op::ListMachines>(request)?;
+        let request = expect::<op::ListMachines>(request)?;
         let viewed = self
             .machines
             .as_ref()
             .and_then(crate::corrosion::MachineView::current);
-        finish(local.list_machines(viewed).await.map(|mut list| {
-            for machine in &mut list.machines {
-                machine.path = self.paths.get(&machine.machine.id);
-                machine.wireguard = self.paths.wireguard(&machine.machine.id);
-                if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
-                    machine.rtt = Some(rtt);
-                }
-            }
-            list
-        }))
+        finish(
+            local
+                .list_machines(viewed, request.enrollment)
+                .await
+                .map(|mut list| {
+                    for machine in &mut list.machines {
+                        machine.path = self.paths.get(&machine.machine.id);
+                        machine.wireguard = self.paths.wireguard(&machine.machine.id);
+                        if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
+                            machine.rtt = Some(rtt);
+                        }
+                    }
+                    list
+                }),
+        )
     }
 
     async fn list_containers(&self, request: Request<OpaquePayload>) -> Answer {
