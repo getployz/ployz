@@ -2049,7 +2049,7 @@ pub(super) fn say_view(view: &DeploymentView) {
         crate::ui::stream(format_args!("  {line}"));
     }
     if let Some(ployz_store::Outcome::Executed { services, .. }) = &view.deployment.outcome {
-        for line in service_outcome_lines(services) {
+        for line in service_outcome_lines(services, &BTreeMap::new()) {
             crate::ui::stream(format_args!("{line}"));
         }
     }
@@ -2221,14 +2221,46 @@ fn untargeted_lines(
 
 /// After a deploy's progress, says where each Service ended when one doesn't serve its new copies.
 pub(super) fn say_unserved(view: &DeploymentView) {
-    for line in unserved_outcome_lines(&view.deployment.outcome) {
+    for line in unserved_outcome_lines(&view.deployment.outcome, &moved_off(view)) {
         crate::ui::stream(format_args!("{line}"));
     }
 }
 
+/// Each Service whose copies moved off a Server this Deploy skipped, by its name when
+/// admitted, with the Servers it skipped.
+fn moved_off(view: &DeploymentView) -> BTreeMap<ServiceName, String> {
+    let mut skipped: BTreeMap<ServiceName, BTreeSet<&str>> = BTreeMap::new();
+    let warnings = view.preview.iter().flat_map(|preview| &preview.warnings);
+    for warning in warnings {
+        let ployz_core::DeployWarning::MovedOff {
+            service, machine, ..
+        } = warning
+        else {
+            continue;
+        };
+        let name = view
+            .runtime_names
+            .iter()
+            .find(|(_, runtime)| **runtime == service.name)
+            .map_or(&service.name, |(name, _)| name);
+        skipped
+            .entry(name.clone())
+            .or_default()
+            .insert(machine.as_str());
+    }
+    skipped
+        .into_iter()
+        .map(|(service, machines)| (service, machines.into_iter().collect::<Vec<_>>().join(", ")))
+        .collect()
+}
+
 /// Where each Service ended, after a deploy's progress: only when one doesn't serve its new copies,
-/// since the progress already shows a deploy that shipped everything.
-fn unserved_outcome_lines(outcome: &Option<ployz_store::Outcome>) -> Vec<String> {
+/// since the progress already shows a deploy that shipped everything. `moved` names the Servers a
+/// Service's copies moved off, as [`moved_off`] reads them.
+fn unserved_outcome_lines(
+    outcome: &Option<ployz_store::Outcome>,
+    moved: &BTreeMap<ServiceName, String>,
+) -> Vec<String> {
     let Some(ployz_store::Outcome::Executed { services, .. }) = outcome else {
         return Vec::new();
     };
@@ -2241,10 +2273,13 @@ fn unserved_outcome_lines(outcome: &Option<ployz_store::Outcome>) -> Vec<String>
     if shipped {
         return Vec::new();
     }
-    service_outcome_lines(services)
+    service_outcome_lines(services, moved)
 }
 
-fn service_outcome_lines(services: &[ployz_core::ServiceOutcome]) -> Vec<String> {
+fn service_outcome_lines(
+    services: &[ployz_core::ServiceOutcome],
+    moved: &BTreeMap<ServiceName, String>,
+) -> Vec<String> {
     services
         .iter()
         .map(|ployz_core::ServiceOutcome { service, result }| {
@@ -2258,7 +2293,16 @@ fn service_outcome_lines(services: &[ployz_core::ServiceOutcome]) -> Vec<String>
                 }
                 ployz_core::ServiceResult::Newer => "a newer deploy serves it",
             };
-            format!("  {service}: {words}")
+            let started = matches!(
+                result,
+                ployz_core::ServiceResult::New | ployz_core::ServiceResult::Unconfirmed
+            );
+            match moved.get(service).filter(|_| started) {
+                Some(skipped) => format!(
+                    "  {service}: {words}; {skipped} skipped, any copy on {skipped} still answers"
+                ),
+                None => format!("  {service}: {words}"),
+            }
         })
         .collect()
 }
@@ -2470,7 +2514,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            service_outcome_lines(&services),
+            service_outcome_lines(&services, &Default::default()),
             [
                 "  web: serves its new copies",
                 "  api: not switched to its new copies",
@@ -2478,6 +2522,29 @@ mod tests {
                 "  db: not started",
                 "  worker: may serve its new copies: the switch was not confirmed",
                 "  cron: a newer deploy serves it",
+            ]
+        );
+    }
+
+    /// NIC-128: a Service whose copies started elsewhere because a Server was skipped
+    /// says which, and that a copy there still answers; one that started nothing doesn't.
+    #[test]
+    fn a_service_that_moved_off_a_skipped_server_ends_naming_it() {
+        let services: Vec<ployz_core::ServiceOutcome> = serde_json::from_value(serde_json::json!([
+            {"service": "web", "result": "unconfirmed"},
+            {"service": "api", "result": "not_started"},
+            {"service": "db", "result": "new"},
+        ]))
+        .unwrap();
+        let moved = ["web", "api"]
+            .map(|name| (ServiceName::parse(name).unwrap(), "machine-1".to_owned()))
+            .into();
+        assert_eq!(
+            service_outcome_lines(&services, &moved),
+            [
+                "  web: may serve its new copies: the switch was not confirmed; machine-1 skipped, any copy on machine-1 still answers",
+                "  api: not started",
+                "  db: serves its new copies",
             ]
         );
     }
@@ -2493,11 +2560,14 @@ mod tests {
             )
         };
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "new"},
-                {"service": "b", "result": "old"},
-                {"service": "c", "result": "not_started"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "new"},
+                    {"service": "b", "result": "old"},
+                    {"service": "c", "result": "not_started"},
+                ])),
+                &Default::default()
+            ),
             [
                 "  a: serves its new copies",
                 "  b: not switched to its new copies",
@@ -2505,26 +2575,37 @@ mod tests {
             ]
         );
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "unconfirmed"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "unconfirmed"},
+                ])),
+                &Default::default()
+            ),
             ["  a: may serve its new copies: the switch was not confirmed"]
         );
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "newer"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "newer"},
+                ])),
+                &Default::default()
+            ),
             ["  a: a newer deploy serves it"]
         );
         assert!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "new"},
-                {"service": "b", "result": "updated"},
-            ])))
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "new"},
+                    {"service": "b", "result": "updated"},
+                ])),
+                &Default::default()
+            )
             .is_empty()
         );
-        assert!(unserved_outcome_lines(&outcome(serde_json::json!([]))).is_empty());
-        assert!(unserved_outcome_lines(&None).is_empty());
+        assert!(
+            unserved_outcome_lines(&outcome(serde_json::json!([])), &Default::default()).is_empty()
+        );
+        assert!(unserved_outcome_lines(&None, &Default::default()).is_empty());
     }
 
     #[test]

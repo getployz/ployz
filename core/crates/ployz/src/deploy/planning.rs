@@ -1427,6 +1427,13 @@ fn assemble_plan(
             continue;
         }
         waiting.extend(waits);
+        warnings.extend(moved_off(
+            spec,
+            &intent.namespace,
+            snapshot,
+            &intent.options,
+            &operations,
+        ));
         if let Some(machine_id) = operations.iter().find_map(|operation| match operation {
             DeployOperation::RunContainer { machine_id, .. }
             | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
@@ -1542,6 +1549,63 @@ fn assemble_plan(
         waiting,
         strays: BTreeMap::new(),
     })
+}
+
+/// A replicated Service whose new copies start on other Servers because a Server it
+/// could run on was skipped, as one that is down or doesn't answer is: one warning per
+/// skipped Server, since any copy it already ran there keeps answering.
+fn moved_off(
+    requested: &RequestedServiceSpec,
+    namespace: &Namespace,
+    snapshot: &DeploySnapshot,
+    options: &PlanOptions,
+    operations: &[DeployOperation],
+) -> Vec<DeployWarning> {
+    if !matches!(requested.mode, ServiceMode::Replicated { .. }) {
+        return Vec::new();
+    }
+    let started_on: BTreeSet<_> = operations
+        .iter()
+        .filter_map(|operation| match operation {
+            DeployOperation::RunContainer { machine_id, .. }
+            | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
+                snapshot.machine(*machine_id)
+            }
+            DeployOperation::UpdateContainer(_)
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        })
+        .map(|machine| machine.machine.name.clone())
+        .collect();
+    if started_on.is_empty() {
+        return Vec::new();
+    }
+    let candidates =
+        snapshot.candidates(requested, namespace, options.free.contains(&requested.name));
+    [Exclusion::Down, Exclusion::Silent, Exclusion::Unreached]
+        .into_iter()
+        .flat_map(|why| candidates.excluded(why))
+        .filter(|machine| {
+            !matches!(
+                requested.placement_eligibility_in_namespace(
+                    namespace,
+                    &machine.machine,
+                    machine.storage.as_ref()
+                ),
+                ServicePlacementEligibility::Ineligible(_)
+            )
+        })
+        .map(|machine| DeployWarning::MovedOff {
+            service: QualifiedService::new(namespace.clone(), requested.name.clone()),
+            machine: machine.machine.name.clone(),
+            started_on: started_on.iter().cloned().collect(),
+        })
+        .collect()
 }
 
 /// Why a Service that depends on a blocked one is blocked too.
