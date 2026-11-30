@@ -146,8 +146,9 @@ copy the install command again, or run sudo ployz key add LINE on this Server
 ```
 
 When `ployz server add` or `ployz device approve --join` reaches your cluster through Ployz
-Cloud, the CLI signs only for a cluster whose key you pinned with `ployz device pin`, and
-otherwise stops before it signs anything:
+Cloud, the CLI signs only for a cluster whose key you pinned with `ployz device pin`, or that
+this computer started with `ployz server add ssh://…`, and otherwise stops before it signs
+anything:
 
 ```text
 Server web-2 would join a Cluster this computer hasn't pinned, and the join was relayed through Ployz Cloud, which can't vouch for it. Pin your Cluster's key from one of its Servers, then add the Server again. Nothing was approved.

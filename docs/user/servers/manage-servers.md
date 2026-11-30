@@ -192,7 +192,9 @@ Removing this computer's own device warns first. To manage your servers from it 
 
 `ployz private-access on`, `ployz ingress use tunnel` and sealed variables seal the secret on
 your computer, to your cluster's key. Before the CLI seals through Ployz Cloud, it checks the key Ployz Cloud sends
-against one it read from a server itself. Read it once per organization, over SSH or on a server:
+against one it read from a server itself. When you start a cluster with
+`ployz server add ssh://…`, the CLI reads the first server's key over that SSH connection and
+pins it for you. Otherwise read it once per organization, over SSH or on a server:
 
 ```sh
 ployz device pin --connect ssh://root@203.0.113.10
@@ -205,9 +207,11 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. If your cluster's key really changed, for example because you started a new cluster,
-run `pin` again. Over `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel`
-read the key from that server and need no pin.
+computer. `ployz server forget --confirm ORG` drops this computer's pin with the cluster, and the
+next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
+example because you started a new cluster from another computer, run `pin` again. Over
+`--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
+that server and need no pin.
 
 ### Add a passkey
 
