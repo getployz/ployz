@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { Connection, MachineId, RuntimeWatchView } from "@ployz/sdk";
-import { Cause, Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Result, Schedule, Scope } from "effect";
+import { Cause, Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Result, Schedule, Schema, Scope } from "effect";
 import {
   Ployz,
   PloyzProviderError,
@@ -114,18 +114,15 @@ export type RuntimeEntry = { readonly only: MachineId } | { readonly avoiding: M
 export type RuntimeOpen = { readonly shared?: boolean };
 
 /** The Register refusals enrollment names: the entry answered, so its session still works. */
-const REGISTER_REFUSALS = new Set(["join_already_admitted", "member_removed", "identity_conflict"]);
-const REGISTER_REFUSED_CAPABILITIES = new Set(["ployz.machine.join.device-approval.v1", "ployz.cluster.doors.v1"]);
+const isRegisterRefusal = Schema.is(Schema.Struct({
+  details: Schema.Union([
+    Schema.Struct({ reason: Schema.Literals(["join_already_admitted", "member_removed", "identity_conflict"]) }),
+    Schema.Struct({ capability: Schema.Literals(["ployz.machine.join.device-approval.v1", "ployz.cluster.doors.v1"]) }),
+  ]),
+}));
 
 /** A Register the entry refused for a reason enrollment names, as a join awaiting approval is. Anything else may be the transport's. */
-const refusedRegister = (cause: unknown) => {
-  if (!(cause instanceof RpcError) || cause.unanswered || cause.code === "unavailable") return false;
-  const details = typeof cause.details === "object" && cause.details !== null ? cause.details : {};
-  const reason = "reason" in details ? details["reason"] : undefined;
-  const capability = "capability" in details ? details["capability"] : undefined;
-  return (typeof reason === "string" && REGISTER_REFUSALS.has(reason))
-    || (typeof capability === "string" && REGISTER_REFUSED_CAPABILITIES.has(capability));
-};
+const refusedRegister = (cause: unknown) => cause instanceof RpcError && !cause.unanswered && cause.code !== "unavailable" && isRegisterRefusal(cause);
 
 export interface OrganizationRuntimeService {
   readonly cancel: (organizationId: string, generation: string) => Effect.Effect<void>;
@@ -431,6 +428,7 @@ export function makeOrganizationRuntimeLayer(
           if (held === undefined) {
             shared.set(organizationId, opening);
             held = opening;
+            held.users += 1;
             yield* openSession(organizationId, undefined, unshare(organizationId, opening), loaded).pipe(
               Effect.provideService(Scope.Scope, opening.scope),
               Effect.provideService(ClusterBudget, null),
@@ -440,14 +438,16 @@ export function makeOrganizationRuntimeLayer(
               Effect.forkIn(layerScope),
             );
           } else {
+            // Leased in the same step that found it, so a last release meanwhile can't close it under this caller.
+            held.users += 1;
             yield* Scope.close(opening.scope, Exit.void);
           }
           const leased = held;
-          leased.users += 1;
           yield* Effect.addFinalizer(() => Effect.suspend(() => {
             leased.users -= 1;
             if (leased.users > 0) return Effect.void;
-            return unshare(organizationId, leased).pipe(Effect.andThen(Effect.forkIn(Scope.close(leased.scope, Exit.void), layerScope)), Effect.asVoid);
+            if (shared.get(organizationId) === leased) shared.delete(organizationId);
+            return Effect.forkIn(Scope.close(leased.scope, Exit.void), layerScope).pipe(Effect.asVoid);
           }));
           return leased;
         }));
