@@ -451,6 +451,32 @@ impl MachineSpecStore {
         Ok(false)
     }
 
+    /// Whether [`Self::record_creations`] would change nothing for `listed`: each slot
+    /// already names the Container a reconcile leaves it with, and none looks restored.
+    /// Read without the config lock, which creates hold across Docker's create.
+    pub(super) async fn creations_recorded(
+        &self,
+        listed: Vec<(ContainerId, Option<CreationSlot>)>,
+    ) -> Result<bool, Error> {
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            let present = listed
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<HashSet<_>>();
+            for (id, slot) in &listed {
+                let Some(CreationSlot(slot)) = slot else {
+                    continue;
+                };
+                if creation_change(&transaction, &present, id, slot)?.is_some() {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .await
+    }
+
     /// Those of `container_ids` with a spec and no recorded rotation.
     pub(super) async fn unrotated(
         &self,
@@ -715,7 +741,7 @@ impl ConfigOperation<'_> {
             }
             if let Some(CreationSlot(slot)) = slot {
                 transaction.execute(
-                    "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id",
+                    "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id WHERE NOT EXISTS (SELECT 1 FROM containers WHERE containers.id = creations.id)",
                     params![slot, container_id],
                 )?;
             }
@@ -1227,6 +1253,49 @@ struct Restored {
     new: ContainerId,
 }
 
+/// What [`reconcile_creations`] does for one listed Container.
+enum CreationChange {
+    /// Point its slot at it: it holds a spec and its slot has no holder that does.
+    Record,
+    /// Adopt it as the restore of the slot's old holder.
+    Restored(String),
+}
+
+/// What [`reconcile_creations`] would do for `id`, listed holding `slot`, given the
+/// IDs `present` in the listing. `None` changes nothing.
+fn creation_change(
+    connection: &Connection,
+    present: &HashSet<&str>,
+    id: &ContainerId,
+    slot: &str,
+) -> Result<Option<CreationChange>, Error> {
+    let has_spec = |id: &str| {
+        connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM containers WHERE id = ?1)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )
+    };
+    let holder = connection
+        .query_row("SELECT id FROM creations WHERE slot = ?1", [slot], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?;
+    if has_spec(id.as_str())? {
+        return Ok(match holder {
+            Some(holder) if holder == id.as_str() || has_spec(&holder)? => None,
+            _ => Some(CreationChange::Record),
+        });
+    }
+    let Some(old) = holder else {
+        return Ok(None);
+    };
+    if present.contains(old.as_str()) || !has_spec(&old)? {
+        return Ok(None);
+    }
+    Ok(Some(CreationChange::Restored(old)))
+}
+
 /// Point each listed slot that has no holder with a spec at the listed Container
 /// holding its spec, and call `on_restored` for each [`Restored`] in the order found,
 /// inside the same transaction. A caller that adopts moves the old ID's records in it,
@@ -1241,43 +1310,27 @@ fn reconcile_creations(
         .iter()
         .map(|(id, _)| id.as_str())
         .collect::<HashSet<_>>();
-    let has_spec = |id: &str| {
-        transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM containers WHERE id = ?1)",
-            [id],
-            |row| row.get::<_, bool>(0),
-        )
-    };
     for (id, slot) in listed {
         let Some(CreationSlot(slot)) = slot else {
             continue;
         };
-        if has_spec(id.as_str())? {
-            transaction.execute(
-                "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id WHERE NOT EXISTS (SELECT 1 FROM containers WHERE containers.id = creations.id)",
-                params![slot, id.as_str()],
-            )?;
-            continue;
+        match creation_change(&transaction, &present, id, slot)? {
+            None => {}
+            Some(CreationChange::Record) => {
+                transaction.execute(
+                    "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id WHERE NOT EXISTS (SELECT 1 FROM containers WHERE containers.id = creations.id)",
+                    params![slot, id.as_str()],
+                )?;
+            }
+            Some(CreationChange::Restored(old)) => on_restored(
+                &transaction,
+                &Restored {
+                    slot: slot.clone(),
+                    old,
+                    new: *id,
+                },
+            )?,
         }
-        let Some(old) = transaction
-            .query_row("SELECT id FROM creations WHERE slot = ?1", [slot], |row| {
-                row.get::<_, String>(0)
-            })
-            .optional()?
-        else {
-            continue;
-        };
-        if present.contains(old.as_str()) || !has_spec(&old)? {
-            continue;
-        }
-        on_restored(
-            &transaction,
-            &Restored {
-                slot: slot.clone(),
-                old,
-                new: *id,
-            },
-        )?;
     }
     transaction.commit()?;
     Ok(())
