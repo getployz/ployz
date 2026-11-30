@@ -2527,7 +2527,7 @@ mod tests {
                 ),
                 &root,
             );
-            let again = super::super::again(&store, &["web"]);
+            let again = super::super::again(&store, &["web"], &view().deployment.id);
             failure(&view(), again, command)
                 .hints()
                 .into_iter()
