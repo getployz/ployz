@@ -1,10 +1,10 @@
-import type { PublishedHostname, RuntimeWatchView } from "@ployz/sdk";
+import type { PublishedHostname, RuntimeView } from "@ployz/sdk";
 
 /**
  * The hostnames the Servers publish now, each with the Namespace and Service publishing it. As in the runtime's
  * `hostname_owners`, only Service containers claim one: a pre-deploy hook keeps its spec's ports but serves nothing.
  */
-export function publishedOf(frame: RuntimeWatchView): PublishedHostname[] {
+export function publishedOf(frame: RuntimeView): PublishedHostname[] {
   const seen = new Map<string, PublishedHostname>();
   for (const container of frame.containers) {
     if (container.kind !== "service_container") continue;

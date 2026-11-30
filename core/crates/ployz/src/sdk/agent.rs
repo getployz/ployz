@@ -160,12 +160,12 @@ async fn servers(
 }
 
 async fn new_environment_region(client: &crate::connect::Client) -> Option<Region> {
-    let frame = tokio::time::timeout(crate::connect::TARGET_RPC_TIMEOUT, client.runtime_frame())
+    let view = tokio::time::timeout(crate::connect::TARGET_RPC_TIMEOUT, client.runtime_rows())
         .await
         .ok()?
         .ok()?;
     Some(Region::of_first_server(ployz_core::JoinedServer::all(
-        &frame,
+        &view,
     )))
 }
 

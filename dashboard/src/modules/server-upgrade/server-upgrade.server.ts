@@ -12,7 +12,7 @@ import { type ServerUpgradeRequestedEventData, createCliServerUpgradeRequestedEv
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { serverStatus, sortServers } from "#/modules/machines/server-status";
 import { requireAccess } from "#/modules/organization/access.server";
-import { OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { machineUpgradeAttemptId, rpcErrorCode, rpcErrorMessage } from "#/modules/runtime/ployz.server";
 import {
   DEFAULT_SERVER_UPGRADE_SETTINGS,
@@ -175,13 +175,16 @@ const openSession = Effect.fn("ServerUpgrade.openSession")(function* (organizati
   return session.connected;
 });
 
-/** Every Server the Runtime Watch observes online and idle, the only ones that can take an Upgrade, with its version. */
+/**
+ * Every Server the entry lists online and idle, the only ones that can take an Upgrade, with its version. It reads
+ * `ListMachines`, which every 0.3 and later entry serves, so an entry too old for runtime rows can still be upgraded.
+ * The list says nothing of probes, so a Server reads online by its membership alone.
+ */
 const observeOnlineServers = Effect.fn("ServerUpgrade.observeOnline")(function* (organizationId: string) {
   const session = yield* openSession(organizationId);
-  const frame = yield* session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS);
-  const unanswered = new Set(frame.unanswered);
-  return frame.machines.flatMap(({ machine, membership }) =>
-    serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: unanswered.has(machine.id) }) === "online"
+  const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
+  return machines.flatMap(({ machine, membership }) =>
+    serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: false }) === "online"
       ? [{ id: machine.id, name: machine.name, version: machine.runtime.daemon_version }]
       : []);
 }, Effect.scoped);
@@ -479,12 +482,12 @@ export const readUpgradeFailures = Effect.fn("ServerUpgrade.readFailures")(funct
   return named === undefined ? null : { organizationId: first.organizationId, organization: named, failures };
 });
 
-/** Each Server's name by machine id as the Runtime Watch sees it, online or not; empty when the cluster doesn't answer. */
+/** Each Server's name by machine id as the entry lists it, online or not; empty when the cluster doesn't answer. */
 export const observeServerNames = (organizationId: string) =>
   Effect.gen(function* () {
     const session = yield* openSession(organizationId);
-    const frame = yield* session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS);
-    return new Map<string, string>(frame.machines.map(({ machine }) => [machine.id, machine.name]));
+    const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
+    return new Map<string, string>(machines.map(({ machine }) => [machine.id, machine.name]));
   }).pipe(Effect.scoped, Effect.orElseSucceed(() => new Map<string, string>()));
 
 /** The hourly sweep: an attempt still `running` after the observation limit lost its Rollout run, so it reads `unknown`. */

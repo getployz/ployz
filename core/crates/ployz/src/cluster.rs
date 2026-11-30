@@ -17,10 +17,10 @@ use ployz_core::{
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
     NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
-    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
-    RuntimeWatchFrame, RuntimeWatchRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
+    RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
+    RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
     StopOptions, StorageCapacity, TelemetryObservation, UnconfirmedDataLoss, VolumeInventory,
-    VolumeRemoval, VolumeRemovalOutcome, decode_runtime_watch_frame, derive_live_services, op,
+    VolumeRemoval, VolumeRemovalOutcome, derive_live_services, op,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -376,28 +376,6 @@ impl Client {
         }
     }
 
-    /// The Cluster as the first Runtime Watch frame shows it.
-    pub(crate) async fn runtime_frame(&self) -> Result<RuntimeWatchFrame, RpcError> {
-        let payload = op::RuntimeWatch::into_request(RuntimeWatchRequest {})
-            .encode()
-            .map_err(|error| RpcError::from(ConnectError::from(error)))?;
-        let mut stream = self
-            .open_stream::<op::RuntimeWatch>(None, tokio_stream::once(payload))
-            .await
-            .map_err(|error| error.to_rpc_error())?;
-        let Some(frame) = stream
-            .message()
-            .await
-            .map_err(|status| TransportError::from_stream_status(status).to_rpc_error())?
-        else {
-            return Err(RpcError::unavailable(
-                "Runtime Watch ended before its first frame",
-            ));
-        };
-        decode_runtime_watch_frame(&frame)
-            .map_err(|error| error_chain::rpc_error(RpcErrorCode::Internal, &error))
-    }
-
     /// Open `ployz.runtime.changes.v1` on the entry.
     ///
     /// # Errors
@@ -413,15 +391,33 @@ impl Client {
     }
 
     /// The Cluster as the entry's runtime rows show it once their snapshot is ready.
-    /// Only `ployz debug runtime-rows` reads it until the CLI moves off Runtime Watch.
     ///
     /// # Errors
     ///
     /// Returns when the stream cannot be opened, ends before its snapshot is ready, or
-    /// breaks its own order.
-    #[cfg(feature = "verify-faults")]
+    /// breaks its own order. An entry without `ployz.runtime.changes.v1` is `unsupported`,
+    /// naming the capability and that the Server needs an upgrade.
     pub(crate) async fn runtime_rows(&self) -> Result<ployz_core::RuntimeView, RpcError> {
-        let mut stream = self.runtime_changes().await?;
+        let mut stream = self.runtime_changes().await.map_err(|error| {
+            if error.code != RpcErrorCode::Unsupported {
+                return error;
+            }
+            let server = self.server().map_or_else(
+                || "Your Server".to_owned(),
+                |server| format!("Server {server}"),
+            );
+            RpcError::new(
+                RpcErrorCode::Unsupported,
+                format!(
+                    "{server} needs an upgrade: it doesn't serve {RUNTIME_CHANGES_CAPABILITY}."
+                ),
+            )
+            .with_details(serde_json::json!({
+                "capability": RUNTIME_CHANGES_CAPABILITY,
+                "target": self.entry_machine(),
+            }))
+            .with_causes(std::iter::once(error.message).chain(error.cause).collect())
+        })?;
         let mut rows = ployz_core::RuntimeRows::new();
         while !rows.ready() {
             let Some(payload) = stream

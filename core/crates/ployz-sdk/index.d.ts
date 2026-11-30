@@ -20,6 +20,16 @@ import type {
   RpcError as RpcErrorPayload,
   RpcErrorCode,
   RuntimeWatchView,
+  RuntimeChange,
+  RowKind,
+  MachineRow,
+  MachineObservation,
+  ContainerObservation,
+  DockerVolume,
+  CertificateObservation,
+  ServiceObservation,
+  BuildConcurrency,
+  Timestamp,
   LiveLogRecord,
   InspectVolumeCopyRequest,
   SeedCopyRequest,
@@ -46,6 +56,7 @@ export {
   observeVolumes,
   pinImages,
   ployzVersion,
+  RuntimeRows,
   SealedNames,
 } from "./generated/native";
 export type { NamesRead } from "./generated/native";
@@ -237,8 +248,28 @@ export declare function setVolumeCopyRefusal(error: unknown): import("./generate
 /** A call's state between steps. Keep it and hand it back unchanged; only the step machine reads it. */
 export type AgentState = { readonly __brand: "AgentState" };
 export type AgentTurn = { step: import("./generated/payloads").Step; state: AgentState };
+/** The rows a {@link RuntimeRows} fold holds. `services`, `effective_build_concurrency` and `joined_at` derive from them. */
+export type RuntimeView = {
+  /** The Machine whose view these rows are; null before a snapshot began. */
+  entry: MachineId | null;
+  /** When the entry applied the newest change these rows hold, RFC 3339. */
+  at: string | null;
+  machines: MachineRow[];
+  containers: ContainerObservation[];
+  volumes: DockerVolume[];
+  certificates: CertificateObservation[];
+  /** The rows whose replicated copy exists but does not decode; a key's last good row stays in its list. */
+  incomplete: { kind: RowKind; key: string }[];
+  services: ServiceObservation[];
+  effective_build_concurrency: Record<MachineId, BuildConcurrency>;
+  joined_at: Record<MachineId, Timestamp>;
+};
+
+/** The Machines an entry lists, as `ListMachines` answers: every 0.3 and later daemon serves it. */
+export type MachineList = { machines: MachineObservation[] };
+
 type WrappedClientMethods =
-  | "containerLogs" | "watch"
+  | "containerLogs" | "watch" | "runtimeChanges"
   | "prepare" | "build" | "preview" | "previewNamespaceRemoval" | "volumeSwitch"
   | "dataLossIfNamespaceDestroyed" | "destroyNamespace";
 
@@ -250,6 +281,11 @@ export interface Client extends Omit<native.Client, WrappedClientMethods> {
   build(input: PreparationInput, options?: BuildOptions): RunningBuild;
   readonly runtime: {
     watch(options?: WatchOptions): AsyncIterable<RuntimeWatchView>;
+    /**
+     * `ployz.runtime.changes.v1`: a snapshot, the rows, ready, then row ops. An entry without the capability rejects
+     * with `RpcError` code `unsupported` and `details.capability`. Ends when `signal` aborts.
+     */
+    changes(options?: WatchOptions): AsyncIterable<RuntimeChange>;
     logs(options: LogOptions): AsyncIterable<LogEvent>;
     /** Sums a Service across the Machines that answered; names each Machine that did not. */
   };

@@ -35,7 +35,7 @@ function input(container, tail, follow) {
   return { machine_id: container.machine_id, container_id: container.container_id, tail, follow, since_unix_seconds: null };
 }
 
-/** One Corrosion watch discovers sources; slow Machines never block other sources. */
+/** The entry's runtime rows discover sources; slow Machines never block other sources. */
 async function* logs(transport, options = {}) {
   if (!options.sealed) throw new TypeError("sealed is required");
   if (!Number.isInteger(options.tail ?? 200) || (options.tail ?? 200) < 0 || (options.tail ?? 200) > 1000) throw new RangeError("tail must be 0..1000");

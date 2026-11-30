@@ -1,4 +1,4 @@
-import { type ConfigStore, type DrainReport, type DrainScope, RpcError, type RuntimeWatchView } from "@ployz/sdk";
+import { type ConfigStore, type DrainReport, type DrainScope, RpcError, type RuntimeChange, type RuntimeView } from "@ployz/sdk";
 import { InngestTestEngine, mockCtx } from "@inngest/test";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -16,7 +16,7 @@ import {
 import { applyServerPolicyChangeActivity, requestServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { operationsOn } from "#/modules/operations/operation-history.server";
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
-import { firstFrame, type PloyzSession, type Settle } from "#/modules/runtime/ployz.server";
+import { foldRuntimeRows, type PloyzSession, type RuntimeRowsFold, type Settle } from "#/modules/runtime/ployz.server";
 import type { Database } from "#/server/database.server";
 import { serverDrainAttempt } from "#/modules/machines/tables";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
@@ -40,11 +40,11 @@ const web2 = { id: machineId, name: "web-2" };
  * services, lists `capabilities` by id, none (unknown) when absent, and answers but `unanswered`, as the entry, web-1,
  * heard once it probed them.
  */
-const frameOf = (mode: "replicated" | "global", capabilities: Record<string, string[]> = {}, unanswered: string[] = []) => asTestDouble<RuntimeWatchView>()({
-  unanswered,
-  answered: [web1.id, web2.id, otherMachineId].filter((id) => !unanswered.includes(id)),
+const frameOf = (mode: "replicated" | "global", capabilities: Record<string, string[]> = {}, unanswered: string[] = [], heard = [web1.id, web2.id, otherMachineId]) => asTestDouble<RuntimeView>()({
+  incomplete: [],
   machines: [web1, web2, { id: otherMachineId, name: "web-3" }].map((machine) => ({
     machine: { ...machine, accepts_services: true, runtime: { capabilities: capabilities[machine.id] ?? [] } },
+    heard: unanswered.includes(machine.id) ? "unanswered" : heard.includes(machine.id) ? "answered" : undefined,
   })),
   services: [{
     identity: "shop-production/api",
@@ -55,6 +55,20 @@ const frameOf = (mode: "replicated" | "global", capabilities: Record<string, str
     }],
   }],
 });
+
+/** Rows that read `views` in turn, one per change: this file's Drains read views, not row ops. */
+const wholeViews = (views: readonly RuntimeView[]): RuntimeRowsFold => {
+  let view: RuntimeView | undefined;
+  let next = 0;
+  return {
+    apply: () => {
+      view = views[next++];
+      return [{ op: "incomplete", kind: "machine", key: "" }];
+    },
+    ready: () => view !== undefined,
+    view: () => view ?? expect.fail("No view yet"),
+  };
+};
 
 const inngest = new Inngest({ id: "server-drain-test" });
 const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
@@ -99,8 +113,8 @@ describe("drain-server", () => {
   let drainAnswer: () => Promise<DrainReport>;
   let updates: unknown[][];
   /** What the Engine shows Cloud of the cluster when a Drain plans: the watch's first frame, then `later`. */
-  let frame: RuntimeWatchView;
-  let later: RuntimeWatchView[];
+  let frame: RuntimeView;
+  let later: RuntimeView[];
   /** Called once the watch has sent every frame it has, and waits. */
   let watchIdle: () => void;
   /** How many more times Cloud finds the cluster not answering. */
@@ -134,21 +148,21 @@ describe("drain-server", () => {
         }))),
       }),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: (): Effect.Effect<ScopedRuntimeClientSession> => unpaired ? Effect.succeed({ status: "no_connection" as const }) : silentOpens > 0 ? Effect.sync(() => {
           silentOpens -= 1;
           whileSilent();
           return { status: "unreachable" as const, error: null };
         }) : Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
           updateMachine: (...args: unknown[]) => Effect.sync(() => void updates.push(args)),
-          watchFirstFrame: (timeoutMs: number, settle?: Settle) => firstFrame(() => watchOf([frame, ...later]), timeoutMs, settle),
+          runtimeRows: (timeoutMs: number, settle?: Settle) => foldRuntimeRows(() => watchOf([frame, ...later].length), wholeViews([frame, ...later]), timeoutMs, settle),
         }) }),
       }),
     ))) as typeof runInngestEffect;
 
-  /** A watch that sends `frames` and then nothing, as a daemon whose Cluster stays as it is, until it is closed. */
-  async function* watchOf(frames: RuntimeWatchView[]) {
-    yield* frames;
+  /** A stream that sends `frames` changes and then nothing, as a daemon whose Cluster stays as it is, until it is closed. */
+  async function* watchOf(frames: number): AsyncGenerator<RuntimeChange> {
+    for (let sent = 0; sent < frames; sent += 1) yield { t: "ready" };
     watchIdle();
     await new Promise(() => {});
   }
@@ -378,7 +392,7 @@ describe("drain-server", () => {
   // Catches a yes to one plan reaching the Store with no plan at all once its Server left the frame.
   it("runs nothing for a Drain a person said yes to once its Server is gone from the frame", async () => {
     const replicated = frameOf("replicated");
-    frame = asTestDouble<RuntimeWatchView>()({ ...replicated, machines: replicated.machines.filter(({ machine }) => machine.id !== machineId) });
+    frame = asTestDouble<RuntimeView>()({ ...replicated, machines: replicated.machines.filter(({ machine }) => machine.id !== machineId) });
     const attemptId = await runEffect(requestCliServerDrain({ organizationId, userId }, {
       attemptId: requestId, machineId, targets: ["shop-production/api"], planDigest: "drain:the-plan-said-yes-to", approved: true, serverName: null,
     }));
@@ -420,7 +434,7 @@ describe("drain-server", () => {
   });
 
   /** A watch's first frame from web-1: sent before it probed anyone, so it has heard only from itself. */
-  const unprobed = () => asTestDouble<RuntimeWatchView>()({ ...frameOf("replicated"), answered: [web1.id] });
+  const unprobed = () => frameOf("replicated", {}, [], [web1.id]);
 
   // Catches a Drain admitted, and run, from a watch's first frame, which the entry sends before it probes a Server: its
   // empty `unanswered` read as web-2 answering, though web-2's rows may miss a Global it runs now.
@@ -454,22 +468,11 @@ describe("drain-server", () => {
     expect(await rows()).toEqual([]);
   });
 
-  // An older entry names only who missed its probes, so the Engine's own listing of the Server decides, as before.
-  it("drains through an entry too old to say who answered, leaving the Server's listing to the Engine", async () => {
-    const { answered: _, ...older } = frameOf("replicated");
-    frame = asTestDouble<RuntimeWatchView>()(older);
-
-    await request();
-    await drain();
-
-    expect(drainCalls).toEqual([[machineId, { scope: "services", services: ["shop-production/api"] }]]);
-  });
-
   // Catches a Drain nobody said yes to reaching the Engine once its Server left the frame, read as destroying nothing.
   it("runs nothing for a Drain that needed no yes once its Server is gone from the frame", async () => {
     await request();
     const replicated = frameOf("replicated");
-    frame = asTestDouble<RuntimeWatchView>()({ ...replicated, machines: replicated.machines.filter(({ machine }) => machine.id !== machineId) });
+    frame = asTestDouble<RuntimeView>()({ ...replicated, machines: replicated.machines.filter(({ machine }) => machine.id !== machineId) });
 
     await drain();
 

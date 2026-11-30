@@ -1,33 +1,33 @@
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { INGRESS } from "#/modules/ingress/door-frames";
 
 const AT_REST = new Set(["created", "exited", "dead"]);
 
-function ingressOn(frame: Pick<RuntimeWatchView, "services">, counts: (state: string) => boolean): Set<string> {
-  const ingress = frame.services.find((service) => service.identity === INGRESS);
-  return new Set(ingress?.containers.flatMap((container) => counts(container.runtime.state) ? [container.machine_id] : []));
-}
+type Placed = { readonly machineId: string; readonly state: string | undefined };
 
-/** The Machines, by id, where the Ingress Proxy's container is running. */
-function ingressRunningOn(frame: Pick<RuntimeWatchView, "services">): Set<string> {
-  return ingressOn(frame, (state) => state === "running");
-}
+const machinesWhere = (containers: readonly Placed[], counts: (state: string | undefined) => boolean) =>
+  new Set(containers.flatMap((container) => counts(container.state) ? [container.machineId] : []));
+
+const awake = (state: string | undefined) => state !== undefined && !AT_REST.has(state);
 
 /** The Machines, by id, with an Ingress Proxy container a Deploy would leave alone: any not created, exited or dead. */
-export function ingressAwakeOn(frame: Pick<RuntimeWatchView, "services">): Set<string> {
-  return ingressOn(frame, (state) => !AT_REST.has(state));
+export function ingressAwakeOn(view: Pick<RuntimeView, "services">): Set<string> {
+  const ingress = view.services.find((service) => service.identity === INGRESS);
+  return machinesWhere(ingress?.containers.map((container) => ({ machineId: container.machine_id, state: container.runtime.state })) ?? [], awake);
 }
 
-/** Passes the frames through, and calls `changed` each time the Machines running, or awake with, the Ingress Proxy differ from the frame before. */
-export async function* onIngressChange<Frame extends Pick<RuntimeWatchView, "services">>(
-  frames: AsyncIterable<Frame>,
-  changed: () => void,
-): AsyncGenerator<Frame> {
+/**
+ * A watcher of the Container rows: calls `changed` each time the Machines running, or awake with, the Ingress Proxy
+ * differ from the rows it saw before.
+ */
+export function onIngressChange(changed: () => void) {
   let before: string | undefined;
-  for await (const frame of frames) {
-    const now = `${[...ingressRunningOn(frame)].sort().join(",")}|${[...ingressAwakeOn(frame)].sort().join(",")}`;
+  return (containers: Iterable<{ readonly identity: string; readonly kind: string; readonly machineId: string; readonly runtime?: { readonly state: string } }>) => {
+    const ingress = [...containers].flatMap((container) => container.identity === INGRESS && container.kind === "service_container"
+      ? [{ machineId: container.machineId, state: container.runtime?.state }]
+      : []);
+    const now = `${[...machinesWhere(ingress, (state) => state === "running")].sort().join(",")}|${[...machinesWhere(ingress, awake)].sort().join(",")}`;
     if (before !== undefined && now !== before) changed();
     before = now;
-    yield frame;
-  }
+  };
 }

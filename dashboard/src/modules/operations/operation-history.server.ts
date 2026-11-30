@@ -7,7 +7,7 @@ import { Uuid } from "#/lib/schema";
 import { cleanupEndMessage } from "#/modules/machines/namespace-cleanup.server";
 import { drainEndMessage } from "#/modules/machines/server-drain.server";
 import { machineEnrollmentToken, machineRemoveAttempt, namespaceCleanup, organizationMachine, serverDrainAttempt } from "#/modules/machines/tables";
-import { firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { serviceOperations } from "#/modules/service-act/service-act.server";
 import { attemptState } from "#/modules/server-upgrade/server-upgrade";
 import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
@@ -78,7 +78,7 @@ export const serverNames = Effect.fn("OperationHistory.serverNames")(function* (
     )).orderBy(asc(machineEnrollmentToken.claimedAt));
   const kept = yield* drizzle.select({ machine: organizationMachine.machineId, name: organizationMachine.machineName })
     .from(organizationMachine).where(and(eq(organizationMachine.organizationId, organizationId), inArray(organizationMachine.machineId, [...machines])));
-  const reported = yield* firstRuntimeFrame(organizationId).pipe(
+  const reported = yield* firstRuntimeRows(organizationId).pipe(
     Effect.map((frame) => (frame?.machines ?? []).map(({ machine }) => ({ machine: machine.id, name: machine.name }))),
     Effect.orElseSucceed(() => []),
   );

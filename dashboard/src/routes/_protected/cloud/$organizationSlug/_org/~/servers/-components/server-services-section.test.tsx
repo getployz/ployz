@@ -8,12 +8,12 @@ import { drainView, removeHint, type DrainDialogRow, type DrainRow, type DrainVi
 import { DrainDialog } from "./drain-dialog";
 import { RemoveServerHint } from "./remove-server-section";
 import { DrainButton, ServerServicesRows } from "./server-services-section";
-import { runtimeWatchMachineFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 
 afterEach(cleanup);
 
 const ref = (digit: string, name: string): MachineRef => {
-  const { id } = runtimeWatchMachineFixture(digit.repeat(32), name);
+  const { id } = machineFixture(digit.repeat(32), name);
   return { id, name };
 };
 const web1 = ref("1", "web-1");
@@ -24,7 +24,7 @@ const finished = (services: ServiceDrain[], stopped: DrainReport["stopped"] = nu
   attemptId: "a1",
   state: "finished",
   endedAt: at,
-  report: { server: runtimeWatchMachineFixture(web2.id, web2.name), services_role: "turned_off", services, stopped, remaining: { kind: "observed", services: [], unchosen: [] }, complete },
+  report: { server: machineFixture(web2.id, web2.name), services_role: "turned_off", services, stopped, remaining: { kind: "observed", services: [], unchosen: [] }, complete },
   lines: {},
 });
 const view = (latest: LatestDrain | null, requested: string | null = null) => drainView({

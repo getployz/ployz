@@ -1,6 +1,6 @@
 import { testConfigEnvironment } from "#/test/config-environment";
 import { createPrivateKey, X509Certificate } from "node:crypto";
-import type { ContainerId, ContainerObservation, MachineId, PublishCertificateMaterialRequest, RuntimeWatchView, ServiceId } from "@ployz/sdk";
+import type { ContainerObservation, MachineId, PublishCertificateMaterialRequest, RuntimeView, ServiceId } from "@ployz/sdk";
 import { InngestTestEngine } from "@inngest/test";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
@@ -17,11 +17,11 @@ import { InngestClient } from "#/modules/inngest/client";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import {
-  runtimeWatchContainerFixture,
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  containerFixture,
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { AppConfig } from "#/server/config.server";
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
@@ -31,15 +31,15 @@ const organizationId = "00000000-0000-4000-8000-000000000b01";
 const otherOrganizationId = "00000000-0000-4000-8000-000000000b02";
 const encryption = makeSecretEncryption("cluster-domain-sync-test-encryption-secret");
 const machine = (id: string, public_ip: string | null, accepts_ingress = true, membership = "up") =>
-  runtimeWatchMachineObservationFixture({
-    machine: runtimeWatchMachineFixture(id.repeat(32).slice(0, 32), id, { public_ip, accepts_ingress }),
+  machineRowFixture({
+    machine: machineFixture(id.repeat(32).slice(0, 32), id, { public_ip, accepts_ingress }),
     membership,
   });
 const idOf = (id: string) => id.repeat(32).slice(0, 32) as MachineId;
 const ingressRunningOn = (...ids: string[]) => ({
   identity: "ployz-system/ingress",
   service_id: "i".repeat(32) as ServiceId,
-  containers: ids.map((id) => runtimeWatchContainerFixture(idOf(id), `ingress-${id}`)),
+  containers: ids.map((id) => containerFixture(idOf(id), `ingress-${id}`)),
   hook_containers: [],
 });
 const inngest = new Inngest({ id: "cluster-domain-sync-test" });
@@ -49,7 +49,7 @@ describe("sync-cluster-domain", () => {
   let harness: PostgresTestHarness;
   let hostedDns: FakeHostedDns;
   /** The runtime frame the stubbed session returns; null means no Cluster is paired. */
-  let frame: RuntimeWatchView | null;
+  let frame: RuntimeView | null;
   /** A paired Cluster that cannot be reached. */
   let offline: boolean;
   /** Probe answers by address; an absent address refuses the connection. */
@@ -70,14 +70,14 @@ describe("sync-cluster-domain", () => {
       Effect.provideService(SecretEncryption, encryption),
       Effect.provideService(InngestClient, inngest),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(offline
           ? { status: "unreachable" as const, error: null }
           : frame === null
           ? { status: "no_connection" as const }
           // The sync only reads the first runtime frame.
           : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({
-            watchFirstFrame: () => Effect.succeed(frame),
+            runtimeRows: () => Effect.succeed(frame),
             publishCertificateMaterial: (request: PublishCertificateMaterialRequest) => Effect.sync(() => { publishedMaterial.push(request); }),
           }) }),
       }),
@@ -155,7 +155,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("publishes the ingress Servers that answer, which renews the lease, and records the check", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [
         machine("a", "203.0.113.1"),
         machine("b", "2001:db8::1"),
@@ -198,7 +198,7 @@ describe("sync-cluster-domain", () => {
     ["no ingress Server has a public IP", [machine("a", null), machine("b", "203.0.113.2", false)], "no_public_ip"],
     ["no Server takes web traffic", [machine("a", "203.0.113.1", false), machine("b", "203.0.113.2", false)], "no_servers"],
   ] as const)("records why there is no traffic when %s, and still renews the lease", async (_, machines, kind) => {
-    frame = machines === null ? null : runtimeWatchFrameFixture({ machines: [...machines] });
+    frame = machines === null ? null : runtimeViewFixture({ machines: [...machines] });
 
     const output = await sync();
 
@@ -208,7 +208,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("leaves a down ingress Server out of the probe and the finding", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2", true, "down"), machine("c", "203.0.113.3", true, "suspect")],
       services: [ingressRunningOn("a", "c")],
     });
@@ -230,7 +230,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("publishes IPv6-only Servers Cloud can't reach, as unchecked rather than closed", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "2001:db8::1"), machine("b", "2001:db8::2")],
       services: [ingressRunningOn("a", "b")],
     });
@@ -251,7 +251,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("leaves an unchecked IPv6 Server out of the records while a checked Server carries traffic", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "2001:db8::2")],
       services: [ingressRunningOn("a", "b")],
     });
@@ -266,7 +266,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("keeps the last records when the checked IPv4 Server misses a probe beside an unchecked IPv6 one", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "2001:db8::2")],
       services: [ingressRunningOn("a", "b")],
     });
@@ -282,14 +282,14 @@ describe("sync-cluster-domain", () => {
   });
 
   it("keeps the last records when an IPv4 Server is down beside an unchecked IPv6 one", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "2001:db8::2")],
       services: [ingressRunningOn("a", "b")],
     });
     verify.set("203.0.113.1", idOf("a"));
     await sync();
     hostedDns.requests.length = 0;
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1", true, "down"), machine("b", "2001:db8::2")],
       services: [ingressRunningOn("a", "b")],
     });
@@ -301,7 +301,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("keeps the last check when the records PUT fails, so a Server traffic still reaches stays named", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2")], services: [ingressRunningOn("a", "b")] });
+    frame = runtimeViewFixture({ machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2")], services: [ingressRunningOn("a", "b")] });
     verify.set("203.0.113.2", idOf("b"));
     await sync();
     const before = await row();
@@ -317,7 +317,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("records that nothing answers even when renewing the lease fails", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [machine("a", "203.0.113.1")], services: [ingressRunningOn("a")] });
+    frame = runtimeViewFixture({ machines: [machine("a", "203.0.113.1")], services: [ingressRunningOn("a")] });
     verify.set("203.0.113.1", idOf("a"));
     await sync();
     verify.delete("203.0.113.1");
@@ -332,7 +332,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("reads every ingress Server down as no Servers", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [machine("a", "203.0.113.1", true, "down"), machine("b", null)] });
+    frame = runtimeViewFixture({ machines: [machine("a", "203.0.113.1", true, "down"), machine("b", null)] });
     verify.set("203.0.113.1", idOf("a"));
 
     const output = await sync();
@@ -342,7 +342,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("clears the last finding while the Cluster is offline, and still records the check", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [] });
+    frame = runtimeViewFixture({ machines: [] });
     await sync();
     const before = await row();
     offline = true;
@@ -357,7 +357,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("writes no records with nothing reachable, and still renews the lease", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [machine("a", "203.0.113.1")], services: [ingressRunningOn("a")] });
+    frame = runtimeViewFixture({ machines: [machine("a", "203.0.113.1")], services: [ingressRunningOn("a")] });
     const output = await sync();
     expect(output.result).toMatchObject({ observed: true, recordsPut: false });
 
@@ -372,7 +372,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("names an ingress Server whose Ingress Proxy isn't running, and leaves it out of the records", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2"), machine("c", "203.0.113.3")],
       services: [ingressRunningOn("a", "c")],
     });
@@ -392,8 +392,8 @@ describe("sync-cluster-domain", () => {
 
   it("calls a Server closed rather than down while its Ingress Proxy is paused or restarting", async () => {
     const at = (id: string, runtime: ContainerObservation["runtime"]) =>
-      ({ ...runtimeWatchContainerFixture(idOf(id), `ingress-${id}`), runtime });
-    frame = runtimeWatchFrameFixture({
+      ({ ...containerFixture(idOf(id), `ingress-${id}`), runtime });
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2"), machine("c", "203.0.113.3")],
       services: [{
         ...ingressRunningOn(),
@@ -413,9 +413,9 @@ describe("sync-cluster-domain", () => {
   });
 
   it("calls a Server closed rather than down when its containers weren't observed", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1")],
-      incomplete_ids: { machines: [idOf("a")], containers: [], volumes: [], certificates: [] },
+      incomplete: [{ kind: "machine", key: idOf("a") }],
     });
 
     await sync();
@@ -426,9 +426,9 @@ describe("sync-cluster-domain", () => {
   });
 
   it("calls a Server closed rather than down when any container went unobserved", async () => {
-    frame = runtimeWatchFrameFixture({
+    frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1")],
-      incomplete_ids: { machines: [], containers: ["c".repeat(64) as ContainerId], volumes: [], certificates: [] },
+      incomplete: [{ kind: "container", key: "c".repeat(64) }],
     });
 
     await sync();
@@ -451,7 +451,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("issues the wildcard once, stores its key encrypted, and republishes it to the Cluster on every sync", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [] });
+    frame = runtimeViewFixture({ machines: [] });
 
     const first = await sync();
     const stored = await storedCertificate();
@@ -475,7 +475,7 @@ describe("sync-cluster-domain", () => {
   });
 
   it("replaces a wildcard with under 30 days left, and keeps it when Hosted DNS fails", async () => {
-    frame = runtimeWatchFrameFixture({ machines: [] });
+    frame = runtimeViewFixture({ machines: [] });
     hostedDns.state.certificateDays = 20;
     await sync();
     const expiring = await storedCertificate();

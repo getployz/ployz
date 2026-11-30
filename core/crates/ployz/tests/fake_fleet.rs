@@ -473,6 +473,100 @@ async fn the_watch_sends_the_fleet_once_and_inspect_returns_the_env() {
     assert_eq!(details["environment"], serde_json::to_value(env).unwrap());
 }
 
+// Catches the fleet's runtime changes losing the route's order (snapshot, rows, ready,
+// then only what changed), which Cloud's hub and the CLI fold rely on.
+#[tokio::test(flavor = "multi_thread")]
+async fn runtime_changes_send_the_snapshot_then_only_the_rows_a_change_touched() {
+    use ployz_core::{Heard, Row, RowKind, RowOp, RuntimeChange, RuntimeRows};
+
+    let (fleet, _sockets) = start(Scenario::default());
+    let session = session(&fleet, "web-1").await.unwrap();
+    let changes = session.runtime_changes().await.unwrap();
+    let mut rows = RuntimeRows::new();
+    let next = || async {
+        tokio::time::timeout(Duration::from_secs(5), changes.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    };
+
+    let snapshot = next().await;
+    assert_eq!(
+        snapshot,
+        RuntimeChange::Snapshot {
+            entry: fleet_id("web-1")
+        }
+    );
+    rows.apply(snapshot).unwrap();
+    while !rows.ready() {
+        rows.apply(next().await).unwrap();
+    }
+    let view = rows.view();
+    let heard: Vec<_> = view
+        .machines()
+        .map(|row| (row.machine.name.to_string(), row.heard))
+        .collect();
+    assert_eq!(
+        heard.iter().find(|(name, _)| name == "web-3").unwrap().1,
+        Some(Heard::Unanswered)
+    );
+    assert!(
+        view.containers()
+            .any(|container| container.machine_id == fleet_id("web-2"))
+    );
+    assert!(view.volumes().next().is_some());
+
+    client(&fleet, "web-1")
+        .await
+        .call::<op::EnsureContainer>(
+            stop("app-production-web-1"),
+            Call::keyed().to(&MachineTarget::parse("web-1").unwrap()),
+        )
+        .await
+        .unwrap();
+    let RuntimeChange::Rows { ops, .. } = next().await else {
+        panic!("a live change is rows");
+    };
+    let stopped = container_id("app-production-web-1");
+    assert!(
+        matches!(ops.as_slice(), [RowOp::Put(Row::Container(container))] if container.container_id == stopped),
+        "{ops:?}"
+    );
+    rows.apply(RuntimeChange::Rows {
+        ops,
+        at: String::new(),
+    })
+    .unwrap();
+
+    fleet.offline(&name("web-2")).unwrap();
+    let RuntimeChange::Rows { ops, .. } = next().await else {
+        panic!("a live change is rows");
+    };
+    let web_2 = fleet_id("web-2");
+    assert!(ops.iter().any(|op| matches!(
+        op,
+        RowOp::Put(Row::Machine(row)) if row.machine.id == web_2 && row.heard == Some(Heard::Unanswered)
+    )));
+    assert!(ops.iter().any(|op| matches!(
+        op,
+        RowOp::Del {
+            kind: RowKind::Container,
+            ..
+        }
+    )));
+    rows.apply(RuntimeChange::Rows {
+        ops,
+        at: String::new(),
+    })
+    .unwrap();
+    assert!(
+        rows.view()
+            .containers()
+            .all(|container| container.machine_id != web_2)
+    );
+}
+
 fn fleet_id(machine: &str) -> ployz_core::MachineId {
     fixture()
         .machines
