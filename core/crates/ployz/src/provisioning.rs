@@ -19,7 +19,7 @@ mod bootstrap;
 #[cfg(test)]
 mod setup_tests;
 
-use bootstrap::Bootstrap;
+use bootstrap::{Bootstrap, Release};
 
 /// Where the installer puts `ployzd` on a Machine.
 const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
@@ -469,11 +469,42 @@ impl Remote {
             .ok_or_else(|| ProvisionError::PlatformFailed("uname returned no architecture".into()))
     }
 
-    async fn stage(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
+    async fn make_stage(&self, directory: &str) -> Result<(), ProvisionError> {
         let mut create = self.ssh();
         create.arg(format!("mkdir -m 700 -- {}", shell::quote(directory)));
-        transfer_status(tokio::process::Command::from(create).status().await)?;
+        transfer_status(tokio::process::Command::from(create).status().await)
+    }
 
+    /// Have the host download `release`'s archive into `directory` itself and extract its
+    /// daemon, only once the archive's sha256 matches the one this computer verified. Errs with
+    /// why it couldn't, as the host said it.
+    async fn fetch(&self, release: &Release, directory: &str) -> Result<(), String> {
+        let mut command = self.ssh();
+        command
+            .arg(fetch_command(release, directory))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|error| error.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        Err(said
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty() && !line.starts_with("Shared connection"))
+            .map_or_else(
+                || format!("it exited with {}", output.status),
+                str::to_owned,
+            ))
+    }
+
+    async fn upload(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
         let mut transfer = self.scp();
         transfer.arg(bootstrap.daemon());
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
@@ -653,11 +684,12 @@ impl Remote {
         result
     }
 
-    /// Stage, verify, and run `bootstrap` on the host, then remove the stage.
-    async fn install_bootstrap(
+    /// Stage `release`'s daemon on the host, verify and run it, then remove the stage. The host
+    /// downloads the archive itself; only when it can't does this computer download and send it.
+    async fn install_release(
         &self,
         host: &RemoteHost,
-        bootstrap: &Bootstrap,
+        release: &Release,
         version: &str,
         storage: &StoragePreparation,
     ) -> Result<(), ProvisionError> {
@@ -665,7 +697,23 @@ impl Remote {
         let remote_daemon = format!("{remote_directory}/ployzd");
         let arguments = host.install_arguments(version, storage);
         let primary = async {
-            self.stage(bootstrap, &remote_directory).await?;
+            self.make_stage(&remote_directory).await?;
+            let started = std::time::Instant::now();
+            match self.fetch(release, &remote_directory).await {
+                Ok(()) => crate::ui::note(format!(
+                    "The Server downloaded Ployz {} ({:.1}s)",
+                    env!("CARGO_PKG_VERSION"),
+                    started.elapsed().as_secs_f64()
+                )),
+                Err(reason) => {
+                    crate::ui::note(format!(
+                        "The Server couldn't download Ployz {} itself ({reason}), so this computer is sending it.",
+                        env!("CARGO_PKG_VERSION")
+                    ));
+                    let bootstrap = release.download().await?;
+                    self.upload(&bootstrap, &remote_directory).await?;
+                }
+            }
             self.verify(&remote_daemon).await?;
             self.install(&remote_daemon, &arguments, host.via_sudo())
                 .await
@@ -732,6 +780,31 @@ fn remote_command(
     command
 }
 
+/// The shell the host runs to download the archive from each URL in turn, check it against the
+/// verified sha256 and extract the daemon. It prints why it stopped as its last line.
+fn fetch_command(release: &Release, directory: &str) -> String {
+    let archive = shell::quote(release.archive());
+    let urls = release
+        .urls()
+        .iter()
+        .map(|url| shell::quote(url))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "cd {directory} || exit 1; \
+         command -v curl >/dev/null || {{ echo \"curl isn't installed\"; exit 1; }}; \
+         for url in {urls}; do \
+         curl -fsSL --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
+         rm -f {archive}; done; \
+         [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
+         echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
+         tar -xzf {archive} ployzd && rm -f {archive}",
+        directory = shell::quote(directory),
+        name = release.archive(),
+        sum = shell::quote(&format!("{}  {}", release.sha256(), release.archive())),
+    )
+}
+
 fn transfer_status(result: io::Result<std::process::ExitStatus>) -> Result<(), ProvisionError> {
     let status = result.map_err(ProvisionError::Transfer)?;
     if status.success() {
@@ -786,9 +859,9 @@ pub(crate) async fn provision_target(
     if remote.installed_is_current().await {
         return remote.install_installed(&host, version, storage).await;
     }
-    let bootstrap = Bootstrap::acquire(&host.architecture).await?;
+    let release = Release::verify(&host.architecture).await?;
     remote
-        .install_bootstrap(&host, &bootstrap, version, storage)
+        .install_release(&host, &release, version, storage)
         .await
 }
 
@@ -865,7 +938,7 @@ async fn provision_local_with(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
-    let bootstrap = Bootstrap::acquire(env::consts::ARCH).await?;
+    let bootstrap = Release::verify(env::consts::ARCH).await?.download().await?;
     install_local(&bootstrap, version, preparation).await
 }
 
