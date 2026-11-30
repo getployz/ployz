@@ -154,8 +154,8 @@ pub(super) enum Published {
     /// The new copies are listed, but an old copy's Out was not seen through.
     OutUnconfirmed {
         error: ExecutionError,
-        /// The Servers the failure was on: an unanswered Out's target, or the
-        /// proxies that never confirmed the unlisting. Empty when it names none.
+        /// The Servers the failure was on: a failed Out's target, or the proxies that
+        /// never confirmed the unlisting. Empty when it names none.
         on: Vec<MachineId>,
     },
     Cancelled,
@@ -374,9 +374,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
             }
             Err(error) => {
                 unconfirmed.get_or_insert_with(|| {
+                    // A call that never left this client says nothing of its target.
+                    let on = if error.never_reached() {
+                        Vec::new()
+                    } else {
+                        vec![copy.machine_id]
+                    };
                     (
                         machine_error(MachineAction::StopContainer, error.clone()),
-                        vec![copy.machine_id],
+                        on,
                     )
                 });
                 shared.report.unfinished_removal(
