@@ -18,6 +18,7 @@
 //! Operator.
 
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
+use tracing::Instrument as _;
 
 use super::{Checked, Error, LocalMachine};
 
@@ -151,10 +152,13 @@ impl LocalMachine {
         let local = self.clone().checked_under(&turn)?;
         let installation = local.admit_installation()?;
         let admission = Admission(local);
-        tokio::spawn(async move {
-            let _held = (turn, installation);
-            work(admission).await
-        })
+        tokio::spawn(
+            async move {
+                let _held = (turn, installation);
+                work(admission).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 
@@ -170,10 +174,13 @@ impl LocalMachine {
         let installation = self.admit_installation()?;
         let running = self.owner.installed_work().read_owned().await;
         let installed = Installed(self.clone());
-        tokio::spawn(async move {
-            let _held = (installation, running);
-            work(installed).await
-        })
+        tokio::spawn(
+            async move {
+                let _held = (installation, running);
+                work(installed).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 

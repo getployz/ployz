@@ -317,7 +317,12 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    diag::init(args.log_level.as_deref())
+    let spans = if args.command.is_none() {
+        diag::Spans::Traced
+    } else {
+        diag::Spans::JournalOnly
+    };
+    diag::init(args.log_level.as_deref(), spans)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     if matches!(args.command, Some(Command::Observe)) {
         ployzd::observe::run(&args.data_dir).await?;

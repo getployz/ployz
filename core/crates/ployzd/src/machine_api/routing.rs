@@ -26,6 +26,7 @@ use tonic::{
     service::Routes,
     transport::{Channel, Endpoint},
 };
+use tracing::Instrument as _;
 
 use super::provenance::Provenance;
 use crate::corrosion::{MachineView, ReplicatedObservations, ReplicatedStore};
@@ -210,10 +211,20 @@ impl MachineProxy {
         if target.id == self.local_id {
             return self.call_local(request).await;
         }
-        match self.call_remote(request, target.management_address()).await {
-            Ok(response) => without_router_marks(response),
-            Err(status) => self.explained(status, target).into_http(),
+        let span = tracing::info_span!(
+            target: crate::trace::TARGET,
+            "forward",
+            ployz.target = %target.name,
+        );
+        async {
+            crate::trace::inject(request.headers_mut());
+            match self.call_remote(request, target.management_address()).await {
+                Ok(response) => without_router_marks(response),
+                Err(status) => self.explained(status, target).into_http(),
+            }
         }
+        .instrument(span)
+        .await
     }
 
     /// A silent target's status, naming a path this Machine's probes found dropping
@@ -261,10 +272,13 @@ impl MachineProxy {
             let proxy = self.clone();
             let target = target.clone();
             let sender = sender.clone();
-            tokio::spawn(async move {
-                let response = proxy.call_target(request, &target).await;
-                stream_target(response, target, sender).await;
-            });
+            tokio::spawn(
+                async move {
+                    let response = proxy.call_target(request, &target).await;
+                    stream_target(response, target, sender).await;
+                }
+                .in_current_span(),
+            );
         }
         drop(sender);
         grpc_response(receiver)

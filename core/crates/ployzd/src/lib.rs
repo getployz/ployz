@@ -58,6 +58,7 @@ pub(crate) mod systemd_timeout;
 #[cfg(test)]
 #[path = "../tests/test_dir/mod.rs"]
 mod test_dir;
+pub(crate) mod trace;
 pub(crate) mod units;
 pub(crate) mod volume_copy;
 pub mod volume_plugin;

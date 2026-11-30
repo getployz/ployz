@@ -9,6 +9,7 @@ use tokio_util::{
     codec::{FramedRead, LinesCodec},
     io::StreamReader,
 };
+use tracing::Instrument as _;
 
 use super::Error;
 
@@ -136,8 +137,27 @@ impl ApiClient {
         statements: impl IntoIterator<Item = Statement>,
     ) -> Result<Vec<usize>, Error> {
         let statements = statements.into_iter().collect::<Vec<_>>();
+        let span = tracing::info_span!(
+            target: crate::trace::TARGET,
+            "store.write",
+            store.statements = statements.len(),
+            store.commit_ms = tracing::field::Empty,
+        );
+        self.execute_in(statements)
+            .instrument(span.clone())
+            .await
+            .inspect(|(_, commit)| {
+                span.record("store.commit_ms", commit * 1000.0);
+            })
+            .map(|(counts, _)| counts)
+    }
+
+    /// [`Self::execute_counted`], with Corrosion's own time for the transaction in seconds,
+    /// its commit and fsync included.
+    async fn execute_in(&self, statements: Vec<Statement>) -> Result<(Vec<usize>, f64), Error> {
         // ponytail: finite query responses are buffered; stream events if store size makes this measurable.
         let (status, body) = Self::bounded(&self.transactions, async {
+            crate::faults::slow(crate::faults::Slow::Fsync).await;
             let response = self
                 .client
                 .post(self.base_url.join("v1/transactions").expect("static path"))
@@ -167,16 +187,17 @@ impl ApiClient {
                     Error::Api,
                 ));
         }
+        let decoded = decoded?;
         let mut counts = Vec::new();
         let mut errors = Vec::new();
-        for result in decoded?.results {
+        for result in decoded.results {
             match result {
                 ExecResult::Executed { rows_affected, .. } => counts.push(rows_affected),
                 ExecResult::Error { error } => errors.push(error),
             }
         }
         if errors.is_empty() {
-            Ok(counts)
+            Ok((counts, decoded.time))
         } else {
             Err(Error::Api(errors.join("; ")))
         }
@@ -369,8 +390,7 @@ impl Subscription {
 #[serde(deny_unknown_fields)]
 struct ExecResponse {
     results: Vec<ExecResult>,
-    #[serde(rename = "time")]
-    _time: f64,
+    time: f64,
     #[serde(rename = "version")]
     _version: Option<u64>,
     #[serde(rename = "actor_id")]

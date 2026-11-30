@@ -23,7 +23,7 @@ use super::{Error, Status, classify};
 ///
 /// Returns when Docker cannot answer, or answers JSON this cannot decode either.
 pub(crate) async fn inspect(client: &Docker, name: &str) -> Result<Option<Inspected>, DockerError> {
-    decode(client.inspect_container(name, None).await)
+    decode(crate::trace::docker("inspect", client.inspect_container(name, None)).await)
 }
 
 pub(super) fn decode(

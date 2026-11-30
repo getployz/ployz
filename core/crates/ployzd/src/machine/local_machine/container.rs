@@ -9,6 +9,7 @@ use crate::machine::has_cluster_identity;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument as _;
 
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerLocator,
@@ -1460,10 +1461,13 @@ impl LocalMachine {
         let containers = self.docker()?;
         let doors = containers.doors().hold().await;
         let local = self.clone();
-        tokio::spawn(async move {
-            let _doors = doors;
-            local.ensure_unlocked(want, admitted).await
-        })
+        tokio::spawn(
+            async move {
+                let _doors = doors;
+                local.ensure_unlocked(want, admitted).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 
@@ -1671,10 +1675,13 @@ impl LocalMachine {
             // Detached so a caller that stops waiting still removes what the
             // admitted create puts in the slot.
             let local = self.clone();
-            return tokio::spawn(async move {
-                local.wait_for_admitted_work().await;
-                local.converge_now(want, admitted).await
-            })
+            return tokio::spawn(
+                async move {
+                    local.wait_for_admitted_work().await;
+                    local.converge_now(want, admitted).await
+                }
+                .in_current_span(),
+            )
             .await?;
         }
         self.converge_now(want, admitted).await

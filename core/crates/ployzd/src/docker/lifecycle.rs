@@ -1369,11 +1369,13 @@ impl Lifecycle {
             options = options.t(seconds);
         }
         let changing = self.standing.change(*container_id);
-        let result = self
-            .docker
-            .client
-            .stop_container(container_id.as_str(), Some(options.build()))
-            .await;
+        let result = crate::trace::docker(
+            "stop",
+            self.docker
+                .client
+                .stop_container(container_id.as_str(), Some(options.build())),
+        )
+        .await;
         drop(changing);
         idempotent_lifecycle_result(container_id, result)?;
         Ok(true)
@@ -1480,12 +1482,14 @@ impl Lifecycle {
                             .force(force)
                             .build();
                         let changing = self.standing.change(*container_id);
-                        let removed = self
-                            .docker
-                            .client
-                            .remove_container(container_id.as_str(), Some(options))
-                            .await
-                            .map_err(|error| docker_error(container_id, error));
+                        let removed = crate::trace::docker(
+                            "remove",
+                            self.docker
+                                .client
+                                .remove_container(container_id.as_str(), Some(options)),
+                        )
+                        .await
+                        .map_err(|error| docker_error(container_id, error));
                         drop(changing);
                         (removed, kept)
                     }
@@ -1647,7 +1651,7 @@ impl super::LocalDocker {
             endpoint.ipam_config = bridge::address::endpoint(false, address).ipam_config;
         }
         let _creating = super::Creating::new(&self.creates);
-        Ok(self.client.create_container(options, body).await?)
+        Ok(crate::trace::docker("create", self.client.create_container(options, body)).await?)
     }
 }
 

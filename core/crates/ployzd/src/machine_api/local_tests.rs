@@ -5643,7 +5643,7 @@ mod set_volume_copy {
         #[tokio::test]
         #[ignore = "a child of a_promote_kill_line_names_the_volume_and_the_want"]
         async fn a_promote_under_a_kill() {
-            crate::diag::init(None).unwrap();
+            crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
             let (data_dir, _store, service, _fake) = fake_docker_service("ployzd-copy-kill").await;
             let plugin = FakePlugin::default();
             plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));

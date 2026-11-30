@@ -1,24 +1,42 @@
 #!/usr/bin/env python3
-"""Deploy an Environment N times and print how long each Deployment step took: the median and
-the spread across runs, and the time no step covered.
+"""Deploy an Environment N times and print how often it applied, its p50 and p95, how long
+each Deployment step took (the median and the spread across runs, and the time no step
+covered), and, given ClickHouse, the 5 slowest span types across the Servers.
 
   deploy-bench --env shop/bench -n 3                 redeploy the newest ended Deployment
   deploy-bench --env shop/bench -n 3 --push ~/shop   push an empty commit from that checkout
   deploy-bench --env shop/bench -n 3 --up ~/shop     `ployz up` that directory with a new file in it
+  deploy-bench --env shop/bench -n 4 --image web=nginx:1.29-alpine,nginx:1.28-alpine
+                                                     deploy each Service on the next of its images in turn
   deploy-bench --from runs/*.json                    summarize saved `deployment show --json`
+
+  deploy-bench --env shop/bench -n 20 --clickhouse http://clickhouse:8123 \
+      --fault slow-fsync:80 --share 0.34 --hosts servers.txt
+
+The Environment's Services and the Cluster's Servers are the M and N it measures. Each
+Deployment's trace id is its ID without dashes, so `--clickhouse` reads every Server's spans
+of the runs from `otel.otel_traces` (CLICKHOUSE_USER and CLICKHOUSE_PASSWORD sign in).
+`--fault` writes a fault point to /run/ployz/fault over SSH on `--share` of the hosts in
+`--hosts`, picked at random, and removes it when the runs end; it fires only on a daemon
+built with verify-faults.
 
 It runs `ployz` from PATH, or PLOYZ_BIN, so the Cloud it is signed in to, or PLOYZ_STORE and
 PLOYZ_CONTEXT, pick the Environment the way they do for any ployz command.
 """
 
 import argparse
+import base64
 import json
+import math
 import os
 from pathlib import Path
+import random
+import shlex
 import statistics
 import subprocess
 import sys
 import time
+import urllib.request
 
 ORDER = [
     "receiving",
@@ -35,6 +53,8 @@ ORDER = [
     "stopping_old",
 ]
 ENDED = {"applied", "failed", "unknown", "cancelled"}
+FAULT_FILE = "/run/ployz/fault"
+TOP = 5
 DEPLOYMENT = "(deployment)"
 GAP = "(no step)"
 TOTAL = "(total)"
@@ -94,6 +114,97 @@ def summarize(views):
             }
         )
     return rows
+
+
+def percentile(values, q):
+    """The nearest-rank `q` percentile of `values`."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(q / 100 * len(ordered)) - 1)]
+
+
+def trace_id(view):
+    return view.get("trace_id") or view["id"].replace("-", "").lower()
+
+
+def outcomes(views):
+    """How many runs applied, and the p50 and p95 of the runs' own start to end."""
+    took = [ms for ms in (durations(view).get(DEPLOYMENT) for view in views) if ms is not None]
+    applied = sum(view["status"] == "applied" for view in views)
+    return {
+        "runs": len(views),
+        "applied": applied,
+        "success_rate": applied / len(views) if views else 0,
+        "p50_ms": percentile(took, 50) if took else None,
+        "p95_ms": percentile(took, 95) if took else None,
+        "services": max((len(view.get("ships", [])) for view in views), default=0),
+    }
+
+
+def slow_spans(spans, top=TOP):
+    """The `top` span types by p95, each with its count, p95, max and errors, and the Servers
+    whose spans of it were slowest first."""
+    by_name = {}
+    for span in spans:
+        by_name.setdefault(span["span"], []).append(span)
+    rows = []
+    for name, group in by_name.items():
+        ms = [span["ms"] for span in group]
+        servers = {}
+        for span in group:
+            servers[span["server"]] = max(servers.get(span["server"], 0), span["ms"])
+        rows.append(
+            {
+                "span": name,
+                "count": len(group),
+                "p95_ms": percentile(ms, 95),
+                "max_ms": max(ms),
+                "errors": sum(span["status"] == "Error" for span in group),
+                "slowest_servers": sorted(servers, key=servers.get, reverse=True)[:3],
+            }
+        )
+    rows.sort(key=lambda row: row["p95_ms"], reverse=True)
+    return rows[:top]
+
+
+class ClickHouse:
+    def __init__(self, url):
+        self.url = url.rstrip("/") + "/"
+        user = os.environ.get("CLICKHOUSE_USER", "default")
+        token = base64.b64encode(f"{user}:{os.environ.get('CLICKHOUSE_PASSWORD', '')}".encode())
+        self.auth = f"Basic {token.decode()}"
+
+    def spans(self, trace_ids):
+        if not trace_ids:
+            return []
+        ids = ", ".join(f"'{trace}'" for trace in trace_ids if trace.isalnum())
+        query = (
+            "SELECT SpanName AS span, ResourceAttributes['ployz.machine'] AS server, "
+            "Duration / 1e6 AS ms, StatusCode AS status FROM otel.otel_traces "
+            f"WHERE TraceId IN ({ids}) FORMAT JSONEachRow"
+        )
+        request = urllib.request.Request(
+            self.url, data=query.encode(), headers={"Authorization": self.auth}
+        )
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            return [json.loads(line) for line in answer.read().decode().splitlines() if line]
+
+
+def ssh(host, command):
+    """Run `command` as root on `host`, a line of --hosts: the SSH destination, after any ssh options."""
+    subprocess.run(["ssh", *shlex.split(host), "sudo", "sh", "-c", shlex.quote(command)], check=True, capture_output=True, text=True)
+
+
+def arm(hosts, fault, share, seed):
+    """Write `fault` on `share` of `hosts`, at random, and answer the hosts armed."""
+    armed = random.Random(seed).sample(hosts, round(share * len(hosts)))
+    for host in armed:
+        ssh(host, f"echo {fault} > {FAULT_FILE}")
+    return armed
+
+
+def disarm(hosts):
+    for host in hosts:
+        ssh(host, f"rm -f {FAULT_FILE}")
 
 
 def seconds(ms):
@@ -180,17 +291,42 @@ def upload(ployz, directory, timeout):
     return wait_until_ended(ployz, wait_for_new(ployz, before, timeout)["number"], timeout)
 
 
+def swap(ployz, images, attempt, timeout):
+    before = ployz.newest()
+    flags = [f"--image={service}={choices[attempt % len(choices)]}" for service, choices in images.items()]
+    ployz("deploy", "--yes", *flags, check=False)
+    return wait_until_ended(ployz, wait_for_new(ployz, before, timeout)["number"], timeout)
+
+
+def image_choices(values):
+    images = {}
+    for value in values or []:
+        service, _, choices = value.partition("=")
+        if not service or not choices:
+            sys.exit(f"--image {value!r} is not SERVICE=IMAGE[,IMAGE...]")
+        images[service] = choices.split(",")
+    return images
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", help="project/environment to deploy")
     parser.add_argument("-n", type=int, default=3, help="how many Deployments to run (default 3)")
     parser.add_argument("--push", type=Path, metavar="CHECKOUT", help="push empty commits from this checkout instead of redeploying")
     parser.add_argument("--up", type=Path, metavar="DIRECTORY", help="`ployz up` this directory, changed each time, instead of redeploying")
+    parser.add_argument("--image", action="append", metavar="SERVICE=IMAGE,...", help="deploy SERVICE on the next of these images each run instead of redeploying; repeats")
     parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for each Deployment")
     parser.add_argument("--save", type=Path, metavar="DIR", help="write each run's `deployment show --json` here")
     parser.add_argument("--from", dest="saved", nargs="+", type=Path, metavar="FILE", help="summarize saved runs instead of deploying")
     parser.add_argument("--json", action="store_true", help="print the summary as JSON")
+    parser.add_argument("--clickhouse", metavar="URL", help="read the runs' spans from this ClickHouse HTTP endpoint")
+    parser.add_argument("--fault", metavar="POINT", help="arm this fault point, such as slow-fsync:80 or slow-docker:500")
+    parser.add_argument("--share", type=float, default=1.0, help="share of --hosts to arm --fault on (default all)")
+    parser.add_argument("--hosts", type=Path, metavar="FILE", help="SSH destinations of the Cluster's Servers, one per line, after any ssh options")
+    parser.add_argument("--seed", type=int, help="seed the choice of Servers to arm")
     args = parser.parse_args()
+    if args.fault and not args.hosts:
+        parser.error("--fault needs --hosts")
 
     if args.saved:
         views = [json.loads(path.read_text()) for path in args.saved]
@@ -200,25 +336,68 @@ def main():
         project, env = args.env.split("/", 1)
         ployz = Ployz(project, env)
         views = []
-        for attempt in range(1, args.n + 1):
-            if args.push:
-                view = push(ployz, args.push, attempt, args.timeout)
-            elif args.up:
-                view = upload(ployz, args.up, args.timeout)
-            else:
-                view = redeploy(ployz, args.timeout)
-            status = view["status"]
-            print(f"#{view['number']} {status}", file=sys.stderr)
-            if args.save:
-                args.save.mkdir(parents=True, exist_ok=True)
-                (args.save / f"{view['number']}.json").write_text(json.dumps(view, indent=2))
-            views.append(view)
+        armed = []
+        if args.fault:
+            hosts = [line.strip() for line in args.hosts.read_text().splitlines() if line.strip()]
+            armed = arm(hosts, args.fault, args.share, args.seed)
+            print(f"armed {args.fault} on {len(armed)}/{len(hosts)}: {', '.join(armed)}", file=sys.stderr)
+        try:
+            views = run(ployz, args)
+        finally:
+            disarm(armed)
 
-    rows = summarize(views)
+    summary = outcomes(views)
+    if args.fault:
+        summary["fault"] = {"point": args.fault, "armed": armed}
+    if args.clickhouse:
+        spans = ClickHouse(args.clickhouse).spans([trace_id(view) for view in views])
+        summary["servers"] = len({span["server"] for span in spans if span["server"]})
+        summary["slow_spans"] = slow_spans(spans)
+    summary["steps"] = summarize(views)
     if args.json:
-        print(json.dumps({"runs": len(views), "steps": rows}, indent=2))
+        print(json.dumps(summary, indent=2))
     else:
-        print(table(rows, len(views)))
+        print(report(summary))
+
+
+def run(ployz, args):
+    views = []
+    for attempt in range(1, args.n + 1):
+        if args.push:
+            view = push(ployz, args.push, attempt, args.timeout)
+        elif args.up:
+            view = upload(ployz, args.up, args.timeout)
+        elif args.image:
+            view = swap(ployz, image_choices(args.image), attempt, args.timeout)
+        else:
+            view = redeploy(ployz, args.timeout)
+        print(f"#{view['number']} {view['status']} trace {trace_id(view)}", file=sys.stderr)
+        if args.save:
+            args.save.mkdir(parents=True, exist_ok=True)
+            (args.save / f"{view['number']}.json").write_text(json.dumps(view, indent=2))
+        views.append(view)
+    return views
+
+
+def report(summary):
+    def ms(value):
+        return "-" if value is None else seconds(value)
+
+    lines = [
+        f"{summary['applied']}/{summary['runs']} applied ({summary['success_rate']:.0%}), "
+        f"p50 {ms(summary['p50_ms'])}, p95 {ms(summary['p95_ms'])}, "
+        f"{summary['services']} Services"
+        + (f" on {summary['servers']} Servers" if "servers" in summary else "")
+    ]
+    if "slow_spans" in summary:
+        lines += ["", f"{'SLOWEST SPANS':<24} {'COUNT':>6} {'P95':>9} {'MAX':>9} {'ERR':>4}  SLOWEST ON"]
+        for row in summary["slow_spans"]:
+            lines.append(
+                f"{row['span']:<24} {row['count']:>6} {seconds(row['p95_ms']):>9} "
+                f"{seconds(row['max_ms']):>9} {row['errors']:>4}  {', '.join(row['slowest_servers'])}"
+            )
+    lines += ["", table(summary["steps"], summary["runs"])]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
