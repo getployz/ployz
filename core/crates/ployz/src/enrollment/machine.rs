@@ -204,15 +204,17 @@ const STILL_JOINING: &str = "The Server's daemon is running but still joining: i
 
 const CATCHING_UP: &str = "Catching up with your other Servers…";
 
+const GETTING_READY: &str = "Waiting for the Server to be ready…";
+
 /// What a readiness wait has seen the daemon do, and since when it was Joining (#3597). It
-/// says once that the daemon is starting, while it hasn't answered, and once that it is
-/// catching up, once it answers.
+/// says once that the daemon is starting while it hasn't answered, once that it is catching
+/// up when it answers Joining, and otherwise once that the Server isn't ready yet.
 #[derive(Debug, Default)]
 pub(crate) struct Joining {
     since: Option<tokio::time::Instant>,
     told: bool,
     answered: bool,
-    said_starting: bool,
+    said: bool,
     said_catching_up: bool,
 }
 
@@ -225,30 +227,24 @@ impl crate::setup_retry::Observer for Quiet {
 }
 
 impl Joining {
-    /// One readiness attempt's result. A first retryable failure says the daemon is starting
-    /// if it hasn't answered yet, or catching up if it has.
+    /// One readiness attempt's result. When nothing was said yet, a retryable failure says
+    /// the daemon is starting if it hasn't answered, or that the Server isn't ready if it has.
     pub(crate) fn attempted<T>(
         &mut self,
         attempt: Result<T, ConnectError>,
     ) -> Result<T, ConnectError> {
-        if let Err(error) = &attempt
+        if !self.said
+            && let Err(error) = &attempt
             && error.is_start_retryable()
         {
-            if self.answered {
-                self.catching_up();
-            } else if !self.said_starting && !self.said_catching_up {
-                crate::ui::note(STARTING.0);
-                self.said_starting = true;
-            }
+            crate::ui::note(if self.answered {
+                GETTING_READY
+            } else {
+                STARTING.0
+            });
+            self.said = true;
         }
         attempt
-    }
-
-    fn catching_up(&mut self) {
-        if !self.said_catching_up {
-            crate::ui::note(CATCHING_UP);
-            self.said_catching_up = true;
-        }
     }
 
     pub(crate) fn seen(&mut self, phase: &LocalMachinePhase) {
@@ -257,7 +253,11 @@ impl Joining {
             self.since = None;
             return;
         }
-        self.catching_up();
+        if !self.said_catching_up {
+            crate::ui::note(CATCHING_UP);
+            self.said = true;
+            self.said_catching_up = true;
+        }
         let since = *self.since.get_or_insert_with(tokio::time::Instant::now);
         if !self.told && since.elapsed() >= JOINING_NOTICE_AFTER {
             crate::ui::note(STILL_JOINING);
