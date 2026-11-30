@@ -112,6 +112,10 @@ impl Sources {
                     holder.serving += 1;
                     return Some(Lent {
                         sources: self,
+                        slot: Some(Slot {
+                            sources: self,
+                            machine: holder.machine,
+                        }),
                         machine: holder.machine,
                         platform: holder.platform.clone(),
                         dest: *dest,
@@ -123,34 +127,51 @@ impl Sources {
     }
 }
 
-/// One slot on a holder, given back when dropped.
+/// One pull lent a holder: the slot it holds there until the transfer is sent, and the
+/// destination that joins the holders once its pull succeeds.
 pub(super) struct Lent<'sources> {
     sources: &'sources Sources,
+    slot: Option<Slot<'sources>>,
     pub(super) machine: MachineId,
     pub(super) platform: String,
     dest: MachineId,
 }
 
 impl Lent<'_> {
+    /// The destination reported every layer received, so the holder has nothing more to
+    /// send and serves the next pull while the destination still writes the image.
+    pub(super) fn sent(&mut self) {
+        self.slot = None;
+    }
+
     /// The destination pulled the image, so it serves the same variant from now on.
     pub(super) fn served(self) {
-        let mut holders = self
-            .sources
-            .holders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // A destination whose own listing failed can already be listed as a holder.
-        if holders.iter().all(|holder| holder.machine != self.dest) {
-            holders.push(Holder {
-                machine: self.dest,
-                platform: self.platform.clone(),
-                serving: 0,
-            });
+        {
+            let mut holders = self
+                .sources
+                .holders
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // A destination whose own listing failed can already be listed as a holder.
+            if holders.iter().all(|holder| holder.machine != self.dest) {
+                holders.push(Holder {
+                    machine: self.dest,
+                    platform: self.platform.clone(),
+                    serving: 0,
+                });
+            }
         }
+        self.sources.changed.notify_waiters();
     }
 }
 
-impl Drop for Lent<'_> {
+/// A pull's place among the ones a holder serves at once, given back when dropped.
+struct Slot<'sources> {
+    sources: &'sources Sources,
+    machine: MachineId,
+}
+
+impl Drop for Slot<'_> {
     fn drop(&mut self) {
         if let Some(holder) = self
             .sources
@@ -206,6 +227,52 @@ mod tests {
             "the new holder serves before the busy founder"
         );
         assert_eq!(fourth.platform, "linux/amd64");
+    }
+
+    #[tokio::test]
+    async fn a_sent_transfer_frees_its_slot_and_its_destination_joins_once_served() {
+        let founder = id(1);
+        let sources = Sources::new(vec![(founder, "linux/amd64".to_owned())]);
+        let mut slow = sources.lend(&id(2)).await.unwrap();
+        let _other = sources.lend(&id(3)).await.unwrap();
+        let next_dest = id(4);
+        let mut next = std::pin::pin!(sources.lend(&next_dest));
+        assert!(futures_util::poll!(next.as_mut()).is_pending());
+
+        slow.sent();
+        let std::task::Poll::Ready(Some(next)) = futures_util::poll!(next) else {
+            panic!("a sent transfer's slot serves a waiting pull");
+        };
+        assert_eq!(next.machine, founder);
+
+        let after_dest = id(5);
+        let mut after = std::pin::pin!(sources.lend(&after_dest));
+        assert!(
+            futures_util::poll!(after.as_mut()).is_pending(),
+            "a destination still writing is no holder yet"
+        );
+        slow.served();
+        let std::task::Poll::Ready(Some(after)) = futures_util::poll!(after) else {
+            panic!("a destination that pulled serves a waiting pull, its slot long freed");
+        };
+        assert_eq!(after.machine, id(2));
+    }
+
+    #[tokio::test]
+    async fn a_sent_transfer_that_then_fails_frees_no_second_slot() {
+        let founder = id(1);
+        let sources = Sources::new(vec![(founder, "linux/amd64".to_owned())]);
+        let mut failed = sources.lend(&id(2)).await.unwrap();
+        let _busy = sources.lend(&id(3)).await.unwrap();
+        failed.sent();
+        drop(failed);
+        let _taken = sources.lend(&id(4)).await.unwrap();
+        let waiting_dest = id(5);
+        let mut waiting = std::pin::pin!(sources.lend(&waiting_dest));
+        assert!(
+            futures_util::poll!(waiting.as_mut()).is_pending(),
+            "the founder serves two pulls, not three"
+        );
     }
 
     #[tokio::test]

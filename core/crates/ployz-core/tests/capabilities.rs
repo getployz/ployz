@@ -318,6 +318,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: Ployz Cloud asks for a passkey and sends it only to a Server advertising ployz.volume.trash.approval.v1; an older daemon refuses an Operator's call as before, naming the capability",
     ),
     (
+        "ployz.image.pull-from-machine.sent.v1",
+        "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

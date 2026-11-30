@@ -394,6 +394,7 @@ impl Daemon {
         tracing::info!(relay = %config.management.relay, "management endpoint bound");
         let endpoint = management_endpoint.clone();
         let socket_path = config.socket.clone();
+        let prepulled_ingest = Arc::clone(&ingest);
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
         let servers = tokio::spawn(async move {
@@ -523,6 +524,25 @@ impl Daemon {
                 })
                 .await
             };
+            // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
+            // the first ingest open to pull the helper as it always could.
+            let helper_image = async {
+                if !participation.wait().await? {
+                    return Ok(());
+                }
+                tokio::select! {
+                    () = shutdown.cancelled() => {}
+                    prepared = prepulled_ingest.prepare() => {
+                        if let Err(error) = prepared {
+                            tracing::warn!(
+                                error = %ployz_core::error_chain::inline(&error),
+                                "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
                 publisher,
@@ -534,6 +554,7 @@ impl Daemon {
                 ingress,
                 certificates,
                 boot_pass,
+                helper_image,
             )
             .map(|_| ())
         });

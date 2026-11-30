@@ -233,20 +233,22 @@ pub(crate) async fn ensure_cluster_image(
             })
             .collect()
     });
-    let Some(lent) = sources.lend(dest).await else {
+    let Some(mut lent) = sources.lend(dest).await else {
         return Ok(());
     };
     let source = PeerSource::open(&mut listing_client, lent.machine)
         .await
         .map_err(|error| answered_by(&lent.machine, error))?;
+    let platform = lent.platform.clone();
     source
-        .pull_into(
+        .pull_into_reporting_sent(
             &mut listing_client,
             dest,
             PeerImagePull::Reference {
                 image: image.to_owned(),
             },
-            &lent.platform,
+            &platform,
+            || lent.sent(),
         )
         .await
         .map_err(|error| answered_by(dest, error))?;

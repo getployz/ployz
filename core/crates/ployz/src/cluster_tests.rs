@@ -1603,6 +1603,9 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
                             port: 5000,
                         },
                     }),
+                    RpcRequestBody::AwaitPeerPullSent(_) => {
+                        return Err(tonic::Status::unimplemented("an older daemon"));
+                    }
                     RpcRequestBody::PullImageFromMachine(_)
                     | RpcRequestBody::PullImage(_)
                     | RpcRequestBody::PullFreeImage(_) => RpcResponse::from(ImagePulled::default()),

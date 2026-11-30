@@ -961,6 +961,7 @@ fn peer_image_pull_contract_names_the_source_management_destination() {
         },
         source,
         platform: "linux/amd64".into(),
+        id: None,
     });
     assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
     assert_eq!(request.body.command(), "pull_image_from_machine");
