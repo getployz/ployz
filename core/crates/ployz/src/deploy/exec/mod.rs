@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures_util::{FutureExt, StreamExt, future::Either, stream::FuturesUnordered};
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{Either, join_all},
+    stream::FuturesUnordered,
+};
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
@@ -582,20 +586,33 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        for group in schedule.failed_groups() {
-            shared
-                .stop_first
-                .restore_unclaimed(client, progress, shared, |task| {
-                    schedule.group_of(task) == group
-                })
-                .await;
-            let service = schedule
-                .group(group)
-                .service()
-                .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-            let record = records.remove(&group).unwrap_or_default();
-            restore_group(client, progress, service.as_ref(), record, shared).await;
-        }
+        // Failed groups restore side by side, each on its own Servers.
+        let failed: Vec<_> = schedule
+            .failed_groups()
+            .into_iter()
+            .map(|group| {
+                let service = schedule
+                    .group(group)
+                    .service()
+                    .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
+                (group, service, records.remove(&group).unwrap_or_default())
+            })
+            .collect();
+        let schedule = &schedule;
+        join_all(
+            failed
+                .into_iter()
+                .map(|(group, service, record)| async move {
+                    shared
+                        .stop_first
+                        .restore_unclaimed(client, progress, shared, |task| {
+                            schedule.group_of(task) == group
+                        })
+                        .await;
+                    restore_group(client, progress, service.as_ref(), record, shared).await;
+                }),
+        )
+        .await;
     }
 
     progress.settle_unexecuted();
