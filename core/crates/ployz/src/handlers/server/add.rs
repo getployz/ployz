@@ -8,6 +8,7 @@ use ployz_core::{
 use super::super::{connect_context_chosen, runtime};
 use super::{ConnectionOptions, helpers, target};
 use serde_json::json;
+use tracing::Instrument as _;
 
 use crate::enrollment::machine;
 use crate::handlers::{Error, leaf_matches};
@@ -31,14 +32,21 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         (!matches.get_flag("yes")).then(|| crate::cli::Rerun::again(root).switch("yes"));
     let storage = super::provision::resolve_storage(root)?;
     let no_install = matches.get_flag("no-install");
+    let _exporting = crate::trace::export();
+    let traced = phase("server.add");
+    traced.record("ployz.destination", destination);
     let runtime = runtime()?;
+    let in_add = traced.enter();
     let assigned = runtime.block_on(async {
-        let mut entry = connect_context_chosen(matches, options.context()).await?;
+        let mut entry = connect_context_chosen(matches, options.context())
+            .instrument(phase("entry.connect"))
+            .await?;
         let entry_id = entry
             .call::<op::Inspect>(
                 InspectRequest::default(),
                 Call::read().waiting(Wait::standard()),
             )
+            .instrument(phase("entry.inspect"))
             .await?
             .id;
         let own_device = crate::device::key::load(&crate::device::key::path(config.path()))?
@@ -46,19 +54,30 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         let entry_answers = entry.answers_for_itself(&entry_id);
         require_a_pin(own_device.is_some() || entry_answers, destination)?;
         if !no_install {
-            super::provision::provision(root, &storage).await?;
+            super::provision::provision(root, &storage)
+                .instrument(phase("install"))
+                .await?;
         }
-        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
+        let snapshot = crate::enrollment::observe_enrollment(&mut entry)
+            .instrument(phase("entry.observe"))
+            .await?;
         let mut target_client = if no_install {
-            helpers::connect_direct(matches, &connection).await?
+            helpers::connect_direct(matches, &connection)
+                .instrument(phase("joiner.connect"))
+                .await?
         } else {
-            helpers::reconnect_direct(matches, &connection).await?
+            helpers::reconnect_direct(matches, &connection)
+                .instrument(phase("joiner.connect"))
+                .await?
         };
         let (details, mut token) =
-            machine::inspect_token(&mut target_client, token_request.clone()).await?;
+            machine::inspect_token(&mut target_client, token_request.clone())
+                .instrument(phase("joiner.inspect"))
+                .await?;
         require_another_entry(entry_id, token.id, destination)?;
         // Before the reset, so a taken name leaves the Server as it was.
         let name = machine::machine_name(requested_name, &token);
+        tracing::Span::current().record("ployz.server", name.as_str());
         require_free_name(&snapshot, token.id, &name, destination)?;
         let history = config.path().with_extension("enrollment");
         // A Server still joining under this identity resumes: an approved join stays unlisted
@@ -114,13 +133,14 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         assignment.request.first_key = first_key;
         let assigned = assignment.machine.clone();
         let registration = match crate::enrollment::publish_enrollment(&mut entry, &assignment)
+            .instrument(phase("entry.register"))
             .await
         {
             Err(error)
                 if error.enforcement().is_some_and(|gate| {
                     gate.capability == ployz_core::JOIN_APPROVAL_CAPABILITY
-                        // A forgotten Server needs a new identity, not an approval.
-                        && gate.reason != Some(ployz_core::GateReason::MemberRemoved)
+                    // A forgotten Server needs a new identity, not an approval.
+                    && gate.reason != Some(ployz_core::GateReason::MemberRemoved)
                 }) =>
             {
                 if !crate::device::sign_waiting_join(
@@ -138,13 +158,16 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                         crate::device::JoinEntry::relayed(config.path()).await?
                     },
                 )
+                .instrument(phase("approve"))
                 .await?
                 {
                     let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
                     return Err(Error::from(error)
                         .hint(Hint::Next(format!("ployz device approve --join {code}"))));
                 }
-                crate::enrollment::publish_enrollment(&mut entry, &assignment).await?
+                crate::enrollment::publish_enrollment(&mut entry, &assignment)
+                    .instrument(phase("entry.register"))
+                    .await?
             }
             result => result?,
         };
@@ -161,12 +184,15 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                 pinned,
             },
         )
+        .instrument(phase("joiner.enroll"))
         .await?;
         if approved {
             let mut confirmed = assignment.clone();
             confirmed.request.join_confirmation =
                 Some(join_confirmation.ok_or_else(machine::confirmation_missing)?);
-            let answered = crate::enrollment::publish_enrollment(&mut entry, &confirmed).await?;
+            let answered = crate::enrollment::publish_enrollment(&mut entry, &confirmed)
+                .instrument(phase("entry.confirm"))
+                .await?;
             // The daemon restarts after it enrolls, so this dials the same connection again.
             crate::enrollment::confirm_join(
                 async || helpers::connect_direct(matches, &connection).await,
@@ -177,27 +203,37 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                     .any(|claim| claim == ployz_core::JOIN_TRUST_CAPABILITY),
                 &answered,
             )
+            .instrument(phase("joiner.confirm"))
             .await?;
         }
 
         Ok::<_, Error>(assigned)
     })?;
+    drop(in_add);
     // The Machine joined: everything after is a follow-up that makes the result partial.
     let follow_up = (|| {
         connection = connection.with_machine_id(assigned.id);
         config.save_connection(&context_name, connection.clone())?;
         crate::ui::stream(format_args!("Added Server {}.", assigned.name));
 
-        runtime.block_on(helpers::wait_direct_participating(
-            matches,
-            &connection,
-            "added Server did not become ready",
-        ))?;
+        runtime.block_on(
+            helpers::wait_direct_participating(
+                matches,
+                &connection,
+                "added Server did not become ready",
+            )
+            .instrument(phase_of(&traced, "joiner.participating")),
+        )?;
 
-        let catch_up = runtime.block_on(async {
-            let mut entry = super::super::reconnect_client(matches, options.context()).await?;
-            Ok::<_, Error>(crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await)
-        })?;
+        let catch_up = runtime.block_on(
+            async {
+                let mut entry = super::super::reconnect_client(matches, options.context()).await?;
+                Ok::<_, Error>(
+                    crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await,
+                )
+            }
+            .instrument(phase_of(&traced, "globals")),
+        )?;
         catch_up.map_err(|error| {
             crate::enrollment::catch_up::joined_catch_up_error(error, &assigned, |args| {
                 crate::cli::Rerun::then(matches, args).set("context", &context_name)
@@ -211,6 +247,22 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )
+}
+
+/// One step of a `server add`'s trace, under the current span.
+fn phase(name: &'static str) -> tracing::Span {
+    tracing::info_span!(
+        target: crate::trace::TARGET,
+        "phase",
+        otel.name = name,
+        ployz.destination = tracing::field::Empty,
+        ployz.server = tracing::field::Empty,
+    )
+}
+
+/// One step of a `server add`'s trace, under `parent`.
+fn phase_of(parent: &tracing::Span, name: &'static str) -> tracing::Span {
+    tracing::info_span!(target: crate::trace::TARGET, parent: parent, "phase", otel.name = name)
 }
 
 /// The Devices whose join approval the new Server accepts: this computer's own key, and the

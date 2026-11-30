@@ -7,7 +7,7 @@
 //! refused and the spans are dropped. The standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
 //! `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment sends them elsewhere instead.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, path::Path, pin::Pin, time::Duration};
 
 use opentelemetry::{Context, propagation::TextMapPropagator, trace::TracerProvider as _};
 use opentelemetry_http::{HeaderExtractor, HeaderInjector};
@@ -107,6 +107,47 @@ pub(crate) fn rpc(headers: &http::HeaderMap, path: &str, server: ployz_core::Mac
     // A context without a remote span leaves the span a root, which the sampler drops.
     let _ = span.set_parent(parent);
     span
+}
+
+/// Where an enroll keeps its caller's trace for the join that runs after the restart.
+const JOIN_TRACE: &str = "join.traceparent";
+
+/// Keep the current span's trace for the join this Machine starts, so the catch-up that
+/// runs after enroll restarts the daemon joins the trace of the add that enrolled it. An
+/// untraced enroll keeps none.
+pub(crate) fn keep_join_trace(data_dir: &Path) {
+    let mut headers = http::HeaderMap::new();
+    inject(&mut headers);
+    match headers
+        .get("traceparent")
+        .and_then(|parent| parent.to_str().ok())
+    {
+        Some(parent) => {
+            if let Err(error) = std::fs::write(data_dir.join(JOIN_TRACE), parent) {
+                tracing::warn!(%error, "the join's trace was not kept");
+            }
+        }
+        None => forget_join_trace(data_dir),
+    }
+}
+
+/// The span of this Machine's join after its enroll, under the trace the enroll kept, and
+/// untraced when it kept none. A finished join forgets the trace.
+pub(crate) fn join(data_dir: &Path) -> Span {
+    let span = tracing::info_span!(target: TARGET, "join");
+    if let Ok(parent) = std::fs::read_to_string(data_dir.join(JOIN_TRACE))
+        && let Ok(parent) = parent.trim().parse()
+    {
+        let mut headers = http::HeaderMap::new();
+        headers.insert("traceparent", parent);
+        let _ = span.set_parent(extract(&headers));
+    }
+    span
+}
+
+/// Forget the trace a finished join kept.
+pub(crate) fn forget_join_trace(data_dir: &Path) {
+    let _ = std::fs::remove_file(data_dir.join(JOIN_TRACE));
 }
 
 /// One Docker Engine call, timed under the current span. Boxed at once, so a container

@@ -45,6 +45,7 @@ pub mod sealing_backfill;
 mod sealing_pin;
 mod setup_report;
 mod setup_retry;
+mod trace;
 pub mod ui;
 mod volume_recovery;
 // Shared Machine transport fixtures also exercise the in-process CLI handlers.
