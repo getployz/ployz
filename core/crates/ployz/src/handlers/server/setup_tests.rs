@@ -386,11 +386,10 @@ async fn readiness_waits_out_a_cluster_store_that_is_still_opening() {
     server.abort();
 }
 
-/// The daemon restarts after it enrolls, so the readiness wait after a healthy join must
-/// not read as a failure or send the user to their firewall (#3371).
-#[test]
-fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
-    // libtest captures eprintln!, so observe the notice from a child run.
+/// What a readiness wait after a join prints, from a child run of `test`, since libtest
+/// captures eprintln!. The fake daemon first takes a read and never answers, as one shutting
+/// down for its restart does (#3620), or answers Joining when `joining_first`.
+fn join_readiness_stderr(test: &str, joining_first: bool) -> Option<String> {
     const CHILD: &str = "PLOYZ_JOIN_READINESS_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let dir = tempfile::tempdir().unwrap();
@@ -405,31 +404,37 @@ fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
                     reason = "this fixture answers only readiness RPCs"
                 )]
                 Ok(match body {
-                    // The daemon shutting down for its restart takes the first read and never answers (#3620).
-                    RpcRequestBody::Inspect(_) if inspects.fetch_add(1, Ordering::SeqCst) == 0 => {
-                        std::future::pending().await
+                    RpcRequestBody::Inspect(_) => {
+                        let first = inspects.fetch_add(1, Ordering::SeqCst) == 0;
+                        if first && !joining_first {
+                            std::future::pending::<()>().await;
+                        }
+                        RpcResponse::from(ployz_core::MachineDetails {
+                            devices: Vec::new(),
+                            removed_keys: Vec::new(),
+                            removed_grants: Vec::new(),
+                            id: machine.id,
+                            phase: if first {
+                                LocalMachinePhase::Joining
+                            } else {
+                                LocalMachinePhase::Participating
+                            },
+                            machine: Some(machine.clone()),
+                            public_key: machine.public_key,
+                            advertised_endpoints: Vec::new(),
+                            store_version: Default::default(),
+                            rtts: Vec::new(),
+                            passkeys: Vec::new(),
+                            management_clients: Vec::new(),
+                            telemetry: None,
+                            storage: None,
+                            upgrade: None,
+                            token: None,
+                            sealing: None,
+                            founding: Default::default(),
+                            grants: Vec::new(),
+                        })
                     }
-                    RpcRequestBody::Inspect(_) => RpcResponse::from(ployz_core::MachineDetails {
-                        devices: Vec::new(),
-                        removed_keys: Vec::new(),
-                        removed_grants: Vec::new(),
-                        id: machine.id,
-                        phase: LocalMachinePhase::Participating,
-                        machine: Some(machine.clone()),
-                        public_key: machine.public_key,
-                        advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
-                        rtts: Vec::new(),
-                        passkeys: Vec::new(),
-                        management_clients: Vec::new(),
-                        telemetry: None,
-                        storage: None,
-                        upgrade: None,
-                        token: None,
-                        sealing: None,
-                        founding: Default::default(),
-                        grants: Vec::new(),
-                    }),
                     // The first answer comes from the daemon still opening its store.
                     RpcRequestBody::ListMachines(_)
                         if lists.fetch_add(1, Ordering::SeqCst) == 0 =>
@@ -460,19 +465,32 @@ fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
             ))
             .unwrap();
         daemon.shutdown_background();
-        return;
+        return None;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "handlers::server::helpers::setup_tests::readiness_after_a_join_waits_for_the_restart_without_blaming_the_network",
+            &format!("handlers::server::helpers::setup_tests::{test}"),
             "--nocapture",
         ])
         .env(CHILD, "1")
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{stderr}");
+    Some(stderr)
+}
+
+/// The daemon restarts after it enrolls, so the readiness wait after a healthy join must
+/// not read as a failure or send the user to their firewall (#3371).
+#[test]
+fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
+    let Some(stderr) = join_readiness_stderr(
+        "readiness_after_a_join_waits_for_the_restart_without_blaming_the_network",
+        false,
+    ) else {
+        return;
+    };
     assert!(
         stderr.contains("Waiting for the Server's daemon to start…"),
         "{stderr}"
@@ -480,6 +498,22 @@ fn readiness_after_a_join_waits_for_the_restart_without_blaming_the_network() {
     assert!(!stderr.contains("firewall"), "{stderr}");
     assert!(!stderr.contains("couldn't reach"), "{stderr}");
     assert!(!stderr.contains("Could not reach"), "{stderr}");
+}
+
+/// A daemon already back and catching up is said to be catching up, not starting.
+#[test]
+fn readiness_after_a_join_says_a_joining_daemon_is_catching_up() {
+    let Some(stderr) = join_readiness_stderr(
+        "readiness_after_a_join_says_a_joining_daemon_is_catching_up",
+        true,
+    ) else {
+        return;
+    };
+    assert!(
+        stderr.contains("Catching up with your other Servers…"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("daemon to start"), "{stderr}");
 }
 
 /// A daemon that refused to start never comes back by itself, so the wait
