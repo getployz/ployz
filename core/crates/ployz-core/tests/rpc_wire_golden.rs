@@ -14,10 +14,10 @@ use ployz_core::{
     PlacementRefusal, PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem,
     PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest,
     PushTargetSet, ReadClusterNameRequest, ReadRoutedAddressesRequest, RemoveVolumeRequest,
-    RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, RuntimeWatchRequest, SetDeviceRequest,
-    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
-    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
-    VolumeRemoved,
+    RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, RuntimeChangesRequest,
+    RuntimeWatchRequest, SetDeviceRequest, SetManagementClientRequest, SetManagementClientResponse,
+    SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest, VolumeInventory,
+    VolumeObservationFailure, VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -56,6 +56,7 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         DescribeContractRequest => json!({});
         ListMachinesRequest => json!({});
         RuntimeWatchRequest => json!({});
+        RuntimeChangesRequest => json!({});
         MachineList => json!({ "enrollment": null, "machines": [] });
         ContractDescription => json!({
             "machine_id": MACHINE_ID,
