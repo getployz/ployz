@@ -72,12 +72,44 @@ struct Environment {
     protected: bool,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Effect {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl Effect {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum When {
+    Always,
+    Destroys,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Answerer {
+    Person,
+    Protector,
+}
+
 #[derive(Deserialize, Serialize)]
 struct Effective {
     action: String,
-    effect: String,
-    when: String,
-    answers: Option<String>,
+    effect: Effect,
+    when: When,
+    answers: Option<Answerer>,
     reason: Option<String>,
     rule: Rule,
 }
@@ -110,15 +142,14 @@ fn ask(root: &ArgMatches, action: Option<&str>) -> Result<Answer, Error> {
 
 /// What the effect reads as: an ask or refusal that holds only when the action destroys something says so.
 fn effect(rule: &Effective) -> Cell {
-    let tone = match rule.effect.as_str() {
-        "allow" => Tone::Good,
-        "deny" => Tone::Bad,
-        _ => Tone::Change,
+    let tone = match rule.effect {
+        Effect::Allow => Tone::Good,
+        Effect::Deny => Tone::Bad,
+        Effect::Ask => Tone::Change,
     };
-    let shown = if rule.when == "destroys" {
-        format!("{} if it destroys", rule.effect)
-    } else {
-        rule.effect.clone()
+    let shown = match rule.when {
+        When::Destroys => format!("{} if it destroys", rule.effect.as_str()),
+        When::Always => rule.effect.as_str().to_owned(),
     };
     Cell::status(shown, tone)
 }
@@ -165,26 +196,25 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
     let Some(rule) = answer.rules.first() else {
         return Err(Error::usage("Cloud answered no rule for that action"));
     };
-    let code = match rule.effect.as_str() {
-        "allow" => None,
-        "deny" => Some(REFUSED_EXIT),
-        _ => Some(ASKS_EXIT),
+    let code = match rule.effect {
+        Effect::Allow => None,
+        Effect::Deny => Some(REFUSED_EXIT),
+        Effect::Ask => Some(ASKS_EXIT),
     };
-    let asks = match rule.answers.as_deref() {
-        Some("protector") => " someone who can protect the Environment",
-        Some(_) => " a person",
+    let asks = match rule.answers {
+        Some(Answerer::Protector) => " someone who can protect the Environment",
+        Some(Answerer::Person) => " a person",
         None => "",
     };
     ui::finish(&answer, || {
-        let said = match rule.effect.as_str() {
-            "allow" => format!("{} is allowed", rule.action),
-            "deny" => format!("{} is refused", rule.action),
-            _ => format!("{} asks{asks} first", rule.action),
+        let said = match rule.effect {
+            Effect::Allow => format!("{} is allowed", rule.action),
+            Effect::Deny => format!("{} is refused", rule.action),
+            Effect::Ask => format!("{} asks{asks} first", rule.action),
         };
-        let when = if rule.when == "destroys" {
-            " when it destroys or interrupts something"
-        } else {
-            ""
+        let when = match rule.when {
+            When::Destroys => " when it destroys something",
+            When::Always => "",
         };
         let mut stdout = ui::stdout();
         let _ = writeln!(

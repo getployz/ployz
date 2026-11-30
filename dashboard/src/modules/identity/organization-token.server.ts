@@ -156,6 +156,7 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
       role: member.role,
       permissions: organizationToken.permissions,
       environmentId: organizationToken.environmentId,
+      expiresAt: organizationToken.expiresAt,
     })
     .from(organizationToken)
     .innerJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
@@ -164,6 +165,7 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
   if (row === undefined) return null;
   return {
     name: row.name,
+    expired: row.expiresAt <= new Date(),
     role: row.role,
     support: null,
     credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId } },

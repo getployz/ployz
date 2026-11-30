@@ -32,6 +32,10 @@ Without `--env`, it answers for the organization. Add `--project` when several p
 environment by that name. An effect that reads **ask if it destroys** holds only when the change
 removes or interrupts something, such as a deploy that drops a service.
 
+Server, volume and service operations, such as a drain or a restart, aren't listed. Whether one
+asks first depends on what it would change, so Ployz answers when you run it. The permission each
+needs, such as `servers:operate` or `services:control`, is listed.
+
 Check one action before you run it, the way a script would:
 
 ```sh

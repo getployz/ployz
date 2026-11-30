@@ -21,6 +21,7 @@ export const permissionsCliRoutes = {
       const byToken = as !== null && as !== "agent";
       const token = byToken && Schema.is(Uuid)(as) ? yield* tokenActor(caller, as) : null;
       if (byToken && token === null) return missingRefusal("No token by that ID that you can see; `ployz token ls` lists them.");
+      if (token?.expired === true) return yield* new Validation({ message: `Token ${token.name} has expired, so it can't do anything.`, userFacing: true });
       const who: Who & { readonly name?: string } = token ?? (as === "agent" ? { ...caller, via: "agent" } : caller);
       const env = query.get("env");
       const project = query.get("project") ?? undefined;
