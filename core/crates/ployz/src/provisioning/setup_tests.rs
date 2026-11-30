@@ -272,6 +272,32 @@ async fn the_host_downloads_the_release_itself_and_nothing_is_sent() {
     );
 }
 
+/// The stage holds only this CLI's release, so a channel or another version is downloaded by
+/// the installer, as before.
+#[tokio::test]
+async fn another_version_is_installed_from_the_mirrors_not_the_stage() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+    let host = remote.preflight().await.unwrap();
+    let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
+
+    remote
+        .install_release(&host, &verified, "stable", &StoragePreparation::None)
+        .await
+        .unwrap();
+
+    let log = fs::read_to_string(&log).unwrap();
+    let stage = stage_directory(&log);
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(
+        log.contains("'install' '--version' 'stable' '--storage' 'none'\n"),
+        "{log}"
+    );
+    assert!(!log.contains("--release-dir"), "{log}");
+}
+
 /// The host runs only an archive whose sha256 is the one the signed checksums give.
 #[tokio::test]
 async fn an_archive_that_does_not_match_the_signed_checksum_never_runs_on_the_host() {

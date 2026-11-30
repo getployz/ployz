@@ -262,6 +262,16 @@ enum Preparation<'user> {
     SoftwareOnly,
 }
 
+/// `--release-dir` for the stage, which holds only this CLI's release: a channel or another
+/// version is still downloaded by the installer.
+fn staged_release(version: &str, directory: &str) -> Vec<OsString> {
+    if version == env!("CARGO_PKG_VERSION") {
+        vec!["--release-dir".into(), directory.into()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn install_arguments(version: &str, preparation: Preparation<'_>) -> Vec<OsString> {
     let mut arguments = vec!["install".into(), "--version".into(), version.into()];
     match preparation {
@@ -706,7 +716,7 @@ impl Remote {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
         let mut arguments = host.install_arguments(version, storage);
-        arguments.extend(["--release-dir".into(), remote_directory.clone().into()]);
+        arguments.extend(staged_release(version, &remote_directory));
         let primary = async {
             self.make_stage(release, &remote_directory).await?;
             let started = std::time::Instant::now();
@@ -962,7 +972,7 @@ async fn install_local(
     run_installer(bootstrap.daemon(), version, preparation).await
 }
 
-/// Run `daemon`'s installer on the release staged beside it, so nothing is downloaded again.
+/// Run `daemon`'s installer, on the release staged beside it when that is the one asked for.
 async fn run_installer(
     daemon: &Path,
     version: &str,
@@ -977,8 +987,10 @@ async fn run_installer(
     let progress = crate::ui::child_stderr();
     let mut child = tokio::process::Command::new(daemon)
         .args(install_arguments(version, preparation))
-        .arg("--release-dir")
-        .arg(daemon.with_file_name(""))
+        .args(staged_release(
+            version,
+            &daemon.with_file_name("").to_string_lossy(),
+        ))
         .stdout(progress)
         .stderr(Stdio::piped())
         .spawn()
