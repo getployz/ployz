@@ -24,12 +24,36 @@ pub(crate) fn write_certificate_files(
         let stem = certificate_file_stem(&site.hostname, material);
         let cert_path = directory.join(format!("{stem}.crt"));
         let key_path = directory.join(format!("{stem}.key"));
-        atomic_write(&cert_path, material.certificate().as_bytes(), 0o644)?;
-        set_group(&cert_path)?;
-        atomic_write(&key_path, material.private_key().as_bytes(), key_mode)?;
-        set_group(&key_path)?;
+        write_unless_held(
+            &cert_path,
+            material.certificate().as_bytes(),
+            0o644,
+            set_group,
+        )?;
+        write_unless_held(
+            &key_path,
+            material.private_key().as_bytes(),
+            key_mode,
+            set_group,
+        )?;
     }
     Ok(())
+}
+
+/// Each file's name is a digest of what it holds, so one already there with those bytes
+/// is left alone: every pass rewrote every site's pair, two fsyncs a file, which on a
+/// slow disk held the pass for tens of seconds.
+fn write_unless_held(
+    path: &Path,
+    contents: &[u8],
+    mode: u32,
+    set_group: fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if fs::read(path).is_ok_and(|held| held == contents) {
+        return Ok(());
+    }
+    atomic_write(path, contents, mode)?;
+    set_group(path)
 }
 
 pub(crate) fn remove_stale_certificate_files(
