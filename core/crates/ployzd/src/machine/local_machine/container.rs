@@ -49,6 +49,9 @@ const SETTLE_POLL: Duration = Duration::from_millis(100);
 const DRAIN_POLL: Duration = Duration::from_millis(50);
 /// How often a stop Docker's client gave up on reads whether the Container still runs.
 const STOP_POLL: Duration = Duration::from_secs(2);
+/// How long such a stop keeps its slot at most, so a Docker that never ends the stop
+/// can't hold one forever.
+const STOP_WAIT: Duration = Duration::from_secs(120);
 
 /// How long an idle copy stays withdrawn before its stop, so every Server's Internal
 /// DNS stops answering it first: a withdrawal reached them 0.3 to 0.72 s later on a
@@ -693,7 +696,11 @@ impl Installed {
             // Docker goes on with a stop its client stopped waiting for, so the stop keeps
             // its claims, its slot among them, until the Container no longer runs: a stop
             // sent next would pile onto a disk Docker can't keep up with.
-            until_not_running(containers, container, &machine_id).await;
+            let _ = tokio::time::timeout(
+                STOP_WAIT,
+                until_not_running(containers, container, &machine_id),
+            )
+            .await;
         }
         stopped?;
         let ended = if guard.records() {
