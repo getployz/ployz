@@ -131,7 +131,7 @@ Cloud's role after bootstrap is to host the Organization's Config Store and to o
 _Avoid_: Cloud control plane, cloud authority, hosted source of truth
 
 **Organization rule**:
-A permission rule an owner or admin sets for an Organization: allow, ask or deny, for one change (a Store change such as `deploy`, or a stop or restart), in one Environment or all, for one kind of login (full, agent or ci) or all. `decide` weighs them after the built-in rules: deny beats ask beats allow, and an allow lifts only a built-in ask a person answers. An agent or a token never changes them. Every change shows in the Organization change log.
+A permission rule an owner or admin sets for an Organization: allow, ask or deny, for one Config Store change (such as `deploy` or `remove`), in one Environment or all, for one kind of login (full, agent or ci) or all. `decide` weighs them after the built-in rules: deny beats ask beats allow, and an allow lifts only a built-in ask a person answers. An agent or a token never changes them. Every change shows in the Organization change log.
 _Avoid_: policy row, permission override
 
 **Organization change log**:

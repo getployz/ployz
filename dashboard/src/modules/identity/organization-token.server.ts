@@ -158,7 +158,7 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
     expired: row.expiresAt <= new Date(),
     role: row.role,
     support: null,
-    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId } },
+    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId }, made: row.kind },
     via: row.kind,
   } as const;
 });

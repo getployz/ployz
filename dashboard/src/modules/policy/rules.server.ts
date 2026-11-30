@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand } from "@ployz/sdk";
+import type { ConfigCommand, EnvironmentRef } from "@ployz/sdk";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
@@ -36,34 +36,49 @@ export const organizationRules = (organizationId: string) => Effect.flatMap(Requ
   }).pipe(Effect.orDie),
 ));
 
-/** Whether any rule could hold for `caller` and `action`, wherever it lands: when none can, nothing needs the Environment's ID. */
-const mayHold = (rules: ReadonlyArray<OrganizationRule>, who: Who, action: RuleAction) => {
-  const kind = kindOf(who);
-  return rules.some((rule) => rule.action === action && (rule.kind === null || rule.kind === kind));
-};
-
-/** The Environment a Store change lands in, by its reference: a Sync's destination, a removal's Environment, or the command's. */
-const landsIn = (command: ConfigCommand) => {
-  if (command.command === "sync") return command.into;
-  if (command.command === "remove") return command.environment === undefined || command.environment === null ? null : { project: command.project, environment: command.environment };
-  return commandEnvironment(command);
-};
+const NO_REF = { project: null, environment: null };
 
 /**
- * What `who`'s Store `command` gets once the Organization's rules are weighed, with `facts` about where it lands; null
- * for a write that is no change. The Environment's ID is read only when a rule could hold.
+ * The IDs of the Environments a Store change lands in: a Sync's destination, a Retry's or a Cancel's Deployment's, each
+ * of a removed Project's, or the command's own, which the Store fills with the defaults when left out.
+ */
+const landing = Effect.fn("Policy.landing")(function* (organizationId: string, command: ConfigCommand) {
+  const store = yield* cloudStore;
+  const at = (environment: EnvironmentRef) => storeTry(() => store.read(organizationId, { query: "namespace", environment })).pipe(Effect.map((found) => [found.environment.id]));
+  const ofDeployment = (id: string) => storeTry(() => store.read(organizationId, { query: "deployment", id })).pipe(Effect.map((found) => [found.environment.id]));
+  switch (command.command) {
+    case "sync":
+      return yield* at(command.into);
+    case "cancel":
+      return yield* ofDeployment(command.deployment);
+    case "remove":
+      if (command.environment !== undefined && command.environment !== null) return yield* at({ project: command.project, environment: command.environment });
+      return yield* storeTry(() => store.read(organizationId, { query: "environments", project: command.project })).pipe(Effect.map((found) => found.environments.map((environment) => environment.id)));
+    case "admit":
+      if (command.admit === "retry") return yield* ofDeployment(command.deployment);
+      return yield* at(command.environment ?? NO_REF);
+    default:
+      return yield* at(commandEnvironment(command) ?? NO_REF);
+  }
+});
+
+const SEVERITY = { deny: 2, ask: 1, allow: 0 } as const;
+
+/**
+ * What `who`'s Store `command` gets once the Organization's rules are weighed in every Environment it lands in, with
+ * `facts` about where it lands; null for a write that is no change. Where it lands is read only when a rule names the
+ * change, and when that can't be read every rule for it holds, wherever it was set.
  */
 export const changeDecision = Effect.fn("Policy.changeDecision")(function* (organizationId: string, who: Who, command: ConfigCommand, facts: Omit<Place, "rules" | "lands"> = {}) {
   const change = storeChange(command);
   if (change === null) return null;
   const rules = yield* organizationRules(organizationId);
-  const ref = mayHold(rules, who, change) ? landsIn(command) : null;
-  const store = yield* cloudStore;
-  const place = ref === null ? null : yield* storeTry(() => store.read(organizationId, { query: "namespace", environment: ref })).pipe(
-    Effect.map((found) => found.environment.id),
-    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-  );
-  return decide(who, change, { ...facts, rules, ...(place !== null && { lands: { environment: place } }) });
+  if (!rules.some((rule) => rule.action === change)) return decide(who, change, { ...facts, rules });
+  const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
+  if (landed === null) return decide(who, change, { ...facts, rules: rules.map((rule) => ({ ...rule, environment: null })) });
+  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, rules, lands: { environment } }));
+  if (first === undefined) return decide(who, change, { ...facts, rules });
+  return rest.reduce((worst, each) => SEVERITY[each.effect] > SEVERITY[worst.effect] ? each : worst, first);
 });
 
 /** The refusal an Organization rule's deny answers, or null when no Organization rule refuses. */

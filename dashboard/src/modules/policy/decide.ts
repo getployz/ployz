@@ -42,17 +42,18 @@ export const kindOf = (who: Pick<Who, "credential" | "via">): Kind =>
   who.via === "agent" ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
 
 /**
- * The Cloud operations an Organization rule may name: a stop and a restart, which every surface gates in the
- * Environment they act in. Other operations keep their built-in rules until every surface gates them alike.
+ * Every kind `who` answers to for a deny or an ask: its kind, and what its credential was made as, which a request's
+ * agent marker can add to but never take away. A token made for CI stays CI when it says it came through an agent.
  */
-export const RULED_OPERATIONS = ["service.stop", "service.restart"] as const satisfies ReadonlyArray<keyof typeof OPERATIONS>;
+const kindsOf = (who: Pick<Who, "credential" | "via">): ReadonlyArray<Kind> =>
+  who.credential?.kind === "token" ? [kindOf(who), who.credential.made === "agent" ? "agent" : "ci"] : [kindOf(who)];
 
-export const RULE_ACTIONS = [...STORE_CHANGES, ...RULED_OPERATIONS] as const satisfies ReadonlyArray<Change>;
-export type RuleAction = (typeof RULE_ACTIONS)[number];
-export const isRuleAction = (name: string): name is RuleAction => RULE_ACTIONS.some((action) => action === name);
+/** The changes an Organization rule may name: the Config Store's, which every surface weighs in the Environment they land in. */
+export const RULE_ACTIONS = STORE_CHANGES;
+export type RuleAction = StoreChange;
 
 /** The changes an Organization rule may ask about: those Ployz can hold for a person, bound to what they'd change. */
-export const ASKABLE: ReadonlyArray<RuleAction> = ["deploy", ...RULED_OPERATIONS];
+export const ASKABLE: ReadonlyArray<RuleAction> = ["deploy"];
 
 /**
  * A rule an owner or admin set for the Organization: `effect` for `action`, in one Environment (by ID) or all of them, for
@@ -357,12 +358,13 @@ const shown = ({ id, effect, action, who, place, source }: Built): Rule => ({ id
 const organizationShown = ({ id, effect, action, environment, kind }: OrganizationRule): Rule =>
   ({ id, effect, action, who: kind ?? "anyone", place: environment, source: "organization" });
 
-/** The Organization rules that name `action` for `who` where it lands. */
+/** The Organization rules that name `action` where it lands, for any kind `who` answers to: an allow only for its own kind. */
 const organizationRules = (who: Who, action: Action, place: Place) => {
   const kind = kindOf(who);
+  const kinds = kindsOf(who);
   const environment = inEnvironment(place.lands) ? place.lands.environment : null;
   return (place.rules ?? []).filter((rule) => rule.action === action
-    && (rule.kind === null || rule.kind === kind)
+    && (rule.kind === null || (rule.effect === "allow" ? rule.kind === kind && kinds.every((each) => each === kind) : kinds.includes(rule.kind)))
     && (rule.environment === null || rule.environment === environment));
 };
 
@@ -383,8 +385,8 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   if (refused !== undefined) return { effect: "deny", reason: `An Organization rule refuses ${action} here.`, rule: organizationShown(refused) };
   // In the dashboard the person's own click answers an Organization ask; an agent and a token wait for a person.
   const ruledAsk = who.via === "dashboard" ? undefined : ruled.find((rule) => rule.effect === "ask");
-  const ruledAllow = ruled.find((rule) => rule.effect === "allow");
-  // An Organization allow lifts a built-in ask a person answers, never one only someone who can protect it answers.
+  // A Protected Environment keeps every built-in ask: an Organization allow lifts one a person answers anywhere else.
+  const ruledAllow = place.protected === true ? undefined : ruled.find((rule) => rule.effect === "allow");
   const asked = holding.find((rule) => rule.effect === "ask" && (ruledAllow === undefined || ruledAsk !== undefined || rule.answers === "protector"));
   if (asked === undefined && ruledAsk !== undefined) return { effect: "ask", who: "person", rule: organizationShown(ruledAsk) };
   if (asked !== undefined) {

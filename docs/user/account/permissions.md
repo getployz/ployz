@@ -57,11 +57,13 @@ See what someone else gets with `--as`:
 
 Owners and admins can add rules on top of Ployz's built-in ones. A rule refuses a change, asks a
 person first, or allows it, for every environment or one, and for everyone or one kind of login:
-`full` (you, signed in), `agent`, or `ci` (a token).
+`full` (you, signed in), `agent`, or `ci` (a token). The changes are `deploy`, `retry`, `save`,
+`sync`, `remove`, `cancel` and `shut_down`. A token made for CI still counts as `ci` when an agent
+uses it.
 
 ```sh
 ployz permissions ask deploy --env production --for agent
-ployz permissions deny service.stop --env production --for ci
+ployz permissions deny remove --env production --for ci
 ployz permissions allow deploy --env staging --for agent
 ployz permissions rm <rule ID>
 ```
@@ -71,9 +73,8 @@ rule with who set it and when, and each answer names the rule behind it.
 
 - **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
   beats allowing.
-- **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy` and
-  for `service.stop` and `service.restart`. In the dashboard, your own click
-  answers it.
+- **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy`.
+  In the dashboard, your own click answers it.
 - **allow** lets an agent's change go ahead without asking you first. It never lifts what a
   Protected environment asks, a refusal, or what your role or a token's grant leaves out.
 

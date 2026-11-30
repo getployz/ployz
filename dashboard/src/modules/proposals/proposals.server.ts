@@ -22,6 +22,7 @@ import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
 import { refusal, refused, type StoreRefusal } from "#/lib/refusal";
 import { oauthCaller } from "#/modules/identity/caller.server";
+import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
@@ -434,12 +435,12 @@ const deniedDeploy = Effect.fn("Proposals.deniedDeploy")(function* (row: Proposa
 const liveCredential = Effect.fn("Proposals.liveCredential")(function* (row: ProposalRow, asker: string) {
   const { drizzle } = yield* Database;
   if (row.credentialKind === "token") {
-    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environmentId: organizationToken.environmentId })
+    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environmentId: organizationToken.environmentId, kind: organizationToken.kind })
       .from(organizationToken)
       .innerJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
       .where(and(eq(organizationToken.id, row.credentialId), eq(organizationToken.organizationId, row.organizationId), eq(organizationToken.userId, asker), tokenRuns))
       .limit(1);
-    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environment: token.environmentId } } satisfies Credential;
+    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environment: token.environmentId }, made: token.kind } satisfies Credential;
   }
   if (row.credentialKind === "oauth") {
     const [consent] = yield* drizzle.select({ clientId: oauthConsent.clientId }).from(oauthConsent)
@@ -463,7 +464,7 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
   const beyond = beyondEnvironment(callerEnvironment({ credential }), row.environmentId === null ? "organization" : { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
   const caller = askerCaller(access, row.credentialId);
-  return { caller, gate: { permissions: access.permissions, environment: access.environment, protector: protector(caller) } satisfies AskerGate };
+  return { caller, credential, gate: { permissions: access.permissions, environment: access.environment, protector: protector(caller) } satisfies AskerGate };
 });
 
 /**
@@ -476,6 +477,10 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { command, review } = step.deploy;
+  // An Organization rule that refuses the Deploy by now refuses it after the yes too: a person answers asks, not denies.
+  const { credential } = now;
+  const ruled = ruleRefusal(yield* changeDecision(row.organizationId, { ...now.caller, credential, via: credential.kind === "oauth" ? "agent" : "cli" }, command));
+  if (ruled !== null) return { refusal: ruled.message };
   const result = yield* callStore(row.organizationId, asker, { operation: "write", command }, review === undefined ? { ...now.gate, approval: "required" } : { ...now.gate, approval: { approved: review.digest }, asks: "every_deploy" });
   return result.ok ? started : { refusal: result.refusal.message };
 });

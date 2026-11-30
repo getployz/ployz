@@ -14,7 +14,7 @@ const OUTSIDE = "This token can deploy only to the Environment it was made for."
 const member = (role: MemberRole, grant?: TokenGrant): Who => ({
   role,
   support: null,
-  credential: grant === undefined ? { kind: "session", id: "session" } : { kind: "token", id: "token", grant },
+  credential: grant === undefined ? { kind: "session", id: "session" } : { kind: "token", id: "token", grant, made: "cli" },
 });
 const SUPPORT: Who = { role: null, support: SUPPORT_SHOWS_NONE, credential: { kind: "session", id: "session" } };
 
@@ -118,15 +118,16 @@ describe("decide with the Organization's rules", () => {
   it("refuses only the kind and Environment a deny names", () => {
     const rules = [rule("deny", "deploy", SHOP_PRODUCTION, "ci")];
     expect(decide(ci, "deploy", at(SHOP_PRODUCTION, rules))).toMatchObject({ effect: "deny", rule: { source: "organization" } });
+    expect(decide({ ...ci, via: "agent" }, "deploy", at(SHOP_PRODUCTION, rules)).effect).toBe("deny");
     expect(decide(ci, "deploy", at(SHOP_STAGING, rules)).effect).toBe("allow");
     expect(decide(caller("owner", "cli"), "deploy", at(SHOP_PRODUCTION, rules)).effect).toBe("allow");
   });
 
   it("asks before a signed-in person's or a token's change, but the dashboard's own click answers it", () => {
-    const rules = [rule("ask", "service.restart")];
-    expect(decide(caller("owner", "cli"), "service.restart", { rules })).toMatchObject({ effect: "ask", who: "person", rule: { source: "organization" } });
-    expect(decide(ci, "service.restart", { rules }).effect).toBe("ask");
-    expect(decide(caller("owner", "dashboard"), "service.restart", { rules }).effect).toBe("allow");
+    const rules = [rule("ask", "deploy")];
+    expect(decide(caller("owner", "cli"), "deploy", at(SHOP_STAGING, rules))).toMatchObject({ effect: "ask", who: "person", rule: { source: "organization" } });
+    expect(decide(ci, "deploy", at(SHOP_STAGING, rules)).effect).toBe("ask");
+    expect(decide(caller("owner", "dashboard"), "deploy", at(SHOP_STAGING, rules)).effect).toBe("allow");
   });
 
   it("lets an allow lift an agent's built-in ask, never a Protected Environment's, a deny's, or a role's", () => {
@@ -134,6 +135,7 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, allow)).effect).toBe("allow");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_PRODUCTION, allow)).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
+    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("deny", "deploy", null, "agent")])).effect).toBe("deny");
   });

@@ -40,9 +40,17 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   // holds this id, and a plan or a probe would read the retry as another Deploy.
   const again = yield* askedDeployProposal(caller, command);
   if (again !== null) return again.refused === undefined ? yield* linked(caller, again) : { refused: again.refused };
-  // An agent's Deploy, and one an Organization rule may ask about, may wait on a person; the Environment decides which.
+  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
+  );
+  if (place === null) return null;
+  const isProtected = yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
+  );
+  const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected;
+  // An agent's Deploy, and one an Organization rule asks about here, waits on a person.
   const rules = yield* organizationRules(caller.organization.id);
-  const mayAsk = caller.via === "agent" || rules.some((rule) => rule.action === "deploy" && rule.effect === "ask");
+  const asks = decide(caller, "deploy", { lands: { environment: place.environment.id }, protected: isProtected, approver: true, rules }).effect === "ask";
   const covered = new Set((command.versions ?? []).map(versionService));
   // A Device that signed the rule with this Deploy already signed its Source step, so the rule isn't read for it.
   const keyed = command.rule !== undefined;
@@ -58,21 +66,11 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     : { kind: "admit", source: false } as const;
   // Only a Deploy that may ask waits on a person when Cloud couldn't reach the Servers. Anyone else's queues as it always did,
   // and each Server checks it.
-  if (admits.kind === "refused" && admits.unreached) return mayAsk ? { refused: refusal("conflict", `${admits.reason} Nothing deployed.`) } : null;
+  if (admits.kind === "refused" && admits.unreached) return asks ? { refused: refusal("conflict", `${admits.reason} Nothing deployed.`) } : null;
   if (admits.kind === "refused") return { refused: refusal("conflict", admits.reason) };
   // A Git build no rule covers needs one even when it reaches no data, so the approver's tap signs the rule with it.
   const signs = admits.kind === "ask" || admits.source;
   const makes = pending && covered.size === 0;
-  if (!mayAsk && !signs && !makes && !mayGuard) return null;
-
-  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-  );
-  if (place === null) return null;
-  const guarded = protectorOnly(caller, place.environment.id) !== null && (yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
-  ));
-  const asks = decide(caller, "deploy", { lands: { environment: place.environment.id }, approver: true, rules }).effect === "ask";
   if (!asks && !signs && !makes && !guarded) return null;
   let version = command.version ?? null;
   if (plan !== null) {

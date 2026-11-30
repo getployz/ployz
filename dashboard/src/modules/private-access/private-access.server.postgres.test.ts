@@ -82,7 +82,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | Organi
 const agent: Caller = {
   userId: ADA,
   organization: { id: ORG, slug: SLUG },
-  credential: { kind: "token", id: "ada-agent", grant: FULL_GRANT },
+  credential: { kind: "token", id: "ada-agent", grant: FULL_GRANT, made: "cli" },
   role: "owner",
   support: null,
   via: "agent",

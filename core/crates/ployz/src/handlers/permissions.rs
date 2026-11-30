@@ -65,7 +65,7 @@ pub(super) fn deny_command(command: Command) -> Command {
 fn rule_command(command: Command, about: &'static str) -> Command {
     command
         .about(about)
-        .arg(positional("action", true).help("A change: deploy, retry, save, sync, remove, cancel, shut_down, service.stop or service.restart"))
+        .arg(positional("action", true).help("A change: deploy, retry, save, sync, remove, cancel or shut_down"))
         .arg(
             value("for", None)
                 .value_name("KIND")
@@ -73,7 +73,7 @@ fn rule_command(command: Command, about: &'static str) -> Command {
                 .help("Only for this kind of login: full (you), agent, or ci (a token); without it, for everyone"),
         )
         .after_help(
-            "Examples:\n  ployz permissions ask deploy --env production --for agent\n  ployz permissions deny service.stop --for ci",
+            "Examples:\n  ployz permissions ask deploy --env production --for agent\n  ployz permissions deny remove --for ci",
         )
 }
 

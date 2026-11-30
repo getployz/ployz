@@ -15,7 +15,6 @@ import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "
 import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
-import { organizationRules } from "#/modules/policy/rules.server";
 import { decide, type Lands, landsIn } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
@@ -60,10 +59,10 @@ function uncovered(asked: OperationAsked, call: OperationCall) {
  * Whether `asked` runs now for `caller`. An agent's act that needs a person becomes a proposal holding it, in `place`,
  * and the agent hears the link to it.
  */
-const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null, lands: Lands = "organization") => Effect.gen(function* () {
+const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null) => Effect.gen(function* () {
   const loss = uncovered(asked, call);
   if (loss !== null) return loss;
-  const gated = yield* gateOperation(caller, call.approved, asked, lands);
+  const gated = yield* gateOperation(caller, call.approved, asked);
   if (gated.ok || gated.asksPerson === undefined || call.act === undefined) return gated;
   return refused(yield* proposeCall(caller, place, {
     verb: "call",
@@ -288,8 +287,7 @@ const proposes = Effect.fn("Operations.proposes")(function* (
   const isProtected = decide(caller, "environments:protect", { lands }).effect === "deny"
     && (yield* environmentProtected(caller.organization.id, input.project, input.environmentId));
   const approver = caller.via === "agent" && !isProtected && (yield* hasApprover(caller.organization.id));
-  const rules = yield* organizationRules(caller.organization.id);
-  return decide(caller, `service.${input.verb}`, { lands, protected: isProtected, guarded: true, approver, destroys: true, rules }).effect === "ask";
+  return decide(caller, `service.${input.verb}`, { lands, protected: isProtected, guarded: true, approver, destroys: true }).effect === "ask";
 });
 
 export const actService = (
@@ -323,8 +321,7 @@ export const actService = (
         const step = { verb: input.verb, service: input.service, only: input.only, namespace: input.namespace, runtime: input.runtime };
         return refused(yield* proposeServiceAct(caller, input, step));
       }
-      // A stop or restart lands in its Environment, where an Organization rule may name it.
-      const gated = yield* gate(caller, call, interrupted, null, { environment: input.environmentId });
+      const gated = yield* gate(caller, call, interrupted);
       if (!gated.ok) return refused(gated.refusal);
       return run;
     }),

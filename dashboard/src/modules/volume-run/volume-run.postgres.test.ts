@@ -4468,7 +4468,7 @@ describe("volume runs", () => {
     const member: Caller = { ...caller, role: "member" };
     const askers: ReadonlyArray<[string, Caller]> = [
       ["a member", member],
-      ["a member's token", { ...member, credential: { kind: "token", id: "token-1", grant: FULL_GRANT } }],
+      ["a member's token", { ...member, credential: { kind: "token", id: "token-1", grant: FULL_GRANT, made: "cli" } }],
       ["a member's agent", { ...member, via: "agent" }],
       ["a member in the dashboard", { ...member, via: "dashboard" }],
     ];
