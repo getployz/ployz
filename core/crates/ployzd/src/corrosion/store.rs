@@ -1590,11 +1590,7 @@ impl ReplicatedStore {
         match table {
             RuntimeTable::Machines => self.subscribe_machine_changes().await,
             RuntimeTable::Containers => self.subscribe_container_changes().await,
-            RuntimeTable::Volumes => {
-                self.api
-                    .subscribe(Statement::new(VOLUMES_QUERY, []))
-                    .await
-            }
+            RuntimeTable::Volumes => self.api.subscribe(Statement::new(VOLUMES_QUERY, [])).await,
             RuntimeTable::Certificates => self.subscribe_certificate_changes().await,
         }
     }
