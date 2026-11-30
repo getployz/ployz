@@ -50,7 +50,6 @@ impl ContainerRuntime {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerLimitsUpdated, Error> {
-        let mut config_operation = self.specs.config_operation().await;
         let stored = self
             .specs
             .get(container_id)
@@ -96,9 +95,11 @@ impl ContainerRuntime {
             .map_err(|error| docker_error(container_id, error))?;
         let inspected = self.docker.inspect(container_id).await?;
         let observed = confirm(container_id, requested, &inspected)?;
-        config_operation.put(container_id, None, spec, None).await?;
-        // Docker's `update` event can rescan before the spec is written.
-        config_operation.republish();
+        // Docker's `update` event can rescan before the spec is written, so the write
+        // republishes observations.
+        if !self.specs.replace_spec(container_id, spec).await? {
+            return Err(Error::LimitsSpecNotFound(*container_id));
+        }
         Ok(ContainerLimitsUpdated {
             container_id: *container_id,
             limits: observed,

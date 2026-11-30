@@ -31,7 +31,6 @@ impl ContainerRuntime {
         spec: &ResolvedServiceSpec,
         storage: impl Future<Output = Option<MachineStorageObservation>>,
     ) -> Result<ContainerPlacementUpdated, Error> {
-        let mut config_operation = self.specs.config_operation().await;
         let inspected = self.observation().ensure_managed(container_id).await?;
         let labels = ServiceLabels::parse(inspected.labels().ok_or(Error::NotManaged)?)?;
         if labels.kind != ContainerKind::ServiceContainer {
@@ -67,8 +66,9 @@ impl ContainerRuntime {
             machine,
             storage.as_ref(),
         ))?;
-        config_operation.put(container_id, None, spec, None).await?;
-        config_operation.republish();
+        if !self.specs.replace_spec(container_id, spec).await? {
+            return Err(Error::SpecNotFound(*container_id));
+        }
         Ok(updated)
     }
 }

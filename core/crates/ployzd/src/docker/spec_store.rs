@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::Write as _,
     os::unix::fs::{self as unix_fs, OpenOptionsExt, PermissionsExt},
@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
@@ -144,10 +144,12 @@ impl CreationSlot {
     }
 }
 
+/// A creation slot's claim, held.
+pub(super) type SlotClaim = OwnedMutexGuard<()>;
+
 #[derive(Clone)]
 pub struct MachineSpecStore {
     path: PathBuf,
-    config_operations: Arc<Mutex<()>>,
     floors: Arc<Mutex<()>>,
     /// Writes queue here, one at a time, rather than in SQLite's busy wait, which gives
     /// up after its timeout: on a slow disk, a few writes beside each other outlast it.
@@ -156,24 +158,18 @@ pub struct MachineSpecStore {
     /// The materialized config files a create mounts before its spec names them, each
     /// with how many creates pin it. Config GC holds this across its read and its deletes.
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
-    /// Each creation slot a create holds, so a second create of the slot and a read of
-    /// it wait for that create to end. A slot's lock lives while someone holds or waits for it.
+    /// Each creation slot's claim. A create holds it from before it reads the slot until
+    /// its spec is written or it gives up, so a second create of the slot, a read of it
+    /// and an update of its Container wait for that create to end, and a listing that
+    /// finds it held leaves the slot's Container and records alone. A slot's claim lives
+    /// while someone holds or waits for it.
     slots: Arc<std::sync::Mutex<BTreeMap<CreationSlot, Weak<Mutex<()>>>>>,
-    /// The slots whose create is between Docker's create and its spec's write, which it
-    /// makes without the config lock. Entered and left only under the config lock, so a
-    /// reader under it never takes such a Container for one a crash left half made.
-    in_docker: Arc<std::sync::Mutex<BTreeSet<CreationSlot>>>,
     /// How many reads and writes under the floor lock have begun on a blocking thread.
     #[cfg(test)]
     floor_writes: watch::Sender<usize>,
     /// Never used: keeps SQLite from checkpointing the WAL each time a call's own
     /// connection closes as the last one.
     _open: Arc<std::sync::Mutex<Connection>>,
-}
-
-pub(super) struct ConfigOperation<'a> {
-    store: &'a MachineSpecStore,
-    _guard: MutexGuard<'a, ()>,
 }
 
 /// The floor lock, held. Each Volume's floor is the newest lane `gen` this Machine
@@ -187,46 +183,6 @@ pub struct FloorTurn<'a> {
     held: Arc<OwnedMutexGuard<()>>,
 }
 
-impl ConfigOperation<'_> {
-    /// Mark `slot`'s create as in Docker's create, which it makes after this lock is
-    /// released, until the returned mark drops: drop it only under this lock again.
-    pub(super) fn enter_docker(&mut self, slot: &CreationSlot) -> InDocker {
-        self.store
-            .in_docker
-            .lock()
-            .expect("slots are never poisoned")
-            .insert(slot.clone());
-        InDocker {
-            in_docker: Arc::clone(&self.store.in_docker),
-            slot: slot.clone(),
-        }
-    }
-
-    /// Whether `slot`'s create is between Docker's create and its spec's write.
-    pub(super) fn in_docker(&self, slot: &CreationSlot) -> bool {
-        self.store
-            .in_docker
-            .lock()
-            .expect("slots are never poisoned")
-            .contains(slot)
-    }
-}
-
-/// A slot whose create is in Docker's create, left when this drops.
-pub(super) struct InDocker {
-    in_docker: Arc<std::sync::Mutex<BTreeSet<CreationSlot>>>,
-    slot: CreationSlot,
-}
-
-impl Drop for InDocker {
-    fn drop(&mut self) {
-        self.in_docker
-            .lock()
-            .expect("slots are never poisoned")
-            .remove(&self.slot);
-    }
-}
-
 impl MachineSpecStore {
     /// The store's file name in the daemon's data directory.
     pub const FILE: &str = "machine.db";
@@ -237,13 +193,11 @@ impl MachineSpecStore {
         let open = blocking(move || initialize(&init_path)).await?;
         Ok(Self {
             path,
-            config_operations: Arc::new(Mutex::new(())),
             floors: Arc::new(Mutex::new(())),
             writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
             slots: Arc::default(),
-            in_docker: Arc::default(),
             #[cfg(test)]
             floor_writes: watch::Sender::new(0),
             _open: Arc::new(std::sync::Mutex::new(open)),
@@ -485,8 +439,8 @@ impl MachineSpecStore {
     }
 
     /// Whether a spec of Service `service_id` that no `creations` row names, names a
-    /// Container `present` lacks. Call it under the config lock after
-    /// [`ConfigOperation::adopt_restored`], which already moved a slot's own restore source.
+    /// Container `present` lacks. Call it after [`Self::adopt_restored`], which already
+    /// moved a slot's own restore source.
     pub(super) async fn holds_absent(
         &self,
         present: Vec<ContainerId>,
@@ -525,12 +479,12 @@ impl MachineSpecStore {
 
     /// Whether [`Self::record_creations`] would change nothing for `listed`: each slot
     /// already names the Container a reconcile leaves it with, and none looks restored.
-    /// Read without the config lock, which creates hold across Docker's create.
+    /// Read only, so a listing that would change nothing writes nothing.
     pub(super) async fn creations_recorded(
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
-        let listed = self.settled(listed);
+        let (listed, _claims) = self.settled(listed, None);
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let present = listed
@@ -674,36 +628,51 @@ impl MachineSpecStore {
         })
     }
 
-    /// `slot`'s lock, held by its create from before it reads the slot until its spec is
+    /// `slot`'s claim, held by its create from before it reads the slot until its spec is
     /// written or it gives up.
     pub(super) async fn claim_slot(&self, slot: &CreationSlot) -> OwnedMutexGuard<()> {
-        let lock = {
-            let mut slots = self.slots.lock().expect("slot claims are never poisoned");
-            slots.retain(|_, lock| lock.strong_count() > 0);
-            if let Some(lock) = slots.get(slot).and_then(Weak::upgrade) {
-                lock
-            } else {
-                let lock = Arc::new(Mutex::new(()));
-                slots.insert(slot.clone(), Arc::downgrade(&lock));
-                lock
-            }
-        };
-        lock.lock_owned().await
+        self.slot_lock(slot).lock_owned().await
     }
 
-    /// `listed` with no slot for a Container whose create is between Docker's create and
-    /// its spec's write, so its slot's records are neither taken nor moved yet.
+    /// `slot`'s claim if no one holds it: none while a create of the slot is under way.
+    pub(super) fn try_claim_slot(&self, slot: &CreationSlot) -> Option<OwnedMutexGuard<()>> {
+        self.slot_lock(slot).try_lock_owned().ok()
+    }
+
+    fn slot_lock(&self, slot: &CreationSlot) -> Arc<Mutex<()>> {
+        let mut slots = self.slots.lock().expect("slot claims are never poisoned");
+        slots.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = slots.get(slot).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        slots.insert(slot.clone(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// `listed` holding the claim of each slot it names, but `held`, which the caller
+    /// holds, with no slot for a Container whose slot someone else holds: a create of it
+    /// may be between Docker's create and its spec's write, so its records are neither
+    /// taken nor moved yet.
     fn settled(
         &self,
         mut listed: Vec<(ContainerId, Option<CreationSlot>)>,
-    ) -> Vec<(ContainerId, Option<CreationSlot>)> {
-        let in_docker = self.in_docker.lock().expect("slots are never poisoned");
+        held: Option<&CreationSlot>,
+    ) -> (Vec<(ContainerId, Option<CreationSlot>)>, Vec<SlotClaim>) {
+        let mut claims = Vec::new();
         for (_, slot) in &mut listed {
-            if slot.as_ref().is_some_and(|slot| in_docker.contains(slot)) {
-                *slot = None;
+            let Some(named) = slot.as_ref() else {
+                continue;
+            };
+            if Some(named) == held {
+                continue;
+            }
+            match self.try_claim_slot(named) {
+                Some(claim) => claims.push(claim),
+                None => *slot = None,
             }
         }
-        listed
+        (listed, claims)
     }
 
     /// Record `rotation` for a copy whose rotation still reads `read`, and republish
@@ -747,13 +716,6 @@ impl MachineSpecStore {
         Ok(written)
     }
 
-    pub(super) async fn config_operation(&self) -> ConfigOperation<'_> {
-        ConfigOperation {
-            store: self,
-            _guard: self.config_operations.lock().await,
-        }
-    }
-
     pub async fn get(
         &self,
         container_id: &ContainerId,
@@ -764,16 +726,14 @@ impl MachineSpecStore {
         )
         .await
     }
-}
 
-impl ConfigOperation<'_> {
     /// Record In for each listed Container that has a spec and no rotation yet.
     pub(super) async fn adopt_unrotated(
-        &mut self,
+        &self,
         container_ids: Vec<ContainerId>,
     ) -> Result<(), Error> {
         let rotation = serde_json::to_string(&CopyRotation::In)?;
-        self.store
+        self
             .write(move |connection| {
             let transaction = connection.transaction()?;
             for container_id in container_ids {
@@ -791,65 +751,84 @@ impl ConfigOperation<'_> {
     /// Adopt each listed Container's spec per [`ResolvedServiceSpec::adopt_unprobed`].
     /// Returns whether any spec changed.
     pub(super) async fn adopt_unprobed(
-        &mut self,
+        &self,
         container_ids: Vec<ContainerId>,
     ) -> Result<bool, Error> {
-        self.store
-            .write(move |connection| {
-                let transaction = connection.transaction()?;
-                let mut adopted = false;
-                for container_id in container_ids {
-                    let container_id = container_id.to_string();
-                    let Some(encoded) = transaction
-                        .query_row(
-                            "SELECT service_spec FROM containers WHERE id = ?1",
-                            [&container_id],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()?
-                    else {
-                        continue;
-                    };
-                    // Listing skips a spec it cannot decode; it must not stop the others.
-                    let Ok(mut spec) = serde_json::from_str::<ResolvedServiceSpec>(&encoded) else {
-                        continue;
-                    };
-                    if spec.adopt_unprobed() {
-                        transaction.execute(
-                            "UPDATE containers SET service_spec = ?2 WHERE id = ?1",
-                            params![container_id, serde_json::to_string(&spec)?],
-                        )?;
-                        adopted = true;
-                    }
+        self.write(move |connection| {
+            let transaction = connection.transaction()?;
+            let mut adopted = false;
+            for container_id in container_ids {
+                let container_id = container_id.to_string();
+                let Some(encoded) = transaction
+                    .query_row(
+                        "SELECT service_spec FROM containers WHERE id = ?1",
+                        [&container_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                else {
+                    continue;
+                };
+                // Listing skips a spec it cannot decode; it must not stop the others.
+                let Ok(mut spec) = serde_json::from_str::<ResolvedServiceSpec>(&encoded) else {
+                    continue;
+                };
+                if spec.adopt_unprobed() {
+                    transaction.execute(
+                        "UPDATE containers SET service_spec = ?2 WHERE id = ?1",
+                        params![container_id, serde_json::to_string(&spec)?],
+                    )?;
+                    adopted = true;
                 }
-                transaction.commit()?;
-                Ok(adopted)
-            })
-            .await
+            }
+            transaction.commit()?;
+            Ok(adopted)
+        })
+        .await
     }
 
     /// Republish observations as [`MachineSpecStore::set_rotation_from`] does, for a spec write a
     /// Docker event may have raced.
     pub fn republish(&self) {
-        self.store.rotations.send_replace(());
+        self.rotations.send_replace(());
     }
 
-    pub async fn put(
-        &mut self,
+    /// Replace the stored spec of `container_id`, in place: a Container whose records a
+    /// removal took keeps none. Returns whether it had a spec.
+    pub(super) async fn replace_spec(
+        &self,
+        container_id: &ContainerId,
+        spec: &ResolvedServiceSpec,
+    ) -> Result<bool, Error> {
+        let (id, spec) = (container_id.to_string(), serde_json::to_string(spec)?);
+        let replaced = self
+            .write(move |connection| {
+                Ok(connection.execute(
+                    "UPDATE containers SET service_spec = ?2 WHERE id = ?1",
+                    params![id, spec],
+                )? > 0)
+            })
+            .await?;
+        self.rotations.send_replace(());
+        Ok(replaced)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn put(
+        &self,
         container_id: &ContainerId,
         slot: Option<&CreationSlot>,
         spec: &ResolvedServiceSpec,
         admitted_by: Option<&crate::machine::AdmittedBy>,
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, slot, spec, admitted_by)?;
-        self.store
-            .write(move |connection| {
-                let transaction = connection.transaction()?;
-                row.put(&transaction)?;
-                transaction.commit()?;
-                Ok(())
-            })
-            .await
+        self.write(move |connection| {
+            let transaction = connection.transaction()?;
+            row.put(&transaction)?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
     }
 
     /// [`Self::put`] for a Container a create just made, recording in the same write that
@@ -857,7 +836,7 @@ impl ConfigOperation<'_> {
     /// or was removed meanwhile takes no record, and a copy another Container already took
     /// keeps its one replacement. The record goes when the replaced copy does.
     pub(super) async fn put_created(
-        &mut self,
+        &self,
         container_id: &ContainerId,
         slot: &CreationSlot,
         spec: &ResolvedServiceSpec,
@@ -866,7 +845,7 @@ impl ConfigOperation<'_> {
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
-        self.store
+        self
             .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -897,113 +876,109 @@ impl ConfigOperation<'_> {
 
     /// Point each listed slot with no holder at the listed Container holding its spec.
     /// Returns whether a listed Container looks restored, which [`Self::adopt_restored`]
-    /// then adopts with a listing read under this lock. Under it, no slot is recorded
-    /// between a half-made check's adoption and its decision.
+    /// then adopts. A slot someone holds is left alone, so none is recorded between a
+    /// half-made check's adoption and its decision.
     pub(crate) async fn record_creations(
-        &mut self,
+        &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
-        let listed = self.store.settled(listed);
-        self.store
-            .write(move |connection| {
-                let mut restored = false;
-                reconcile_creations(connection, &listed, |_, _| {
-                    restored = true;
-                    Ok(())
-                })?;
-                Ok(restored)
-            })
-            .await
+        let (listed, _claims) = self.settled(listed, None);
+        self.write(move |connection| {
+            let mut restored = false;
+            reconcile_creations(connection, &listed, |_, _| {
+                restored = true;
+                Ok(())
+            })?;
+            Ok(restored)
+        })
+        .await
     }
 
     /// Move the records of each listed Container's restored-over ID onto it, so it is
-    /// observed as it was before the restore. `listed` is Docker's inventory read under
-    /// this lock. Returns each `(old, new)` pair moved.
+    /// observed as it was before the restore. `listed` is Docker's inventory, and `held`
+    /// a slot the caller holds. Returns each `(old, new)` pair moved.
     pub(crate) async fn adopt_restored(
-        &mut self,
+        &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
+        held: Option<&CreationSlot>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
-        let listed = self.store.settled(listed);
-        self.store
-            .write(move |connection| {
-                let mut moved = Vec::new();
-                reconcile_creations(connection, &listed, |transaction, restored| {
-                    for table in ID_TABLES {
-                        transaction.execute(
-                            &format!("UPDATE {table} SET id = ?2 WHERE id = ?1"),
-                            params![restored.old, restored.new.as_str()],
-                        )?;
-                    }
-                    // A replacement record names the copy it replaced by ID too.
+        let (listed, _claims) = self.settled(listed, held);
+        self.write(move |connection| {
+            let mut moved = Vec::new();
+            reconcile_creations(connection, &listed, |transaction, restored| {
+                for table in ID_TABLES {
                     transaction.execute(
-                        "UPDATE replacements SET replaces = ?2 WHERE replaces = ?1",
+                        &format!("UPDATE {table} SET id = ?2 WHERE id = ?1"),
                         params![restored.old, restored.new.as_str()],
                     )?;
-                    transaction.execute(
-                        "UPDATE creations SET id = ?2 WHERE slot = ?1",
-                        params![restored.slot, restored.new.as_str()],
-                    )?;
-                    moved.push((restored.old.clone(), restored.new));
-                    Ok(())
-                })?;
-                Ok(moved)
-            })
-            .await
+                }
+                // A replacement record names the copy it replaced by ID too.
+                transaction.execute(
+                    "UPDATE replacements SET replaces = ?2 WHERE replaces = ?1",
+                    params![restored.old, restored.new.as_str()],
+                )?;
+                transaction.execute(
+                    "UPDATE creations SET id = ?2 WHERE slot = ?1",
+                    params![restored.slot, restored.new.as_str()],
+                )?;
+                moved.push((restored.old.clone(), restored.new));
+                Ok(())
+            })?;
+            Ok(moved)
+        })
+        .await
     }
 
     /// The Kept Volume `name`, as this Machine recorded it.
     pub(super) async fn kept_volume(
-        &mut self,
+        &self,
         name: &DockerVolumeName,
     ) -> Result<Option<KeptRecord>, Error> {
         let name = name.to_string();
-        self.store
-            .run(move |connection| {
-                Ok(connection
-                    .query_row(
-                        &format!("SELECT {KEPT_COLUMNS} FROM kept_volumes WHERE name = ?1"),
-                        [name],
-                        KeptRow::read,
-                    )
-                    .optional()?
-                    .and_then(KeptRow::parse))
-            })
-            .await
+        self.run(move |connection| {
+            Ok(connection
+                .query_row(
+                    &format!("SELECT {KEPT_COLUMNS} FROM kept_volumes WHERE name = ?1"),
+                    [name],
+                    KeptRow::read,
+                )
+                .optional()?
+                .and_then(KeptRow::parse))
+        })
+        .await
     }
 
     /// The Containers whose stored spec mounts `name` by name, whether or not Docker still
     /// has them.
     pub(super) async fn specs_naming(
-        &mut self,
+        &self,
         name: &DockerVolumeName,
     ) -> Result<Vec<ContainerId>, Error> {
         let name = name.clone();
-        self.store
-            .run(move |connection| {
-                Ok(named_volumes(connection)?
-                    .into_iter()
-                    .filter(|(_, names)| names.contains(&name))
-                    .filter_map(|(id, _)| ContainerId::parse(id).ok())
-                    .collect())
-            })
-            .await
+        self.run(move |connection| {
+            Ok(named_volumes(connection)?
+                .into_iter()
+                .filter(|(_, names)| names.contains(&name))
+                .filter_map(|(id, _)| ContainerId::parse(id).ok())
+                .collect())
+        })
+        .await
     }
 
     pub async fn materialize_config(
-        &mut self,
+        &self,
         config: &ConfigSpec,
         mount: &ConfigMount,
     ) -> Result<PathBuf, Error> {
-        let database = self.store.path.clone();
+        let database = self.path.clone();
         let config = config.clone();
         let mount = mount.clone();
         blocking(move || materialize_config(&database, &config, &mount)).await
     }
 
-    pub async fn garbage_collect_configs(&mut self) -> Result<(), Error> {
-        let (path, pins) = (self.store.path.clone(), Arc::clone(&self.store.pins));
-        self.store
-            .write(move |connection| collect_configs(&path, connection, &pins))
+    pub async fn garbage_collect_configs(&self) -> Result<(), Error> {
+        let (path, pins) = (self.path.clone(), Arc::clone(&self.pins));
+        self.write(move |connection| collect_configs(&path, connection, &pins))
             .await
     }
 }
@@ -1347,7 +1322,7 @@ pub(super) fn slotted(rotation: &CopyRotation) -> bool {
     matches!(rotation, CopyRotation::In | CopyRotation::Held(_))
 }
 
-/// A Container's spec as [`ConfigOperation::put`] writes it.
+/// A Container's spec as [`MachineSpecStore::put`] writes it.
 struct SpecRow {
     id: String,
     slot: Option<String>,
@@ -1520,7 +1495,8 @@ fn creation_change(
 /// Point each listed slot that has no holder with a spec at the listed Container
 /// holding its spec, and call `on_restored` for each [`Restored`] in the order found,
 /// inside the same transaction. A caller that adopts moves the old ID's records in it,
-/// so `listed` must be read under the config lock.
+/// so no slot in `listed` may be one a create holds: [`MachineSpecStore::settled`] takes
+/// each slot's claim, or leaves it out.
 fn reconcile_creations(
     connection: &mut Connection,
     listed: &[(ContainerId, Option<CreationSlot>)],
@@ -1686,8 +1662,7 @@ mod tests {
         }))
         .unwrap();
 
-        let mut operation = store.config_operation().await;
-        let config_path = operation
+        let config_path = store
             .materialize_config(
                 spec.configs().first().expect("fixture has a config"),
                 spec.config_mounts()
@@ -1699,8 +1674,8 @@ mod tests {
         let second_id = ContainerId::parse("c".repeat(64)).unwrap();
         let incompatible_id = ContainerId::parse("d".repeat(64)).unwrap();
 
-        operation.put(&id, None, &spec, None).await.unwrap();
-        operation.put(&second_id, None, &spec, None).await.unwrap();
+        store.put(&id, None, &spec, None).await.unwrap();
+        store.put(&second_id, None, &spec, None).await.unwrap();
         connect(&path)
             .unwrap()
             .execute(
@@ -1712,10 +1687,8 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        drop(operation);
         drop(store);
         let store = MachineSpecStore::open(&path).await.unwrap();
-        let mut operation = store.config_operation().await;
         assert_eq!(store.get(&id).await.unwrap(), Some(spec.clone()));
         assert!(store.remove(&id).await.unwrap());
         assert!(config_path.exists());
@@ -1725,7 +1698,7 @@ mod tests {
         assert!(store.remove(&second_id).await.unwrap());
         assert!(!config_path.exists());
 
-        operation
+        store
             .materialize_config(
                 spec.configs().first().expect("fixture has a config"),
                 spec.config_mounts()
@@ -1734,10 +1707,9 @@ mod tests {
             )
             .await
             .unwrap();
-        operation.garbage_collect_configs().await.unwrap();
+        store.garbage_collect_configs().await.unwrap();
         assert!(!config_path.exists());
 
-        drop(operation);
         drop(store);
         fs::remove_dir_all(root).unwrap();
     }
@@ -2400,23 +2372,16 @@ mod tests {
         let live = ContainerId::parse("a".repeat(64)).unwrap();
         let stale = ContainerId::parse("b".repeat(64)).unwrap();
         let restored = ContainerId::parse("c".repeat(64)).unwrap();
-        let mut operation = store.config_operation().await;
-        operation
-            .put(&live, Some(&slot), &spec, None)
-            .await
-            .unwrap();
-        operation.put(&stale, None, &spec, None).await.unwrap();
-        operation
+        store.put(&live, Some(&slot), &spec, None).await.unwrap();
+        store.put(&stale, None, &spec, None).await.unwrap();
+        store
             .record_creations(vec![(stale, Some(slot.clone()))])
             .await
             .unwrap();
-        drop(operation);
 
         assert_eq!(
             store
-                .config_operation()
-                .await
-                .adopt_restored(vec![(restored, Some(slot))])
+                .adopt_restored(vec![(restored, Some(slot))], None)
                 .await
                 .unwrap(),
             vec![(live.to_string(), restored)]

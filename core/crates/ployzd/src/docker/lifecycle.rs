@@ -32,7 +32,7 @@ use super::{
     inspect::{self, Inspected, inspect},
     malformed_container,
     recovery::IngressRecovery,
-    spec_store::{ConfigOperation, CreationSlot},
+    spec_store::CreationSlot,
     standing::Standing,
 };
 use crate::observe::collector::Collector;
@@ -516,24 +516,20 @@ impl Lifecycle {
             .specs
             .claim_slot(&CreationSlot::new(namespace, kind, creation_key))
             .await;
+        if let Some(existing) = self
+            .matching_creation(
+                machine,
+                (namespace, kind, spec),
+                creation_key,
+                (
+                    admitted.admission(),
+                    ReusedImage::of(namespace, admitted.preview_image()),
+                ),
+            )
+            .await
+            .map_err(E::from)?
         {
-            let mut operation = self.specs.config_operation().await;
-            if let Some(existing) = self
-                .matching_creation(
-                    &mut operation,
-                    machine,
-                    (namespace, kind, spec),
-                    creation_key,
-                    (
-                        admitted.admission(),
-                        ReusedImage::of(namespace, admitted.preview_image()),
-                    ),
-                )
-                .await
-                .map_err(E::from)?
-            {
-                return self.adopt(existing, image).await.map_err(E::from);
-            }
+            return self.adopt(existing, image).await.map_err(E::from);
         }
         tracing::info!(
             namespace = namespace.as_str(),
@@ -570,9 +566,8 @@ impl Lifecycle {
     }
 
     /// Everything after admission: the body Docker is sent, the image, and the Container
-    /// with its spec. The config lock is held for the reads before Docker's create and for
-    /// the spec's write after it, and released across Docker's create, which takes seconds
-    /// on a slow disk: the slot, marked in Docker's create, holds the Container meanwhile.
+    /// with its spec. The caller holds the slot's claim throughout, so no listing or read
+    /// of the slot takes the Container Docker is making for one a crash left half made.
     async fn create_admitted(&self, creating: Creating<'_>) -> Result<ContainerCreated, Error> {
         let Creating {
             machine,
@@ -657,12 +652,10 @@ impl Lifecycle {
             image.admit(namespace, spec)?;
             body.image = Some(image.id.clone());
         }
-        let mut config_operation = self.specs.config_operation().await;
         // Another request may have won while admission and image preparation ran.
         let reused = ReusedImage::of(namespace, preview.as_ref());
         if let Some(existing) = self
             .matching_creation(
-                &mut config_operation,
                 machine,
                 (namespace, kind, spec),
                 creation_key,
@@ -678,8 +671,8 @@ impl Lifecycle {
             .admitted
             .still_holds(Error::AdmissionUnread)?
             .map_err(Error::Unadmitted)?;
-        // Read last, under this lock and the caller's switch guard, so no promote or seed
-        // lands other data under a mounted name before Docker makes the Container.
+        // Read last, under the caller's switch guard, so no promote or seed lands other
+        // data under a mounted name before Docker makes the Container.
         self.volumes
             .require_origins(&machine.id, spec, creating.plugin)
             .await?;
@@ -692,16 +685,13 @@ impl Lifecycle {
             .pin_external_drivers(&machine.id, spec, mounts)
             .await?;
         let _pinned = self.specs.pin_configs(spec)?;
-        mounts.extend(docker_config_mounts(&mut config_operation, spec).await?);
+        mounts.extend(docker_config_mounts(&self.specs, spec).await?);
         let replaced = self.slot_taken(&creating).await;
-        let in_docker =
-            config_operation.enter_docker(&CreationSlot::new(namespace, kind, creation_key));
-        drop(config_operation);
-        let (result, mut config_operation) = self
-            .create_and_record(&creating, in_docker, body, reused, replaced)
+        let result = self
+            .create_and_record(&creating, body, reused, replaced)
             .await;
         if result.is_err()
-            && let Err(error) = config_operation.garbage_collect_configs().await
+            && let Err(error) = self.specs.garbage_collect_configs().await
         {
             eprintln!(
                 "failed to reclaim materialized configs: {error}",
@@ -842,58 +832,13 @@ impl Lifecycle {
     }
 
     /// Creates the Container under its slot's name, then writes its spec, and that it
-    /// takes `replaced`'s place. A Container with no spec is removed again, so none
-    /// outlives a failed write.
-    /// Docker's create runs without the config lock, under `in_docker`; the rest runs under
-    /// the lock again, which this returns.
+    /// takes `replaced`'s place: a name another Container holds is matched, and an image
+    /// moved since is refused. A Container with no spec is removed again, so none outlives
+    /// a failed write.
     async fn create_and_record(
         &self,
         creating: &Creating<'_>,
-        in_docker: super::spec_store::InDocker,
         body: ContainerCreateBody,
-        reused: ReusedImage<'_>,
-        replaced: Option<ContainerId>,
-    ) -> (Result<ContainerCreated, Error>, ConfigOperation<'_>) {
-        let created = self
-            .docker
-            .create_container(
-                Some(
-                    CreateContainerOptionsBuilder::default()
-                        .name(&creation_name(
-                            &creating.machine.id,
-                            creating.namespace,
-                            &creating.spec.name,
-                            creating.kind,
-                            creating.creation_key,
-                        ))
-                        .build(),
-                ),
-                body,
-                Some(ployz_core::part_of(
-                    &QualifiedService::new(creating.namespace.clone(), creating.spec.name.clone()),
-                    Some(creating.admitted.by().admission()),
-                    creating.spec.volume_graph(),
-                )),
-            )
-            .await;
-        // A create Docker refused made nothing of this slot's, so a Container found under
-        // its name is read as any other.
-        let in_docker = created.is_ok().then_some(in_docker);
-        let mut config_operation = self.specs.config_operation().await;
-        let result = self
-            .record_created(creating, &mut config_operation, created, reused, replaced)
-            .await;
-        drop(in_docker);
-        (result, config_operation)
-    }
-
-    /// What follows Docker's create of `creating`, under the config lock: a name another
-    /// Container holds is matched, an image moved since is refused, and the spec is written.
-    async fn record_created(
-        &self,
-        creating: &Creating<'_>,
-        config_operation: &mut ConfigOperation<'_>,
-        created: Result<bollard::models::ContainerCreateResponse, Error>,
         reused: ReusedImage<'_>,
         replaced: Option<ContainerId>,
     ) -> Result<ContainerCreated, Error> {
@@ -905,13 +850,34 @@ impl Lifecycle {
             spec,
             ..
         } = *creating;
+        let created = self
+            .docker
+            .create_container(
+                Some(
+                    CreateContainerOptionsBuilder::default()
+                        .name(&creation_name(
+                            &machine.id,
+                            namespace,
+                            &spec.name,
+                            kind,
+                            creation_key,
+                        ))
+                        .build(),
+                ),
+                body,
+                Some(ployz_core::part_of(
+                    &QualifiedService::new(namespace.clone(), spec.name.clone()),
+                    Some(creating.admitted.by().admission()),
+                    spec.volume_graph(),
+                )),
+            )
+            .await;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
         let created = match created {
             Ok(created) => created,
             Err(Error::Docker(ref error)) if classify(error) == Status::Conflict => {
                 return self
                     .matching_creation(
-                        config_operation,
                         machine,
                         (namespace, kind, spec),
                         creation_key,
@@ -941,7 +907,8 @@ impl Lifecycle {
         let slot = CreationSlot::new(namespace, kind, creation_key);
         // One write, so a daemon killed before it leaves no record and the old copy's
         // anonymous volumes stay.
-        if let Err(error) = config_operation
+        if let Err(error) = self
+            .specs
             .put_created(
                 &container_id,
                 &slot,
@@ -1026,9 +993,7 @@ impl Lifecycle {
             .specs
             .claim_slot(&CreationSlot::new(namespace, kind, key))
             .await;
-        let mut operation = self.specs.config_operation().await;
         self.matching_creation(
-            &mut operation,
             machine,
             (namespace, kind, spec),
             key,
@@ -1043,14 +1008,14 @@ impl Lifecycle {
     /// than adopt it: that copy answers for no name a signed one keeps.
     async fn matching_creation(
         &self,
-        operation: &mut ConfigOperation<'_>,
         machine: &Machine,
         (namespace, kind, spec): (&Namespace, ContainerKind, &ResolvedServiceSpec),
         key: &str,
         (wanted, image): (ployz_core::Admission, ReusedImage<'_>),
     ) -> Result<Option<ContainerCreated>, Error> {
         let name = &creation_name(&machine.id, namespace, &spec.name, kind, key);
-        let existing = self.resolve_slot(operation, &machine.id, name, key).await?;
+        let slot = CreationSlot::new(namespace, kind, key);
+        let existing = self.resolve_slot(&slot, &machine.id, name, key).await?;
         let Some(existing) = existing else {
             return Ok(None);
         };
@@ -1098,14 +1063,26 @@ impl Lifecycle {
     }
 
     /// Removes a Container a daemon killed between Docker's create and the spec's write
-    /// left, so nothing stays bound to its Volumes. Creates hold the config lock across
-    /// both, so under it a missing spec is never one still being written.
+    /// left, so nothing stays bound to its Volumes. A create holds its slot's claim across
+    /// both, so a Container whose slot someone holds is left alone: its spec may still be
+    /// being written.
     pub(super) async fn discard_half_made(
         &self,
         container_id: &ContainerId,
     ) -> Result<bool, Error> {
-        let mut operation = self.specs.config_operation().await;
-        if !self.half_made(&mut operation, container_id).await? {
+        let Some(inspected) = inspect(&self.docker.client, container_id.as_str())
+            .await
+            .map_err(inspect::failed)?
+        else {
+            return Ok(false);
+        };
+        let Some(slot) = inspected.labels().and_then(super::creation_slot) else {
+            return Ok(false);
+        };
+        let Some(_claim) = self.specs.try_claim_slot(&slot) else {
+            return Ok(false);
+        };
+        if !self.half_made(&slot, container_id).await? {
             return Ok(false);
         }
         self.remove_if_present(container_id).await?;
@@ -1113,18 +1090,19 @@ impl Lifecycle {
     }
 
     /// Whether a daemon killed between Docker's create and the spec's write left
-    /// `container_id`: a keyed Container Docker never ran, with no spec. One already gone
-    /// ran nothing either. A restore also makes a Container with no spec under its ID, so
-    /// its slot's old records are adopted first, and a spec of its Service whose
-    /// Container is gone may be its own from before slots were recorded.
+    /// `container_id`, in `slot`, whose claim the caller holds: a keyed Container Docker
+    /// never ran, with no spec. One already gone ran nothing either. A restore also makes
+    /// a Container with no spec under its ID, so its slot's old records are adopted first,
+    /// and a spec of its Service whose Container is gone may be its own from before slots
+    /// were recorded.
     async fn half_made(
         &self,
-        operation: &mut ConfigOperation<'_>,
+        slot: &CreationSlot,
         container_id: &ContainerId,
     ) -> Result<bool, Error> {
         let listed = self.observation.managed_slots().await?;
         let present = listed.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        for (old, new) in operation.adopt_restored(listed).await? {
+        for (old, new) in self.specs.adopt_restored(listed, Some(slot)).await? {
             eprintln!("adopted restored container {new}, which replaces {old}");
         }
         if self.specs.get(container_id).await?.is_some() {
@@ -1142,13 +1120,6 @@ impl Lifecycle {
         ) else {
             return Ok(false);
         };
-        if inspected
-            .labels()
-            .and_then(super::creation_slot)
-            .is_some_and(|slot| operation.in_docker(&slot))
-        {
-            return Ok(false);
-        }
         Ok(!self.specs.holds_absent(present, service_id.into()).await?)
     }
 
@@ -1176,29 +1147,27 @@ impl Lifecycle {
         key: &str,
     ) -> Result<Option<ContainerObservation>, Error> {
         // A create that ran while this waited may have replaced the Container, so the
-        // slot is read again once no create holds it, under the lock.
-        let _slot = self.specs.claim_slot(slot).await;
-        let mut operation = self.specs.config_operation().await;
-        self.resolve_slot(&mut operation, machine_id, name, key)
-            .await
+        // slot is read again once no create holds it.
+        let _claim = self.specs.claim_slot(slot).await;
+        self.resolve_slot(slot, machine_id, name, key).await
     }
 
-    /// The Container in the creation slot `name`, read under the config lock `operation`
-    /// holds, so no create is between Docker's create and its spec's write. A Container
+    /// The Container in the creation slot `name`, read under `slot`'s claim, which the
+    /// caller holds, so no create of it is between Docker's create and its spec's write. A Container
     /// with no spec is one of two things. A daemon killed before its spec's write left
     /// it half made, and it is removed, so the slot reads empty and holds nothing that
     /// keeps its Volumes in use; the create that follows makes it again. A restore
     /// made it, and the records it took over are found now, so the slot is read again.
     async fn resolve_slot(
         &self,
-        operation: &mut ConfigOperation<'_>,
+        slot: &CreationSlot,
         machine_id: &MachineId,
         name: &str,
         key: &str,
     ) -> Result<Option<ContainerObservation>, Error> {
         match self.keyed_container(machine_id, name, key).await {
             Err(Error::SpecNotFound(container_id))
-                if self.half_made(operation, &container_id).await? =>
+                if self.half_made(slot, &container_id).await? =>
             {
                 self.remove_if_present(&container_id).await?;
                 Ok(None)
@@ -1443,7 +1412,6 @@ impl Lifecycle {
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
-        let _operation = self.specs.config_operation().await;
         let managed = self
             .docker
             .labelled(vec![
@@ -1463,7 +1431,6 @@ impl Lifecycle {
 
     pub async fn remove_all_managed(&self) -> Result<(), Error> {
         self.departure.begin();
-        let _operation = self.specs.config_operation().await;
         // A Caddy in a holder's network goes before the holder, and a connector before
         // its Tunnel Origin, so no Container is ever left in a removed Container's
         // network.
@@ -1687,7 +1654,7 @@ impl super::LocalDocker {
 }
 
 async fn docker_config_mounts(
-    configs: &mut ConfigOperation<'_>,
+    configs: &super::spec_store::MachineSpecStore,
     spec: &ResolvedServiceSpec,
 ) -> Result<Vec<Mount>, Error> {
     let mut mounts = Vec::with_capacity(spec.config_graph().mounts().len());
@@ -2175,8 +2142,6 @@ mod tests {
             );
             runtime
                 .specs
-                .config_operation()
-                .await
                 .put(
                     &ContainerId::parse("f".repeat(64)).unwrap(),
                     Some(&slot),
@@ -2348,7 +2313,12 @@ mod tests {
         };
         let answered = std::sync::Arc::new(tokio::sync::Barrier::new(2));
         *fake.answered_hold.lock().unwrap() = Some(answered.clone());
-        let mut create = runtime.specs.config_operation().await;
+        let creation = super::super::spec_store::CreationSlot::new(
+            &namespace,
+            ContainerKind::ServiceContainer,
+            "plan:0",
+        );
+        let create = runtime.specs.claim_slot(&creation).await;
         let read = tokio::spawn({
             let runtime = runtime.clone();
             async move { runtime.lifecycle().inspect_slot(&machine.id, &slot).await }
@@ -2367,12 +2337,8 @@ mod tests {
             container["State"] = serde_json::json!({ "Status": "running" });
         }
         by_id.wait().await;
-        let creation = super::super::spec_store::CreationSlot::new(
-            &namespace,
-            ContainerKind::ServiceContainer,
-            "plan:0",
-        );
-        create
+        runtime
+            .specs
             .put(&replacement, Some(&creation), &spec, None)
             .await
             .unwrap();
@@ -2468,54 +2434,6 @@ mod tests {
         let answer = ployz_core::RpcError::from(&error);
         assert_eq!(answer.code, ployz_core::RpcErrorCode::NotFound);
         assert_eq!(answer.details, serde_json::Value::Null);
-    }
-
-    #[tokio::test]
-    async fn a_listing_answers_while_a_create_holds_the_config_lock() {
-        let containers =
-            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        let (runtime, _fake) = fake_runtime_with(FakeDocker {
-            named_containers: Some(containers.clone()),
-            list_named: true,
-            ..Default::default()
-        })
-        .await;
-        let machine = machine();
-        let namespace = Namespace::parse("app").unwrap();
-        let spec = spec_with_sources(Vec::new());
-        let created = runtime
-            .lifecycle()
-            .create_with_admission::<_, _, Error>(
-                &machine,
-                ContainerRequest {
-                    creation_key: "plan:0",
-                    ..container_request(
-                        ContainerKind::ServiceContainer,
-                        &namespace,
-                        &spec,
-                        std::future::ready(None),
-                    )
-                },
-            )
-            .await
-            .unwrap();
-        let _create = runtime.specs.config_operation().await;
-
-        let listed = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            runtime.lifecycle().list_managed(&machine.id),
-        )
-        .await
-        .expect("a listing whose slots are recorded waits on no create")
-        .unwrap();
-
-        assert_eq!(
-            listed
-                .iter()
-                .map(|listed| listed.container_id)
-                .collect::<Vec<_>>(),
-            vec![created.container_id]
-        );
     }
 
     #[tokio::test]

@@ -671,20 +671,16 @@ impl Observation {
             .into_iter()
             .map(|(id, labels)| (id, creation_slot(&labels)))
             .collect::<Vec<_>>();
-        // A listing whose slots are all recorded moves nothing, so it needn't wait on
-        // the lock, which a create holds across Docker's create: seconds on a slow disk.
         if self.specs.creations_recorded(listed.clone()).await? {
             return Ok(listed.into_iter().map(|(id, _)| id).collect());
         }
-        // Creates and removes hold this lock across their Docker call and spec write,
-        // and a half-made check across its adoption and decision, so only a listing
-        // taken under it agrees with the records it moves.
-        let mut operation = self.specs.config_operation().await;
-        if !operation.record_creations(listed.clone()).await? {
+        // Each write leaves alone a slot someone holds: a create of it may be between
+        // Docker's create and its spec's write.
+        if !self.specs.record_creations(listed.clone()).await? {
             return Ok(listed.into_iter().map(|(id, _)| id).collect());
         }
         let listed = self.managed_slots().await?;
-        for (old, new) in operation.adopt_restored(listed.clone()).await? {
+        for (old, new) in self.specs.adopt_restored(listed.clone(), None).await? {
             eprintln!("adopted restored container {new}, which replaces {old}");
         }
         Ok(listed.into_iter().map(|(id, _)| id).collect())
@@ -717,12 +713,7 @@ impl Observation {
         }
         // Only rows still absent are written, so a rotation write that read Pending
         // meanwhile finds this row and refuses.
-        Ok(self
-            .specs
-            .config_operation()
-            .await
-            .adopt_unrotated(unrotated)
-            .await?)
+        Ok(self.specs.adopt_unrotated(unrotated).await?)
     }
 
     /// A user Service Container with no gen label, stored with no Healthcheck, which
@@ -767,9 +758,8 @@ impl Observation {
         if unprobed.is_empty() {
             return Ok(());
         }
-        let mut operation = self.specs.config_operation().await;
-        if operation.adopt_unprobed(unprobed).await? {
-            operation.republish();
+        if self.specs.adopt_unprobed(unprobed).await? {
+            self.specs.republish();
         }
         Ok(())
     }

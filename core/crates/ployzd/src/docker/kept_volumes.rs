@@ -4,10 +4,10 @@
 //! The record is the only proof that Ployz kept a Volume. A prune deletes only the exact
 //! Docker Volume the record saw, told by the creation time Docker gave it, and only while
 //! no Ployz spec on this Machine could still mount it: no Container mounts it and no stored
-//! spec names it. A Volume a spec mounts by name is never recorded. All of it is checked
-//! under the config lock, which every Container create and removal takes, so no create can
-//! mount it between the check and Docker's removal. Docker refuses to remove a Volume any
-//! Container mounts as well, which covers a Container made outside Ployz.
+//! spec names it. A Volume a spec mounts by name is never recorded. A prune runs alone on
+//! the Machine, which waits out every create, so no create can mount it between the check
+//! and Docker's removal. Docker refuses to remove a Volume any Container mounts as well,
+//! which covers a Container made outside Ployz.
 
 use std::{
     os::unix::fs::MetadataExt as _,
@@ -173,13 +173,12 @@ impl Lifecycle {
         &self,
         name: &DockerVolumeName,
     ) -> Result<KeptVolumeRemovalOutcome, Error> {
-        let mut operation = self.specs.config_operation().await;
-        let Some(record) = operation.kept_volume(name).await? else {
+        let Some(record) = self.specs.kept_volume(name).await? else {
             return Ok(KeptVolumeRemovalOutcome::NotKept);
         };
         // A spec whose Container Docker lost, or that has not started it again, still
         // mounts the Volume by name when it runs.
-        let naming = operation.specs_naming(name).await?;
+        let naming = self.specs.specs_naming(name).await?;
         if !naming.is_empty() {
             return Ok(in_use(naming));
         }
@@ -217,7 +216,7 @@ impl Lifecycle {
             Ok(()) => KeptVolumeRemovalOutcome::Removed,
             Err(error) => match classify(&error) {
                 Status::Absent => KeptVolumeRemovalOutcome::Removed,
-                // A Container Ployz doesn't make, which took no config lock, mounts it.
+                // A Container Ployz didn't make mounts it.
                 Status::Conflict => {
                     return Ok(in_use(self.volumes.volume_holder_ids(name).await?));
                 }
@@ -279,7 +278,6 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
-    use futures_util::FutureExt as _;
     use ployz_core::{ContainerKind, Namespace};
 
     use super::*;
@@ -552,44 +550,5 @@ mod tests {
             }
         );
         assert!(exists(&fake, &volume));
-    }
-
-    #[tokio::test]
-    async fn no_create_lands_between_prunes_check_and_its_removal() {
-        let (runtime, fake, containers) = machine_with_image_volume().await;
-        let (_, volume) = scale_down(&runtime, &containers, "plan:0").await;
-        // Prune lists who mounts only a Volume it kept, where this test holds it.
-        assert_eq!(runtime.lifecycle().kept_volumes().await.unwrap().len(), 1);
-        let checked = Arc::new(tokio::sync::Barrier::new(2));
-        *fake.listed_hold.lock().unwrap() = Some(checked.clone());
-
-        let pruning = tokio::spawn({
-            let runtime = runtime.clone();
-            let volume = volume.clone();
-            async move { prune(&runtime, &volume).await }
-        });
-        // Docker has answered prune that no Container mounts the Volume.
-        checked.wait().await;
-        assert!(
-            runtime
-                .lifecycle()
-                .specs
-                .config_operation()
-                .now_or_never()
-                .is_none(),
-            "a Container create waits for the config lock prune holds from its check to its removal"
-        );
-        checked.wait().await;
-
-        assert_eq!(pruning.await.unwrap(), KeptVolumeRemovalOutcome::Removed);
-        assert!(!exists(&fake, &volume));
-        assert!(
-            runtime
-                .lifecycle()
-                .specs
-                .config_operation()
-                .now_or_never()
-                .is_some()
-        );
     }
 }
