@@ -1735,8 +1735,16 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
     runs.machine.accepts_builds = false;
     builder.machine.runtime.architecture = "x86_64".into();
     runs.machine.runtime.architecture = "x86_64".into();
-    builder.machine.runtime.capabilities = [ployz_core::BUILD_FREE_CAPABILITY.to_owned()].into();
-    runs.machine.runtime.capabilities = [ployz_core::FREE_RECEIPT_CAPABILITY.to_owned()].into();
+    builder.machine.runtime.capabilities = [
+        ployz_core::BUILD_FREE_CAPABILITY.to_owned(),
+        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
+    ]
+    .into();
+    runs.machine.runtime.capabilities = [
+        ployz_core::FREE_RECEIPT_CAPABILITY.to_owned(),
+        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
+    ]
+    .into();
     let mut service = support::DeployService::new(builder.clone())
         .with_machines(vec![builder, runs.clone()])
         .with_exec_exit(0);
@@ -1957,8 +1965,16 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
     runs.machine.accepts_builds = false;
     builder.machine.runtime.architecture = "x86_64".into();
     runs.machine.runtime.architecture = "x86_64".into();
-    builder.machine.runtime.capabilities = [ployz_core::BUILD_FREE_CAPABILITY.to_owned()].into();
-    runs.machine.runtime.capabilities = [ployz_core::FREE_RECEIPT_CAPABILITY.to_owned()].into();
+    builder.machine.runtime.capabilities = [
+        ployz_core::BUILD_FREE_CAPABILITY.to_owned(),
+        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
+    ]
+    .into();
+    runs.machine.runtime.capabilities = [
+        ployz_core::FREE_RECEIPT_CAPABILITY.to_owned(),
+        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
+    ]
+    .into();
     let mut service = support::DeployService::new(builder.clone())
         .with_machines(vec![builder, runs])
         .with_exec_exit(0);
