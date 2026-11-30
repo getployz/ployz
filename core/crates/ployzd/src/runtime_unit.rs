@@ -18,7 +18,7 @@ pub(crate) mod process_identity;
 use process_identity::{Identity, InstalledExe, UnitProcess};
 
 pub(crate) const UNIT_DIR: &str = "/run/systemd/system";
-const SYSTEMCTL_BOUND: Duration = Duration::from_secs(5);
+pub(crate) const SYSTEMCTL_BOUND: Duration = Duration::from_secs(5);
 
 /// Whether the daemon writes its runtime units and drives them with `systemctl`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
