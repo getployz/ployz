@@ -391,6 +391,7 @@ const MALFORMED_VERSION: &str =
 pub(crate) fn approve() -> Arg {
     value("approve", None)
         .env(env::APPROVE)
+        .hide_env_values(true)
         .value_name("HOW")
         .value_parser(["link", "none"])
         .default_value("none")
