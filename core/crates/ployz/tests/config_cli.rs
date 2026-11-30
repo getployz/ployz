@@ -277,7 +277,7 @@ fn serve(
     reader.read_line(&mut request)?;
     let method = request.split(' ').next().unwrap_or_default().to_owned();
     let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-    let (mut length, mut organization, mut key) = (0, None, None);
+    let (mut length, mut organization, mut key, mut approval) = (0, None, None, None);
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -290,6 +290,7 @@ fn serve(
         }
         if let Some(value) = header.strip_prefix("x-ployz-approval:") {
             seen.carried.lock().unwrap().push(value.trim().to_owned());
+            approval = Some(value.trim().to_owned());
         }
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
@@ -319,6 +320,14 @@ fn serve(
         (Some(_), "/api/config/write") if let Some(refused) = seen.refuse_loss(&mut body) => {
             refused
         }
+        (Some(_), "/api/config/write") if unprotects(&body) && approval.is_none() => (
+            403,
+            json!({ "error": {
+                "code": "approval_required",
+                "message": "Unprotecting this Environment needs your yes. Nothing changed.",
+                "details": { "who": "you", "approval": "d1", "asked": "unprotecting this Environment" },
+            } }),
+        ),
         (Some(who), "/api/config/write") => {
             let command: StoreCommand = serde_json::from_slice(&body).unwrap();
             let written = store.write_trusted(&who, &command, &observe(&command));
@@ -725,8 +734,15 @@ fn github() -> Trusted {
     }
 }
 
-/// What the fake Cloud took and ran. It asks no yes of a person, and only records an
-/// `x-ployz-approval` a request carried.
+/// Whether `body` unprotects an Environment, which Cloud asks a person's own `ployz` about
+/// until it comes back with a yes.
+fn unprotects(body: &[u8]) -> bool {
+    let command: Value = serde_json::from_slice(body).unwrap();
+    command["command"] == "set_environment_protected" && command["protected"] == false
+}
+
+/// What the fake Cloud took and ran. It asks a yes only to unprotect an Environment, and
+/// records each `x-ployz-approval` a request carried.
 #[derive(Default)]
 struct Seen {
     /// The Volume whose data a Deploy deletes. As the Store does, Cloud refuses the

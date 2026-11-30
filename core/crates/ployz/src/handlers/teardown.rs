@@ -329,11 +329,7 @@ fn bound(
         effects,
         by_environment,
         lost,
-    }) = Reviewed::of(&refused).filter(|reviewed| {
-        pinned
-            .as_ref()
-            .is_none_or(|pinned| store::refines(pinned, &reviewed.version))
-    })
+    }) = Reviewed::of(&refused)
     else {
         return Err(unbound(StoreCallError::Refused(ask(
             refused,
@@ -341,6 +337,12 @@ fn bound(
             &Changed::No,
         ))));
     };
+    if pinned
+        .as_ref()
+        .is_some_and(|pinned| !store::refines(pinned, &version))
+    {
+        return Err(unbound(StoreCallError::Refused(refused)));
+    }
     if let Some((shown, listed)) = prompted {
         let unlisted = shown.unlisted(&effects, by_environment.as_ref());
         let since = match unlisted.is_empty() {

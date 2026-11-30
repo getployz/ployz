@@ -227,11 +227,14 @@ export const runVolume = (
     if (!planned.ok) return refused(planned.refusal);
     // A restore drops the writes since its copy's last sync, and a release or a mirror removal can discard a copy's own
     // writes, though none may delete a copy outright, so each asks a person.
-    const always = planned.guard === null ? null
-      : input.kind === "restore" ? { ...planned.guard, alwaysAsks: true, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
-      : input.kind === "release" || input.kind === "delete_mirror" ? { ...planned.guard, alwaysAsks: true } satisfies OperationAsked
+    const guarded = yield* guardedVolume(caller, planned);
+    const restore = input.kind === "restore" && planned.guard !== null
+      ? { ...planned.guard, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
       : null;
-    const asked = (yield* guardedVolume(caller, planned)) ?? always;
+    const chosen = guarded ?? restore;
+    const asked = chosen !== null && (input.kind === "restore" || input.kind === "release" || input.kind === "delete_mirror")
+      ? { ...chosen, alwaysAsks: true } satisfies OperationAsked
+      : chosen;
     if (asked !== null) {
       const place = { environmentId: planned.volume.environmentId, project: planned.environment.project, environment: planned.environment.name, namespace: null };
       const gated = yield* gate(caller, call, asked, place);
