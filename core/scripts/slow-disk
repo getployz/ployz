@@ -1,0 +1,93 @@
+#!/bin/bash
+# slow-disk setup | set <write_ms> <flush_ms> | probe [dir] | status | undo
+#
+# Run as root on a Server. `setup` moves /var/lib/docker, /var/lib/containerd and
+# /var/lib/ployz onto ext4 over a dm-delay device backed by a loop file with direct I/O,
+# restarting Docker and the daemon once; it does nothing when already set up. `set` then
+# delays every write and every flush on that device, so dockerd, containerd, Corrosion and
+# ployzd all pay it, as they do on a slow disk. `undo` copies the data back and removes it.
+set -euo pipefail
+IMG=/var/lib/slowdisk.img
+MNT=/mnt/slow
+DIRS="docker containerd ployz"
+UNITS="ployz.service ployz.socket ployz-volume-plugin.service ployz-volume-plugin.socket ployz-observe.service ployz-dns.service docker.service docker.socket containerd.service"
+
+loopdev() { losetup -j "$IMG" | cut -d: -f1 | head -1; }
+
+table() {
+  local dev size
+  dev=$(loopdev)
+  size=$(blockdev --getsz "$dev")
+  echo "0 $size delay $dev 0 0 $dev 0 $1 $dev 0 $2"
+}
+
+stop_all() {
+  systemctl stop $UNITS
+}
+
+start_all() {
+  systemctl start containerd.service docker.socket docker.service
+  systemctl start ployz-volume-plugin.socket ployz.socket ployz.service
+  for _ in $(seq 1 90); do
+    systemctl is-active -q ployz.service && docker ps --format '{{.Names}}' | grep -q '^ployz-corrosion$' && return
+    sleep 2
+  done
+  echo "the daemon or Corrosion did not come back" >&2
+  exit 1
+}
+
+case "${1:-}" in
+setup)
+  if findmnt -n /var/lib/ployz | grep -q "$MNT"; then
+    exit 0
+  fi
+  modprobe dm_delay
+  [ -f "$IMG" ] || truncate -s 16G "$IMG"
+  [ -n "$(loopdev)" ] || losetup --direct-io=on -f "$IMG"
+  dmsetup info slow >/dev/null 2>&1 || dmsetup create slow --table "$(table 0 0)"
+  blkid /dev/mapper/slow >/dev/null 2>&1 || mkfs.ext4 -q /dev/mapper/slow
+  mkdir -p "$MNT"
+  mountpoint -q "$MNT" || mount -o noatime /dev/mapper/slow "$MNT"
+  stop_all
+  for d in $DIRS; do
+    mkdir -p "$MNT/$d"
+    rsync -aHAX --numeric-ids "/var/lib/$d/" "$MNT/$d/"
+    mount --bind "$MNT/$d" "/var/lib/$d"
+  done
+  start_all
+  ;;
+set)
+  dmsetup suspend slow
+  dmsetup load slow --table "$(table "$2" "$3")"
+  dmsetup resume slow
+  ;;
+probe)
+  dir=${2:-/var/lib/ployz}
+  seconds=$(dd if=/dev/zero of="$dir/.dsync-probe" bs=4k count=50 oflag=dsync 2>&1 | tail -1 | awk '{print $(NF-3)}')
+  rm -f "$dir/.dsync-probe"
+  awk -v s="$seconds" 'BEGIN { printf "%.2f ms per 4 KiB O_DSYNC write\n", s * 1000 / 50 }'
+  ;;
+status)
+  dmsetup table slow
+  findmnt -n /var/lib/docker /var/lib/containerd /var/lib/ployz || true
+  ;;
+undo)
+  dmsetup suspend slow
+  dmsetup load slow --table "$(table 0 0)"
+  dmsetup resume slow
+  stop_all
+  for d in $DIRS; do
+    umount "/var/lib/$d"
+    rsync -aHAX --numeric-ids --delete "$MNT/$d/" "/var/lib/$d/"
+  done
+  umount "$MNT"
+  dmsetup remove slow
+  losetup -d "$(loopdev)"
+  rm -f "$IMG"
+  start_all
+  ;;
+*)
+  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+  ;;
+esac
