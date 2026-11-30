@@ -12,11 +12,6 @@ use crate::cli::{positional, switch, value};
 use crate::cloud;
 use crate::ui::{self, Cell, Table, Tone};
 
-/// The exit code when the action asks someone first.
-const ASKS_EXIT: u8 = 4;
-/// The exit code when the action is refused.
-const REFUSED_EXIT: u8 = 3;
-
 pub(super) fn show_command(command: Command) -> Command {
     command
         .about("Show what you may do, what asks someone first and what's refused, and the rule behind each")
@@ -46,7 +41,7 @@ pub(super) fn show_command(command: Command) -> Command {
 
 pub(super) fn check_command(command: Command) -> Command {
     command
-        .about("Answer one action without running it: exit 0 when allowed, 4 when it asks first, 3 when refused")
+        .about("Answer one action without running it: exit 0 when allowed, 4 when it asks first, 5 when refused")
         .arg(positional("action", true).help("An action from ployz permissions, e.g. deploy or servers:remove"))
         .arg(switch("destroys", None).help("Answer for a change that destroys something, such as a deploy that drops a service"))
 }
@@ -219,16 +214,12 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let action = matches
-        .get_one::<String>("action")
-        .expect("action is required");
-    let destroys = matches.get_flag("destroys");
-    let answer = ask(root, Some(action))?;
-    let Some(rule) = answer.rules.first() else {
-        return Err(Error::usage("Cloud answered no rule for that action"));
-    };
+/// The answer `check` gives for `rule`, the other answer it notes, and its exit code:
+/// none for allow, [`ui::APPROVAL_EXIT`] for ask, [`ui::DENIED_EXIT`] for deny.
+fn verdict(
+    rule: &Effective,
+    destroys: bool,
+) -> (&Outcome, Option<(&Outcome, &'static str)>, Option<u8>) {
     let (answered, other) = match (&rule.destroying, destroys) {
         (Some(destroying), true) => (
             destroying,
@@ -242,9 +233,23 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
     };
     let code = match answered.effect {
         Effect::Allow => None,
-        Effect::Deny => Some(REFUSED_EXIT),
-        Effect::Ask => Some(ASKS_EXIT),
+        Effect::Deny => Some(ui::DENIED_EXIT),
+        Effect::Ask => Some(ui::APPROVAL_EXIT),
     };
+    (answered, other, code)
+}
+
+pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
+    let matches = leaf_matches(root);
+    let action = matches
+        .get_one::<String>("action")
+        .expect("action is required");
+    let destroys = matches.get_flag("destroys");
+    let answer = ask(root, Some(action))?;
+    let Some(rule) = answer.rules.first() else {
+        return Err(Error::usage("Cloud answered no rule for that action"));
+    };
+    let (answered, other, code) = verdict(rule, destroys);
     ui::finish(&answer, || {
         let mut stdout = ui::stdout();
         let _ = writeln!(stdout, "{}", said(&rule.action, answered, ""));
@@ -256,4 +261,54 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
         }
     })?;
     code.map_or(Ok(()), |code| Err(Error::exit(code)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(effect: &str) -> serde_json::Value {
+        serde_json::json!({
+            "effect": effect, "answers": null, "reason": null,
+            "rule": { "id": "r", "action": "deploy", "who": "anyone", "place": null, "source": "built-in" },
+        })
+    }
+
+    fn row(effect: &str, destroying: Option<&str>) -> Effective {
+        let serde_json::Value::Object(mut row) = outcome(effect) else {
+            unreachable!("an outcome is an object")
+        };
+        row.insert("action".to_owned(), "deploy".into());
+        row.insert(
+            "destroying".to_owned(),
+            destroying.map_or(serde_json::Value::Null, outcome),
+        );
+        serde_json::from_value(row.into()).unwrap()
+    }
+
+    fn exits_as(code: &str) -> Option<u8> {
+        Some(ui::exit_code(&ployz_core::RpcErrorCode::Unknown(
+            code.to_owned(),
+        )))
+    }
+
+    #[test]
+    fn check_exits_as_the_refusal_or_ask_it_predicts() {
+        assert_eq!(
+            verdict(&row("deny", None), false).2,
+            exits_as(ployz_core::FORBIDDEN_CODE)
+        );
+        assert_eq!(
+            verdict(&row("ask", None), false).2,
+            exits_as(ployz_core::APPROVAL_REQUIRED_CODE)
+        );
+        assert_eq!(verdict(&row("allow", None), false).2, None);
+    }
+
+    #[test]
+    fn destroys_answers_for_the_destroying_change() {
+        let agent_deploy = row("ask", Some("deny"));
+        assert_eq!(verdict(&agent_deploy, false).2, Some(ui::APPROVAL_EXIT));
+        assert_eq!(verdict(&agent_deploy, true).2, Some(ui::DENIED_EXIT));
+    }
 }

@@ -42,7 +42,7 @@ Check one action before you run it, the way a script would:
 ployz permissions check deploy --env production
 ```
 
-It exits 0 when the action is allowed, 4 when it asks someone first, and 3 when it's refused, and
+It exits 0 when the action is allowed, 4 when it asks someone first, and 5 when it's refused, and
 prints the rule either way. It answers for a change that destroys nothing and notes what a
 destructive one gets. Add `--destroys` to answer for that instead. `--json` prints Cloud's answer
 as it came.
