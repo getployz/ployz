@@ -5,7 +5,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { sealedFeed } from "./sealed-names.server";
 
-type Landed = { names?: readonly string[] | null; failed?: true };
+type Landed = { names?: readonly string[] | null };
 
 /** Stands in for the native handle: records each read as it lands, and plays a reader asking for one. */
 class FakeNames {
@@ -19,7 +19,7 @@ class FakeNames {
   begin() {
     const read: Landed = {};
     this.reads.push(read);
-    return { done: (names: readonly string[] | null) => { read.names = names; }, failed: () => { read.failed = true; } };
+    return { done: (names: readonly string[] | null) => { read.names = names; } };
   }
   wanted() {
     if (this.closed) return Promise.resolve();
@@ -66,19 +66,19 @@ it("rereads the Store every five seconds, and at once when a reader asks", async
   } finally { await close(); }
 });
 
-it("fails the read when the Store can't answer, and keeps reading", async () => {
+it("lands nothing when the Store can't answer, and keeps reading", async () => {
   let broken = true;
   const { handle, close } = await feed(() => { if (broken) throw new Error("the Store is down"); return []; });
   try {
     handle.want();
     await vi.advanceTimersByTimeAsync(0);
-    expect(handle.reads).toEqual([{ failed: true }]);
+    expect(handle.reads).toEqual([{}]);
     broken = false;
     // The next wait starts a scheduler tick after the read lands.
     await vi.advanceTimersByTimeAsync(4_990);
-    expect(handle.reads).toEqual([{ failed: true }]);
+    expect(handle.reads).toEqual([{}]);
     await vi.advanceTimersByTimeAsync(20);
-    expect(handle.reads).toEqual([{ failed: true }, { names: [] }]);
+    expect(handle.reads).toEqual([{}, { names: [] }]);
   } finally { await close(); }
 });
 
