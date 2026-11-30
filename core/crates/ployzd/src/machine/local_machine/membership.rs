@@ -11,7 +11,9 @@ use ployz_core::{
     RttStatistics, SelectedEndpoint, synthesize_membership,
 };
 
-use crate::corrosion::{AdminClient, IO_TIMEOUT, MembershipStates, ReplicatedStore};
+use crate::corrosion::{
+    AdminClient, IO_TIMEOUT, MachinesSnapshot, MembershipStates, ReplicatedStore,
+};
 
 use super::{Error, LocalMachine, published_network};
 
@@ -38,7 +40,9 @@ impl LocalMachine {
         })
     }
 
-    /// Membership Observation of Machines visible from this participating Machine.
+    /// Membership Observation of Machines visible from this participating Machine, from
+    /// `viewed`, the daemon's shared Machines view, or from the store before the view's
+    /// first read.
     ///
     /// # Errors
     ///
@@ -48,12 +52,15 @@ impl LocalMachine {
     /// founder publishes the Cluster network, [`Error::ClusterStoreEmpty`] when
     /// this joined Machine's store never held another Machine, and [`Error::Cluster`] when
     /// replicated I/O fails.
-    pub async fn list_machines(&self) -> Result<MachineList, Error> {
+    pub async fn list_machines(&self, viewed: MachinesSnapshot) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
         let replicated = self.replicated()?;
         let network = published_network(&local, replicated).await?;
-        let machines = replicated.machines().await?.observations;
+        let machines = match viewed {
+            Some(viewed) => viewed.observations.clone(),
+            None => replicated.machines().await?.observations,
+        };
         let states = self.membership_states().await?;
         let entry_id = local.id();
         // A listing never fails for the declaration: without it, readers infer the Doors.
