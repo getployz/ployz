@@ -43,8 +43,6 @@ pub struct MachineService {
     machine_api_port: u16,
     runtime_watch: Arc<RuntimeWatch>,
     runtime_changes: Arc<RuntimeChanges>,
-    /// The daemon's shared Machines view; runtime changes start their own without it.
-    pub(crate) machines: Option<crate::corrosion::MachineView>,
     pub(crate) builds: Arc<crate::build::Runner>,
     pub(crate) grants: Arc<crate::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
@@ -103,7 +101,6 @@ impl MachineService {
             machine_api_port: MACHINE_API_PORT,
             runtime_watch: Arc::default(),
             runtime_changes: Arc::default(),
-            machines: None,
             builds: crate::build::Runner::new(Default::default(), Default::default())
                 .expect("default Build policy"),
             grants: Arc::default(),
