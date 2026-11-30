@@ -11,14 +11,19 @@ covered), and, given ClickHouse, the 5 slowest span types across the Servers.
   deploy-bench --from runs/*.json                    summarize saved `deployment show --json`
 
   deploy-bench --env shop/bench -n 20 --clickhouse http://clickhouse:8123 \
-      --fault slow-fsync:80 --share 0.34 --hosts servers.txt
+      --fault slow-disk:120 --share 0.34 --hosts servers.txt
 
 The Environment's Services and the Cluster's Servers are the M and N it measures. Each
 Deployment's trace id is its ID without dashes, so `--clickhouse` reads every Server's spans
 of the runs from `otel.otel_traces` (CLICKHOUSE_USER and CLICKHOUSE_PASSWORD sign in).
-`--fault` writes a fault point to /run/ployz/fault over SSH on `--share` of the hosts in
-`--hosts`, picked at random, and removes it when the runs end; it fires only on a daemon
-built with verify-faults.
+`--fault` slows `--share` of the hosts in `--hosts`, picked at random, over SSH, and
+lifts it when the runs end. `slow-disk:WRITE_MS[:FLUSH_MS]` puts Docker's, containerd's and
+the daemon's data on a dm-delay device with scripts/slow-disk (the first time on a host it
+moves that data and restarts Docker and the daemon; `slow-disk undo` there moves it back)
+and delays every write and flush, flushes by WRITE_MS unless FLUSH_MS says otherwise.
+Anything else, such as slow-fsync:80 or slow-docker:500, is a daemon fault point written to
+/run/ployz/fault: it fires only on a daemon built with verify-faults, and slow-fsync slows
+only the daemon's own syncs, about a fifth of a slow disk's.
 
 It runs `ployz` from PATH, or PLOYZ_BIN, so the Cloud it is signed in to, or PLOYZ_STORE and
 PLOYZ_CONTEXT, pick the Environment the way they do for any ployz command.
@@ -54,6 +59,7 @@ ORDER = [
 ]
 ENDED = {"applied", "failed", "unknown", "cancelled"}
 FAULT_FILE = "/run/ployz/fault"
+SLOW_DISK = "/usr/local/sbin/slow-disk"
 TOP = 5
 DEPLOYMENT = "(deployment)"
 GAP = "(no step)"
@@ -189,22 +195,38 @@ class ClickHouse:
             return [json.loads(line) for line in answer.read().decode().splitlines() if line]
 
 
-def ssh(host, command):
+def ssh(host, command, stdin=None):
     """Run `command` as root on `host`, a line of --hosts: the SSH destination, after any ssh options."""
-    subprocess.run(["ssh", *shlex.split(host), "sudo", "sh", "-c", shlex.quote(command)], check=True, capture_output=True, text=True)
+    subprocess.run(["ssh", *shlex.split(host), "sudo", "sh", "-c", shlex.quote(command)], input=stdin, check=True, capture_output=True, text=True)
+
+
+def slow_disk(fault):
+    """Answer (write_ms, flush_ms) for slow-disk:WRITE_MS[:FLUSH_MS], or None for a daemon fault point."""
+    name, _, delays = fault.partition(":")
+    if name != "slow-disk":
+        return None
+    write, _, flush = delays.partition(":")
+    if not write.isdigit() or not (flush or write).isdigit():
+        sys.exit(f"--fault {fault!r} is not slow-disk:WRITE_MS[:FLUSH_MS]")
+    return int(write), int(flush or write)
 
 
 def arm(hosts, fault, share, seed):
-    """Write `fault` on `share` of `hosts`, at random, and answer the hosts armed."""
+    """Slow `share` of `hosts` by `fault`, at random, and answer the hosts armed."""
     armed = random.Random(seed).sample(hosts, round(share * len(hosts)))
+    delays = slow_disk(fault)
+    script = (Path(__file__).resolve().parent / "slow-disk").read_text() if delays else None
     for host in armed:
-        ssh(host, f"echo {fault} > {FAULT_FILE}")
+        if delays:
+            ssh(host, f"cat > {SLOW_DISK} && chmod +x {SLOW_DISK} && {SLOW_DISK} setup && {SLOW_DISK} set {delays[0]} {delays[1]}", script)
+        else:
+            ssh(host, f"echo {fault} > {FAULT_FILE}")
     return armed
 
 
-def disarm(hosts):
+def disarm(hosts, fault):
     for host in hosts:
-        ssh(host, f"rm -f {FAULT_FILE}")
+        ssh(host, f"{SLOW_DISK} set 0 0" if slow_disk(fault) else f"rm -f {FAULT_FILE}")
 
 
 def seconds(ms):
@@ -320,13 +342,15 @@ def main():
     parser.add_argument("--from", dest="saved", nargs="+", type=Path, metavar="FILE", help="summarize saved runs instead of deploying")
     parser.add_argument("--json", action="store_true", help="print the summary as JSON")
     parser.add_argument("--clickhouse", metavar="URL", help="read the runs' spans from this ClickHouse HTTP endpoint")
-    parser.add_argument("--fault", metavar="POINT", help="arm this fault point, such as slow-fsync:80 or slow-docker:500")
+    parser.add_argument("--fault", metavar="POINT", help="slow-disk:WRITE_MS[:FLUSH_MS], or a daemon fault point such as slow-docker:500")
     parser.add_argument("--share", type=float, default=1.0, help="share of --hosts to arm --fault on (default all)")
     parser.add_argument("--hosts", type=Path, metavar="FILE", help="SSH destinations of the Cluster's Servers, one per line, after any ssh options")
     parser.add_argument("--seed", type=int, help="seed the choice of Servers to arm")
     args = parser.parse_args()
     if args.fault and not args.hosts:
         parser.error("--fault needs --hosts")
+    if args.fault:
+        slow_disk(args.fault)
 
     if args.saved:
         views = [json.loads(path.read_text()) for path in args.saved]
@@ -344,7 +368,7 @@ def main():
         try:
             views = run(ployz, args)
         finally:
-            disarm(armed)
+            disarm(armed, args.fault)
 
     summary = outcomes(views)
     if args.fault:
