@@ -707,6 +707,67 @@ async fn a_stop_first_or_rolling_failure_restores_every_old_copy_and_removes_eve
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_failed_stop_first_service_restores_its_old_copies_on_every_server_at_once() {
+    let (first, second, third) = (machine('1'), machine('2'), machine('3'));
+    let (old_first, old_second, old_third) = (container('a'), container('b'), container('c'));
+    let (new_first, new_second) = (container('d'), container('e'));
+    let plan = vec![
+        swap(&first, &old_first, UpdateOrder::StopFirst),
+        swap(&second, &old_second, UpdateOrder::StopFirst),
+        swap(&third, &old_third, UpdateOrder::StopFirst),
+    ];
+    let slow_restart = |machine, old| {
+        Step(
+            Call::Restart(machine, old),
+            Reply::OkAfter(|| tokio::time::sleep(Duration::from_secs(10 * 60))),
+        )
+    };
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(first, old_first), running()),
+        observed(Call::Inspect(second, old_second), running()),
+        observed(Call::Inspect(third, old_third), running()),
+        ok(Call::Stop(first, old_first)),
+        created(
+            Call::Run(first, ContainerKind::ServiceContainer),
+            &new_first,
+        ),
+        ok(Call::Stop(second, old_second)),
+        created(
+            Call::Run(second, ContainerKind::ServiceContainer),
+            &new_second,
+        ),
+        ok(Call::Stop(third, old_third)),
+        failed(
+            Call::Run(third, ContainerKind::ServiceContainer),
+            "start failed",
+        ),
+        ok(Call::DiscardSlot(third, ContainerKind::ServiceContainer)),
+        ok(Call::Restart(third, old_third)),
+        ok(Call::Discard(first, new_first)),
+        ok(Call::Discard(second, new_second)),
+        slow_restart(first, old_first),
+        slow_restart(second, old_second),
+    ])
+    .with_copy(&first, &old_first, CopyRotation::In)
+    .with_copy(&second, &old_second, CopyRotation::In)
+    .with_copy(&third, &old_third, CopyRotation::In);
+    let started = tokio::time::Instant::now();
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::Old)]));
+    for old in [old_first, old_second, old_third] {
+        assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(20 * 60),
+        "two 10-minute restarts on two Servers overlap: {:?}",
+        started.elapsed()
+    );
+    client.assert_done();
+}
+
 #[tokio::test]
 async fn a_failed_deploy_leaves_another_deploys_hold_in_place() {
     let first = machine('1');

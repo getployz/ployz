@@ -214,13 +214,11 @@ pub(super) async fn publish_group<C: MachineOperations>(
         shared.gapped.record(service, gapped);
     }
     let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
-    let mut listed_on: BTreeSet<MachineId> = new
+    let listed_on: BTreeSet<MachineId> = new
         .first()
         .map(|(_, machine, _)| *machine)
         .into_iter()
         .collect();
-    let (mut outs, mut gone) = (Vec::new(), Vec::new());
-    let mut missing = 0;
     // What each old copy's removal asks for its anonymous Volumes: they go only with a
     // copy its Machine made to take its place that this Deploy keeps.
     let mut running_old = BTreeSet::new();
@@ -230,8 +228,9 @@ pub(super) async fn publish_group<C: MachineOperations>(
             .map(|(machine_id, container_id)| inspect(client, machine_id, container_id)),
     )
     .await;
+    let mut checks: BTreeMap<MachineId, Vec<OldCopy>> = BTreeMap::new();
     for ((machine_id, container_id), inspected) in old.iter().zip(inspected) {
-        let copy = match inspected {
+        let check = match inspected {
             Ok(details) => {
                 if crate::deploy::is_active_runtime(&details.container.runtime) {
                     running_old.insert(*container_id);
@@ -240,13 +239,10 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     *container_id,
                     AnonymousVolumes::of(&details.container, |id| ids.contains(id)),
                 );
-                cleanup::Copy::observed(&details.container)
+                OldCopy::Observed(cleanup::Copy::observed(&details.container))
             }
             Err(ExecutionError::Machine { error, .. }) if error.code == RpcErrorCode::NotFound => {
-                if unrouted(client, machine_id, service, container_id).await {
-                    missing += 1;
-                }
-                continue;
+                OldCopy::Missing(*container_id)
             }
             Err(error) => {
                 let copy = cleanup::Copy {
@@ -259,53 +255,83 @@ pub(super) async fn publish_group<C: MachineOperations>(
                 continue;
             }
         };
-        if copy.rotation == CopyRotation::Pending {
-            gone.push(copy);
-            continue;
-        }
-        // Any copy proxies ever routed, Out ones included, may still be on a gap
-        // Server's proxy. A copy its last routes leave out, such as one an earlier
-        // gapped Deploy started, drains as usual (#3683).
-        if let Some(gapped) = &gapped
-            && copy.drains()
-            && let Some(routing) =
-                gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
-        {
-            shared
-                .report
-                .leave_running(progress, &copy, Left::NotConfirmed(routing));
-            continue;
-        }
-        // The owner refuses this Out (LastIn) until its own view lists a new copy.
-        // A gap Server's proxy never does; the copy it routes stays In beside.
-        if routed && copy.rotation == CopyRotation::In && !listed_on.contains(&copy.machine_id) {
-            let gaps = gapped
-                .iter()
-                .flat_map(|gapped| gapped.machines.iter().copied())
-                .collect();
-            let left = match cleanup::wait_listed_beside(
-                client,
-                &copy.machine_id,
-                service,
-                &ids,
-                &gaps,
-                cancellation,
-                |_| {},
-            )
-            .await
-            {
-                Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => None,
-                Ok(cleanup::Waited::TimedOut(_)) => Some(Left::NotListed),
-                Ok(cleanup::Waited::Cancelled) => Some(Left::Interrupted),
-                Err(error) => Some(Left::Failed(error)),
-            };
-            if let Some(left) = left {
-                shared.report.leave_running(progress, &copy, left);
-                continue;
+        checks.entry(*machine_id).or_default().push(check);
+    }
+    // Each Server's old copies are checked side by side with every other Server's, so
+    // one slow Server holds only its own. A Server's copies go in turn: once one waits
+    // until that Server lists the new copies, the rest there need not.
+    let checked = join_all(checks.into_iter().map(|(machine_id, copies)| {
+        let mut listed = listed_on.contains(&machine_id);
+        let (ids, gapped) = (&ids, &gapped);
+        async move {
+            let mut checked = Checked::default();
+            for copy in copies {
+                let copy = match copy {
+                    OldCopy::Observed(copy) => copy,
+                    OldCopy::Missing(container_id) => {
+                        if unrouted(client, &machine_id, service, &container_id).await {
+                            checked.missing += 1;
+                        }
+                        continue;
+                    }
+                };
+                if copy.rotation == CopyRotation::Pending {
+                    checked.gone.push(copy);
+                    continue;
+                }
+                // Any copy proxies ever routed, Out ones included, may still be on a gap
+                // Server's proxy. A copy its last routes leave out, such as one an earlier
+                // gapped Deploy started, drains as usual (#3683).
+                if let Some(gapped) = gapped
+                    && copy.drains()
+                    && let Some(routing) =
+                        gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
+                {
+                    shared
+                        .report
+                        .leave_running(progress, &copy, Left::NotConfirmed(routing));
+                    continue;
+                }
+                // The owner refuses this Out (LastIn) until its own view lists a new copy.
+                // A gap Server's proxy never does; the copy it routes stays In beside.
+                if routed && copy.rotation == CopyRotation::In && !listed {
+                    let gaps = gapped
+                        .iter()
+                        .flat_map(|gapped| gapped.machines.iter().copied())
+                        .collect();
+                    let left = match cleanup::wait_listed_beside(
+                        client,
+                        &copy.machine_id,
+                        service,
+                        ids,
+                        &gaps,
+                        cancellation,
+                        |_| {},
+                    )
+                    .await
+                    {
+                        Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => None,
+                        Ok(cleanup::Waited::TimedOut(_)) => Some(Left::NotListed),
+                        Ok(cleanup::Waited::Cancelled) => Some(Left::Interrupted),
+                        Err(error) => Some(Left::Failed(error)),
+                    };
+                    if let Some(left) = left {
+                        shared.report.leave_running(progress, &copy, left);
+                        continue;
+                    }
+                    listed = true;
+                }
+                checked.outs.push(copy);
             }
-            listed_on.insert(copy.machine_id);
+            checked
         }
-        outs.push(copy);
+    }))
+    .await;
+    let (mut outs, mut gone, mut missing) = (Vec::new(), Vec::new(), 0);
+    for mut checked in checked {
+        outs.append(&mut checked.outs);
+        gone.append(&mut checked.gone);
+        missing += checked.missing;
     }
     // Every Out goes together and one wait covers the set, so a group's
     // retirement costs one unlisting, not one per copy.
@@ -411,6 +437,22 @@ pub(super) async fn publish_group<C: MachineOperations>(
         (None, Some(_)) => Published::Gapped,
         (None, None) => Published::Listed,
     }
+}
+
+/// One old copy of a group, as its inspect found it.
+enum OldCopy {
+    Observed(cleanup::Copy),
+    /// Its Machine no longer knows it.
+    Missing(ContainerId),
+}
+
+/// What checking one Server's old copies left.
+#[derive(Default)]
+struct Checked {
+    outs: Vec<cleanup::Copy>,
+    gone: Vec<cleanup::Copy>,
+    /// Copies no proxy routes that their Machine no longer knows.
+    missing: usize,
 }
 
 /// Whether the owner's route read shows no proxy routing a copy the owner no longer

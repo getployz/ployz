@@ -283,8 +283,10 @@ struct Host {
     /// `LocalMachine::lock_switch`'s lock, held by one request from its second floor
     /// check, or a Prepare from its first read, to its reply.
     switch: Option<usize>,
-    /// The exclusive admission turn, held by `start_volume_holder` from its floor
-    /// check to the start.
+    /// The turn a holder start and a cut exclude each other by: `start_volume_holder`
+    /// holds the create lock (`finish_create`) from its floor check to the start, and the
+    /// cut takes `exclusive_turn` (the create lock and the gate exclusive), so one turn
+    /// still models both, though other Services' rotation writes run beside them.
     turn: Option<usize>,
     /// The copy's ZFS `refquota`, its root's or its slot parent's (`storage.rs`
     /// `bound()`). A cut and a promote keep it; `SetVolumeSize` and a pull raise it.
@@ -1642,7 +1644,8 @@ impl VolumeRuns {
         }
         match request.progress {
             // `set_volume_size` queues `SetVolumeSize` on the switch lock, and
-            // `prepare_volumes` takes it before its admission turn.
+            // `prepare_volumes` takes it before its claims, as the switch comes first in
+            // `ployz_decide::order::Claim`.
             Progress::Sent if matches!(request.want, Want::Size { .. }) => host.switch.is_none(),
             Progress::Sent if request.want == Want::Prepare && !self.broken.prepare_switch => {
                 host.switch.is_none()

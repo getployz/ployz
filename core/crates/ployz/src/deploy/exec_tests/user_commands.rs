@@ -145,8 +145,11 @@ impl DeployOperations for Recording {
         machine_id: &MachineId,
         spec: &ResolvedServiceSpec,
         auth: Option<ployz_core::SealedLogin>,
+        holders: &crate::image::ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
-        self.fake.ensure_image(machine_id, spec, auth).await
+        self.fake
+            .ensure_image(machine_id, spec, auth, holders)
+            .await
     }
 }
 

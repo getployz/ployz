@@ -66,6 +66,7 @@ struct Shared {
     run_dir: std::path::PathBuf,
     admission_lock: Arc<tokio::sync::RwLock<()>>,
     installed_work: Arc<tokio::sync::RwLock<()>>,
+    claims: Arc<super::local_machine::Claims>,
     mutation_gate: MutationGate,
     thread: Mutex<Option<thread::JoinHandle<()>>>,
     /// Live handles. Counted explicitly so exactly one drop observes being last.
@@ -128,6 +129,7 @@ impl RecordOwner {
                 run_dir,
                 admission_lock,
                 installed_work: Arc::default(),
+                claims: Arc::default(),
                 mutation_gate,
                 thread: Mutex::new(Some(thread)),
                 handles: AtomicUsize::new(1),
@@ -269,6 +271,21 @@ impl RecordOwner {
     #[must_use]
     pub(crate) fn installed_work(&self) -> Arc<tokio::sync::RwLock<()>> {
         Arc::clone(&self.shared.installed_work)
+    }
+
+    /// The create lock and the Service claims, which admitted work takes before the
+    /// admission lock.
+    #[must_use]
+    pub(crate) fn claims(&self) -> &super::local_machine::Claims {
+        &self.shared.claims
+    }
+
+    /// What a key change holds while it writes the keys: the create lock and the admission
+    /// lock exclusive, so work queued behind it checks the keys it leaves.
+    #[cfg(test)]
+    pub(crate) async fn key_change_for_test(&self) -> impl Sized {
+        let creates = self.shared.claims.creates_for_test().await;
+        (creates, self.admission_lock().write_owned().await)
     }
 
     #[must_use]

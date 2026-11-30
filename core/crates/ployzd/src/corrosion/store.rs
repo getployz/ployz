@@ -28,8 +28,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch, Error,
-    REFRESH_INTERVAL, Statement, Subscription, Wake, WatchPolicy,
+    ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch, Debounce,
+    Error, REFRESH_INTERVAL, Statement, Subscription, Wake, WatchPolicy,
 };
 use crate::machine::{LocalMachineBody, LocalMachineError, LocalMachineRecord, RecordOwner};
 
@@ -1545,56 +1545,99 @@ impl ReplicatedStore {
             .await
     }
 
-    /// Wake when any replicated observation table changes.
+    /// Wake with the table to re-read when one of Runtime Watch's tables changes, after a
+    /// quiet window, on each table's refresh tick, and after a dropped subscription reopens.
     ///
-    /// The Corrosion `Change` payload is discarded; callers re-read the store. A
-    /// subscription that ends or stalls after the first opening is reopened in place, and
-    /// the reopening wakes the caller, so the stream itself does not fail.
+    /// The Corrosion `Change` payload is discarded; callers re-read the named table.
     ///
     /// # Errors
     ///
-    /// Returns if the subscriptions cannot be opened the first time.
+    /// Returns if the subscriptions cannot be opened the first time. After that a
+    /// subscription that ends or stalls is reopened in place, and the reopening wakes the
+    /// caller, so the stream itself does not fail.
     pub(crate) async fn subscribe_runtime_watch_changes(
         &self,
-    ) -> Result<impl Stream<Item = Result<(), Error>> + Send + use<>, Error> {
-        let store = self.clone();
-        let mut changes = ChangeWatch::new(
-            "Runtime Watch",
-            move || {
-                let store = store.clone();
-                async move { store.runtime_watch_subscriptions().await }
-            },
-            WatchPolicy {
-                debounce: None,
-                refresh: REFRESH_INTERVAL,
-                retry: RUNTIME_WATCH_RETRY,
-            },
-            CancellationToken::new(),
-        );
-        changes.connect().await?;
-        Ok(futures_util::stream::unfold(changes, |mut changes| async {
-            match changes.next().await {
-                Wake::Changed | Wake::Tick => Some((Ok(()), changes)),
-                Wake::Shutdown => None,
-            }
-        }))
+    ) -> Result<impl Stream<Item = Result<RuntimeTable, Error>> + Send + use<>, Error> {
+        let mut tables = Vec::new();
+        for table in RuntimeTable::ALL {
+            let store = self.clone();
+            let mut changes = ChangeWatch::new(
+                table.watch_name(),
+                move || {
+                    let store = store.clone();
+                    async move { Ok(vec![store.subscribe_runtime_table(table).await?]) }
+                },
+                WatchPolicy {
+                    debounce: Some(Debounce {
+                        quiet: RUNTIME_WATCH_QUIET,
+                        limit: RUNTIME_WATCH_DEBOUNCE_LIMIT,
+                        settle_snapshots: true,
+                    }),
+                    refresh: REFRESH_INTERVAL,
+                    retry: RUNTIME_WATCH_RETRY,
+                },
+                CancellationToken::new(),
+            );
+            changes.connect().await?;
+            tables.push(Box::pin(futures_util::stream::unfold(
+                changes,
+                move |mut changes| async move {
+                    match changes.next().await {
+                        Wake::Changed | Wake::Tick => Some((Ok(table), changes)),
+                        Wake::Shutdown => None,
+                    }
+                },
+            )));
+        }
+        Ok(futures_util::stream::select_all(tables))
     }
 
-    async fn runtime_watch_subscriptions(&self) -> Result<Vec<Subscription>, Error> {
-        Ok(vec![
-            self.subscribe_machine_changes().await?,
-            self.subscribe_container_changes().await?,
-            self.api
-                .subscribe(Statement::new(
-                    "SELECT machine_id, name, volume FROM volumes",
-                    [],
-                ))
-                .await?,
-            self.subscribe_certificate_changes().await?,
-            self.api
-                .subscribe(Statement::new("SELECT key, value FROM cluster", []))
-                .await?,
-        ])
+    async fn subscribe_runtime_table(&self, table: RuntimeTable) -> Result<Subscription, Error> {
+        match table {
+            RuntimeTable::Machines => self.subscribe_machine_changes().await,
+            RuntimeTable::Containers => self.subscribe_container_changes().await,
+            RuntimeTable::Volumes => {
+                self.api
+                    .subscribe(Statement::new(
+                        "SELECT machine_id, name, volume FROM volumes",
+                        [],
+                    ))
+                    .await
+            }
+            RuntimeTable::Certificates => self.subscribe_certificate_changes().await,
+        }
+    }
+}
+
+/// Quiet window after a Runtime Watch table changes before it is re-read, as Ingress waits.
+const RUNTIME_WATCH_QUIET: Duration = Duration::from_millis(50);
+/// Longest a steady stream of changes defers a Runtime Watch re-read.
+const RUNTIME_WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_secs(2);
+
+/// A replicated table Runtime Watch assembles its frames from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RuntimeTable {
+    Machines,
+    Containers,
+    Volumes,
+    Certificates,
+}
+
+impl RuntimeTable {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Machines,
+        Self::Containers,
+        Self::Volumes,
+        Self::Certificates,
+    ];
+
+    fn watch_name(self) -> &'static str {
+        match self {
+            Self::Machines => "Runtime Watch machines",
+            Self::Containers => "Runtime Watch containers",
+            Self::Volumes => "Runtime Watch volumes",
+            Self::Certificates => "Runtime Watch certificates",
+        }
     }
 }
 

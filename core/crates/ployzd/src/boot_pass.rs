@@ -487,9 +487,7 @@ impl BootHost for DaemonHost {
             self.replicated.ingress_routes()
         )?;
         let membership = match self.machines.current() {
-            Some(machines) => {
-                sample_ackers(machines.as_ref().clone(), &self.machine_id, &self.admin).await
-            }
+            Some(machines) => sample_ackers(&machines, &self.machine_id, &self.admin).await,
             None => Membership {
                 ackers: Ackers::Unread,
                 down: Default::default(),
