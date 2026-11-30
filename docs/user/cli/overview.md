@@ -290,6 +290,10 @@ leaves that Organization even if you switched to another one in the dashboard si
 Pass `--yes` to skip the question. It then moves this device to another Organization of yours,
 the way `ployz org rm` does, and prints which one.
 
+`ployz permissions --env production` shows what you may do there, what asks someone first and
+what's refused, with the rule behind each. `ployz permissions check deploy --env production` answers
+one action with its exit code. See [Permissions](../account/permissions.md#see-what-you-can-do).
+
 ## Change environments from the CLI
 
 These `ployz env` commands do what the dashboard's environment controls do. See
