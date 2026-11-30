@@ -3,10 +3,7 @@ import type { Machine, RuntimeView } from "@ployz/sdk";
 import type { CapabilityName } from "@ployz/sdk/capabilities";
 import { Data } from "effect";
 
-/** The capability names a requirement may name: the catalog's, and the runtime rows route until its catalog row lands. */
-type RequiredCapability = CapabilityName | "ployz.runtime.changes.v1";
-
-export type Requirement = { readonly capability: RequiredCapability; readonly feature: string; readonly plural?: true };
+export type Requirement = { readonly capability: CapabilityName; readonly feature: string; readonly plural?: true };
 
 export const requirements = {
   liveLogs: { capability: "ployz.logs.tail.v1", feature: "Logs", plural: true },
