@@ -7,7 +7,7 @@ use ployz_core::{
     ContainerDetails, ContainerId, ContainerLimitsUpdated, ContainerNow, ContainerObservation,
     ContainerPlacementUpdated, ContainerWant, DockerVolumeId, EnsuredContainer, HealthVerdict,
     ImagePulled, IngressDoorsSet, MachineId, PrivateAccessSet, QualifiedService,
-    ResolvedServiceSpec, Retry, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
+    ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
     SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
 };
 use tokio::time::Instant;
@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::image::ImageHolders;
 
+use super::route_watch::RouteWatch;
 use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailure, Session};
 
 pub(in crate::deploy) const RESTART_WAIT: Duration = Duration::from_secs(60);
@@ -31,6 +32,8 @@ pub(crate) struct RestartTolerant<'a, C> {
     /// How many times the entry was dialed again. Calls that met the same closed
     /// session dial it once between them.
     sessions: tokio::sync::Mutex<u64>,
+    /// The run's route-ack reads, shared by every Service waiting on them.
+    routes: RouteWatch,
 }
 
 impl<'a, C: Session> RestartTolerant<'a, C> {
@@ -39,6 +42,7 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
             inner,
             cancellation,
             sessions: tokio::sync::Mutex::new(0),
+            routes: RouteWatch::default(),
         }
     }
 
@@ -115,11 +119,29 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
     }
 }
 
+impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
+    /// [`CopyLifecycle::read_routes`] from the run's shared rounds, each round's batch
+    /// sent again while its Machine restarts.
+    async fn watched_routes(
+        &self,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+    ) -> Result<RoutesRead, RpcError> {
+        self.routes
+            .read(observer, service, |services| async move {
+                self.waited(|| self.inner.read_routes_batch(observer, &services))
+                    .await
+            })
+            .await
+    }
+}
+
 impl<C> Session for RestartTolerant<'_, C> {}
 
 // Each method names its restart policy. `wait` resends while the Machine is
 // restarting, so its daemon side must converge on a resend. `once` sends one
-// time and names why a resend is unsafe. A row without a policy does not parse.
+// time and names why a resend is unsafe. `watched` answers from the run's shared
+// route rounds, each sent as `wait` does. A row without a policy does not parse.
 macro_rules! restart_policy {
     ($($trait:ident { $($policy:ident $(($reason:literal))? fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* })*) => {
         $(
@@ -138,6 +160,9 @@ macro_rules! restart_policy {
     (@send once($reason:literal) $self:ident $name:ident $($arg:ident)*) => {
         $self.inner.$name($($arg),*).await
     };
+    (@send watched $self:ident $name:ident $($arg:ident)*) => {
+        $self.watched_routes($($arg),*).await
+    };
 }
 
 restart_policy! {
@@ -151,8 +176,8 @@ restart_policy! {
         wait fn ensure_unsettled(&self, machine_id: &MachineId, want: ContainerWant, timeout: Option<Duration>) -> Result<EnsuredContainer, RpcError>;
         wait fn ensure_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<EnsuredContainer, RpcError>;
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
-        wait fn read_routes(&self, machine_id: &MachineId, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
-        wait fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
+        wait fn read_routes_batch(&self, observer: Option<&MachineId>, services: &BTreeSet<QualifiedService>) -> Result<RoutesBatch, RpcError>;
+        watched fn read_routes(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;

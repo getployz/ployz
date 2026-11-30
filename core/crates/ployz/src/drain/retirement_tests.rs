@@ -9,8 +9,8 @@ use ployz_core::service::proxy_routes;
 use ployz_core::{
     ContainerAddress, ContainerDetails, ContainerId, ContainerLocator, ContainerNow,
     ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant, CopyRotation,
-    EnsuredContainer, HealthVerdict, Machine, MachineId, ProxyRoutes, QualifiedService, RoutesRead,
-    RpcError, ServiceContainer,
+    EnsuredContainer, HealthVerdict, Machine, MachineId, ProxyRoutes, QualifiedService,
+    RoutesBatch, RpcError, ServiceContainer, ServiceRoutes,
 };
 
 use super::*;
@@ -221,40 +221,49 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement inspects nothing")
     }
 
-    async fn read_routes(
+    async fn read_routes_batch(
         &self,
-        _machine_id: &MachineId,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
+        assert!(
+            observer.is_some(),
+            "retirement reads routes through the copy's own Machine"
+        );
         if let Some(cancellation) = &self.cancel_on_read {
             cancellation.cancel();
         }
-        let routes = self
-            .proxies
+        let services = services
             .iter()
-            .map(|proxy| {
-                let routed = self
-                    .route(proxy)
-                    .get(service)
-                    .map(|route| {
-                        route
-                            .iter()
-                            .map(|serving| serving.as_observation().container_id)
-                            .collect()
+            .map(|service| {
+                let routes = self
+                    .proxies
+                    .iter()
+                    .map(|proxy| {
+                        let routed = self
+                            .route(proxy)
+                            .get(service)
+                            .map(|route| {
+                                route
+                                    .iter()
+                                    .map(|serving| serving.as_observation().container_id)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (*proxy, Some(routed))
                     })
-                    .unwrap_or_default();
-                (*proxy, Some(routed))
+                    .collect();
+                ServiceRoutes {
+                    service: service.clone(),
+                    routes,
+                }
             })
             .collect();
-        Ok(RoutesRead {
-            routes,
+        Ok(RoutesBatch {
+            services,
             complete: true,
             down: self.down.clone(),
         })
-    }
-
-    async fn read_entry_routes(&self, _service: &QualifiedService) -> Result<RoutesRead, RpcError> {
-        unreachable!("retirement reads routes through the copy's own Machine")
     }
 }
 

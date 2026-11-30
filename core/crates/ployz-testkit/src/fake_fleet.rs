@@ -34,9 +34,9 @@ use ployz_core::{
     MachineVersion, MembershipObservation, Namespace, OpaquePayload, PROTOCOL_MAJOR,
     PrivateAccessSet, ProvisionedCopy, ProvisionedVolumeMaximumBytes, QualifiedService,
     RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, ResolvedServiceSpec, RotationEdge, RoutedAddresses,
-    RoutesRead, RoutingRequest, RpcError, RpcRequestBody, RpcResponse, RunTarget,
-    RuntimeWatchFrame, ServiceId, ServiceName, SetPrivateAccessRequest, SlotId, SlotRole,
-    StorageBacking, StorageCapacity, VolumeCopy, VolumeCopyView, VolumeInventory,
+    RoutesBatch, RoutesRead, RoutingRequest, RpcError, RpcRequestBody, RpcResponse, RunTarget,
+    RuntimeWatchFrame, ServiceId, ServiceName, ServiceRoutes, SetPrivateAccessRequest, SlotId,
+    SlotRole, StorageBacking, StorageCapacity, VolumeCopy, VolumeCopyView, VolumeInventory,
     WireGuardPublicKey, WriterEpoch, encode_runtime_watch_frame, labels,
 };
 use serde::{Deserialize, Serialize};
@@ -888,6 +888,9 @@ impl Fleet {
                 unary(self.set_private_access(target, &request)?.into())
             }
             RpcRequestBody::ReadRoutes(request) => unary(self.routes(&request.service).into()),
+            RpcRequestBody::ReadRoutesBatch(request) => {
+                unary(self.routes_batch(request.services).into())
+            }
             RpcRequestBody::ReadRoutedAddresses(_) => unary(
                 RoutedAddresses {
                     routes: Some(BTreeMap::new()),
@@ -1177,6 +1180,25 @@ impl Fleet {
                 .collect(),
             complete: true,
             down: offline.iter().map(|machine| machine.id).collect(),
+        }
+    }
+
+    fn routes_batch(&self, services: BTreeSet<QualifiedService>) -> RoutesBatch {
+        RoutesBatch {
+            services: services
+                .into_iter()
+                .map(|service| ServiceRoutes {
+                    routes: self.routes(&service).routes,
+                    service,
+                })
+                .collect(),
+            complete: true,
+            down: self
+                .machines
+                .iter()
+                .filter(|machine| !machine.online)
+                .map(|machine| machine.id)
+                .collect(),
         }
     }
 

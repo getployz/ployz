@@ -1186,6 +1186,29 @@ impl FakeMachine for JoinDaemon {
         };
         reply(RoutesRead::default())
     }
+    async fn read_routes_batch(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        let request = request
+            .into_inner()
+            .decode_request()
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        let RpcRequestBody::ReadRoutesBatch(read) = request.body else {
+            return Err(Status::invalid_argument("expected ReadRoutesBatch"));
+        };
+        reply(ployz_core::RoutesBatch {
+            services: read
+                .services
+                .into_iter()
+                .map(|service| ployz_core::ServiceRoutes {
+                    service,
+                    routes: Default::default(),
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
     async fn read_routed_addresses(
         &self,
         _request: Request<OpaquePayload>,

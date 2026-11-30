@@ -447,6 +447,15 @@ error: Couldn't reach your servers, so this device can't sign the deploy. Nothin
 inspect: ployz status
 ```
 
+A deploy also confirms its routes with one read per server that covers every service it waits
+on, which a server advertises as `ployz.serving.routes.batch.v1`. Before it changes anything, a
+deploy or `ployz server drain` checks each server it changes and the server it connects through.
+When one runs an older `ployz`, it changes nothing and names the server to upgrade:
+
+```text
+error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
+```
+
 ### After a server upgrade, deploy each service once
 
 A server starts a container only from a deploy an approved device signed. A container made before the server upgraded has no record of one, so the server won't

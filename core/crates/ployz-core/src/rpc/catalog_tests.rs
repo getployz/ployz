@@ -463,6 +463,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ReadRoutesBatch",
+        "read_routes_batch",
+        "ployz.serving.routes.batch.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ReadRoutedAddresses",
         "read_routed_addresses",
         "ployz.serving.routed-addresses.v1",
