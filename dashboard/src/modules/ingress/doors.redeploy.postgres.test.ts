@@ -34,9 +34,9 @@ const applied = (id: string) => Effect.gen(function* () {
 /** The Servers, as serving exactly what the Store's Applied State routes, and holding whatever Doors they are told. */
 const servers = asTestDouble<PloyzSession>()({
   observeEnrollment: () => Effect.succeed({ network: "10.42.0.0/16", machines: [], target_versions: {} }),
-  watchFirstFrame: () => readStore(ORG, { query: "namespace", environment: production }).pipe(
+  runtimeRows: () => readStore(ORG, { query: "namespace", environment: production }).pipe(
     Effect.map((view) => ({
-      machines: [], services: [], unanswered: [], incomplete_ids: { machines: [], containers: [], certificates: [] },
+      machines: [], services: [], unanswered: [], incomplete: [],
       containers: (view.routes ?? []).map((route) => ({
         kind: "service_container", namespace: view.namespace, resolved_spec: { name: route.service, ports: [{ mode: "ingress", hostname: route.hostname }] },
       })),
@@ -53,7 +53,7 @@ const write = (command: ConfigCommand) => callStore(ORG, null, { operation: "wri
 it.live("a switch redeploys the moving Service as it runs, and leaves every staged edit staged", () => Effect.gen(function* () {
   const services = yield* storeTestCloud();
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
-    Effect.provideService(OrganizationRuntime, { cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: servers }) }),
+    Effect.provideService(OrganizationRuntime, { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: servers }) }),
     Effect.provide(services),
   );
   yield* provided(Effect.gen(function* () {

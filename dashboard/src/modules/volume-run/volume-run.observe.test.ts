@@ -15,10 +15,10 @@ const observing = (incomplete: readonly MachineId[]) => observeVolumeMembers("or
   Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
     cancel: () => Effect.void,
     open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-      watchFirstFrame: () => Effect.succeed({
+      runtimeRows: () => Effect.succeed({
         machines: [{ machine: { id: A, name: "a", public_key: Array.from({ length: 32 }, () => 1), runtime: { daemon_version: "" } }, storage: { state: "pool" } }],
         volumes: [],
-        incomplete_ids: { machines: [...incomplete] },
+        incomplete: incomplete.map((key) => ({ kind: "machine" as const, key })),
       }),
       volumeSwitch: () => Effect.succeed({ copy: COPIES.writer }),
     }) }),

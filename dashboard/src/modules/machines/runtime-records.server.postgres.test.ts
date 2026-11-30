@@ -1,4 +1,4 @@
-import type { Client, RuntimeWatchView, Sealing } from "@ployz/sdk";
+import type { Client, RuntimeView, Sealing } from "@ployz/sdk";
 import { Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,14 +7,15 @@ import { openCloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
-import { firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
-import { OrganizationRuntimeLive, runtimeFrameRecords, runtimeSealingDigest } from "#/modules/machines/runtime-frame-records.server";
+import { OrganizationRuntimeLive, runtimeRecords } from "#/modules/machines/runtime-records.server";
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
+import { changesOf, fakeRuntimeRows, rowsOfView } from "#/test/runtime-rows-fake";
 import { testConfigLayer } from "#/test/config-environment";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
@@ -32,23 +33,23 @@ const held: Sealing = { kind: "held", public_key: publicKey };
 const awaitsRecovery: Sealing = { kind: "awaits_recovery", public_key: publicKey };
 const needsAccess: Sealing = { kind: "needs_access" };
 
-const frame = (name: string, sealing: Sealing, others: Record<string, Sealing> = {}): RuntimeWatchView =>
-  runtimeWatchFrameFixture({
+const frame = (name: string, sealing: Sealing, others: Record<string, Sealing> = {}): RuntimeView =>
+  runtimeViewFixture({
     machines: Object.entries({ [server]: sealing, ...others }).map(([id, state]) => {
-      const machine = runtimeWatchMachineFixture(id, id === server ? name : `joiner-${id.slice(0, 1)}`);
-      return runtimeWatchMachineObservationFixture({ machine: { ...machine, runtime: { ...machine.runtime, sealing: state } } });
+      const machine = machineFixture(id, id === server ? name : `joiner-${id.slice(0, 1)}`);
+      return machineRowFixture({ machine: { ...machine, runtime: { ...machine.runtime, sealing: state } } });
     }),
   });
 
 const inngest = new Inngest({ id: "runtime-frame-record-test" });
 const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
 
-describe("runtimeFrameRecord", () => {
+describe("runtimeRecords", () => {
   let harness: PostgresTestHarness;
-  /** Writes `reported` through both records, as the recorder does for a frame it never saw, and reports the ask. */
-  const write = (reported: RuntimeWatchView) => harness.runEffect(runtimeFrameRecords.pipe(
-    Effect.flatMap(([names, sealing]) => names.write(organizationId, clusterKey, reported).pipe(
-      Effect.andThen(sealing.write(organizationId, clusterKey, reported)),
+  /** Writes `reported` through the names and Sealing records, as the recorder does for Machine rows that changed. */
+  const write = (reported: RuntimeView) => harness.runEffect(runtimeRecords.pipe(
+    Effect.flatMap(({ records: [names, sealing] }) => (names ?? expect.fail("no names record")).write(organizationId, clusterKey, reported).pipe(
+      Effect.andThen((sealing ?? expect.fail("no Sealing record")).write(organizationId, clusterKey, reported)),
     )),
     Effect.provideService(SecretEncryption, encryption),
     Effect.provideService(InngestClient, inngest),
@@ -121,15 +122,16 @@ describe("runtimeFrameRecord", () => {
     expect(await machineName()).toBe("web-1");
   });
 
-  it("asks from a frame the Organization Runtime reads for an operation, with no watch open", async () => {
+  it("asks from rows the Organization Runtime reads for an operation, with no hub open", async () => {
     const ployz = makePloyzLayer({
       connect: async () => asTestDouble<Client>()({
         close: async () => {},
-        runtime: { watch: async function* () { yield frame("web-1", held); } },
+        runtime: { changes: () => changesOf("entry", [rowsOfView(frame("web-1", held))]) },
       }),
+      rows: fakeRuntimeRows,
     });
     const ensureRequested = { name: "sealing-key/ensure.requested", data: { organizationId } };
-    await harness.runEffect(firstRuntimeFrame(organizationId).pipe(
+    await harness.runEffect(firstRuntimeRows(organizationId).pipe(
       // The write runs off the read, in the Runtime's own scope, which lives on in production.
       Effect.andThen(Effect.promise(() => vi.waitFor(() => expect(send).toHaveBeenCalledWith(ensureRequested)))),
       Effect.provide(OrganizationRuntimeLive.pipe(Layer.provide(ployz))),
@@ -140,8 +142,8 @@ describe("runtimeFrameRecord", () => {
   });
 
   describe("a Server the Cluster stopped listing", () => {
-    const departed = (reported: RuntimeWatchView) => harness.runEffect(runtimeFrameRecords.pipe(
-      Effect.flatMap(([, , record]) => record.write(organizationId, clusterKey, reported)),
+    const departed = (reported: RuntimeView) => harness.runEffect(runtimeRecords.pipe(
+      Effect.flatMap(({ records: [, , record] }) => (record ?? expect.fail("no departed record")).write(organizationId, clusterKey, reported)),
       Effect.provideService(SecretEncryption, encryption),
       Effect.provideService(InngestClient, inngest),
     ));
@@ -171,15 +173,10 @@ describe("runtimeFrameRecord", () => {
       await harness.pool.query("update organization_machine set updated_at = now() - interval '10 minutes'");
       expect(await departed(frame("web-1", held, { [joiner]: held }))).toBe("settled");
       await harness.pool.query("delete from organization_machine where machine_id = $1", [joiner]);
-      expect(await departed(runtimeWatchFrameFixture({ machines: [
-        runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture(joiner, "joiner") }),
+      expect(await departed(runtimeViewFixture({ machines: [
+        machineRowFixture({ machine: machineFixture(joiner, "joiner") }),
       ] }))).toBe("settled");
       expect(await rows()).toEqual([server]);
     });
-  });
-
-  it("digests a Server's Sealing Key state apart from its name, so a rename alone asks nothing", () => {
-    expect(runtimeSealingDigest(frame("web-1", held))).not.toBe(runtimeSealingDigest(frame("web-1", awaitsRecovery)));
-    expect(runtimeSealingDigest(frame("web-1", held))).toBe(runtimeSealingDigest(frame("web-2", held)));
   });
 });

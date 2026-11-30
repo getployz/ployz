@@ -1,290 +1,115 @@
 import { describe, expect, it, vi } from "vitest";
-import { PloyzProviderError } from "#/modules/runtime/ployz.server";
-import { Schema } from "effect";
-import { createRuntimeEventsResponse } from "#/modules/runtime/runtime-events.server";
-import { runtimeConnectionStatusEventSchema } from "#/modules/runtime/runtime-watch-frame";
-import {
-  runtimeWatchCertificateFixture,
-  runtimeWatchContainerFixture,
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { createRuntimeEventsResponse, makeRowsOutbox } from "#/modules/runtime/runtime-events.server";
+import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
+import type { RuntimeRowOp } from "#/modules/runtime/runtime.collection";
+import { containerRow, containerRowOf } from "#/test/runtime-rows-seed";
 
-const OBSERVED_AT = "2026-08-18T00:00:00.000Z";
+const put = (id: string): RuntimeRowOp => ({ op: "put", kind: "container", key: id, row: containerRow(id, "m1", "production/api") });
+const del = (id: string): RuntimeRowOp => ({ op: "del", kind: "container", key: id });
+const incomplete = (id: string): RuntimeRowOp => ({ op: "incomplete", kind: "container", key: id });
+const sent = (ops: readonly RuntimeRowOp[]) => ops.map((op) => `${op.op} ${op.key}`);
 
-/** The reason the browser reads from the status event Cloud sends when the Cluster is unreachable. */
-async function unreachableReason(error: PloyzProviderError | null) {
-  const reader = createRuntimeEventsResponse({
-    request: new Request("http://localhost/api/runtime/events"),
-    status: "unreachable",
-    error,
-  }).body?.getReader();
-  await reader?.read();
-  const text = new TextDecoder().decode((await reader?.read())?.value);
-  const data = /^data: (.*)$/m.exec(text)?.[1] ?? "null";
-  const event = Schema.decodeUnknownSync(runtimeConnectionStatusEventSchema)(JSON.parse(data));
-  return event.status === "unreachable" ? event.reason : null;
+/** A tab's stream, the tap the hub was handed, and a reader of the stream's events by name and data. */
+async function tabStream() {
+  let tap: RuntimeTap | undefined;
+  const detach = vi.fn(async () => undefined);
+  const abort = new AbortController();
+  const response = createRuntimeEventsResponse({
+    request: new Request("http://localhost/api/runtime/events", { signal: abort.signal }),
+    attach: async (handed) => {
+      tap = handed;
+      return detach;
+    },
+  });
+  const reader = response.body?.getReader() ?? expect.fail("no body");
+  const decoder = new TextDecoder();
+  const next = async () => {
+    const chunk = await reader.read();
+    if (chunk.done) return null;
+    const text = decoder.decode(chunk.value);
+    const name = /^event: (.*)$/m.exec(text)?.[1];
+    const data = /^data: (.*)$/m.exec(text)?.[1];
+    return name === undefined ? { text } : { name, data: JSON.parse(data ?? "null") as unknown };
+  };
+  await vi.waitFor(() => expect(tap).toBeDefined());
+  return { response, reader, next, detach, abort, tap: tap ?? expect.fail("not attached") };
 }
 
+describe("makeRowsOutbox", () => {
+  // Catches a slow tab missing a change, or a tab's queue growing with every change it can't take yet.
+  it("keeps each key's newest state, and an incomplete mark after the row it marks", () => {
+    const outbox = makeRowsOutbox();
+    outbox.push([put("c1"), put("c2"), incomplete("c2")]);
+    outbox.push([del("c1"), incomplete("c2"), put("c3"), put("c3")]);
+    expect(sent(outbox.take())).toEqual(["del c1", "put c2", "incomplete c2", "put c3"]);
+    expect(outbox.empty).toBe(true);
+
+    outbox.push([incomplete("c4"), put("c4")]);
+    expect(sent(outbox.take())).toEqual(["put c4"]);
+  });
+});
+
 describe("createRuntimeEventsResponse", () => {
-  it("streams a redacted Runtime Watch observation without inventing a lens", async () => {
-    const close = vi.fn(async () => undefined);
-    const secret = "postgres://runtime-secret@example.test/app";
-    const container = runtimeWatchContainerFixture("machine-a", "ctr-1");
-    const certificate = runtimeWatchCertificateFixture("api.example.test");
-    container.resolved_spec.container.environment = { DATABASE_URL: secret };
-    const watchFrame = runtimeWatchFrameFixture({
-      observed_at: OBSERVED_AT,
-      machines: [
-        runtimeWatchMachineObservationFixture({
-          machine: runtimeWatchMachineFixture("machine-a", "edge-a"),
-          membership: "up",
-        }),
-      ],
-      containers: [container],
-      services: [
-        {
-          identity: "production/api",
-          service_id: container.resolved_spec.service_id,
-          containers: [container],
-          hook_containers: [],
-        },
-      ],
-      certificates: [certificate],
-      incomplete_ids: {
-        machines: [],
-        containers: [],
-        volumes: [],
-        certificates: [certificate.hostname],
-      },
-    });
-
-    async function* frames() {
-      yield watchFrame;
-      await new Promise(() => undefined);
-    }
-
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events"),
-      status: "connected",
-      frames: frames(),
-      close,
-    });
-    const reader = response.body?.getReader();
-
-    const first = await reader?.read();
-    const second = await reader?.read();
-    const event = new TextDecoder().decode(second?.value);
-
-    expect(new TextDecoder().decode(first?.value)).toBe("retry: 1000\n\n");
-    expect(event).toContain("event: runtime.watch\n");
-    expect(event).toContain('"observed_at":"2026-08-18T00:00:00.000Z"');
-    expect(event).toContain('"identity":"production/api"');
-    expect(event).toContain('"hostname":"api.example.test"');
-    expect(event).not.toContain(secret);
-    expect(event).not.toContain("resolved_spec");
-    expect(event).not.toContain('"environment"');
+  it("sends the hub's status, its snapshot then ready, and its rows as server-sent events", async () => {
+    const { response, next, tap, reader } = await tabStream();
     expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(await next()).toEqual({ text: "retry: 1000\n\n" });
 
-    await reader?.cancel();
-    expect(close).toHaveBeenCalledOnce();
+    tap.status({ status: "live" });
+    tap.snapshot([containerRowOf(containerRow("c1", "m1", "production/api"))], "2026-11-30T00:00:00Z");
+    tap.rows([del("c1")], "2026-11-30T00:00:01Z");
+
+    expect(await next()).toEqual({ name: "runtime.status", data: { status: "live" } });
+    expect(await next()).toMatchObject({ name: "runtime.snapshot", data: { rows: [{ kind: "container", key: "c1" }], at: "2026-11-30T00:00:00Z" } });
+    expect(await next()).toEqual({ name: "runtime.ready", data: {} });
+    expect(await next()).toEqual({ name: "runtime.rows", data: { ops: [del("c1")], at: "2026-11-30T00:00:01Z" } });
+    await reader.cancel();
   });
 
-  it("keeps only the latest watch frame while the browser is backpressured", async () => {
-    let resolvePumped: () => void = () => undefined;
-    const pumped = new Promise<void>((resolve) => {
-      resolvePumped = resolve;
-    });
-    async function* frames() {
-      yield runtimeWatchFrameFixture({ observed_at: "1970-01-01T00:00:01.000Z" });
-      yield runtimeWatchFrameFixture({ observed_at: "1970-01-01T00:00:02.000Z" });
-      yield runtimeWatchFrameFixture({ observed_at: "1970-01-01T00:00:03.000Z" });
-      resolvePumped();
-      await new Promise(() => undefined);
-    }
+  it("holds row ops while the tab is behind and sends them as one message when it catches up", async () => {
+    const { next, tap, reader } = await tabStream();
+    // The stream's queue holds one message; the retry line fills it until the tab reads.
+    tap.rows([put("c1")], "t1");
+    tap.rows([put("c2")], "t2");
+    tap.rows([del("c1")], "t3");
 
+    expect(await next()).toEqual({ text: "retry: 1000\n\n" });
+    expect(await next()).toEqual({ name: "runtime.rows", data: { ops: [del("c1"), put("c2")], at: "t3" } });
+    await reader.cancel();
+  });
+
+  // Catches a tab whose stream the hub closed, as on a pairing change, left open and silent instead of reconnecting.
+  it("ends the stream when the hub closes, so the browser reconnects", async () => {
+    const { next, tap, detach } = await tabStream();
+    await next();
+    tap.status({ status: "reconnecting" });
+    tap.close();
+    expect(await next()).toEqual({ name: "runtime.status", data: { status: "reconnecting" } });
+    expect(await next()).toBeNull();
+    expect(detach).toHaveBeenCalledOnce();
+  });
+
+  it("detaches from the hub once when the tab goes, however it goes", async () => {
+    const cancelled = await tabStream();
+    await cancelled.reader.cancel();
+    await cancelled.reader.cancel();
+    expect(cancelled.detach).toHaveBeenCalledOnce();
+
+    const aborted = await tabStream();
+    aborted.abort.abort();
+    aborted.tap.close();
+    await vi.waitFor(() => expect(aborted.detach).toHaveBeenCalledOnce());
+  });
+
+  it("detaches at once from a hub that attached after the tab already went", async () => {
+    let attached: (detach: () => Promise<void>) => void = () => undefined;
+    const detach = vi.fn(async () => undefined);
     const response = createRuntimeEventsResponse({
       request: new Request("http://localhost/api/runtime/events"),
-      status: "connected",
-      frames: frames(),
-      close: async () => undefined,
+      attach: () => new Promise((resolve) => { attached = resolve; }),
     });
-    const reader = response.body?.getReader();
-    await pumped;
-    await reader?.read();
-    const event = await reader?.read();
-
-    expect(new TextDecoder().decode(event?.value)).toContain(
-      '"observed_at":"1970-01-01T00:00:03.000Z"',
-    );
-    await reader?.cancel();
+    await response.body?.cancel();
+    attached(detach);
+    await vi.waitFor(() => expect(detach).toHaveBeenCalledOnce());
   });
-
-  it("handles client cancellation after the upstream finishes", async () => {
-    let releaseClose: () => void = () => undefined;
-    const closeBlocked = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const close = vi.fn(() => closeBlocked);
-    async function* frames() {
-      yield* [];
-    }
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events"),
-      status: "connected",
-      frames: frames(),
-      close,
-    });
-    const reader = response.body?.getReader();
-
-    await reader?.read();
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-    const cancel = reader?.cancel();
-    releaseClose();
-    await cancel;
-
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("handles upstream completion after client cancellation", async () => {
-    let finishFrames: () => void = () => undefined;
-    const framesBlocked = new Promise<void>((resolve) => {
-      finishFrames = resolve;
-    });
-    const close = vi.fn(async () => undefined);
-    let framesEnded = false;
-    async function* frames() {
-      await framesBlocked;
-      yield* [];
-      framesEnded = true;
-    }
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events"),
-      status: "connected",
-      frames: frames(),
-      close,
-    });
-    const reader = response.body?.getReader();
-
-    await reader?.read();
-    await reader?.cancel();
-    finishFrames();
-    await vi.waitFor(() => expect(framesEnded).toBe(true));
-
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("treats repeated cleanup as normal teardown", async () => {
-    const abortController = new AbortController();
-    let finishFrames: () => void = () => undefined;
-    const framesBlocked = new Promise<void>((resolve) => {
-      finishFrames = resolve;
-    });
-    let releaseClose: () => void = () => undefined;
-    const closeBlocked = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const close = vi.fn(() => closeBlocked);
-    let framesEnded = false;
-    async function* frames() {
-      await framesBlocked;
-      yield* [];
-      framesEnded = true;
-    }
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events", {
-        signal: abortController.signal,
-      }),
-      status: "connected",
-      frames: frames(),
-      close,
-    });
-    const reader = response.body?.getReader();
-
-    await reader?.read();
-    abortController.abort();
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-    finishFrames();
-    await vi.waitFor(() => expect(framesEnded).toBe(true));
-    const cancel = reader?.cancel();
-    releaseClose();
-    await cancel;
-
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("closes a no-connection stream so EventSource can retry", async () => {
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events"),
-      status: "no_connection",
-    });
-    const reader = response.body?.getReader();
-
-    await reader?.read();
-    const statusChunk = await reader?.read();
-    const statusText = new TextDecoder().decode(statusChunk?.value);
-
-    expect(statusText).toContain("event: runtime.status\n");
-    expect(statusText).toContain('"status":"no_connection"');
-    expect(await reader?.read()).toMatchObject({ done: true });
-  });
-
-  it("closes an unreachable stream with a connection-only status", async () => {
-    const response = createRuntimeEventsResponse({
-      request: new Request("http://localhost/api/runtime/events"),
-      status: "unreachable",
-      error: null,
-    });
-    const reader = response.body?.getReader();
-
-    await reader?.read();
-    const statusChunk = await reader?.read();
-    const statusText = new TextDecoder().decode(statusChunk?.value);
-
-    expect(statusText).toContain("event: runtime.status\n");
-    expect(statusText).toContain('"status":"unreachable"');
-    expect(statusText).not.toContain('"machines"');
-    expect(await reader?.read()).toMatchObject({ done: true });
-  });
-
-  it.each([
-    { code: "unsupported", message: "This Server runs Ployz 0.2 or a 0.3.0 beta up to beta.6, which this release can't reach through the relay.", details: { management_protocol: "older" } },
-    {
-      code: "internal",
-      message: "A Server's daemon answered, but the 2 connections from the Cluster all failed. Server machine-1, tried last, refused the connection: This Server runs Ployz 0.2 or a 0.3.0 beta up to beta.6, which this release can't reach through the relay.",
-      details: null,
-    },
-  ])("says a Server needs its upgrade over SSH when it speaks the older protocol", async (cause) => {
-    expect(await unreachableReason(new PloyzProviderError({ operation: "connect", cause }))).toBe("older_relay");
-  });
-
-  it.each([
-    {
-      code: "internal",
-      message: "Server machine-2's daemon answered, but the connection was refused: Machine 0123 runs Ployz 0.3.2, which can't show which Cluster it belongs to. Upgrade it to 0.3.3 or later over SSH: ployz server upgrade stable SERVER --connect ssh://USER@HOST",
-      details: null,
-    },
-    {
-      code: "internal",
-      message: "A Server's daemon answered, but the 2 connections from Ployz Cloud all failed. Server machine-2 needs an upgrade: Machine 0123 runs Ployz 0.3.2, which can't show which Cluster it belongs to. Upgrade it to 0.3.3 or later over SSH: ployz server upgrade stable SERVER --connect ssh://USER@HOST",
-      details: null,
-    },
-  ])("says a Server needs its upgrade when its Ployz predates the Sealing Key", async (cause) => {
-    expect(await unreachableReason(new PloyzProviderError({ operation: "connect", cause }))).toBe("predates_sealing");
-  });
-
-  it("says a Server that answers without the cluster's key waits for a key holder", async () => {
-    const cause = { code: "internal", message: "Server machine-3's daemon answered, but the connection was refused: Machine 0123 can't show which Cluster it belongs to", details: null };
-    expect(await unreachableReason(new PloyzProviderError({ operation: "connect", cause }))).toBe("awaits_key");
-  });
-
-  it.each([
-    null,
-    new PloyzProviderError({ operation: "connect", cause: new Error("dial refused") }),
-    new PloyzProviderError({ operation: "connect", cause: { code: "internal", message: "certificate expired", details: null } }),
-  ])("says the cluster is unreachable when no Server says why (%#)", async (error) => {
-    expect(await unreachableReason(error)).toBe("cluster_unreachable");
-  });
-
 });

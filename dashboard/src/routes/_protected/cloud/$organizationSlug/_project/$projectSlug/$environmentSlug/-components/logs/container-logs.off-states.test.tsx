@@ -6,15 +6,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { expect, it, vi } from "vitest";
 import { getDbClient } from "#/collections/scope";
 import { getContainerLogStream, type ContainerLogSelection } from "#/modules/runtime/container-log.stream";
-import { getRuntimeCollections } from "#/modules/runtime/runtime.collection";
+import { containerRow, showRuntime } from "#/test/runtime-rows-seed";
 import { ContainerLogs } from "./container-logs";
 
 const SERVICE = "shop-production/api";
-const container = (machineId: string, logDriver: string) => ({
-  id: machineId, displayName: "api", machineId, namespace: "shop-production", kind: "service_container", runtime: { state: "running" }, logDriver,
-});
+const container = (machineId: string, logDriver: string) => ({ machineId, logDriver });
 
-async function withViewer(selection: ContainerLogSelection, run: (services: ReturnType<typeof getRuntimeCollections>["services"]) => Promise<void>) {
+type Add = (identity: string, containers: ReturnType<typeof container>[]) => void;
+
+async function withViewer(selection: ContainerLogSelection, run: (add: Add) => Promise<void>) {
   const sources: EventTarget[] = [];
   class FakeEventSource extends EventTarget {
     constructor() { super(); sources.push(this); }
@@ -41,7 +41,12 @@ async function withViewer(selection: ContainerLogSelection, run: (services: Retu
   try {
     await act(async () => (sources.at(-1) ?? expect.fail("The viewer did not open its log stream")).dispatchEvent(new Event("live")));
     await waitFor(() => expect(screen.getByLabelText(/^Search/)).toBeTruthy());
-    await run(getRuntimeCollections("acme", scope).services);
+    const shown: ReturnType<typeof containerRow>[] = [];
+    await run((identity, containers) => {
+      shown.push(...containers.map(({ machineId, logDriver }) =>
+        containerRow(`${identity}:${machineId}`, machineId, identity, { displayName: "api", runtime: { state: "running" }, logDriver })));
+      showRuntime("acme", scope, { containers: shown });
+    });
   } finally {
     cleanup();
     await stream.collection.cleanup();
@@ -52,16 +57,12 @@ async function withViewer(selection: ContainerLogSelection, run: (services: Retu
   }
 }
 
-const record = (identity: string, containers: ReturnType<typeof container>[]) => ({
-  id: identity, identity, serviceId: "ae4d79d2ba6b4c53b2297d5a40ef5c92", containers, hookContainers: [], observedAt: new Date().toISOString(),
-});
-
 it("shows the off states for the Service the selection names, and not for another Service's containers", async () => {
   const selection = { organizationSlug: "acme", projectSlug: "shop", environmentSlug: "production", serviceId: "e0eccf29-1258-4c57-829f-2250eec054c4", serviceIdentity: SERVICE };
-  await withViewer(selection, async (services) => {
-    await act(async () => { services.insert(record("shop-production/worker", [container("elsewhere", "local")])); });
+  await withViewer(selection, async (add) => {
+    await act(async () => { add("shop-production/worker", [container("elsewhere", "local")]); });
     expect(screen.queryByText("This service isn’t sending logs yet")).toBeNull();
-    await act(async () => { services.insert(record(SERVICE, [container("old", "local"), container("quiet", "json-file")])); });
+    await act(async () => { add(SERVICE, [container("old", "local"), container("quiet", "json-file")]); });
     await waitFor(() => expect(screen.getByText("This service isn’t sending logs yet")).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/hasn’t sent logs for 10 minutes/)).toBeTruthy());
   });

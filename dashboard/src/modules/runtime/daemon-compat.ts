@@ -1,9 +1,12 @@
 // The one map from features to Server capabilities. Cloud code names a capability, never a release number.
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { Machine, RuntimeView } from "@ployz/sdk";
 import type { CapabilityName } from "@ployz/sdk/capabilities";
 import { Data } from "effect";
 
-export type Requirement = { readonly capability: CapabilityName; readonly feature: string; readonly plural?: true };
+/** The capability names a requirement may name: the catalog's, and the runtime rows route until its catalog row lands. */
+type RequiredCapability = CapabilityName | "ployz.runtime.changes.v1";
+
+export type Requirement = { readonly capability: RequiredCapability; readonly feature: string; readonly plural?: true };
 
 export const requirements = {
   liveLogs: { capability: "ployz.logs.tail.v1", feature: "Logs", plural: true },
@@ -20,6 +23,7 @@ export const requirements = {
   buildGrantInspect: { capability: "ployz.build.grant.inspect.v1", feature: "GitHub builds", plural: true },
   forget: { capability: "ployz.machine.forget.v1", feature: "Server removal" },
   ensureContainer: { capability: "ployz.container.ensure.v1", feature: "Deploys", plural: true },
+  runtimeChanges: { capability: "ployz.runtime.changes.v1", feature: "Live runtime" },
 } as const satisfies Record<string, Requirement>;
 
 /**
@@ -49,11 +53,9 @@ export function serverSupports(machine: { readonly capabilities: readonly string
   return machine.capabilities.includes(requirement.capability);
 }
 
-type WatchedMachine = RuntimeWatchView["machines"][number]["machine"];
-
-/** The Servers a Cluster frame lists, each with the capabilities its record lists (none when it lists none, or with no frame). */
-export const frameServers = (frame: RuntimeWatchView | null | undefined, include: (machine: WatchedMachine) => boolean = () => true) =>
-  (frame?.machines ?? []).filter(({ machine }) => include(machine))
+/** The Servers the runtime rows list, each with the capabilities its record lists (none when it lists none, or with no rows). */
+export const viewServers = (view: Pick<RuntimeView, "machines"> | null | undefined, include: (machine: Machine) => boolean = () => true) =>
+  (view?.machines ?? []).filter(({ machine }) => include(machine))
     .map(({ machine }) => ({ id: machine.id, name: machine.name, capabilities: machine.runtime.capabilities ?? [] }));
 
 /** The Servers whose records say they lack the capability. A Server whose record lists none is not named: the call is attempted. */

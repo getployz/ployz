@@ -1,11 +1,12 @@
-import type { ContainerId, DrainReport, MachineId, MachineRef, QualifiedService, RuntimeWatchView, ServiceDrain } from "@ployz/sdk";
+import type { ContainerId, DrainReport, MachineId, MachineRef, QualifiedService, RuntimeView, ServiceDrain } from "@ployz/sdk";
+import { machineStorage, unansweredIds } from "#/modules/runtime/runtime-view";
 import { listNames } from "#/lib/plural";
 import { serverSupports, writerStart } from "#/modules/runtime/daemon-compat";
-import { REGION_LABEL } from "#/modules/runtime/runtime-watch-frame";
+import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 import { splitQualifiedService } from "#/modules/machines/server-services";
 import type { VolumeRunState } from "#/modules/volume-run/volume-run-states";
 
-type Container = RuntimeWatchView["containers"][number];
+type Container = RuntimeView["containers"][number];
 
 /**
  * What the frame says about moving a Service the Engine left on its drained Server for its data: it may move with its
@@ -27,7 +28,7 @@ const serviceName = (container: Container) => container.resolved_spec.name;
  * Container runs on that Volume and it is this Service's, no Container of anything else uses it on any Server, and no
  * copy of it runs on every Server: a Deploy may have made it a Global since the Engine left it here.
  */
-export function dataCheck(frame: RuntimeWatchView, service: QualifiedService, machineId: string): DataCheck {
+export function dataCheck(frame: RuntimeView, service: QualifiedService, machineId: string): DataCheck {
   const { namespace, name } = splitQualifiedService(service);
   const own = (container: Container) => container.namespace === namespace && serviceName(container) === name;
   const here = frame.containers.filter((container) => container.machine_id === machineId && container.kind === "service_container" && own(container));
@@ -63,7 +64,7 @@ export const dataPlan = (check: DataCheck): DataPlan =>
   check.kind === "moves" ? { kind: "moves" } : { kind: "stays", why: check.kind === "stays" ? check.why : "it uses a folder or a Docker volume here" };
 
 /** The Server holding a copy of `dockerVolume` beside its writer: the planner moves only onto it while it exists. */
-export function copyHolder(frame: RuntimeWatchView, dockerVolume: string): MachineId | null {
+export function copyHolder(frame: RuntimeView, dockerVolume: string): MachineId | null {
   const slot = frame.volumes.find(({ id, storage }) => id.name === dockerVolume && storage.kind === "provisioned" && storage.role === "slot");
   return slot?.id.machine_id ?? null;
 }
@@ -73,21 +74,23 @@ export function copyHolder(frame: RuntimeWatchView, dockerVolume: string): Machi
  * moved Service and has managed storage, and sits in a region the Service's signed spec runs in (any region when it
  * names none). The Server already holding a copy comes first, then those in `from`'s region, each group by name.
  */
-export function candidateServers(frame: RuntimeWatchView, input: {
+export function candidateServers(frame: RuntimeView, input: {
   readonly from: MachineId;
   readonly regions: readonly string[];
   readonly copy: MachineId | null;
   readonly draining: ReadonlySet<MachineId>;
 }): MachineRef[] {
-  const unanswered = new Set(frame.unanswered);
+  const unanswered = new Set(unansweredIds(frame));
   const regionOf = (labels: Readonly<Record<string, string>>) => labels[REGION_LABEL] ?? null;
   const source = frame.machines.find(({ machine }) => machine.id === input.from);
   const home = source === undefined ? null : regionOf(source.machine.labels);
-  const fits = frame.machines.filter(({ machine, storage }) => {
+  const fits = frame.machines.filter((row) => {
+    const { machine } = row;
+    const storage = machineStorage(row);
     if (machine.id === input.from || unanswered.has(machine.id) || input.draining.has(machine.id) || !machine.accepts_services) return false;
     if (writerStart.some((requirement) => serverSupports({ capabilities: machine.runtime.capabilities ?? [] }, requirement) !== true)) return false;
     // A Server makes its Machine Pool with its first Managed volume, so one that never held one reads `ready`.
-    if (storage === null || storage === undefined || storage.state === "stateless") return false;
+    if (storage === null || storage === "stateless") return false;
     const region = regionOf(machine.labels);
     return input.regions.length === 0 || (region !== null && input.regions.includes(region));
   });
@@ -214,7 +217,7 @@ export type FinishedMove = { readonly to: MachineRef; readonly removed: readonly
  * Server acknowledged removing is left out of what remains, since a frame may still list it; a frame in which the
  * drained Server didn't answer observes nothing there.
  */
-export function finalReport(report: DrainReport, finished: ReadonlyMap<string, FinishedMove>, frame: RuntimeWatchView | null): DrainReport {
+export function finalReport(report: DrainReport, finished: ReadonlyMap<string, FinishedMove>, frame: RuntimeView | null): DrainReport {
   const from: MachineRef = { id: report.server.id, name: report.server.name };
   const services = report.services.map((entry): ServiceDrain => {
     const move = entry.run === undefined ? undefined : finished.get(entry.run);
@@ -222,7 +225,7 @@ export function finalReport(report: DrainReport, finished: ReadonlyMap<string, F
     return { service: entry.service, volume: entry.volume, run: entry.run, result: "moved", moves: [{ from, to: move.to, old: { kind: "stopped" } }] };
   });
   const removed = new Set([...finished.values()].flatMap((move) => move.removed));
-  const answered = frame !== null && !frame.unanswered.includes(from.id) && frame.machines.some(({ machine }) => machine.id === from.id);
+  const answered = frame !== null && frame.machines.some(({ machine, heard }) => machine.id === from.id && heard !== "unanswered");
   const remaining: DrainReport["remaining"] = !answered
     ? { kind: "unobserved", error: `Cloud couldn't read ${from.name} after the drain's volumes moved` }
     : (() => {

@@ -9,7 +9,7 @@ const SRC = join(process.cwd(), "src");
 // writes through the leaf `sealing-key-read.server`, never through `cluster-sealing.server`, which reads frames.
 const KEPT_OUT_OF_CYCLES = [
   "modules/runtime/organization-runtime.server.ts",
-  "modules/machines/runtime-frame-records.server.ts",
+  "modules/machines/runtime-records.server.ts",
   "modules/sealing/sealing-ensure.server.ts",
   "modules/sealing/sealing-key-read.server.ts",
 ];

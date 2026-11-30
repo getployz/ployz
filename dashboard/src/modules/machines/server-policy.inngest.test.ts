@@ -21,7 +21,7 @@ function runWithSession(updates: unknown[][]): typeof runInngestEffect {
       Effect.runPromise(
         effect.pipe(
           Effect.provideService(OrganizationRuntime, {
-            cancel: () => Effect.void,
+            cancel: () => Effect.void, attach: () => Effect.void,
             open: () =>
               Effect.succeed({ status: "connected" as const, connected: session }),
           }),

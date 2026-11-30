@@ -13,10 +13,11 @@ import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyRequest } from "#/modules/passkeys/tables";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
-import { firstRuntimeFrame, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
 import { underRule } from "#/modules/deploy-approval/deploy-tap";
 import { Database } from "#/server/database.server";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
 const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
@@ -206,9 +207,9 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   // With no Server paired nothing checks; the first one deploys what is saved.
   const paired = yield* listOrganizationServers(organizationId);
   if (paired.length === 0) return { kind: "off" } satisfies DeployTap;
-  const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.orElseSucceed(() => null));
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed(() => null));
   // A Server the frame couldn't read is unknown: its key and passkeys are unread.
-  if (frame === null || frame.incomplete_ids.machines.length > 0) return refused(UNREACHED);
+  if (frame === null || incompleteKeys(frame, "machine").length > 0) return refused(UNREACHED);
   // A paired Server the frame doesn't list is named rather than skipped.
   const seen = new Set(frame.machines.map(({ machine }) => machine.id));
   const unseen = paired.find(({ id }) => !seen.has(id));

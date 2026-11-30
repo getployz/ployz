@@ -1,4 +1,5 @@
-import type { Client, Connection, RuntimeWatchView, VolumeCopyView } from "@ployz/sdk";
+import type { Client, Connection, RuntimeChange, VolumeCopyView } from "@ployz/sdk";
+import { changesOf, fakeRuntimeRows, rowsOfView } from "#/test/runtime-rows-fake";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { Deferred, Effect, Fiber, Layer, Queue } from "effect";
@@ -6,15 +7,15 @@ import * as TestClock from "effect/testing/TestClock";
 import { asTestDouble } from "#/lib/test-double";
 import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { requirements } from "#/modules/runtime/daemon-compat";
-import { makeOrganizationRuntimeLayer, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { makeOrganizationRuntimeLayer, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-  runtimeWatchVolumeFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+  volumeFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database, type DatabaseService } from "#/server/database.server";
 import { noPairingChanges } from "#/test/organization-runtime";
 import { COPIES } from "./volume-run.test-fixture";
@@ -28,13 +29,14 @@ const cluster = (framed: Promise<void>, watching: Deferred.Deferred<void>) => ma
   noPairingChanges,
 ).pipe(
   Layer.provide(makePloyzLayer({
+    rows: fakeRuntimeRows,
     connect: async () => asTestDouble<Client>()({
       close: async () => {},
       runtime: {
-        watch: async function* (): AsyncGenerator<RuntimeWatchView> {
+        changes: async function* (): AsyncGenerator<RuntimeChange> {
           Effect.runSync(Deferred.succeed(watching, undefined));
           await framed;
-          yield runtimeWatchFrameFixture();
+          yield* changesOf("entry", [[]]);
         },
       },
     }),
@@ -65,7 +67,7 @@ it.effect("a Cluster that never sends a frame fails as one to wait out once the 
       Effect.forkChild,
     );
     yield* Deferred.await(watching);
-    yield* TestClock.adjust(RUNTIME_FRAME_TIMEOUT_MS);
+    yield* TestClock.adjust(RUNTIME_ROWS_TIMEOUT_MS);
     const error = yield* Fiber.join(observing);
     assert.isTrue(error instanceof RuntimeConnectionFailure && error.waitable);
   }),
@@ -78,9 +80,9 @@ const moveAway = { ...move, args: { to: "box-2" } } as const;
 const unanswered = { ok: false, refusal: { code: "unavailable", message: "Your servers aren't answering. Try again once they are.", details: null } } as const;
 
 // One Server holding only a mirror: a release reads the members, then which slot keeps the Service.
-const machine = runtimeWatchMachineFixture("a".repeat(32), "box-1");
-const slotOnly = runtimeWatchFrameFixture({
-  machines: [runtimeWatchMachineObservationFixture({
+const machine = machineFixture("a".repeat(32), "box-1");
+const slotOnly = runtimeViewFixture({
+  machines: [machineRowFixture({
     machine: { ...machine, public_key: Array.from({ length: 32 }, () => 1), runtime: { ...machine.runtime, capabilities: [requirements.volumeFloor.capability] } },
   })],
 });
@@ -102,14 +104,15 @@ const handAnswered = Effect.gen(function* () {
     noPairingChanges,
   ).pipe(
     Layer.provide(makePloyzLayer({
+    rows: fakeRuntimeRows,
       connect: () => new Promise<Client>((resolve) => {
         Queue.offerUnsafe(dials, () => resolve(asTestDouble<Client>()({
           close: async () => {},
           volumeSwitch: async () => ({ copy: COPIES.mirror }),
           runtime: {
-            watch: async function* (): AsyncGenerator<RuntimeWatchView> {
+            changes: async function* (): AsyncGenerator<RuntimeChange> {
               await new Promise<void>((frame) => { Queue.offerUnsafe(watches, frame); });
-              yield slotOnly;
+              yield* changesOf("entry", [rowsOfView(slotOnly)]);
             },
           },
         })));
@@ -158,14 +161,15 @@ const lacking = (capabilities: readonly string[] = ["volume_move"], copy: Volume
     Effect.onInterrupt(() => Effect.sync(() => { interrupted += 1; })),
     Effect.as([]),
   );
-  const floorless = runtimeWatchFrameFixture({
-    machines: [runtimeWatchMachineObservationFixture({ machine: { ...machine, public_key: Array.from({ length: 32 }, () => 1), runtime: { ...machine.runtime, capabilities: [...capabilities] } } })],
+  const floorless = runtimeViewFixture({
+    machines: [machineRowFixture({ machine: { ...machine, public_key: Array.from({ length: 32 }, () => 1), runtime: { ...machine.runtime, capabilities: [...capabilities] } } })],
   });
   const layer = (inspected: Promise<void>) => makeOrganizationRuntimeLayer(
     () => Effect.succeed({ kind: "ready", generation: "current", connections }),
     noPairingChanges,
   ).pipe(
     Layer.provide(makePloyzLayer({
+    rows: fakeRuntimeRows,
       connect: async () => asTestDouble<Client>()({
         close: async () => {},
         volumeSwitch: async () => {
@@ -174,8 +178,8 @@ const lacking = (capabilities: readonly string[] = ["volume_move"], copy: Volume
           return { copy };
         },
         runtime: {
-          watch: async function* (): AsyncGenerator<RuntimeWatchView> {
-            yield floorless;
+          changes: async function* (): AsyncGenerator<RuntimeChange> {
+            yield* changesOf("entry", [rowsOfView(floorless)]);
           },
         },
       }),
@@ -321,17 +325,18 @@ const lastReported = (role: "writer" | "switching" | "slot") => makeOrganization
   noPairingChanges,
 ).pipe(
   Layer.provide(makePloyzLayer({
+    rows: fakeRuntimeRows,
     connect: async () => asTestDouble<Client>()({
       close: async () => {},
       volumeSwitch: () => Promise.reject(new Error("box-1 is powered off")),
       runtime: {
-        watch: async function* (): AsyncGenerator<RuntimeWatchView> {
-          yield runtimeWatchFrameFixture({
-            machines: [runtimeWatchMachineObservationFixture({ machine })],
-            volumes: [runtimeWatchVolumeFixture(machine.id, "pg-data", {
+        changes: async function* (): AsyncGenerator<RuntimeChange> {
+          yield* changesOf("entry", [rowsOfView(runtimeViewFixture({
+            machines: [machineRowFixture({ machine })],
+            volumes: [volumeFixture(machine.id, "pg-data", {
               storage: { kind: "provisioned", mountpoint: "/p", bound_bytes: 1, used_bytes: 0, role, slot_role: "mirror" },
             })],
-          });
+          }))]);
         },
       },
     }),

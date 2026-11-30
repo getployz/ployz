@@ -7,7 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { expect, it, vi } from "vitest";
 import { getDbClient } from "#/collections/scope";
 import { getContainerLogStream } from "#/modules/runtime/container-log.stream";
-import { getRuntimeCollections, type RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
+import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
+import { showRuntime } from "#/test/runtime-rows-seed";
 import { ContainerLogs, sourceTag } from "./container-logs";
 
 const withHistoryOff = (history: (url: string, init: RequestInit) => Promise<Response>) => (url: string, init: RequestInit) =>
@@ -172,18 +173,17 @@ it("says it is retrying, not that the servers are offline, while the Runtime Wat
   const scope = { queryClient: client, sessionId: "session", userId: "user" };
   const selection = { organizationSlug: "acme", deploymentId: "00000000-0000-4000-8000-000000000001", serviceId: "00000000-0000-4000-8000-000000000002" };
   const stream = getContainerLogStream(selection, scope);
-  const watch = getRuntimeCollections("acme", scope).status;
   try {
     render(<QueryClientProvider client={client}><DbProvider client={getDbClient(client)}><RouterContextProvider router={router}>
       <ContainerLogs selection={selection} />
     </RouterContextProvider></DbProvider></QueryClientProvider>);
     const source = sources.at(-1);
     if (!source) throw new Error("Viewer did not open its log stream");
-    await act(async () => { watch.update("runtime", draft => { draft.connection = { status: "observed", observedAt: "2026-07-01T00:00:00.000Z" }; }); });
+    await act(async () => { showRuntime("acme", scope, { at: "2026-07-01T00:00:00.000Z" }); });
     await act(async () => source.dispatchEvent(new Event("offline")));
     expect(screen.getByText("Couldn’t load logs")).toBeTruthy();
     expect(screen.queryByText("Your servers are offline")).toBeNull();
-    await act(async () => { watch.update("runtime", draft => { draft.connection = { status: "unreachable", reason: "cluster_unreachable" }; }); });
+    await act(async () => { showRuntime("acme", scope, { status: { status: "unreachable", reason: "cluster_unreachable" } }); });
     expect(screen.getByText("Your servers are offline")).toBeTruthy();
   } finally {
     cleanup();
@@ -348,7 +348,7 @@ const historyRefusal = { machineId: "old", machineName: "old", message: "unsuppo
 
 const runtimeMachine = (id: string, daemonVersion: string): RuntimeMachineRecord => ({
   id, name: id, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: true, acceptsServices: true, storage: "pool",
-  buildConcurrency: null, region: null, effectiveBuildConcurrency: 1, runningBuilds: 0, daemonVersion, capabilities: [], poolCommittableBytes: null, sealing: null, membership: "active", unanswered: false,
+  buildConcurrency: null, region: null, effectiveBuildConcurrency: 1, runningBuilds: 0, daemonVersion, capabilities: [], poolCommittableBytes: null, sealing: null, membership: "active", heard: "answered", unanswered: false,
   observedContainerCount: 0, observedAt: "2026-10-12T00:00:00Z",
 });
 
@@ -375,7 +375,7 @@ async function lackHarness(environmentSlug: string, failures: readonly object[])
   const lack = { type: "source_error", machineId: "old", containerId: "c", message: "unsupported", code: "unsupported", capability: "ployz.logs.tail.v1" };
   return {
     sources,
-    machines: getRuntimeCollections("acme", scope).machines,
+    machines: { insert: (machines: RuntimeMachineRecord[]) => showRuntime("acme", scope, { machines }) },
     refuse: async (source: EventTarget) => {
       await act(async () => source.dispatchEvent(new Event("live")));
       await act(async () => source.dispatchEvent(new MessageEvent("log", { data: JSON.stringify(lack) })));

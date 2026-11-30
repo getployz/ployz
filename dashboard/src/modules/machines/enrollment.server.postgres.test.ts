@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, RuntimeWatchView } from "@ployz/sdk";
+import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
 import { registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
@@ -41,9 +41,10 @@ import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { asTestDouble } from "#/lib/test-double";
 import { recoveryDigest } from "#/modules/sealing/sealing-key.server";
 import { readCollection } from "#/collections/read.server";
-import { firstRuntimeFrame, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS } from "#/modules/runtime/organization-runtime.server";
-import { OrganizationRuntimeLive } from "#/modules/machines/runtime-frame-records.server";
+import { firstRuntimeRows, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { makePloyzLayer, RpcError } from "#/modules/runtime/ployz.server";
+import { changesOf, fakeRuntimeRows } from "#/test/runtime-rows-fake";
 import { InngestClient } from "#/modules/inngest/client";
 import { GithubApi } from "#/modules/github/github-observation.api";
 import { Polar } from "#/modules/billing/polar-provider.server";
@@ -155,16 +156,13 @@ function fakeSession(database: PostgresTestHarness["database"]) {
         if (fail.publish) throw new Error("Lost publication response");
         return { assigned_machine: assignment.machine, visible_peers: [], target_versions: {} };
       },
+      listMachines: async () => ({
+        machines: (cluster.frames.at(-1) ?? []).map(([id, name]) => ({ membership: "up", machine: { id, name, runtime: { capabilities: ["ployz.machine.enforced.v1"] } } })),
+      }),
       runtime: {
-        // Every Machine listed runs Ployz 0.4; with no frames set, the one frame Cloud reads before a change lists none.
-        watch: async function* () {
-          for (const machines of cluster.frames.length === 0 ? [[]] : cluster.frames) {
-            yield asTestDouble<RuntimeWatchView>()({
-              machines: machines.map(([id, name]) => ({ machine: { id, name, runtime: { capabilities: ["ployz.machine.enforced.v1"] } } })),
-              incomplete_ids: { machines: [] },
-            });
-          }
-        },
+        // Every Machine listed runs Ployz 0.4; with no views set, the one view Cloud reads before a change lists none.
+        changes: () => changesOf("entry", (cluster.frames.length === 0 ? [[]] : cluster.frames).map((machines) =>
+          machines.map(([id, name]): Row => ({ kind: "machine", row: asTestDouble<MachineRow>()({ membership: "up", machine: { id, name, runtime: { capabilities: ["ployz.machine.enforced.v1"] } } }) })))),
       },
     });
   });
@@ -196,7 +194,7 @@ function enrollmentTestClient(
   vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
   const dependencies = Layer.mergeAll(
     config,
-    makePloyzLayer({ connect }),
+    makePloyzLayer({ connect, rows: fakeRuntimeRows }),
     Layer.succeed(Database, database),
     Layer.succeed(InngestClient, inngest),
     Layer.succeed(SecretEncryption, enrollmentSettings.encryption),
@@ -219,17 +217,12 @@ function enrollmentTestClient(
     open: (id = organizationId) => runtime.runPromise(Effect.scoped(
       Effect.gen(function* () { return yield* (yield* OrganizationRuntime).open(id); }),
     )),
-    firstFrame: (id = organizationId) => runtime.runPromise(firstRuntimeFrame(id)),
-    /** Every frame of one Runtime Watch, read through to its end. */
-    watchAll: (id = organizationId) => runtime.runPromise(Effect.scoped(Effect.gen(function* () {
+    firstRows: (id = organizationId) => runtime.runPromise(firstRuntimeRows(id)),
+    /** One stream of runtime rows, folded through to its end. */
+    foldAll: (id = organizationId) => runtime.runPromise(Effect.scoped(Effect.gen(function* () {
       const session = yield* (yield* OrganizationRuntime).open(id);
       if (session.status !== "connected") throw new Error("Cluster not connected");
-      const frames = yield* session.connected.watch();
-      return yield* Effect.promise(async () => {
-        const read: RuntimeWatchView[] = [];
-        for await (const frame of frames) read.push(frame);
-        return read;
-      });
+      return yield* session.connected.runtimeRows(10_000, { settled: () => false, patienceMs: 10_000 });
     }))),
     enroll: (input: Parameters<typeof enrollMachine>[0]) => runtime.runPromise(Effect.result(enrollMachine(input))),
     completeFounding: (input: Parameters<typeof completeMachineEnrollment>[0]) =>
@@ -1325,14 +1318,14 @@ describe("organization enrollment coordinator", () => {
 
     // A Server the Cluster doesn't report keeps the name Cloud has.
     fake.cluster.frames = [[[founder.machineId, "web-1"], [identity(2).machineId, "node-2"], [identity(9).machineId, "stranger"]]];
-    await fake.coordinator.firstFrame();
+    await fake.coordinator.firstRows();
     // The read hands its names to a write it doesn't wait on.
     await expect.poll(names).toEqual([
       [founder.machineId, "web-1"], [joiner.machineId, "node-1"], [identity(2).machineId, "node-2"],
     ]);
 
     fake.cluster.frames = [[[founder.machineId, "web-1"]], [[founder.machineId, "web-2"], [joiner.machineId, "db-1"]]];
-    expect(await fake.coordinator.watchAll()).toHaveLength(2);
+    expect((await fake.coordinator.foldAll()).machines).toHaveLength(2);
     await expect.poll(names).toEqual([
       [founder.machineId, "web-2"], [joiner.machineId, "db-1"], [identity(2).machineId, "node-2"],
     ]);

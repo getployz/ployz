@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import {
-  type Client, type ConfigCommand, type ConfigStore, type CreateVolume, type MachineId, type Mount, RpcError, type RuntimeWatchView,
+  type Client, type ConfigCommand, type ConfigStore, type CreateVolume, type MachineId, type Mount, RpcError,
 } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { Effect, Layer, Option } from "effect";
@@ -8,10 +8,11 @@ import { expect, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { makeOrganizationRuntimeLayer, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { changesOf, fakeRuntimeRows, rowsOfView } from "#/test/runtime-rows-fake";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
 import {
-  runtimeWatchFrameFixture, runtimeWatchMachineFixture, runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture, machineFixture, machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { failStoreDeploymentUnrun } from "#/modules/config-store/store-deployment.server";
 import { CloudStore, cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { volumePlacement } from "#/modules/volume-placement/tables";
@@ -127,17 +128,18 @@ it.live("refuses a restore while a Server is silent or its report hasn't arrived
 const floorlessMirror = (() => {
   const key = Array.from({ length: 32 }, () => 1);
   const server = (id: string, name: string, capabilities: string[]) => {
-    const machine = runtimeWatchMachineFixture(id, name);
-    return runtimeWatchMachineObservationFixture({ machine: { ...machine, public_key: key, runtime: { ...machine.runtime, daemon_version: "", capabilities: ["ployz.machine.enforced.v1", ...capabilities] } } });
+    const machine = machineFixture(id, name);
+    return machineRowFixture({ machine: { ...machine, public_key: key, runtime: { ...machine.runtime, daemon_version: "", capabilities: ["ployz.machine.enforced.v1", ...capabilities] } } });
   };
-  const frame = runtimeWatchFrameFixture({ machines: [server("1".repeat(32), "box-1", [requirements.volumeFloor.capability]), server("2".repeat(32), "box-2", [requirements.volumeMove.capability])] });
+  const frame = runtimeViewFixture({ machines: [server("1".repeat(32), "box-1", [requirements.volumeFloor.capability]), server("2".repeat(32), "box-2", [requirements.volumeMove.capability])] });
   return makeOrganizationRuntimeLayer(() => Effect.succeed({ kind: "ready", generation: "current", connections: [{ management: "ployz1:preferred" }] }), noPairingChanges)
     .pipe(Layer.provide(makePloyzLayer({
       connect: async () => asTestDouble<Client>()({
         close: async () => {},
         volumeSwitch: async (machine: MachineId) => ({ copy: machine.startsWith("1") ? COPIES.writer : COPIES.mirror }),
-        runtime: { watch: async function* (): AsyncGenerator<RuntimeWatchView> { yield frame; } },
+        runtime: { changes: () => changesOf("entry", [rowsOfView(frame)]) },
       }),
+      rows: fakeRuntimeRows,
     })));
 })();
 

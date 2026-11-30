@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Connection, MachineId, RuntimeWatchView } from "@ployz/sdk";
+import type { Connection, MachineId, RowOp, RuntimeView } from "@ployz/sdk";
 import { Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Schedule, Scope } from "effect";
 import {
   Ployz,
@@ -7,6 +7,7 @@ import {
   type PloyzSession,
   type Settle,
 } from "#/modules/runtime/ployz.server";
+import { makeRuntimeHubs, type HubSession, type RuntimeHubHook, type RuntimeTap } from "#/modules/runtime/runtime-hub.server";
 import {
   loadOrganizationConnections,
   logForeignServers,
@@ -31,8 +32,8 @@ export const PAIRING_CHECK_FAILURE_LIMIT = 30;
  */
 export const ORGANIZATION_CONNECT_TIMEOUT = "30 seconds";
 
-/** How long Cloud waits for a Cluster's first Runtime Watch frame when it reads the Cluster once. */
-export const RUNTIME_FRAME_TIMEOUT_MS = 10_000;
+/** How long Cloud waits for a Cluster's runtime rows to be ready when it reads the Cluster once. */
+export const RUNTIME_ROWS_TIMEOUT_MS = 10_000;
 
 /**
  * How long a plan may spend reading the Cluster, all its reads together. The CLI gives the whole request 60 seconds,
@@ -111,6 +112,8 @@ export interface OrganizationRuntimeService {
     organizationId: string,
     entry?: RuntimeEntry,
   ) => Effect.Effect<ScopedRuntimeClientSession, Error, Scope.Scope>;
+  /** Attach a tab to the Organization's runtime hub until the scope closes (see `makeRuntimeHubs`). */
+  readonly attach: (organizationId: string, tap: RuntimeTap) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export class OrganizationRuntime extends Context.Service<
@@ -141,122 +144,119 @@ export type PairingChanges = {
   ) => Effect.Effect<{ readonly cursor: string; readonly changed: boolean }, OrganizationChangeLogFailure>;
 };
 
+/** What a record reads of a fold's rows: the Machines, and which keys didn't decode. */
+export type MachineRows = Pick<RuntimeView, "machines" | "incomplete">;
+
 /**
- * One thing Cloud keeps from a Runtime Watch frame its Organization's session read. `digest` covers every field of
- * the frame `write` reads, and nothing else, so frames alike in what this record keeps are one frame to it;
- * `generation` is the pairing the session read it under. `write` settles the frame, or asks a job to finish what it
- * can't observe, as an Inngest send does.
+ * One thing Cloud keeps from the Machine rows its Organization's folds hold. `generation` is the pairing the fold
+ * read them under. `write` settles them, or asks a job to finish what it can't observe, as an Inngest send does.
  */
-export type FrameRecord = {
-  readonly digest: (frame: RuntimeWatchView) => string;
-  readonly write: (organizationId: string, generation: string, frame: RuntimeWatchView) => Effect.Effect<"settled" | "asked", Error>;
+export type RuntimeRecord = {
+  readonly write: (organizationId: string, generation: string, rows: MachineRows) => Effect.Effect<"settled" | "asked", Error>;
 };
 
-/** How long an asked frame waits before it is written again, doubling each time the same frame asks again, up to the ceiling. */
-export const FRAME_REASK_MS = 60_000;
-export const FRAME_REASK_CEILING_MS = 3_600_000;
+/** How long a record that asked waits before it is written again, doubling each time it asks again, up to the ceiling. */
+export const RECORD_REASK_MS = 60_000;
+export const RECORD_REASK_CEILING_MS = 3_600_000;
 
-export const runtimeNamesDigest = (frame: RuntimeWatchView) =>
-  JSON.stringify(frame.machines.map(({ machine }) => [machine.id, machine.name]));
-
-export const settledByName: FrameRecord = { digest: runtimeNamesDigest, write: () => Effect.succeed("settled") };
+/** Whether `ops` change a Machine row, which is all the records read. */
+export const touchesMachines = (ops: readonly RowOp[]) => ops.some((op) => op.kind === "machine");
 
 /**
- * Hands each frame to every record off the read that carried it: the read never waits on the write, so no deadline
- * of the read's reaches the SQL. Each Organization writes in one fiber of the layer's scope at a time; frames read
- * during a write coalesce into the latest, written next. Each record remembers the frame it wrote last. One whose
- * write settled is skipped until a frame digests differently, since what a record keeps is the last frame's. One
- * whose write asked is skipped for `FRAME_REASK_MS`, twice that each time the same frame asks again, up to
- * `FRAME_REASK_CEILING_MS`, then written again in case the job never finished; a frame that digests differently is
- * written at once with a fresh wait, since the gap it reports is a new one; readers whose frames disagree on what a
- * record keeps, as Servers' views do while a change replicates, write on every read, and the job each ask reaches is
- * debounced. A new pairing generation forgets the written frames. A failed write is logged and retried by the next frame, while a write that reports `asked`
- * because its ask failed waits like any other ask. When the layer closes, the write in flight finishes and a
- * coalesced one is dropped, for the Cluster's next frame to write.
+ * Hands the Machine rows of every fold in the process, the hubs' and the pinned reads', to every record, off the read
+ * that folded them: the read never waits on the write, so no deadline of the read's reaches the SQL. A fold hands its
+ * rows over only when a Machine row changed. Each Organization writes in one fiber of the layer's scope at a time;
+ * rows handed over during a write coalesce into the latest, written next. A record whose write asked is not written
+ * again for `RECORD_REASK_MS`, twice that each time it asks again, up to `RECORD_REASK_CEILING_MS`; then it is written
+ * with the latest rows, in case the job never finished. A failed write is logged and retried by the next change. A new
+ * pairing generation forgets the waits. When the layer closes, the write in flight finishes and the rest are dropped.
  */
-const makeFrameRecorder = Effect.fnUntraced(function* (records: readonly FrameRecord[]) {
+export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonly RuntimeRecord[]) {
   const run = yield* FiberSet.makeRuntime<never>();
   const clock = yield* Clock.Clock;
-  type Pending = { readonly digests: ReadonlyMap<FrameRecord, string>; readonly generation: string; readonly frame: RuntimeWatchView };
-  type Written = { readonly digest: string; readonly until: number; readonly wait: number };
-  type Organization = { generation?: string; written: Map<FrameRecord, Written>; next?: Pending; writing: boolean };
+  type Asked = { readonly until: number; readonly wait: number };
+  type Organization = { generation: string; rows?: MachineRows; due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean };
   const organizations = new Map<string, Organization>();
-  const current = (organization: Organization, record: FrameRecord, digest: string) => {
-    const written = organization.written.get(record);
-    return written !== undefined && written.digest === digest && clock.currentTimeMillisUnsafe() < written.until;
-  };
-  const writeAll = (organizationId: string, organization: Organization) => {
-    // Clears `writing` in the same step that finds nothing left, so a frame read meanwhile starts a new write.
-    const take = Effect.sync(() => {
-      const next = organization.next;
-      organization.next = undefined;
-      if (next === undefined) organization.writing = false;
-      return next;
-    });
-    return Effect.gen(function* () {
-      for (let next = yield* take; next !== undefined; next = yield* take) {
-        for (const [record, digest] of next.digests) {
-          if (current(organization, record, digest)) continue;
-          const outcome = yield* record.write(organizationId, next.generation, next.frame).pipe(
-            Effect.catchCause((cause) => Effect.logWarning("Runtime frame not recorded", cause).pipe(Effect.as("failed" as const))),
-            // Uninterruptible like the pairing check, since interrupting pooled SQL can cancel a later statement.
-            Effect.uninterruptible,
-          );
-          // Advanced only once the write lands, so a failed write is retried by the next frame.
-          if (outcome === "failed" || organization.generation !== next.generation) continue;
-          if (outcome === "settled") {
-            organization.written.set(record, { digest, until: Infinity, wait: 0 });
-            continue;
-          }
-          const previous = organization.written.get(record);
-          const wait = previous?.digest === digest ? Math.min(Math.max(2 * previous.wait, FRAME_REASK_MS), FRAME_REASK_CEILING_MS) : FRAME_REASK_MS;
-          organization.written.set(record, { digest, until: clock.currentTimeMillisUnsafe() + wait, wait });
+  const writeAll = (organizationId: string, organization: Organization): Effect.Effect<void> => Effect.gen(function* () {
+    for (;;) {
+      // Clears `writing` in the same step that finds nothing due, so rows handed over meanwhile start a new write.
+      const next = yield* Effect.sync(() => {
+        const { rows, generation } = organization;
+        const due = [...organization.due];
+        organization.due.clear();
+        if (due.length === 0 || rows === undefined) organization.writing = false;
+        return rows === undefined || due.length === 0 ? null : { rows, generation, due };
+      });
+      if (next === null) return;
+      for (const record of next.due) {
+        const outcome = yield* record.write(organizationId, next.generation, next.rows).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Runtime rows not recorded", cause).pipe(Effect.as("failed" as const))),
+          // Uninterruptible like the pairing check, since interrupting pooled SQL can cancel a later statement.
+          Effect.uninterruptible,
+        );
+        if (outcome !== "asked" || organization.generation !== next.generation) {
+          if (outcome === "settled") organization.asked.delete(record);
+          continue;
         }
+        const previous = organization.asked.get(record);
+        const wait = previous === undefined ? RECORD_REASK_MS : Math.min(2 * previous.wait, RECORD_REASK_CEILING_MS);
+        organization.asked.set(record, { until: clock.currentTimeMillisUnsafe() + wait, wait });
+        const generation = next.generation;
+        run(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(() => {
+          if (organization.generation !== generation) return;
+          organization.due.add(record);
+          start(organizationId, organization);
+        }))));
       }
-    });
-  };
-  return (organizationId: string, generation: string, frame: RuntimeWatchView) => {
-    const digests = new Map(records.map((record) => [record, record.digest(frame)] as const));
-    const organization: Organization = organizations.get(organizationId) ?? { written: new Map(), writing: false };
-    organizations.set(organizationId, organization);
-    if (organization.generation !== generation) {
-      organization.generation = generation;
-      organization.written.clear();
     }
-    if (!organization.writing && [...digests].every(([record, digest]) => current(organization, record, digest))) return;
-    organization.next = { digests, generation, frame };
+  });
+  const start = (organizationId: string, organization: Organization) => {
     if (organization.writing) return;
     organization.writing = true;
     run(writeAll(organizationId, organization));
   };
+  return (organizationId: string, generation: string, rows: MachineRows) => {
+    let organization = organizations.get(organizationId);
+    if (organization === undefined || organization.generation !== generation) {
+      organization = { generation, due: new Set(), asked: new Map(), writing: false };
+      organizations.set(organizationId, organization);
+    }
+    organization.rows = rows;
+    const now = clock.currentTimeMillisUnsafe();
+    for (const record of records) {
+      const asked = organization.asked.get(record);
+      if (asked === undefined || asked.until <= now) organization.due.add(record);
+    }
+    start(organizationId, organization);
+  };
 });
 
-/** `session`, whose reads hand each frame they read to `record`. */
-function recordingFrames(session: PloyzSession, record: (frame: RuntimeWatchView) => void): PloyzSession {
-  async function* recordEach(frames: AsyncIterable<RuntimeWatchView>) {
-    for await (const frame of frames) {
-      record(frame);
-      yield frame;
-    }
-  }
+export type RuntimeRecorder = Effect.Success<ReturnType<typeof makeRuntimeRecorder>>;
+
+/** `session`, whose folds hand their Machine rows to `record` whenever one changed. */
+function recordingRows(session: PloyzSession, record: (rows: MachineRows) => void): PloyzSession {
   return {
     ...session,
-    watch: (options) => session.watch(options).pipe(Effect.map(recordEach)),
-    watchFirstFrame: (timeoutMs, settle) =>
-      session.watchFirstFrame(timeoutMs, settle).pipe(Effect.tap((frame) => Effect.sync(() => record(frame)))),
+    runtimeRows: (timeoutMs, settle, observe) => session.runtimeRows(timeoutMs, settle, (ops, fold) => {
+      observe?.(ops, fold);
+      if (!touchesMachines(ops)) return;
+      const { machines, incomplete } = fold.view();
+      record({ machines, incomplete });
+    }),
   };
 }
 
 export function makeOrganizationRuntimeLayer(
   loadConnections: LoadConnections,
   pairingChanges: PairingChanges,
-  frameRecords: readonly FrameRecord[] = [settledByName],
+  records: readonly RuntimeRecord[] = [],
+  hook: RuntimeHubHook = () => () => undefined,
 ) {
   return Layer.effect(
     OrganizationRuntime,
     Effect.gen(function* () {
       const ployz = yield* Ployz;
-      const record = yield* makeFrameRecorder(frameRecords);
+      const record = yield* makeRuntimeRecorder(records);
       type Session = {
         scope: Scope.Closeable;
         generation?: string;
@@ -306,9 +306,7 @@ export function makeOrganizationRuntimeLayer(
           )),
         );
       };
-      return {
-        cancel,
-        open: Effect.fn("OrganizationRuntime.open")(function* (organizationId: string, entry?: RuntimeEntry) {
+      const openSession = Effect.fn("OrganizationRuntime.open")(function* (organizationId: string, entry?: RuntimeEntry) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
           const cancelled = yield* Deferred.make<void>();
@@ -324,7 +322,7 @@ export function makeOrganizationRuntimeLayer(
             }
             yield* Deferred.succeed(cancelled, undefined);
           }));
-          const noConnection = { status: "no_connection" as const };
+          const noConnection: HubSession = { status: "no_connection" };
           return yield* Effect.gen(function* () {
             // Taken before loading, so a change committed while loading is still seen.
             // Uninterruptible for the same reason as the watcher: the cancel race below can interrupt it.
@@ -343,7 +341,7 @@ export function makeOrganizationRuntimeLayer(
                 : connection.machine_id !== entry.avoiding);
             if (entry !== undefined && connections.length === 0) return noConnection;
             if (connections.length === 0) {
-              return { status: "unreachable" as const, error: null };
+              return { status: "unreachable", generation: access.generation, error: null } satisfies HubSession;
             }
             // A close spends the caller's Cluster budget; a long-lived session, opened with none, waits for its close.
             // Each entry must hold the pairing's Sealing Key, so a Server that moved to another Cluster is never used. A
@@ -362,32 +360,51 @@ export function makeOrganizationRuntimeLayer(
               // Forked outside the session scope so the check can close that scope.
               Effect.tap(() => Effect.forkIn(watchPairing(organizationId, session, cursor), parent)),
               Effect.tap((connected) => logForeignServers(organizationId, sealingPublicKey === null ? [] : connected.cluster()?.foreign ?? [])),
-              Effect.map((connected) => session.closed ? noConnection : ({
-                status: "connected" as const,
-                connected: recordingFrames(connected, (frame) => record(organizationId, access.generation, frame)),
+              Effect.map((connected): HubSession => session.closed ? noConnection : ({
+                status: "connected",
+                generation: access.generation,
+                session: recordingRows(connected, (rows) => record(organizationId, access.generation, rows)),
+                observe: (ops, fold) => {
+                  if (!touchesMachines(ops)) return;
+                  const { machines, incomplete } = fold.view();
+                  record(organizationId, access.generation, { machines, incomplete });
+                },
               })),
               // Out of Cluster time fails the open, so its plan refuses instead of reading on as if unpaired.
               Effect.catch((error) => error instanceof ClusterOutOfTime ? Effect.fail(error) : Effect.succeed(session.closed ? noConnection : ({
-                status: "unreachable" as const,
+                status: "unreachable",
+                generation: access.generation,
                 error,
-              }))),
+              } satisfies HubSession))),
             );
           }).pipe(
             Effect.provideService(Scope.Scope, scope),
             Effect.raceFirst(Deferred.await(cancelled).pipe(Effect.as(noConnection))),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           );
-        }),
+      });
+      const hubs = yield* makeRuntimeHubs({ open: (organizationId) => openSession(organizationId), fold: ployz.rows, hook });
+      return {
+        cancel,
+        open: (organizationId, entry) => openSession(organizationId, entry).pipe(Effect.map((opened): ScopedRuntimeClientSession => {
+          switch (opened.status) {
+            case "connected": return { status: "connected", connected: opened.session };
+            case "unreachable": return { status: "unreachable", error: opened.error };
+            case "no_connection": return opened;
+          }
+        })),
+        attach: hubs.attach,
       } satisfies OrganizationRuntimeService;
     }),
   );
 }
 
-/** The Organization Runtime keeping what each of `frameRecords` keeps from the frames its sessions read. */
-export const makeOrganizationRuntimeLive = <R>(frameRecords: Effect.Effect<readonly FrameRecord[], never, R>) => Layer.unwrap(
+/** The Organization Runtime keeping what each of `records` keeps from its folds' Machine rows, its hubs calling `hook`. */
+export const makeOrganizationRuntimeLive = <R>(records: Effect.Effect<{ readonly records: readonly RuntimeRecord[]; readonly hook: RuntimeHubHook }, never, R>) => Layer.unwrap(
   Effect.gen(function* () {
     const database = yield* Database;
     const encryption = yield* SecretEncryption;
+    const kept = yield* records;
     return makeOrganizationRuntimeLayer((organizationId) =>
       loadOrganizationConnections(organizationId).pipe(
         Effect.provideService(Database, database),
@@ -402,28 +419,29 @@ export const makeOrganizationRuntimeLive = <R>(frameRecords: Effect.Effect<reado
           Effect.provideService(Database, database),
         ),
       },
-      yield* frameRecords,
+      kept.records,
+      kept.hook,
     );
   }),
 );
 
 /**
- * One Runtime Watch frame of the Organization's Cluster, for an operation that refuses without one: null when no
- * Cluster is paired. A fresh connection through the relay can take longer than a glance allows, so only the connect
- * phase and the frame are bounded, each by its own ceiling. `settle` picks a later frame, as `firstFrame` says.
+ * The Organization's Cluster's runtime rows, for an operation that refuses without them: null when no Cluster is
+ * paired. A fresh connection through the relay can take longer than a glance allows, so only the connect phase and the
+ * rows are bounded, each by its own ceiling. `settle` folds on to later rows, as `foldRuntimeRows` says.
  */
-export const operationRuntimeFrame = Effect.fn("OrganizationRuntime.operationFrame")(function* (
+export const operationRuntimeRows = Effect.fn("OrganizationRuntime.operationRows")(function* (
   organizationId: string, entry?: RuntimeEntry, settle?: Settle,
 ) {
   const session = yield* (yield* OrganizationRuntime).open(organizationId, entry);
   if (session.status !== "connected") return null;
-  return yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS, settle).pipe(clusterRead);
+  return yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS, settle).pipe(clusterRead);
 }, Effect.scoped);
 
 /**
- * One Runtime Watch frame of the Organization's Cluster, for a read that looks once: null when no Cluster is paired.
- * Fails when the Cluster doesn't answer within 5 seconds of Cluster time, so a slow one never holds up what asked.
+ * The Organization's Cluster's runtime rows, for a read that looks once: null when no Cluster is paired. Fails when
+ * the Cluster doesn't answer within 5 seconds of Cluster time, so a slow one never holds up what asked.
  */
-export const firstRuntimeFrame = Effect.fn("OrganizationRuntime.firstFrame")(function* (organizationId: string, entry?: RuntimeEntry) {
-  return yield* operationRuntimeFrame(organizationId, entry);
+export const firstRuntimeRows = Effect.fn("OrganizationRuntime.firstRows")(function* (organizationId: string, entry?: RuntimeEntry) {
+  return yield* operationRuntimeRows(organizationId, entry);
 }, withClusterBudget(5_000));

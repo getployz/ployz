@@ -23,7 +23,7 @@ const OLDER = {
  * is up too, and is used once a Server that holds the key is back.
  */
 export function ServersUnreachable({ organizationSlug, reason = null }: {
-  organizationSlug: string; reason?: UnreachableReason | null;
+  organizationSlug: string; reason?: UnreachableReason | "needs_upgrade" | null;
 }) {
   const [forgetting, setForgetting] = useState(false);
   const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
@@ -39,6 +39,22 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
             If this stays while a server that holds the key is online, check the server’s daemon logs.
           </EmptyDescription>
         </EmptyHeader>
+      </Empty>
+    );
+  }
+  if (reason === "needs_upgrade") {
+    return (
+      <Empty variant="first-run">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><ArrowUpCircleIcon /></EmptyMedia>
+          <EmptyTitle>Server needs upgrade</EmptyTitle>
+          <EmptyDescription>
+            A server runs a Ployz too old to show live status. Your services keep running. On your computer, run:
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent className="max-w-xl text-left">
+          <CopyBlock value={SSH_UPGRADE} />
+        </EmptyContent>
       </Empty>
     );
   }

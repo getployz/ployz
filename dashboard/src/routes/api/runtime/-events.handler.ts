@@ -1,18 +1,33 @@
-import { Effect } from "effect";
-import { clusterDomainSyncTap } from "#/modules/cluster-domain/sync-request.server";
+import { Effect, Exit, Scope } from "effect";
+import { authorizeRequest } from "#/modules/organization/access.server";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { createRuntimeEventsResponse } from "#/modules/runtime/runtime-events.server";
-import { openRuntimeWatch } from "#/modules/runtime/runtime-watch.server";
+import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
+import { AppConfig } from "#/server/config.server";
 
-/** The stream of one Organization's runtime watch. Closing the watch outlives this Effect, so it keeps this one's services. */
+/** The `FAKE_SERVERS` fixture as a hub that is live and never changes. */
+const attachVerifyFixture = (tap: RuntimeTap) => Effect.promise(() => import("#/modules/runtime/runtime-rows.verify-fixture")).pipe(
+  Effect.map(({ verifyRuntimeRows }) => {
+    tap.status({ status: "live" });
+    tap.snapshot(verifyRuntimeRows(), new Date().toISOString());
+  }),
+);
+
+/**
+ * The stream of one Organization's runtime hub, for a tab whose session may read it. The tab stays attached until the
+ * stream closes, which outlives this Effect, so the attachment keeps this one's services.
+ */
 export const handleRuntimeEventsRequest = Effect.fn("Runtime.events")(function* (request: Request, organizationSlug: string) {
-  const tap = yield* clusterDomainSyncTap();
-  const watch = yield* openRuntimeWatch({ request, organizationSlug, tap });
-  if (watch.status !== "connected") return createRuntimeEventsResponse({ request, ...watch });
-  const services = yield* Effect.context<never>();
+  const access = yield* authorizeRequest(request.headers, organizationSlug, "project:read");
+  const runtime = yield* OrganizationRuntime;
+  const verify = import.meta.env.DEV && (yield* AppConfig).verify.runtime;
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
   return createRuntimeEventsResponse({
     request,
-    status: "connected",
-    frames: watch.frames,
-    close: () => Effect.runPromiseWith(services)(watch.close),
+    attach: (tap) => run(Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      yield* (verify ? attachVerifyFixture(tap) : runtime.attach(access.organization.id, tap)).pipe(Scope.provide(scope));
+      return () => run(Scope.close(scope, Exit.void));
+    })),
   });
 });

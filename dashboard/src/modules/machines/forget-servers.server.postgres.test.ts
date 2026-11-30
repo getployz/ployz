@@ -215,7 +215,7 @@ it.live("a join to a Cluster that doesn't answer fails at once, naming Forget Se
     yield* seeded();
     const failure = yield* enrollMachine({ token: TOKEN, identity: identity("3".repeat(32)) }).pipe(
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "unreachable" as const, error: null }),
       }),
       Effect.flip,
