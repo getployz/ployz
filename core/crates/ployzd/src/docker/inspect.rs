@@ -73,7 +73,7 @@ pub(super) fn state_time(
         .map(Into::into)
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct Inspected {
     pub(super) id: Option<String>,
@@ -88,7 +88,7 @@ pub(crate) struct Inspected {
     pub(super) mounts: Option<Vec<RawMount>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct RawContainerConfig {
     pub(super) env: Option<Vec<String>>,
@@ -96,7 +96,7 @@ pub(crate) struct RawContainerConfig {
     pub(super) healthcheck: Option<HealthConfig>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct RawHostConfig {
     pub(super) log_config: Option<RawLogConfig>,
@@ -106,25 +106,25 @@ pub(crate) struct RawHostConfig {
     pub(super) memory_reservation: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct RawLogConfig {
     #[serde(rename = "Type")]
     pub(super) typ: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct RawNetworkSettings {
     pub(super) networks: Option<HashMap<String, RawEndpointSettings>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct RawEndpointSettings {
     #[serde(rename = "IPAddress")]
     pub(super) ip_address: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct RawMount {
     #[serde(rename = "Type")]

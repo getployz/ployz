@@ -1282,6 +1282,7 @@ impl Lifecycle {
             self.docker.sync_preview_fence().await?;
         }
         let spec = self.specs.get(container_id).await?;
+        let _changing = self.standing.change(*container_id);
         match super::holder::start_inspected(&self.docker.client, inspected, spec.as_ref()).await {
             Err(Error::Docker(error)) => idempotent_lifecycle_result(container_id, Err(error)),
             started => started,
@@ -1367,11 +1368,13 @@ impl Lifecycle {
         if let Some(seconds) = grace_period_seconds {
             options = options.t(seconds);
         }
+        let changing = self.standing.change(*container_id);
         let result = self
             .docker
             .client
             .stop_container(container_id.as_str(), Some(options.build()))
             .await;
+        drop(changing);
         idempotent_lifecycle_result(container_id, result)?;
         Ok(true)
     }
@@ -1476,12 +1479,14 @@ impl Lifecycle {
                             .v(remove_volumes)
                             .force(force)
                             .build();
+                        let changing = self.standing.change(*container_id);
                         let removed = self
                             .docker
                             .client
                             .remove_container(container_id.as_str(), Some(options))
                             .await
                             .map_err(|error| docker_error(container_id, error));
+                        drop(changing);
                         (removed, kept)
                     }
                     Err(error) => (Err(error), Vec::new()),
@@ -1551,6 +1556,7 @@ impl Lifecycle {
 
     /// Stops `container_id`. A Container already stopped or gone is success.
     async fn stop_if_running(&self, container_id: &ContainerId) -> Result<(), Error> {
+        let _changing = self.standing.change(*container_id);
         match self
             .docker
             .client
@@ -1572,6 +1578,7 @@ impl Lifecycle {
             .v(true)
             .force(true)
             .build();
+        let _changing = self.standing.change(*container_id);
         match self
             .docker
             .client
@@ -2447,6 +2454,54 @@ mod tests {
         let answer = ployz_core::RpcError::from(&error);
         assert_eq!(answer.code, ployz_core::RpcErrorCode::NotFound);
         assert_eq!(answer.details, serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_listing_answers_while_a_create_holds_the_config_lock() {
+        let containers =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        let (runtime, _fake) = fake_runtime_with(FakeDocker {
+            named_containers: Some(containers.clone()),
+            list_named: true,
+            ..Default::default()
+        })
+        .await;
+        let machine = machine();
+        let namespace = Namespace::parse("app").unwrap();
+        let spec = spec_with_sources(Vec::new());
+        let created = runtime
+            .lifecycle()
+            .create_with_admission::<_, _, Error>(
+                &machine,
+                ContainerRequest {
+                    creation_key: "plan:0",
+                    ..container_request(
+                        ContainerKind::ServiceContainer,
+                        &namespace,
+                        &spec,
+                        std::future::ready(None),
+                    )
+                },
+            )
+            .await
+            .unwrap();
+        let _create = runtime.specs.config_operation().await;
+
+        let listed = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            runtime.lifecycle().list_managed(&machine.id),
+        )
+        .await
+        .expect("a listing whose slots are recorded waits on no create")
+        .unwrap();
+
+        assert_eq!(
+            listed
+                .iter()
+                .map(|listed| listed.container_id)
+                .collect::<Vec<_>>(),
+            vec![created.container_id]
+        );
     }
 
     #[tokio::test]

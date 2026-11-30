@@ -597,6 +597,7 @@ impl ContainerRuntime {
 impl Observation {
     /// Drop what the daemon remembers about a container Docker no longer has.
     pub(super) fn forget(&self, container_id: &ContainerId) {
+        self.standing.forget(container_id);
         self.checks
             .lock()
             .expect("check records are never poisoned")
@@ -612,6 +613,7 @@ impl Observation {
         container_id: &ContainerId,
     ) -> Result<Inspected, Error> {
         let inspected = self.docker.inspect(container_id).await?;
+        self.standing.saw(*container_id, &inspected);
         ServiceLabels::parse(inspected.labels().ok_or(Error::NotManaged)?)?;
         self.specs
             .get(container_id)
@@ -660,6 +662,11 @@ impl Observation {
             .into_iter()
             .map(|(id, labels)| (id, creation_slot(&labels)))
             .collect::<Vec<_>>();
+        // A listing whose slots are all recorded moves nothing, so it needn't wait on
+        // the lock, which a create holds across Docker's create: seconds on a slow disk.
+        if self.specs.creations_recorded(listed.clone()).await? {
+            return Ok(listed.into_iter().map(|(id, _)| id).collect());
+        }
         // Creates and removes hold this lock across their Docker call and spec write,
         // and a half-made check across its adoption and decision, so only a listing
         // taken under it agrees with the records it moves.
@@ -919,7 +926,17 @@ impl Observation {
         // Before the rotation: an Out clears its mark only after it wrote Out, so an
         // answer that reads no mark then reads Out, never In from before the write.
         let leaving = self.standing.is_leaving(container_id);
-        let inspected = self.docker.inspect(container_id).await?;
+        // A Container this Machine is starting, stopping or removing answers as it last
+        // stood: Docker holds its lock through the change, so a live inspect would wait
+        // out a slow disk and stall every list it is part of.
+        let inspected = match self.standing.before_change(container_id) {
+            Some(before) => Inspected::clone(&before),
+            None => {
+                let inspected = self.docker.inspect(container_id).await?;
+                self.standing.saw(*container_id, &inspected);
+                inspected
+            }
+        };
         let labels = inspected
             .labels()
             .ok_or(Error::MissingField("container labels"))?;
