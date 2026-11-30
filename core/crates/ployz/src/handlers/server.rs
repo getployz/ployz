@@ -1712,7 +1712,8 @@ mod tests {
         assert_eq!(
             refused.message,
             "fra-1 is the last Server with a door open (tunnel); turning it off takes every \
-             domain dark. No changes made."
+             domain dark. That needs your yes, and there's no terminal to ask in. No changes \
+             made."
         );
     }
 }
