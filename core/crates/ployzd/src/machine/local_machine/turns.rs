@@ -329,6 +329,7 @@ impl LocalMachine {
                 Claim::Gate(Side::Exclusive) => {
                     Box::new(self.owner.admission_lock().write_owned().await)
                 }
+                Claim::Stops => Box::new(self.owner.claims().stop_slot().await),
             });
         }
         Claimed { _held: held }

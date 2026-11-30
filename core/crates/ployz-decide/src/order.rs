@@ -43,6 +43,10 @@ pub enum Claim<S> {
     /// The access gate: an effect holds it shared while it checks its caller and acts,
     /// and a key change or work that runs alone holds it exclusive.
     Gate(Side),
+    /// One of a few stop slots: Docker stops of this Machine's copies run a few at a
+    /// time, so a Deploy that retires every old copy at once doesn't pile them on
+    /// Docker past its client's timeout on a slow disk.
+    Stops,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +81,7 @@ impl<S: Clone> Work<S> {
             Self::Stop(service) => vec![
                 Claim::Service(service.clone(), Side::Shared),
                 Claim::Gate(Side::Shared),
+                Claim::Stops,
             ],
             Self::Withdraw(service) => vec![Claim::Service(service.clone(), Side::Shared)],
             Self::Free => vec![Claim::Gate(Side::Shared)],
