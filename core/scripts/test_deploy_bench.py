@@ -96,6 +96,29 @@ class Summary(unittest.TestCase):
             [{"step": "(deployment)", "runs": 3, "median_ms": 2000, "min_ms": 1000, "max_ms": 3000}],
         )
 
+    def test_success_rate_and_percentiles_come_from_each_runs_own_start_to_end(self):
+        runs = [
+            {"number": n, "status": status, "started_at": 1000, "ended_at": 1000 + n, "ships": ["web", "api"]}
+            for n, status in enumerate(["applied"] * 18 + ["failed", "unknown"], start=1)
+        ]
+        self.assertEqual(
+            bench.outcomes(runs),
+            {"runs": 20, "applied": 18, "success_rate": 0.9, "p50_ms": 10000, "p95_ms": 19000, "services": 2},
+        )
+
+    def test_the_slowest_span_types_rank_by_p95_and_name_their_slowest_servers(self):
+        spans = [{"span": "store.write", "server": f"s{n}", "ms": n, "status": "Unset"} for n in range(1, 101)]
+        spans += [{"span": "docker.pull", "server": "s1", "ms": 50, "status": "Error"}]
+        spans += [{"span": f"rpc{n}", "server": "s1", "ms": 1, "status": "Unset"} for n in range(6)]
+        top = bench.slow_spans(spans)
+        self.assertEqual(len(top), 5)
+        self.assertEqual(
+            top[0],
+            {"span": "store.write", "count": 100, "p95_ms": 95, "max_ms": 100, "errors": 0,
+             "slowest_servers": ["s100", "s99", "s98"]},
+        )
+        self.assertEqual((top[1]["span"], top[1]["errors"]), ("docker.pull", 1))
+
     def test_it_summarizes_saved_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = []

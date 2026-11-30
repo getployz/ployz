@@ -22,7 +22,7 @@ receivers:
       ployz.service.name: ployz.service.name
       ployz.service.id: ployz.service.id
       ployz.service.hook: ployz.service.hook
-  otlp/ployzd-metrics:
+  otlp/ployzd:
     protocols:
       http:
         endpoint: 127.0.0.1:4320
@@ -46,6 +46,10 @@ service:
       processors: [memory_limiter, filter/containers, transform/metrics, batch]
       exporters: [otlp_http]
     metrics:
-      receivers: [hostmetrics, otlp/ployzd-metrics]
+      receivers: [hostmetrics, otlp/ployzd]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http]
+    traces:
+      receivers: [otlp/ployzd]
       processors: [memory_limiter, batch]
       exporters: [otlp_http]
