@@ -183,10 +183,6 @@ impl Lifecycle {
         if !naming.is_empty() {
             return Ok(in_use(naming));
         }
-        // A create mounts it, and its Container may not be made yet.
-        if self.specs.volume_pinned(name) {
-            return Ok(in_use(Vec::new()));
-        }
         let holders = self.volumes.volume_holder_ids(name).await?;
         if !holders.is_empty() {
             return Ok(in_use(holders));

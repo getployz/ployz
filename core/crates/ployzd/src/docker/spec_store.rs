@@ -156,9 +156,6 @@ pub struct MachineSpecStore {
     /// The materialized config files a create mounts before its spec names them, each
     /// with how many creates pin it. Config GC holds this across its read and its deletes.
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
-    /// The Docker Volumes a create mounts, each with how many creates pin it, from before
-    /// its Volumes are ensured until its spec, which names them, is written.
-    volume_pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
     /// Each creation slot a create holds, so a second create of the slot and a read of
     /// it wait for that create to end. A slot's lock lives while someone holds or waits for it.
     slots: Arc<std::sync::Mutex<BTreeMap<CreationSlot, Weak<Mutex<()>>>>>,
@@ -245,7 +242,6 @@ impl MachineSpecStore {
             writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
-            volume_pins: Arc::default(),
             slots: Arc::default(),
             in_docker: Arc::default(),
             #[cfg(test)]
@@ -661,35 +657,21 @@ impl MachineSpecStore {
 
     /// Pin the config files `spec` mounts until the returned pin drops, so no config GC
     /// deletes one a create materialized before its spec, which names them, is written.
-    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<Pin, Error> {
+    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<ConfigPin, Error> {
         let names = spec
             .config_graph()
             .mounts()
             .iter()
             .map(|mount| Ok(config_identity(spec.config_graph().config_for(mount), mount)?.0))
             .collect::<Result<Vec<_>, Error>>()?;
-        Ok(Pin::take(&self.pins, names))
-    }
-
-    /// Pin the Docker Volumes `spec` mounts until the returned pin drops, so no kept-Volume
-    /// removal deletes one a create mounts before its spec, which names them, is written.
-    pub(super) fn pin_volumes(&self, spec: &ResolvedServiceSpec) -> Pin {
-        let names = spec
-            .volume_graph()
-            .volumes()
-            .iter()
-            .filter_map(|volume| volume.source.docker_volume_name())
-            .map(|name| name.as_str().to_owned())
-            .collect();
-        Pin::take(&self.volume_pins, names)
-    }
-
-    /// Whether a create in flight mounts `name`.
-    pub(super) fn volume_pinned(&self, name: &DockerVolumeName) -> bool {
-        self.volume_pins
-            .lock()
-            .expect("pins are never poisoned")
-            .contains_key(name.as_str())
+        let mut pins = self.pins.lock().expect("config pins are never poisoned");
+        for name in &names {
+            *pins.entry(name.clone()).or_default() += 1;
+        }
+        Ok(ConfigPin {
+            pins: Arc::clone(&self.pins),
+            names,
+        })
     }
 
     /// `slot`'s lock, held by its create from before it reads the slot until its spec is
@@ -1410,28 +1392,14 @@ impl SpecRow {
 }
 
 /// Config files mounted by the pin of a create whose spec isn't written yet.
-pub(super) struct Pin {
+pub(super) struct ConfigPin {
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
     names: Vec<String>,
 }
 
-impl Pin {
-    fn take(pins: &Arc<std::sync::Mutex<BTreeMap<String, usize>>>, names: Vec<String>) -> Self {
-        let mut held = pins.lock().expect("pins are never poisoned");
-        for name in &names {
-            *held.entry(name.clone()).or_default() += 1;
-        }
-        drop(held);
-        Self {
-            pins: Arc::clone(pins),
-            names,
-        }
-    }
-}
-
-impl Drop for Pin {
+impl Drop for ConfigPin {
     fn drop(&mut self) {
-        let mut pins = self.pins.lock().expect("pins are never poisoned");
+        let mut pins = self.pins.lock().expect("config pins are never poisoned");
         for name in &self.names {
             if let Some(count) = pins.get_mut(name) {
                 *count -= 1;

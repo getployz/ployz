@@ -511,12 +511,11 @@ impl Lifecycle {
             .map_err(E::from)?
             .map_err(|refusal| E::from(Error::Unadmitted(refusal)))?;
         // Held until this create ends, so a retry of the slot waits for its spec and
-        // compares against it, and no kept-Volume removal takes a Volume it mounts.
+        // compares against it.
         let _slot = self
             .specs
             .claim_slot(&CreationSlot::new(namespace, kind, creation_key))
             .await;
-        let _volumes = self.specs.pin_volumes(spec);
         {
             let mut operation = self.specs.config_operation().await;
             if let Some(existing) = self
@@ -1624,7 +1623,8 @@ impl super::LocalDocker {
     ) -> Result<(), Error> {
         let mut handed = self.endpoint_creates.lock().await;
         let address = self.bridge().await?.take(&mut handed, part)?;
-        self.client
+        let connected = self
+            .client
             .connect_network(
                 DOCKER_NETWORK_NAME,
                 NetworkConnectRequest {
@@ -1632,8 +1632,9 @@ impl super::LocalDocker {
                     endpoint_config: Some(bridge::address::endpoint(ipv6, address)),
                 },
             )
-            .await
-            .map_err(|error| docker_error(container_id, error))
+            .await;
+        handed.settle(address);
+        connected.map_err(|error| docker_error(container_id, error))
     }
 
     /// Creates a Container, at a new address in `part` when it joins the bridge. A
