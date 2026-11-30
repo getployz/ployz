@@ -1,4 +1,4 @@
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { Inngest } from "inngest";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,10 +10,10 @@ import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import { OrganizationRuntime, type RuntimeEntry } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { readClusterSealing, readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { testConfigEnvironment } from "#/test/config-environment";
@@ -30,32 +30,32 @@ const otherKey = `${"B".repeat(43)}=`;
 const founder = "1".repeat(32);
 const joiner = "2".repeat(32);
 
-type Sealing = NonNullable<RuntimeWatchView["machines"][number]["machine"]["runtime"]["sealing"]>;
+type Sealing = NonNullable<RuntimeView["machines"][number]["machine"]["runtime"]["sealing"]>;
 const held = (key: string): Sealing => ({ kind: "held", public_key: key });
 const awaitsRecovery: Sealing = { kind: "awaits_recovery", public_key: publicKey };
 
-const frameOf = (servers: Record<string, Sealing>): RuntimeWatchView => runtimeWatchFrameFixture({
+const frameOf = (servers: Record<string, Sealing>): RuntimeView => runtimeViewFixture({
   machines: Object.entries(servers).map(([id, sealing]) => {
-    const machine = runtimeWatchMachineFixture(id, id);
-    return runtimeWatchMachineObservationFixture({ machine: { ...machine, runtime: { ...machine.runtime, sealing } } });
+    const machine = machineFixture(id, id);
+    return machineRowFixture({ machine: { ...machine, runtime: { ...machine.runtime, sealing } } });
   }),
 });
 
 describe("readClusterSealing", () => {
   let harness: PostgresTestHarness;
   /** What the Cluster answers when Cloud reads it: a frame, unreachable, or never read. */
-  let cluster: RuntimeWatchView | "unreachable" | "unread";
+  let cluster: RuntimeView | "unreachable" | "unread";
   let opened: number;
   let entries: (RuntimeEntry | undefined)[];
   const runtime = {
-    cancel: () => Effect.void,
+    cancel: () => Effect.void, attach: () => Effect.void,
     open: (_organizationId: string, entry?: RuntimeEntry) => Effect.sync(() => {
       opened += 1;
       entries.push(entry);
       if (cluster === "unread") throw new Error("the Cluster was read");
       return cluster === "unreachable"
         ? { status: "unreachable" as const, error: null }
-        : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ watchFirstFrame: () => Effect.succeed(cluster) }) };
+        : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ runtimeRows: () => Effect.succeed(cluster) }) };
     }),
   };
   const config = () => AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(

@@ -8,6 +8,7 @@ const path = require("node:path");
 const pkg = path.join(__dirname, "..");
 const binding = require(path.join(pkg, "ployz-sdk.node"));
 const { RpcError, rpc } = require(path.join(pkg, "wrap.js"));
+const { Client, RuntimeRows } = require(pkg);
 
 const key = `${"A".repeat(43)}=`;
 const tcp = [{ tcp: "127.0.0.1:1" }];
@@ -68,4 +69,42 @@ test("observeVolumes refuses a Docker Volume name after its Connections and expe
   const run = rpc((connections, sought, expect) => binding.observeVolumes(connections, sought, expect));
   await assert.rejects(run(tcp, [""], null), invalid("invalid Docker Volume name"));
   await assert.rejects(run(tcp, [""], { sealingPublicKey: "not-a-key" }), invalid(EXPECT));
+});
+
+test("RuntimeRows refuses a broken stream order and keeps its fold for the reconnect", () => {
+  const rows = new RuntimeRows();
+  const apply = change => rows.apply(change);
+  const entry = "a".repeat(32);
+  const incomplete = { op: "incomplete", kind: "volume", key: `${entry}/pgdata` };
+  assert.throws(() => apply({ t: "ready" }), error => error.code === "unavailable");
+  assert.throws(() => apply({ t: "nonsense" }), invalid("not a runtime change"));
+  assert.deepEqual(apply({ t: "snapshot", entry }), []);
+  assert.deepEqual(apply({ t: "rows", ops: [incomplete], at: "2026-11-30T07:01:00Z" }), []);
+  assert.equal(rows.ready(), false);
+  assert.deepEqual(apply({ t: "ready" }), [incomplete]);
+  assert.equal(rows.ready(), true);
+  assert.throws(() => apply({ t: "ready" }), error => error.code === "unavailable");
+  const view = rows.view();
+  assert.equal(view.entry, entry);
+  assert.deepEqual(view.incomplete, [{ kind: "volume", key: `${entry}/pgdata` }]);
+  assert.deepEqual(view.machines, []);
+});
+
+test("the log tail finds its Containers in the entry's runtime rows", async () => {
+  const container = require("./runtime-container.json");
+  const changes = [
+    { t: "snapshot", entry: container.machine_id },
+    { t: "rows", ops: [{ op: "put", kind: "container", row: container }], at: "2026-11-30T14:29:16Z" },
+    { t: "ready" },
+  ];
+  const opened = [];
+  const client = new Client({
+    runtimeChanges: async () => ({ next: async () => changes.shift() ?? null, cancel() {} }),
+    containerLogs: async (input) => {
+      opened.push(input.container_id);
+      return { next: async () => null, cancel() {} };
+    },
+  });
+  for await (const event of client.runtime.logs({ sealed: {}, follow: false })) assert.fail(`unexpected ${event.type}`);
+  assert.deepEqual(opened, [container.container_id]);
 });

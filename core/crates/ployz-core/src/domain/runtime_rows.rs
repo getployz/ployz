@@ -50,6 +50,17 @@ pub struct MachineRow {
     pub heard: Option<Heard>,
 }
 
+impl MachineRow {
+    /// Recognized responding peers invite RPC, as [`crate::MachineObservation::invites_rpc`].
+    #[must_use]
+    pub fn invites_rpc(&self) -> bool {
+        self.membership_evidence.as_ref().map_or_else(
+            || self.membership.invites_rpc(),
+            MembershipEvidence::invites_rpc,
+        )
+    }
+}
+
 /// One runtime row, tagged by its kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", content = "row", rename_all = "snake_case")]
@@ -200,6 +211,25 @@ impl RuntimeView {
             .iter()
             .filter(move |((slot_kind, _), slot)| *slot_kind == kind && slot.incomplete)
             .map(|((_, key), _)| key.as_str())
+    }
+
+    /// The Machines whose replicated record decodes now. One whose record has since
+    /// stopped decoding is left out, though its last good row stays in [`Self::machines`].
+    pub fn decoded_machines(&self) -> impl Iterator<Item = &MachineRow> {
+        self.slots
+            .range((RowKind::Machine, String::new())..)
+            .take_while(|((kind, _), _)| *kind == RowKind::Machine)
+            .filter(|(_, slot)| !slot.incomplete)
+            .filter_map(|(_, slot)| match &slot.row {
+                Some(Row::Machine(machine)) => Some(machine),
+                Some(Row::Container(_) | Row::Volume(_) | Row::Certificate(_)) | None => None,
+            })
+    }
+
+    /// The Machines whose replicated record does not decode.
+    pub fn incomplete_machines(&self) -> impl Iterator<Item = MachineId> + '_ {
+        self.incomplete(RowKind::Machine)
+            .filter_map(|key| MachineId::parse(key).ok())
     }
 
     /// The keys of `kind` this view holds, decoded or not.

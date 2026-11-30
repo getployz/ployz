@@ -1,13 +1,10 @@
-import { useLiveQuery } from "@tanstack/react-db";
-import { useCollectionScope } from "#/collections/use-collection-scope";
-import { getRuntimeCollections, isIncompleteObservation, type RuntimeLensStatus, type RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
-import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
+import { isIncompleteObservation, type RuntimeLensStatus, type RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
+import { useRuntimeLens, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { useRuntimeStatus } from "#/providers/runtime-provider";
 
 /** Runtime evidence for services-online summaries; incomplete evidence counts as unavailable. */
 export function useRuntimeServices(organizationSlug: string) {
-  const scope = useCollectionScope();
-  const { data: runtimeServices } = useLiveQuery(getRuntimeCollections(organizationSlug, scope).services);
+  const runtimeServices = useRuntimeServiceRecords(organizationSlug);
   const { lensStatus, incompleteIds } = useRuntimeStatus();
   const { offline } = useRuntimeLens(organizationSlug);
   const runtimeStatus: RuntimeLensStatus = isIncompleteObservation(incompleteIds) ? "unavailable" : lensStatus;

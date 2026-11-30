@@ -7,7 +7,6 @@ import type {
   CopyRotation,
   ExpectedCopy,
   MachineId,
-  RuntimeWatchView,
   SealedLogin,
   SeedVolumeRequest,
   SetVolumeCopyReply,
@@ -24,7 +23,7 @@ import type {
   VolumeSwitchRequest,
   WantedCopy,
 } from "@ployz/sdk";
-import { RpcError } from "@ployz/sdk";
+import { RpcError, type RuntimeChange } from "@ployz/sdk";
 import { InngestTestEngine, mockCtx } from "@inngest/test";
 import { Effect, Exit, Option, Schema } from "effect";
 import { Inngest, NonRetriableError } from "inngest";
@@ -35,7 +34,8 @@ import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { requirements, ServerLacks } from "#/modules/runtime/daemon-compat";
-import { firstFrame, PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
+import { fakeRuntimeRows } from "#/test/runtime-rows-fake";
+import { foldRuntimeRows, PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { createCancelStoreDeployment, createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
 import type { InngestRunStatus } from "#/modules/inngest/client";
 import { configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
@@ -156,7 +156,7 @@ type RpcFault = Error & { code: string };
 const rpcFault = (code: string, message: string): RpcFault => Object.assign(new Error(message), { code });
 
 /** A runtime watch that never yields, or that fails its first read with the Cluster's RPC error. */
-const answering = (fault: true | RpcFault): AsyncIterable<RuntimeWatchView> => ({
+const answering = (fault: true | RpcFault): AsyncIterable<RuntimeChange> => ({
   [Symbol.asyncIterator]: () => ({ next: () => (fault === true ? new Promise(() => {}) : Promise.reject(fault)) }),
 });
 
@@ -420,23 +420,25 @@ describe("volume runs", () => {
   }));
 
   const session = asTestDouble<PloyzSession>()({
-    watchFirstFrame: (timeoutMs: number) => {
+    runtimeRows: (timeoutMs: number) => {
       const fault = frameFault?.(++frames) ?? false;
-      return fault !== false ? firstFrame(() => answering(fault), fault === true ? 1 : timeoutMs) : Effect.succeed({
+      return fault !== false ? foldRuntimeRows(() => answering(fault), fakeRuntimeRows(), fault === true ? 1 : timeoutMs) : Effect.succeed({
       machines: machines.map((fake) => ({
-        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.capabilities ?? ON_PLOYZ_04 } },
-        storage: fake.stateless === true ? { state: "stateless" } : fake.pool ? { state: "pool", size_bytes: 1, used_bytes: 0, free_bytes: 1 } : { state: "ready" },
+        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.capabilities ?? ON_PLOYZ_04, storage: {
+          storage: fake.stateless === true ? { state: "stateless" } : fake.pool ? { state: "pool", size_bytes: 1, used_bytes: 0, free_bytes: 1 } : { state: "ready" },
+          observed_at_unix_seconds: 0,
+        } } },
+        heard: "answered",
       })),
       containers: framedContainers(),
       services: [{ identity: "shop-production/web", containers: framedContainers() }],
-      unanswered: [],
       volumes: machines.flatMap((fake) => fake.copy === null || fake.bound === undefined ? [] : [{
         id: { machine_id: fake.id ?? idOf(fake.name), name: dockerVolume },
         options: {},
         labels: {},
         storage: { kind: "provisioned", mountpoint: `/volumes/${dockerVolume}`, bound_bytes: fake.bound, used_bytes: 0 },
       }]),
-      incomplete_ids: { machines: [] },
+      incomplete: [],
     });
     },
     inspectContainer: (target: string, container: string) => Effect.promise(async () => {
@@ -623,7 +625,7 @@ describe("volume runs", () => {
         })),
       }),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => {
           const fault = openFault?.(++opens) ?? null;
           if (fault === "unreachable") return Effect.succeed({ status: "unreachable" as const, error: null });

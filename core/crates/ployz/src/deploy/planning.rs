@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
-    CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer, IngressHost,
-    MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss, PlanMode,
-    PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec, RpcError,
-    ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
+    CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
+    IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
+    PlanMode, PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec,
+    RpcError, ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
     ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
     explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
 };
@@ -708,8 +708,81 @@ fn placed_on(
         .collect()
 }
 
+/// Each Service's copies that leave a Server for another: per Server, the copies a Deploy
+/// starts less the running copies it removes, with each Server that loses copies paired
+/// with one that gains them.
+fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
+    let running = snapshot
+        .services_in(namespace)
+        .iter()
+        .flat_map(|observed| {
+            observed
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+                .filter(|copy| super::is_active_runtime(&copy.runtime))
+                .map(|copy| (copy.container_id, observed.identity.name.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut change = BTreeMap::<ServiceName, BTreeMap<MachineId, isize>>::new();
+    for operation in &planned.operations {
+        match operation {
+            DeployOperation::RunContainer {
+                machine_id, spec, ..
+            } => {
+                *change
+                    .entry(spec.name.clone())
+                    .or_default()
+                    .entry(*machine_id)
+                    .or_default() += 1;
+            }
+            DeployOperation::RemoveContainer {
+                machine_id,
+                container_id,
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                ..
+            } => {
+                if let Some(service) = running.get(container_id) {
+                    *change
+                        .entry(service.clone())
+                        .or_default()
+                        .entry(*machine_id)
+                        .or_default() -= 1;
+                }
+            }
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => {}
+        }
+    }
+    let mut moves = Vec::new();
+    for (service, by_machine) in change {
+        let repeat = |sign: isize| {
+            by_machine
+                .iter()
+                .filter(move |(_, count)| count.signum() == sign)
+                .flat_map(|(machine_id, count)| {
+                    std::iter::repeat_n(*machine_id, count.unsigned_abs())
+                })
+        };
+        moves.extend(repeat(-1).zip(repeat(1)).map(|(from, to)| CopyMove {
+            service: service.clone(),
+            from,
+            to,
+        }));
+    }
+    moves
+}
+
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
     let placed_on = placed_on(&planned, snapshot, namespace);
+    let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
         storage: Vec::new(),
         namespace: namespace.clone(),
@@ -750,6 +823,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
         placed_on,
         blocked: planned.blocked,
         waiting: planned.waiting,
+        moves,
     };
     DeployPlan {
         operations: planned.operations,

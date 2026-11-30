@@ -50,7 +50,7 @@ pub const SEGMENTATION_OFFLOAD: bool = false;
 
 /// The [`TUNNEL_FAILED`] close reason for a client below `Full` scope, matched whole. A
 /// v0.3.4 CLI prints it as it is, and knows no other close code, so it names the way on.
-pub const TUNNEL_NEEDS_FULL: &str = "tunnels need Full access: run `ployz device request` (update ployz first if it has no `device` command)";
+pub const TUNNEL_NEEDS_FULL: &str = "tunnels need Full access: run `ployz login` on your computer";
 
 /// A Management Client's proof that it holds its client key on one connection: the
 /// client public key and its Ed25519 signature over [`ManagementProof::message`].

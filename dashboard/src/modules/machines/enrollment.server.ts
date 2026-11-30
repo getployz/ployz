@@ -147,8 +147,9 @@ const NEWEST_RELEASE_WAIT_MS = 3_000;
 const newestServerRelease = Effect.fn("MachineEnrollment.newestServerRelease")(function* (organizationId: string) {
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return null;
-  const frame = yield* opened.connected.watchFirstFrame(NEWEST_RELEASE_WAIT_MS);
-  return frame.machines
+  // ListMachines, which an entry too old for runtime rows serves too, so its Servers' releases still count.
+  const { machines } = yield* opened.connected.listMachines().pipe(Effect.timeout(NEWEST_RELEASE_WAIT_MS));
+  return machines
     .map(({ machine }) => machine.runtime.daemon_version)
     .filter((release) => releaseLine(release) !== null)
     .reduce<string | null>((newest, release) => newest === null || (compareVersions(release, newest) ?? 0) > 0 ? release : newest, null);

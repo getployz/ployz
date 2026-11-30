@@ -2,20 +2,27 @@ use ployz::connect::Call;
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::{self, Command},
+    sync::Arc,
     time::Duration,
 };
 
+#[path = "support/big_stack.rs"]
+mod big_stack;
 #[path = "support/containers.rs"]
 mod containers;
 
 use ployz::deploy::plan_deploy;
 use ployz::drain::{DrainOutcome, Remaining, ServiceDrain};
 use ployz_core::{
-    ContainerId, ContainerKind, InspectContainerRequest, ListMachinesRequest, Machine, MachineId,
+    ContainerId, ContainerKind, InspectContainerRequest, ListMachinesRequest, MachineId,
     MachineTarget, Namespace, RequestedServiceSpec, ResolvedServiceSpec, ServiceId, op,
 };
 use ployz_testkit::{Cluster, ClusterPlan, poll_until};
 use tokio_util::sync::CancellationToken;
+
+/// The Project a signed-in [`Cli`] keeps, and the Namespace its Environment deploys to.
+const PROJECT: &str = "drain";
+const OWNED: &str = "drain-production";
 
 // Reads the request before answering: a reply sent before the request arrives makes Caddy
 // drop the connection and count a failure against the upstream.
@@ -24,19 +31,21 @@ const SERVE: &str = "nc -lk -p 8080 -e sh -c 'while read -r l && [ ${#l} -gt 1 ]
 /// Draining web-2 moves a hooked replicated Service and a single-Container Service onto
 /// web-1 without a serving gap, without rerunning the hook, on the same images; a rerun,
 /// now against an already-cordoned Server, is a no-op.
-#[tokio::test]
+#[test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
-async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
+fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
+    big_stack::run(moves_containers_off_without_a_gap_or_a_deploy);
+}
+
+async fn moves_containers_off_without_a_gap_or_a_deploy() {
     let plan = ClusterPlan::new(&format!("l3-drain-{}", process::id()), 2).unwrap();
     let cluster_name = plan.name().to_owned();
     let cluster = Cluster::create(plan).unwrap();
     let [web1, web2] = cluster.initialize_two().await.unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
-    cli(
-        &direct,
-        &["server", "set", web1.id.as_str(), "--accepts-ingress=true"],
-    );
+    let cli = Cli::signed_in(&direct);
+    cli.run(&["server", "set", web1.id.as_str(), "--accepts-ingress=true"]);
 
     let web = serde_json::from_value::<RequestedServiceSpec>(serde_json::json!({
         "name": "web",
@@ -47,7 +56,12 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
         "update": { "order": "start_first" }
     }))
     .unwrap();
-    let web_id = deploy(&mut client, &web).await;
+    // web-2's copies come over its own socket, as over SSH, and run the image the testkit
+    // loaded. Through web-1 they would be unsigned, and web-2 would pull alpine itself:
+    // that pull shares the loaded image's layers without their compressed content, which
+    // no drain can copy.
+    let mut on_web2 = connect(&cluster.api_address(1).unwrap()).await;
+    let web_id = deploy(&mut on_web2, OWNED, &web).await;
     let solo: ResolvedServiceSpec = serde_json::from_value(serde_json::json!({
         "service_id": ServiceId::random(),
         "name": "solo",
@@ -57,7 +71,15 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
     }))
     .unwrap();
     let solo_id = solo.service_id;
-    create_and_start(&mut client, &web2, solo).await;
+    containers::run_routed(
+        &on_web2,
+        web2.id,
+        ContainerKind::ServiceContainer,
+        Namespace::parse(OWNED).unwrap(),
+        solo,
+    )
+    .await
+    .unwrap();
 
     let before = running(&mut client, &[web_id, solo_id], 3).await;
     assert_eq!(
@@ -72,9 +94,8 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
 
     cluster.start_probe(0, &["web.test", "solo.test"]).unwrap();
     let drained = tokio::task::spawn_blocking({
-        let direct = direct.clone();
-        let server = web2.name.to_string();
-        move || cli(&direct, &["server", "drain", &server])
+        let (cli, server) = (cli.clone(), web2.name.to_string());
+        move || cli.run(&["server", "drain", &server])
     })
     .await
     .unwrap();
@@ -102,13 +123,15 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
     }
     assert!(
         drained.contains(&format!(
-            "app/web: moved 1 from {} to {}",
-            web2.name, web1.name
+            "{OWNED}/web  moved to {}, old copy stopped  done",
+            web1.name
         )) && drained.contains(&format!(
-            "app/solo: moved 1 from {} to {}",
-            web2.name, web1.name
-        )) && drained.contains(&format!("Still on {}: ployz-system/ingress\n", web2.name))
-            && drained.contains("Turning the services role back on does not move anything back."),
+            "{OWNED}/solo  moved to {}, old copy stopped  done",
+            web1.name
+        )) && drained.contains(&format!(
+            "Still on {}: ployz-system/ingress, ployz-system/ingress-holder\n",
+            web2.name
+        )),
         "{drained}"
     );
 
@@ -124,11 +147,8 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
     original_images.sort();
     assert_eq!(moved_images, original_images);
 
-    let rerun: serde_json::Value = serde_json::from_str(&cli(
-        &direct,
-        &["--json", "server", "drain", web2.name.as_str()],
-    ))
-    .unwrap();
+    let rerun: serde_json::Value =
+        serde_json::from_str(&cli.run(&["--json", "server", "drain", web2.name.as_str()])).unwrap();
     assert_eq!(
         rerun.pointer("/server/name"),
         Some(&serde_json::json!(web2.name.as_str())),
@@ -136,12 +156,18 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
     );
     assert_eq!(rerun.get("services"), Some(&serde_json::json!([])));
     assert_eq!(rerun.get("complete"), Some(&serde_json::json!(true)));
+    assert_eq!(
+        rerun.get("note"),
+        Some(&serde_json::json!(
+            "Turning the services role back on does not move anything back."
+        ))
+    );
     // The Ingress Proxy follows the ingress role, not the services role.
     assert_eq!(
         rerun.get("remaining"),
         Some(&serde_json::json!({
             "kind": "observed",
-            "services": ["ployz-system/ingress"],
+            "services": ["ployz-system/ingress", "ployz-system/ingress-holder"],
             "unchosen": [],
         }))
     );
@@ -156,9 +182,13 @@ async fn drain_moves_containers_off_without_a_gap_or_a_deploy() {
 
 /// `latest` moves on in the registry before the drain; the moved Container still runs
 /// the image it ran, not the newer `latest`.
-#[tokio::test]
+#[test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
-async fn drain_keeps_the_running_image_when_its_tag_moved() {
+fn drain_keeps_the_running_image_when_its_tag_moved() {
+    big_stack::run(keeps_the_running_image_when_its_tag_moved);
+}
+
+async fn keeps_the_running_image_when_its_tag_moved() {
     let plan = ClusterPlan::new(&format!("l3-drain-tag-{}", process::id()), 2).unwrap();
     let registry = format!("{}-registry", plan.name());
     let network = plan.network();
@@ -195,28 +225,26 @@ async fn drain_keeps_the_running_image_when_its_tag_moved() {
         .unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
+    let cli = Cli::signed_in(&direct);
+    // A Server pulls an image from a private address only for a signed or full-access
+    // create, so this deploy plans and runs on web-2's own socket, as over SSH.
+    let mut on_web2 = connect(&cluster.api_address(1).unwrap()).await;
     // web-1 takes no Services yet, so the only replica pulls `latest` on web-2.
-    cli(
-        &direct,
-        &[
-            "server",
-            "set",
-            web1.id.as_str(),
-            "--accepts-services=false",
-        ],
-    );
-    wait_accepts_services(&mut client, &web1.id, false).await;
+    cli.run(&[
+        "server",
+        "set",
+        web1.id.as_str(),
+        "--accepts-services=false",
+    ]);
+    wait_accepts_services(&mut on_web2, &web1.id, false).await;
     let app = serde_json::from_value::<RequestedServiceSpec>(serde_json::json!({
         "name": "app",
         "mode": { "mode": "replicated", "replicas": 1 },
         "container": { "image": image, "command": ["sleep", "infinity"], "pull_policy": "always" }
     }))
     .unwrap();
-    let app_id = deploy(&mut client, &app).await;
-    cli(
-        &direct,
-        &["server", "set", web1.id.as_str(), "--accepts-services=true"],
-    );
+    let app_id = deploy(&mut on_web2, OWNED, &app).await;
+    cli.run(&["server", "set", web1.id.as_str(), "--accepts-services=true"]);
     wait_accepts_services(&mut client, &web1.id, true).await;
     let before = running(&mut client, &[app_id], 1).await;
     assert_eq!(on(&before, &web2.id), 1);
@@ -243,11 +271,11 @@ async fn drain_keeps_the_running_image_when_its_tag_moved() {
         .unwrap();
     assert_ne!(retagged.trim(), original);
 
-    let drained = cli(&direct, &["server", "drain", web2.name.as_str()]);
+    let drained = cli.run(&["server", "drain", web2.name.as_str()]);
     assert!(
         drained.contains(&format!(
-            "app/app: moved 1 from {} to {}",
-            web2.name, web1.name
+            "{OWNED}/app  moved to {}, old copy stopped  done",
+            web1.name
         )),
         "{drained}"
     );
@@ -273,15 +301,13 @@ async fn drain_leaves_what_it_cannot_move() {
     let [web1, web2] = cluster.initialize_two().await.unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
-    cli(
-        &direct,
-        &[
-            "server",
-            "set",
-            web1.id.as_str(),
-            "--accepts-services=false",
-        ],
-    );
+    let cli = Cli::signed_out(&direct);
+    cli.run(&[
+        "server",
+        "set",
+        web1.id.as_str(),
+        "--accepts-services=false",
+    ]);
     wait_accepts_services(&mut client, &web1.id, false).await;
     cluster
         .machine_shell(1, "docker volume create drain_data")
@@ -323,12 +349,24 @@ async fn drain_leaves_what_it_cannot_move() {
         free.service_id,
         mixed.service_id,
     ];
+    // A Server runs a spec that mounts data only when it is signed or comes over its own
+    // socket, so these go to web-2's, as over SSH.
+    let on_web2 = connect(&cluster.api_address(1).unwrap()).await;
     for spec in [volume, bind, free, mixed, newer] {
-        create_and_start(&mut client, &web2, spec).await;
+        containers::run(
+            &on_web2,
+            web2.id,
+            ContainerKind::ServiceContainer,
+            Namespace::parse("app").unwrap(),
+            spec,
+        )
+        .await
+        .unwrap();
     }
     let before = running(&mut client, &ids, 5).await;
 
-    let (code, report) = cli_status(&direct, &["--json", "server", "drain", web2.name.as_str()]);
+    // Signed out: nothing here could start on web-1, so the drain goes ahead.
+    let (code, report) = cli.status(&["--json", "server", "drain", web2.name.as_str()]);
     assert_eq!(
         code,
         Some(3),
@@ -394,30 +432,73 @@ async fn connect(direct: &str) -> ployz::connect::Client {
     .unwrap()
 }
 
-fn cli(direct: &str, args: &[&str]) -> String {
-    let (code, stdout) = cli_status(direct, args);
-    assert_eq!(code, Some(0), "ployz {} failed: {stdout}", args.join(" "));
-    stdout
+/// The ployz CLI on a config of its own, so no device key of this computer's signs,
+/// connected straight to one Server's own socket, as over SSH.
+#[derive(Clone)]
+struct Cli {
+    direct: String,
+    dir: Arc<tempfile::TempDir>,
+    signed_in: bool,
 }
 
-/// Exit code and stdout; stderr goes to the test output.
-fn cli_status(direct: &str, args: &[&str]) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args([
-            "--connect",
-            direct,
-            "--ployz-config",
-            "/missing-ployz-test-config",
-        ])
-        .args(args)
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .unwrap();
-    (
-        output.status.code(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
+impl Cli {
+    /// With no Config Store, a drain moves nothing that could start on another Server.
+    fn signed_out(direct: &str) -> Self {
+        Self {
+            direct: direct.to_owned(),
+            dir: Arc::new(tempfile::tempdir().unwrap()),
+            signed_in: false,
+        }
+    }
+
+    /// With a Config Store of its own, as signing in to Ployz Cloud gives one. Its Project
+    /// owns [`OWNED`] from its first deploy, which deploys nothing, so a drain moves that
+    /// Namespace's Services, each with what the Store keeps for it. It keeps no version
+    /// for the Services these tests start, so web-1 starts each moved copy because this
+    /// CLI reaches it over its own socket.
+    fn signed_in(direct: &str) -> Self {
+        let cli = Self {
+            signed_in: true,
+            ..Self::signed_out(direct)
+        };
+        cli.run(&["project", "new", PROJECT]);
+        cli.run(&["--json", "deploy"]);
+        cli
+    }
+
+    fn run(&self, args: &[&str]) -> String {
+        let (code, stdout) = self.status(args);
+        assert_eq!(code, Some(0), "ployz {} failed: {stdout}", args.join(" "));
+        stdout
+    }
+
+    /// Exit code and stdout; stderr goes to the test output.
+    fn status(&self, args: &[&str]) -> (Option<i32>, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ployz"));
+        command
+            .arg("--why=test")
+            .args(["--connect", &self.direct])
+            .env("PLOYZ_CONFIG", self.dir.path().join("config.yaml"))
+            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_STORE")
+            .env_remove("PLOYZ_PROJECT")
+            .env_remove("PLOYZ_ENV");
+        if self.signed_in {
+            command.env(
+                "PLOYZ_STORE",
+                format!("sqlite:{}", self.dir.path().join("store.db").display()),
+            );
+        }
+        let output = command
+            .args(args)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    }
 }
 
 fn docker(args: &[&str]) {
@@ -432,6 +513,7 @@ fn docker(args: &[&str]) {
 
 async fn deploy(
     client: &mut ployz::connect::Client,
+    namespace: &str,
     requested: &RequestedServiceSpec,
 ) -> ServiceId {
     let machines = client
@@ -455,7 +537,7 @@ async fn deploy(
     };
     let plan = plan_deploy(
         &ployz::deploy::DeployIntent::apply_all(
-            Namespace::parse("app").unwrap(),
+            Namespace::parse(namespace).unwrap(),
             [requested],
             ployz::deploy::PlanOptions {
                 skip_health_monitor: true,
@@ -480,22 +562,6 @@ async fn deploy(
             }
         })
         .expect("the deploy runs a Container")
-}
-
-async fn create_and_start(
-    client: &mut ployz::connect::Client,
-    machine: &Machine,
-    spec: ResolvedServiceSpec,
-) {
-    containers::run(
-        client,
-        machine.id,
-        ContainerKind::ServiceContainer,
-        Namespace::parse("app").unwrap(),
-        spec,
-    )
-    .await
-    .unwrap();
 }
 
 /// Running ServiceContainers of these Services, by Container ID.

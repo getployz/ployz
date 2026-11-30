@@ -316,13 +316,6 @@ pub(crate) const DEVICE_PIN: Verb =
 pub(crate) const DEVICE_RM: Verb =
     Verb::local("device rm", Always, device::remove_command, device::remove)
         .docs("servers/manage-servers.md");
-pub(crate) const DEVICE_REQUEST: Verb = Verb::local(
-    "device request",
-    Never,
-    device::request_command,
-    device::request,
-)
-.docs("servers/manage-servers.md");
 pub(crate) const KEY_ADD: Verb =
     Verb::local("key add", Always, key::add_command, key::add).docs("servers/manage-servers.md");
 pub(crate) const KEY_LS: Verb =
@@ -905,7 +898,6 @@ pub(crate) const VERBS: &[Verb] = &[
     DEVICE_LS,
     DEVICE_PIN,
     DEVICE_RM,
-    DEVICE_REQUEST,
     DIFF,
     DISCARD,
     DOCS,

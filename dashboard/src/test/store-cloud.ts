@@ -72,7 +72,7 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     Layer.succeed(RunningObserver, { observe: async () => ({ services: [], unanswered: [] }) }),
     fleet == null
       // No Cluster is paired: domains read as unobserved.
-      ? Layer.succeed(OrganizationRuntime, { cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) })
+      ? Layer.succeed(OrganizationRuntime, { cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }), attach: () => Effect.void })
       : makeOrganizationRuntimeLayer(
         () => Effect.succeed({ kind: "ready", generation: "fleet", connections: [...fleet.connections] }),
         noPairingChanges,

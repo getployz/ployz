@@ -6,9 +6,9 @@ import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { deployDialOf } from "#/modules/config-store/store-sdk.server";
 import { backfillClusterSealingKey, SealingBackfillUnreachable } from "#/modules/sealing/sealing-backfill.server";
-import { OrganizationRuntimeLive } from "#/modules/machines/runtime-frame-records.server";
+import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
-import { runtimeWatchFrameFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { runtimeViewFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database } from "#/server/database.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
@@ -56,7 +56,7 @@ describe("a session's Cluster", () => {
           close: async () => {},
           cluster: () => ({ verified: true, foreign: [] }),
           // Cloud reads the Servers' releases before a change; these list none, so none runs Ployz 0.3.
-          runtime: { watch: async function* () { yield runtimeWatchFrameFixture({ machines: [] }); } },
+          runtime: { watch: async function* () { yield runtimeViewFixture({ machines: [] }); } },
           backfillSealingKey: async (request: BackfillSealingKeyRequest) => {
             asked.push(entry.management);
             return { result: "waiting", request };

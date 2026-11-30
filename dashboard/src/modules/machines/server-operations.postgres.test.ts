@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { MachineId, RuntimeWatchView } from "@ployz/sdk";
+import type { MachineId, RuntimeView } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { expect } from "vitest";
@@ -18,11 +18,11 @@ const fra1 = "f".repeat(32) as MachineId;
 
 /** A Cluster of fra-1 alone, holding Docker volume `docker`. */
 const clusterHolding = (docker: string) => Layer.succeed(OrganizationRuntime, {
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
         machines: [{ machine: { id: fra1, name: "fra-1" } }],
         services: [],
         volumes: [{ id: { machine_id: fra1, name: docker }, storage: { kind: "plain", driver: "local" } }],

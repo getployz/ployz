@@ -202,18 +202,61 @@ const JOINING_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs
 
 const STILL_JOINING: &str = "The Server's daemon is running but still joining: it hasn't caught up with the Cluster from your other Servers yet. They reach each other over WireGuard on UDP 51820, so check that no firewall between them blocks it.";
 
-/// Whether a readiness wait has seen the daemon answer while Joining, and since when (#3597).
+const CATCHING_UP: &str = "Catching up with your other Servers…";
+
+const GETTING_READY: &str = "Waiting for the Server to be ready…";
+
+/// What a readiness wait has seen the daemon do, and since when it was Joining (#3597). It
+/// says once that the daemon is starting while it hasn't answered, once that it is catching
+/// up when it answers Joining, and otherwise once that the Server isn't ready yet.
 #[derive(Debug, Default)]
 pub(crate) struct Joining {
     since: Option<tokio::time::Instant>,
     told: bool,
+    answered: bool,
+    said: bool,
+    said_catching_up: bool,
+}
+
+/// A readiness wait whose [`Joining`] says what the daemon is doing, in place of the wait's
+/// own notice.
+pub(crate) struct Quiet;
+
+impl crate::setup_retry::Observer for Quiet {
+    fn waiting(&self, _: &crate::setup_retry::Notice<'_>) {}
 }
 
 impl Joining {
-    fn seen(&mut self, phase: &LocalMachinePhase) {
+    /// One readiness attempt's result. When nothing was said yet, a retryable failure says
+    /// the daemon is starting if it hasn't answered, or that the Server isn't ready if it has.
+    pub(crate) fn attempted<T>(
+        &mut self,
+        attempt: Result<T, ConnectError>,
+    ) -> Result<T, ConnectError> {
+        if !self.said
+            && let Err(error) = &attempt
+            && error.is_start_retryable()
+        {
+            crate::ui::note(if self.answered {
+                GETTING_READY
+            } else {
+                STARTING.0
+            });
+            self.said = true;
+        }
+        attempt
+    }
+
+    pub(crate) fn seen(&mut self, phase: &LocalMachinePhase) {
+        self.answered = true;
         if *phase != LocalMachinePhase::Joining {
             self.since = None;
             return;
+        }
+        if !self.said_catching_up {
+            crate::ui::note(CATCHING_UP);
+            self.said = true;
+            self.said_catching_up = true;
         }
         let since = *self.since.get_or_insert_with(tokio::time::Instant::now);
         if !self.told && since.elapsed() >= JOINING_NOTICE_AFTER {

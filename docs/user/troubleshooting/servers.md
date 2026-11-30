@@ -590,6 +590,9 @@ joins.
    doesn't hold your cluster's key yet. It's used once a key holder is back online. Keep it running,
    and don't forget it. If the page stays this way while a server that holds the key is online,
    check the daemon logs on the server that answers: `sudo journalctl -u ployz -n 200`.
+7. If the page reads **Server needs upgrade**, a server runs a Ployz too old to show live status.
+   Your services keep running. Upgrade it over SSH with the command the page shows, then the rest
+   from Cloud.
 
 ## The CLI says a server runs 0.2 or 0.3.0-beta.6 and earlier
 
@@ -608,6 +611,16 @@ don't forget it. Read why in its logs with `sudo journalctl -u ployz -n 200`.
 answered but its cluster store wasn't running. If it was stopped, as by
 `docker stop ployz-corrosion`, Ployz starts it again within a few seconds, including while the
 daemon is still starting; try again then.
+
+## The CLI says a server needs an upgrade
+
+```text
+error: Server web-1 needs an upgrade: it doesn't serve ployz.runtime.changes.v1.
+```
+
+`ployz volume restore` and the `ployz trash` commands read the cluster from the server you connect
+through, and that server runs a Ployz too old to send it. Upgrade that server, or connect through
+one that's already upgraded.
 
 ## A server's cluster store was lost
 

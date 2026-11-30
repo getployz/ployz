@@ -2,8 +2,7 @@ use clap::ArgMatches;
 use ployz_core::{InspectRequest, MACHINE_START_WAIT, MachineName};
 
 use crate::enrollment::machine::{
-    Joining, STARTING, check_listed, connect_direct_within, machine_name_requested,
-    token_request_for,
+    Joining, Quiet, check_listed, connect_direct_within, machine_name_requested, token_request_for,
 };
 use crate::{
     connect::{Client, ConnectError},
@@ -68,15 +67,19 @@ pub(super) async fn wait_direct_participating(
     let mut joining = Joining::default();
     crate::setup_retry::run_expecting(
         &mut joining,
-        &crate::ui::WaitNotices,
+        &Quiet,
         &format!("Waiting for {} to participate", connection.shown()),
-        Some(STARTING),
+        None,
         MACHINE_START_WAIT,
         ConnectError::is_start_retryable,
         async |joining| {
-            let mut client = connect_direct(matches, connection).await?;
-            check_listed(&mut client, joining).await?;
-            Ok(client)
+            let attempt = async {
+                let mut client = connect_direct(matches, connection).await?;
+                check_listed(&mut client, joining).await?;
+                Ok(client)
+            }
+            .await;
+            joining.attempted(attempt)
         },
     )
     .await

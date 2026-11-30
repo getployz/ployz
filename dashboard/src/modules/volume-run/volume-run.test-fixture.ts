@@ -67,15 +67,16 @@ export const clusterShowing = (names: readonly string[] | null, others: readonly
     machines: [...names.map((name): OtherServer => ({ name, capabilities: PLACEMENT_VERBS })), ...others].map((server) => ({
       machine: { id: server.name.padEnd(32, "0"), name: server.name, runtime: { capabilities: server.capabilities } },
       storage: { state: server.storage ?? "pool" },
+      heard: "answered",
     })),
     volumes: [],
-    incomplete_ids: { machines: [] },
+    incomplete: [],
   };
   return asTestDouble<OrganizationRuntimeService>()({
     cancel: () => Effect.void,
     open: () => Effect.succeed(frame === null
       ? { status: "no_connection" as const }
-      : { status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ watchFirstFrame: () => Effect.succeed(frame) }) }),
+      : { status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ runtimeRows: () => Effect.succeed(frame) }) }),
   });
 };
 

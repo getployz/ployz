@@ -10,6 +10,8 @@ export type {
   GithubSource,
   JoinApproval,
   Passkey,
+  KeyMember,
+  PasskeyDeviceDraft,
   PasskeyJoinDraft,
   PayloadDigest,
   PreviewSummary,
@@ -47,6 +49,8 @@ import type {
   MachineDetails,
   Parent,
   Passkey,
+  KeyMember,
+  PasskeyDeviceDraft,
   PasskeyJoinDraft,
   PasskeyPublicKey,
   PlatformPurpose,
@@ -109,6 +113,21 @@ export function trashApprovalBody(terms: TrashTerms): string;
  * form, as the Servers check them. Throws an Error for a malformed join.
  */
 export function passkeyJoinStep(join: JoinApproval, operation: string, issuedAt: number, expiresAt: number): PasskeyJoinDraft;
+
+/**
+ * Trusting the Device `asked.key` on each of `asked.members`, as the one step of a bundle a passkey answers under
+ * `asked.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to answer, the step
+ * body each Server is handed with it, and the Device's full code taken from the key the step names, which the person
+ * compares with their terminal. Throws an Error for malformed input.
+ */
+export function passkeyDeviceStep(asked: {
+  cluster: string;
+  key: string;
+  members: readonly KeyMember[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyDeviceDraft;
 
 /**
  * One version of each of `asked.services` a person's passkey signs in one prompt: the bundle to answer, each step body

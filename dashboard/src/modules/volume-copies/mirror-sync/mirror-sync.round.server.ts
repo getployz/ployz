@@ -3,7 +3,7 @@ import type { CopyObservation } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { owners as allOwners, ownerOf } from "#/modules/config-store/store-lookup.server";
 import { type MirrorSyncAnswer, syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
-import { clusterRead, type ConnectedRuntimeClient, OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
+import { clusterRead, type ConnectedRuntimeClient, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { placementRefusalIn } from "#/modules/volume-placement/volume-placement.gates.server";
 import { ownedVolumes } from "#/modules/volume-placement/volume-placement.deploy.server";
 
@@ -34,7 +34,7 @@ const lookAtCluster = Effect.fn("MirrorSync.lookAtCluster")(function* (organizat
     Effect.catch((error) => Effect.logWarning("Mirror refresh could not observe the copies.", { organizationId, error }).pipe(Effect.as(NO_COPIES))),
   );
   if (copies.length === 0) return { copies, refusal: null };
-  const frame = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(
+  const frame = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(
     clusterRead,
     Effect.catch(() => Effect.succeed(null)),
   );

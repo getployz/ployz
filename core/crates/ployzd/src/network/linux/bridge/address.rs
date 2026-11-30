@@ -98,9 +98,10 @@ pub(crate) fn taken(containers: &[ContainerSummary]) -> BTreeSet<Ipv4Addr> {
 }
 
 /// The last address handed out in each part, so a freed address is reused last, once
-/// routes to the Container that held it are long gone.
+/// routes to the Container that held it are long gone, and the addresses handed to
+/// creates Docker hasn't answered yet, which no listing shows taken.
 #[derive(Debug, Default)]
-pub(crate) struct Handed(BTreeMap<AddressPart, Ipv4Addr>);
+pub(crate) struct Handed(BTreeMap<AddressPart, Ipv4Addr>, BTreeSet<Ipv4Addr>);
 
 impl Handed {
     /// A free address in `part`, noted as handed out: the first after the last one handed
@@ -112,10 +113,18 @@ impl Handed {
         part: AddressPart,
         taken: &BTreeSet<Ipv4Addr>,
     ) -> Result<Ipv4Addr, NoAddress> {
+        let taken = taken.union(&self.1).copied().collect();
         let address =
-            next(subnet, part, taken, self.0.get(&part).copied()).ok_or(NoAddress::Full(part))?;
+            next(subnet, part, &taken, self.0.get(&part).copied()).ok_or(NoAddress::Full(part))?;
         self.0.insert(part, address);
+        self.1.insert(address);
         Ok(address)
+    }
+
+    /// `address`'s create has been answered, so a listing shows it taken if Docker made
+    /// the Container.
+    pub(crate) fn settle(&mut self, address: Ipv4Addr) {
+        self.1.remove(&address);
     }
 }
 

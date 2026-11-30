@@ -76,7 +76,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-09 Approve a device on the first server
 - **Surface:** CLI
-- **Reach:** `ployz device approve --this-device --connect ssh://root@HOST` (one `--connect` per Server); or `ployz device request` on your computer, then on the Server `sudo ployz login` and `sudo ployz device approve CODE`
+- **Reach:** `ployz device approve --this-device --connect ssh://root@HOST` (one `--connect` per Server); or `ployz login` on your computer (a trusted passkey approves it on the page), or then on the Server `sudo ployz login` and `sudo ployz device approve CODE`
 - **Proof:** `ployz device ls` lists this computer's device; before approval `ployz deploy` of a Service with a Volume is refused naming `ployz.container.signed-version.v1`, after it succeeds; run on the Server's own terminal, `--this-device` refuses
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
@@ -220,7 +220,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-25 Request and approve a device
 - **Surface:** CLI
-- **Reach:** `ployz device request` (prints a 20-char code); from an approved device `ployz device approve <code> [--yes]`
+- **Reach:** `ployz login` (prints a 20-char code; a trusted passkey approves it on the sign-in page); from an approved device `ployz device approve <code> [--yes]`
 - **Proof:** approve shows Full access and asks; afterwards `ployz device ls` lists the device and `ployz exec <service> -- true` works from it; a 10-char code from an older CLI is refused; a key from Cloud that doesn't hash to the code is refused; a Server that was down didn't get the device (rerun approves it)
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-approval-binding

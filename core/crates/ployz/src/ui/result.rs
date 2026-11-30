@@ -928,7 +928,7 @@ mod tests {
         let status = ployz_core::rpc::hinted_status(
             tonic::Code::PermissionDenied,
             &std::io::Error::other("set_device needs Full access"),
-            serde_json::json!({ "capability": "set_device", "next": "ployz device request" }),
+            serde_json::json!({ "capability": "set_device", "next": "ployz login" }),
         );
         let error = crate::connect::TransportError::from(status).to_rpc_error();
         let gaps = Gaps::default().named([(machine_id, &name)]);
@@ -937,7 +937,7 @@ mod tests {
             gaps.warning(&MachineFailure { machine_id, error }, ROWS_MISSING),
             (
                 "machine-4 refused: set_device needs Full access.".to_owned(),
-                Some(Under::Next("ployz device request".to_owned()))
+                Some(Under::Next("ployz login".to_owned()))
             )
         );
 
