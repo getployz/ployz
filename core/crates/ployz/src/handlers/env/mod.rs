@@ -422,7 +422,10 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
 
 /// Refuse an unconfirmed `env rm`, naming what goes and the exact retry; and
 /// the same as a tree for the prompt.
-fn unconfirmed(inventory: Inventory, retry: crate::cli::Rerun) -> (Error, Tree) {
+fn unconfirmed(
+    inventory: Inventory,
+    retry: crate::cli::Rerun,
+) -> (impl FnOnce(crate::ui::Unasked) -> Error, Tree) {
     let loss = Tree::new(
         format!(
             "Removing Environment {}/{} deletes, for good:",
@@ -430,20 +433,23 @@ fn unconfirmed(inventory: Inventory, retry: crate::cli::Rerun) -> (Error, Tree) 
         ),
         inventory.branches(),
     );
-    let refusal = Error::detailed(
-        RpcErrorCode::ConfirmationRequired,
-        format!(
-            "Removing Environment {} deletes its configuration, history and every Service \
-             and Volume in it; this can't be undone. No changes made.",
-            inventory.environment.name
-        ),
-        json!({
-            "environment": inventory.environment,
-            "services": inventory.services,
-            "volumes": inventory.volumes,
-        }),
-    )
-    .hint(retry);
+    let refusal = move |why| {
+        Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "Removing Environment {} deletes its configuration, history and every Service \
+                 and Volume in it; this can't be undone. It needs its name typed, and {why}. \
+                 No changes made.",
+                inventory.environment.name
+            ),
+            json!({
+                "environment": inventory.environment,
+                "services": inventory.services,
+                "volumes": inventory.volumes,
+            }),
+        )
+        .hint(retry)
+    };
     (refusal, loss)
 }
 

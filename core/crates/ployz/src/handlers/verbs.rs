@@ -249,6 +249,13 @@ pub(crate) const DEBUG_LOCAL_RPC: Verb = Verb::internal(
     debug::local_rpc,
 );
 #[cfg(feature = "verify-faults")]
+pub(crate) const DEBUG_RUNTIME_ROWS: Verb = Verb::internal(
+    "debug runtime-rows",
+    Never,
+    debug::runtime_rows_command,
+    debug::runtime_rows,
+);
+#[cfg(feature = "verify-faults")]
 pub(crate) const DEBUG_VOLUME_RPC: Verb = Verb::internal(
     "debug volume-rpc",
     Never,
@@ -862,6 +869,8 @@ pub(crate) const VERBS: &[Verb] = &[
     CTX_USE,
     #[cfg(feature = "verify-faults")]
     DEBUG_LOCAL_RPC,
+    #[cfg(feature = "verify-faults")]
+    DEBUG_RUNTIME_ROWS,
     #[cfg(feature = "verify-faults")]
     DEBUG_VOLUME_RPC,
     DEPLOY,

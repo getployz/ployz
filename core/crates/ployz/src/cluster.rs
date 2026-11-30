@@ -17,10 +17,10 @@ use ployz_core::{
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
     NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
-    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeWatchFrame,
-    RuntimeWatchRequest, SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions,
-    StorageCapacity, TelemetryObservation, UnconfirmedDataLoss, VolumeInventory, VolumeRemoval,
-    VolumeRemovalOutcome, decode_runtime_watch_frame, derive_live_services, op,
+    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
+    RuntimeWatchFrame, RuntimeWatchRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
+    StopOptions, StorageCapacity, TelemetryObservation, UnconfirmedDataLoss, VolumeInventory,
+    VolumeRemoval, VolumeRemovalOutcome, decode_runtime_watch_frame, derive_live_services, op,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -396,6 +396,50 @@ impl Client {
         };
         decode_runtime_watch_frame(&frame)
             .map_err(|error| error_chain::rpc_error(RpcErrorCode::Internal, &error))
+    }
+
+    /// Open `ployz.runtime.changes.v1` on the entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the entry refuses the route or the stream cannot be opened.
+    pub(crate) async fn runtime_changes(&self) -> Result<Streaming<OpaquePayload>, RpcError> {
+        let payload = op::RuntimeChanges::into_request(RuntimeChangesRequest {})
+            .encode()
+            .map_err(|error| RpcError::from(ConnectError::from(error)))?;
+        self.open_stream::<op::RuntimeChanges>(None, tokio_stream::once(payload))
+            .await
+            .map_err(|error| error.to_rpc_error())
+    }
+
+    /// The Cluster as the entry's runtime rows show it once their snapshot is ready.
+    /// Only `ployz debug runtime-rows` reads it until the CLI moves off Runtime Watch.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the stream cannot be opened, ends before its snapshot is ready, or
+    /// breaks its own order.
+    #[cfg(feature = "verify-faults")]
+    pub(crate) async fn runtime_rows(&self) -> Result<ployz_core::RuntimeView, RpcError> {
+        let mut stream = self.runtime_changes().await?;
+        let mut rows = ployz_core::RuntimeRows::new();
+        while !rows.ready() {
+            let Some(payload) = stream
+                .message()
+                .await
+                .map_err(|status| TransportError::from_stream_status(status).to_rpc_error())?
+            else {
+                return Err(RpcError::unavailable(
+                    "Runtime changes ended before their snapshot was ready",
+                ));
+            };
+            let change = payload
+                .decode_json::<ployz_core::RuntimeChange>()
+                .map_err(|error| error_chain::rpc_error(RpcErrorCode::Internal, &error))?;
+            rows.apply(change)
+                .map_err(|error| error_chain::rpc_error(RpcErrorCode::Internal, &error))?;
+        }
+        Ok(rows.view().clone())
     }
 
     /// [`Self::send_path`] for an RPC of the catalog.
@@ -843,12 +887,23 @@ impl Client {
     /// call, including unary retries, is capped at 10 seconds and surfaces as
     /// deadline exceeded when that cap elapses.
     pub async fn machines(&mut self) -> Result<Vec<MachineObservation>, ConnectError> {
-        self.machine_list().await.map(|list| list.machines)
+        let request = ListMachinesRequest {
+            enrollment: ployz_core::ListedEnrollment::Omitted,
+        };
+        self.capped_list(request).await.map(|list| list.machines)
     }
 
     /// The entry Machine's listing of the Cluster, with the enrollment snapshot it carries.
     pub async fn machine_list(&mut self) -> Result<ployz_core::MachineList, ConnectError> {
-        match tokio::time::timeout(TARGET_RPC_TIMEOUT, self.machine_list_uncapped()).await {
+        self.capped_list(ListMachinesRequest::default()).await
+    }
+
+    async fn capped_list(
+        &mut self,
+        request: ListMachinesRequest,
+    ) -> Result<ployz_core::MachineList, ConnectError> {
+        let listed = self.call::<op::ListMachines>(request, Call::read());
+        match tokio::time::timeout(TARGET_RPC_TIMEOUT, listed).await {
             Ok(result) => result,
             Err(_) => Err(tonic::Status::deadline_exceeded("target Machine RPC timed out").into()),
         }
@@ -860,7 +915,7 @@ impl Client {
     pub(crate) async fn machine_list_uncapped(
         &mut self,
     ) -> Result<ployz_core::MachineList, ConnectError> {
-        self.call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        self.call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
             .await
     }
 
@@ -886,6 +941,36 @@ impl Client {
             failures: observed.failures,
             omissions: observed.omissions,
         }
+    }
+
+    /// Fill in each Machine's storage from the reading its row publishes, reachable or
+    /// not, and read it live only from Machines whose row carries none: a daemon that
+    /// predates the reading or hasn't taken one, or an older entry that drops it. Returns
+    /// the Machines that live read left without it.
+    pub(crate) async fn published_machine_storage(
+        &self,
+        machines: &mut [MachineObservation],
+    ) -> StorageGaps {
+        let mut unpublished = Vec::new();
+        for machine in machines.iter_mut() {
+            match machine.machine.runtime.storage {
+                Some(reading) => machine.storage = reading.storage,
+                None => unpublished.push(machine.clone()),
+            }
+        }
+        if unpublished.is_empty() {
+            return StorageGaps::default();
+        }
+        let gaps = self.observe_machine_storage(&mut unpublished).await;
+        for observed in unpublished {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.machine.id == observed.machine.id)
+            {
+                machine.storage = observed.storage;
+            }
+        }
+        gaps
     }
 
     /// Read the space under each reachable Machine's Docker root. A Machine that fails or is
@@ -1705,6 +1790,12 @@ impl StreamRpc for op::TailLogs {
 
 impl StreamRpc for op::RuntimeWatch {
     const PATH: &'static str = op::RuntimeWatch::PATH;
+    const CLIENT_STREAM: bool = false;
+    const GZIP: bool = true;
+}
+
+impl StreamRpc for op::RuntimeChanges {
+    const PATH: &'static str = op::RuntimeChanges::PATH;
     const CLIENT_STREAM: bool = false;
     const GZIP: bool = true;
 }

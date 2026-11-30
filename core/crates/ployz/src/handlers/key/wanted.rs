@@ -245,7 +245,7 @@ fn root_volume(
     })?;
     let unsigned = || {
         Error::conflict(format!(
-            "{service} in {namespace} has no deploy a person approved yet. Deploy it from a terminal first. Nothing changed."
+            "{service} in {namespace} has no deploy a person approved yet. Deploy it once on a Device, where you can answer y, first. Nothing changed."
         ))
     };
     let Some(Parent::Signed {

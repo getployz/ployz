@@ -1,7 +1,7 @@
 //! A person's yes to a command that destroys something, asked in their own terminal:
-//! y at the prompt, or `--yes` in a script. Agents and `PLOYZ_NO_PROMPT` get no
-//! prompt, so without `--yes` they are refused. Cloud never asks a person for a yes:
-//! what a Server checks, this Device's key signs.
+//! y at the prompt, or `--yes` in a script. CI, agents and `PLOYZ_NO_PROMPT` get no
+//! prompt, so without `--yes` they are refused, naming which stopped the question. Cloud
+//! never asks a person for a yes: what a Server checks, this Device's key signs.
 
 use clap::ArgMatches;
 use ployz_core::RpcErrorCode;
@@ -31,8 +31,8 @@ pub(crate) fn said(matches: &ArgMatches) -> bool {
 
 /// Go ahead once the person says yes to `question`, after `lines` say what it does.
 /// `nothing` is what prints when they say no, such as "Nothing removed.". Without
-/// `--yes` and with no terminal to ask in, it refuses with `confirmation_required`,
-/// naming `retry` with `--yes`.
+/// `--yes` in a run that can't ask, it refuses with `confirmation_required`, naming why
+/// and `retry` with `--yes`.
 pub(crate) fn ask(
     matches: &ArgMatches,
     lines: &[String],
@@ -50,10 +50,10 @@ pub(crate) fn ask(
     }
     ui::confirm(
         question,
-        || {
+        |why| {
             Failure::detailed(
                 RpcErrorCode::ConfirmationRequired,
-                format!("{} {nothing}", unasked(question)),
+                format!("{} {nothing}", unasked(question, why)),
                 json!({ "asked": question, "does": lines }),
             )
             .hint(retry.without("approval").switch("yes"))
@@ -62,9 +62,13 @@ pub(crate) fn ask(
     )
 }
 
-/// `Release Volume pg?` as the sentence a refusal opens with: `Release Volume pg needs your yes.`
-fn unasked(question: &str) -> String {
-    format!("{} needs your yes.", question.trim_end_matches('?'))
+/// `Release Volume pg?` as the sentence a refusal opens with: `Release Volume pg needs
+/// your yes, and there's no terminal to ask in.`
+fn unasked(question: &str, why: ui::Unasked) -> String {
+    format!(
+        "{} needs your yes, and {why}.",
+        question.trim_end_matches('?')
+    )
 }
 
 /// `#5`, `#5 and #6`, `#5, #6 and #7`; None for no Deployments.

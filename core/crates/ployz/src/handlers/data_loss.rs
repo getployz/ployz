@@ -52,7 +52,7 @@ pub(super) fn confirm_removal(
     observed: &ObservedDataLoss,
     typed: Typed<'_>,
     labels: &VolumeLabels,
-    refusal: impl FnOnce(Rerun) -> Error,
+    refusal: impl FnOnce(Rerun, ui::Unasked) -> Error,
 ) -> Result<(DataLossConfirmation, Rerun), Error> {
     let Typed { server, word } = typed;
     let leaf = leaf_matches(root);
@@ -75,7 +75,11 @@ pub(super) fn confirm_removal(
         if ui::can_prompt() {
             ui::note_inline(loss(observed, labels, server, removed_through));
         }
-        ui::confirm_name(word, || refusal(retry), "Cancelled. Nothing was removed.")?;
+        ui::confirm_name(
+            word,
+            |why| refusal(retry, why),
+            "Cancelled. Nothing was removed.",
+        )?;
     }
     Ok((request.accept()?, request.accepting()))
 }

@@ -32,6 +32,7 @@ use crate::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     route_acks::{Ackers, routed},
+    runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     runtime_watch::{RuntimeWatch, RuntimeWatchStream},
     sealed_env::SealedRecord,
 };
@@ -42,12 +43,15 @@ pub struct MachineService {
     ingest: Arc<ImageIngest>,
     machine_api_port: u16,
     runtime_watch: Arc<RuntimeWatch>,
+    runtime_changes: Arc<RuntimeChanges>,
     pub(crate) builds: Arc<crate::build::Runner>,
     pub(crate) grants: Arc<crate::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
+    /// The daemon's shared Machines view, which ListMachines answers from.
+    pub(crate) machines: Option<crate::corrosion::MachineView>,
     /// GitHub as a test fixes it, in place of `api.github.com` and its issuer.
     #[cfg(test)]
     pub(crate) github: Option<Arc<crate::machine::local_machine::rule_grant::FixedGithub>>,
@@ -97,11 +101,13 @@ impl MachineService {
             ingest: ImageIngest::new(None, None),
             machine_api_port: MACHINE_API_PORT,
             runtime_watch: Arc::default(),
+            runtime_changes: Arc::default(),
             builds: crate::build::Runner::new(Default::default(), Default::default())
                 .expect("default Build policy"),
             grants: Arc::default(),
             endpoint_chooser: None,
             paths: crate::network::PathBook::default(),
+            machines: None,
             #[cfg(test)]
             github: None,
             published_routes: tokio::sync::watch::channel(
@@ -310,6 +316,7 @@ impl MachineRpc for MachineService {
     type BuildFreeStream = RpcStream;
     type TailLogsStream = RpcStream;
     type RuntimeWatchStream = RuntimeWatchStream;
+    type RuntimeChangesStream = RuntimeChangesStream;
 
     pass_through! {
         enroll,
@@ -409,17 +416,26 @@ impl MachineRpc for MachineService {
 
     async fn list_machines(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        expect::<op::ListMachines>(request)?;
-        finish(local.list_machines().await.map(|mut list| {
-            for machine in &mut list.machines {
-                machine.path = self.paths.get(&machine.machine.id);
-                machine.wireguard = self.paths.wireguard(&machine.machine.id);
-                if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
-                    machine.rtt = Some(rtt);
-                }
-            }
-            list
-        }))
+        let request = expect::<op::ListMachines>(request)?;
+        let viewed = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current);
+        finish(
+            local
+                .list_machines(viewed, request.enrollment)
+                .await
+                .map(|mut list| {
+                    for machine in &mut list.machines {
+                        machine.path = self.paths.get(&machine.machine.id);
+                        machine.wireguard = self.paths.wireguard(&machine.machine.id);
+                        if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
+                            machine.rtt = Some(rtt);
+                        }
+                    }
+                    list
+                }),
+        )
     }
 
     async fn list_containers(&self, request: Request<OpaquePayload>) -> Answer {
@@ -734,6 +750,30 @@ impl MachineRpc for MachineService {
         let stream = self
             .runtime_watch
             .subscribe(store, self.local.clone(), self.paths.clone(), entry_id)
+            .await
+            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))?;
+        Ok(Response::new(stream))
+    }
+
+    async fn runtime_changes(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<Self::RuntimeChangesStream>, Status> {
+        op::RuntimeChanges::from_request_body(request_body(request)?).map_err(invalid_request)?;
+        let store = self
+            .ready_replicated()
+            .map_err(|error| Status::unavailable(error.message))?
+            .clone();
+        let entry_id = self.local_record().id();
+        let stream = self
+            .runtime_changes
+            .subscribe(
+                store,
+                self.machines.clone(),
+                self.local.clone(),
+                self.paths.clone(),
+                entry_id,
+            )
             .await
             .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))

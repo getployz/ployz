@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use ployz_core::{
-    ContainerId, DeployWarning, InPlaceChange, MachineId, ObservationKind, QualifiedService,
+    ContainerId, DeployWarning, InPlaceChange, MachineId, MachineName, ObservationKind,
+    QualifiedService,
 };
 use ployz_store::{DeploymentId, RowPhase};
 use unicode_segmentation::UnicodeSegmentation;
@@ -87,6 +88,8 @@ pub(crate) struct GraphService {
     pub in_place_change: InPlaceChange,
     /// Servers stopping or removing an old Container.
     pub draining: usize,
+    /// Servers that took a copy out and start none, as when the Service leaves a Server.
+    pub retired: usize,
     pub work: Work,
     /// Servers the Service runs on once this Deploy completed it, kept copies included;
     /// until then, and for a removal, the Servers the Deploy works on.
@@ -176,6 +179,16 @@ impl GraphService {
                 self.total - self.in_place,
                 self.in_place_ready,
                 self.in_place
+            )
+        } else if *state == State::Completed && self.retired > 0 {
+            let servers = if self.retired == 1 {
+                "server"
+            } else {
+                "servers"
+            };
+            format!(
+                "{word} {}/{}, removed from {} other {servers}",
+                self.ready, self.total, self.retired
             )
         } else {
             format!("{word} {}/{}", self.ready, self.total)
@@ -501,6 +514,7 @@ fn drive(
     let interval = if interactive { REDRAW } else { HEARTBEAT };
     let mut deadline = inbox.now() + interval;
     let mut notices_printed = NoticeHistory::default();
+    stream_phases(None, &frame);
     if !interactive && changes(writer, None, &frame, color, false, &notices_printed).is_ok() {
         record_named_details(&frame, &mut notices_printed);
     }
@@ -536,6 +550,7 @@ fn drive(
                             record_named_details(&next, &mut notices_printed);
                         }
                     }
+                    stream_phases(Some(&frame), &next);
                     if !same_run {
                         backend.clear();
                     }
@@ -557,6 +572,7 @@ fn drive(
                     Backend::Plain => None,
                 };
                 drop(backend);
+                stream_phases(Some(&frame), &final_frame);
                 let same_run = frame.run == final_frame.run;
                 let _ = flush_deferred(
                     writer,
@@ -694,31 +710,62 @@ fn paint(text: &str, tone: Tone, color: bool) -> String {
 fn word(row: &Row, frame: &Frame) -> String {
     match &row.subject {
         Subject::Service(graph) => {
-            let left = left_running(row, frame);
-            let unchecked = unchecked(row, frame, &left);
-            if left.is_empty() && unchecked.is_empty() {
-                graph.word(&row.state)
-            } else if graph.work == Work::Remove {
-                // A removal counts the copies it could not reach among the Service's,
-                // and says why each stays, once per reason. A Server it could not
-                // check at all may hold a copy it never saw.
-                let mut why: BTreeSet<String> = left.values().map(ToString::to_string).collect();
-                why.extend(unchecked.into_iter().map(|machine| {
-                    format!("couldn't check {machine}, the next full deploy removes any copy there")
-                }));
-                format!(
-                    "removed {}/{}; {}",
-                    graph.ready,
-                    graph.total + left.len(),
-                    why.into_iter().collect::<Vec<_>>().join("; ")
-                )
-            } else {
-                format!("{}, {} left running", graph.word(&row.state), left.len())
+            let word = service_word(row, frame, graph);
+            match moved_off(graph, frame) {
+                Some((skipped, started_on)) if row.state == State::Completed => format!(
+                    "{word}; {skipped} skipped, copies started on {started_on}, any copy on {skipped} still answers"
+                ),
+                _ => word,
             }
         }
         Subject::ServiceOnServer { .. } | Subject::Unlocated(_) | Subject::Node { .. } => {
             row.state.word().to_owned()
         }
+    }
+}
+
+/// The Servers a Service's copies moved off because this Deploy skipped them, and the
+/// Servers its new copies started on instead, each joined for a row.
+fn moved_off(graph: &GraphService, frame: &Frame) -> Option<(String, String)> {
+    let mut skipped = BTreeSet::new();
+    let mut started = BTreeSet::new();
+    for warning in &frame.notices {
+        if let DeployWarning::MovedOff {
+            service,
+            machine,
+            started_on,
+        } = warning
+            && *service == graph.service
+        {
+            skipped.insert(machine.as_str());
+            started.extend(started_on.iter().map(MachineName::as_str));
+        }
+    }
+    let join = |names: BTreeSet<&str>| names.into_iter().collect::<Vec<_>>().join(", ");
+    (!skipped.is_empty()).then(|| (join(skipped), join(started)))
+}
+
+fn service_word(row: &Row, frame: &Frame, graph: &GraphService) -> String {
+    let left = left_running(row, frame);
+    let unchecked = unchecked(row, frame, &left);
+    if left.is_empty() && unchecked.is_empty() {
+        graph.word(&row.state)
+    } else if graph.work == Work::Remove {
+        // A removal counts the copies it could not reach among the Service's,
+        // and says why each stays, once per reason. A Server it could not
+        // check at all may hold a copy it never saw.
+        let mut why: BTreeSet<String> = left.values().map(ToString::to_string).collect();
+        why.extend(unchecked.into_iter().map(|machine| {
+            format!("couldn't check {machine}, the next full deploy removes any copy there")
+        }));
+        format!(
+            "removed {}/{}; {}",
+            graph.ready,
+            graph.total + left.len(),
+            why.into_iter().collect::<Vec<_>>().join("; ")
+        )
+    } else {
+        format!("{}, {} left running", graph.word(&row.state), left.len())
     }
 }
 
@@ -782,14 +829,23 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ImagePortMismatch { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::MovedOff { .. }
             | DeployWarning::NotInStore { .. } => None,
         })
         .filter(|machine| !named.contains(machine.as_str()))
         .collect()
 }
 
+/// A completed Service that left a copy running, or whose copies moved off a skipped
+/// Server, where an old copy may still answer: it ends with `!`, not a check mark.
+fn left_a_copy(row: &Row, frame: &Frame) -> bool {
+    let moved =
+        matches!(&row.subject, Subject::Service(graph) if moved_off(graph, frame).is_some());
+    !left_running(row, frame).is_empty() || (moved && row.state == State::Completed)
+}
+
 fn tone(row: &Row, frame: &Frame) -> Tone {
-    if !left_running(row, frame).is_empty() {
+    if left_a_copy(row, frame) {
         Tone::Change
     } else {
         row.state.tone()
@@ -802,7 +858,7 @@ fn row_text(row: &Row, frame: &Frame, tick: usize, width: usize) -> String {
         Subject::ServiceOnServer { .. } | Subject::Unlocated(_) | Subject::Node { .. } => None,
     }
     .unwrap_or_else(|| {
-        if !left_running(row, frame).is_empty() {
+        if left_a_copy(row, frame) {
             "!"
         } else {
             mark(&row.state, tick)
@@ -1065,6 +1121,73 @@ fn changes(
     writer.flush()
 }
 
+/// The `--json` events for each row whose phase or detail changed since `previous`, in the
+/// words the line-by-line progress uses: a `service` event for a Service, on a Server when
+/// the row is one, and a `node` event for a Volume or Config.
+fn phases(previous: Option<&Frame>, frame: &Frame) -> Vec<(&'static str, serde_json::Value)> {
+    let previous = previous.filter(|previous| previous.run == frame.run);
+    let deployment = match &frame.run {
+        Run::Stored(id) => Some(id),
+        Run::CatchUp(_) => None,
+    };
+    let mut events = Vec::new();
+    for row in &frame.rows {
+        let phase = word(row, frame);
+        let unchanged = previous.is_some_and(|previous| {
+            previous.rows.iter().any(|old| {
+                old.subject.same_identity(&row.subject)
+                    && old.detail == row.detail
+                    && word(old, previous) == phase
+            })
+        });
+        if unchanged {
+            continue;
+        }
+        let mut fields = serde_json::Map::new();
+        let name = match &row.subject {
+            Subject::ServiceOnServer {
+                service, server, ..
+            } => {
+                fields.insert("service".into(), service_label(service, frame).into());
+                fields.insert("server".into(), server.as_str().into());
+                "service"
+            }
+            Subject::Service(graph) => {
+                fields.insert(
+                    "service".into(),
+                    service_label(&graph.service, frame).into(),
+                );
+                "service"
+            }
+            Subject::Unlocated(service) => {
+                fields.insert("service".into(), service_label(service, frame).into());
+                "service"
+            }
+            Subject::Node { name, .. } => {
+                fields.insert("node".into(), name.as_str().into());
+                "node"
+            }
+        };
+        fields.insert("phase".into(), phase.into());
+        if let Some(detail) = &row.detail {
+            fields.insert("detail".into(), detail.as_str().into());
+        }
+        if let Some(deployment) = deployment {
+            fields.insert("deployment".into(), deployment.to_string().into());
+        }
+        events.push((name, serde_json::Value::Object(fields)));
+    }
+    events
+}
+
+fn stream_phases(previous: Option<&Frame>, frame: &Frame) {
+    if super::json() {
+        for (name, fields) in phases(previous, frame) {
+            super::event(name, fields);
+        }
+    }
+}
+
 fn unqualified_machine(warning: &DeployWarning) -> Option<MachineId> {
     if let DeployWarning::ObservationFailed {
         machine_id,
@@ -1188,6 +1311,10 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     .find(|(id, _)| id == machine_id)
             });
             let Some((id, gap)) = observation else {
+                // Its Service's row says it.
+                if matches!(warning, DeployWarning::MovedOff { .. }) {
+                    return None;
+                }
                 return (!already_printed(warning, printed)
                     && (settled
                         || !matches!(
@@ -1237,6 +1364,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::LeftRunning { .. }
                     | DeployWarning::CleanupUnconfirmed { .. }
                     | DeployWarning::MixedAfterReturn { .. }
+                    | DeployWarning::MovedOff { .. }
                     | DeployWarning::NotInStore { .. } => None,
                 })
                 .collect::<BTreeSet<_>>();

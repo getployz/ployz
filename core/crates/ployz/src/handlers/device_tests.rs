@@ -480,7 +480,10 @@ fn each_device_command_parses_and_reaches_its_connection() {
     assert_eq!(refused.code, RpcErrorCode::ConfirmationRequired);
     assert_eq!(
         refused.message,
-        format!("Approving device {check} needs confirmation. Nothing changed.")
+        format!(
+            "Approving device {check} needs your yes, and there's no terminal to ask in. \
+             Nothing changed."
+        )
     );
 
     let by_name = crate::cli::command()

@@ -263,7 +263,10 @@ async fn an_image_service_deploys_through_the_hidden_store() {
 /// Whether a Server holds Docker Volume `name`.
 async fn held(client: &mut ployz::connect::Client, name: &str) -> bool {
     let machines = client
-        .call::<ployz_core::op::ListMachines>(ployz_core::ListMachinesRequest {}, Call::read())
+        .call::<ployz_core::op::ListMachines>(
+            ployz_core::ListMachinesRequest::default(),
+            Call::read(),
+        )
         .await
         .unwrap()
         .machines;

@@ -720,7 +720,13 @@ async fn a_stop_first_deploy_records_when_the_new_copy_switched() {
     .expect("stop-first deploy finishes")
     .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let view: ployz_store::DeploymentView = serde_json::from_slice(&output.stdout).unwrap();
+    let view: ployz_store::DeploymentView = serde_json::from_str(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default(),
+    )
+    .unwrap();
     let end = |name| {
         view.steps
             .iter()

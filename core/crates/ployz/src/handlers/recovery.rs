@@ -286,10 +286,12 @@ fn read_code(matches: &ArgMatches, stdin: impl Read) -> Result<RecoveryCode, Err
     } else {
         ui::secret(
             "Recovery code",
-            || {
+            |why| {
                 Error::coded(
                     RpcErrorCode::Unauthenticated,
-                    "No terminal to ask for the recovery code. Pipe it with --code-stdin.",
+                    format!(
+                        "Ployz can't ask for the recovery code, as {why}. Pipe it with --code-stdin."
+                    ),
                 )
             },
             "Cancelled. Nothing was recovered.",

@@ -15,12 +15,7 @@ import { grantUsable } from "#/modules/identity/session-agents.server";
 import { bearerToken } from "#/server/bearer";
 import { Database } from "#/server/database.server";
 import { Forbidden, RateLimited, Unauthorized } from "#/server/public-error";
-import {
-  admitWithinWindows,
-  forgetRateEvent,
-  rateLimitAddress,
-  type RateWindow,
-} from "#/server/rate-limit.server";
+import { rateLimitAddress, rateLimitWait, recordRateEvent, type RateWindow } from "#/server/rate-limit.server";
 import { ClientAddress } from "#/server/client-ip";
 import { checkedNow } from "#/db/tables";
 
@@ -36,24 +31,21 @@ export const FAILED_AUTHENTICATION_WINDOWS: ReadonlyArray<RateWindow> = [
  * member there. Anything else is refused. The session must come in the Authorization header, as the CLI sends it:
  * a cookie is what a browser attaches to a cross-site request on its own, so it authenticates nothing here.
  * An address over its failed-authentication limit waits whatever it presents, so a guess can't land while it does.
- * Each attempt holds a place in the limit while it is checked, so a burst can't all be checked at once; only a
- * failure keeps it, even when the attempt is interrupted.
+ * Only a refusal counts: requests in flight hold nothing, so any number of good ones can be checked at once.
  */
 export const resolveCaller = Effect.fn("Identity.resolveCaller")(function* (headers: Headers) {
   const address = yield* ClientAddress;
   if (address === null) return yield* callerOf(headers);
-  return yield* Effect.acquireUseRelease(
-    admitWithinWindows(`failed-auth:${rateLimitAddress(address)}`, FAILED_AUTHENTICATION_WINDOWS),
-    (admission) => Effect.gen(function* () {
-      if (admission.admitted) return yield* callerOf(headers);
-      return yield* new RateLimited({
-        message: `Too many failed sign-ins from this address. Try again in ${waitOf(admission.retryAfterSeconds)}.`,
-        userFacing: true,
-        retryAfterSeconds: admission.retryAfterSeconds,
-      });
-    }),
-    (admission, exit) => admission.admitted && !refused(exit) ? forgetRateEvent(admission.event) : Effect.void,
-  );
+  const key = `failed-auth:${rateLimitAddress(address)}`;
+  const retryAfterSeconds = yield* rateLimitWait(key, FAILED_AUTHENTICATION_WINDOWS);
+  if (retryAfterSeconds > 0) {
+    return yield* new RateLimited({
+      message: `Too many failed sign-ins from this address. Try again in ${waitOf(retryAfterSeconds)}.`,
+      userFacing: true,
+      retryAfterSeconds,
+    });
+  }
+  return yield* callerOf(headers).pipe(Effect.onExit((exit) => refused(exit) ? recordRateEvent(key) : Effect.void));
 });
 
 const refused = (exit: Exit.Exit<unknown, unknown>) =>

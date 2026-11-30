@@ -603,6 +603,7 @@ async fn preview_includes_dns_warnings() {
             | DeployWarning::ObserverRelativeHostnameConflict
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }
+            | DeployWarning::MovedOff { .. }
             | DeployWarning::NotInStore { .. } => false,
         }),
         "DNS warning must match the CLI body: {:?}",

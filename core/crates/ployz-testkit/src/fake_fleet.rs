@@ -1594,6 +1594,7 @@ macro_rules! fleet_service {
             type BuildFreeStream = FrameStream;
             type TailLogsStream = FrameStream;
             type RuntimeWatchStream = FrameStream;
+            type RuntimeChangesStream = FrameStream;
 
             $(
                 async fn $unary_method(

@@ -227,6 +227,13 @@ fn serve(
     ))
 }
 
+/// The `--json` result: the last line of stdout, after the events.
+fn result(output: &Output) -> Value {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let last = stdout.lines().last().unwrap_or_default();
+    serde_json::from_str(last).unwrap_or_else(|error| panic!("{error}: {stdout}"))
+}
+
 fn run(replies: Vec<Reply>) -> (Output, Vec<Value>) {
     let root = tempfile::tempdir().unwrap();
     run_at(replies, root.path())
@@ -413,7 +420,7 @@ fn cloud_replacement_resets_event_dedup_without_changing_the_ndjson_shape() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(result.get("number"), Some(&json!(8)));
     assert_eq!(
         events,
@@ -472,7 +479,7 @@ fn deploy_reports_a_server_gap_once_and_keeps_json_warnings() {
     assert!(!stderr.contains("observation omitted"), "{stderr}");
     assert!(!stderr.contains(machine_id.as_str()), "{stderr}");
     assert!(stderr.contains("If machine-2 restarts"), "{stderr}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(
         result.pointer("/warnings"),
         Some(
@@ -509,7 +516,7 @@ fn cloud_interrupt_during_follow_wait_exits_without_another_read_or_remote_cance
             elapsed < Duration::from_millis(500),
             "wait interruption took {elapsed:?}"
         );
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result: Value = result(&output);
         assert_eq!(result.get("number"), Some(&json!(7)));
         assert_eq!(result.get("status"), Some(&json!("running")));
         assert_eq!(events, vec![event(7, "running")]);
@@ -542,7 +549,7 @@ fn cloud_interrupt_preserves_last_known_result_over_a_late_read_error() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result: Value = result(&output);
         assert_eq!(result.get("number"), Some(&json!(7)));
         assert_eq!(
             result.get("status"),
@@ -568,7 +575,7 @@ fn cloud_interrupt_before_wait_keeps_successful_read_evidence() {
         replies.push(late);
         let (output, events) = run(replies);
         assert_eq!(output.status.code(), Some(130), "{output:?}");
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result: Value = result(&output);
         assert_eq!(result.get("status"), Some(&json!("running")));
         let mut expected = Vec::new();
         if !first_read {
@@ -585,7 +592,7 @@ fn cloud_interrupt_before_wait_keeps_successful_read_evidence() {
         late,
     ]);
     assert_eq!(output.status.code(), Some(130), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(result.get("number"), Some(&json!(7)));
     assert_eq!(result.get("status"), Some(&json!("superseded")));
     assert!(events.is_empty());
@@ -601,7 +608,7 @@ fn cloud_completion_racing_interrupt_keeps_terminal_result_and_exit_130() {
         terminal,
     ]);
     assert_eq!(output.status.code(), Some(130));
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(result.get("status"), Some(&json!("applied")));
     assert_eq!(
         events.last().unwrap().get("status"),
@@ -625,7 +632,7 @@ fn cloud_failure_recovery_keeps_selected_config_and_actual_runtime_identity() {
     .unwrap();
     let (output, events) = run_at(vec![admitted(), reply], root.path());
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(result.get("status"), Some(&json!("failed")));
     assert_eq!(result.get("nodes"), failed.get("nodes"));
     assert_eq!(events.len(), 1);
@@ -712,8 +719,9 @@ fn failure(output: &Output) -> Value {
     } else {
         &output.stdout
     };
-    serde_json::from_slice::<Value>(printed)
-        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(printed)))
+    let printed = String::from_utf8_lossy(printed);
+    serde_json::from_str::<Value>(printed.lines().last().unwrap_or_default())
+        .unwrap_or_else(|error| panic!("{error}: {printed}"))
         .get("error")
         .cloned()
         .unwrap_or_else(|| panic!("{output:?}"))
@@ -985,7 +993,7 @@ fn superseded_by(newer: &DeploymentView, candidate: Reply, follows: bool) -> Out
 
 fn ended_superseded(output: &Output) {
     assert_eq!(output.status.code(), Some(3), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(output);
     assert_eq!(result.get("number"), Some(&json!(7)), "{result}");
     assert_eq!(result.get("status"), Some(&json!("superseded")), "{result}");
 }
@@ -1004,7 +1012,7 @@ fn a_superseded_narrowed_deploy_follows_a_newer_one_that_ships_its_service_by_re
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = result(&output);
     assert_eq!(result.get("number"), Some(&json!(8)), "{result}");
     assert_eq!(result.get("status"), Some(&json!("applied")), "{result}");
 }

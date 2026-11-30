@@ -1,37 +1,131 @@
-//! Questions put to a person. Only Interactive mode with a terminal on stdin
-//! asks; anywhere else a prompt returns its refusal, which names the flag
-//! that answers it. A declined prompt says what did not happen and exits 130.
+//! Questions put to a person, on the terminal this run belongs to (`/dev/tty`), whatever
+//! stdin, stdout and stderr are and whatever the mode, so `--json` keeps stdout to its
+//! result and `TERM=dumb` still asks. A run nobody attends asks nothing: a prompt then
+//! returns its refusal, which names the flag that answers it and the [`Unasked`] reason.
+//! A declined prompt says what did not happen and exits 130.
 
-use std::io::{self, IsTerminal as _};
+use std::fmt;
+use std::fs::File;
+use std::io;
 use std::os::fd::{AsFd as _, BorrowedFd};
+use std::sync::OnceLock;
 
+use console::Term;
 use dialoguer::{Confirm, Input, Select};
 use rustix::termios::{self, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
 
-use super::{Mode, mask, mode, stream::terminal};
+use super::mask;
 use crate::failure::Failure;
 
-/// Whether this run may ask: Interactive mode and a terminal to read from.
+/// Why this run asks nobody, as the clause each refusal that wanted to ask names it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unasked {
+    /// `/dev/tty` didn't open, or this run is a background job on it.
+    NoTerminal,
+    Ci,
+    NoPrompt,
+    /// A coding agent drives this run, by the name it was detected by.
+    Agent(&'static str),
+}
+
+impl Unasked {
+    /// Why a run asks nobody, or `None` when it can ask. `terminal` is read only when
+    /// nothing else stops the question. TERM and `--json` play no part.
+    fn of(
+        no_prompt: bool,
+        ci: bool,
+        agent: Option<&'static str>,
+        terminal: impl FnOnce() -> bool,
+    ) -> Option<Self> {
+        if no_prompt {
+            Some(Self::NoPrompt)
+        } else if ci {
+            Some(Self::Ci)
+        } else if let Some(agent) = agent {
+            Some(Self::Agent(agent))
+        } else if terminal() {
+            None
+        } else {
+            Some(Self::NoTerminal)
+        }
+    }
+}
+
+impl fmt::Display for Unasked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoTerminal => f.write_str("there's no terminal to ask in"),
+            Self::Ci => f.write_str("nothing prompts while CI is set"),
+            Self::NoPrompt => f.write_str("nothing prompts while PLOYZ_NO_PROMPT is set"),
+            Self::Agent(agent) => write!(f, "nothing prompts under a coding agent ({agent})"),
+        }
+    }
+}
+
+// Process config: decided before dispatch. Until then, and in tests, nothing asks.
+static UNASKED: OnceLock<Option<Unasked>> = OnceLock::new();
+
+/// Decide once, before dispatch, whether this run can ask.
+pub(super) fn settle() {
+    let _ = UNASKED.set(Unasked::of(
+        super::mode::no_prompt(),
+        std::env::var_os("CI").is_some(),
+        crate::agent_call::agent_name(),
+        || tty().is_ok(),
+    ));
+}
+
+/// Why this run can't ask, or `None` when it can.
+#[must_use]
+pub(crate) fn unasked() -> Option<Unasked> {
+    UNASKED.get().copied().unwrap_or(Some(Unasked::NoTerminal))
+}
+
+/// Whether this run may ask.
 #[must_use]
 pub(crate) fn can_prompt() -> bool {
-    mode() == Mode::Interactive && io::stdin().is_terminal()
+    unasked().is_none()
+}
+
+/// The terminal this run belongs to, when it runs in the terminal's foreground: a
+/// background job reading it would only stop.
+fn tty() -> io::Result<File> {
+    let tty = File::options().read(true).write(true).open("/dev/tty")?;
+    if termios::tcgetpgrp(&tty)? != rustix::process::getpgrp() {
+        return Err(io::Error::other(
+            "this run is in the background of its terminal",
+        ));
+    }
+    Ok(tty)
+}
+
+/// The terminal to ask on, or the refusal naming why this run can't ask.
+fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
+    match unasked() {
+        Some(why) => Err(refusal(why)),
+        None => Ok(tty()?),
+    }
+}
+
+/// `tty` as dialoguer's terminal. It reads keys from stdin when that is a terminal, and
+/// from `/dev/tty` otherwise.
+fn terminal(tty: File) -> io::Result<Term> {
+    Ok(Term::read_write_pair(tty.try_clone()?, tty))
 }
 
 /// Ask for `name` to be typed. Anything else, an empty answer or Ctrl-C
 /// declines, printing `declined`.
 pub(crate) fn confirm_name(
     name: &str,
-    refusal: impl FnOnce() -> Failure,
+    refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<(), Failure> {
-    if !can_prompt() {
-        return Err(refusal());
-    }
-    let answer = ask(|| {
+    let term = terminal(asking(refusal)?)?;
+    let answer = ask(&term, |term| {
         Input::<String>::new()
             .with_prompt(mask(&format!("Type {name} to continue")))
             .allow_empty(true)
-            .interact_text_on(&terminal())
+            .interact_text_on(term)
             .map(Some)
     })?;
     if answer.as_deref().map(str::trim) == Some(name) {
@@ -44,17 +138,15 @@ pub(crate) fn confirm_name(
 /// Ask a yes/no question that defaults to no.
 pub(crate) fn confirm(
     question: &str,
-    refusal: impl FnOnce() -> Failure,
+    refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<(), Failure> {
-    if !can_prompt() {
-        return Err(refusal());
-    }
-    let answer = ask(|| {
+    let term = terminal(asking(refusal)?)?;
+    let answer = ask(&term, |term| {
         Confirm::new()
             .with_prompt(mask(question))
             .default(false)
-            .interact_on_opt(&terminal())
+            .interact_on_opt(term)
     })?;
     if answer == Some(true) {
         Ok(())
@@ -66,13 +158,11 @@ pub(crate) fn confirm(
 pub(crate) fn input<T, E: std::fmt::Display>(
     question: &str,
     parse: impl Fn(&str) -> Result<T, E>,
-    refusal: impl FnOnce() -> Failure,
+    refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<T, Failure> {
-    if !can_prompt() {
-        return Err(refusal());
-    }
-    let typed = ask(|| {
+    let term = terminal(asking(refusal)?)?;
+    let typed = ask(&term, |term| {
         Input::<String>::new()
             .with_prompt(mask(question))
             .validate_with(|typed: &String| {
@@ -80,7 +170,7 @@ pub(crate) fn input<T, E: std::fmt::Display>(
                     .map(drop)
                     .map_err(|error| mask(&error.to_string()).into_owned())
             })
-            .interact_text_on(&terminal())
+            .interact_text_on(term)
             .map(Some)
     })?
     .ok_or_else(|| decline(declined))?;
@@ -94,13 +184,11 @@ pub(crate) fn select<T: ToString>(
     title: &str,
     items: &[T],
     default: usize,
-    refusal: impl FnOnce() -> Failure,
+    refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<usize, Failure> {
-    if !can_prompt() {
-        return Err(refusal());
-    }
-    ask(|| {
+    let term = terminal(asking(refusal)?)?;
+    ask(&term, |term| {
         Select::new()
             .with_prompt(mask(title))
             .items(
@@ -109,7 +197,7 @@ pub(crate) fn select<T: ToString>(
                     .map(|item| mask(&item.to_string()).into_owned()),
             )
             .default(default)
-            .interact_on_opt(&terminal())
+            .interact_on_opt(term)
     })?
     .ok_or_else(|| decline(declined))
 }
@@ -118,14 +206,12 @@ pub(crate) fn select<T: ToString>(
 /// declines; an empty line asks again, and a paste of more than one line is refused, never cut short.
 pub(crate) fn secret(
     question: &str,
-    refusal: impl FnOnce() -> Failure,
+    refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<String, Failure> {
-    if !can_prompt() {
-        return Err(refusal());
-    }
+    let tty = asking(refusal)?;
     loop {
-        match crate::cancellation::while_prompting(|| hidden_line(question))?? {
+        match crate::cancellation::while_prompting(|| hidden_line(&tty, question))?? {
             Typed::Line(line) if line.is_empty() => {}
             Typed::Line(line) => {
                 return String::from_utf8(line)
@@ -159,16 +245,15 @@ enum Typed {
     Cancelled,
 }
 
-/// Prompt on stderr and read one line from the terminal on stdin with echo off.
+/// Prompt on `tty` and read one line from it with echo off.
 /// Signals are off too, so Ctrl-C arrives as a key rather than a SIGINT that
 /// the read would restart through. Bracketed paste is on meanwhile, so a
 /// paste's end is marked rather than guessed from a pause.
-fn hidden_line(question: &str) -> io::Result<Typed> {
-    let term = terminal();
+fn hidden_line(tty: &File, question: &str) -> io::Result<Typed> {
+    let term = terminal(tty.try_clone()?)?;
     term.write_str(&mask(&format!("{question}: ")))?;
-    let stdin = io::stdin();
     let typed = {
-        let quiet = Quiet::on(stdin.as_fd())?;
+        let quiet = Quiet::on(tty.as_fd())?;
         term.write_str("\x1b[?2004h")?;
         let typed = quiet.read_line();
         term.write_str("\x1b[?2004l")?;
@@ -365,13 +450,16 @@ impl Keys {
 
 /// Ctrl-C reaches the prompt as `Interrupted`: that is a no, and the cursor a
 /// select hid comes back.
-fn ask<T>(prompt: impl FnOnce() -> dialoguer::Result<Option<T>>) -> Result<Option<T>, Failure> {
-    match crate::cancellation::while_prompting(prompt)? {
+fn ask<T>(
+    term: &Term,
+    prompt: impl FnOnce(&Term) -> dialoguer::Result<Option<T>>,
+) -> Result<Option<T>, Failure> {
+    match crate::cancellation::while_prompting(|| prompt(term))? {
         Ok(answer) => Ok(answer),
         Err(dialoguer::Error::IO(error)) => {
-            let _ = terminal().show_cursor();
+            let _ = term.show_cursor();
             if error.kind() == io::ErrorKind::Interrupted {
-                let _ = terminal().write_line("");
+                let _ = term.write_line("");
                 Ok(None)
             } else {
                 Err(Failure::from(error))
@@ -390,8 +478,11 @@ mod tests {
     use super::*;
     use ployz_core::RpcErrorCode;
 
-    fn refusal() -> Failure {
-        Failure::coded(RpcErrorCode::ConfirmationRequired, "needs a terminal")
+    fn refusal(why: Unasked) -> Failure {
+        Failure::coded(
+            RpcErrorCode::ConfirmationRequired,
+            format!("Needs your yes, and {why}."),
+        )
     }
 
     #[test]
@@ -429,7 +520,7 @@ mod tests {
 
     #[test]
     fn every_prompt_refuses_without_an_interactive_terminal() {
-        // Tests run in Plain mode, the default before dispatch.
+        // Tests never settle, so nothing asks.
         let refused = |result: Result<(), Failure>| {
             let error = result.unwrap_err();
             assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
@@ -439,5 +530,26 @@ mod tests {
         refused(confirm("Reset?", refusal, "Cancelled."));
         refused(select("Pick", &["a", "b"], 0, refusal, "Cancelled.").map(drop));
         refused(secret("Token", refusal, "Cancelled.").map(drop));
+    }
+
+    /// Catches an unattended run asking because a terminal opened, or a refusal naming
+    /// the terminal when an unattended marker stopped the question.
+    #[test]
+    fn a_question_stops_for_an_unattended_run_first_then_for_no_terminal() {
+        let opens = || true;
+        assert_eq!(Unasked::of(false, false, None, opens), None);
+        assert_eq!(
+            Unasked::of(false, false, None, || false),
+            Some(Unasked::NoTerminal)
+        );
+        assert_eq!(Unasked::of(false, true, None, opens), Some(Unasked::Ci));
+        assert_eq!(
+            Unasked::of(true, true, Some("claude-code"), opens),
+            Some(Unasked::NoPrompt)
+        );
+        assert_eq!(
+            Unasked::of(false, false, Some("codex"), || false),
+            Some(Unasked::Agent("codex"))
+        );
     }
 }

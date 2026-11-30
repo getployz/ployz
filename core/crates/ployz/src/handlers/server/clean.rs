@@ -203,16 +203,18 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         next.clone(),
         || {
             let (message, loss) = deletes(&namespace, &doomed);
-            let refusal = Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
-                message,
-                json!({
-                    "namespace": namespace,
-                    "services": found.services,
-                    "volumes": found.volumes,
-                }),
-            )
-            .hint(next.clone());
+            let refusal = |why| {
+                Error::detailed(
+                    RpcErrorCode::ConfirmationRequired,
+                    message(why),
+                    json!({
+                        "namespace": namespace,
+                        "services": found.services,
+                        "volumes": found.volumes,
+                    }),
+                )
+                .hint(next.clone())
+            };
             Ok((refusal, loss))
         },
     )?;
@@ -287,12 +289,14 @@ fn confirm_in_cloud(
                 ))?
                 .volumes;
             let (message, loss) = deletes(namespace, &volumes);
-            let refusal = Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
-                message,
-                json!({ "namespace": namespace, "volumes": volumes }),
-            )
-            .hint(next.clone());
+            let refusal = move |why| {
+                Error::detailed(
+                    RpcErrorCode::ConfirmationRequired,
+                    message(why),
+                    json!({ "namespace": namespace, "volumes": volumes }),
+                )
+                .hint(next)
+            };
             Ok((refusal, loss))
         },
     )
@@ -334,17 +338,24 @@ fn through_cloud(
     })
 }
 
-fn deletes(namespace: &Namespace, volumes: &[Doomed]) -> (String, Tree) {
+fn deletes(
+    namespace: &Namespace,
+    volumes: &[Doomed],
+) -> (impl FnOnce(crate::ui::Unasked) -> String + use<>, Tree) {
     let doomed = std::iter::once("its containers".to_owned()).chain(
         volumes
             .iter()
             .map(|volume| format!("Volume {} and its data", volume.name())),
     );
     let doomed: Vec<_> = doomed.collect();
-    let message = format!(
-        "Removing Namespace {namespace} deletes {}. This can't be undone. No changes made.",
-        doomed.join("; ")
-    );
+    let deleted = doomed.join("; ");
+    let removing = namespace.clone();
+    let message = move |why| {
+        format!(
+            "Removing Namespace {removing} deletes {deleted}. This can't be undone. It needs its \
+             name typed, and {why}. No changes made."
+        )
+    };
     let tree = Tree::new(
         format!("Removing Namespace {namespace} deletes, for good:"),
         doomed.into_iter().map(Tree::leaf).collect(),
@@ -394,10 +405,10 @@ mod tests {
             ],
         );
         assert_eq!(
-            message,
+            message(crate::ui::Unasked::Ci),
             "Removing Namespace stray deletes its containers; Volume used by web at /data on \
-             fra-1 and its data; Volume stray_data and its data. This can't be undone. No \
-             changes made."
+             fra-1 and its data; Volume stray_data and its data. This can't be undone. It needs \
+             its name typed, and nothing prompts while CI is set. No changes made."
         );
         assert_eq!(
             anstream::adapter::strip_str(&tree.to_string()).to_string(),

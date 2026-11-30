@@ -2,11 +2,13 @@
 
 pub(super) mod crsql;
 mod decode;
+mod rows;
 pub(super) mod tombstone;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
     decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
 };
+pub(crate) use rows::{RowTable, TableChange, TableRows};
 use tombstone::Tombstone;
 
 use std::{
@@ -76,6 +78,7 @@ pub struct ReplicatedStore {
 pub(crate) struct RuntimeOverlay {
     pub(crate) running_builds: u32,
     pub(crate) pool_committable_bytes: Option<u64>,
+    pub(crate) storage: Option<ployz_core::StorageReading>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -262,6 +265,7 @@ pub(crate) fn publishable_machine(
             let mut machine = machine.clone();
             machine.runtime.running_builds = overlay.running_builds;
             machine.runtime.pool_committable_bytes = overlay.pool_committable_bytes;
+            machine.runtime.storage = overlay.storage;
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
@@ -927,7 +931,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT id, machine_id, container FROM containers ORDER BY id",
+                format!("{CONTAINERS_QUERY} ORDER BY id"),
                 [],
             ))
             .await?;
@@ -980,10 +984,7 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_container_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT id, machine_id, container FROM containers",
-                [],
-            ))
+            .subscribe(Statement::new(CONTAINERS_QUERY, []))
             .await
     }
 
@@ -1034,7 +1035,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT machine_id, name, volume FROM volumes ORDER BY machine_id, name",
+                format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
                 [],
             ))
             .await?;
@@ -1488,7 +1489,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT hostname, body FROM certificates ORDER BY hostname",
+                format!("{CERTIFICATES_QUERY} ORDER BY hostname"),
                 [],
             ))
             .await?;
@@ -1536,10 +1537,7 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_certificate_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT hostname, body FROM certificates",
-                [],
-            ))
+            .subscribe(Statement::new(CERTIFICATES_QUERY, []))
             .await
     }
 
@@ -1594,14 +1592,7 @@ impl ReplicatedStore {
         match table {
             RuntimeTable::Machines => self.subscribe_machine_changes().await,
             RuntimeTable::Containers => self.subscribe_container_changes().await,
-            RuntimeTable::Volumes => {
-                self.api
-                    .subscribe(Statement::new(
-                        "SELECT machine_id, name, volume FROM volumes",
-                        [],
-                    ))
-                    .await
-            }
+            RuntimeTable::Volumes => self.api.subscribe(Statement::new(VOLUMES_QUERY, [])).await,
             RuntimeTable::Certificates => self.subscribe_certificate_changes().await,
         }
     }
@@ -1733,6 +1724,11 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
         ],
     )
 }
+
+/// Every row of an observation table, as its base read and its subscriptions select it.
+const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
+const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
 const SERVICE_INGRESS_ROUTES: &str =

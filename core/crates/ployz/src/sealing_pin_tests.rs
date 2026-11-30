@@ -51,6 +51,21 @@ fn a_pin_is_kept_per_organization_and_a_new_one_replaces_the_old() {
 }
 
 #[test]
+fn a_forgotten_clusters_pin_goes_and_other_organizations_keep_theirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let pins = Pins::beside(&dir.path().join("config.toml"));
+    pins.set("org-a", pinned(1)).unwrap();
+    pins.set("org-b", pinned(2)).unwrap();
+
+    assert_eq!(pins.remove("org-a").unwrap(), Some(pinned(1)));
+    assert_eq!(pins.remove("org-a").unwrap(), None);
+
+    let reopened = Pins::beside(&dir.path().join("config.toml"));
+    assert_eq!(reopened.get("org-a").unwrap(), None);
+    assert_eq!(reopened.get("org-b").unwrap(), Some(pinned(2)));
+}
+
+#[test]
 fn an_unreadable_pin_file_refuses_rather_than_reading_as_no_pin() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
@@ -226,4 +241,31 @@ async fn a_connection_from_cloud_checks_the_pin_however_it_reaches_the_server() 
         .await
         .unwrap();
     assert_eq!(seal_to, SealTo::Entry);
+}
+
+#[tokio::test]
+async fn a_founding_pins_the_founders_own_key_only_over_a_connection_the_person_chose() {
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(planted_row(), Scenario::default(), sockets.path(), None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pins = Pins::beside(&dir.path().join("config.toml"));
+    pins.set("org-a", pinned(7)).unwrap();
+
+    let mut from_cloud = client_from(&fleet, ConnectionSource::Cloud).await;
+    assert_eq!(
+        pin_founded(&mut from_cloud, &pins, "org-a").await.unwrap(),
+        None
+    );
+    assert_eq!(pins.get("org-a").unwrap(), Some(pinned(7)));
+
+    let mut chosen = direct_client(&fleet).await;
+    let edge = Pin {
+        public_key: key(1),
+        server: MachineName::parse("edge").unwrap(),
+    };
+    assert_eq!(
+        pin_founded(&mut chosen, &pins, "org-a").await.unwrap(),
+        Some(edge.clone())
+    );
+    assert_eq!(pins.get("org-a").unwrap(), Some(edge));
 }

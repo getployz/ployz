@@ -222,6 +222,31 @@ fn phase_and_detail_changes_are_preserved_and_restart_quiet_period() {
     assert!(!text.contains("still waiting:"));
 }
 
+/// `--json` streams one event per row whose phase changes, in the words the plain lines
+/// use, and none for a snapshot that changed only its timing.
+#[test]
+fn a_json_event_streams_each_phase_change_once() {
+    let waiting = frame(State::Running(RowPhase::WaitingForHealth));
+    let first = phases(None, &waiting);
+    assert_eq!(
+        first,
+        [(
+            "service",
+            serde_json::json!({ "service": "web", "server": "alpha", "phase": "waiting for health" })
+        )]
+    );
+    let mut timed = waiting.clone();
+    timed.rows.first_mut().unwrap().timing = Timing::Finished(Duration::from_secs(3));
+    assert!(phases(Some(&waiting), &timed).is_empty());
+    let mut done = waiting.clone();
+    done.rows.first_mut().unwrap().state = State::Completed;
+    let completed = phases(Some(&timed), &done);
+    let [(_, event)] = completed.as_slice() else {
+        panic!("one event per changed row: {completed:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("completed")));
+}
+
 #[test]
 fn replacement_run_resets_row_deduplication() {
     let initial = frame(State::Pending);
@@ -1292,6 +1317,87 @@ fn copies_left_running_take_the_check_mark_off_the_switched_row_and_count_in_the
     assert!(
         text.contains("1 deployed · 2 copies left running · across 3 servers"),
         "{text}"
+    );
+}
+
+/// NIC-128: both copies of web started on beta because alpha didn't answer, and the row
+/// read "switched 1/1" as if nothing moved. It names the skipped Server, where the copies
+/// went and that a copy left on alpha still answers, and drops the check mark.
+#[test]
+fn a_service_whose_copies_moved_off_a_skipped_server_says_so_on_its_row() {
+    let moved = DeployWarning::MovedOff {
+        service: QualifiedService::parse("shop/web").unwrap(),
+        machine: MachineName::parse("alpha").unwrap(),
+        started_on: vec![MachineName::parse("beta").unwrap()],
+    };
+    let frame = Frame {
+        run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
+        title: "Deploying shop".into(),
+        rows: vec![
+            service("web", 0, 1, &ployz_store::RowState::Completed),
+            service("api", 0, 2, &ployz_store::RowState::Completed),
+        ],
+        notices: vec![moved.clone()],
+        held_back: ployz_core::RegionWait::default(),
+    };
+    let mut written = Vec::new();
+    finish(
+        &mut written,
+        &frame,
+        &frame,
+        Disposition::LocalInterrupted,
+        Some(200),
+        false,
+        &NoticeHistory::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(written).unwrap();
+    let row = |name: &str| {
+        text.lines()
+            .find(|line| line.contains(&format!(" {name} ")))
+            .unwrap_or_else(|| panic!("{text}"))
+    };
+    assert!(
+        row("web").contains(
+            "switched 1/1; alpha skipped, copies started on beta, any copy on alpha still answers"
+        ),
+        "{text}"
+    );
+    assert!(!row("web").contains('✔'), "{text}");
+    assert!(!row("api").contains("skipped"), "{text}");
+    assert!(
+        !text.contains(&moved.to_string()),
+        "the row says it once: {text}"
+    );
+}
+
+/// The deploy after a skipped Server comes back replaces the copy left there and takes
+/// the second copy off the other Server; the row says so instead of "switched 1/1".
+#[test]
+fn a_service_taken_off_another_server_says_so_on_its_row() {
+    let completed = ployz_store::RowState::Completed;
+    let row = crate::handlers::deploy::progress::rows::service_row(
+        QualifiedService::parse("shop/web").unwrap(),
+        Some(0),
+        None,
+        [true, false].map(|starts| crate::handlers::deploy::progress::rows::Replica {
+            machine: MachineId::random(),
+            state: &completed,
+            timing: Timing::Finished(Duration::from_secs(5)),
+            starts,
+            updates: None,
+        }),
+    );
+    let frame = Frame {
+        run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
+        title: "Deploying shop".into(),
+        rows: vec![row.clone()],
+        notices: Vec::new(),
+        held_back: ployz_core::RegionWait::default(),
+    };
+    assert_eq!(
+        word(&row, &frame),
+        "switched 1/1, removed from 1 other server"
     );
 }
 
