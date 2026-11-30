@@ -2,7 +2,7 @@ import { testConfigEnvironment } from "#/test/config-environment";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { createHash } from "node:crypto";
-import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeWatchView } from "@ployz/sdk";
+import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { Cause, Clock, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { Inngest } from "inngest";
@@ -20,10 +20,10 @@ import { retireServerAccess, serverAccessLabel } from "#/modules/machines/server
 import { clusterSealingKey, enrollmentAllocation, machineRemoveAttempt, namespaceCleanup, organizationMachine, organizationSealingKey, serverAccess } from "#/modules/machines/tables";
 import { makePloyzLayer, Ployz, RpcError } from "#/modules/runtime/ployz.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { OrganizationRuntimeLive } from "#/modules/machines/runtime-frame-records.server";
+import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { DEFAULT_SERVER_UPGRADE_SETTINGS } from "#/modules/server-upgrade/server-upgrade";
-import { runtimeWatchMachineFixture, runtimeWatchMachineObservationFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { Caller } from "#/modules/identity/actor";
 import { forgetServers } from "#/modules/machines/forget-servers.server";
 import { forgetServer } from "#/modules/operations/operations.server";
@@ -2171,14 +2171,13 @@ const leftBehind = { kind: "docker_volume" as const, id: { machine_id: fra1, nam
 type LeftBehind = { observesFra1: boolean; sessionsOpened: number };
 
 const leftBehindClusterOf = (cluster: LeftBehind) => Layer.succeed(OrganizationRuntime, {
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.sync(() => ({
     status: "connected" as const,
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-        unanswered: [],
-        answered: [fra1],
-        machines: cluster.observesFra1 ? [{ machine: { id: fra1, name: "fra-1" } }] : [],
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+        incomplete: [],
+        machines: cluster.observesFra1 ? [{ machine: { id: fra1, name: "fra-1" }, heard: "answered" }] : [],
         volumes: [],
         services: [{
           identity: "left-behind/web",
@@ -2498,14 +2497,13 @@ it.live(
 type FraRunsGlobal = { destroys: boolean; namespace: string; holdsOnlyCopy?: string; service?: string };
 
 const operationClusterOf = (plan: FraRunsGlobal) => Layer.succeed(OrganizationRuntime, {
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-        unanswered: [],
-        answered: [fra1],
-        machines: [{ machine: { id: fra1, name: "fra-1" } }],
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+        incomplete: [],
+        machines: [{ machine: { id: fra1, name: "fra-1" }, heard: "answered" }],
         volumes: plan.holdsOnlyCopy === undefined
           ? []
           : [{ id: { machine_id: fra1, name: plan.holdsOnlyCopy }, storage: { kind: "provisioned", role: "writer" } }],
@@ -2648,14 +2646,14 @@ it.live(
 );
 
 const renamedCluster = Layer.succeed(OrganizationRuntime, {
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-        unanswered: [],
-        answered: [fra1],
-        machines: [runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture(fra1, "new"), membership: "up" })],
+      listMachines: () => Effect.succeed({ machines: [{ machine: machineFixture(fra1, "new"), membership: "up" }] }),
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+        incomplete: [],
+        machines: [machineRowFixture({ machine: machineFixture(fra1, "new"), membership: "up" })],
         volumes: [],
         services: [],
       })),
@@ -2764,6 +2762,19 @@ it.live(
         assert.deepStrictEqual([expired.status, expired.json.error?.code], [404, "not_found"]);
         assert.strictEqual((yield* cli("POST", "device-requests", alice, { key: deviceKey })).status, 200);
         assert.strictEqual(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key, deviceKey);
+
+        // A passkey's approval stands while `ployz login` files the same request again, and goes when the Servers change.
+        const terms = { key: deviceKey, cluster: "c".repeat(43) + "=", members: [{ id: "a".repeat(32), public_key: Array.from({ length: 32 }, () => 7) }] };
+        assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
+        yield* drizzle.update(deviceRequest).set({ approval: "answered", approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
+        assert.strictEqual(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step, "answered");
+        // Past its signed window it reads as absent, so the page offers another prompt.
+        yield* drizzle.update(deviceRequest).set({ approvedAt: new Date(Date.now() - 11 * 60_000) }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
+        yield* drizzle.update(deviceRequest).set({ approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        assert.strictEqual((yield* cli("POST", "device-requests", alice, { ...terms, members: [] })).status, 200);
+        assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
 
         const unknown = yield* cli("GET", "device-requests/aaaaaaaaaa", alice);
         assert.deepStrictEqual([unknown.status, unknown.json.error?.code], [404, "not_found"]);

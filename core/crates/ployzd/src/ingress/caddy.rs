@@ -1,13 +1,12 @@
 //! Deterministic Caddy configuration rendering and application.
 
-use chrono::{SecondsFormat, Utc};
 use ployz_core::{
-    ACME_CHALLENGE_PREFIX, HOSTNAME_VERIFY_PATH, HttpProtocol, INGRESS_RUNTIME_MOUNT,
-    INGRESS_VERIFY_PATH, Machine, MachineId, TUNNEL_SITE_PORT, ingress_certs_dir, ingress_upstream,
-    tunnel_origin_listener,
+    ACME_CHALLENGE_PREFIX, CLOUDFLARE_RANGES, HOSTNAME_VERIFY_PATH, HttpProtocol,
+    INGRESS_RUNTIME_MOUNT, INGRESS_VERIFY_PATH, Machine, MachineId, ingress_certs_dir,
+    ingress_upstream, tunnel_origin_listener,
 };
 use reqwest::{Client, StatusCode, header};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fmt::Write as _,
@@ -21,11 +20,11 @@ use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    corrosion::{CertificateChallenge, Error as CorrosionError, ReplicatedStore},
+    corrosion::{Error as CorrosionError, ReplicatedStore},
     filesystem::{atomic_write, set_ployz_group},
     ingress::{
         certificates::certificate_file_stem,
-        error_page::{ErrorPage, write_error_page},
+        error_page::{ErrorPage, errors_route},
         projection::{
             IngressEndpoint, IngressProjection, IngressSite, Serve, Unrouted, prepare_directory,
         },
@@ -34,7 +33,11 @@ use crate::{
 
 mod trace;
 
-pub const CONFIG_FILE: &str = "Caddyfile";
+pub(super) use trace::ployz_headers;
+use trace::{Trace, client_ip_route, header_handlers};
+
+/// The JSON config a starting Caddy reads, beside the Caddyfile an older daemon wrote.
+pub const CONFIG_FILE: &str = "caddy.json";
 /// Request fields that name the visitor. Every header goes, since any of them can carry an address.
 const VISITOR_FIELDS: [&str; 3] = ["request>remote_ip", "request>client_ip", "request>headers"];
 /// Fields Caddy's debug logs put the client address in outside any request, as TLS handshakes do.
@@ -62,11 +65,9 @@ pub(crate) enum Error {
     Admin(String),
 }
 
-/// Caddy's concrete validation and acknowledged-load interface.
+/// Caddy's concrete acknowledged-load interface.
 pub(crate) trait CaddyAdmin: Send + Sync {
-    /// Adapt and validate one Caddyfile without applying it.
-    fn adapt(&self, caddyfile: &str) -> impl Future<Output = Result<String, Error>> + Send;
-    /// Load adapted Caddy JSON and wait for acknowledgement.
+    /// Load Caddy JSON and wait for acknowledgement.
     fn load(&self, json: &str) -> impl Future<Output = Result<(), Error>> + Send;
     /// File stems of the certificates the running config loads.
     fn loaded_certificates(&self) -> impl Future<Output = Result<BTreeSet<String>, Error>> + Send;
@@ -128,17 +129,6 @@ impl AdminClient {
 }
 
 impl CaddyAdmin for AdminClient {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, Error> {
-        let body = self
-            .post("/adapt", "text/caddyfile", caddyfile.to_owned())
-            .await?;
-        let response: Value = serde_json::from_str(&body)?;
-        response
-            .get("result")
-            .map(Value::to_string)
-            .ok_or_else(|| Error::Admin("Caddy /adapt response omitted result".into()))
-    }
-
     async fn load(&self, json: &str) -> Result<(), Error> {
         self.post("/load", "application/json", json.to_owned())
             .await?;
@@ -216,256 +206,511 @@ where
 }
 
 /// Render one already-derived projection and load it when Caddy runs, returning the
-/// Caddyfile to persist.
+/// config to persist.
 ///
 /// # Errors
 ///
-/// Returns a validation or acknowledged-load error.
+/// Returns an acknowledged-load error.
 pub(crate) async fn load<A: CaddyAdmin>(
     projection: &IngressProjection,
     admin: Option<&A>,
 ) -> Result<String, Error> {
-    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    let caddyfile = render_caddyfile(projection, &timestamp);
+    let config = render(projection);
     tracing::info!(routes = %route_summary(projection), "ingress config");
     if let Some(admin) = admin {
-        let json = admin.adapt(&caddyfile).await?;
-        admin.load(&json).await?;
+        admin.load(&config).await?;
     }
-    Ok(caddyfile)
+    Ok(config)
 }
 
-pub(crate) fn write_caddyfile(path: &Path, caddyfile: &str) -> Result<(), Error> {
+/// Write the config a starting Caddy reads. A Caddy restarted before the first write
+/// reads the Caddyfile an older daemon left, so the two never disagree once this lands.
+pub(crate) fn write_config(path: &Path, config: &str) -> Result<(), Error> {
     let directory = path
         .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Caddyfile has no parent"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "config file has no parent"))?;
     prepare_directory(directory)?;
-    atomic_write(path, caddyfile.as_bytes(), 0o640)?;
+    atomic_write(path, config.as_bytes(), 0o640)?;
     set_ployz_group(path)?;
     Ok(())
 }
 
-fn render_caddyfile(projection: &IngressProjection, timestamp: &str) -> String {
-    let machine_name = projection.machine.name.as_str();
-    let local_machine = &projection.machine.id;
-    let mut output = format!(
-        "# Caddyfile autogenerated by Ployz on Machine '{machine_name}' (DO NOT EDIT): {timestamp}\n\
-# Automatically updated on Service or health status changes.\n\
-# Docs: https://github.com/getployz/ployz\n\
-\n"
-    );
-    // Caddy never issues certificates. The daemon pins material when it has any.
-    let debug = if std::env::var_os(DEBUG_ENV).is_some() {
-        "\tdebug\n"
-    } else {
-        ""
-    };
-    let _ = write!(
-        output,
-        "{{\n{debug}\tauto_https off\n{}\tlog default {{\n\t\texclude http.stdlib events\n{}\t}}\n}}\n\n",
-        trace::servers_options(),
-        visitor_filter(
-            "\t\t",
-            &[&VISITOR_FIELDS[..], &CONNECTION_FIELDS[..]].concat()
-        ),
-    );
-    trace::write_snippets(&mut output);
-    write_log_snippets(&mut output);
-    write_error_page(&mut output);
-    let ingress_verify = verify_handle(INGRESS_VERIFY_PATH, local_machine);
-    let hostname_verify = verify_handle(HOSTNAME_VERIFY_PATH, local_machine);
-    let headers = trace::headers_import(local_machine);
-    let unpublished = trace::unpublished_import(local_machine);
-    let not_deployed = ErrorPage::NotDeployed.directive();
-    let _ = write!(
-        output,
-        "# Health check endpoint to verify Caddy reachability on this Machine.\n\
-http:// {{\n\
-{headers}{unpublished}{ingress_verify}{hostname_verify}\
-{not_deployed}\
-\timport error_page {local_machine}\n\
-\timport ployz_log\n\
-}}\n\
-\n\
-# Unknown hostnames over HTTPS: a wildcard certificate another site pins may cover them,\n\
-# and Caddy would answer an unmatched request 200 with an empty body.\n\
-https:// {{\n\
-{headers}{unpublished}\
-{not_deployed}\
-\timport error_page {local_machine}\n\
-\timport ployz_log\n\
-}}\n\
-\n\
-(common_proxy) {{\n\
-\t# A slow upstream holds more requests open, so least_conn sends it fewer new ones.\n\
-\tlb_policy least_conn\n\
-\t# Retry failed requests up to lb_retries times against other available upstreams.\n\
-\tlb_retries 3\n\
-\t# Passive health checking: an upstream failing max_fails requests within fail_duration is\n\
-\t# skipped until they expire, so one stray error never ejects a Service's only upstream.\n\
-\tfail_duration 30s\n\
-\tmax_fails 2\n\
-\t# A trusted Cloudflare peer would pass its incoming X-Forwarded-* through; the app gets only\n\
-\t# what Caddy vouches for, so trusting Cloudflare changes nothing but the client address.\n\
-\theader_up X-Forwarded-For {{client_ip}}\n\
-\theader_up X-Real-IP {{client_ip}}\n\
-\theader_up X-Forwarded-Host {{hostport}}\n\
-\theader_up X-Forwarded-Proto {{scheme}}\n\
-\t# A powered-off upstream's Machine never answers the dial; give up fast and retry another.\n\
-\t# A request sent on an idle kept-alive connection to it still waits about 14s for retransmits.\n\
-\t# An upstream that accepts but never answers would keep its share of traffic, since only an\n\
-\t# errored request counts toward max_fails. 60s matches nginx and AWS ALB, under Cloudflare's\n\
-\t# 100s; SSE and websockets send their headers at once, so streams outlive it.\n\
-\ttransport http {{\n\
-\t\tdial_timeout 500ms\n\
-\t\tresponse_header_timeout 60s\n\
-\t}}\n\
-}}\n\
-\n\
-# The Tunnel door reaches this Machine's public routes on the origin socket and terminates TLS\n\
-# itself. It says what the visitor used in X-Forwarded-Proto, which defaults to https.\n\
-(tunnel_site) {{\n\
-\tbind {}\n\
-\timport ployz_headers {{args[0]}}\n\
-\timport ployz_client_ip\n\
-\t@plain header X-Forwarded-Proto http\n\
-\tredir @plain https://{{host}}{{uri}} 308\n\
-\t@noproto header !X-Forwarded-Proto\n\
-\trequest_header @noproto X-Forwarded-Proto https\n\
-}}\n\
-\n\
-# The later header_up replaces the scheme Caddy saw with the one the door reported.\n\
-(tunnel_proxy) {{\n\
-\timport common_proxy\n\
-\theader_up X-Forwarded-Proto {{header.X-Forwarded-Proto}}\n\
-}}\n",
-        tunnel_origin_listener(),
-    );
-    write_tunnel_sites(&mut output, projection, &unpublished, &hostname_verify);
-    if projection
-        .sites
-        .iter()
-        .any(|site| site.http().is_some() || site.https().is_some())
-    {
-        output.push_str("\n# Sites generated from Service ports.\n");
-    }
-    for site in &projection.sites {
+/// Caddy's JSON config for one projection: the public HTTP and HTTPS listeners and the
+/// origin socket the Tunnel door reaches.
+pub(super) fn render(projection: &IngressProjection) -> String {
+    serde_json::to_string(&config(projection)).expect("JSON serialization cannot fail")
+}
+
+const REQUESTS_LOGGER: &str = "ployz_requests";
+
+fn config(projection: &IngressProjection) -> Value {
+    let machine = &projection.machine.id;
+    // Most specific hostname first, as Caddy's Caddyfile adapter ordered sites.
+    let mut sites: Vec<&IngressSite> = projection.sites.iter().collect();
+    sites.sort_by_key(|site| std::cmp::Reverse(site.hostname.as_str().len()));
+
+    let mut http = Listener::default();
+    let mut https = Listener::default();
+    let mut tunnel = Listener::default();
+    let mut load_files = Vec::new();
+    let mut tls_policies = Vec::new();
+    let hostname_verify = verify_handle(HOSTNAME_VERIFY_PATH, machine);
+    for site in &sites {
+        let host = site.hostname.as_str();
         if let Some(serve) = site.http() {
-            let (trace, answer) = answer(projection, site, serve, &unpublished);
             // The hostname's own site shadows the catch-all, so it answers the verify probe too.
-            write_site(
-                &mut output,
-                local_machine,
-                "http",
-                site.hostname.as_str(),
-                &format!("{headers}{trace}{hostname_verify}"),
-                site.challenge(),
-                &answer,
+            let mut handles = Vec::new();
+            if let Some(challenge) = site.challenge() {
+                handles.push(json!({
+                    "match": [{"path": [format!("{ACME_CHALLENGE_PREFIX}{}", challenge.token())]}],
+                    "handle": [subroute(vec![json!({"handle": [static_response(challenge.response(), json!(200))]})])],
+                }));
+            }
+            handles.push(hostname_verify.clone());
+            http.site(
+                Some(host),
+                answer(projection, site, serve, handles, Door::Public),
             );
         }
-        let Some((material, serve)) = site.https() else {
-            continue;
-        };
-        let stem = certificate_file_stem(&site.hostname, material);
-        let certs = ingress_certs_dir();
-        let tls = format!("\ttls {certs}/{stem}.crt {certs}/{stem}.key\n");
-        let (trace, answer) = answer(projection, site, serve, &unpublished);
-        write_site(
-            &mut output,
-            local_machine,
-            "https",
-            site.hostname.as_str(),
-            &format!("{tls}{headers}{trace}"),
-            None,
-            &answer,
+        if let Some((material, serve)) = site.https() {
+            let stem = certificate_file_stem(&site.hostname, material);
+            let certs = ingress_certs_dir();
+            let tag = stem.clone();
+            load_files.push(json!({
+                "certificate": format!("{certs}/{stem}.crt"),
+                "key": format!("{certs}/{stem}.key"),
+                "tags": [tag],
+            }));
+            tls_policies.push(json!({
+                "match": {"sni": [host]},
+                "certificate_selection": {"any_tag": [tag]},
+            }));
+            https.site(
+                Some(host),
+                answer(projection, site, serve, Vec::new(), Door::Public),
+            );
+        }
+        if let Some(endpoints) = site.door() {
+            let site_answer = SiteAnswer::proxied(projection, site, endpoints, Door::Tunnel);
+            tunnel.site(
+                Some(host),
+                site_answer.with(machine, vec![hostname_verify.clone()]),
+            );
+        }
+    }
+    let unpublished = Trace::unpublished(machine);
+    let not_deployed = || ErrorPage::NotDeployed.route();
+    http.site(
+        None,
+        SiteRoutes {
+            first: header_handlers(machine, Vec::new()),
+            handles: vec![
+                verify_handle(INGRESS_VERIFY_PATH, machine),
+                hostname_verify.clone(),
+                unpublished.route(),
+            ],
+            answer: vec![not_deployed()],
+            logger: Logger::Default,
+            door: Door::Public,
+        },
+    );
+    // Unknown hostnames over HTTPS: a wildcard certificate another site pins may cover them,
+    // and Caddy would answer an unmatched request 200 with an empty body.
+    https.site(
+        None,
+        SiteRoutes {
+            first: header_handlers(machine, Vec::new()),
+            handles: vec![unpublished.route()],
+            answer: vec![not_deployed()],
+            logger: Logger::Default,
+            door: Door::Public,
+        },
+    );
+    // Unknown hostnames through the Tunnel door. The socket serves nothing else, so a Host
+    // header a tunnel's route sets reaches only a route the public listeners serve.
+    tunnel.site(
+        None,
+        SiteRoutes {
+            first: header_handlers(machine, Vec::new()),
+            handles: vec![hostname_verify, unpublished.route()],
+            answer: vec![not_deployed()],
+            logger: Logger::Default,
+            door: Door::Tunnel,
+        },
+    );
+    // The catch-all policy makes :443 speak TLS even with no certificate pinned.
+    tls_policies.push(json!({}));
+
+    let errors = json!({"routes": [errors_route(machine)]});
+    // Caddy never issues certificates. The daemon pins material when it has any.
+    let cloudflare = json!({"source": "static", "ranges": CLOUDFLARE_RANGES});
+    // Named as Caddy's Caddyfile adapter named them, so logs and metrics keep their labels.
+    let (https_log, http_log, tunnel_log) = ("log1", "log0", "log2");
+    let requests_logged = [&http, &https, &tunnel]
+        .iter()
+        .any(|listener| !listener.requests.is_empty());
+    let https_server = json!({
+        "listen": [":443"],
+        "routes": https.routes,
+        "errors": errors,
+        "automatic_https": {"disable": true},
+        "trusted_proxies": cloudflare,
+        "client_ip_headers": ["CF-Connecting-IP"],
+        "logs": https.logs(https_log),
+        "tls_connection_policies": tls_policies,
+    });
+    let tunnel_automatic = if tunnel.hosts.is_empty() {
+        json!({"disable": true})
+    } else {
+        json!({"disable": true, "skip": tunnel.hosts})
+    };
+    let servers = json!({
+        "srv0": https_server,
+        "srv1": {
+            "listen": [":80"],
+            "routes": http.routes,
+            "errors": errors,
+            "automatic_https": {"disable": true},
+            "trusted_proxies": cloudflare,
+            "client_ip_headers": ["CF-Connecting-IP"],
+            "logs": http.logs(http_log),
+        },
+        // The origin socket's only peer is the Tunnel door, which reports the visitor.
+        "srv2": {
+            "listen": [tunnel_origin_listener()],
+            "routes": tunnel.routes,
+            "errors": errors,
+            "automatic_https": tunnel_automatic,
+            "trusted_proxies_unix": true,
+            "client_ip_headers": ["CF-Connecting-IP", "X-Forwarded-For"],
+            "logs": tunnel.logs(tunnel_log),
+        },
+    });
+
+    let mut logs = serde_json::Map::new();
+    let mut excluded = vec!["events".to_owned(), "http.stdlib".to_owned()];
+    let mut default = serde_json::Map::new();
+    default.insert(
+        "encoder".to_owned(),
+        visitor_filter(&[&VISITOR_FIELDS[..], &CONNECTION_FIELDS[..]].concat()),
+    );
+    if std::env::var_os(DEBUG_ENV).is_some() {
+        default.insert("level".to_owned(), json!("DEBUG"));
+    }
+    for log in [http_log, https_log, tunnel_log] {
+        let logger = format!("http.log.access.{log}");
+        excluded.push(logger.clone());
+        logs.insert(
+            log.to_owned(),
+            json!({"encoder": visitor_filter(&VISITOR_FIELDS), "include": [logger]}),
         );
     }
-    write_certificate_errors(&mut output, &projection.sites);
-    output
+    if requests_logged {
+        let logger = format!("http.log.access.{REQUESTS_LOGGER}");
+        excluded.push(logger.clone());
+        logs.insert(
+            REQUESTS_LOGGER.to_owned(),
+            json!({
+                "writer": {
+                    "output": "file",
+                    "filename": format!("{INGRESS_RUNTIME_MOUNT}/{}", super::ACCESS_LOG),
+                    "roll_size_mb": 10,
+                    "roll_keep": 1,
+                    "roll_gzip": false,
+                    "mode": "0600",
+                },
+                "include": [logger],
+            }),
+        );
+    }
+    excluded.sort();
+    default.insert("exclude".to_owned(), json!(excluded));
+    logs.insert("default".to_owned(), default.into());
+
+    let mut apps = serde_json::Map::new();
+    apps.insert("http".to_owned(), json!({"servers": servers}));
+    if !load_files.is_empty() {
+        apps.insert(
+            "tls".to_owned(),
+            json!({"certificates": {"load_files": load_files}}),
+        );
+    }
+    json!({
+        // The daemon's own file is what a restart reads, so Caddy saves nothing itself.
+        "admin": {"config": {"persist": false}},
+        "logging": {"logs": logs},
+        "apps": apps,
+    })
 }
 
-/// The trace and `ployz_requests` imports of a routed site, which reports its Service.
-fn published(
-    projection: &IngressProjection,
-    site: &IngressSite,
-    endpoints: &[IngressEndpoint],
-) -> String {
-    let publication = site
-        .publication
-        .as_ref()
-        .expect("a routed site has a publication");
-    format!(
-        "{}\timport ployz_requests {} {}\n",
-        trace::published_import(
-            &projection.machine.id,
-            projection.trace(&publication.owner),
-            endpoints,
-        ),
-        publication.owner.namespace,
-        publication.owner.name
-    )
+/// Which listener a site serves on, which decides how it reads the visitor's scheme.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Door {
+    Public,
+    /// The Tunnel door reaches this Machine's public routes on the origin socket and
+    /// terminates TLS itself. It says what the visitor used in X-Forwarded-Proto, which
+    /// defaults to https.
+    Tunnel,
 }
 
-/// The trace imports and the answer of one public listener's site. The redirect's trace
-/// reports the HTTPS route it sends visitors to, and an unrouted site publishes nothing, so it
-/// answers like the catch-all.
+/// Where a site's access log goes.
+enum Logger {
+    /// The listener's own log, which leaves out who the visitor is.
+    Default,
+    /// The request file the daemon reads, which names the Service.
+    Requests,
+}
+
+/// One site's routes, in the order Caddy runs them.
+struct SiteRoutes {
+    /// Handlers every request runs first.
+    first: Vec<Value>,
+    /// Mutually exclusive `handle` routes, each matching one path.
+    handles: Vec<Value>,
+    answer: Vec<Value>,
+    logger: Logger,
+    door: Door,
+}
+
+/// A site's answer and the facts its trace page reports, before its own `handle` routes.
+struct SiteAnswer {
+    first: Vec<Value>,
+    trace: Value,
+    redirect: Option<Value>,
+    answer: Vec<Value>,
+    logger: Logger,
+    door: Door,
+}
+
+impl SiteAnswer {
+    /// A routed site that reports its Service and proxies to `endpoints`, or answers
+    /// NOT_RUNNING when there are none.
+    fn proxied(
+        projection: &IngressProjection,
+        site: &IngressSite,
+        endpoints: &[IngressEndpoint],
+        door: Door,
+    ) -> Self {
+        let mut answer = Self::published(projection, site, endpoints, door);
+        if endpoints.is_empty() {
+            answer.answer = vec![ErrorPage::NotRunning.route()];
+        } else {
+            answer.first.push(log_append(
+                "upstream",
+                "{http.reverse_proxy.upstream.hostport}",
+            ));
+            answer.answer = vec![json!({"handle": [reverse_proxy(endpoints, door)]})];
+        }
+        answer
+    }
+
+    fn published(
+        projection: &IngressProjection,
+        site: &IngressSite,
+        endpoints: &[IngressEndpoint],
+        door: Door,
+    ) -> Self {
+        let owner = &site
+            .publication
+            .as_ref()
+            .expect("a routed site has a publication")
+            .owner;
+        Self {
+            first: vec![
+                log_append("namespace", owner.namespace.as_str()),
+                log_append("service", owner.name.as_str()),
+            ],
+            trace: Trace::published(&projection.machine.id, projection.trace(owner), endpoints)
+                .route(),
+            redirect: None,
+            answer: Vec::new(),
+            logger: Logger::Requests,
+            door,
+        }
+    }
+
+    fn with(self, machine: &MachineId, mut handles: Vec<Value>) -> SiteRoutes {
+        handles.push(self.trace);
+        handles.extend(self.redirect);
+        SiteRoutes {
+            first: header_handlers(machine, self.first),
+            handles,
+            answer: self.answer,
+            logger: self.logger,
+            door: self.door,
+        }
+    }
+}
+
+/// The routes and the trace page of one public listener's site. The redirect's trace
+/// reports the HTTPS route it sends visitors to, and an unrouted site publishes nothing, so
+/// it answers like the catch-all.
 fn answer(
     projection: &IngressProjection,
     site: &IngressSite,
     serve: Serve<'_>,
-    unpublished: &str,
-) -> (String, String) {
-    match serve {
-        Serve::Proxy(endpoints) => (published(projection, site, endpoints), proxy(endpoints)),
-        Serve::RedirectToHttps(endpoints) => (
-            published(projection, site, endpoints),
-            REDIRECT_TO_HTTPS.to_owned(),
-        ),
-        Serve::Unrouted(Unrouted::NotDeployed) => (
-            format!("{unpublished}\timport ployz_log\n"),
-            ErrorPage::NotDeployed.directive(),
-        ),
+    handles: Vec<Value>,
+    door: Door,
+) -> SiteRoutes {
+    let answer = match serve {
+        Serve::Proxy(endpoints) => SiteAnswer::proxied(projection, site, endpoints, door),
+        Serve::RedirectToHttps(endpoints) => {
+            let mut answer = SiteAnswer::published(projection, site, endpoints, door);
+            answer.redirect = Some(redirect_to_https());
+            answer
+        }
+        Serve::Unrouted(Unrouted::NotDeployed) => SiteAnswer {
+            first: Vec::new(),
+            trace: Trace::unpublished(&projection.machine.id).route(),
+            redirect: None,
+            answer: vec![ErrorPage::NotDeployed.route()],
+            logger: Logger::Default,
+            door,
+        },
+    };
+    answer.with(&projection.machine.id, handles)
+}
+
+/// The routes of one listener, and the hostnames that log to the request file.
+#[derive(Default)]
+struct Listener {
+    routes: Vec<Value>,
+    hosts: Vec<String>,
+    requests: Vec<String>,
+}
+
+impl Listener {
+    /// Add a site for `host`, or the catch-all for `None`, which must come last.
+    fn site(&mut self, host: Option<&str>, site: SiteRoutes) {
+        let SiteRoutes {
+            first,
+            mut handles,
+            answer,
+            logger,
+            door,
+        } = site;
+        let mut routes = vec![json!({"handle": first})];
+        if door == Door::Tunnel {
+            routes.push(json!({
+                "match": [{"header": {"X-Forwarded-Proto": ["http"]}}],
+                "handle": [redirect("https://{http.request.host}{http.request.uri}")],
+            }));
+        }
+        routes.push(client_ip_route());
+        if door == Door::Tunnel {
+            routes.push(json!({
+                "match": [{"header": {"X-Forwarded-Proto": null}}],
+                "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
+            }));
+        }
+        // Caddy runs the first `handle` that matches, the longest path first.
+        handles.sort_by_key(|handle| std::cmp::Reverse(handle_path_len(handle)));
+        if handles.len() > 1 {
+            for handle in handles.iter_mut().filter_map(Value::as_object_mut) {
+                handle.insert("group".to_owned(), json!("handle"));
+            }
+        }
+        routes.extend(handles);
+        routes.extend(answer);
+        let mut route = serde_json::Map::new();
+        route.insert("handle".to_owned(), json!([subroute(routes)]));
+        route.insert("terminal".to_owned(), json!(true));
+        if let Some(host) = host {
+            route.insert("match".to_owned(), json!([{"host": [host]}]));
+            self.hosts.push(host.to_owned());
+            if matches!(logger, Logger::Requests) {
+                self.requests.push(host.to_owned());
+            }
+        }
+        self.routes.push(route.into());
+    }
+
+    fn logs(&self, default: &str) -> Value {
+        if self.requests.is_empty() {
+            return json!({"default_logger_name": default});
+        }
+        let names = self
+            .requests
+            .iter()
+            .map(|host| (host.clone(), json!([REQUESTS_LOGGER])))
+            .collect::<serde_json::Map<_, _>>();
+        json!({"default_logger_name": default, "logger_names": names})
     }
 }
 
-/// The sites the Tunnel door reaches on the origin socket: one per routed hostname, with or
-/// without Certificate Material, since the door terminates TLS itself, and a catch-all that
-/// answers a hostname it does not route like the public one. The socket serves nothing else,
-/// so a Host header a tunnel's route sets reaches only a route the public listeners serve.
-fn write_tunnel_sites(
-    output: &mut String,
-    projection: &IngressProjection,
-    unpublished: &str,
-    hostname_verify: &str,
-) {
-    let local_machine = &projection.machine.id;
-    let port = TUNNEL_SITE_PORT;
-    let tunnel = format!("\timport tunnel_site {local_machine}\n");
-    let not_deployed = ErrorPage::NotDeployed.directive();
-    let _ = write!(
-        output,
-        "\n# Unknown hostnames through the Tunnel door.\n\
-http://:{port} {{\n\
-{tunnel}{unpublished}{hostname_verify}{not_deployed}\
-\timport error_page {local_machine}\n\
-\timport ployz_log\n\
-}}\n"
-    );
-    for site in &projection.sites {
-        let Some(endpoints) = site.door() else {
-            continue;
-        };
-        let trace = published(projection, site, endpoints);
-        write_site(
-            output,
-            local_machine,
-            "http",
-            &format!("{}:{port}", site.hostname),
-            &format!("{tunnel}{trace}{hostname_verify}"),
-            None,
-            &tunnel_proxy(endpoints),
-        );
-    }
+/// The length of a `handle` route's one path, 0 for a route matching any path.
+fn handle_path_len(handle: &Value) -> usize {
+    handle
+        .pointer("/match/0/path/0")
+        .and_then(Value::as_str)
+        .map_or(0, str::len)
+}
+
+/// A `handle` route that answers `path` with this Machine's id.
+fn verify_handle(path: &str, machine: &MachineId) -> Value {
+    json!({
+        "match": [{"path": [path]}],
+        "handle": [subroute(vec![json!({"handle": [static_response(machine.as_str(), json!(200))]})])],
+    })
+}
+
+/// Browsers cache a 308 forever by default; a short max-age lets a later http route take over.
+fn redirect_to_https() -> Value {
+    json!({"handle": [subroute(vec![json!({"handle": [
+        headers_response(json!({"Cache-Control": ["max-age=300"]}), false),
+        redirect("https://{http.request.host}{http.request.uri}"),
+    ]})])]})
+}
+
+fn redirect(location: &str) -> Value {
+    json!({"handler": "static_response", "status_code": 308, "headers": {"Location": [location]}})
+}
+
+/// Proxies to `endpoints`, which must not be empty.
+fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
+    // A trusted Cloudflare peer would pass its incoming X-Forwarded-* through; the app gets
+    // only what Caddy vouches for, so trusting Cloudflare changes nothing but the client
+    // address. Through the Tunnel door, the scheme is the one the door reported.
+    let scheme = match door {
+        Door::Public => "{http.request.scheme}",
+        Door::Tunnel => "{http.request.header.X-Forwarded-Proto}",
+    };
+    json!({
+        "handler": "reverse_proxy",
+        "upstreams": endpoints
+            .iter()
+            .map(|endpoint| json!({"dial": ingress_upstream(endpoint.address, endpoint.port)}))
+            .collect::<Vec<_>>(),
+        "headers": {"request": {"set": {
+            "X-Forwarded-For": ["{http.vars.client_ip}"],
+            "X-Real-Ip": ["{http.vars.client_ip}"],
+            "X-Forwarded-Host": ["{http.request.hostport}"],
+            "X-Forwarded-Proto": [scheme],
+        }}},
+        // A slow upstream holds more requests open, so least_conn sends it fewer new ones.
+        // Retry failed requests up to 3 times against other available upstreams.
+        "load_balancing": {"selection_policy": {"policy": "least_conn"}, "retries": 3},
+        // Passive health checking: an upstream failing max_fails requests within
+        // fail_duration is skipped until they expire, so one stray error never ejects a
+        // Service's only upstream.
+        "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": 2}},
+        // A powered-off upstream's Machine never answers the dial; give up fast and retry
+        // another. A request sent on an idle kept-alive connection to it still waits about
+        // 14s for retransmits. An upstream that accepts but never answers would keep its
+        // share of traffic, since only an errored request counts toward max_fails. 60s
+        // matches nginx and AWS ALB, under Cloudflare's 100s; SSE and websockets send their
+        // headers at once, so streams outlive it.
+        "transport": {
+            "protocol": "http",
+            "dial_timeout": nanos(Duration::from_millis(500)),
+            "response_header_timeout": nanos(Duration::from_secs(60)),
+        },
+    })
+}
+
+/// Caddy reads a bare number as nanoseconds.
+fn nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).expect("a timeout fits in u64 nanoseconds")
 }
 
 /// Each routed hostname with the upstreams it proxies to, e.g. `http://web.test=[10.0.0.1:8080]`.
@@ -487,130 +732,38 @@ fn route_summary(projection: &IngressProjection) -> String {
     summary
 }
 
-fn visitor_filter(indent: &str, fields: &[&str]) -> String {
-    let mut filter = format!("{indent}format filter {{\n");
-    for field in fields {
-        let _ = writeln!(filter, "{indent}\t{field} delete");
-    }
-    let _ = writeln!(filter, "{indent}}}");
-    filter
-}
-
-fn write_log_snippets(output: &mut String) {
-    let _ = write!(
-        output,
-        "(ployz_log) {{\n\tlog {{\n{}\t}}\n}}\n\n\
-(ployz_requests) {{\n\
-\tlog_append namespace {{args[0]}}\n\
-\tlog_append service {{args[1]}}\n\
-\tlog ployz_requests {{\n\
-\t\toutput file {INGRESS_RUNTIME_MOUNT}/{} {{\n\
-\t\t\troll_size 10MiB\n\
-\t\t\troll_keep 1\n\
-\t\t\troll_uncompressed\n\
-\t\t\tmode 0600\n\
-\t\t}}\n\
-\t}}\n\
-}}\n\n",
-        visitor_filter("\t\t", &VISITOR_FIELDS),
-        super::ACCESS_LOG,
-    );
-}
-
-/// A site handle that answers `path` with this Machine's id.
-fn verify_handle(path: &str, machine: &MachineId) -> String {
-    format!("\thandle {path} {{\n\t\trespond \"{machine}\" 200\n\t}}\n")
-}
-
-fn write_certificate_errors(output: &mut String, sites: &[IngressSite]) {
-    let mut header = false;
-    for site in sites {
-        let Some(certificate) = &site.certificate else {
-            continue;
-        };
-        if certificate.material.is_some() {
-            continue;
-        }
-        let Some(error) = certificate
-            .last_error
-            .as_deref()
-            .filter(|error| !error.is_empty())
-        else {
-            continue;
-        };
-        if !header {
-            output.push_str("\n# Certificates not served:\n");
-            header = true;
-        }
-        // CA error detail can quote what the domain served, so it stays on this comment line.
-        let error: String = error
-            .chars()
-            .map(|character| {
-                if character.is_control() {
-                    ' '
-                } else {
-                    character
-                }
-            })
-            .collect();
-        let _ = writeln!(output, "# - {}: {error}", site.hostname);
-    }
-}
-
-/// A matcherless `handle` runs after the path handles, unlike a bare `redir`, which Caddy orders first.
-/// Browsers cache a 308 forever by default; a short max-age lets a later http route take over.
-const REDIRECT_TO_HTTPS: &str = "\thandle {\n\t\theader cache-control \"max-age=300\"\n\t\tredir https://{host}{uri} 308\n\t}\n";
-
-/// Proxies to `endpoints`, or answers `NOT_RUNNING` when there are none.
-fn proxy(endpoints: &[IngressEndpoint]) -> String {
-    proxy_with(endpoints, "common_proxy")
-}
-
-/// The same through the Tunnel door, which already said the visitor's scheme.
-fn tunnel_proxy(endpoints: &[IngressEndpoint]) -> String {
-    proxy_with(endpoints, "tunnel_proxy")
-}
-
-fn proxy_with(endpoints: &[IngressEndpoint], snippet: &str) -> String {
-    if endpoints.is_empty() {
-        return ErrorPage::NotRunning.directive();
-    }
-    format!(
-        "\treverse_proxy {} {{\n\t\timport {snippet}\n\t}}\n\
-\tlog_append upstream {{http.reverse_proxy.upstream.hostport}}\n",
-        endpoints
+fn visitor_filter(fields: &[&str]) -> Value {
+    json!({
+        "format": "filter",
+        "fields": fields
             .iter()
-            .map(|endpoint| ingress_upstream(endpoint.address, endpoint.port))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
+            .map(|field| ((*field).to_owned(), json!({"filter": "delete"})))
+            .collect::<serde_json::Map<_, _>>(),
+    })
 }
 
-fn write_site(
-    output: &mut String,
-    machine: &MachineId,
-    protocol: &str,
-    address: &str,
-    directives: &str,
-    challenge: Option<&CertificateChallenge>,
-    answer: &str,
-) {
-    let handle = challenge
-        .map(|challenge| {
-            format!(
-                "\thandle {ACME_CHALLENGE_PREFIX}{} {{\n\t\trespond {} 200\n\t}}\n",
-                challenge.token(),
-                serde_json::to_string(challenge.response())
-                    .expect("string serialization cannot fail")
-            )
-        })
-        .unwrap_or_default();
-    let _ = write!(
-        output,
-        "\n{protocol}://{address} {{\n{directives}{handle}{answer}\timport error_page {machine}\n}}\n"
-    );
+pub(super) fn subroute(routes: Vec<Value>) -> Value {
+    json!({"handler": "subroute", "routes": routes})
+}
+
+pub(super) fn static_response(body: &str, status: Value) -> Value {
+    json!({"handler": "static_response", "status_code": status, "body": body})
+}
+
+pub(super) fn headers_response(set: Value, deferred: bool) -> Value {
+    let response = if deferred {
+        json!({"set": set, "deferred": true})
+    } else {
+        json!({"set": set})
+    };
+    json!({"handler": "headers", "response": response})
+}
+
+pub(super) fn log_append(key: &str, value: &str) -> Value {
+    json!({"handler": "log_append", "key": key, "value": value})
 }
 
 #[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[path = "../caddy_tests.rs"]
 mod tests;

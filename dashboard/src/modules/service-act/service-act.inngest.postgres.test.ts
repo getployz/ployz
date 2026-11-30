@@ -1,4 +1,4 @@
-import type { RuntimeWatchView, ServiceVerb } from "@ployz/sdk";
+import type { RuntimeView, ServiceVerb } from "@ployz/sdk";
 import { InngestTestEngine, mockCtx } from "@inngest/test";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
@@ -34,10 +34,10 @@ describe("act-service", () => {
     harness.runEffect(operation.pipe(
       Effect.provideService(InngestClient, inngest),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
           observeService: () => Effect.succeed(copies),
-          watchFirstFrame: () => frameReads ? Effect.succeed(asTestDouble<RuntimeWatchView>()({
+          runtimeRows: () => frameReads ? Effect.succeed(asTestDouble<RuntimeView>()({
             machines: Object.entries(capabilities).map(([id, list]) => ({ machine: { id, runtime: { capabilities: list } } })),
           })) : Effect.fail(new PloyzProviderError({ operation: "watch", cause: "frame lost" })),
           stopContainer: (_machine: string, container: string) => { calls.push(`stop ${container}`); return answer(`stop ${container}`).pipe(Effect.asVoid); },

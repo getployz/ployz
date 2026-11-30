@@ -35,6 +35,7 @@ pub(crate) mod login;
 pub(crate) mod mcp;
 pub(crate) mod metrics;
 pub(crate) mod operator;
+mod permissions;
 pub(crate) mod private_access;
 pub(crate) mod project;
 pub(crate) mod recovery;
@@ -971,7 +972,6 @@ mod tests {
             (&["server", "ls"], Some("b")),
             (&["ps"], Some("b")),
             (&["deploy"], Some("b")),
-            (&["device", "request"], None),
             (&["device", "ls"], Some("b")),
             (&["device", "rm", "mmg42klgyq"], Some("b")),
             (&["device", "approve", "mmg42-klgyq-p3w7d-xa5re"], Some("b")),

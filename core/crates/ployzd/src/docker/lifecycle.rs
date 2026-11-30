@@ -32,7 +32,7 @@ use super::{
     inspect::{self, Inspected, inspect},
     malformed_container,
     recovery::IngressRecovery,
-    spec_store::ConfigOperation,
+    spec_store::{ConfigOperation, CreationSlot},
     standing::Standing,
 };
 use crate::observe::collector::Collector;
@@ -510,8 +510,13 @@ impl Lifecycle {
             .still_holds(Error::AdmissionUnread)
             .map_err(E::from)?
             .map_err(|refusal| E::from(Error::Unadmitted(refusal)))?;
+        // Held until this create ends, so a retry of the slot waits for its spec and
+        // compares against it.
+        let _slot = self
+            .specs
+            .claim_slot(&CreationSlot::new(namespace, kind, creation_key))
+            .await;
         {
-            // Wait for an in-flight create to persist its spec before comparing a retry.
             let mut operation = self.specs.config_operation().await;
             if let Some(existing) = self
                 .matching_creation(
@@ -565,7 +570,9 @@ impl Lifecycle {
     }
 
     /// Everything after admission: the body Docker is sent, the image, and the Container
-    /// with its spec, written under one config lock.
+    /// with its spec. The config lock is held for the reads before Docker's create and for
+    /// the spec's write after it, and released across Docker's create, which takes seconds
+    /// on a slow disk: the slot, marked in Docker's create, holds the Container meanwhile.
     async fn create_admitted(&self, creating: Creating<'_>) -> Result<ContainerCreated, Error> {
         let Creating {
             machine,
@@ -687,8 +694,11 @@ impl Lifecycle {
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&mut config_operation, spec).await?);
         let replaced = self.slot_taken(&creating).await;
-        let result = self
-            .create_and_record(&creating, &mut config_operation, body, reused, replaced)
+        let in_docker =
+            config_operation.enter_docker(&CreationSlot::new(namespace, kind, creation_key));
+        drop(config_operation);
+        let (result, mut config_operation) = self
+            .create_and_record(&creating, in_docker, body, reused, replaced)
             .await;
         if result.is_err()
             && let Err(error) = config_operation.garbage_collect_configs().await
@@ -834,11 +844,56 @@ impl Lifecycle {
     /// Creates the Container under its slot's name, then writes its spec, and that it
     /// takes `replaced`'s place. A Container with no spec is removed again, so none
     /// outlives a failed write.
+    /// Docker's create runs without the config lock, under `in_docker`; the rest runs under
+    /// the lock again, which this returns.
     async fn create_and_record(
         &self,
         creating: &Creating<'_>,
-        config_operation: &mut ConfigOperation<'_>,
+        in_docker: super::spec_store::InDocker,
         body: ContainerCreateBody,
+        reused: ReusedImage<'_>,
+        replaced: Option<ContainerId>,
+    ) -> (Result<ContainerCreated, Error>, ConfigOperation<'_>) {
+        let created = self
+            .docker
+            .create_container(
+                Some(
+                    CreateContainerOptionsBuilder::default()
+                        .name(&creation_name(
+                            &creating.machine.id,
+                            creating.namespace,
+                            &creating.spec.name,
+                            creating.kind,
+                            creating.creation_key,
+                        ))
+                        .build(),
+                ),
+                body,
+                Some(ployz_core::part_of(
+                    &QualifiedService::new(creating.namespace.clone(), creating.spec.name.clone()),
+                    Some(creating.admitted.by().admission()),
+                    creating.spec.volume_graph(),
+                )),
+            )
+            .await;
+        // A create Docker refused made nothing of this slot's, so a Container found under
+        // its name is read as any other.
+        let in_docker = created.is_ok().then_some(in_docker);
+        let mut config_operation = self.specs.config_operation().await;
+        let result = self
+            .record_created(creating, &mut config_operation, created, reused, replaced)
+            .await;
+        drop(in_docker);
+        (result, config_operation)
+    }
+
+    /// What follows Docker's create of `creating`, under the config lock: a name another
+    /// Container holds is matched, an image moved since is refused, and the spec is written.
+    async fn record_created(
+        &self,
+        creating: &Creating<'_>,
+        config_operation: &mut ConfigOperation<'_>,
+        created: Result<bollard::models::ContainerCreateResponse, Error>,
         reused: ReusedImage<'_>,
         replaced: Option<ContainerId>,
     ) -> Result<ContainerCreated, Error> {
@@ -851,19 +906,7 @@ impl Lifecycle {
             ..
         } = *creating;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
-        let options = CreateContainerOptionsBuilder::default()
-            .name(&display_name)
-            .build();
-        let part = ployz_core::part_of(
-            &QualifiedService::new(namespace.clone(), spec.name.clone()),
-            Some(creating.admitted.by().admission()),
-            spec.volume_graph(),
-        );
-        let created = match self
-            .docker
-            .create_container(Some(options), body, Some(part))
-            .await
-        {
+        let created = match created {
             Ok(created) => created,
             Err(Error::Docker(ref error)) if classify(error) == Status::Conflict => {
                 return self
@@ -895,7 +938,7 @@ impl Lifecycle {
             crate::faults::Point::Verb("CreateContainer.BeforeSpec"),
             None,
         );
-        let slot = super::spec_store::CreationSlot::new(namespace, kind, creation_key);
+        let slot = CreationSlot::new(namespace, kind, creation_key);
         // One write, so a daemon killed before it leaves no record and the old copy's
         // anonymous volumes stay.
         if let Err(error) = config_operation
@@ -979,6 +1022,10 @@ impl Lifecycle {
         key: &str,
     ) -> Result<Option<ContainerCreated>, Error> {
         // Wait for an in-flight create to persist its spec, as a create does before comparing.
+        let _slot = self
+            .specs
+            .claim_slot(&CreationSlot::new(namespace, kind, key))
+            .await;
         let mut operation = self.specs.config_operation().await;
         self.matching_creation(
             &mut operation,
@@ -990,8 +1037,8 @@ impl Lifecycle {
         .await
     }
 
-    /// The Container an earlier create under `key` made. Every caller holds the spec
-    /// store's config lock, so no create is between Docker's create and its spec's write.
+    /// The Container an earlier create under `key` made. Every caller holds the slot's
+    /// claim, so no other create of it is between Docker's create and its spec's write.
     /// A create `wanted` signed refuses a copy this Machine didn't admit signed rather
     /// than adopt it: that copy answers for no name a signed one keeps.
     async fn matching_creation(
@@ -1095,6 +1142,13 @@ impl Lifecycle {
         ) else {
             return Ok(false);
         };
+        if inspected
+            .labels()
+            .and_then(super::creation_slot)
+            .is_some_and(|slot| operation.in_docker(&slot))
+        {
+            return Ok(false);
+        }
         Ok(!self.specs.holds_absent(present, service_id.into()).await?)
     }
 
@@ -1110,17 +1164,20 @@ impl Lifecycle {
             return found;
         }
         // Boxed, so the rare locked read doesn't grow every slot read's future.
-        Box::pin(self.reread_slot(machine_id, &name, key)).await
+        let slot = CreationSlot::new(&slot.namespace, slot.kind, key);
+        Box::pin(self.reread_slot(machine_id, &name, &slot, key)).await
     }
 
     async fn reread_slot(
         &self,
         machine_id: &MachineId,
         name: &str,
+        slot: &CreationSlot,
         key: &str,
     ) -> Result<Option<ContainerObservation>, Error> {
         // A create that ran while this waited may have replaced the Container, so the
-        // slot is read again under the lock.
+        // slot is read again once no create holds it, under the lock.
+        let _slot = self.specs.claim_slot(slot).await;
         let mut operation = self.specs.config_operation().await;
         self.resolve_slot(&mut operation, machine_id, name, key)
             .await
@@ -1570,7 +1627,8 @@ impl super::LocalDocker {
     ) -> Result<(), Error> {
         let mut handed = self.endpoint_creates.lock().await;
         let address = self.bridge().await?.take(&mut handed, part)?;
-        self.client
+        let connected = self
+            .client
             .connect_network(
                 DOCKER_NETWORK_NAME,
                 NetworkConnectRequest {
@@ -1578,8 +1636,9 @@ impl super::LocalDocker {
                     endpoint_config: Some(bridge::address::endpoint(ipv6, address)),
                 },
             )
-            .await
-            .map_err(|error| docker_error(container_id, error))
+            .await;
+        handed.settle(address);
+        connected.map_err(|error| docker_error(container_id, error))
     }
 
     /// Creates a Container, at a new address in `part` when it joins the bridge. A
@@ -1590,13 +1649,15 @@ impl super::LocalDocker {
         mut body: ContainerCreateBody,
         part: Option<AddressPart>,
     ) -> Result<bollard::models::ContainerCreateResponse, Error> {
-        let mut handed = self.endpoint_creates.lock().await;
         let on_bridge = body
             .host_config
             .as_ref()
             .and_then(|host| host.network_mode.as_deref())
             == Some(DOCKER_NETWORK_NAME);
-        if on_bridge {
+        // Handed out under the lock, which Docker's create runs without: on a slow disk
+        // it takes seconds, and other creates take their addresses meanwhile.
+        let address = if on_bridge {
+            let mut handed = self.endpoint_creates.lock().await;
             let part = part.ok_or(bridge::address::NoAddress::NoRecords)?;
             let bridge = self.bridge().await?;
             if bridge.capacity.free_endpoints() == 0 {
@@ -1610,9 +1671,18 @@ impl super::LocalDocker {
                 .get_or_insert_default();
             let endpoint = endpoints.entry(DOCKER_NETWORK_NAME.to_owned()).or_default();
             endpoint.ipam_config = bridge::address::endpoint(false, address).ipam_config;
+            Some(address)
+        } else {
+            None
+        };
+        let creating = super::Creating::new(&self.creates);
+        let created =
+            crate::trace::docker("create", self.client.create_container(options, body)).await;
+        drop(creating);
+        if let Some(address) = address {
+            self.endpoint_creates.lock().await.settle(address);
         }
-        let _creating = super::Creating::new(&self.creates);
-        Ok(crate::trace::docker("create", self.client.create_container(options, body)).await?)
+        Ok(created?)
     }
 }
 
@@ -2445,6 +2515,75 @@ mod tests {
                 .map(|listed| listed.container_id)
                 .collect::<Vec<_>>(),
             vec![created.container_id]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listing_answers_and_keeps_a_container_docker_is_still_creating() {
+        let containers =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        let (runtime, fake) = fake_runtime_with(FakeDocker {
+            named_containers: Some(containers.clone()),
+            list_named: true,
+            ..Default::default()
+        })
+        .await;
+        let machine = machine();
+        let namespace = Namespace::parse("app").unwrap();
+        let spec = spec_with_sources(Vec::new());
+        *fake.gated_creates.lock().unwrap() = Some("plan:slow".to_owned());
+        let gate = fake.create_gate.write().await;
+        let slow = tokio::spawn({
+            let (runtime, machine, namespace, spec) = (
+                runtime.clone(),
+                machine.clone(),
+                namespace.clone(),
+                spec.clone(),
+            );
+            async move {
+                runtime
+                    .lifecycle()
+                    .create_with_admission::<_, _, Error>(
+                        &machine,
+                        ContainerRequest {
+                            creation_key: "plan:slow",
+                            ..container_request(
+                                ContainerKind::ServiceContainer,
+                                &namespace,
+                                &spec,
+                                std::future::ready(None),
+                            )
+                        },
+                    )
+                    .await
+            }
+        });
+        while containers.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            runtime.lifecycle().list_managed(&machine.id),
+        )
+        .await
+        .expect("a listing waits on no Docker create")
+        .unwrap();
+        assert_eq!(
+            containers.lock().unwrap().len(),
+            1,
+            "a listing keeps a Container whose create is in Docker's create"
+        );
+
+        drop(gate);
+        let slow = slow.await.unwrap().unwrap();
+        assert!(
+            runtime
+                .specs
+                .get(&slow.container_id)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 

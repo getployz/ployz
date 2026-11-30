@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { DestructiveEffect, QualifiedService, RuntimeWatchView } from "@ployz/sdk";
+import type { DestructiveEffect, QualifiedService, RuntimeView } from "@ployz/sdk";
 import { Effect } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import type { OperationAsked } from "#/modules/operations/asked";
@@ -15,8 +15,8 @@ import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import {
   clusterRead,
   OrganizationRuntime,
-  operationRuntimeFrame,
-  RUNTIME_FRAME_TIMEOUT_MS,
+  operationRuntimeRows,
+  RUNTIME_ROWS_TIMEOUT_MS,
 } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { Settle } from "#/modules/runtime/ployz.server";
@@ -38,10 +38,10 @@ const removesService = (identity: QualifiedService, serviceId: string): Destruct
   node: serviceId,
   path: `services/${identity}`,
 });
-const serverName = (frame: RuntimeWatchView, machineId: string) =>
+const serverName = (frame: RuntimeView, machineId: string) =>
   frame.machines.find(({ machine }) => machine.id === machineId)?.machine.name;
 
-export function volumeMountLabel(frame: RuntimeWatchView, { id }: DataLossIdentity): string {
+export function volumeMountLabel(frame: RuntimeView, { id }: DataLossIdentity): string {
   const users = frame.services.flatMap((service) => service.containers.flatMap(({ machine_id, resolved_spec }) => {
     if (machine_id !== id.machine_id) return [];
     const volume = resolved_spec.volumes.find(({ source }) =>
@@ -57,18 +57,14 @@ export function volumeMountLabel(frame: RuntimeWatchView, { id }: DataLossIdenti
 }
 
 /**
- * Whether the frame's entry heard a Server's daemon answer: `answered`, or `unanswered` once it missed the entry's last
- * probes, when its rows are only as it last reported them. `pending` until the entry has heard either way, as in a
- * watch's first frame, sent before any probe. `unsaid` from an entry too old to name who answered, which names only who
- * missed.
+ * Whether the rows' entry heard a Server's daemon answer: `answered`, or `unanswered` once it missed the entry's last
+ * probes, when its rows are only as it last reported them. `pending` until the entry has heard either way, as before
+ * its first probe, and for a Server the rows don't list.
  */
-export type Heard = "answered" | "unanswered" | "pending" | "unsaid";
+export type Heard = "answered" | "unanswered" | "pending";
 
-export const heardFrom = (frame: RuntimeWatchView, machineId: string): Heard =>
-  frame.unanswered.some((id) => id === machineId) ? "unanswered"
-  : frame.answered === undefined ? "unsaid"
-  : frame.answered.some((id) => id === machineId) ? "answered"
-  : "pending";
+export const heardFrom = (view: RuntimeView, machineId: string): Heard =>
+  view.machines.find(({ machine }) => machine.id === machineId)?.heard ?? "pending";
 
 /**
  * How long a Drain reads frames for the entry to hear the drained Server. A watch's first frame comes before any probe,
@@ -101,7 +97,7 @@ export type DrainPlan = OperationAsked & {
  * or stays (a Volume holds it, which the drain may then move with it). Any user Service there with a Global copy
  * anywhere refuses the Drain, owned or not, as the Engine's does. Null when the frame has no such Server.
  */
-export function drainPlan(frame: RuntimeWatchView, owned: ReadonlySet<string>, machineId: string): DrainPlan | null {
+export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machineId: string): DrainPlan | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;
   const moves: QualifiedService[] = [];
@@ -163,20 +159,20 @@ export const drainRefusal = (plan: DrainPlan) => {
   return new Conflict({ userFacing: true, message: globalsStopDrain(plan.globals.map((service) => splitQualifiedService(service).name)) });
 };
 
-const servesWeb = ({ machine }: RuntimeWatchView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
-const online = ({ machine, membership }: RuntimeWatchView["machines"][number], unanswered: readonly string[]) =>
-  !needsAttention(serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: unanswered.includes(machine.id) }));
+const servesWeb = ({ machine }: RuntimeView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
+const online = ({ machine, membership, heard }: RuntimeView["machines"][number]) =>
+  !needsAttention(serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" }));
 
 /**
  * What turning web traffic off on `machineId` loses: every domain the Cluster serves, when no other online Server with
  * a public IP takes web traffic. The preview is the whole `change`, so approving web off approves nothing else it carries.
  * Null when the frame has no such Server.
  */
-export function ingressOffPlan(frame: RuntimeWatchView, machineId: string, change: ServerPolicyChange): OperationAsked | null {
+export function ingressOffPlan(frame: RuntimeView, machineId: string, change: ServerPolicyChange): OperationAsked | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;
   const last = frame.machines.some((observed) => observed.machine.id === machineId && servesWeb(observed))
-    && !frame.machines.some((observed) => observed.machine.id !== machineId && servesWeb(observed) && online(observed, frame.unanswered));
+    && !frame.machines.some((observed) => observed.machine.id !== machineId && servesWeb(observed) && online(observed));
   const domains = last ? [...new Set(frame.certificates.map(({ hostname }) => hostname))].sort(byName) : [];
   return {
     subject: `server:${machineId}`,
@@ -189,7 +185,7 @@ export function ingressOffPlan(frame: RuntimeWatchView, machineId: string, chang
 
 /** What cleaning `namespace` deletes: its Services' containers and the Volumes it holds on each Server. */
 export function cleanPlan(
-  frame: RuntimeWatchView,
+  frame: RuntimeView,
   namespace: string,
   volumes: readonly DataLossIdentity[],
 ): OperationAsked & { readonly doomed: ReadonlyArray<{ readonly identity: DataLossIdentity; readonly label: string }> } {
@@ -234,7 +230,7 @@ export function volumeLabels(owners: readonly VolumeOwner[]): ReadonlyMap<string
   ]));
 }
 
-type Copy = RuntimeWatchView["volumes"][number];
+type Copy = RuntimeView["volumes"][number];
 /** Ployz's own buildkit cache, which `ployz server rm` doesn't count as data loss either. */
 const builderCache = /^buildx_buildkit_ployz-[0-9]+_state$/;
 const oldCopy = ({ storage }: Copy) =>
@@ -248,7 +244,7 @@ const keeps = ({ storage }: Copy) =>
  * each Managed volume copy on it that no other Server holds as a writer or a mirror. An Old copy is older than the
  * Volume it was cut from, so it neither counts as lost nor keeps one.
  */
-export function forgetLoses(frame: RuntimeWatchView, machineId: string): DataLossIdentity[] {
+export function forgetLoses(frame: RuntimeView, machineId: string): DataLossIdentity[] {
   const kept = new Set(frame.volumes
     .filter((copy) => copy.id.machine_id !== machineId && keeps(copy))
     .map(({ id }) => id.name));
@@ -280,7 +276,7 @@ export function removePlan(
   };
 }
 
-export const observe = (organizationId: string, settle?: Settle) => operationRuntimeFrame(organizationId, undefined, settle).pipe(
+export const observe = (organizationId: string, settle?: Settle) => operationRuntimeRows(organizationId, undefined, settle).pipe(
   Effect.mapError(unreachable),
   Effect.flatMap((frame) => frame === null ? Effect.fail(unreachable()) : Effect.succeed(frame)),
 );
@@ -315,7 +311,7 @@ export const planClean = Effect.fn("ServerOperations.planClean")(function* (orga
     Effect.mapError(unreachable),
     Effect.timeoutOrElse({ duration: DATA_LOSS_TIMEOUT, orElse: () => Effect.fail(unreachable()) }),
   );
-  const frame = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(clusterRead, Effect.mapError(unreachable));
+  const frame = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead, Effect.mapError(unreachable));
   return cleanPlan(frame, namespace, lost.data_loss);
 }, Effect.scoped);
 

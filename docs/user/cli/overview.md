@@ -279,8 +279,8 @@ Through Ployz Cloud, commands that talk to your servers directly need an owner o
 `deploy` [token](#make-an-organization-token) can't run them either, even an owner's: it gets
 `This token's grant doesn't include servers:shell.`
 
-`exec` and `service port-forward` also need an approved device. Run `ployz device request` and
-have an owner or admin approve the code. See
+`exec` and `service port-forward` also need an approved device. `ployz login` approves this
+computer with your passkey. See
 [Approve a device](../servers/manage-servers.md#approve-a-device). `deploy` signs with your
 device key. It prints every setting it signs and asks first; a script or CI job on an approved
 device adds `--yes`. See
@@ -314,6 +314,10 @@ dashboard's Members page never asks. `ployz org member ls` and `ployz org invite
 leaves that Organization even if you switched to another one in the dashboard since.
 Pass `--yes` to skip the question. It then moves this device to another Organization of yours,
 the way `ployz org rm` does, and prints which one.
+
+`ployz permissions --env production` shows what you may do there, what asks someone first and
+what's refused, with the rule behind each. `ployz permissions check deploy --env production` answers
+one action with its exit code. See [Permissions](../account/permissions.md#see-what-you-can-do).
 
 ## Change environments from the CLI
 

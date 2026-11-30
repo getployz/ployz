@@ -49,9 +49,9 @@ flag that shapes the server too, such as `--storage`, `--label-add` or `--accept
 finishes, the server shows on the **Servers** page, ready for builds, services and web traffic. If
 it doesn't show up, see [Troubleshooting servers](../troubleshooting/servers.md).
 
-While the server joins, the line prints `Waiting for the Server's daemon to start…`. The Ployz
-daemon restarts once after it enrolls, and a joining server catches up with your other servers,
-which usually takes under a minute. If it is still catching up after a minute, the line says so
+While the server joins, the line prints `Waiting for the Server's daemon to start…` if it
+catches the Ployz daemon restarting after it enrolls, and `Catching up with your other Servers…`
+while the server catches up, which usually takes under a minute. If it is still catching up after a minute, the line says so
 and names UDP 51820, which your servers use to reach each other. The wait gives up after 5
 minutes.
 
@@ -255,7 +255,7 @@ approve one on the server itself, it refuses deploys and the other changes that
 - **From your computer, over SSH.** Run
   `ployz device approve --this-device --connect ssh://root@HOST`, as in
   [Approve a device](manage-servers.md#approve-a-device).
-- **With a device request.** Run `ployz device request` on your computer, then on the server run
+- **With the code `ployz login` prints.** Run `ployz login` on your computer, then on the server run
   `sudo ployz login` and `sudo ployz device approve CODE`.
 
 `ployz server add --standalone root@HOST` approves this computer's device on the new server for

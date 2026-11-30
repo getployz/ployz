@@ -22,7 +22,7 @@ import {
 const root = process.cwd();
 const SRC = join(root, "src");
 const DATA_FILE =/^collections\/[^/]+\.ts$|\.collection\.ts$|\.queries\.ts$|\.stream\.ts$/;
-const CREATES_SOURCE = /\b(createApiCollection|createChangeCollection|queryCollectionOptions|localOnlyCollectionOptions|liveQueryCollectionOptions|queryOptions|infiniteQueryOptions|createCollection)\s*[<(]|\bqueryFn\s*:/;
+const CREATES_SOURCE = /\b(createApiCollection|createChangeCollection|queryCollectionOptions|localOnlyCollectionOptions|liveQueryCollectionOptions|queryOptions|infiniteQueryOptions|createCollection|collectionOptions)\s*[<(]|\bqueryFn\s*:/;
 // The first line of a data file: /** @data-source <kind>: <freshness> */
 const DATA_SOURCE_HEADER = /^\/\*\* @data-source (\S+?): (.+) \*\/$/;
 const DATA_SOURCE_KINDS = ["org-store", "runtime", "remote"];
@@ -39,6 +39,7 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/MirrorNode.tsx": "a copy being made or refreshed",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/VolumeTray.tsx": "a Volume run under way",
   "components/ui/spinner.tsx": "the primitive",
+  "modules/devices/device-trust.tsx": "a terminal still signing in, and a passkey's approval in flight",
   "components/agent-sidebar/agent-panel.tsx": "the agent starting its reply",
   "components/agent-sidebar/tool-row.tsx": "a command the agent is running",
   "components/ui/sonner.tsx": "promise toasts for writes",
@@ -115,6 +116,7 @@ const ON_DEMAND_READS = {
   strayNamespacesQueryOptions: "asks about the Namespaces the Servers report live, known only once the Runtime Watch answers",
   serviceMarkersQueryOptions: "one per canvas card, asking every Server live; the card shows nothing extra until it answers, so the canvas never waits on a slow Server",
   pendingJoinsQueryOptions: "asks every Server live for joins waiting on a passkey, so a slow Server would hold the Servers page; the list appears once they answer",
+  deviceApprovalQueryOptions: "the Device `ployz login` files once its sign-in lands, after the page opened; polled until it does",
   installKeyQueryOptions: "asks the Servers live which passkey they trust, read fresh each time an install command is shown",
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
@@ -139,6 +141,7 @@ const COMMAND_FILES = {
   "modules/previews/preview-writes.ts": "a preview's Deploy is refused at the limit or for a newer commit, and a Close deletes the preview's data, so the page shows only what the Store answers",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/previews/PreviewSettingsPage.tsx": "turning previews on or changing where they start signs the preview rule with a passkey first; the sheet stays open to show a refusal and sign again",
   "modules/deploy-approval/approve-deploy.tsx": "an approval page plans the Deploy again and waits on the passkey prompt before it decides; what shows next is the Store's and the Servers' answer, which can't be guessed",
+  "modules/devices/device-trust.tsx": "waits on the passkey prompt, then keeps the answer for the terminal; nothing shows approved before both land",
   "modules/deploy-approval/deploy-sheet.tsx": "a Deploy its Servers run only signed waits for its own passkey prompt before it is sent; the sheet stays open to show a refusal and sign again, and a caller opens the Deployment only once the Store has it",
   "modules/deploy-approval/save-sheet.tsx": "a Save that signs the automatic deploy rule waits for its own passkey prompt before it is sent; the sheet stays open to show a refusal and sign again, and a Volume-loss retry carries the same answer",
   "modules/machines/server-regions.hooks.ts": "the Store refuses an unknown region or another region's name, and the rename dialog stays open to show it; the cached names change only once the Store has taken one",

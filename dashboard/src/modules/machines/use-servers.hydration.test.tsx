@@ -6,42 +6,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { getDbClient } from "#/collections/scope";
-import { applyRuntimeSnapshot, getRuntimeCollections, type RuntimeSnapshot } from "#/modules/runtime/runtime.collection";
+import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
+import { showRuntime } from "#/test/runtime-rows-seed";
 import { useServerList } from "./use-servers";
 
 const queryClient = new QueryClient();
 const scope = { queryClient, sessionId: "session", userId: "user" };
 
-const observed: RuntimeSnapshot = {
-  connection: { status: "observed", observedAt: "2026-07-01T00:00:00.000Z" },
-  machines: [
-    {
-      id: "m1",
-      name: "fra-1",
-      subnet: null, joinedAt: null, publicIp: null,
-      acceptsIngress: true,
-      endpoints: [],
-      acceptsBuilds: true,
-      acceptsServices: true,
-      storage: null,
-      buildConcurrency: null, region: null,
-      effectiveBuildConcurrency: 1,
-      runningBuilds: 0,
-      daemonVersion: "0.2.1",
-      capabilities: [],
-      poolCommittableBytes: null,
-      sealing: null,
-      membership: "up",
-      unanswered: false,
-      observedContainerCount: 0,
-      observedAt: "2026-07-01T00:00:00.000Z",
-    },
-  ],
-  services: [],
-  volumeCopies: [],
-  certificates: [],
-  published: [],
-  incompleteIds: { machines: [], containers: [], volumes: [], certificates: [] },
+const machine: RuntimeMachineRecord = {
+  id: "m1", name: "fra-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [],
+  acceptsBuilds: true, acceptsServices: true, storage: null, buildConcurrency: null, region: null, effectiveBuildConcurrency: 1,
+  runningBuilds: 0, daemonVersion: "0.2.1", capabilities: [], poolCommittableBytes: null, sealing: null, membership: "up",
+  heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-07-01T00:00:00.000Z",
 };
 
 async function serverPage() {
@@ -77,14 +53,14 @@ afterEach(async () => {
   queryClient.clear();
 });
 
-it("hydrates the server's loading state when a Runtime Watch frame lands before hydration", async () => {
+it("hydrates the server's loading state when the runtime rows land before hydration", async () => {
   const page = await serverPage();
   const container = document.createElement("div");
   container.innerHTML = renderToString(page);
   document.body.append(container);
   expect(container.textContent).toBe("Server loading");
 
-  applyRuntimeSnapshot({ collections: getRuntimeCollections("acme", scope), snapshot: observed });
+  showRuntime("acme", scope, { machines: [machine] });
   const errors = vi.fn();
   let root: ReturnType<typeof hydrateRoot> | undefined;
   try {

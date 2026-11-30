@@ -857,6 +857,19 @@ pub struct DeployPreview {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WaitingReplicas>>")]
     pub waiting: Vec<WaitingReplicas>,
+    /// Copies this Deploy starts on another Server than the one their old copy ran on.
+    /// Each old copy is removed once the Deploy switches, as any replaced copy is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<CopyMove>>")]
+    pub moves: Vec<CopyMove>,
+}
+
+/// One copy of a Service a Deploy moves to another Server.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct CopyMove {
+    pub service: ServiceName,
+    pub from: MachineId,
+    pub to: MachineId,
 }
 
 /// The replicas of a Service that wait while the rest of it deploys.
@@ -1022,6 +1035,7 @@ impl DeployPreview {
             placed_on: BTreeMap::new(),
             blocked: Vec::new(),
             waiting: Vec::new(),
+            moves: Vec::new(),
         }
     }
 

@@ -1,21 +1,21 @@
-//! `ployz login` and `ployz logout`: this device's Cloud sign-in. Neither needs a Server.
+//! `ployz login` and `ployz logout`: this device's Cloud sign-in, and for `login`, this
+//! computer's Device approved on the Organization's Servers by a passkey on the same page.
 
 use clap::{ArgMatches, Command};
 use serde::Serialize;
 
+use super::key::login::{DeviceStep, page, trust_this_device};
 use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::switch;
 use crate::cloud;
-use crate::cloud::login::{
-    Account, CredentialStore, LoginError, Organization, Pending, SignedIn, Start,
-};
+use crate::cloud::login::{Account, CredentialStore, LoginError, Organization, Pending, Start};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 
 mod agent;
 
 pub(super) fn login_command(command: Command) -> Command {
-    super::key::scope_args(crate::cli::base(command, "Sign this device in to Ployz Cloud"))
-        .long_about("Sign this device in to Ployz Cloud. Opens the approval page and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish a pending sign-in.\n\nWith --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and its asks wait for a person's yes.")
+    super::key::scope_args(crate::cli::base(command, "Sign this device in to Ployz Cloud and approve it on your servers"))
+        .long_about("Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.\n\nWith --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and its asks wait for a person's yes.")
         .after_help(concat!(
             "Examples:\n",
             "  ployz login\n",
@@ -52,17 +52,7 @@ struct SignInReport<'a> {
     cloud: &'a str,
     account: &'a Account,
     organization: &'a Organization,
-}
-
-impl<'a> SignInReport<'a> {
-    fn of(signed_in: &'a SignedIn) -> Self {
-        Self {
-            status: "signed_in",
-            cloud: &signed_in.cloud,
-            account: &signed_in.account,
-            organization: &signed_in.organization,
-        }
-    }
+    device: &'a DeviceStep,
 }
 
 #[derive(Serialize)]
@@ -94,45 +84,52 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
         )));
     }
     let wait = matches.get_flag("wait") || !crate::ui::json();
+    let key = super::device::own_key(&config_path(matches)?)?;
     runtime()?.block_on(async {
-        let (pending, resumed) = match cloud::login::start(&store, &cloud).await? {
-            Start::SignedIn(signed_in) => return report(&signed_in),
-            Start::Pending { pending, resumed } => (pending, resumed),
+        let (signed_in, shown) = match cloud::login::start(&store, &cloud).await? {
+            Start::SignedIn(signed_in) => (signed_in, false),
+            Start::Pending { pending, resumed } => {
+                let url = page(&pending.url, key);
+                if !wait {
+                    return crate::ui::emit(&PendingReport {
+                        status: "pending",
+                        url: &url,
+                        code: &pending.code,
+                        expires_in: pending.expires_in(),
+                        next: "ployz login --wait",
+                    });
+                }
+                announce(&url, &pending, resumed);
+                (cloud::login::wait(&store, pending).await?, true)
+            }
         };
-        if !wait {
-            return crate::ui::emit(&PendingReport {
-                status: "pending",
-                url: &pending.url,
-                code: &pending.code,
-                expires_in: pending.expires_in(),
-                next: "ployz login --wait",
-            });
-        }
-        announce(&pending, resumed);
-        let signed_in = cloud::login::wait(&store, pending).await?;
-        report(&signed_in)
-    })
-}
-
-fn announce(pending: &Pending, resumed: bool) {
-    crate::ui::note(format_args!(
-        "Open {} and confirm the code {}.",
-        pending.url, pending.code
-    ));
-    // Only a person at a terminal gets a browser; agents show the URL themselves.
-    if !resumed && crate::ui::interactive() {
-        open_browser(&pending.url);
-    }
-    crate::ui::note_inline(format_args!("Waiting for approval... "));
-}
-
-fn report(signed_in: &SignedIn) -> Result<(), Error> {
-    crate::ui::finish(&SignInReport::of(signed_in), || {
         crate::ui::stream(format_args!(
             "Signed in to {} as {} in Organization {}.",
             signed_in.cloud, signed_in.account.email, signed_in.organization.slug
         ));
+        let device = trust_this_device(matches, &signed_in, key, shown, wait).await?;
+        let report = SignInReport {
+            status: "signed_in",
+            cloud: &signed_in.cloud,
+            account: &signed_in.account,
+            organization: &signed_in.organization,
+            device: &device,
+        };
+        crate::ui::finish(&report, || device.say())?;
+        device.outcome()
     })
+}
+
+fn announce(url: &str, pending: &Pending, resumed: bool) {
+    crate::ui::note(format_args!(
+        "Open {url} and confirm the code {}.",
+        pending.code
+    ));
+    // Only a person at a terminal gets a browser; agents show the URL themselves.
+    if !resumed && crate::ui::interactive() {
+        open_browser(url);
+    }
+    crate::ui::note_inline(format_args!("Waiting for approval... "));
 }
 
 /// Refuse to sign in or out from the agent login, or with `PLOYZ_TOKEN` for the agent

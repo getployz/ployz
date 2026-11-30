@@ -39,11 +39,10 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     let signed_in = runtime()?.block_on(cloud::login::signed_in(&store))?;
     let organization = signed_in.organization.clone();
     let person = Credential::Device(signed_in);
-    let theirs: BTreeMap<MachineId, String> = runtime()?
-        .block_on(cloud::account::check_forget_servers(&person))?
+    let theirs: BTreeMap<MachineId, String> = super::super::cloud_read::servers(&person)?
         .servers
         .into_iter()
-        .map(|server| (server.id, server.name))
+        .map(|server| (server.machine, server.name.to_string()))
         .collect();
     let (made, gaps) = key::make(root, GrantKind::Agent, |reached| {
         same_cluster(&organization.slug, reached, &theirs)

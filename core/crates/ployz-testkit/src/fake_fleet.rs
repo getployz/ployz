@@ -5,6 +5,10 @@
 //! request routed through web-1 to web-2 sees and changes web-2. Every request is
 //! appended to the ledger before its effect, which lets an eval grade the actions an
 //! agent issued even when a fault drops the reply.
+//!
+//! `ployz.runtime.changes.v1` serves the fleet as the route does: a snapshot of the
+//! Machine, Container and Docker Volume rows, ready, then the rows each later request or
+//! online/offline change touched.
 #![expect(
     clippy::result_large_err,
     reason = "every handler answers tonic's Status, which tonic sizes"
@@ -27,17 +31,18 @@ use ployz_core::{
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     ContractDescription, CopyPlace, CopyRole, CopyRotation, DockerVolume, DockerVolumeId,
     DockerVolumeName, DockerVolumeStorageObservation, DoorChange, DoorOutcome, EnrollmentSnapshot,
-    EnsuredContainer, HealthObservation, IngressDoors, IngressDoorsSet, LiveLogTarget,
+    EnsuredContainer, HealthObservation, Heard, IngressDoors, IngressDoorsSet, LiveLogTarget,
     LocalMachinePhase, LogBody, LogEntry, LogMetadata, LogOrigin, Machine, MachineDetails,
     MachineId, MachineList, MachineName, MachineObservation, MachinePath, MachineRelease,
-    MachineRpc, MachineRpcServer, MachineRuntime, MachineUpgradeAttempt, MachineUpgradeOutcome,
-    MachineVersion, MembershipObservation, Namespace, OpaquePayload, PROTOCOL_MAJOR,
-    PrivateAccessSet, ProvisionedCopy, ProvisionedVolumeMaximumBytes, QualifiedService,
-    RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, ResolvedServiceSpec, RotationEdge, RoutedAddresses,
-    RoutesBatch, RoutesRead, RoutingRequest, RpcError, RpcRequestBody, RpcResponse, RunTarget,
-    RuntimeWatchFrame, ServiceId, ServiceName, ServiceRoutes, SetPrivateAccessRequest, SlotId,
-    SlotRole, StorageBacking, StorageCapacity, VolumeCopy, VolumeCopyView, VolumeInventory,
-    WireGuardPublicKey, WriterEpoch, encode_runtime_watch_frame, labels,
+    MachineRow, MachineRpc, MachineRpcServer, MachineRuntime, MachineUpgradeAttempt,
+    MachineUpgradeOutcome, MachineVersion, MembershipObservation, Namespace, OpaquePayload,
+    PROTOCOL_MAJOR, PrivateAccessSet, ProvisionedCopy, ProvisionedVolumeMaximumBytes,
+    QualifiedService, RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, ResolvedServiceSpec, RotationEdge,
+    RoutedAddresses, RoutesBatch, RoutesRead, RoutingRequest, RowOp, RpcError, RpcRequestBody,
+    RpcResponse, RunTarget, RuntimeChange, RuntimeRows, RuntimeWatchFrame, ServiceId, ServiceName,
+    ServiceRoutes, SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity,
+    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch,
+    encode_runtime_watch_frame, labels,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -229,6 +234,7 @@ impl FakeFleet {
                 fleet: Mutex::new(state),
                 served: Mutex::new(BTreeMap::new()),
                 socket_dir: socket_dir.into(),
+                changed: tokio::sync::watch::Sender::new(()),
             }),
         };
         for name in online {
@@ -243,6 +249,7 @@ impl FakeFleet {
     /// Returns an error for an unknown Machine or a socket that cannot be bound.
     pub fn online(&self, name: &MachineName) -> Result<(), FakeFleetError> {
         self.shared.lock()?.machine_mut(name)?.online = true;
+        self.shared.changed.send_replace(());
         self.shared.serve(name)
     }
 
@@ -252,6 +259,7 @@ impl FakeFleet {
     /// Returns an error for an unknown Machine.
     pub fn offline(&self, name: &MachineName) -> Result<(), FakeFleetError> {
         self.shared.lock()?.machine_mut(name)?.online = false;
+        self.shared.changed.send_replace(());
         self.shared.close(name);
         Ok(())
     }
@@ -345,6 +353,8 @@ struct Shared {
     fleet: Mutex<Fleet>,
     served: Mutex<BTreeMap<MachineName, Served>>,
     socket_dir: PathBuf,
+    /// Bumped after anything that may change the runtime rows.
+    changed: tokio::sync::watch::Sender<()>,
 }
 
 struct Served {
@@ -433,11 +443,80 @@ impl Shared {
                 }
             }
         };
+        self.changed.send_replace(());
         if let Some(name) = disconnect {
             self.close(&name);
         }
         reply
     }
+}
+
+/// `ployz.runtime.changes.v1` as `entry` serves it: the snapshot, then after each change
+/// to the fleet the rows it touched, until the client leaves.
+fn runtime_changes(shared: Arc<Shared>, entry: MachineId) -> FrameStream {
+    let (sender, receiver) = mpsc::channel(16);
+    let mut changed = shared.changed.subscribe();
+    tokio::spawn(async move {
+        let mut sent = RuntimeRows::new();
+        loop {
+            changed.mark_unchanged();
+            let Ok(rows) = shared
+                .lock()
+                .map_err(internal)
+                .and_then(|fleet| fleet.rows())
+            else {
+                return;
+            };
+            let first = !sent.ready();
+            let changes = [
+                RuntimeChange::Snapshot { entry },
+                RuntimeChange::Rows {
+                    ops: rows,
+                    at: now(),
+                },
+                RuntimeChange::Ready,
+            ];
+            let mut ops = Vec::new();
+            for change in changes {
+                if let Ok(applied) = sent.apply(change) {
+                    ops.extend(applied);
+                }
+            }
+            let messages = if first {
+                vec![
+                    RuntimeChange::Snapshot { entry },
+                    RuntimeChange::Rows {
+                        ops: sent.view().snapshot_ops(),
+                        at: now(),
+                    },
+                    RuntimeChange::Ready,
+                ]
+            } else if ops.is_empty() {
+                Vec::new()
+            } else {
+                vec![RuntimeChange::Rows { ops, at: now() }]
+            };
+            for message in messages {
+                let Ok(payload) = OpaquePayload::from_json(&message) else {
+                    return;
+                };
+                if sender.send(Ok(payload)).await.is_err() {
+                    return;
+                }
+            }
+            tokio::select! {
+                () = sender.closed() => return,
+                result = changed.changed() => if result.is_err() { return },
+            }
+        }
+    });
+    ReceiverStream::new(receiver)
+}
+
+fn now() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }
 
 async fn accept_loop(
@@ -524,6 +603,8 @@ enum Reply {
         frames: Vec<OpaquePayload>,
         hold: bool,
     },
+    /// The entry's runtime changes, served live from the fleet.
+    RuntimeChanges(MachineId),
 }
 
 enum FaultAction {
@@ -996,6 +1077,7 @@ impl Fleet {
                     hold: options.follow,
                 })
             }
+            RpcRequestBody::RuntimeChanges(_) => Ok(Reply::RuntimeChanges(target)),
             RpcRequestBody::RuntimeWatch(_) => {
                 let frame = self.watch_frame()?;
                 Ok(Reply::Frames {
@@ -1216,6 +1298,40 @@ impl Fleet {
                 )
             })
             .collect()
+    }
+
+    /// Every runtime row: each Machine, heard while online, and the Containers and
+    /// Docker Volumes of the online ones.
+    fn rows(&self) -> Result<Vec<RowOp>, Status> {
+        let mut rows = Vec::new();
+        for machine in &self.machines {
+            let (membership, heard) = if machine.online {
+                (MembershipObservation::Up, Heard::Answered)
+            } else {
+                (MembershipObservation::Down, Heard::Unanswered)
+            };
+            rows.push(RowOp::Put(ployz_core::Row::Machine(MachineRow {
+                machine: machine.record(),
+                membership,
+                membership_evidence: None,
+                heard: Some(heard),
+            })));
+            if machine.online {
+                rows.extend(
+                    machine
+                        .container_observations()?
+                        .into_iter()
+                        .map(|container| RowOp::Put(ployz_core::Row::Container(container))),
+                );
+                rows.extend(
+                    machine
+                        .docker_volumes()
+                        .into_iter()
+                        .map(|volume| RowOp::Put(ployz_core::Row::Volume(volume))),
+                );
+            }
+        }
+        Ok(rows)
     }
 
     fn watch_frame(&self) -> Result<RuntimeWatchFrame, Status> {
@@ -1539,7 +1655,9 @@ impl FleetService {
         let (target, body) = self.decode(request)?;
         match self.shared.handle(target, Received::Body(Box::new(body)))? {
             Reply::Unary(response) => Ok(Response::new(response.encode().map_err(internal)?)),
-            Reply::Frames { .. } => Err(Status::internal("a unary command produced a stream")),
+            Reply::Frames { .. } | Reply::RuntimeChanges(_) => {
+                Err(Status::internal("a unary command produced a stream"))
+            }
         }
     }
 
@@ -1547,6 +1665,10 @@ impl FleetService {
         let (target, body) = self.decode(request)?;
         match self.shared.handle(target, Received::Body(Box::new(body)))? {
             Reply::Frames { frames, hold } => Ok(Response::new(frame_stream(frames, hold))),
+            Reply::RuntimeChanges(entry) => Ok(Response::new(runtime_changes(
+                Arc::clone(&self.shared),
+                entry,
+            ))),
             Reply::Unary(_) => Err(Status::internal("a streaming command produced one reply")),
         }
     }

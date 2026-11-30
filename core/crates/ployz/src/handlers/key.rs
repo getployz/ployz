@@ -29,6 +29,7 @@ use crate::device::{self, DeviceSigning};
 use crate::ui::{self, Cell, Gaps, Table, Tone};
 
 mod line;
+pub(in crate::handlers) mod login;
 pub(super) mod members;
 mod rotate;
 mod wanted;

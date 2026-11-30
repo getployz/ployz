@@ -89,6 +89,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::PendingJoins>();
     declarations.add::<ployz_core::authority::KeyApproval>();
     declarations.add::<ployz_core::authority::PasskeyJoinDraft>();
+    declarations.add::<ployz_core::authority::PasskeyDeviceDraft>();
+    declarations.add::<ployz_core::authority::KeyMember>();
     declarations.add::<ployz_core::authority::PrivateAccessApproval>();
     declarations.add::<ployz_core::authority::PrivateAccessTerms>();
     declarations.add::<ployz_core::authority::CommitApproval>();
@@ -132,6 +134,7 @@ fn typescript_declarations() -> String {
     declarations.add::<RpcError>();
     declarations.add::<ployz_core::StorageCapacityError>();
     declarations.add::<RuntimeWatchView>();
+    declarations.add::<ployz_core::RuntimeChange>();
     declarations.add::<super::LiveLogRecord>();
     declarations.add::<VolumeRemoval>();
     declarations.add::<ployz_core::config::ServiceConfig>();

@@ -1241,33 +1241,36 @@ async fn wait_phase(
     awaited: Awaited<'_>,
     timeout_message: &str,
 ) -> Result<Client, Error> {
-    let (phase, expected, wait) = match awaited {
+    let (phase, observer, wait): (_, &dyn crate::setup_retry::Observer, _) = match awaited {
         Awaited::Uninitialized => (
             LocalMachinePhase::Uninitialized,
-            None,
+            &crate::ui::WaitNotices,
             Duration::from_secs(60),
         ),
-        // The daemon restarts after it enrolls (#3581).
+        // The daemon restarts after it enrolls (#3581), then joins; `Joining` says which.
         Awaited::Enrolled { .. } => (
             LocalMachinePhase::Participating,
-            Some(machine::STARTING),
+            &machine::Quiet,
             ployz_core::MACHINE_START_WAIT,
         ),
     };
     let mut joining = machine::Joining::default();
-    crate::setup_retry::run_expecting(
+    crate::setup_retry::run(
         &mut joining,
-        &crate::ui::WaitNotices,
+        observer,
         &format!("Waiting for the {} phase", phase.as_str()),
-        expected,
         wait,
         ConnectError::is_start_retryable,
         async |joining| {
             if let Awaited::Enrolled { id, via } = awaited {
-                let mut client =
-                    machine::connect_direct_within(plan.reach().ssh_timeout(), via).await?;
-                check_enrolled(&mut client, id, joining).await?;
-                return Ok(client);
+                let attempt = async {
+                    let mut client =
+                        machine::connect_direct_within(plan.reach().ssh_timeout(), via).await?;
+                    check_enrolled(&mut client, id, joining).await?;
+                    Ok(client)
+                }
+                .await;
+                return joining.attempted(attempt);
             }
             let mut client = dial(plan).await?;
             let details = client
@@ -1311,6 +1314,7 @@ async fn check_enrolled(
             format!("reached Machine {reached}, not the enrolled Machine {expected}").into(),
         ));
     }
+    joining.seen(&details.phase);
     machine::check_listed(client, joining).await
 }
 

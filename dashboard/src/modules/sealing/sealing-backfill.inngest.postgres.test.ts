@@ -43,7 +43,7 @@ describe("ensure-cluster-sealing-key", () => {
       Effect.provideService(SecretEncryption, encryption),
       Effect.provideService(InngestClient, inngest),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(unreachable
           ? { status: "unreachable" as const, error: null }
           : reports === null

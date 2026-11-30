@@ -1,4 +1,4 @@
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { publishedOf } from "./published-hostnames";
@@ -6,7 +6,7 @@ import { publishedOf } from "./published-hostnames";
 it("reads the hostnames the Servers publish, once per Namespace, with who publishes them, and never a hook's", () => {
   const container = (namespace: string, name: string, ports: unknown[], kind = "service_container") => ({ namespace, kind, resolved_spec: { name, ports } });
   const ingress = (hostname: string) => ({ mode: "ingress", hostname });
-  const frame = asTestDouble<RuntimeWatchView>()({ containers: [
+  const frame = asTestDouble<RuntimeView>()({ containers: [
     container("shop-prod", "web", [ingress("shop.ployz.app"), { mode: "host" }]),
     container("shop-prod", "web", [ingress("shop.ployz.app")]),
     container("old", "web", [ingress("shop.ployz.app")]),

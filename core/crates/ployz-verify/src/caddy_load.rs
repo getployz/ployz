@@ -22,9 +22,9 @@
 //!   without the admin;
 //! - `apply_caddy`: `write_certificate_files` (`BeforeServing`), `caddy::load`
 //!   (`BeforeServing`, whether or not Caddy applied the config before the response
-//!   was lost), `caddy::write_caddyfile` (`AfterServing`, with the Caddyfile replaced
+//!   was lost), `caddy::write_config` (`AfterServing`, with the Caddyfile replaced
 //!   or not, since `atomic_write` syncs the directory after its rename and
-//!   `write_caddyfile` chowns after that) and `remove_stale_certificate_files`
+//!   `write_config` chowns after that) and `remove_stale_certificate_files`
 //!   (`AfterServing`);
 //! - `CaddyCertificates::find_refused` statement by statement, and the `Probe` arms,
 //!   where `Refused` writes the record and then re-derives with `continue`;
@@ -43,10 +43,15 @@
 //! start time (#2787); it is replaced by a new container; it stops and starts. A
 //! started Caddy serves the Caddyfile. The replicated store changes the projection.
 //!
+//! "The Caddyfile" here is the config file a starting Caddy reads: `caddy.json`, which
+//! `write_config` writes with the same bytes `caddy::load` posted, or, before the daemon
+//! first wrote one, the Caddyfile an older daemon left (`joined_caddy_command` in
+//! ployz-core's `domain/ingress.rs`). The initial file `P0` stands for either.
+//!
 //! Bounds: one Machine that takes ingress, one ingress container at a time (X, replaced
 //! once by Y), two projections, one pinned certificate, Caddy events only while the
 //! watcher waits and one per wait, except the one mid-apply restart `restarts_mid_apply`
-//! allows between `caddy::load` and `write_caddyfile`. Out of scope: the route acks and
+//! allows between `caddy::load` and `write_config`. Out of scope: the route acks and
 //! `PublishedRoutes.routes`, `down` and the kept route, other Caddy events during a
 //! pass, the lag of the replicated observation behind a Caddy event, two pinned
 //! certificates, the role turned off, and a Machine with no ingress container.
@@ -125,7 +130,7 @@ impl Served {
 enum Event {
     /// `docker restart` under the same container id, while the watcher waited.
     Restarted,
-    /// The same, landed between `caddy::load` and `write_caddyfile`.
+    /// The same, landed between `caddy::load` and `write_config`.
     RestartedMidApply,
     Replaced,
     Stopped,
@@ -217,8 +222,8 @@ impl End {
 /// Where the watcher is in `watch_caddy`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Pc {
-    /// `ingress.rs` `watch_caddy`: `changes.next()` on its `ChangeWatch` (`woke`), which
-    /// debounces a change in the container, certificate or Machine subscription and
+    /// `ingress.rs` `watch_caddy`: `changes.next()` on its `ChangeWatch`, which debounces a
+    /// change in the container, certificate, Machine or signed Service subscription and
     /// reopens a failed one in place, or `wait_before_retry` after a failed pass. Caddy
     /// and the store act here.
     Wait,
@@ -236,11 +241,11 @@ enum Pc {
     Same { admin: bool },
     /// `ingress.rs` `apply_caddy`: `write_certificate_files`.
     WriteCertificates { admin: bool },
-    /// `ingress.rs` `apply_caddy`: `caddy::load` (`caddy.rs` `load`), which adapts and
-    /// loads through the admin when it has one and only renders without.
+    /// `ingress.rs` `apply_caddy`: `caddy::load` (`caddy.rs` `load`), which posts
+    /// the rendered JSON to the admin's `/load` when it has one and only renders without.
     Load { admin: bool },
-    /// `ingress.rs` `apply_caddy`: `caddy::write_caddyfile` (`caddy.rs`
-    /// `write_caddyfile`, `filesystem.rs` `atomic_write`).
+    /// `ingress.rs` `apply_caddy`: `caddy::write_config` (`caddy.rs`
+    /// `write_config`, `filesystem.rs` `atomic_write`).
     WriteCaddyfile { admin: bool },
     /// `ingress.rs` `apply_caddy`: `remove_stale_certificate_files`.
     RemoveStale { admin: bool },
@@ -380,8 +385,7 @@ enum Load {
     Ok,
     /// `caddy::Error::Admin`: Caddy refused the config.
     Refused,
-    /// Any other error, with Caddy unchanged: the adapt refused, or the request never
-    /// reached Caddy.
+    /// Any other error, with Caddy unchanged: the request never reached Caddy.
     Failed,
     /// Caddy applied the config and the response was lost: `AdminClient::post` sends
     /// the body, then awaits the response under `ADMIN_TIMEOUT`, so a timeout or a
@@ -389,7 +393,7 @@ enum Load {
     Lost,
 }
 
-/// What `caddy::write_caddyfile` returned.
+/// What `caddy::write_config` returned.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Write {
     Ok,
@@ -417,11 +421,10 @@ enum Action {
     Same,
     /// `ingress.rs` `apply_caddy`: `write_certificate_files`.
     WriteCertificates(Call),
-    /// `ingress.rs` `apply_caddy`: `caddy::load` (`caddy.rs` `load`, `AdminClient::adapt`
-    /// and `AdminClient::load`).
+    /// `ingress.rs` `apply_caddy`: `caddy::load` (`caddy.rs` `load`, `AdminClient::load`).
     Load(Load),
-    /// `ingress.rs` `apply_caddy`: `caddy::write_caddyfile` (`caddy.rs`
-    /// `write_caddyfile`, `filesystem.rs` `atomic_write`).
+    /// `ingress.rs` `apply_caddy`: `caddy::write_config` (`caddy.rs`
+    /// `write_config`, `filesystem.rs` `atomic_write`).
     WriteCaddyfile(Write),
     /// `ingress.rs` `apply_caddy`: `remove_stale_certificate_files`.
     RemoveStale(Call),
@@ -762,7 +765,7 @@ struct CaddyLoad {
     /// Caddy may restart in place under the same container id while the watcher
     /// waits.
     restarts: bool,
-    /// Caddy may restart in place between `caddy::load` and `write_caddyfile`.
+    /// Caddy may restart in place between `caddy::load` and `write_config`.
     restarts_mid_apply: bool,
     /// The projection read may fail.
     reads_fail: bool,
@@ -1359,15 +1362,15 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
             let error = if with_admin { "AfterServing" } else { "BeforeServing" };
             match write {
                 Write::Ok => {
-                    format!("watcher: caddy::write_caddyfile writes {applying:?} (apply_caddy)")
+                    format!("watcher: caddy::write_config writes {applying:?} (apply_caddy)")
                 }
                 Write::FailedBeforeReplacing => format!(
-                    "watcher: caddy::write_caddyfile fails {} before the rename: Err({error}), the Caddyfile still holds {:?} (apply_caddy, filesystem::atomic_write)",
+                    "watcher: caddy::write_config fails {} before the rename: Err({error}), the Caddyfile still holds {:?} (apply_caddy, filesystem::atomic_write)",
                     admin(with_admin),
                     before.caddy.caddyfile
                 ),
                 Write::FailedAfterReplacing => format!(
-                    "watcher: caddy::write_caddyfile fails {} after the rename, in the directory sync or set_ployz_group: Err({error}), the Caddyfile now holds {applying:?} (apply_caddy, filesystem::atomic_write, caddy::write_caddyfile)",
+                    "watcher: caddy::write_config fails {} after the rename, in the directory sync or set_ployz_group: Err({error}), the Caddyfile now holds {applying:?} (apply_caddy, filesystem::atomic_write, caddy::write_config)",
                     admin(with_admin)
                 ),
             }
@@ -1512,7 +1515,7 @@ mod tests {
     }
 
     /// Finding 1 (#2787), closed. Without the Caddyfile in the keep rule: Caddy loads
-    /// P1 through its admin, then `write_caddyfile` fails before its rename, so the
+    /// P1 through its admin, then `write_config` fails before its rename, so the
     /// Caddyfile still holds P0 while the claim names P1 and `recorded_by` names the
     /// container. Caddy restarts in place under the same id and serves P0. The retry
     /// fails before serving, and the keep rule finds `recorded_by == caddy`, so the
@@ -1615,7 +1618,7 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// Open: Caddy restarts in place between `caddy::load` and `write_caddyfile`, so
+    /// Open: Caddy restarts in place between `caddy::load` and `write_config`, so
     /// it serves P0 while the write lands P1 and the pass claims P1. Every later pass
     /// hits the `loaded` cache, which skips the admin while Caddy runs and the last
     /// load matches, so no retry, debounce or resnapshot pass corrects it; the first

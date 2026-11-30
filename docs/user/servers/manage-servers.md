@@ -93,29 +93,33 @@ moved to member loses this access within 5 minutes.
 ### Approve a device
 
 `exec` and `service port-forward` need an approved device. Until yours is approved, they refuse
-and point you at `ployz device request`. Every other command works as before.
+and point you at `ployz login`. Every other command works as before.
 
-Ployz 0.3.4 and earlier have no `device` command. Once your servers run 0.3.5, an older CLI's
-`exec` and `service port-forward` through Ployz Cloud are refused with `needs Full access`.
-Over `--connect ssh://` they still work.
-[Upgrade the CLI](../cli/overview.md#install-the-cli) first, then run `ployz device request`.
+`ployz login` signs you in and approves this computer's device in one step:
 
 ```sh
-ployz device request
+ployz login
 ```
 
-It prints a 20-character code, such as `mmg42-klgyq-p3w7d-xa5re`. Anyone in the Organization can
-request one. An owner or admin approves it from a device that's already approved:
+It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
+same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
+**Approve with passkey**. Your passkey approves this computer on every server that doesn't trust
+it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
+whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
+your passkey and the device it names. A server that's down then doesn't get the device; run
+`ployz login` again once it's back.
+
+With `--json`, `login` prints the page at once unless you pass `--wait`, and while it waits it
+streams an `approval` event with the page and the device code.
+
+You can also approve someone else's device from a device that's already approved:
 
 ```sh
 ployz device approve mmg42-klgyq-p3w7d-xa5re
 ```
 
-`approve` takes the code with or without dashes, in any case. It refuses a 10-character code from
-an older CLI. Run `ployz device request` again with this version to get the full code.
-
-For your first device, approve it over SSH on a server. Run `ployz login` there first, then the
-same `ployz device approve`. A request lasts 24 hours.
+`approve` takes the code with or without dashes, in any case. The device must have run
+`ployz login` in the last 24 hours.
 
 To approve your computer's own device, run this on your computer, connecting to any one of your
 servers:
@@ -132,7 +136,7 @@ gone.
 
 `approve` refuses a key from Ployz Cloud that doesn't hash to the code you typed. It says the
 device gets Full access to every server you approve it on, and asks first. Pass `--yes` to skip
-the question. Take the code from the person who ran `ployz device request`, not from a web page.
+the question. Take the code from the person who ran `ployz login`, not from a web page.
 It then adds the device to every server and lists what each server did. A server that's down when you approve doesn't get the device.
 Run `approve` again once it's back.
 
@@ -781,7 +785,7 @@ Only SSH, the server itself, or an [approved device](#approve-a-device) can name
 Ployz Cloud, or a CLI that isn't an approved device, can name only the version `stable` or `beta`
 leads to now. A server refuses any other version with
 `ployz.machine.upgrade.exact.v1 needs Full access`, so Ployz Cloud can't choose which release your
-servers run. Run it over SSH, or from a device approved with `ployz device request`.
+servers run. Run it over SSH, or from a device approved with `ployz login`.
 
 A version older than the server runs is a downgrade, and Ployz asks before it starts. A newer CLI
 or Ployz Cloud may need something the older release lacks. On 0.3.0-beta.6 or earlier, they can't

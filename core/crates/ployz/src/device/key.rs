@@ -18,7 +18,7 @@ pub(crate) enum KeyError {
     Write { path: PathBuf, source: io::Error },
     #[error("{path} is readable by other users. Run: chmod 600 {path}")]
     Exposed { path: PathBuf },
-    #[error("{path} isn't a device key. Delete it and run ployz device request")]
+    #[error("{path} isn't a device key. Delete it and run ployz login")]
     Malformed { path: PathBuf },
 }
 

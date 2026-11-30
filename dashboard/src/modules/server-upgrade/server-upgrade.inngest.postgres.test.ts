@@ -1,4 +1,4 @@
-import type { MachineId, MachineUpgradeAttempt, MachineUpgradeAttemptId, RuntimeWatchView } from "@ployz/sdk";
+import type { MachineId, MachineUpgradeAttempt, MachineUpgradeAttemptId, RuntimeView } from "@ployz/sdk";
 import { InngestTestEngine } from "@inngest/test";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
@@ -10,10 +10,10 @@ import type { ServerUpgradeRequestedEventData } from "#/modules/server-upgrade/s
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import {
   createCancelServerUpgrade,
   createRollOutServerUpgrade,
@@ -62,7 +62,7 @@ const running = (stage: string): Partial<Attempt> => ({ outcome: "running", stag
 
 describe("roll-out-server-upgrade", () => {
   let harness: PostgresTestHarness;
-  let frame: RuntimeWatchView;
+  let frame: RuntimeView;
   /**
    * What the fake Server answers the request with; `busy` refuses it as Busy, `refused` as a Server enforcing device
    * approval refuses an unapproved channel, and `unreachable` never answers.
@@ -115,9 +115,10 @@ describe("roll-out-server-upgrade", () => {
         identifyOrganization: () => Effect.void,
       }),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
-          watchFirstFrame: () => Effect.succeed(frame),
+          runtimeRows: () => Effect.succeed(frame),
+          listMachines: () => Effect.succeed({ machines: frame.machines.map(({ machine, membership }) => ({ machine, membership })) }),
           requestMachineUpgrade: (machine: string, attemptId: string, release: string) => {
             if (requests.some((sent) => sent.machine === machine && sent.attemptId === attemptId)) {
               resends.push({ machine, attemptId, release });
@@ -157,9 +158,9 @@ describe("roll-out-server-upgrade", () => {
     ],
   }).execute();
   const server = (digit: string, name: string, version: string, extra: { membership?: string; runningBuilds?: number } = {}) => {
-    const machine = runtimeWatchMachineFixture(serverId(digit), name);
+    const machine = machineFixture(serverId(digit), name);
     machine.runtime = { ...machine.runtime, daemon_version: version, running_builds: extra.runningBuilds ?? 0 };
-    return runtimeWatchMachineObservationFixture({ machine, membership: extra.membership ?? "up" });
+    return machineRowFixture({ machine, membership: extra.membership ?? "up" });
   };
   const rows = async () => (await harness.pool.query(
     `select attempt_id, trigger, requested_by_user_id, channel, from_version, target_version, outcome, stage, error, ended_at
@@ -183,9 +184,9 @@ describe("roll-out-server-upgrade", () => {
   afterAll(async () => { await harness?.stop(); });
 
   beforeEach(async () => {
-    frame = runtimeWatchFrameFixture({ machines: [runtimeWatchMachineObservationFixture({
-      machine: runtimeWatchMachineFixture(machineId, "web-1", {
-        runtime: { ...runtimeWatchMachineFixture(machineId, "web-1").runtime, daemon_version: "0.2.1" },
+    frame = runtimeViewFixture({ machines: [machineRowFixture({
+      machine: machineFixture(machineId, "web-1", {
+        runtime: { ...machineFixture(machineId, "web-1").runtime, daemon_version: "0.2.1" },
       }),
     })] });
     requestAnswer = { outcome: "accepted" };
@@ -320,7 +321,7 @@ describe("roll-out-server-upgrade", () => {
 
   describe("every Server behind, from the Servers page", () => {
     beforeEach(() => {
-      frame = runtimeWatchFrameFixture({ machines: [
+      frame = runtimeViewFixture({ machines: [
         server("a", "web-10", "0.2.1"),
         server("2", "web-2", "0.2.1"),
         server("5", "web-5", "0.2.2"),
@@ -357,7 +358,7 @@ describe("roll-out-server-upgrade", () => {
     });
 
     it("skips offline and building Servers, which stay behind", async () => {
-      frame = runtimeWatchFrameFixture({ machines: [
+      frame = runtimeViewFixture({ machines: [
         server("1", "web-1", "0.2.1", { membership: "down" }),
         server("2", "web-2", "0.2.1", { runningBuilds: 1 }),
         server("3", "web-3", "0.2.1"),
@@ -395,14 +396,14 @@ describe("roll-out-server-upgrade", () => {
     }).execute();
 
     beforeEach(() => {
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "0.2.1"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.1"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
     });
 
     /** web-1 upgraded and web-2 failed (and restored), so the rollout halted on 0.2.2 before web-3. */
     const halt = async () => {
       pollAnswersFor[serverId("2")] = [failure];
       await rollOut(null, "automatic");
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
       pollAnswersFor = {};
       requests = [];
       captured = [];
@@ -474,7 +475,7 @@ describe("roll-out-server-upgrade", () => {
       expect((await rows()).map(({ trigger, requested_by_user_id: user }) => [trigger, user]))
         .toEqual([["automatic", null], ["automatic", null]]);
 
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
       requests = [];
       const next = await rollOut(null, "automatic");
       await rollOut(null, "automatic");
@@ -504,10 +505,10 @@ describe("roll-out-server-upgrade", () => {
     it("a newer release lifts the halt", async () => {
       // Its own release line, so the pointer this test moves stays out of the other tests' pointer cache.
       published = "1.0.1";
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "1.0.0"), server("2", "web-2", "1.0.0"), server("3", "web-3", "1.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "1.0.0"), server("2", "web-2", "1.0.0"), server("3", "web-3", "1.0.0")] });
       pollAnswersFor[serverId("2")] = [failure];
       await rollOut(null, "automatic");
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "1.0.1"), server("2", "web-2", "1.0.0"), server("3", "web-3", "1.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "1.0.1"), server("2", "web-2", "1.0.0"), server("3", "web-3", "1.0.0")] });
       pollAnswersFor = {};
       requests = [];
       await rollOut(null, "automatic");
@@ -527,7 +528,7 @@ describe("roll-out-server-upgrade", () => {
       published = "5.0.1";
       const now = Date.now();
       publishedAt.set("5.0.1", new Date(now).toISOString());
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "5.0.0"), server("2", "web-2", "5.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "5.0.0"), server("2", "web-2", "5.0.0")] });
 
       await rollOut(null, "automatic");
       expect(requests).toEqual([]);
@@ -535,7 +536,7 @@ describe("roll-out-server-upgrade", () => {
 
       await rollOut(serverId("1"));
       expect(requests.map(({ machine }) => machine)).toEqual([serverId("1")]);
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "5.0.1"), server("2", "web-2", "5.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "5.0.1"), server("2", "web-2", "5.0.0")] });
       requests = [];
 
       const clock = vi.spyOn(Date, "now").mockReturnValue(now + 71 * 60 * 60_000);
@@ -552,7 +553,7 @@ describe("roll-out-server-upgrade", () => {
       releaseAgeHours = "0";
       published = "6.0.1";
       publishedAt.set("6.0.1", new Date().toISOString());
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "6.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "6.0.0")] });
       release.mockClear();
 
       await rollOut(null, "automatic");
@@ -563,7 +564,7 @@ describe("roll-out-server-upgrade", () => {
 
     it("an automatic rollout upgrades nothing while the release's date can't be read", async () => {
       published = "7.0.1";
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "7.0.0")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "7.0.0")] });
       release.mockImplementationOnce(async () => new Response("v7.0.1\n")).mockImplementationOnce(async () => new Response(null, { status: 503 }));
 
       await rollOut(null, "automatic");
@@ -574,7 +575,7 @@ describe("roll-out-server-upgrade", () => {
     it("a successful manual Upgrade of the halted release lifts the halt", async () => {
       await halt();
       await rollOut(serverId("2"));
-      frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.2"), server("3", "web-3", "0.2.1")] });
+      frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.2"), server("3", "web-3", "0.2.1")] });
       requests = [];
 
       await rollOut(null, "automatic");
@@ -597,7 +598,7 @@ describe("roll-out-server-upgrade", () => {
       const beta = { outcome: "succeeded", version: publishedBeta, target: publishedBeta } as const;
       requestAnswer = { outcome: "accepted", target: publishedBeta };
       pollAnswers = [beta];
-      frame = runtimeWatchFrameFixture({ machines: [
+      frame = runtimeViewFixture({ machines: [
         server("1", "web-1", "3.0.0"), server("2", "web-2", "3.0.0"), server("3", "web-3", "3.0.0-beta.2", { membership: "down" }),
       ] });
       await runEffect(setServerUpgradeSettings(organizationId, { channel: "beta" }));
@@ -610,7 +611,7 @@ describe("roll-out-server-upgrade", () => {
 
       expect(await runEffect(setServerUpgradeSettings(organizationId, { channel: "stable" })))
         .toEqual({ id: organizationId, automatic: false, channel: "stable" });
-      frame = runtimeWatchFrameFixture({ machines: [
+      frame = runtimeViewFixture({ machines: [
         server("1", "web-1", publishedBeta), server("2", "web-2", publishedBeta), server("3", "web-3", "3.0.0-beta.2"),
       ] });
       requests = [];
@@ -695,7 +696,7 @@ describe("roll-out-server-upgrade", () => {
       });
 
       it("an automatic attempt that ends unknown mails it as unknown with the last stage seen", async () => {
-        frame = runtimeWatchFrameFixture({ machines: [server("1", "web-1", "0.2.1")] });
+        frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.1")] });
         pollAnswers = [running("activating"), "unreadable"];
         outliveAfterPolls = 3;
 
