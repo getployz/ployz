@@ -11,10 +11,9 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt};
 use ployz_core::{
-    CertificateAvailability, CertificateBackoff, CertificateHost, CertificateObservation,
-    ClusterRoute, ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, IssuanceClock,
-    Machine, MachineId, MachineObservation, ManagementAddress, MembershipObservation,
-    OpaquePayload, RuntimeWatchFrame, RuntimeWatchIncompleteIds, RuntimeWatchPayloadError,
+    CertificateHost, ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine,
+    MachineId, MachineObservation, ManagementAddress, MembershipObservation, OpaquePayload,
+    RuntimeWatchFrame, RuntimeWatchIncompleteIds, RuntimeWatchPayloadError,
     encode_runtime_watch_frame,
 };
 use tokio::sync::{Mutex, mpsc, watch};
@@ -438,7 +437,7 @@ pub(crate) fn assemble_runtime_watch_frame(
         .certificates
         .observations
         .into_iter()
-        .map(|(hostname, row)| redact_certificate(hostname, &row))
+        .map(|(hostname, row)| row.observation(hostname))
         .collect();
     RuntimeWatchFrame {
         machines,
@@ -457,7 +456,7 @@ pub(crate) fn assemble_runtime_watch_frame(
     }
 }
 
-fn unavailable_machine_observations(
+pub(crate) fn unavailable_machine_observations(
     machines: Vec<Machine>,
     entry_id: &MachineId,
 ) -> Vec<MachineObservation> {
@@ -472,34 +471,6 @@ fn unavailable_machine_observations(
             MachineObservation::new(machine, membership)
         })
         .collect()
-}
-
-fn redact_certificate(hostname: CertificateHost, row: &CertificateRow) -> CertificateObservation {
-    let backoff = row.clock().map(certificate_backoff);
-    let status = if row.material().is_some() {
-        CertificateAvailability::Available
-    } else if row.challenge().is_some() {
-        CertificateAvailability::Pending
-    } else if backoff.is_some() || row.last_error().is_some() {
-        CertificateAvailability::Failure
-    } else {
-        CertificateAvailability::Unknown
-    };
-    CertificateObservation {
-        hostname,
-        status,
-        last_error: row.last_error().map(str::to_owned),
-        backoff,
-        via_proxy: row.route() == Some(ClusterRoute::ViaProxy),
-    }
-}
-
-fn certificate_backoff(clock: IssuanceClock) -> CertificateBackoff {
-    CertificateBackoff {
-        failure_kind: clock.last_failure().into(),
-        next_attempt_at: rfc3339(clock.next_attempt_at()),
-        failures: clock.failures(),
-    }
 }
 
 fn rfc3339(time: SystemTime) -> String {

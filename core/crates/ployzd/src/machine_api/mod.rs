@@ -127,6 +127,7 @@ impl MachineApiBuilder {
     /// Route calls to other Machines by the daemon's shared Machines view.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: crate::corrosion::MachineView) -> Self {
+        self.service.machines = Some(machines.clone());
         self.machines = Some(machines);
         self
     }

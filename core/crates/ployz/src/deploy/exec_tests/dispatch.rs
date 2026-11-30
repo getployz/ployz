@@ -679,7 +679,8 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::SetClusterDoors(_)
                     | RpcRequestBody::MetricsLive(_)
                     | RpcRequestBody::TailLogs(_)
-                    | RpcRequestBody::RuntimeWatch(_)) => {
+                    | RpcRequestBody::RuntimeWatch(_)
+                    | RpcRequestBody::RuntimeChanges(_)) => {
                         panic!("only inspect and ensure are expected: {other:?}")
                     }
                 };

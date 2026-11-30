@@ -2,11 +2,13 @@
 
 pub(super) mod crsql;
 mod decode;
+mod rows;
 pub(super) mod tombstone;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
     decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
 };
+pub(crate) use rows::{RowTable, TableChange, TableRows};
 use tombstone::Tombstone;
 
 use std::{
@@ -927,7 +929,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT id, machine_id, container FROM containers ORDER BY id",
+                format!("{CONTAINERS_QUERY} ORDER BY id"),
                 [],
             ))
             .await?;
@@ -980,10 +982,7 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_container_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT id, machine_id, container FROM containers",
-                [],
-            ))
+            .subscribe(Statement::new(CONTAINERS_QUERY, []))
             .await
     }
 
@@ -1034,7 +1033,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT machine_id, name, volume FROM volumes ORDER BY machine_id, name",
+                format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
                 [],
             ))
             .await?;
@@ -1488,7 +1487,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT hostname, body FROM certificates ORDER BY hostname",
+                format!("{CERTIFICATES_QUERY} ORDER BY hostname"),
                 [],
             ))
             .await?;
@@ -1536,10 +1535,7 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_certificate_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT hostname, body FROM certificates",
-                [],
-            ))
+            .subscribe(Statement::new(CERTIFICATES_QUERY, []))
             .await
     }
 
@@ -1583,10 +1579,7 @@ impl ReplicatedStore {
             self.subscribe_machine_changes().await?,
             self.subscribe_container_changes().await?,
             self.api
-                .subscribe(Statement::new(
-                    "SELECT machine_id, name, volume FROM volumes",
-                    [],
-                ))
+                .subscribe(Statement::new(VOLUMES_QUERY, []))
                 .await?,
             self.subscribe_certificate_changes().await?,
             self.api
@@ -1690,6 +1683,11 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
         ],
     )
 }
+
+/// Every row of an observation table, as its base read and its subscriptions select it.
+const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
+const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
 const SERVICE_INGRESS_ROUTES: &str =

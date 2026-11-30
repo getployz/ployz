@@ -535,6 +535,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "ServerStreaming",
     ),
     (
+        "RuntimeChanges",
+        "runtime_changes",
+        "ployz.runtime.changes.v1",
+        "Cluster",
+        "Operator",
+        "ServerStreaming",
+    ),
+    (
         "Exec",
         "exec",
         "ployz.container.exec.v1",
