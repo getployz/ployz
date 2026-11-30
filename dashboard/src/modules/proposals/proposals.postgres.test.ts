@@ -56,6 +56,8 @@ const ENVIRONMENT = "00000000-0000-4000-8000-00000000b304";
 const SERVICE = "00000000-0000-4000-8000-00000000b305";
 const BROWSER = "00000000-0000-4000-8000-00000000b3a0";
 const ADA_BROWSER = "00000000-0000-4000-8000-00000000b3a1";
+/** The agent login's token the CLI asks with. */
+const AGENT_TOKEN = "00000000-0000-4000-8000-00000000b3a2";
 const ASKED = "00000000-0000-4000-8000-00000000b3b0";
 const ASKED_AGAIN = "00000000-0000-4000-8000-00000000b3b1";
 const DEPLOYMENT = "00000000-0000-4000-8000-00000000b306";
@@ -771,9 +773,9 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     const { provided, agent } = yield* shop();
     const retry: ConfigCommand = { command: "admit", admit: "retry", id: ASKED, deployment: DEPLOYMENT };
     const review = { approval: "v1:digest", effects: [], diff: { version: "v1", environment: { id: ENVIRONMENT, project: "shop", name: "production" } } };
-    const linked = yield* provided(proposeStoreWrite(agent, retry, { code: "approval_required", message: "A human must approve this redeploy first.", details: review }));
+    const asker = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null } } } satisfies CliCall["caller"];
+    const linked = yield* provided(proposeStoreWrite(asker, retry, { code: "approval_required", message: "A human must approve this redeploy first.", details: review }));
     const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
-    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "session", id: BROWSER } };
     const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
     expect(yield* read).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals)
@@ -784,7 +786,7 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
 it.live("the CLI follows a Deploy's proposal only through the credential that asked, and reads only its status", () =>
   Effect.gen(function* () {
     const { cluster, provided, agent } = yield* deployable();
-    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "session", id: BROWSER } };
+    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null } } };
     const id = linkedId(yield* cluster(linkDeploy(asker, admitDeploy(production, ASKED))));
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
     expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });

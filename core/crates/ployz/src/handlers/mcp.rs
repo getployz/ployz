@@ -2,7 +2,7 @@
 //! answering its reads and its one write from the Config Store and Ployz Cloud.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,28 +33,24 @@ use super::{Error, leaf_matches, store};
 use crate::agent_call::{self, Started};
 use crate::cloud;
 use crate::cloud::account::{CloudCall, Credential, StoreCallError, StoreClient};
-use crate::cloud::http::{CALL_DEADLINE, Via};
+use crate::cloud::http::CALL_DEADLINE;
 use crate::cloud::login::{CredentialStore, LoginError};
 use crate::failure::Failure;
 use crate::published::{self, Effect, Published, PublishedCommand, Setup};
 
 mod gated;
-mod login;
 
 use gated::{Raced, raced, writes_unknown};
-use login::ActingAs;
-pub(super) use login::{login, login_command};
 
 pub(super) fn command(command: Command) -> Command {
     command.about("Serve the agent tools to a coding agent as MCP tools over stdio")
 }
 
-/// Where the agent's published commands come from: the Cloud it acts in. Without
-/// `PLOYZ_TOKEN` that is the Cloud `ployz mcp login` stored, not the sign-in's.
-fn publishing_setup(config: &Path, cloud: Option<String>, token: Option<&str>) -> Setup {
-    let setup = Setup::beside(config, cloud);
-    match ActingAs::resolve(config, token) {
-        Ok(ActingAs::Login(stored)) => setup.in_cloud(stored.credential().cloud()),
+/// Where the agent's published commands come from: the Cloud its agent login acts in.
+fn publishing_setup(config: &std::path::Path) -> Setup {
+    let setup = Setup::beside(config, None);
+    match CredentialStore::beside(config).agent_login() {
+        Ok(Some(login)) => setup.in_cloud(&login.cloud),
         _ => setup,
     }
 }
@@ -78,10 +74,11 @@ fn located(config: PathBuf) -> Locate {
     })
 }
 
-/// The first line on stderr. `ployz mcp` never opens the Device key beside the config, so
-/// an agent on a trusted computer can't borrow it for a call that needs a person.
+/// The first line on stderr. `ployz mcp` acts as the agent login and never opens the Device
+/// key beside the config, so an agent on a trusted computer can't borrow it for a call that
+/// needs a person.
 const CLOUD_CREDENTIAL: &str =
-    "ployz mcp: tools run with your Cloud credential, never this computer's Device key.";
+    "ployz mcp: tools run as this computer's agent login, never its Device key.";
 
 pub(super) fn serve(root: &ArgMatches) -> Result<(), Error> {
     let config = super::config_path(leaf_matches(root))?;
@@ -97,22 +94,15 @@ pub(super) fn serve(root: &ArgMatches) -> Result<(), Error> {
     if local.is_none() {
         crate::ui::note(CLOUD_CREDENTIAL);
     }
-    let cloud = crate::cloud::origin::CloudOrigin::named_by_env();
-    let token = crate::cloud::account::env_token();
     // Only Cloud runs a published command, so a local Store lists none.
-    let setup = local
-        .is_none()
-        .then(|| publishing_setup(&config, cloud.clone(), token.as_deref()));
+    let setup = local.is_none().then(|| publishing_setup(&config));
     let place = located(config.clone());
-    let report =
-        agent_call::mcp::Reporter::on(reporting_as(config.clone(), token.clone(), cloud.clone()));
+    let report = agent_call::mcp::Reporter::on(reporting_as(config.clone()));
     let server = Server {
         report: report.clone(),
         ..Server::new(
             Account {
                 config,
-                token,
-                cloud,
                 organization: Acting::default(),
             },
             local,
@@ -255,7 +245,7 @@ impl Backend<'_> {
     fn client(&self) -> StoreClient<'_> {
         match self {
             Self::Local(store, who) => StoreClient::Local(store, who),
-            Self::Cloud(cloud) => StoreClient::Cloud(&cloud.credential, Via::Agent),
+            Self::Cloud(cloud) => StoreClient::Cloud(&cloud.credential),
         }
     }
 
@@ -367,14 +357,12 @@ struct Server {
 #[derive(Default)]
 struct Account {
     config: PathBuf,
-    token: Option<String>,
-    cloud: Option<String>,
     organization: Acting,
 }
 
-/// The Organization an Organization Token acts in, asked of Ployz Cloud once per
-/// token. `ployz mcp login` can swap the stored token while the server runs, so the
-/// answer is kept with the token it belongs to.
+/// The Organization the agent login acts in, asked of Ployz Cloud once per token. A new
+/// agent login can replace it while the server runs, so the answer is kept with the token
+/// it belongs to.
 #[derive(Default)]
 struct Acting(Mutex<Option<Known>>);
 
@@ -551,13 +539,7 @@ impl Server {
         }
         let key = RequestKey::effective(None, &(self.keys)(&self.session, &context.id, tool));
         let retry = tools::Call::new(tool, Value::Object(repeat(&command, &input)));
-        let run = published::run_on(
-            &credential,
-            Via::Agent,
-            tool,
-            Value::Object(input),
-            key.as_str(),
-        );
+        let run = published::run_on(&credential, tool, Value::Object(input), key.as_str());
         let until = Instant::now() + self.deadline;
         let (ran, revision) = match raced(context, until, run).await? {
             Raced::Ran(ran) => ran,
@@ -594,23 +576,11 @@ impl Server {
             .map_err(|error| Error::from(StoreCallError::Refused(error)).to_string())
     }
 
+    /// The agent login, read afresh for each call.
     async fn agent(&self) -> Result<Credential, String> {
-        match ActingAs::resolve(&self.account.config, self.account.token.as_deref()) {
-            Ok(ActingAs::Token) => self.person().await,
-            Ok(ActingAs::Login(stored)) => Ok(stored.credential()),
-            Ok(ActingAs::LoggedOut) => Err(login::NOT_LOGGED_IN.to_owned()),
-            Err(error) => Err(Error::from(error).to_string()),
-        }
-    }
-
-    async fn person(&self) -> Result<Credential, String> {
-        cloud::account::credential(
-            &CredentialStore::beside(&self.account.config),
-            self.account.token.clone(),
-            self.account.cloud.clone(),
-        )
-        .await
-        .map_err(|error| Error::from(error).to_string())
+        cloud::account::agent(&CredentialStore::beside(&self.account.config))
+            .await
+            .map_err(|error| Error::from(error).to_string())
     }
 
     /// The Organization a new call acts in. A device can switch Organizations
@@ -724,25 +694,15 @@ fn identity() -> Implementation {
         ])
 }
 
-/// The credential a report goes out with, found afresh each time since `ployz mcp login`
-/// can swap the stored token while the server runs. Never goes to Cloud for it.
-fn reporting_as(
-    config: PathBuf,
-    token: Option<String>,
-    cloud: Option<String>,
-) -> agent_call::mcp::Resolve {
+/// The credential a report goes out with, found afresh each time since a new agent login
+/// can replace it while the server runs. Never goes to Cloud for it.
+fn reporting_as(config: PathBuf) -> agent_call::mcp::Resolve {
     Arc::new(move || {
-        let (config, token, cloud) = (config.clone(), token.clone(), cloud.clone());
+        let config = config.clone();
         Box::pin(async move {
-            match ActingAs::resolve(&config, token.as_deref()) {
-                Ok(ActingAs::Token) => {
-                    cloud::account::credential(&CredentialStore::beside(&config), token, cloud)
-                        .await
-                        .ok()
-                }
-                Ok(ActingAs::Login(stored)) => Some(stored.credential()),
-                Ok(ActingAs::LoggedOut) | Err(_) => None,
-            }
+            cloud::account::agent(&CredentialStore::beside(&config))
+                .await
+                .ok()
         })
     })
 }

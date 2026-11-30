@@ -1,0 +1,150 @@
+//! `ployz login --agent` and `ployz logout --agent`: this computer's agent login, beside the
+//! full login that makes it. See [`crate::agent_login`].
+
+use clap::ArgMatches;
+use ployz_core::authority::GrantKind;
+use ployz_core::{Hint, RpcErrorCode};
+use serde::Serialize;
+
+use super::super::{Error, config_path, key, leaf_matches, runtime};
+use crate::agent_login::AgentLogin;
+use crate::cloud;
+use crate::cloud::account::{Credential, TokenKind, TokenPreset};
+use crate::cloud::login::{CredentialStore, LoginError, Secret};
+use crate::ui;
+
+const LIFETIME_DAYS: u16 = 365;
+
+#[derive(Serialize)]
+struct Report<'a> {
+    organization: &'a str,
+    key: String,
+    token: &'a str,
+    servers: &'a [key::Answer],
+}
+
+pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
+    let leaf = leaf_matches(root);
+    let config = config_path(leaf)?;
+    if crate::agent_login::acting() {
+        return Err(Error::usage(
+            "ployz login --agent runs on your own login. Unset PLOYZ_LOGIN and run it again.",
+        ));
+    }
+    if let Some(held) = AgentLogin::load(&config)? {
+        return Err(Error::conflict(format!(
+            "This computer already has an agent login, with key {}. Nothing changed.",
+            held.code()?
+        ))
+        .hint(Hint::Next("ployz logout --agent".to_owned())));
+    }
+    let store = CredentialStore::beside(&config);
+    let signed_in = runtime()?.block_on(cloud::login::signed_in(&store))?;
+    let person = Credential::Device(signed_in);
+    let (made, gaps) = key::make(root, GrantKind::Agent)?;
+    let code = made.code;
+    let name = made
+        .name
+        .as_ref()
+        .map_or_else(|| format!("agent {code}"), ToString::to_string);
+    let token = runtime()?
+        .block_on(cloud::account::new_token(
+            &person,
+            &name,
+            TokenKind::Agent,
+            &TokenPreset::Full,
+            LIFETIME_DAYS,
+        ))
+        .map_err(|error| {
+            ui::warn(format!(
+                "Every server that answered trusts agent key {code}, but nothing holds it. Run ployz key rm {code}."
+            ));
+            Error::from(error)
+        })?;
+    if token.kind != TokenKind::Agent {
+        undo(&person, &token.id, code);
+        return Err(Error::coded(
+            RpcErrorCode::Internal,
+            format!(
+                "Ployz Cloud made a {} token where an agent login needs an agent token. Nothing was saved.",
+                token.kind.as_str()
+            ),
+        ));
+    }
+    let login = AgentLogin {
+        cloud: person.cloud().to_owned(),
+        organization: token.organization.clone(),
+        token_id: token.id.clone(),
+        token: Secret::new(token.secret),
+        key: Secret::new(made.ployz_key.clone()),
+    };
+    if let Err(error) = login.create(&config) {
+        undo(&person, &token.id, code);
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(Error::conflict(
+                "Another ployz login --agent finished first on this computer. Nothing was saved.",
+            ));
+        }
+        return Err(Error::from(LoginError::Store {
+            path: AgentLogin::path(&config),
+            source: error,
+        }));
+    }
+    let report = Report {
+        organization: &login.organization,
+        key: code.to_string(),
+        token: &login.token_id,
+        servers: &made.servers,
+    };
+    ui::finish_fanout("agent_login", &report, &gaps, || {
+        ui::rows(&key::results(&made.servers));
+        ui::stream(format_args!(
+            "Logged in as an agent in {}, with key {code}.",
+            login.organization
+        ));
+        ui::note("ployz mcp, and any command run with PLOYZ_LOGIN=agent, now acts as this agent.");
+    })
+}
+
+/// Revoke the token a login just made, and name the key it leaves trusted.
+fn undo(person: &Credential, token: &str, code: ployz_core::DeviceCode) {
+    let revoked =
+        runtime().map(|runtime| runtime.block_on(cloud::account::remove_token(person, token)));
+    if !matches!(revoked, Ok(Ok(_))) {
+        ui::warn(format!(
+            "Couldn't revoke the agent token {token}. Run ployz token rm {token}."
+        ));
+    }
+    ui::warn(format!(
+        "Run ployz key rm {code} to stop trusting the agent key it made."
+    ));
+}
+
+pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
+    let leaf = leaf_matches(root);
+    let config = config_path(leaf)?;
+    let Some(login) = AgentLogin::load(&config)? else {
+        return ui::finish(&serde_json::json!({ "agent_login": null }), || {
+            ui::stream(format_args!("No agent login on this computer."));
+        });
+    };
+    let code = login.code()?;
+    let store = CredentialStore::beside(&config);
+    let person = Credential::Device(runtime()?.block_on(cloud::login::signed_in(&store))?);
+    match runtime()?.block_on(cloud::account::remove_token(&person, &login.token_id)) {
+        Ok(_) | Err(LoginError::UnknownCredential(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    ui::note(format_args!("Revoked the agent token {}.", login.token_id));
+    match key::remove_key(leaf, code) {
+        Ok(()) => {}
+        Err(error) if error.report().code == RpcErrorCode::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    std::fs::remove_file(AgentLogin::path(&config)).map_err(|source| LoginError::Store {
+        path: AgentLogin::path(&config),
+        source,
+    })?;
+    ui::note("Logged the agent out.");
+    Ok(())
+}

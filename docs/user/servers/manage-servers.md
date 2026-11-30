@@ -255,13 +255,13 @@ their devices.
 ### Add a CI or agent key
 
 A CI or agent key lets a pipeline or an agent ship new images of services a person approved,
-with no terminal and no device. Make one from your approved device:
+with no terminal and no device. An agent gets its key from
+[`ployz login --agent`](../cli/overview.md#log-an-agent-in). Make a CI key from your approved device:
 
 ```sh
 ployz key add --ci --env production --name github-actions
 ```
 
-- `--ci` or `--agent` says who holds it.
 - `--env` names an environment the key can deploy to. Every key needs at least one; repeat it for
   more. A key deploys only to the environments it names, never to every environment.
 - `--service web` limits the key to that one service, in the one `--env` you name.
@@ -269,7 +269,7 @@ ployz key add --ci --env production --name github-actions
   the name `ployz volume ls` shows. `db` needs a deploy a person approved first.
 - `--name` is a label for the key, such as the pipeline that holds it.
 
-With `--ci` or `--agent`, `ployz key add` shows the key's code, each environment and volume it
+With `--ci`, `ployz key add` shows the key's code, each environment and volume it
 can reach, and the servers that will trust it, then asks. It needs a terminal and every server to answer over your own
 connection: with `--connect`, name every server. It prints
 `PLOYZ_KEY=...` once. Store it as a secret where the key deploys from; see

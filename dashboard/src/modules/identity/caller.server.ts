@@ -1,12 +1,11 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, exists, gt, isNull, notExists, or, type SQL } from "drizzle-orm";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
-import { VIA_HEADER } from "@ployz/sdk/cloud-contract";
 import { Uuid } from "#/lib/schema";
 import { oauthClient, oauthConsent, oauthConsentSession } from "#/modules/identity/oauth-tables";
 import { organizationToken, session } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
-import type { Caller, TokenKind } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
 import { hashOrganizationTokenSecret, ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token.server";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -58,7 +57,7 @@ const waitOf = (seconds: number) => {
 
 const callerOf = Effect.fn("Identity.callerOf")(function* (headers: Headers) {
   const bearer = bearerToken(headers);
-  if (bearer?.startsWith(ORGANIZATION_TOKEN_PREFIX) === true) return yield* tokenCaller(bearer, headers);
+  if (bearer?.startsWith(ORGANIZATION_TOKEN_PREFIX) === true) return yield* tokenCaller(bearer);
   const auth = yield* Auth;
   const presented = new Headers(headers);
   presented.delete("cookie");
@@ -77,12 +76,9 @@ const callerOf = Effect.fn("Identity.callerOf")(function* (headers: Headers) {
     credential: { kind: "session", id: session.session.id },
     role: bound.role,
     support: null,
-    via: ployzVia("cli", headers),
+    via: "cli",
   } satisfies Caller;
 });
-
-export const ployzVia = (credential: TokenKind, headers: Headers): TokenKind =>
-  headers.get(VIA_HEADER) === "agent" ? "agent" : credential;
 
 /** A dashboard request's signed-in user, acting in the Organization its URL names as a member or as support. */
 export const dashboardCaller = Effect.fn("Identity.dashboardCaller")(function* (headers: Headers, organizationSlug: string) {
@@ -100,7 +96,7 @@ export const dashboardCaller = Effect.fn("Identity.dashboardCaller")(function* (
   } satisfies Caller;
 });
 
-const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string, headers: Headers) {
+const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string) {
   const database = yield* Database;
   const rows = yield* database.drizzle
     .select({
@@ -133,7 +129,7 @@ const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string,
     credential: { kind: "token", id: row.id, grant: { permissions: row.permissions, environment: row.environmentId } },
     role: row.role,
     support: null,
-    via: ployzVia(row.kind, headers),
+    via: row.kind,
   } satisfies Caller;
 });
 

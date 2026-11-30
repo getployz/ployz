@@ -53,11 +53,7 @@ impl Backend {
         let Self::Cloud(runtime, credential) = self else {
             return Ok(None);
         };
-        let answer = runtime.block_on(cloud::account::sealing(
-            credential,
-            cloud::http::Via::Cli,
-            query,
-        ))?;
+        let answer = runtime.block_on(cloud::account::sealing(credential, query))?;
         // A Cloud without the route predates sealing on the client, as one answering Off does.
         Ok(Some(answer.unwrap_or(Sealing::Off)))
     }

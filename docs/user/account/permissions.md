@@ -35,7 +35,7 @@ Give CI a Deploy token for the environment it ships to. To keep one project's CI
 project, give that environment a name no other project uses. An owner's or admin's Deploy token
 deploys into a Protected environment without waiting for another admin. See
 [Make an organization token](../cli/overview.md#make-an-organization-token). An agent you connect
-with `ployz mcp login` gets its own token, and that token can't approve anything.
+with [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, and that token can't approve anything.
 
 ## Protect production
 

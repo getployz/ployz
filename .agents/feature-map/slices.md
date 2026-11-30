@@ -319,10 +319,10 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C3
 
-**Agents: `ployz mcp`, remote MCP, the Agent sidebar.** Setup: verify-dashboard `BILLING=1 SERVERS=2 scripts/verify/up.sh`; the sidebar needs `ANTHROPIC_API_KEY`. Drive: verify-dashboard, verify-server; verify-mcp-login, verify-approval-binding.
+**Agents: `ployz mcp`, remote MCP, the Agent sidebar.** Setup: verify-dashboard `BILLING=1 SERVERS=2 scripts/verify/up.sh`; the sidebar needs `ANTHROPIC_API_KEY`. Drive: verify-dashboard, verify-server; verify-approval-binding.
 
 - [AGT-01](cli-and-agents.md#agt-01-give-a-coding-agent-ployz-tools-with-ployz-mcp) Give a coding agent Ployz tools with `ployz mcp`
-- [AGT-02](cli-and-agents.md#agt-02-ployz-mcp-login-mints-its-own-agent-token) `ployz mcp login` mints its own agent token
+- [AGT-02](cli-and-agents.md#agt-02-ployz-login---agent-adds-an-agent-login-beside-yours) `ployz login --agent` adds an agent login beside yours
 - [AGT-03](cli-and-agents.md#agt-03-an-agent-token-cant-approve-anything) An agent token can't approve anything
 - [AGT-04](cli-and-agents.md#agt-04-connect-an-agent-app-to-the-remote-mcp) Connect an agent app to the remote MCP
 - [AGT-05](cli-and-agents.md#agt-05-disconnect-a-connected-agent) Disconnect a connected agent

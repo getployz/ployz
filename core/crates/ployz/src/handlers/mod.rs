@@ -108,13 +108,18 @@ pub fn run() -> Result<(), Error> {
     let color = matches
         .get_one::<String>("color")
         .map_or("", String::as_str);
+    // Before `ui::init`, which settles whether this run can ask.
+    let login = crate::agent_login::select(&command_path(&matches));
     crate::ui::init(matches.get_flag("json"), crate::ui::Color::named(color));
     // An agent or a script says why it runs a command, and the run is reported once.
     let internal = verbs::find(&command_path(&matches))
         .is_some_and(|verb| verb.surface == verbs::Surface::Internal);
     let run = crate::agent_call::cli::Run::begin(&matches, &command, internal);
-    let refusal =
-        placeholder_refusal(&command, &matches).or_else(|| run.refusal(&matches, &command));
+    let refusal = login
+        .err()
+        .or_else(|| agent_says_yes(&matches))
+        .or_else(|| placeholder_refusal(&command, &matches))
+        .or_else(|| run.refusal(&matches, &command));
     let result = match refusal {
         Some(refusal) => Err(refusal),
         None => dispatch(&matches, &mut command),
@@ -122,6 +127,26 @@ pub fn run() -> Result<(), Error> {
     follow_cloud_revision();
     run.finish(&result);
     result
+}
+
+/// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person
+/// approves by link instead.
+fn agent_says_yes(root: &ArgMatches) -> Option<Error> {
+    if !crate::agent_login::acting() || !crate::yes::said(leaf_matches(root)) {
+        return None;
+    }
+    let path = command_path(root);
+    let mut rerun = crate::cli::Rerun::again(root).without("yes");
+    if takes_value(path.split(' '), "approve") {
+        rerun = rerun.set("approve", "link");
+    }
+    Some(
+        Error::coded(
+            ployz_core::RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            "An agent login can't say yes for you. Nothing ran.",
+        )
+        .hint(rerun),
+    )
 }
 
 /// The refusal of a command line pasted with a placeholder output printed in place of a

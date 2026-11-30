@@ -42,6 +42,23 @@ pub(crate) fn replace(path: &Path, contents: &[u8], mode: u32) -> Result<(), Rep
         .map_err(ReplaceError::Unflushed)
 }
 
+/// Create `path` with `contents` at `mode` in one step, as [`replace`] does, but never over
+/// a file already there: that fails with `AlreadyExists` and leaves it as it was.
+pub(crate) fn create(path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(mode))?;
+    file.write_all(contents)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|error| error.error)?;
+    File::open(directory)?.sync_all()
+}
+
 fn write(directory: &Path, path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
     fs::create_dir_all(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;

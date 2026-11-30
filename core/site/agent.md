@@ -64,7 +64,7 @@ They open it and sign in with GitHub to keep what you built. Ployz starts removi
 its projects 24 hours after the call unless someone keeps it. Custom domains, tokens, invites,
 billing and GitHub wait for a claim. See https://ployz.dev/docs/account/try-without-an-account.
 
-In a sandbox, `ployz mcp login` waits for a claim, because it makes a token. In step 4, skip it
+In a sandbox, `ployz login --agent` waits for a claim, because it makes a token. In step 4, skip it
 and register `ployz mcp` with the sandbox token instead. If `ployz` is already registered, remove
 it first with `claude mcp remove -s user ployz`.
 
@@ -86,14 +86,15 @@ claude mcp add -s user ployz -- ployz mcp
 In Codex, run `codex mcp add ployz -- ployz mcp` instead. If the server is already registered,
 leave it as it is.
 
-Then give `ployz mcp` its own agent token. It doesn't use the sign-in from step 3, and its tools
-fail until it has one:
+Then ask the user to give `ployz mcp` an agent login, from their own terminal, for the
+environments you may deploy to. It doesn't use the sign-in from step 3, and its tools fail until
+there is one:
 
 ```sh
-ployz mcp login
+ployz login --agent --env staging
 ```
 
-Running it again replaces the token and revokes the old one.
+It asks the user to confirm the agent's key, so you can't run it for them.
 
 An agent app that can't run `ployz` on this computer can use the Ployz tools from Ployz Cloud
 instead. Add `https://ployz.dev/mcp` as a remote MCP server, for example

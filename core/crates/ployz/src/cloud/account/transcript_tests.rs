@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::cloud::http::{Via, revision_seen};
+use crate::cloud::http::revision_seen;
 use crate::cloud::login::{CredentialStore, LoginError, Secret};
 use crate::failure::Failure;
 
@@ -228,37 +228,23 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
             )
             .await,
         ),
-        Entry::ConfigRead => shown(
-            config_store::<serde_json::Value>(credential, Via::Cli, Operation::Read, &body).await,
-        ),
-        Entry::ConfigWrite => shown(
-            config_store::<serde_json::Value>(credential, Via::Agent, Operation::Write, &write)
-                .await,
-        ),
+        Entry::ConfigRead => {
+            shown(config_store::<serde_json::Value>(credential, Operation::Read, &body).await)
+        }
+        Entry::ConfigWrite => {
+            shown(config_store::<serde_json::Value>(credential, Operation::Write, &write).await)
+        }
         Entry::ConfigIfRoutedRead => shown(
-            config_store_if_routed::<serde_json::Value>(
-                credential,
-                Via::Cli,
-                Operation::Read,
-                &body,
-            )
-            .await,
+            config_store_if_routed::<serde_json::Value>(credential, Operation::Read, &body).await,
         ),
         Entry::ConfigIfRoutedWrite => shown(
-            config_store_if_routed::<serde_json::Value>(
-                credential,
-                Via::Agent,
-                Operation::Write,
-                &write,
-            )
-            .await,
+            config_store_if_routed::<serde_json::Value>(credential, Operation::Write, &write).await,
         ),
         Entry::ServerAccess => shown(server_access(credential, false).await),
         Entry::Upload => shown(upload(credential, "d1", b"source".to_vec()).await),
         Entry::KeyedReply => {
             let (result, revision) = keyed_reply::<serde_json::Value>(
                 credential,
-                Via::Agent,
                 Method::POST,
                 "servers/x/forget",
                 &body,
@@ -331,7 +317,7 @@ async fn credentials_for(
         vec![
             ("device", device),
             ("token", from(TokenFrom::Env)),
-            ("agent-token", from(TokenFrom::McpLogin)),
+            ("agent-token", from(TokenFrom::AgentLogin)),
         ],
     )
 }
@@ -403,7 +389,7 @@ async fn cloud_answers_read_the_same_through_every_entry_point() {
         (transcript.lines().count(), digest.as_str()),
         (
             1357,
-            "34dfef035bc038ddb395f0ede467732fdf40f60b6d3d3ba7e5da6f6df1995ab7"
+            "9c13e1bb91a9016d5841d08a38d3dc800203e497179e6d12feb27c28633879db"
         ),
         "the transcript changed"
     );

@@ -108,7 +108,7 @@ pub(in crate::handlers) fn sign(
         target: true,
         deployment: None,
     };
-    if let Some(key) = silent::key()? {
+    if let Some(key) = silent::key(matches)? {
         silent::refuse_forget(matches, store.again())?;
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;

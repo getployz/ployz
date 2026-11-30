@@ -59,11 +59,11 @@ pub(crate) fn group(command: Command) -> Command {
 pub(crate) fn add_command(command: Command) -> Command {
     scope_args(base(
         command,
-        "Make a CI or agent key, or trust the key from an install command on this Server",
+        "Make a CI key, or trust the key from an install command on this Server",
     ))
     .long_about(concat!(
-        "With --ci or --agent, make a CI or agent key on every server, and print its ",
-        "PLOYZ_KEY once.\n\n",
+        "With --ci, make a CI key on every server, and print its PLOYZ_KEY once. An agent ",
+        "gets its key from ployz login --agent.\n\n",
         "With the key from an install command (pk1_…), trust it on this Server only. Run it ",
         "on each Server that should trust it. Before a Server joins a Cluster, it replaces ",
         "the key the Server trusts to join or found one, once you confirm at this Server's ",
@@ -72,7 +72,6 @@ pub(crate) fn add_command(command: Command) -> Command {
     .after_help(concat!(
         "Examples:\n",
         "  ployz key add --ci --env production --name github-actions\n",
-        "  ployz key add --agent --env staging --service web\n",
         "  ployz key add --ci --env production --volume db/data\n",
         "  sudo ployz key add pk1_eyJraW5kIjoi…",
     ))
@@ -82,12 +81,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             .conflicts_with_all(["env", "service", "volume", "name"]),
     )
     .arg(switch("ci", None).help("A key for a CI pipeline"))
-    .arg(switch("agent", None).help("A key for an agent"))
-    .group(
-        ArgGroup::new("kind")
-            .args(["line", "ci", "agent"])
-            .required(true),
-    )
+    .group(ArgGroup::new("kind").args(["line", "ci"]).required(true))
 }
 
 pub(crate) fn scope_command(command: Command) -> Command {
@@ -133,7 +127,7 @@ fn code_arg() -> Arg {
 
 /// `--env`, `--service`, `--volume`, `--name` and `--project`. `--env` is the key's
 /// places, never the Environment a command addresses, so `PLOYZ_ENV` doesn't fill it.
-fn scope_args(command: Command) -> Command {
+pub(super) fn scope_args(command: Command) -> Command {
     command
         .arg(
             many("env", None)
@@ -163,10 +157,30 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(typed);
     }
-    let kind = match leaf.get_flag("agent") {
-        true => GrantKind::Agent,
-        false => GrantKind::Ci,
-    };
+    let (made, gaps) = make(root, GrantKind::Ci)?;
+    let partial = !gaps.is_complete();
+    ui::finish_fanout("key", &made, &gaps, || {
+        ui::rows(&results(&made.servers));
+        ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
+        ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
+        if partial {
+            ui::note(format_args!(
+                "To trust it on the servers that missed it, run ployz key scope {} with the same flags.",
+                made.code
+            ));
+        }
+    })
+}
+
+/// Make a key of `kind` with the scope the flags name: show it, ask, sign its Grant with
+/// this computer's Device and send it to every Server. `ployz login --agent` makes the
+/// agent key this way.
+///
+/// # Errors
+/// Returns why the scope can't be resolved, a declined or unasked question, or why no
+/// Server could be reached; a Server that missed it is in the gaps.
+pub(super) fn make(root: &ArgMatches, kind: GrantKind) -> Result<(Made, Gaps), Error> {
+    let leaf = leaf_matches(root);
     let typed = Typed::of(leaf)?;
     let signing = own_signing(leaf)?;
     let store = super::store::store(root)?;
@@ -204,18 +218,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         ployz_key: hex::encode(seed),
         servers: answered(&roster.reach, answers),
     };
-    let partial = !gaps.is_complete();
-    ui::finish_fanout("key", &made, &gaps, || {
-        ui::rows(&results(&made.servers));
-        ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
-        ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
-        if partial {
-            ui::note(format_args!(
-                "To trust it on the servers that missed it, run ployz key scope {} with the same flags.",
-                made.code
-            ));
-        }
-    })
+    Ok((made, gaps))
 }
 
 /// Say what a new key may do before the person signs it.
@@ -792,17 +795,17 @@ fn places_label(places: &KeyPlaces) -> String {
 
 /// A new key and the one time its secret is shown.
 #[derive(Serialize)]
-struct Made {
-    code: DeviceCode,
+pub(super) struct Made {
+    pub(super) code: DeviceCode,
     kind: GrantKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<KeyName>,
-    ployz_key: String,
-    servers: Vec<Answer>,
+    pub(super) name: Option<KeyName>,
+    pub(super) ployz_key: String,
+    pub(super) servers: Vec<Answer>,
 }
 
 #[derive(Serialize)]
-struct Answer {
+pub(super) struct Answer {
     machine_id: MachineId,
     server: String,
     #[serde(flatten)]
@@ -820,7 +823,7 @@ fn answered(reach: &Reach, answers: Vec<(MachineId, DeviceSet)>) -> Vec<Answer> 
         .collect()
 }
 
-fn results(servers: &[Answer]) -> Table {
+pub(super) fn results(servers: &[Answer]) -> Table {
     let mut table = Table::new(["SERVER", "RESULT"], "No server changed.");
     for answer in servers {
         let result = match answer.outcome {
@@ -853,7 +856,14 @@ fn typed_code(leaf: &ArgMatches) -> Result<DeviceCode, Error> {
 /// the removal itself where the key is a Device.
 pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
-    let code = typed_code(leaf)?;
+    remove_key(leaf, typed_code(leaf)?)
+}
+
+/// Stop trusting the CI or agent key `code` on every Server, and print what each answered.
+///
+/// # Errors
+/// Returns `not_found` when no Server holds it, and a partial result when one didn't answer.
+pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Error> {
     runtime()?.block_on(async {
         let mut client = route::connect_full(leaf, context(leaf)).await?;
         let reach = Reach::every_member(&mut client).await?;

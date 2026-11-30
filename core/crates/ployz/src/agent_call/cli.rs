@@ -127,10 +127,17 @@ fn exempt(matches: &ArgMatches, command: &Command, path: &str) -> bool {
         .is_some_and(Command::has_subcommands)
 }
 
-/// The credential this device holds, without going to Cloud for it: `PLOYZ_TOKEN`, else
-/// the sign-in stored beside the config.
+/// The credential this device holds, without going to Cloud for it: the agent login's,
+/// else `PLOYZ_TOKEN`, else the sign-in stored beside the config.
 async fn credential(config: &std::path::Path) -> Option<Credential> {
     let store = CredentialStore::beside(config);
+    if crate::agent_login::acting() {
+        return store
+            .agent_login()
+            .ok()
+            .flatten()
+            .map(|login| login.credential());
+    }
     match cloud::account::env_token() {
         Some(token) => cloud::account::credential(&store, Some(token), CloudOrigin::named_by_env())
             .await

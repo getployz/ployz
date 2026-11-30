@@ -35,7 +35,6 @@ const CLOUD_CONTRACT: &[(&str, &str, &str)] = &[
         "\"x-ployz-manifest\"",
         "\"x-ployz-manifest\"",
     ),
-    ("VIA_HEADER", "\"x-ployz-via\"", "\"x-ployz-via\""),
     (
         "REQUEST_KEY_HEADER",
         "\"x-ployz-request-key\"",

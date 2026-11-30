@@ -64,7 +64,7 @@ impl Backend {
     fn client(&self) -> StoreClient<'_> {
         match self {
             Self::Local(store, who) => StoreClient::Local(store, who),
-            Self::Cloud(_, credential) => StoreClient::Cloud(credential, cloud::http::Via::Cli),
+            Self::Cloud(_, credential) => StoreClient::Cloud(credential),
         }
     }
 

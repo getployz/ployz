@@ -8,8 +8,9 @@ impl<'a> ConfigDir<'a> {
         Self(config)
     }
 
-    pub(crate) fn mcp_token(self) -> PathBuf {
-        self.0.with_file_name("mcp.json")
+    /// The agent login.
+    pub(crate) fn agent_login(self) -> PathBuf {
+        self.0.with_file_name("agent.json")
     }
 
     /// The Cloud sign-in.
@@ -45,7 +46,7 @@ impl<'a> ConfigDir<'a> {
     pub(crate) fn kept(self) -> bool {
         [
             self.0.to_owned(),
-            self.mcp_token(),
+            self.agent_login(),
             self.cloud(),
             self.device_key(),
             self.store_key(),
@@ -67,7 +68,7 @@ mod tests {
         let config = Path::new("/home/ada/.ployz/config.toml");
         let dir = ConfigDir::new(config);
         let files = [
-            (dir.mcp_token(), "mcp.json"),
+            (dir.agent_login(), "agent.json"),
             (dir.cloud(), "cloud.json"),
             (dir.device_key(), "device.key"),
             (dir.store_key(), "store.key"),
