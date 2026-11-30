@@ -1152,14 +1152,16 @@ fn select_replicated(
 }
 
 /// Whether a Service's copies stay on the Machines they run on when replaced: they mount
-/// something besides tmpfs, publish a host port, or are held by a placement constraint
-/// other than their region's.
+/// something besides tmpfs, publish a host port, are held by a placement constraint other
+/// than their region's, or stop before their replacement starts, which only a replacement
+/// on the same Machine does.
 fn stays_put(requested: &RequestedServiceSpec) -> bool {
-    requested
-        .placement
-        .constraints
-        .iter()
-        .any(|constraint| Region::required_by(constraint).is_none())
+    requested.update.order.is_some_and(UpdateOrder::stops_first)
+        || requested
+            .placement
+            .constraints
+            .iter()
+            .any(|constraint| Region::required_by(constraint).is_none())
         || requested
             .ports
             .iter()

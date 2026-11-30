@@ -76,7 +76,7 @@ pub(super) fn frame(view: &DeploymentView) -> Frame {
         if let Some(moves) = view
             .preview
             .as_ref()
-            .and_then(|preview| moves(preview, runtime, row.state == State::Completed))
+            .and_then(|preview| moves(preview, runtime, &row.state))
         {
             row.detail = Some(match row.detail.take() {
                 Some(detail) => format!("{detail}; {moves}"),
@@ -287,7 +287,21 @@ fn runtime_row(
 
 /// Each copy of `runtime` the plan moves to another Server, by the Servers' names:
 /// `moving copy from s001 to s017`.
-fn moves(preview: &DeployPreview, runtime: &ServiceName, done: bool) -> Option<String> {
+fn moves(preview: &DeployPreview, runtime: &ServiceName, state: &State) -> Option<String> {
+    let verb = match state {
+        State::Running(_) => "moving",
+        State::Completed => "moved",
+        State::Pending
+        | State::ObservedRunning
+        | State::Unchanged
+        | State::Failed
+        | State::Warned
+        | State::Cancelled
+        | State::Interrupted
+        | State::NotAttempted
+        | State::Unknown
+        | State::Excluded => return None,
+    };
     let name = |machine: MachineId| {
         preview
             .operations
@@ -296,7 +310,6 @@ fn moves(preview: &DeployPreview, runtime: &ServiceName, done: bool) -> Option<S
             .and_then(|row| row.machine_name.as_ref())
             .map_or_else(|| machine.to_string(), ToString::to_string)
     };
-    let verb = if done { "moved" } else { "moving" };
     let moves = preview
         .moves
         .iter()

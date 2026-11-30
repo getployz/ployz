@@ -4030,6 +4030,41 @@ fn a_recreate_spreads_a_founders_one_replica_services_over_every_server() {
 }
 
 #[test]
+fn a_recreate_names_each_copy_that_leaves_a_server_it_still_runs_on() {
+    let web = replicated("web", 2);
+    let snapshot = DeploySnapshot {
+        machines: cluster(['1', '2', '3', '4']),
+        containers: vec![
+            container('a', '1', &web, &service_id('a')),
+            container('b', '1', &web, &service_id('a')),
+        ],
+        ..Default::default()
+    };
+
+    let plan = plan_deploy([&web], &snapshot, recreating()).unwrap();
+
+    let started = started_on(&plan);
+    let elsewhere = started
+        .get(&web.name)
+        .unwrap()
+        .iter()
+        .filter(|machine| **machine != machine_id('1'))
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert!(!elsewhere.is_empty(), "{started:?}");
+    let moved = plan
+        .moves
+        .iter()
+        .map(|copy| {
+            assert_eq!(copy.from, machine_id('1'));
+            copy.to
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(moved.len(), plan.moves.len());
+    assert_eq!(moved, elsewhere, "{:?}", plan.moves);
+}
+
+#[test]
 fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
     let web = replicated("web", 1);
     let machines = cluster(['1', '2', '3', '4']);
@@ -4128,7 +4163,10 @@ fn a_replaced_copy_bound_to_its_server_stays_there() {
     pinned.placement.constraints =
         [PlacementConstraint::parse("node.labels.role == web").unwrap()].into();
 
-    for web in [bind, port, pinned] {
+    let mut stop_first = replicated("web", 1);
+    stop_first.update.order = Some(ployz_core::UpdateOrder::StopFirst);
+
+    for web in [bind, port, pinned, stop_first] {
         let first = plan_deploy(
             [&web],
             &DeploySnapshot {
