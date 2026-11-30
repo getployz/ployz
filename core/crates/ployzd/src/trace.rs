@@ -7,7 +7,7 @@
 //! refused and the spans are dropped. The standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
 //! `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment sends them elsewhere instead.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use opentelemetry::{Context, propagation::TextMapPropagator, trace::TracerProvider as _};
 use opentelemetry_http::{HeaderExtractor, HeaderInjector};
@@ -109,9 +109,12 @@ pub(crate) fn rpc(headers: &http::HeaderMap, path: &str, server: ployz_core::Mac
     span
 }
 
-/// One Docker Engine call, timed under the current span. Boxed, so the deep futures of a
-/// container change don't grow by each call they wrap.
-pub(crate) async fn docker<T>(operation: &'static str, call: impl Future<Output = T>) -> T {
+/// One Docker Engine call, timed under the current span. Boxed at once, so a container
+/// change's deep futures hold a pointer rather than another copy of the call.
+pub(crate) fn docker<'call, T: 'call>(
+    operation: &'static str,
+    call: impl Future<Output = T> + Send + 'call,
+) -> Pin<Box<dyn Future<Output = T> + Send + 'call>> {
     let span = tracing::info_span!(
         target: TARGET,
         "docker",
@@ -119,11 +122,10 @@ pub(crate) async fn docker<T>(operation: &'static str, call: impl Future<Output 
         docker.operation = operation,
     );
     Box::pin(
-        async {
+        async move {
             crate::faults::slow(crate::faults::Slow::Docker).await;
             call.await
         }
         .instrument(span),
     )
-    .await
 }
