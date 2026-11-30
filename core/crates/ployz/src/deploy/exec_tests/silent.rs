@@ -352,7 +352,8 @@ async fn live_and_second(
 ) {
     let copy = std::sync::Arc::new(std::sync::Mutex::new(None));
     let reads = std::sync::Arc::new(std::sync::Mutex::new(0));
-    crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
+    let store = pair.store;
+    let unary = move |rpc: Request<OpaquePayload>| {
         let (ensured, copy, reads, pair) =
             (ensured.clone(), copy.clone(), reads.clone(), pair.clone());
         async move {
@@ -429,28 +430,6 @@ async fn live_and_second(
                         down,
                     })
                 }
-                RpcRequestBody::RuntimeWatch(_) => {
-                    if !pair.store {
-                        return Err(Status::unavailable("the store is not ready"));
-                    }
-                    let mut stored = routed(&machine('2'), &container('b'), running());
-                    stored
-                        .try_update(|parts| parts.r#gen = Some(Gen::new(STORED_GEN)))
-                        .unwrap();
-                    let frame = ployz_core::RuntimeWatchFrame {
-                        machines: Vec::new(),
-                        containers: vec![stored],
-                        volumes: Vec::new(),
-                        certificates: Vec::new(),
-                        incomplete_ids: Default::default(),
-                        unanswered: Vec::new(),
-                        answered: None,
-                        observed_at: String::new(),
-                    };
-                    return Ok(Response::new(
-                        ployz_core::encode_runtime_watch_frame(&frame).unwrap(),
-                    ));
-                }
                 RpcRequestBody::EnsureContainer(request) => {
                     let mut copy = copy.lock().unwrap();
                     let (spec, r#gen, rotation) = match (request.want, copy.take()) {
@@ -508,7 +487,34 @@ async fn live_and_second(
             };
             Ok(Response::new(response.encode().unwrap()))
         }
-    })
+    };
+    // The entry's runtime rows hold its store's copy on Machine '2'.
+    let changes = move |_: Request<tonic::Streaming<OpaquePayload>>| async move {
+        if !store {
+            return Err(Status::unavailable("the store is not ready"));
+        }
+        let mut stored = routed(&machine('2'), &container('b'), running());
+        stored
+            .try_update(|parts| parts.r#gen = Some(Gen::new(STORED_GEN)))
+            .unwrap();
+        let changes = [
+            ployz_core::RuntimeChange::Snapshot {
+                entry: machine('1'),
+            },
+            ployz_core::RuntimeChange::Rows {
+                ops: vec![ployz_core::RowOp::Put(ployz_core::Row::Container(stored))],
+                at: String::new(),
+            },
+            ployz_core::RuntimeChange::Ready,
+        ]
+        .map(|change| OpaquePayload::from_json(&change).unwrap());
+        Ok(Response::new(tokio_stream::iter(changes.map(Ok))))
+    };
+    crate::connect::test_support::rpc_routes(
+        unary,
+        &[ployz_core::op::RuntimeChanges::PATH],
+        changes,
+    )
     .await
 }
 

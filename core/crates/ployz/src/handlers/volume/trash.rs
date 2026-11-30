@@ -7,8 +7,8 @@ use chrono::DateTime;
 use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::{
     DockerVolumeName, EmptyTrashRequest, Hint, ListTrashRequest, MachineId, MachineLayout,
-    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeWatchFrame, TrashEmptied, TrashEntry,
-    TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
+    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, TrashEmptied, TrashEntry, TrashId,
+    TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde_json::json;
@@ -114,9 +114,9 @@ pub(in crate::handlers) fn restore(root: &ArgMatches) -> Result<(), Error> {
             TrashRestore::Pinned { .. } => {
                 // The members asked are the ones after the pin: a Server that joined before
                 // it, holding its own entry, reads this pin or is read here.
-                let frame = server.client.runtime_frame().await?;
-                let seen = copies(&server.client, &frame, &first.name, true).await;
-                proven(&first.name, id, server.id, &frame, &seen).map_err(|refused| {
+                let view = server.client.runtime_rows().await?;
+                let seen = copies(&server.client, &view, &first.name, true).await;
+                proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
                     refused.context(format!(
                         "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more \
                          days.",
@@ -424,7 +424,7 @@ fn confirm_all(server: &str, retry: Rerun, count: usize) -> Result<(), Error> {
     )
 }
 
-/// Refuses unless every member of `frame` answered, the frame lists this Server `here`, and
+/// Refuses unless every member of `view` answered, the view lists this Server `here`, and
 /// each member proved from the Pool it knows is its own, healthy, that it holds no copy of
 /// `name` and no entry of it a restore pinned, besides `id` here: the pinned root then
 /// can't become a second writer. An answer without that proof, from a Ployz that doesn't
@@ -433,19 +433,15 @@ pub(crate) fn proven(
     name: &DockerVolumeName,
     id: TrashId,
     here: MachineId,
-    frame: &RuntimeWatchFrame,
+    view: &RuntimeView,
     seen: &[Seen],
 ) -> Result<(), Error> {
     answered(name, seen)?;
-    let members_answered = frame
-        .machines
-        .iter()
-        .all(|observed| seen.iter().any(|seen| seen.id == observed.machine.id));
-    let listed = frame
-        .machines
-        .iter()
-        .any(|observed| observed.machine.id == here);
-    if !members_answered || !listed || !frame.incomplete_ids.machines.is_empty() {
+    let members_answered = view
+        .machines()
+        .all(|row| seen.iter().any(|seen| seen.id == row.machine.id));
+    let listed = view.decoded_machines().any(|row| row.machine.id == here);
+    if !members_answered || !listed || view.incomplete_machines().next().is_some() {
         return Err(Error::unavailable(
             "Restore needs every Server of the Cluster to answer, and they aren't all known yet. \
              Try again.",
@@ -539,15 +535,11 @@ async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     let client =
         crate::connect::connect_selected_with(selected, crate::cli::connector(matches)).await?;
     let id = client.entry_id().await?;
-    let frame = client.runtime_frame().await?;
-    let name = frame
-        .machines
-        .iter()
-        .find(|observed| observed.machine.id == id)
-        .map_or_else(
-            || id.to_string(),
-            |observed| observed.machine.name.to_string(),
-        );
+    let view = client.runtime_rows().await?;
+    let name = view
+        .machines()
+        .find(|row| row.machine.id == id)
+        .map_or_else(|| id.to_string(), |row| row.machine.name.to_string());
     Ok(Server { client, id, name })
 }
 

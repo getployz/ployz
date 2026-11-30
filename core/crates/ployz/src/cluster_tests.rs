@@ -999,7 +999,7 @@ async fn a_call_whose_redial_finds_another_cluster_ends_every_clone() {
     assert!(in_another_cluster(&read), "{read:?}");
     let described = client.entry_id().await.map(drop);
     assert!(in_another_cluster(&described), "{described:?}");
-    let watched = client.runtime_frame().await.unwrap_err();
+    let watched = client.runtime_rows().await.unwrap_err();
     assert_eq!(
         watched,
         crate::connect::rpc_error(ConnectError::ClusterMismatch {
@@ -1088,7 +1088,7 @@ async fn a_call_waiting_to_send_when_another_clone_is_refused_sends_nothing() {
         ployz_core::InspectRequest::default(),
         Call::once().within(Deadline::MutationReply(LIVE_MUTATION_REPLY_TIMEOUT)),
     );
-    let unopened = client.runtime_frame();
+    let unopened = client.runtime_rows();
     tokio::pin!(sent, unsent, unopened);
     assert!(waits(sent.as_mut()).await);
     // The channel's one place is taken, so these wait to be ready.

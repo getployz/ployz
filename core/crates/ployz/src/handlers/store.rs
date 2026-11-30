@@ -479,10 +479,10 @@ impl<'m> Store<'m> {
         })
     }
 
-    /// One Runtime Watch frame of this Store's Cluster; none when it isn't reached in time.
-    fn observe_frame(&self) -> Option<ployz_core::RuntimeWatchFrame> {
+    /// This Store's Cluster as its runtime rows show it; none when it isn't reached in time.
+    fn observe_rows(&self) -> Option<ployz_core::RuntimeView> {
         let runtime = runtime().ok()?;
-        let observe = async { self.cluster().await.ok()?.runtime_frame().await.ok() };
+        let observe = async { self.cluster().await.ok()?.runtime_rows().await.ok() };
         runtime
             .block_on(async { tokio::time::timeout(OBSERVE_SERVERS_TIMEOUT, observe).await })
             .ok()?
@@ -491,12 +491,10 @@ impl<'m> Store<'m> {
     /// The regions the Servers are in, by their `region` label; none when a Server went
     /// unobserved.
     fn observe_regions(&self) -> Option<BTreeSet<Region>> {
-        let frame = self.observe_frame()?;
-        frame.incomplete_ids.machines.is_empty().then(|| {
-            frame
-                .machines
-                .iter()
-                .map(|observed| Region::of(&observed.machine))
+        let view = self.observe_rows()?;
+        view.incomplete_machines().next().is_none().then(|| {
+            view.decoded_machines()
+                .map(|row| Region::of(&row.machine))
                 .collect()
         })
     }
@@ -504,9 +502,9 @@ impl<'m> Store<'m> {
     /// The region a new Environment starts in: the Cluster's first Server's. None when no
     /// Server answered, which leaves it in default.
     pub(crate) fn new_environment_region(&self) -> Option<Region> {
-        let frame = self.observe_frame()?;
+        let view = self.observe_rows()?;
         Some(Region::of_first_server(ployz_core::JoinedServer::all(
-            &frame,
+            &view,
         )))
     }
 
@@ -515,22 +513,26 @@ impl<'m> Store<'m> {
     /// through the certificate attempts that met them.
     fn observe_domains(&self) -> DomainEvidence {
         let mut evidence = DomainEvidence::default();
-        if let Some(frame) = self.observe_frame() {
-            let ingress = frame
-                .machines
-                .iter()
-                .filter(|observed| observed.machine.accepts_ingress);
-            evidence.ingress_servers = frame
-                .incomplete_ids
-                .machines
-                .is_empty()
-                .then(|| u32::try_from(ingress.clone().count()).unwrap_or(u32::MAX));
+        if let Some(view) = self.observe_rows() {
+            let ingress: Vec<_> = view
+                .decoded_machines()
+                .filter(|row| row.machine.accepts_ingress)
+                .collect();
+            evidence.ingress_servers = view
+                .incomplete_machines()
+                .next()
+                .is_none()
+                .then(|| u32::try_from(ingress.len()).unwrap_or(u32::MAX));
             evidence.ingress_addresses = ingress
-                .filter_map(|observed| observed.machine.public_ip)
+                .iter()
+                .filter_map(|row| row.machine.public_ip)
                 .map(|address| address.to_string())
                 .collect();
-            evidence.certificates = Some(frame.certificates);
-            evidence.incomplete_certificates = frame.incomplete_ids.certificates;
+            evidence.certificates = Some(view.certificates().cloned().collect());
+            evidence.incomplete_certificates = view
+                .incomplete(ployz_core::RowKind::Certificate)
+                .filter_map(|host| ployz_core::CertificateHost::parse(host).ok())
+                .collect();
         }
         evidence
     }
