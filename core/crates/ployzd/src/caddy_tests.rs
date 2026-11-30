@@ -826,6 +826,63 @@ fn changing_material_changes_the_pin_paths() {
     );
 }
 
+/// Caddy keeps a cached certificate's tags across loads, so a tag that moved to another
+/// file would select a different hostname's certificate after a site is removed.
+#[test]
+fn a_hostnames_tag_does_not_move_when_another_site_goes() {
+    let local = MachineId::parse("a".repeat(32)).unwrap();
+    let site = |suffix, host: &str| {
+        observation(
+            suffix,
+            &local,
+            host.split('.').next().unwrap(),
+            Some([10, 210, 1, suffix + 1]),
+            vec![ingress(host, 8443, HttpProtocol::Https)],
+        )
+    };
+    let row = |material| {
+        CertificateRow::from_parts(Some((material, ployz_core::ClusterRoute::Direct)), None)
+    };
+    let a_material = test_material();
+    let certificates = BTreeMap::from([
+        (
+            CertificateHost::parse("a.example.test").unwrap(),
+            row(a_material.clone()),
+        ),
+        (
+            CertificateHost::parse("longer.example.test").unwrap(),
+            row(test_material()),
+        ),
+    ]);
+    let tag = |config: &Value| {
+        server(config, HTTPS)["tls_connection_policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|policy| policy["match"]["sni"] == json!(["a.example.test"]))
+            .map(|policy| policy["certificate_selection"]["any_tag"].clone())
+    };
+
+    let both = config_for(
+        &local,
+        "node-a",
+        &service_containers([site(1, "a.example.test"), site(2, "longer.example.test")]),
+        &certificates,
+    );
+    let alone = config_for(
+        &local,
+        "node-a",
+        &service_containers([site(1, "a.example.test")]),
+        &BTreeMap::from([(
+            CertificateHost::parse("a.example.test").unwrap(),
+            row(a_material),
+        )]),
+    );
+
+    assert_eq!(tag(&both), tag(&alone));
+    assert!(tag(&both).is_some());
+}
+
 #[test]
 fn absent_material_renders_no_https_site() {
     let local = MachineId::parse("a".repeat(32)).unwrap();

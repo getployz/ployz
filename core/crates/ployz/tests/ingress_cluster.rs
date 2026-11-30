@@ -172,7 +172,7 @@ async fn caddy_projects_and_loads_on_three_machines() {
             machine.id.as_str()
         );
         cluster
-            .machine_shell(index, "test ! -e /var/lib/ployz/ingress/caddy/caddy.json")
+            .machine_shell(index, "test ! -e /var/lib/ployz/ingress/caddy/Caddyfile")
             .unwrap();
         let missing = cluster
             .machine_shell(
@@ -255,7 +255,10 @@ async fn certificate_material_in_cluster_state_is_served_without_restart() {
     let service_id = api.service_id;
     create_and_start(&mut client, &first, api).await;
     wait_running(&mut client, &service_id, 1).await;
-    let before = wait_config(&cluster, 0, |config| config.contains("auto_https off")).await;
+    let before = wait_config(&cluster, 0, |config| {
+        config.contains("\"secure.example.test\"")
+    })
+    .await;
     assert!(!pins_tls(&before, "secure.example.test"), "{before}");
 
     let (first_cert, first_key) = self_signed_material("secure.example.test", "first");
@@ -656,9 +659,7 @@ async fn assert_start_first_gap(
         .filter_map(|copy| copy.address)
         .find(|address| *address != new_address)
         .unwrap();
-    let delayed = cluster
-        .machine_shell(2, "cat /var/lib/ployz/ingress/caddy/Caddyfile")
-        .unwrap();
+    let delayed = cluster.ingress_proxy_config(2).unwrap();
     assert!(delayed.contains(&format!("{}:8081", new_address.0)));
     assert!(!delayed.contains(&format!("{}:8081", final_address.0)));
     assert_eq!(
@@ -961,10 +962,5 @@ fn curl_https(cluster: &Cluster, index: usize, certificate: &str) -> String {
 }
 
 fn pins_tls(config: &str, hostname: &str) -> bool {
-    let header = format!("https://{hostname} {{");
-    config
-        .lines()
-        .skip_while(|line| *line != header)
-        .take_while(|line| *line != "}")
-        .any(|line| line.starts_with("\ttls /config/caddy/certs/"))
+    ployz_testkit::pinned_certificate(config, hostname).is_some()
 }

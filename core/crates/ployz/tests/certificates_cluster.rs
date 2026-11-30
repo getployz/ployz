@@ -44,7 +44,7 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     .await;
     wait_running(&mut client, &http_id, 1).await;
     wait_config(&cluster, 0, |config| {
-        config.contains("auto_https off") && config.contains("http://plain.example.com")
+        config.contains("\"plain.example.com\"")
     })
     .await;
     hold_orders(&ca, Duration::from_secs(2), &[]).await;
@@ -67,10 +67,7 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     containers::remove_routed(&client, first.id, custom)
         .await
         .unwrap();
-    wait_config(&cluster, 0, |config| {
-        !config.contains("https://app.example.com")
-    })
-    .await;
+    wait_config(&cluster, 0, |config| !pins_tls(config, "app.example.com")).await;
     delete_certificate(&cluster, 0, "app.example.com");
     let tick_id = ServiceId::random();
     create_and_start(
@@ -652,7 +649,9 @@ async fn hostname_resolving_elsewhere_is_refused_then_issues_when_dns_points_her
     // Verification goes through the hostname, so the elsewhere address never answers.
     let refused = "outside.example.com did not answer on port 80";
     wait_config(&cluster, 0, |config| {
-        config.contains("# Certificates not served:") && config.contains(refused)
+        config.contains("\"outside.example.com\"")
+            && !pins_tls(config, "outside.example.com")
+            && certificate_bodies(&cluster, 0).contains(refused)
     })
     .await;
     hold_orders(&ca, Duration::from_secs(2), &[]).await;
@@ -854,11 +853,13 @@ async fn wait_running(client: &mut ployz::connect::Client, service_id: &ServiceI
 async fn wait_config(cluster: &Cluster, index: usize, expected: impl Fn(&str) -> bool) -> String {
     poll_until(
         Duration::from_secs(90),
-        "Caddyfile converges",
+        "Ingress Proxy configuration converges",
         async || match cluster.ingress_proxy_config(index) {
             Ok(config) if expected(&config) => Ok(config),
             Ok(config) => Err(config),
-            Err(error) => Err(format!("Caddyfile was unavailable: {error}")),
+            Err(error) => Err(format!(
+                "Ingress Proxy configuration was unavailable: {error}"
+            )),
         },
     )
     .await
@@ -934,21 +935,24 @@ fn corrosion_exec(cluster: &Cluster, index: usize, path: &str, payload: &str) ->
 }
 
 fn curl_https(cluster: &Cluster, index: usize, hostname: &str) -> String {
+    let Some(cert) = cluster
+        .ingress_proxy_config(index)
+        .ok()
+        .and_then(|config| ployz_testkit::pinned_certificate(&config, hostname))
+    else {
+        return String::new();
+    };
+    let cert = cert.replacen("/config/caddy", "/var/lib/ployz/ingress/caddy", 1);
     cluster
         .machine_shell(
             index,
             &format!(
-                r#"cert=$(awk '$0 == "https://{hostname} {{" {{ site = 1 }} site && $1 == "tls" {{ print $2; exit }}' /var/lib/ployz/ingress/caddy/Caddyfile | sed 's#^/config/caddy#/var/lib/ployz/ingress/caddy#'); curl -fsS --cacert "$cert" --resolve {hostname}:443:127.0.0.1 https://{hostname} || true"#
+                r#"curl -fsS --cacert {cert} --resolve {hostname}:443:127.0.0.1 https://{hostname} || true"#
             ),
         )
         .unwrap_or_default()
 }
 
 fn pins_tls(config: &str, hostname: &str) -> bool {
-    let header = format!("https://{hostname} {{");
-    config
-        .lines()
-        .skip_while(|line| *line != header)
-        .take_while(|line| *line != "}")
-        .any(|line| line.starts_with("\ttls /config/caddy/certs/"))
+    ployz_testkit::pinned_certificate(config, hostname).is_some()
 }

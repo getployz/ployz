@@ -275,7 +275,7 @@ fn config(projection: &IngressProjection) -> Value {
         if let Some((material, serve)) = site.https() {
             let stem = certificate_file_stem(&site.hostname, material);
             let certs = ingress_certs_dir();
-            let tag = format!("cert{}", load_files.len());
+            let tag = stem.clone();
             load_files.push(json!({
                 "certificate": format!("{certs}/{stem}.crt"),
                 "key": format!("{certs}/{stem}.key"),
