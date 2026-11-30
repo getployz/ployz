@@ -12,15 +12,15 @@ use std::time::Duration;
 use tracing::Instrument as _;
 
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerLocator,
-    ContainerNow, ContainerObservation, ContainerPlacementUpdated, ContainerRefusal,
-    ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
-    DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled,
-    ImagesRemoved, KeptVolumes, KeptVolumesRemoved, ListKeptVolumesRequest, LocalMachinePhase,
-    MachineStorageObservation, Namespace, NewContainer, PruneImagesRequest, PullFreeImageRequest,
-    PullImageFromMachineRequest, PullImageRequest, QualifiedService, RemoveKeptVolumesRequest,
-    ReservedKind, ResolvedServiceSpec, RotationTarget, RunRotation, RunTarget, Start, StopOptions,
-    VolumeGen, VolumeRemoved,
+    AnonymousVolumes, AwaitPeerPullSentRequest, ContainerId, ContainerKind, ContainerLimitsUpdated,
+    ContainerLocator, ContainerNow, ContainerObservation, ContainerPlacementUpdated,
+    ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
+    CopyRotation, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
+    ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved, ListKeptVolumesRequest,
+    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
+    PruneImagesRequest, PullFreeImageRequest, PullImageFromMachineRequest, PullImageRequest,
+    QualifiedService, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget,
+    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1218,6 +1218,7 @@ impl LocalMachine {
                 request.source,
                 &request.platform,
                 &gone,
+                request.id,
             )
             .await
             {
@@ -1227,6 +1228,23 @@ impl LocalMachine {
             Ok(ImagePulled::default())
         })
         .await
+    }
+
+    /// What the peer pull `request` names saw of its transfer. Takes no turn: it reads
+    /// what a pull holding one reports, and ends when that pull ends or the caller leaves.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable.
+    pub(crate) async fn await_peer_pull_sent(
+        &self,
+        request: AwaitPeerPullSentRequest,
+    ) -> Result<PeerPullSent, Error> {
+        Ok(self
+            .docker()?
+            .local_docker()
+            .peer_pull_sent(request.pull)
+            .await)
     }
 
     /// Whether a caller at `scope` may pull `request`: an Operator only by its content.

@@ -428,6 +428,7 @@ define_responses! {
     MachineImages(MachineImages) => "machine_images";
     ImageIngestOpened(ImageIngestOpened) => "image_ingest_opened";
     ImagePulled(ImagePulled) => "image_pulled";
+    PeerPullSent(PeerPullSent) => "peer_pull_sent";
     ImagesRemoved(ImagesRemoved) => "images_removed";
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";

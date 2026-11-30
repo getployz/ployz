@@ -1303,6 +1303,12 @@ impl FakeMachine for DiscoveryService {
     ) -> Result<Response<OpaquePayload>, Status> {
         reply(ployz_core::ImagePulled::default())
     }
+    async fn await_peer_pull_sent(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
     async fn pull_image_from_machine(
         &self,
         request: Request<OpaquePayload>,

@@ -1702,6 +1702,22 @@ impl FakeMachine for DeployService {
         });
         reply(ployz_core::ImagePulled::default())
     }
+    async fn await_peer_pull_sent(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        let machine = target(&request)?;
+        let reports = self
+            .builds
+            .as_ref()
+            .is_some_and(|builds| builds.reports_sent.lock().unwrap().contains(&machine));
+        if !reports {
+            return Err(Status::unimplemented(
+                "ployz.image.pull-from-machine.sent.v1",
+            ));
+        }
+        reply(ployz_core::PeerPullSent::Sent)
+    }
     async fn pull_image_from_machine(
         &self,
         request: Request<OpaquePayload>,
