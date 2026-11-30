@@ -1,6 +1,6 @@
 import type { DeploymentView, DeployWarning, ServerRow } from "@ployz/sdk";
 import {
-  deploymentWarningText, heldBack, nodeApplied, nodeStatusLabels, outcomeReason, shownNodeStatus, waitingServices, warnedService,
+  deploymentWarningText, heldBack, nodeApplied, nodeStatusLabels, outcomeReason, runtimeName, shownNodeStatus, waitingServices, warnedService,
 } from "#/modules/config-store/store-deployments";
 import { rowLabel, rowTiming, type RunGraph, type RunNode } from "./run-graph";
 
@@ -16,11 +16,12 @@ export type RunSubRow = { key: string; server: string; label: string; light: Run
 
 /**
  * A waterfall row: a node of the Deployment, or a Server or the Cluster's ingress that a warning is about. Each warning
- * sits on the row it is about, and nowhere else.
+ * sits on the row it is about, and nowhere else; one about the whole Deployment, or a Server or Service the run doesn't
+ * show, sits on a "Deployment" row.
  */
 export type RunRow = {
   id: string; name: string; group: RunGroup; label: string; bar?: RunBar; warnings: string[]; subs: RunSubRow[];
-} & ({ kind: "node"; node: RunNode } | { kind: "server" | "ingress" });
+} & ({ kind: "node"; node: RunNode } | { kind: "server" | "ingress" | "deployment" });
 
 /** The rows by group, the axis span in seconds and whether it still runs. */
 export type RunWaterfall = { rows: RunRow[]; span: number; elapsed: number; live: boolean };
@@ -72,22 +73,54 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     warningsOf.set(id, list);
   };
   const services = graph.nodes.filter((node) => node.type === "service");
-  const serviceNamed = (runtime: string) =>
-    services.find((node) => (deployment.runtime_names[node.name] ?? node.name) === runtime);
   const servers = new Map<string, { planned: boolean }>();
-  const silentServer = (name: string, planned: boolean) =>
+  const serverRow = (name: string, planned: boolean) =>
     servers.set(name, { planned: (servers.get(name)?.planned ?? false) || planned });
 
+  const serverNames = new Map<string, string>(graph.nodes.flatMap((node) => nodeRows(node).map((row) => [row.machine_id, row.server])));
+  const onServer = (machine: string, text: string) => {
+    const name = serverNames.get(machine) ?? ([...serverNames.values()].includes(machine) || servers.has(machine) ? machine : undefined);
+    if (!name) return warn("deployment", text);
+    serverRow(name, false);
+    warn(`server:${name}`, text);
+  };
+  const onService = (qualified: string, text: (name: string) => string) => {
+    const node = warnedService(deployment, qualified);
+    if (node) warn(node.id, text(node.name));
+    else warn("deployment", text(runtimeName(qualified)));
+  };
   const deployWarning = (warning: DeployWarning, planned: boolean) => {
-    if ((warning.type === "observation_failed" || warning.type === "observation_omitted") && warning.gap) {
-      silentServer(warning.gap.machine_name, planned);
-      warn(`server:${warning.gap.machine_name}`, gapText(warning, planned));
-    } else if (warning.type === "mixed_after_return") {
-      silentServer(warning.machine, planned);
-      warn(`server:${warning.machine}`, deploymentWarningText({ warning }));
-    } else if (warning.type === "left_running" || warning.type === "image_port_mismatch") {
-      const node = warnedService(deployment, { warning });
-      if (node) warn(node.id, deploymentWarningText({ warning }, node.name) + (warning.type === "image_port_mismatch" ? ". Set the domain port or PORT" : ""));
+    const text = (service?: string) => deploymentWarningText({ warning }, service);
+    switch (warning.type) {
+      case "observation_failed":
+      case "observation_omitted":
+        if (!warning.gap) return onServer(warning.type === "observation_failed" ? warning.machine_name ?? warning.machine_id : warning.machine_id, text());
+        serverRow(warning.gap.machine_name, planned);
+        return warn(`server:${warning.gap.machine_name}`, gapText(warning, planned));
+      case "mixed_after_return":
+        serverRow(warning.machine, planned);
+        return warn(`server:${warning.machine}`, text());
+      case "storage_headroom":
+        return onServer(warning.machine_id, text(serverNames.get(warning.machine_id)));
+      case "storage_observation_unknown":
+        return onServer(warning.machine_name ?? warning.machine_id, text());
+      case "image_port_mismatch":
+        return onService(warning.service, (name) => `${text(name)}. Set the domain port or PORT`);
+      case "left_running":
+      case "cleanup_unconfirmed":
+      case "not_in_store":
+        return onService(warning.service, text);
+      case "skipped_dependency_health":
+        return onService(warning.dependent, text);
+      case "ingress_hostname":
+      case "observer_relative_hostname_conflict":
+        return warn("ingress", text());
+      case "unbudgeted_disk_usage":
+        return warn("deployment", text());
+      default: {
+        const unhandled: never = warning;
+        return unhandled;
+      }
     }
   };
   for (const warning of deployment.preview?.warnings ?? []) deployWarning(warning, true);
@@ -95,25 +128,24 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     if ("warning" in warning) deployWarning(warning.warning, false);
     else if ("cause" in warning) warn("ingress", deploymentWarningText(warning));
     else if ("ingress" in warning) {
-      silentServer(warning.server, false);
+      serverRow(warning.server, false);
       warn(`server:${warning.server}`, warning.ingress.type === "port_taken"
         ? "Ingress isn't running: something else holds port 80 or 443" : `Ingress isn't running: ${warning.ingress.cause}`);
     } else if ("service" in warning) {
-      const node = services.find((candidate) => candidate.name === warning.service);
-      if (node) warn(node.id, deploymentWarningText(warning));
+      warn(services.find((candidate) => candidate.name === warning.service)?.id ?? "deployment", deploymentWarningText(warning));
     } else {
-      const node = graph.nodes.find((candidate) => candidate.type === "config" && candidate.name === warning.config);
-      if (node) warn(node.id, deploymentWarningText(warning));
+      warn(graph.nodes.find((candidate) => candidate.type === "config" && candidate.name === warning.config)?.id ?? "deployment", deploymentWarningText(warning));
     }
   }
   for (const entry of deployment.preview?.waiting ?? []) {
-    const node = serviceNamed(entry.service);
-    if (node) warn(node.id, `${heldBack(entry.regions)}: ${entry.error.message.replace(/\.$/, "")}`);
+    const node = warnedService(deployment, entry.service);
+    const why = `${heldBack(entry.regions)}: ${entry.error.message.replace(/\.$/, "")}`;
+    warn(node?.id ?? "deployment", node ? why : `${entry.service}: ${why}`);
   }
   for (const entry of waitingServices(deployment)) {
     const node = services.find((candidate) => candidate.name === entry.service);
-    if (!node) continue;
-    warn(node.id, Object.keys(entry.regions ?? {}).length ? `${heldBack(entry.regions ?? {})}: ${entry.reason}` : `Waiting: ${entry.reason}`);
+    const why = Object.keys(entry.regions ?? {}).length ? `${heldBack(entry.regions ?? {})}: ${entry.reason}` : `Waiting: ${entry.reason}`;
+    warn(node?.id ?? "deployment", node ? why : `${entry.service}: ${why}`);
   }
 
   const planning = deployment.steps.find((step) => step.name === "planning");
@@ -150,9 +182,10 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     // A Server the plan couldn't check is skipped from the end of planning on.
     bar: planned && planning?.ended_at ? { start: at(planning.ended_at / 1000), end: at(end), open: live, light: "gap" } : undefined,
   }));
-  const ingressRows = warningsOf.has("ingress")
-    ? [{ kind: "ingress", id: "ingress", name: "Ingress", group: "problems", subs: [], warnings: warningsOf.get("ingress") ?? [], label: "Ingress" } satisfies RunRow]
-    : [];
+  const ingressRows = (["deployment", "ingress"] as const).filter((id) => warningsOf.has(id)).map((id): RunRow => {
+    const name = id === "ingress" ? "Ingress" : "Deployment";
+    return { kind: id, id, name, group: "problems", subs: [], warnings: warningsOf.get(id) ?? [], label: name };
+  });
   const rows = [...ingressRows, ...serverRows, ...nodeRowsOut.sort((a, b) =>
     (a.bar?.start ?? Infinity) - (b.bar?.start ?? Infinity) || (a.kind === "node" && b.kind === "node" ? a.node.column - b.node.column : 0))];
   return { rows, span: Math.max(elapsed, 10), elapsed, live };

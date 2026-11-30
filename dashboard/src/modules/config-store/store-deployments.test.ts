@@ -497,11 +497,10 @@ it("links a port warning to the Service by its runtime name, so a rename keeps t
   // The warned Service was web when it got its DNS name and is frontend now; another Service took the name web.
   const nodes = [node("frontend", "deployed"), node("web", "deployed")];
   const runtime_names = { frontend: "web", web: "web-2" };
-  expect(warnedService({ nodes, runtime_names }, mismatch)?.id).toBe("id-frontend");
+  expect(warnedService({ nodes, runtime_names }, mismatch.warning.service)?.id).toBe("id-frontend");
   // A Service that never changed name matches by its own name.
-  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, mismatch)?.id).toBe("id-web");
-  expect(warnedService({ nodes: [node("api", "deployed")], runtime_names: { api: "api" } }, mismatch)).toBeUndefined();
-  expect(warnedService({ nodes, runtime_names }, { service: "web", variable: "TOKEN" })).toBeUndefined();
+  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, mismatch.warning.service)?.id).toBe("id-web");
+  expect(warnedService({ nodes: [node("api", "deployed")], runtime_names: { api: "api" } }, mismatch.warning.service)).toBeUndefined();
 });
 
 it("names the Server a deployment couldn't check, and a copy it left running with the Engine's reason", () => {
@@ -515,8 +514,8 @@ it("names the Server a deployment couldn't check, and a copy it left running wit
   expect(deploymentWarningText({ warning: { type: "mixed_after_return", machine: "machine-3" } })).toBe(
     "If machine-3 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next full deploy",
   );
-  // Without a gap the Engine doesn't claim the Server matters to this Deploy.
-  expect(deploymentWarningText({ warning: { type: "observation_omitted", kind: "container", machine_id } })).toBe("The deployment found something to check");
+  // Without a gap the Engine doesn't claim the Server matters to this Deploy, but the finding still shows.
+  expect(deploymentWarningText({ warning: { type: "observation_omitted", kind: "container", machine_id } })).toBe(`${machine_id} didn't finish listing its containers`);
   const left = (machine: string, reason: string, container = "d") => ({
     warning: { type: "left_running" as const, service: "cl-production/stray2", container_id: container.repeat(64) as ContainerId, machine, reason },
   });
@@ -527,8 +526,8 @@ it("names the Server a deployment couldn't check, and a copy it left running wit
   expect(deploymentWarningText(left("machine-2", "the Deploy failed."), "web"))
     .toBe("web copy dddddddddddd left running on machine-2 (the Deploy failed). The next full deploy cleans it up");
   // A Service not in this deployment has no node; one in it is found by its runtime name.
-  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, unreached)).toBeUndefined();
-  expect(warnedService({ nodes: [node("extra", "deployed")], runtime_names: { extra: "stray2" } }, unreached)?.id).toBe("id-extra");
+  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, unreached.warning.service)).toBeUndefined();
+  expect(warnedService({ nodes: [node("extra", "deployed")], runtime_names: { extra: "stray2" } }, unreached.warning.service)?.id).toBe("id-extra");
 });
 
 it("shows a Cancel at once as Cancelling while the Deployment runs or waits, and leaves an ended one alone", () => {

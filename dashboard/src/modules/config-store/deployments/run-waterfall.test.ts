@@ -57,8 +57,35 @@ describe("run waterfall", () => {
       warnings: [{ warning: { type: "mixed_after_return", machine: "s003" } }, { service: "web", variable: "TOKEN" }],
     });
     expect(waterfall(view).rows.map(({ name, warnings }) => [name, warnings])).toEqual([
+      ["Deployment", ["Volumes have their disk set aside, but image pulls and app writes may need more"]],
       ["s003", ["Down, so this deployment couldn't check it or put anything new on it", expect.stringMatching(/^If s003 restarts /)]],
       ["web", ["TOKEN not set in web", "2 replicas waiting: no Server in syd"]],
+    ]);
+  });
+
+  it("keeps every finding: on the Server or Service it names, else on the Deployment", () => {
+    const view = deployment({
+      nodes: [service("web", [done])],
+      runtime_names: { web: "web" },
+      preview: asTestDouble<NonNullable<DeploymentView["preview"]>>()({
+        depths: {}, dependencies: [],
+        warnings: [
+          { type: "storage_headroom", machine_id: machineId("1"), remaining_bytes: 512 * 2 ** 20 },
+          { type: "storage_observation_unknown", machine_id: machineId("9") },
+          { type: "skipped_dependency_health", dependent: "shop/web", dependency: "shop/db" },
+          { type: "ingress_hostname", message: "shop.example.com doesn't point at this Cluster." },
+        ],
+      }),
+      warnings: [{ warning: { type: "not_in_store", service: "shop/legacy" } }],
+    });
+    expect(waterfall(view).rows.map(({ kind, name, warnings }) => [kind, name, warnings])).toEqual([
+      ["deployment", "Deployment", [
+        `${machineId("9")} didn't report its storage, so this deployment put no Managed volume on it`,
+        "legacy runs here but isn't in this Environment. A full deploy without --no-prune removes it",
+      ]],
+      ["ingress", "Ingress", ["shop.example.com doesn't point at this Cluster"]],
+      ["server", "s001", ["Only 512 MiB of disk left on s001 after Volumes and the OS reserve"]],
+      ["node", "web", ["web started without waiting for db to be healthy"]],
     ]);
   });
 

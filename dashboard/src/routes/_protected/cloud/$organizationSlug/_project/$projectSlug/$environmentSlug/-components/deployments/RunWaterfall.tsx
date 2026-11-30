@@ -156,7 +156,10 @@ function Bar({ bar, span, thin }: { bar: RunBar; span: number; thin?: boolean })
 }
 
 function RowIcon({ row }: { row: RunRow }) {
-  if (row.kind !== "node") return row.kind === "server" ? <ServerIcon className="text-warning" /> : <GlobeIcon className="text-warning" />;
+  if (row.kind !== "node") {
+    const Icon = { server: ServerIcon, ingress: GlobeIcon, deployment: TriangleAlertIcon }[row.kind];
+    return <Icon className="text-warning" />;
+  }
   return <DeploymentStatusIcon status={row.node.light} />;
 }
 

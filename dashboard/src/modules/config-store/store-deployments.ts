@@ -424,30 +424,53 @@ export function deploymentByline(deployment: DeploymentView, service: string | u
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken
  * reference left out, where a Config file left one empty, a Server left without ingress, ingress it couldn't check, an
  * image exposing a port its domains don't send to, a Server it couldn't check, an old copy it left running, or what a
- * Server's replaced copies may do once it is back.
+ * Server's replaced copies may do once it is back, and every other finding the Engine reports. `name` is the shown
+ * name of the Service or Server it is about, when the caller knows it.
  */
-export function deploymentWarningText(warning: DeploymentWarning, service?: string) {
+export function deploymentWarningText(warning: DeploymentWarning, name?: string) {
   if ("warning" in warning) {
     const found = warning.warning;
     switch (found.type) {
       case "image_port_mismatch":
-        return `${service ?? found.service}'s image ${found.image} exposes ${found.exposed.join(", ")}; its domains send to ${found.routed.join(", ")}`;
+        return `${name ?? found.service}'s image ${found.image} exposes ${found.exposed.join(", ")}; its domains send to ${found.routed.join(", ")}`;
       // As the CLI prints it, but "full": a deploy of only some Services leaves the copy. The short ID `docker ps`
       // shows tells two copies on one Server apart.
       case "left_running":
-        return `${service ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} left running on ${found.machine} (${found.reason.replace(/\.$/, "")}). The next full deploy cleans it up`;
+        return `${name ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} left running on ${found.machine} (${found.reason.replace(/\.$/, "")}). The next full deploy cleans it up`;
       case "observation_failed":
-      case "observation_omitted":
-        if (!found.gap) break;
+        if (!found.gap) return `Couldn't list the ${found.kind}s on ${found.machine_name ?? found.machine_id}: ${found.message.replace(/\.$/, "")}`;
         if (found.gap.reason === "down") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
-        return found.type === "observation_failed"
-          ? `This deployment couldn't check ${found.gap.machine_name}: ${found.message.replace(/\.$/, "")}`
-          : `This deployment couldn't check ${found.gap.machine_name}`;
+        return `This deployment couldn't check ${found.gap.machine_name}: ${found.message.replace(/\.$/, "")}`;
+      case "observation_omitted":
+        if (!found.gap) return `${found.machine_id} didn't finish listing its ${found.kind}s`;
+        if (found.gap.reason === "down") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
+        return `This deployment couldn't check ${found.gap.machine_name}`;
       // As the CLI prints it, for a Server cleanup couldn't reach or confirm, but "full" as above.
       case "mixed_after_return":
         return `If ${found.machine} restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next full deploy`;
+      // The planner warns only below 1 GiB.
+      case "storage_headroom":
+        return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
+      case "unbudgeted_disk_usage":
+        return "Volumes have their disk set aside, but image pulls and app writes may need more";
+      case "storage_observation_unknown":
+        return `${found.machine_name ?? found.machine_id} didn't report its storage, so this deployment put no Managed volume on it`;
+      case "ingress_hostname":
+        return found.message.replace(/\.$/, "");
+      case "observer_relative_hostname_conflict":
+        return "Some Servers weren't fully checked, so domain conflicts weren't either. Deploy again once they answer";
+      case "skipped_dependency_health":
+        return `${name ?? runtimeName(found.dependent)} started without waiting for ${runtimeName(found.dependency)} to be healthy`;
+      case "cleanup_unconfirmed":
+        return `Couldn't confirm ${name ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} was removed from ${found.machine} (${found.reason.replace(/\.$/, "")})`;
+      // Only a Deploy with no_prune keeps it, so this one did.
+      case "not_in_store":
+        return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;
+      default: {
+        const unhandled: never = found;
+        return unhandled;
+      }
     }
-    return "The deployment found something to check";
   }
   if ("cause" in warning) return `Couldn't check ingress: ${warning.cause.replace(/\.$/, "")}. Deploy again to retry`;
   if ("ingress" in warning) {
@@ -471,15 +494,12 @@ export function deploymentWarningText(warning: DeploymentWarning, service?: stri
 }
 
 /**
- * The Service node a deploy warning is about. The engine names Services by their runtime (Private DNS) name, which
- * outlives a rename, so the match goes through `runtime_names` rather than the node's shown name: a Service renamed
- * since keeps its link, and another one that took its old name is never chosen.
+ * The Service node a deploy warning names, by `service` or `namespace/service`. The engine names Services by their
+ * runtime (Private DNS) name, which outlives a rename, so the match goes through `runtime_names` rather than the node's
+ * shown name: a Service renamed since keeps its link, and another one that took its old name is never chosen.
  */
-export function warnedService(deployment: Pick<DeploymentView, "nodes" | "runtime_names">, warning: DeploymentWarning) {
-  if (!("warning" in warning)) return undefined;
-  const found = warning.warning;
-  const runtime = found.type === "image_port_mismatch" ? found.service : found.type === "left_running" ? runtimeName(found.service) : null;
-  if (runtime === null) return undefined;
+export function warnedService(deployment: Pick<DeploymentView, "nodes" | "runtime_names">, service: string) {
+  const runtime = runtimeName(service);
   return deployment.nodes.find((node) => node.type === "service" && (deployment.runtime_names[node.name] ?? node.name) === runtime);
 }
 
