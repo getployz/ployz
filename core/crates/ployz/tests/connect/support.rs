@@ -1206,6 +1206,56 @@ impl FakeMachine for DiscoveryService {
         ))))
     }
 
+    /// The frame every watch opens with, as one snapshot of runtime rows.
+    async fn runtime_changes(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<FakeStream>, Status> {
+        use ployz_core::{MachineRow, Row, RowOp, RuntimeChange};
+        let frame = self
+            .watch
+            .every_open
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| Status::unimplemented("RuntimeChanges is not used by this fixture"))?;
+        let ops = frame
+            .machines
+            .into_iter()
+            .map(|observed| {
+                Row::Machine(MachineRow {
+                    machine: observed.machine,
+                    membership: observed.membership,
+                    membership_evidence: observed.membership_evidence,
+                    heard: None,
+                })
+            })
+            .chain(frame.containers.into_iter().map(Row::Container))
+            .chain(frame.volumes.into_iter().map(Row::Volume))
+            .chain(frame.certificates.into_iter().map(Row::Certificate))
+            .map(RowOp::Put)
+            .collect();
+        let mut changes = Vec::new();
+        for change in [
+            RuntimeChange::Snapshot {
+                entry: self.description.machine_id,
+            },
+            RuntimeChange::Rows {
+                ops,
+                at: String::new(),
+            },
+            RuntimeChange::Ready,
+        ] {
+            changes.push(
+                OpaquePayload::from_json(&change)
+                    .map_err(|error| Status::internal(error.to_string()))?,
+            );
+        }
+        Ok(Response::new(Box::pin(tokio_stream::iter(
+            changes.into_iter().map(Ok),
+        ))))
+    }
+
     async fn list_images(
         &self,
         _request: Request<OpaquePayload>,
