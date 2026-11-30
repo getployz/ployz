@@ -890,7 +890,11 @@ fn post(
     token: &CloudEnrollToken,
     body: &impl Serialize,
 ) -> reqwest::RequestBuilder {
-    http.post(url).bearer_auth(token.as_str()).json(body)
+    let request = http.post(url).bearer_auth(token.as_str()).json(body);
+    match crate::trace::traceparent() {
+        Some(parent) => request.header("traceparent", parent),
+        None => request,
+    }
 }
 
 async fn post_json(

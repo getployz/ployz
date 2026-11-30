@@ -59,6 +59,7 @@ impl LocalMachine {
                     });
                 }
                 self.install(installation).await?;
+                crate::trace::keep_join_trace(self.owner.data_dir());
                 held.spend(ployz_core::authority::Timestamp::now())
                     .map_err(StoreError::from)?;
                 self.owner.request_restart();

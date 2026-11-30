@@ -154,8 +154,12 @@ impl Session {
         self.trace = Some(trace_id.into());
     }
 
+    /// `request` under the exported span it is made in, as a `server add`'s calls are, else
+    /// under the Deploy's trace this Session joined.
     fn traced<T>(&self, mut request: tonic::Request<T>) -> tonic::Request<T> {
-        if let Some(trace_id) = &self.trace {
+        if let Some(parent) = crate::trace::traceparent().and_then(|parent| parent.parse().ok()) {
+            request.metadata_mut().insert("traceparent", parent);
+        } else if let Some(trace_id) = &self.trace {
             let span_id = uuid::Uuid::new_v4().simple().to_string();
             let parent = format!("00-{trace_id}-{}-01", span_id.get(..16).unwrap_or("1"));
             if let Ok(parent) = parent.parse() {
