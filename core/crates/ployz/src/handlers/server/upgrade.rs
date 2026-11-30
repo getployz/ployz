@@ -677,12 +677,13 @@ fn confirm_downgrades(
     }
     crate::ui::confirm(
         &format!("Downgrade {servers} to {target}?"),
-        || {
+        |why| {
             Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "Upgrading to {target} would downgrade {servers}. {breaks} Pass \
-                     --allow-downgrade to downgrade anyway. Nothing upgraded."
+                    "Upgrading to {target} would downgrade {servers}, which needs your yes, and \
+                     {why}. {breaks} Pass --allow-downgrade to downgrade anyway. Nothing \
+                     upgraded."
                 ),
                 json!({
                     "target": target,

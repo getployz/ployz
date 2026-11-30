@@ -3,7 +3,7 @@ use std::time::Duration;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeId, Drain, EnsuredContainer,
-    HealthVerdict, ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RoutesRead,
+    HealthVerdict, ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RoutesBatch,
     RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions,
 };
 
@@ -83,16 +83,12 @@ impl CopyLifecycle for Recording {
         self.fake.inspect_container(machine_id, container_id).await
     }
 
-    async fn read_routes(
+    async fn read_routes_batch(
         &self,
-        machine_id: &MachineId,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
-        self.fake.read_routes(machine_id, service).await
-    }
-
-    async fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError> {
-        self.fake.read_entry_routes(service).await
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
+        self.fake.read_routes_batch(observer, services).await
     }
 }
 

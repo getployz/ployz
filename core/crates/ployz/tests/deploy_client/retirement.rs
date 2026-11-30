@@ -247,7 +247,11 @@ async fn held_live_write(write: LiveWrite) {
         );
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(600)).await;
-        let error = tokio::time::timeout(Duration::from_secs(1), running)
+        // The run's last steps wait on I/O, and a paused clock doesn't wait for I/O: it
+        // would jump to the timeout below while that work is still out.
+        tokio::time::resume();
+        // real-wait: the run's last steps after its lease ran out are real I/O.
+        let error = tokio::time::timeout(Duration::from_secs(10), running)
             .await
             .expect("the Live wait ends at the last acknowledged lease")
             .unwrap()
@@ -720,7 +724,13 @@ async fn a_stop_first_deploy_records_when_the_new_copy_switched() {
     .expect("stop-first deploy finishes")
     .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let view: ployz_store::DeploymentView = serde_json::from_slice(&output.stdout).unwrap();
+    let view: ployz_store::DeploymentView = serde_json::from_str(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default(),
+    )
+    .unwrap();
     let end = |name| {
         view.steps
             .iter()

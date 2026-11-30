@@ -9,6 +9,7 @@ use tokio_util::{
     codec::{FramedRead, LinesCodec},
     io::StreamReader,
 };
+use tracing::Instrument as _;
 
 use super::Error;
 
@@ -136,8 +137,26 @@ impl ApiClient {
         statements: impl IntoIterator<Item = Statement>,
     ) -> Result<Vec<usize>, Error> {
         let statements = statements.into_iter().collect::<Vec<_>>();
+        let span = tracing::info_span!(
+            target: crate::trace::TARGET,
+            "store.write",
+            store.statements = statements.len(),
+            store.commit_ms = tracing::field::Empty,
+        );
+        Box::pin(self.execute_in(statements).instrument(span.clone()))
+            .await
+            .inspect(|(_, commit)| {
+                span.record("store.commit_ms", commit * 1000.0);
+            })
+            .map(|(counts, _)| counts)
+    }
+
+    /// [`Self::execute_counted`], with Corrosion's own time for the transaction in seconds,
+    /// its commit and fsync included.
+    async fn execute_in(&self, statements: Vec<Statement>) -> Result<(Vec<usize>, f64), Error> {
         // ponytail: finite query responses are buffered; stream events if store size makes this measurable.
         let (status, body) = Self::bounded(&self.transactions, async {
+            crate::faults::slow(crate::faults::Slow::Fsync).await;
             let response = self
                 .client
                 .post(self.base_url.join("v1/transactions").expect("static path"))
@@ -167,16 +186,17 @@ impl ApiClient {
                     Error::Api,
                 ));
         }
+        let decoded = decoded?;
         let mut counts = Vec::new();
         let mut errors = Vec::new();
-        for result in decoded?.results {
+        for result in decoded.results {
             match result {
                 ExecResult::Executed { rows_affected, .. } => counts.push(rows_affected),
                 ExecResult::Error { error } => errors.push(error),
             }
         }
         if errors.is_empty() {
-            Ok(counts)
+            Ok((counts, decoded.time))
         } else {
             Err(Error::Api(errors.join("; ")))
         }
@@ -220,7 +240,7 @@ impl ApiClient {
                 QueryEvent::Columns(_)
                 | QueryEvent::Row(_, _)
                 | QueryEvent::EndOfQuery { .. }
-                | QueryEvent::Change(_) => {
+                | QueryEvent::Change(..) => {
                     return Err(Error::Protocol("query events arrived out of order".into()));
                 }
             }
@@ -275,7 +295,7 @@ impl ApiClient {
                     subscription.finish_snapshot().await?;
                     Ok(subscription)
                 }
-                QueryEvent::Change(_) => Err(Error::Protocol(
+                QueryEvent::Change(..) => Err(Error::Protocol(
                     "subscription change preceded end-of-query".into(),
                 )),
                 QueryEvent::Error(error) => Err(Error::Api(error)),
@@ -283,6 +303,41 @@ impl ApiClient {
                     "subscription snapshot event arrived without columns".into(),
                 )),
             }
+        })
+        .await
+    }
+
+    /// Open a subscription whose snapshot rows and changes the caller reads with
+    /// [`Subscription::next_row_event`], starting with [`RowEvent::SnapshotBegan`].
+    ///
+    /// Only the request is bounded; a caller bounds reading the snapshot itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure, or Corrosion's refusal of the query.
+    pub(crate) async fn subscribe_rows(&self, statement: Statement) -> Result<Subscription, Error> {
+        super::within_io_timeout(async {
+            let response = self
+                .client
+                .post(self.base_url.join("v1/subscriptions").expect("static path"))
+                .json(&statement)
+                .send()
+                .await?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(Error::Api(format!(
+                    "HTTP {status}: {}",
+                    response.text().await?
+                )));
+            }
+            let chunks: ByteStream = Box::pin(response.bytes_stream().map_err(io::Error::other));
+            Ok(Subscription {
+                lines: FramedRead::new(
+                    StreamReader::new(chunks),
+                    LinesCodec::new_with_max_length(8 * 1024 * 1024),
+                ),
+                snapshot_in_progress: false,
+            })
         })
         .await
     }
@@ -320,12 +375,50 @@ impl Subscription {
             return self.finish_snapshot().await;
         }
         match self.next_event().await? {
-            QueryEvent::Change(_) => Ok(()),
+            QueryEvent::Change(..) => Ok(()),
             QueryEvent::Error(error) => Err(Error::Api(error)),
             QueryEvent::Columns(_) => {
                 self.snapshot_in_progress = true;
                 self.finish_snapshot().await
             }
+            QueryEvent::Row(_, _) | QueryEvent::EndOfQuery { .. } => Err(Error::Protocol(
+                "subscription snapshot event arrived without columns".into(),
+            )),
+        }
+    }
+
+    /// The next snapshot row or change, for a subscription opened with
+    /// [`ApiClient::subscribe_rows`].
+    ///
+    /// # Errors
+    ///
+    /// Returns when the stream ends, Corrosion reports an error, or events arrive out of
+    /// order.
+    pub(crate) async fn next_row_event(&mut self) -> Result<RowEvent, Error> {
+        let event = self.next_event().await?;
+        if self.snapshot_in_progress {
+            return match event {
+                QueryEvent::Row(_, cells) => Ok(RowEvent::SnapshotRow(cells)),
+                QueryEvent::EndOfQuery { .. } => {
+                    self.snapshot_in_progress = false;
+                    Ok(RowEvent::SnapshotEnded)
+                }
+                QueryEvent::Error(error) => Err(Error::Api(error)),
+                QueryEvent::Columns(_) | QueryEvent::Change(..) => Err(Error::Protocol(
+                    "subscription snapshot events arrived out of order".into(),
+                )),
+            };
+        }
+        match event {
+            QueryEvent::Columns(columns) => {
+                self.snapshot_in_progress = true;
+                Ok(RowEvent::SnapshotBegan(columns))
+            }
+            QueryEvent::Change(ChangeType::Insert | ChangeType::Update, _, cells, _) => {
+                Ok(RowEvent::Upsert(cells))
+            }
+            QueryEvent::Change(ChangeType::Delete, _, cells, _) => Ok(RowEvent::Delete(cells)),
+            QueryEvent::Error(error) => Err(Error::Api(error)),
             QueryEvent::Row(_, _) | QueryEvent::EndOfQuery { .. } => Err(Error::Protocol(
                 "subscription snapshot event arrived without columns".into(),
             )),
@@ -341,7 +434,7 @@ impl Subscription {
                     return Ok(());
                 }
                 QueryEvent::Error(error) => return Err(Error::Api(error)),
-                QueryEvent::Columns(_) | QueryEvent::Change(_) => {
+                QueryEvent::Columns(_) | QueryEvent::Change(..) => {
                     return Err(Error::Protocol(
                         "subscription snapshot events arrived out of order".into(),
                     ));
@@ -369,8 +462,7 @@ impl Subscription {
 #[serde(deny_unknown_fields)]
 struct ExecResponse {
     results: Vec<ExecResult>,
-    #[serde(rename = "time")]
-    _time: f64,
+    time: f64,
     #[serde(rename = "version")]
     _version: Option<u64>,
     #[serde(rename = "actor_id")]
@@ -434,8 +526,32 @@ enum QueryEvent {
         #[serde(rename = "change_id")]
         _change_id: Option<u64>,
     },
-    Change(IgnoredAny),
+    /// A row of the subscribed query was inserted, updated or deleted: its row ID, its
+    /// selected cells (a delete's are the row's last) and the change ID.
+    Change(ChangeType, IgnoredAny, Vec<Value>, IgnoredAny),
     Error(String),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum ChangeType {
+    Insert,
+    Update,
+    Delete,
+}
+
+/// One event of a subscription read with [`Subscription::next_row_event`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RowEvent {
+    /// A snapshot of the whole query begins: the first one when the subscription opens,
+    /// a later one when Corrosion re-sends the query's result. Its rows follow.
+    SnapshotBegan(Vec<String>),
+    SnapshotRow(Vec<Value>),
+    SnapshotEnded,
+    /// A row was inserted or updated; its selected cells.
+    Upsert(Vec<Value>),
+    /// A row left the query's result; its last selected cells.
+    Delete(Vec<Value>),
 }
 
 #[cfg(test)]
@@ -472,12 +588,12 @@ mod tests {
         const BEFORE_CANCEL: &[u8] = b"{\"columns\":[\"id\"]}\n\
 {\"row\":[1,[\"initial\"]]}\n\
 {\"eoq\":{\"time\":0.0}}\n\
-{\"change\":{}}\n\
+{\"change\":[\"update\",1,[\"initial\"],1]}\n\
 {\"columns\":[\"id\"]}\n";
         const AFTER_CANCEL: &[u8] = b"\
 {\"row\":[2,[\"replacement\"]]}\n\
 {\"eoq\":{\"time\":0.0}}\n\
-{\"change\":{}}\n";
+{\"change\":[\"insert\",2,[\"replacement\"],2]}\n";
         let (events, receiver) = mpsc::unbounded_channel::<Result<Bytes, Infallible>>();
         let receiver = Arc::new(Mutex::new(Some(receiver)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

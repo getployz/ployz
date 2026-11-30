@@ -106,6 +106,18 @@ _Avoid_: API key, personal access token, CLI token
 The one command that adds one Server: `ployz server add`, pinned to this Cloud's release, with a single-use enrollment token that works for 24 hours and the passkey or Device the Server trusts to found its Cluster or approve its join. The dashboard's **Get install command** and `ployz server add --command` print the same line. Every Server after the first joins only under its own approval, which Cloud relays and never signs. A line minted with Cloudflare Tunnel chosen founds the Cluster with every Door closed.
 _Avoid_: Fleet Token, join token, bootstrap token, Waiting Server
 
+**Passkey**:
+A person's WebAuthn key, kept by Cloud as its public half under the person, not an Organization: one passkey serves every Organization they belong to. Cloud asks for one before any Organization opens, since it is how a person approves joins, Proposals, Deploy sheets and other signed changes from the browser. It signs; it encrypts nothing, and it counts on a Server only once that Server trusts it.
+_Avoid_: Security key, org passkey, passkey request
+
+**Setup**:
+An Organization's one-time page that opens before its other pages: choose the Traffic Plan, then optionally add a Server and connect GitHub, then finish. Its steps reopen until it ends, and a finished Setup never gates the Organization again.
+_Avoid_: Onboarding wizard, getting started, first run
+
+**Traffic Plan**:
+How an Organization wants visitors to reach its apps before its first Server exists: public ports 80 and 443, or Cloudflare Tunnel on a named zone. The first Install Line founds the Cluster with it; once a Server runs, the Cluster's own Doors decide and the plan is no longer read. The Cloudflare token is never part of it: it stays in the browser tab until the first Server joins.
+_Avoid_: Ingress choice, door choice, web traffic setting
+
 **Signed-in Device**:
 A `ployz` CLI session a member approved in the browser. It acts in its own active Organization, which `ployz org use` moves among the member's Organizations and `ployz org new` moves into one it makes; the member's other sessions stay put. Logout or `ployz token rm` ends it at once.
 _Avoid_: CLI login, device token
@@ -191,7 +203,7 @@ The set of target platforms a service image must cover for one Deployment, deriv
 _Avoid_: Organization Cluster architecture, global build platform, builder architecture
 
 **Cloud Collector**:
-The OpenTelemetry Collector inside Cloud that takes a Machine's logs and metrics after Cloud's web service has verified the Machine's token. It stamps every record with the Organization that verification found, whatever labels the sender put on it, and writes to Cloud's ClickHouse. The `OrgId` column is the only tenancy: attribute maps hold what the sender put, except the stamped keys on a record's resource, scope and own attributes, so a reader filters on `OrgId` and never on an attribute. It answers a Machine only once the batch is on its own disk, and keeps it there until ClickHouse has written it; when that queue is full it answers with a refusal and the Machine retries. No Machine reaches it directly, and without it Cloud keeps no observe data.
+The OpenTelemetry Collector inside Cloud that takes a Machine's logs, metrics and traces after Cloud's web service has verified the Machine's token. It stamps every record with the Organization that verification found, whatever labels the sender put on it, and writes to Cloud's ClickHouse. The `OrgId` column is the only tenancy: attribute maps hold what the sender put, except the stamped keys on a record's resource, scope and own attributes, so a reader filters on `OrgId` and never on an attribute. It answers a Machine only once the batch is on its own disk, and keeps it there until ClickHouse has written it; when that queue is full it answers with a refusal and the Machine retries. No Machine reaches it directly, and without it Cloud keeps no observe data.
 _Avoid_: ingest gateway, telemetry proxy
 
 **Machine token**:

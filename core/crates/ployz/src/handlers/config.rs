@@ -530,9 +530,9 @@ fn read_secret(path: &str, stdin: impl Read, stdin_is_terminal: bool) -> Result<
     if stdin_is_terminal {
         return ui::secret(
             &format!("Value for {path}"),
-            || {
+            |why| {
                 Error::usage(format!(
-                    "{path}: this run can't prompt (--json, CI, TERM=dumb or stderr not a terminal), and a typed secret would show; pipe it in: printf %s \"$VALUE\" | ployz set {path} --secret"
+                    "{path}: Ployz can't ask for the value, as {why}. Pipe it in: printf %s \"$VALUE\" | ployz set {path} --secret"
                 ))
             },
             "Cancelled. Nothing was staged.",
@@ -841,13 +841,13 @@ mod tests {
     #[test]
     fn a_secret_is_never_read_from_a_terminal_that_cant_hide_it_nor_named_in_an_error() {
         const SENTINEL: &[u8] = b"SENTINEL-3414-do-not-echo\n";
-        // Tests run in Plain mode, where nothing prompts: the terminal is refused, not read.
+        // Tests never settle whether they can ask, so nothing prompts: the terminal is refused, not read.
         let mut typed = SENTINEL;
         let refused = read_secret("web.env.TOKEN", &mut typed, true).unwrap_err();
         assert_eq!(typed, SENTINEL, "stdin was read");
         let message = refused.to_string();
         assert!(message.contains("web.env.TOKEN"), "{message}");
-        assert!(message.contains("pipe it in"), "{message}");
+        assert!(message.contains("Pipe it in"), "{message}");
         assert_eq!(refused.report().code, RpcErrorCode::InvalidArgument);
         assert!(!message.contains("SENTINEL"), "{message}");
 

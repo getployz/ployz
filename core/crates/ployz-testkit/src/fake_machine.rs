@@ -171,6 +171,7 @@ macro_rules! fake_machine {
             type BuildFreeStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeWatchStream = FakeStream;
+            type RuntimeChangesStream = FakeStream;
 
             $(
                 async fn $unary_method(

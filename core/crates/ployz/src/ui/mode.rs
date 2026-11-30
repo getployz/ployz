@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// The rendering every output obeys for this process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// A person at a terminal: color, live redraw and prompts.
+    /// A person at a terminal: color and live redraw.
     Interactive,
-    /// A pipe, a log or CI: the same lines, nothing redrawn, no prompts.
+    /// A pipe, a log, CI or `TERM=dumb`: the same lines, nothing redrawn.
     Plain,
-    /// `--json`: one object on stdout, nothing prompts.
+    /// `--json`: one object on stdout.
     Json,
 }
 
@@ -37,13 +37,15 @@ impl Surroundings {
 }
 
 /// Whether nobody is there to answer: a coding agent drives this process, or
-/// `PLOYZ_NO_PROMPT` is set to anything but `0`. Nothing then prompts, and nothing waits
-/// for a person.
+/// `PLOYZ_NO_PROMPT` is set. Nothing then prompts, and nothing waits for a person.
 #[must_use]
 pub(crate) fn unattended() -> bool {
-    crate::agent_call::agent_name().is_some()
-        || std::env::var_os("PLOYZ_NO_PROMPT")
-            .is_some_and(|value| !value.is_empty() && value != "0")
+    crate::agent_call::agent_name().is_some() || no_prompt()
+}
+
+/// Whether `PLOYZ_NO_PROMPT` is set to anything but `0`.
+pub(super) fn no_prompt() -> bool {
+    std::env::var_os("PLOYZ_NO_PROMPT").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 impl Mode {

@@ -4014,7 +4014,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_cut_kill_line_names_the_volume_and_the_target"]
     async fn a_cut_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let test = test_dir();
         let (socket, _server) = writer(&test, &[("w-1-1", 11)]);
         let request = json!({"name": "data", "target": "f-1", "gen": 9});
@@ -4035,7 +4035,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_snapshot_kill_line_names_the_volume_and_the_snapshot"]
     async fn a_snapshot_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let test = test_dir();
         let (socket, _server) = writer(&test, &[("w-1-2", 12), ("w-1-1", 11)]);
         let request = json!({"name": "data", "snapshot": "w-1-3", "gen": 9});
@@ -4056,7 +4056,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_forget_kill_line_names_the_volume"]
     async fn a_forget_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let test = test_dir();
         let (socket, _server) = writer(&test, &[("w-1-2", 12), ("w-1-1", 11)]);
         let answered = post(
@@ -4081,7 +4081,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_first_pull_kill_line_names_the_volume_and_the_target"]
     async fn a_first_pull_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let source = Source::start(Some(BOUND), "snapshot w-1-1 77\n").await;
         let test = test_dir();
         let (socket, _server) = puller(&test, &["root"], source.port);
@@ -4102,7 +4102,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_receive_kill_line_names_the_volume_and_the_target"]
     async fn a_receive_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let stream = format!("snapshot w-1-1 77\n{}", "x".repeat(2 << 20));
         let source = Source::start(Some(BOUND), &stream).await;
         let test = test_dir();
@@ -4130,7 +4130,7 @@ mod fault_lines {
     #[tokio::test]
     #[ignore = "a child of a_slot_destroy_kill_line_names_the_volume"]
     async fn a_slot_destroy_under_a_kill() {
-        crate::diag::init(None).unwrap();
+        crate::diag::init(None, crate::diag::Spans::JournalOnly).unwrap();
         let test = test_dir();
         let (socket, _server) = slot(&test, &[("w-1-1", 11)]);
         let answered = post(

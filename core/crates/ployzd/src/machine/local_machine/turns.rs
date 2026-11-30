@@ -26,6 +26,7 @@
 
 use ployz_core::QualifiedService;
 use ployz_decide::order::{Claim, Side, Work};
+use tracing::Instrument as _;
 
 use super::{Checked, Error, LocalMachine};
 
@@ -263,10 +264,13 @@ impl LocalMachine {
         let local = self.clone().checked_under(&claims)?;
         let installation = local.admit_installation()?;
         let admission = Admission(local);
-        tokio::spawn(async move {
-            let _held = (claims, installation);
-            work(admission).await
-        })
+        tokio::spawn(
+            async move {
+                let _held = (claims, installation);
+                work(admission).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 
@@ -282,10 +286,13 @@ impl LocalMachine {
         let installation = self.admit_installation()?;
         let running = self.owner.installed_work().read_owned().await;
         let installed = Installed(self.clone());
-        tokio::spawn(async move {
-            let _held = (installation, running);
-            work(installed).await
-        })
+        tokio::spawn(
+            async move {
+                let _held = (installation, running);
+                work(installed).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 
@@ -314,24 +321,40 @@ impl LocalMachine {
     async fn claim(&self, claims: Vec<Claim<QualifiedService>>) -> Claimed {
         let mut held: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::with_capacity(claims.len());
         for claim in claims {
-            held.push(match claim {
-                Claim::Switch => Box::new(self.take_switch().await),
-                Claim::Creates(Side::Shared) => Box::new(self.owner.claims().create_slot().await),
-                Claim::Creates(Side::Exclusive) => Box::new(self.owner.claims().creates().await),
-                Claim::Service(service, Side::Shared) => {
-                    Box::new(self.owner.claims().service(&service).read_owned().await)
+            let span = tracing::info_span!(
+                target: crate::trace::TARGET,
+                "claim",
+                otel.name = claim_name(&claim),
+            );
+            held.push(
+                async {
+                    match claim {
+                        Claim::Switch => Box::new(self.take_switch().await)
+                            as Box<dyn std::any::Any + Send + Sync>,
+                        Claim::Creates(Side::Shared) => {
+                            Box::new(self.owner.claims().create_slot().await)
+                        }
+                        Claim::Creates(Side::Exclusive) => {
+                            Box::new(self.owner.claims().creates().await)
+                        }
+                        Claim::Service(service, Side::Shared) => {
+                            Box::new(self.owner.claims().service(&service).read_owned().await)
+                        }
+                        Claim::Service(service, Side::Exclusive) => {
+                            Box::new(self.owner.claims().service(&service).write_owned().await)
+                        }
+                        Claim::Gate(Side::Shared) => {
+                            Box::new(self.owner.admission_lock().read_owned().await)
+                        }
+                        Claim::Gate(Side::Exclusive) => {
+                            Box::new(self.owner.admission_lock().write_owned().await)
+                        }
+                        Claim::Stops => Box::new(self.owner.claims().stop_slot().await),
+                    }
                 }
-                Claim::Service(service, Side::Exclusive) => {
-                    Box::new(self.owner.claims().service(&service).write_owned().await)
-                }
-                Claim::Gate(Side::Shared) => {
-                    Box::new(self.owner.admission_lock().read_owned().await)
-                }
-                Claim::Gate(Side::Exclusive) => {
-                    Box::new(self.owner.admission_lock().write_owned().await)
-                }
-                Claim::Stops => Box::new(self.owner.claims().stop_slot().await),
-            });
+                .instrument(span)
+                .await,
+            );
         }
         Claimed { _held: held }
     }
@@ -420,4 +443,18 @@ pub(super) struct ExclusiveInstallation {
     pub(super) local: Checked,
     pub(super) turn: Claimed,
     pub(super) installation: crate::mutation::InstallationGuard,
+}
+
+/// A claim's span name: how long a call waited for it is how long it queued behind other work.
+fn claim_name(claim: &Claim<QualifiedService>) -> &'static str {
+    match claim {
+        Claim::Switch => "claim.switch",
+        Claim::Creates(Side::Shared) => "claim.create_slot",
+        Claim::Creates(Side::Exclusive) => "claim.creates",
+        Claim::Service(_, Side::Shared) => "claim.service_shared",
+        Claim::Service(_, Side::Exclusive) => "claim.service_exclusive",
+        Claim::Gate(Side::Shared) => "claim.gate_shared",
+        Claim::Gate(Side::Exclusive) => "claim.gate_exclusive",
+        Claim::Stops => "claim.stops",
+    }
 }

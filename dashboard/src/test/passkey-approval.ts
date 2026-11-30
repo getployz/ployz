@@ -1,12 +1,12 @@
 import { createHash, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
 import type { PasskeyAssertion, TrustedPasskey } from "@ployz/sdk";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { asTestDouble } from "#/lib/test-double";
 import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { relyingPartyOf } from "#/modules/passkeys/passkeys.server";
-import { passkeyRequest } from "#/modules/passkeys/tables";
+import { passkey as passkeyTable } from "#/modules/passkeys/tables";
 import { proposalStatement } from "#/modules/proposals/proposal-statement";
 import { decideProposal } from "#/modules/proposals/proposals.server";
 import { operationProposals } from "#/modules/proposals/tables";
@@ -41,14 +41,14 @@ export function answer(passkey: { readonly credentialId: string; readonly privat
 
 const added = new Map<string, TestPasskey>();
 
-/** The passkey `userId` added in `organizationId`, added now if it isn't there yet. */
-export const passkeyOf = Effect.fn(function* (organizationId: string, userId: string) {
-  const passkey = added.get(`${organizationId}:${userId}`) ?? testPasskey();
-  added.set(`${organizationId}:${userId}`, passkey);
+/** The passkey `userId` added, added now if it isn't there yet. A passkey is the person's, the same in every Organization. */
+export const passkeyOf = Effect.fn(function* (userId: string) {
+  const passkey = added.get(userId) ?? testPasskey();
+  added.set(userId, passkey);
   const { drizzle } = yield* Database;
-  yield* drizzle.insert(passkeyRequest).values({
-    organizationId, userId, code: passkey.code, credentialId: passkey.credentialId, algorithm: "es256", publicKey: passkey.key,
-    account: `${userId}@example.com`, expiresAt: sql`now() + interval '1 day'`,
+  yield* drizzle.insert(passkeyTable).values({
+    userId, code: passkey.code, credentialId: passkey.credentialId, algorithm: "es256", publicKey: passkey.key,
+    account: `${userId}@example.com`,
   }).onConflictDoNothing();
   return passkey;
 });
@@ -58,7 +58,7 @@ export const signedApproval = Effect.fn(function* (decider: Decider, id: string)
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: operationProposals.id, steps: operationProposals.steps }).from(operationProposals)
     .where(and(eq(operationProposals.id, id), eq(operationProposals.organizationId, decider.organization.id)));
-  const passkey = yield* passkeyOf(decider.organization.id, decider.userId);
+  const passkey = yield* passkeyOf(decider.userId);
   const challenge = yield* Effect.promise(async () => statementChallenge(await proposalStatement(row ?? { id, steps: [] }), "proposal"));
   return { approve: { passkey: answer(passkey, challenge, relyingPartyOf((yield* AppConfig).app.url)) } };
 });
@@ -72,6 +72,6 @@ export const trusting = (passkey: Pick<TestPasskey, "code">) => ({
 export const approveSigned = (decider: Decider, id: string) =>
   Effect.gen(function* () {
     const decision = yield* signedApproval(decider, id);
-    const passkey = yield* passkeyOf(decider.organization.id, decider.userId);
+    const passkey = yield* passkeyOf(decider.userId);
     return yield* decideProposal(decider, id, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)));
   });

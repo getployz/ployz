@@ -3774,6 +3774,57 @@ fn a_machine_that_did_not_answer_its_listing_gets_no_new_copy() {
     }
 }
 
+/// NIC-128: a slow Server's listing timed out, both copies started on the other one, and
+/// the outcome read "switched 1/1". The plan names the Service, the skipped Server and
+/// where its copies went, so the outcome can say a copy on the skipped one still answers.
+#[test]
+fn a_service_whose_copies_moved_off_a_silent_machine_says_so() {
+    let mut requested = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(2).unwrap(),
+    });
+    requested.name = ServiceName::parse("w01").unwrap();
+    let mut worker = requested.clone();
+    worker.name = ServiceName::parse("w02").unwrap();
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "machine-2"), machine('2', "machine-1")],
+        container_failures: vec![ployz_core::MachineFailure {
+            machine_id: machine_id('2'),
+            error: ployz_core::RpcError::unanswered_target(
+                ployz_core::RpcErrorCode::Unavailable,
+                "target Machine RPC timed out".into(),
+            ),
+        }],
+        ..Default::default()
+    };
+
+    let plan = plan_deploy([&requested, &worker], &snapshot, PlanOptions::default()).unwrap();
+
+    let warnings = serde_json::to_value(&plan.warnings).unwrap();
+    let moved: Vec<_> = warnings
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning["type"] == "moved_off")
+        .cloned()
+        .collect();
+    assert_eq!(
+        moved,
+        ["w01", "w02"].map(|service| serde_json::json!({
+            "type": "moved_off",
+            "service": format!("app/{service}"),
+            "machine": "machine-1",
+            "started_on": ["machine-2"],
+        })),
+        "{warnings:#}"
+    );
+    assert!(
+        plan.warnings.iter().any(|warning| warning.to_string()
+            == "app/w01: machine-1 was skipped, so its new copies started on machine-2. \
+                Any copy still on machine-1 keeps answering until a deploy reaches machine-1."),
+        "{warnings:#}"
+    );
+}
+
 #[test]
 fn a_docker_volume_is_not_placed_while_a_silent_machine_may_hold_it() {
     let mut requested = requested(ServiceMode::Replicated {

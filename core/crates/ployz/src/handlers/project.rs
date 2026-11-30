@@ -14,7 +14,7 @@ use super::store::{Store, mint, store};
 use super::teardown::{self, Removed, inventory};
 use super::{Error, deploy, leaf_matches, required};
 use crate::cli::{base, positional, value};
-use crate::ui::{Table, Tree};
+use crate::ui::{Table, Tree, Unasked};
 use ployz_core::Hint;
 
 pub(super) fn group(command: Command) -> Command {
@@ -199,7 +199,7 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
 fn unconfirmed(
     store: &Store,
     project: &ProjectName,
-) -> Result<(Error, Tree, teardown::Shown), Error> {
+) -> Result<(impl FnOnce(Unasked) -> Error, Tree, teardown::Shown), Error> {
     let listed = store.read(&ployz_store::ProjectsQuery {})?;
     let Some(listing) = listed
         .projects
@@ -230,16 +230,20 @@ fn unconfirmed(
             })
             .collect(),
     );
-    let refusal = Error::detailed(
-        RpcErrorCode::ConfirmationRequired,
-        format!(
-            "Removing Project {project} deletes every Environment in it ({}) with its \
-             configuration, history, Services and Volumes; this can't be undone. No changes \
-             made.",
-            super::joined(&listing.environments)
-        ),
-        json!({ "project": project, "environments": environments }),
-    )
-    .hint(retry);
-    Ok((refusal, loss, teardown::Shown::of(&environments)))
+    let shown = teardown::Shown::of(&environments);
+    let named = super::joined(&listing.environments);
+    let project = project.clone();
+    let refusal = move |why| {
+        Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "Removing Project {project} deletes every Environment in it ({named}) with its \
+                 configuration, history, Services and Volumes; this can't be undone. It needs \
+                 its name typed, and {why}. No changes made."
+            ),
+            json!({ "project": project, "environments": environments }),
+        )
+        .hint(retry)
+    };
+    Ok((refusal, loss, shown))
 }

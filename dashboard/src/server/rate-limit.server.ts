@@ -45,11 +45,8 @@ export type Admission =
 
 const EVENT_RETENTION_SECONDS = 24 * 60 * 60;
 
-/** Counts `key`'s call against every window and admits it when each has room, or says how long until one does. */
-export const admitWithinWindows = Effect.fn("RateLimit.admitWithinWindows")(function* (
-  key: string,
-  windows: ReadonlyArray<RateWindow>,
-) {
+/** How long until `key` has room in every window, 0 when it has room now. Counts nothing. */
+export const rateLimitWait = Effect.fn("RateLimit.wait")(function* (key: string, windows: ReadonlyArray<RateWindow>) {
   if (windows.some((window) => window.seconds > EVENT_RETENTION_SECONDS)) {
     return yield* Effect.die(`a rate window may not outlast the ${EVENT_RETENTION_SECONDS}s event retention`);
   }
@@ -60,33 +57,47 @@ export const admitWithinWindows = Effect.fn("RateLimit.admitWithinWindows")(func
       else 0 end`;
   });
   const longest = Math.max(...windows.map((window) => window.seconds));
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle
+    .select({ retryAfterSeconds: sql<number>`greatest(0, ${sql.join(waits, sql`, `)})::int` })
+    .from(rateLimitEvent)
+    .where(and(eq(rateLimitEvent.key, key), gt(rateLimitEvent.at, sql`${checkedNow()} - make_interval(secs => ${longest})`)));
+  return row?.retryAfterSeconds ?? 0;
+});
+
+/** Counts `key`'s call against every window and admits it when each has room, or says how long until one does. */
+export const admitWithinWindows = Effect.fn("RateLimit.admitWithinWindows")(function* (
+  key: string,
+  windows: ReadonlyArray<RateWindow>,
+) {
   const database = yield* Database;
   const admission: Admission = yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     yield* drizzle.execute(sql`select pg_advisory_xact_lock(hashtext(${`rate-limit:${key}`}))`);
-    const [row] = yield* drizzle
-      .select({ retryAfterSeconds: sql<number>`greatest(0, ${sql.join(waits, sql`, `)})::int` })
-      .from(rateLimitEvent)
-      .where(and(eq(rateLimitEvent.key, key), gt(rateLimitEvent.at, sql`${checkedNow()} - make_interval(secs => ${longest})`)));
-    const retryAfterSeconds = row?.retryAfterSeconds ?? 0;
+    const retryAfterSeconds = yield* rateLimitWait(key, windows);
     if (retryAfterSeconds > 0) return { admitted: false as const, retryAfterSeconds };
     const [event] = yield* drizzle.insert(rateLimitEvent).values({ key }).returning({ id: rateLimitEvent.id });
     if (event === undefined) return yield* Effect.die("a rate limit event insert returned no row");
     return { admitted: true as const, event: event.id };
   }));
-  if ((yield* Random.next) * PRUNE_ONE_CALL_IN < 1) {
-    // The event is already committed; a failed prune must not lose the admission and strand it.
-    yield* database.drizzle.delete(rateLimitEvent).where(lt(rateLimitEvent.at, sql`${sweepCutoff()} - make_interval(secs => ${EVENT_RETENTION_SECONDS})`)).pipe(
-      Effect.catch((error) => Effect.logWarning("Stale rate limit events were not pruned; a later call prunes them.", error)),
-    );
-  }
+  yield* sometimesPruneStaleRateEvents;
   return admission;
 });
 
-/** Uncounts an admitted call, for a limit that holds only the calls that turn out to fail. */
-export const forgetRateEvent = Effect.fn("RateLimit.forgetRateEvent")(function* (event: string) {
+/** Counts one event against `key`, for a limit that holds only what went wrong rather than every call. */
+export const recordRateEvent = Effect.fn("RateLimit.recordRateEvent")(function* (key: string) {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(rateLimitEvent).where(eq(rateLimitEvent.id, event));
+  yield* drizzle.insert(rateLimitEvent).values({ key });
+  yield* sometimesPruneStaleRateEvents;
+});
+
+const sometimesPruneStaleRateEvents = Effect.gen(function* () {
+  if ((yield* Random.next) * PRUNE_ONE_CALL_IN >= 1) return;
+  const { drizzle } = yield* Database;
+  // The event is already committed; a failed prune must not lose it.
+  yield* drizzle.delete(rateLimitEvent).where(lt(rateLimitEvent.at, sql`${sweepCutoff()} - make_interval(secs => ${EVENT_RETENTION_SECONDS})`)).pipe(
+    Effect.catch((error) => Effect.logWarning("Stale rate limit events were not pruned; a later call prunes them.", error)),
+  );
 });
 
 /** One host rotates freely inside its IPv6 /64, so that prefix is the unit a limit can hold. */

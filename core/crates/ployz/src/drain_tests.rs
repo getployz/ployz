@@ -1250,11 +1250,19 @@ async fn drain_reading_only(
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tonic::{Request, Response};
 
+    let reads_routes = ployz_core::MachineRuntime {
+        capabilities: [ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned()].into(),
+        ..Default::default()
+    };
     let drained = Machine {
         accepts_services,
+        runtime: reads_routes.clone(),
         ..machine('1', "web-2")
     };
-    let peer = machine('2', "web-1");
+    let peer = Machine {
+        runtime: reads_routes,
+        ..machine('2', "web-1")
+    };
     let on = |server: &Machine, hex| {
         global_service(
             qualified("app", "metrics"),

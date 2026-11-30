@@ -710,7 +710,7 @@ async fn apply(
     requested: &RequestedServiceSpec,
 ) -> Option<ServiceId> {
     let machines = client
-        .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
         .await
         .unwrap()
         .machines;

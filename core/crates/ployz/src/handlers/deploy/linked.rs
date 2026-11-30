@@ -1,7 +1,7 @@
 //! A Deploy this CLI can't sign waits on a person's passkey. Cloud answers it with a
-//! proposal and the link where someone approves it; with a person there the deploy follows that
-//! proposal until it becomes its Deployment, is denied, or [`WAIT`] runs out. The
-//! proposal outlives the wait.
+//! proposal and the link where someone approves it; with a person there, or under
+//! `--approve link` in any output mode, the deploy follows that proposal until it becomes its
+//! Deployment, is denied, or [`WAIT`] runs out. The proposal outlives the wait.
 
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use ployz_core::RpcErrorCode;
 use ployz_store::{DeploymentId, DeploymentQuery, DeploymentSummary, Trusted};
 use reqwest::Method;
 use serde::Deserialize;
+use serde_json::json;
 
 use super::super::store::{Backend, Store};
 use super::{Error, FOLLOW_POLL};
@@ -16,24 +17,24 @@ use crate::cloud::account::{self, Credential, StoreCallError, StoreClient};
 use crate::cloud::http::Via;
 use crate::coded::Coded;
 
-/// How long a deploy at a terminal waits for someone to approve it.
+/// How long a deploy waits for someone to approve it.
 const WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// Whether a deploy Cloud answered with a link waits for the approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Approval {
     Waits,
-    /// Under `--json` or `--detach`, with nobody there to wait (an agent or
-    /// `PLOYZ_NO_PROMPT`), or from a CLI that holds a key: Cloud's answer as it is.
+    /// Under `--json` or `--detach`, or with nobody there to wait (an agent or
+    /// `PLOYZ_NO_PROMPT`), and without `--approve link`: Cloud's answer as it is.
     AtOnce,
 }
 
 impl Approval {
-    pub(super) const fn of(unwatched: bool, detach: bool, keyed: bool) -> Self {
-        if unwatched || detach || keyed {
-            Self::AtOnce
-        } else {
+    pub(super) const fn of(link: bool, unwatched: bool, detach: bool) -> Self {
+        if link || !(unwatched || detach) {
             Self::Waits
+        } else {
+            Self::AtOnce
         }
     }
 }
@@ -121,8 +122,21 @@ pub(super) fn admitted(
     let (Backend::Cloud(runtime, credential), Approval::Waits) = (store.backend(), approval) else {
         return Err(StoreCallError::Stopped(Error::from(refused)));
     };
-    crate::ui::note(format_args!("Approve this deploy at {}", linked.url));
-    crate::ui::note_inline("Waiting for approval… ");
+    let until = chrono::Local::now() + WAIT;
+    crate::ui::note(format_args!(
+        "Waiting until {} for a person to approve this deploy:",
+        until.format("%H:%M")
+    ));
+    crate::ui::note(format_args!("  {}", linked.url));
+    crate::ui::event(
+        "approval",
+        json!({
+            "state": "waiting",
+            "id": linked.proposal_id,
+            "url": linked.url,
+            "until": until.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        }),
+    );
     let interrupted = crate::cancellation::interrupted()
         .map_err(|error| StoreCallError::Stopped(Error::from(error)))?;
     let mut last = Stand::Waiting;
@@ -132,11 +146,24 @@ pub(super) fn admitted(
             lost = settled(WAIT, &mut last, async |last| stand(credential, &linked, id, last).await) => Some(lost),
         }
     });
-    crate::ui::note(match &last {
-        Stand::Admitted(_) => "approved.",
-        Stand::Denied(_) => "denied.",
-        Stand::Waiting | Stand::Approved => "",
-    });
+    let state = match (&last, &ended) {
+        (Stand::Admitted(_) | Stand::Approved, _) => "approved",
+        (Stand::Denied(_), _) => "denied",
+        (Stand::Waiting, Some(None)) => "timed_out",
+        (Stand::Waiting, _) => "stopped",
+    };
+    if state == "approved" {
+        crate::ui::note("Approved.");
+    }
+    let fields = match &last {
+        Stand::Denied(Some(reason)) => {
+            json!({ "state": state, "id": linked.proposal_id, "reason": reason })
+        }
+        Stand::Waiting | Stand::Approved | Stand::Denied(None) | Stand::Admitted(_) => {
+            json!({ "state": state, "id": linked.proposal_id })
+        }
+    };
+    crate::ui::event("approval", fields);
     match ended {
         Some(lost) => linked.ended(last, lost),
         None => Err(linked.not_yet(Error::conflict(linked.left(&last)).interrupted())),

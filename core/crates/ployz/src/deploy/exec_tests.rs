@@ -10,15 +10,14 @@ use ployz_core::{
     ContainerRuntimeObservation, CreationKey, DependencyHealthFailure, DockerVolumeId,
     DockerVolumeName, EnsuredContainer, Gen, HealthFailure, HealthObservation, HookFailure,
     ImagePulled, LastHealthCheck, MembershipObservation, Namespace, NewContainer, OutOfMemory,
-    RotationTarget, RoutesRead, RpcErrorCode, RunRotation, RunTarget, ServiceName, ServiceResult,
-    UpdateOrder,
+    RotationTarget, RoutesBatch, RpcErrorCode, RunRotation, RunTarget, ServiceName, ServiceResult,
+    ServiceRoutes, UpdateOrder,
 };
 
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::deploy::{DeployOutcome, FailedOperation};
 use ployz_decide::rotation::{Checked, RotationWant, in_rotation, in_rotation_refusal};
 
-use super::gens::STORED_GENS_WAIT;
 use super::*;
 use crate::deploy::cleanup::ACK_POLL;
 use crate::deploy::machine_calls::{
@@ -438,8 +437,8 @@ impl Scripted {
     async fn read_at(
         &self,
         machine_id: Option<&MachineId>,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
         if self.read_latency {
             tokio::task::yield_now().await;
         }
@@ -467,13 +466,19 @@ impl Scripted {
                 "target Machine RPC timed out".into(),
             ));
         }
-        let routes = if machine_id.is_some_and(|machine_id| self.lags(machine_id, true)) {
-            self.before(service)
-        } else {
-            self.routes(service, true)
-        };
-        Ok(RoutesRead {
-            routes,
+        let lags = machine_id.is_some_and(|machine_id| self.lags(machine_id, true));
+        Ok(RoutesBatch {
+            services: services
+                .iter()
+                .map(|service| ServiceRoutes {
+                    service: service.clone(),
+                    routes: if lags {
+                        self.before(service)
+                    } else {
+                        self.routes(service, true)
+                    },
+                })
+                .collect(),
             complete: !self.incomplete,
             down: self.down.clone(),
         })
@@ -1281,9 +1286,8 @@ impl CopyLifecycle for Scripted {
         let unanswered = self
             .undialed
             .iter()
-            .map(|machine| (machine, true))
-            .chain(self.suspect.iter().map(|machine| (machine, false)))
-            .map(|((machine_id, name), acks_unwritten)| Unanswered {
+            .chain(&self.suspect)
+            .map(|(machine_id, name)| Unanswered {
                 name: ployz_core::MachineName::parse(*name).unwrap(),
                 failure: ployz_core::MachineFailure {
                     machine_id: *machine_id,
@@ -1293,7 +1297,6 @@ impl CopyLifecycle for Scripted {
                     ),
                 },
                 message: "tcp connect error".into(),
-                acks_unwritten,
             })
             .collect();
         Ok(Listed {
@@ -1475,16 +1478,12 @@ impl CopyLifecycle for Scripted {
         }
     }
 
-    async fn read_routes(
+    async fn read_routes_batch(
         &self,
-        machine_id: &MachineId,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
-        self.read_at(Some(machine_id), service).await
-    }
-
-    async fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError> {
-        {
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
+        if observer.is_none() {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
                 *blipped -= 1;
@@ -1494,7 +1493,7 @@ impl CopyLifecycle for Scripted {
                 ));
             }
         }
-        self.read_at(None, service).await
+        self.read_at(observer, services).await
     }
 }
 
@@ -1619,8 +1618,6 @@ fn slot_key(
 mod dispatch;
 #[path = "exec_tests/flip.rs"]
 mod flip;
-#[path = "exec_tests/gen_floor.rs"]
-mod gen_floor;
 #[path = "exec_tests/health.rs"]
 mod health;
 #[path = "exec_tests/hooks.rs"]
@@ -1635,6 +1632,8 @@ mod moving;
 mod replacement;
 #[path = "exec_tests/restart.rs"]
 mod restart;
+#[path = "exec_tests/run_gen.rs"]
+mod run_gen;
 #[path = "exec_tests/silent.rs"]
 mod silent;
 #[path = "exec_tests/user_commands.rs"]

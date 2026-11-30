@@ -179,6 +179,11 @@ impl From<MachineRelease> for String {
 /// The release asset holding the minisign signature over `checksums.txt`.
 pub const RELEASE_SIGNATURE_ASSET: &str = "checksums.txt.minisig";
 
+/// Where `ployz` staged its own release (the daemon archive, `checksums.txt` and its signature)
+/// for `ployzd install` to install from. An environment variable, so a daemon that predates it
+/// ignores it and downloads the release itself.
+pub const RELEASE_DIR_ENV: &str = "PLOYZ_RELEASE_DIR";
+
 /// The minisign public key that signs every published Ployz release.
 pub const RELEASE_PUBLIC_KEY: &str = include_str!("../release.pub");
 

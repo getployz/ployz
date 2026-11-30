@@ -599,8 +599,8 @@ pub(super) fn docker_blocker(docker: &DockerFacts) -> Option<Blocker> {
         api,
         buildx,
         containerd_store,
-        live_restore,
         error,
+        ..
     } = docker
     else {
         // Install starts a socket-activated Docker with its first command.
@@ -633,19 +633,13 @@ pub(super) fn docker_blocker(docker: &DockerFacts) -> Option<Blocker> {
             ),
         ));
     }
-    if *containerd_store == Some(false) {
-        return Some(Blocker::new(
+    (*containerd_store == Some(false)).then(|| {
+        Blocker::new(
             BlockerCode::DockerContainerdStoreOff,
             r#"Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Enable it in /etc/docker/daemon.json ("features": {"containerd-snapshotter": true}) and restart Docker, or uninstall Docker and run this again."#,
-        ));
-    }
-    (*live_restore == Some(false))
-        .then(|| Blocker::new(BlockerCode::DockerLiveRestoreOff, LIVE_RESTORE_OFF))
+        )
+    })
 }
-
-/// Without live-restore, a dockerd that crashes stops every container, and Docker counts that
-/// as a stop by hand, so an `unless-stopped` Service stays down when dockerd comes back.
-pub(super) const LIVE_RESTORE_OFF: &str = r#"Docker's live-restore is off, so your Services stay stopped if Docker crashes. Add "live-restore": true to /etc/docker/daemon.json and run sudo systemctl reload docker (containers keep running), then run this again. If this Server runs Docker swarm mode, leave swarm first: Docker won't start with both on. Or uninstall Docker and run this again."#;
 
 fn zfs_eligibility(facts: &HostFacts) -> ZfsEligibility {
     let route = match choose(

@@ -400,6 +400,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         plan: matches,
         token: &token,
         cloud_url: "http://unused.invalid",
+        organization: None,
         install: &install,
         progress: &|_| {},
     };
@@ -537,6 +538,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             plan: matches,
             token: &token,
             cloud_url: "http://unused.invalid",
+            organization: None,
             install: &install,
             progress: &progress,
         };
@@ -747,6 +749,7 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             plan: &plan,
             token: &token,
             cloud_url: "http://127.0.0.1:9",
+            organization: None,
             install: &|_| async { Ok(()) },
             progress: &|_| {},
         }

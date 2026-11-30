@@ -107,6 +107,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 ),
         )
         .arg(crate::cli::reviewed_version().hide(true))
+        .arg(crate::cli::approve())
         .arg(crate::cli::approval())
         .arg(
             value("message", None)
@@ -356,11 +357,19 @@ pub(super) fn upload_and_ship(
     let id = DeploymentId::parse(mint())?;
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
+    let link = crate::cli::approves_by_link(matches);
     // An upload builds an image no Device can name before it exists.
     let device = match &listing {
         Some(_) => None,
-        None => approve::sign(matches, store, (&environment, &services), edits)
-            .map_err(|error| staged.unstage(store, error))?,
+        None => match approve::sign(matches, store, (&environment, &services), edits) {
+            // Unsigned, so Cloud makes a link a person approves and this waits on it.
+            Err(error) if link && wants_a_person(matches, &error) => None,
+            Err(error) if wants_a_person(matches, &error) => {
+                let error = error.hint(Hint::from(store.again().set("approve", "link")));
+                return Err(staged.unstage(store, error));
+            }
+            signed => signed.map_err(|error| staged.unstage(store, error))?,
+        },
     };
     // Under `--forget-older` every version this Device signed is marked to forget.
     let forgets: Vec<_> = if approve::flag(matches, "forget-older") {
@@ -382,11 +391,7 @@ pub(super) fn upload_and_ship(
             .upload(&id, dir, listing)
             .map_err(|error| staged.unstage(store, error))?;
     }
-    let approval = linked::Approval::of(
-        ui::json() || ui::unattended(),
-        detaches(matches),
-        approve::keyed(matches),
-    );
+    let approval = linked::Approval::of(link, ui::json() || ui::unattended(), detaches(matches));
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
@@ -422,6 +427,38 @@ pub(super) fn upload_and_ship(
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
+}
+
+/// Whether signing refused only for want of a person's yes, which a link a person approves
+/// gives instead. `--forget-older` needs this device's own signature, so no link stands in.
+fn wants_a_person(matches: &ArgMatches, error: &Error) -> bool {
+    error.report().code == RpcErrorCode::ConfirmationRequired
+        && !approve::flag(matches, "forget-older")
+}
+
+/// The plan event: the nodes `view`'s Deployment targets, as Cloud admitted it.
+fn stream_plan(view: &DeploymentView) {
+    let nodes: Vec<_> = view.nodes.iter().map(|node| &node.node).collect();
+    ui::event(
+        "plan",
+        serde_json::json!({
+            "deployment": view.deployment.id,
+            "environment": view.environment.to_string(),
+            "nodes": nodes,
+        }),
+    );
+}
+
+/// The event that says this command follows `deployment`.
+fn stream_started(deployment: &DeploymentSummary) {
+    ui::event(
+        "deployment",
+        serde_json::json!({
+            "state": "started",
+            "id": deployment.id,
+            "number": deployment.number,
+        }),
+    );
 }
 
 /// The `--image` edits a deploy staged, the edit that sets back each image it replaced,
@@ -693,6 +730,7 @@ pub(super) fn execute(
     events: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Result<Shipped, Error> {
     let hint = hint_for(matches, admitted);
+    stream_started(admitted);
     let (signal, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let mut runner = match store.local() {
         // Admission can end it at once, with nothing to run.
@@ -1118,6 +1156,7 @@ fn follow(
 ) -> Result<Followed, Error> {
     let wait_runtime = runtime()?;
     let mut last = None;
+    let mut planned = None;
     let mut followed: Option<Followed> = None;
     let mut id = admitted.id.clone();
     let mut tracked = admitted.clone();
@@ -1220,6 +1259,7 @@ fn follow(
             })?;
             match newer {
                 Some(Replacement::Follow(newer)) => {
+                    stream_started(&newer);
                     id = newer.id.clone();
                     tracked = newer;
                     last = None;
@@ -1236,6 +1276,10 @@ fn follow(
         let current = followed
             .as_ref()
             .expect("a successful read installed its view");
+        if planned.as_ref() != Some(&current.view.deployment.id) {
+            stream_plan(&current.view);
+            planned = Some(current.view.deployment.id.clone());
+        }
         tap(&current.view, &mut events, &mut last);
         if current.view.deployment.status != DeploymentStatus::Queued {
             unclaimed = None;
@@ -1915,10 +1959,10 @@ fn confirm_rollback(store: &Store, source: &DeploymentId) -> Result<Vec<u64>, Er
     ui::note(format!("Redeploying {number} undoes {undoes}."));
     ui::confirm(
         &format!("Roll back to {number}?"),
-        || {
+        |why| {
             Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
-                format!("Rolling back to {number} needs confirmation. Nothing deployed."),
+                format!("Rolling back to {number} needs your yes, and {why}. Nothing deployed."),
                 serde_json::json!({ "deployment": view.deployment.number, "rolls_back": view.rolls_back }),
             )
             .hint(store.again().switch("yes"))
@@ -2049,7 +2093,7 @@ pub(super) fn say_view(view: &DeploymentView) {
         crate::ui::stream(format_args!("  {line}"));
     }
     if let Some(ployz_store::Outcome::Executed { services, .. }) = &view.deployment.outcome {
-        for line in service_outcome_lines(services) {
+        for line in service_outcome_lines(services, &BTreeMap::new()) {
             crate::ui::stream(format_args!("{line}"));
         }
     }
@@ -2221,14 +2265,46 @@ fn untargeted_lines(
 
 /// After a deploy's progress, says where each Service ended when one doesn't serve its new copies.
 pub(super) fn say_unserved(view: &DeploymentView) {
-    for line in unserved_outcome_lines(&view.deployment.outcome) {
+    for line in unserved_outcome_lines(&view.deployment.outcome, &moved_off(view)) {
         crate::ui::stream(format_args!("{line}"));
     }
 }
 
+/// Each Service whose copies moved off a Server this Deploy skipped, by its name when
+/// admitted, with the Servers it skipped.
+fn moved_off(view: &DeploymentView) -> BTreeMap<ServiceName, String> {
+    let mut skipped: BTreeMap<ServiceName, BTreeSet<&str>> = BTreeMap::new();
+    let warnings = view.preview.iter().flat_map(|preview| &preview.warnings);
+    for warning in warnings {
+        let ployz_core::DeployWarning::MovedOff {
+            service, machine, ..
+        } = warning
+        else {
+            continue;
+        };
+        let name = view
+            .runtime_names
+            .iter()
+            .find(|(_, runtime)| **runtime == service.name)
+            .map_or(&service.name, |(name, _)| name);
+        skipped
+            .entry(name.clone())
+            .or_default()
+            .insert(machine.as_str());
+    }
+    skipped
+        .into_iter()
+        .map(|(service, machines)| (service, machines.into_iter().collect::<Vec<_>>().join(", ")))
+        .collect()
+}
+
 /// Where each Service ended, after a deploy's progress: only when one doesn't serve its new copies,
-/// since the progress already shows a deploy that shipped everything.
-fn unserved_outcome_lines(outcome: &Option<ployz_store::Outcome>) -> Vec<String> {
+/// since the progress already shows a deploy that shipped everything. `moved` names the Servers a
+/// Service's copies moved off, as [`moved_off`] reads them.
+fn unserved_outcome_lines(
+    outcome: &Option<ployz_store::Outcome>,
+    moved: &BTreeMap<ServiceName, String>,
+) -> Vec<String> {
     let Some(ployz_store::Outcome::Executed { services, .. }) = outcome else {
         return Vec::new();
     };
@@ -2241,10 +2317,13 @@ fn unserved_outcome_lines(outcome: &Option<ployz_store::Outcome>) -> Vec<String>
     if shipped {
         return Vec::new();
     }
-    service_outcome_lines(services)
+    service_outcome_lines(services, moved)
 }
 
-fn service_outcome_lines(services: &[ployz_core::ServiceOutcome]) -> Vec<String> {
+fn service_outcome_lines(
+    services: &[ployz_core::ServiceOutcome],
+    moved: &BTreeMap<ServiceName, String>,
+) -> Vec<String> {
     services
         .iter()
         .map(|ployz_core::ServiceOutcome { service, result }| {
@@ -2258,7 +2337,16 @@ fn service_outcome_lines(services: &[ployz_core::ServiceOutcome]) -> Vec<String>
                 }
                 ployz_core::ServiceResult::Newer => "a newer deploy serves it",
             };
-            format!("  {service}: {words}")
+            let started = matches!(
+                result,
+                ployz_core::ServiceResult::New | ployz_core::ServiceResult::Unconfirmed
+            );
+            match moved.get(service).filter(|_| started) {
+                Some(skipped) => format!(
+                    "  {service}: {words}; {skipped} skipped, any copy on {skipped} still answers"
+                ),
+                None => format!("  {service}: {words}"),
+            }
         })
         .collect()
 }
@@ -2470,7 +2558,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            service_outcome_lines(&services),
+            service_outcome_lines(&services, &Default::default()),
             [
                 "  web: serves its new copies",
                 "  api: not switched to its new copies",
@@ -2478,6 +2566,29 @@ mod tests {
                 "  db: not started",
                 "  worker: may serve its new copies: the switch was not confirmed",
                 "  cron: a newer deploy serves it",
+            ]
+        );
+    }
+
+    /// NIC-128: a Service whose copies started elsewhere because a Server was skipped
+    /// says which, and that a copy there still answers; one that started nothing doesn't.
+    #[test]
+    fn a_service_that_moved_off_a_skipped_server_ends_naming_it() {
+        let services: Vec<ployz_core::ServiceOutcome> = serde_json::from_value(serde_json::json!([
+            {"service": "web", "result": "unconfirmed"},
+            {"service": "api", "result": "not_started"},
+            {"service": "db", "result": "new"},
+        ]))
+        .unwrap();
+        let moved = ["web", "api"]
+            .map(|name| (ServiceName::parse(name).unwrap(), "machine-1".to_owned()))
+            .into();
+        assert_eq!(
+            service_outcome_lines(&services, &moved),
+            [
+                "  web: may serve its new copies: the switch was not confirmed; machine-1 skipped, any copy on machine-1 still answers",
+                "  api: not started",
+                "  db: serves its new copies",
             ]
         );
     }
@@ -2493,11 +2604,14 @@ mod tests {
             )
         };
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "new"},
-                {"service": "b", "result": "old"},
-                {"service": "c", "result": "not_started"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "new"},
+                    {"service": "b", "result": "old"},
+                    {"service": "c", "result": "not_started"},
+                ])),
+                &Default::default()
+            ),
             [
                 "  a: serves its new copies",
                 "  b: not switched to its new copies",
@@ -2505,26 +2619,37 @@ mod tests {
             ]
         );
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "unconfirmed"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "unconfirmed"},
+                ])),
+                &Default::default()
+            ),
             ["  a: may serve its new copies: the switch was not confirmed"]
         );
         assert_eq!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "newer"},
-            ]))),
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "newer"},
+                ])),
+                &Default::default()
+            ),
             ["  a: a newer deploy serves it"]
         );
         assert!(
-            unserved_outcome_lines(&outcome(serde_json::json!([
-                {"service": "a", "result": "new"},
-                {"service": "b", "result": "updated"},
-            ])))
+            unserved_outcome_lines(
+                &outcome(serde_json::json!([
+                    {"service": "a", "result": "new"},
+                    {"service": "b", "result": "updated"},
+                ])),
+                &Default::default()
+            )
             .is_empty()
         );
-        assert!(unserved_outcome_lines(&outcome(serde_json::json!([]))).is_empty());
-        assert!(unserved_outcome_lines(&None).is_empty());
+        assert!(
+            unserved_outcome_lines(&outcome(serde_json::json!([])), &Default::default()).is_empty()
+        );
+        assert!(unserved_outcome_lines(&None, &Default::default()).is_empty());
     }
 
     #[test]

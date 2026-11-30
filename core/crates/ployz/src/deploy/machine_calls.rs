@@ -11,15 +11,17 @@ use ployz_core::{
     IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure, MachineId,
     MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     ObservationGap, ObservationGapReason, ObservationKind, PartialResult, PrivateAccessSet,
-    QualifiedService, ReadRoutesRequest, RemoveVolumeRequest, ResolvedServiceSpec, RoutesRead,
-    RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
-    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
+    QualifiedService, ReadRoutesBatchRequest, RemoveVolumeRequest, ResolvedServiceSpec,
+    RoutesBatch, RoutesRead, RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest,
+    SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
+    UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
 use super::progress::Progress;
 use crate::image::ImageHolders;
 
+mod route_watch;
 mod set_each;
 mod transport;
 
@@ -42,10 +44,6 @@ pub(crate) struct Unanswered {
     pub(crate) failure: MachineFailure<RpcError>,
     /// The failure as planning words it too, so their notices are one.
     pub(crate) message: String,
-    /// It reads Up but its daemon didn't answer, as while it is stopped or frozen, and
-    /// no path dropping large packets explains that: its proxy keeps serving its last
-    /// routes and nothing writes its ack.
-    pub(crate) acks_unwritten: bool,
 }
 
 impl Unanswered {
@@ -154,14 +152,38 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         container_id: &ContainerId,
     ) -> Result<ContainerDetails, RpcError>;
-    /// What each Machine's proxy routes for `service`, as `machine_id` reads it.
+    /// What each Machine's proxy routes for each of `services`, as `observer` reads it
+    /// under one membership sample: the entry Machine this client reaches when `None`.
+    async fn read_routes_batch(
+        &self,
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError>;
+    /// [`Self::read_routes_batch`] for one Service. A client that serves several waiters
+    /// at once answers them from shared reads.
     async fn read_routes(
         &self,
-        machine_id: &MachineId,
+        observer: Option<&MachineId>,
         service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError>;
-    /// [`Self::read_routes`] as the entry Machine this client reaches reads it.
-    async fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
+    ) -> Result<RoutesRead, RpcError> {
+        let batch = self
+            .read_routes_batch(observer, &BTreeSet::from([service.clone()]))
+            .await?;
+        routes_of(&batch, service)
+    }
+}
+
+/// `service`'s routes in `batch`, which a Machine answers for every Service asked.
+pub(crate) fn routes_of(
+    batch: &RoutesBatch,
+    service: &QualifiedService,
+) -> Result<RoutesRead, RpcError> {
+    batch.read(service).ok_or_else(|| {
+        RpcError::new(
+            ployz_core::RpcErrorCode::Internal,
+            format!("the routes read answered nothing for {service}"),
+        )
+    })
 }
 
 /// What a Deploy does to a Machine beside settling Containers.
@@ -407,29 +429,19 @@ impl CopyLifecycle for Client {
         .map_err(crate::connect::rpc_error)
     }
 
-    async fn read_routes(
+    async fn read_routes_batch(
         &self,
-        machine_id: &MachineId,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
-        self.call_shared::<op::ReadRoutes>(
-            ReadRoutesRequest {
-                service: service.clone(),
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
+        let target = observer.map(MachineTarget::from);
+        self.call_shared::<op::ReadRoutesBatch>(
+            ReadRoutesBatchRequest {
+                services: services.clone(),
             },
             Call::once()
-                .to(&MachineTarget::from(machine_id))
+                .toward(target.as_ref())
                 .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
-    }
-
-    async fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError> {
-        self.call_shared::<op::ReadRoutes>(
-            ReadRoutesRequest {
-                service: service.clone(),
-            },
-            Call::once().within(Deadline::Target(TARGET_RPC_TIMEOUT)),
         )
         .await
         .map_err(crate::connect::rpc_error)
@@ -574,8 +586,6 @@ fn listed_of(
                 unanswered.push(Unanswered {
                     name: machine.machine.name.clone(),
                     message: crate::deploy::unanswered_message(machine, &failure.error),
-                    acks_unwritten: machine.membership == MembershipObservation::Up
-                        && !crate::deploy::dropped_large_packets(machine, &failure.error),
                     failure,
                 });
             }
@@ -723,16 +733,12 @@ impl CopyLifecycle for Approved {
             .await
     }
 
-    async fn read_routes(
+    async fn read_routes_batch(
         &self,
-        machine_id: &MachineId,
-        service: &QualifiedService,
-    ) -> Result<RoutesRead, RpcError> {
-        self.client.read_routes(machine_id, service).await
-    }
-
-    async fn read_entry_routes(&self, service: &QualifiedService) -> Result<RoutesRead, RpcError> {
-        self.client.read_entry_routes(service).await
+        observer: Option<&MachineId>,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<RoutesBatch, RpcError> {
+        self.client.read_routes_batch(observer, services).await
     }
 }
 

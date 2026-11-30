@@ -1,8 +1,9 @@
 use crate::{
     ClosePreviewRequest, EmptyTrashRequest, InspectVolumeCopyRequest, ListPreviewsRequest,
-    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashRequest, SeedCopyRequest,
-    SeedVolumeRequest, SetVolumeCopyReply, SetVolumeCopyRequest, SetVolumeSizeReply,
-    SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList, TrashRestored, VolumeCopyView,
+    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashRequest, RuntimeChangesRequest,
+    SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply, SetVolumeCopyRequest,
+    SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
+    TrashRestored, VolumeCopyView,
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
 
@@ -432,6 +433,7 @@ define_responses! {
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
     RoutesRead(RoutesRead) => "routes_read";
+    RoutesBatch(RoutesBatch) => "routes_batch";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";

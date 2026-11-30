@@ -120,6 +120,25 @@ fn cloud_target() -> Target {
     }
 }
 
+/// The `--json` result: stdout's one object, or its last line after the events a deploy
+/// streams, each of which names its `event`.
+fn result_of(stdout: &[u8]) -> Value {
+    let stdout = String::from_utf8_lossy(stdout);
+    let parse = |text: &str| -> Value {
+        serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {stdout:?}"))
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    let streamed = lines.len() > 1 && lines.iter().all(|line| line.starts_with('{'));
+    let Some((last, events)) = lines.split_last().filter(|_| streamed) else {
+        return parse(&stdout);
+    };
+    for event in events {
+        assert!(parse(event).get("event").is_some(), "{stdout:?}");
+    }
+    parse(last)
+}
+
 /// Run `ployz --json ARGS` against `target`; returns (exit code, stdout JSON).
 fn ployz(target: Option<&Target>, args: &[&str]) -> (Option<i32>, Value) {
     let home = tempfile::tempdir().unwrap();
@@ -128,10 +147,7 @@ fn ployz(target: Option<&Target>, args: &[&str]) -> (Option<i32>, Value) {
         |target| target.command(home.path()),
     );
     let output = command.arg("--json").args(args).output().unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let json = serde_json::from_str(&stdout)
-        .unwrap_or_else(|error| panic!("stdout is not one JSON object ({error}): {stdout:?}"));
-    (output.status.code(), json)
+    (output.status.code(), result_of(&output.stdout))
 }
 
 fn ok(store: &Target, args: &[&str]) -> Value {
@@ -150,10 +166,7 @@ fn retried(target: &Target, retry: &str) -> (Option<i32>, Value) {
         .args(&words[1..])
         .output()
         .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let json = serde_json::from_str(&stdout)
-        .unwrap_or_else(|error| panic!("stdout is not one JSON object ({error}): {stdout:?}"));
-    (output.status.code(), json)
+    (output.status.code(), result_of(&output.stdout))
 }
 
 /// A refusal, exiting 2 when the command must change and 1 otherwise.
@@ -1577,7 +1590,7 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
                     .args(["env", "rm", "staging", "--confirm", "shop/staging"])
                     .output()
                     .unwrap();
-                let admitted: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let admitted: Value = result_of(&output.stdout);
                 assert_eq!(output.status.code(), Some(3), "{admitted}");
                 assert_eq!(admitted["environment"]["name"], "staging", "{admitted}");
                 assert_eq!(admitted["removal"], "removing", "{admitted}");
@@ -1827,7 +1840,7 @@ fn status_leaves_a_local_socket_cloud_hands_out_alone() {
         .unwrap();
     // It warns that it couldn't check the Server, so the result is partial.
     assert_eq!(output.status.code(), Some(3), "{output:?}");
-    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let status: Value = result_of(&output.stdout);
     assert_eq!(status["attention"], json!([]), "{status}");
 }
 
@@ -2002,7 +2015,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let status: Value = result_of(&output.stdout);
     // web-2 lists no daemon version, so it hasn't joined and holds no copies.
     assert_eq!(
         status["attention"],
@@ -2432,7 +2445,7 @@ fn standalone_refuses_a_generated_domain() {
         .args(["--json", "deploy", "--plan"])
         .output()
         .unwrap();
-    let planned: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let planned: Value = result_of(&output.stdout);
     let cause = planned["ingress_unchecked"][0].as_str().unwrap_or_default();
     assert!(
         cause.starts_with(&format!("Server {machine} isn't answering ("))
@@ -2811,7 +2824,7 @@ fn starting_a_queued_deployment_with_no_server_left_refuses_at_once() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let output = started.wait_with_output().unwrap();
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let json: Value = result_of(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{json}");
     assert_eq!(json["error"]["code"], json!("conflict"), "{json}");
     assert_eq!(
@@ -3263,10 +3276,7 @@ fn auto_confirm_in_the_environment_never_stops_a_deploy() {
                 .args(UNREACHABLE_SERVER)
                 .output()
                 .unwrap();
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            let deployed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-                panic!("stdout is not one JSON object ({error}): {stdout:?}")
-            });
+            let deployed = result_of(&output.stdout);
             assert_eq!(output.status.code(), Some(1), "{deployed}");
             assert_eq!(deployed["prune"], json!(true), "{deployed}");
         }
@@ -4523,7 +4533,7 @@ fn reading_through_cloud_refuses_a_name_nothing_answered_for() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let answer: Value = result_of(&output.stdout);
     assert_eq!(
         answer["logs"][0]["logs"]["servers"][0]["text"],
         json!({ "status": "withheld", "why": "no_secret_context" }),
@@ -4574,7 +4584,7 @@ fn logs_history_searches_what_cloud_stored_without_asking_a_server() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    let line: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let line: Value = result_of(&output.stdout);
     assert_eq!(
         (
             &line["machine"],
@@ -4738,10 +4748,7 @@ fn in_dir(
         .args(args)
         .output()
         .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let json = serde_json::from_str(&stdout)
-        .unwrap_or_else(|error| panic!("stdout is not one JSON object ({error}): {stdout:?}"));
-    (output.status.code(), json)
+    (output.status.code(), result_of(&output.stdout))
 }
 
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
@@ -7047,6 +7054,16 @@ fn as_a_person(command: &mut Command) {
 
 #[cfg(target_os = "linux")]
 fn at_a_terminal(target: &Target, args: &str, typed: &str) -> (Option<i32>, String) {
+    at_a_terminal_with(target, args, typed, "xterm")
+}
+
+#[cfg(target_os = "linux")]
+fn at_a_terminal_with(
+    target: &Target,
+    args: &str,
+    typed: &str,
+    term: &str,
+) -> (Option<i32>, String) {
     let home = tempfile::tempdir().unwrap();
     let ployz = format!("{} --why=test {args}", env!("CARGO_BIN_EXE_ployz"));
     let mut script = Command::new("script");
@@ -7057,6 +7074,7 @@ fn at_a_terminal(target: &Target, args: &str, typed: &str) -> (Option<i32>, Stri
         };
     }
     as_a_person(&mut script);
+    script.env("TERM", term);
     let mut child = script
         .args(["--quiet", "--return", "--command", &ployz, "/dev/null"])
         .stdin(std::process::Stdio::piped())
@@ -7124,6 +7142,26 @@ fn at_a_terminal_a_yes_to_deleting_data_deploys_once() {
     );
     assert_eq!(accepted["version"], json!(REVIEWED), "{accepted}");
     assert_eq!(seen.carried(), Vec::<String>::new());
+}
+
+/// Catches `--json` or `TERM=dumb` stopping the question a person at a terminal can
+/// answer: it asks on the terminal and deploys on a yes.
+#[cfg(target_os = "linux")]
+#[test]
+fn json_and_a_dumb_terminal_still_ask_at_a_terminal() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal_with(&target, "--json deploy --detach", "y\n", "dumb");
+    assert_eq!(code, Some(0), "{screen}");
+    assert!(screen.contains("Delete the data of data?"), "{screen}");
+    assert_eq!(
+        seen.writes(before).len(),
+        2,
+        "the refusal, then the resend: {screen}"
+    );
 }
 
 /// Catches a yes to deleting data at one version being spent on a plan that moved
@@ -7599,7 +7637,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
             "shop/staging",
         ],
     );
-    let removed: Value = serde_json::from_slice(&stdout).unwrap();
+    let removed: Value = result_of(&stdout);
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(removed["environment"]["name"], "staging", "{removed}");
     assert_eq!(removed["deployments"][0]["status"], "failed", "{removed}");
@@ -7616,7 +7654,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
     let rerun = as_an_agent_runs(&retry);
     let rerun: Vec<&str> = rerun.iter().skip(1).map(String::as_str).collect();
     let (stdout, again) = removing(cloud.retrying(home.path()), &rerun);
-    let removed: Value = serde_json::from_slice(&stdout).unwrap();
+    let removed: Value = result_of(&stdout);
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(removed["deployments"][0]["number"], 3, "{removed}");
     assert_eq!(removed["deployments"][0]["status"], "failed", "{removed}");
@@ -7626,7 +7664,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
         cloud.command(home.path()),
         &["--json", "project", "rm", "shop", "--confirm", "shop"],
     );
-    let removed: Value = serde_json::from_slice(&stdout).unwrap();
+    let removed: Value = result_of(&stdout);
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(removed["project"]["name"], "shop", "{removed}");
     assert_eq!(
@@ -7769,10 +7807,7 @@ fn ployz_on(
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let output = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let json = serde_json::from_str(&stdout)
-        .unwrap_or_else(|error| panic!("stdout is not one JSON object ({error}): {stdout:?}"));
-    (output.status.code(), json)
+    (output.status.code(), result_of(&output.stdout))
 }
 
 /// The `--json` error of a run on `stdin` that fails with `code`, and its exit status:

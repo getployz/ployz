@@ -14,9 +14,9 @@ use ipnet::Ipv4Net;
 use ployz_core::{
     ByteCapacity, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
     MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadRoutedAddressesRequest, RoutedAddresses, RoutesRead, RpcError,
-    RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation, ServingContainer,
-    Unacked, op, serving_containers,
+    QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
+    RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
+    ServingContainer, Unacked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -239,12 +239,17 @@ async fn observe(
         Some(reader) => {
             stream::iter(services)
                 .map(|service| async move {
-                    let read = crate::deploy::CopyLifecycle::read_routes(
-                        client,
-                        &reader,
-                        &service.identity,
-                    )
-                    .await;
+                    let read = client
+                        .call_shared::<op::ReadRoutes>(
+                            ReadRoutesRequest {
+                                service: service.identity.clone(),
+                            },
+                            Call::once()
+                                .to(&MachineTarget::from(&reader))
+                                .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                        )
+                        .await
+                        .map_err(crate::connect::rpc_error);
                     (service, read)
                 })
                 .buffered(READS_AT_ONCE)

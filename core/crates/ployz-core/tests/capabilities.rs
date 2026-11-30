@@ -134,6 +134,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: `ployz server volumes prune` lists first, so an older daemon refuses the list and the CLI says the Server needs a daemon upgrade",
     ),
     (
+        "ployz.runtime.changes.v1",
+        "refused legibly: `ployz debug runtime-rows` and the SDK's runtime_changes name the entry's missing capability; nothing else calls it yet",
+    ),
+    (
         "ployz.metrics.live.v1",
         "refused legibly: `ployz metrics` names a Server whose daemon lacks it as not answering",
     ),
@@ -204,6 +208,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.container.placement.update.v1",
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
+    ),
+    (
+        "ployz.serving.routes.batch.v1",
+        "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
     ),
     (
         "ployz.serving.routed-addresses.v1",

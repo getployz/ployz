@@ -1341,6 +1341,89 @@ async fn reconcile_writes_routed_and_unrouted_material_and_tolerates_a_stray_dir
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+/// Every route change runs a pass, and a pass that rewrote each site's pair made two
+/// fsyncs a file: on a slow disk, tens of seconds of a runtime worker for 100 sites.
+#[tokio::test]
+async fn a_pass_with_the_same_material_rewrites_no_certificate_file() {
+    use std::os::unix::fs::MetadataExt as _;
+    let directory = std::env::temp_dir().join(format!(
+        "ployz-caddy-cert-unchanged-test-{}",
+        MachineId::random()
+    ));
+    let path = directory.join(CONFIG_FILE);
+    let certs = directory.join("certs");
+    let machine_id = MachineId::parse("a".repeat(32)).unwrap();
+    let machine = Machine {
+        labels: Default::default(),
+        accepts_builds: true,
+        accepts_services: true,
+        accepts_ingress: true,
+        id: machine_id,
+        name: MachineName::parse("node-a").unwrap(),
+        subnet: "10.210.1.0/24".parse().unwrap(),
+        public_key: WireGuardPublicKey([1; 32]),
+        public_ip: None,
+        advertised_endpoints: vec![AdvertisedEndpoint(
+            format!("192.0.2.1:{MACHINE_API_PORT}").parse().unwrap(),
+        )],
+        runtime: Default::default(),
+        join_approval: None,
+        build_concurrency: None,
+    };
+    let routed = |address| {
+        [observation(
+            1,
+            &machine_id,
+            "api",
+            Some(address),
+            vec![ingress("secure.example.com", 8443, HttpProtocol::Https)],
+        )]
+    };
+    let certificates = BTreeMap::from([(
+        CertificateHost::parse("secure.example.com").unwrap(),
+        CertificateRow::from_parts(
+            Some((test_material(), ployz_core::ClusterRoute::Direct)),
+            None,
+        ),
+    )]);
+    let admin = FakeAdmin::default();
+    let inodes = || {
+        let mut inodes: Vec<_> = std::fs::read_dir(&certs)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), entry.metadata().unwrap().ino())
+            })
+            .collect();
+        inodes.sort();
+        inodes
+    };
+
+    reconcile(
+        &machine,
+        &routed([10, 210, 1, 2]),
+        &certificates,
+        &path,
+        Some(&admin),
+    )
+    .await
+    .unwrap();
+    let first = inodes();
+    reconcile(
+        &machine,
+        &routed([10, 210, 1, 3]),
+        &certificates,
+        &path,
+        Some(&admin),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(inodes(), first);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[tokio::test]
 async fn reconcile_writes_material_and_pins_it_before_load() {
     reconcile_writes_material_for("secure.example.com").await;

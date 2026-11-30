@@ -10,7 +10,7 @@ import { Database } from "#/server/database.server";
 import { machineRefusal, Unauthorized, Unavailable } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
 
-export const OTLP_SIGNALS = ["logs", "metrics"] as const;
+export const OTLP_SIGNALS = ["logs", "metrics", "traces"] as const;
 export type OtlpSignal = (typeof OTLP_SIGNALS)[number];
 
 export type OtlpSender = { readonly organizationId: string; readonly machineId: MachineId };
@@ -96,8 +96,10 @@ export const forwardOtlp = Effect.fn("ObserveIngest.otlpForward")(function* (
       headers: { "content-type": upstream.headers.get("content-type") ?? contentType, "cache-control": "no-store" },
     });
   }
-  // The Collector has no auth of its own, so a 4xx is the Collector refusing the body itself.
-  if (upstream.status >= 400 && upstream.status < 500 && upstream.status !== 429) {
+  // The Collector has no auth of its own, so a 400 or 413 is the Collector refusing the body itself. Any other refusal,
+  // such as the 404 of a Collector whose config has no pipeline for this signal yet, is Cloud's to fix, and the
+  // Machine keeps the batch and sends it again.
+  if (upstream.status === 400 || upstream.status === 413) {
     return badBody("The Collector could not read that OTLP body.");
   }
   return yield* new Unavailable({ message: "Cloud's observe Collector is not keeping up.", userFacing: true });

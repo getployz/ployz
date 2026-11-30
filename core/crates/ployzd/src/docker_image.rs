@@ -189,7 +189,7 @@ async fn pull_image(
         Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
         None => tagged(image),
     };
-    docker
+    let pull = docker
         .create_image(
             Some(
                 CreateImageOptionsBuilder::default()
@@ -203,8 +203,8 @@ async fn pull_image(
                 ..Default::default()
             }),
         )
-        .try_for_each(|_| async { Ok(()) })
-        .await
+        .try_for_each(|_| async { Ok(()) });
+    crate::trace::docker("pull", pull).await
 }
 
 /// `image`, a reference with no digest, naming `latest` when it names no tag: Docker pulls

@@ -1,15 +1,13 @@
 import "@tanstack/react-start/server-only";
 import type { FirstKeyHint, JoinApproval, PendingJoins, Signed } from "@ployz/sdk";
-import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
 import { CLUSTER_UNREACHABLE } from "#/modules/machines/enrollment.server";
 import { joinCode } from "#/modules/machines/join-code.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { passkeyRequest } from "#/modules/passkeys/tables";
+import { ownPasskeys } from "#/modules/passkeys/passkeys.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { rpcErrorMessage } from "#/modules/runtime/ployz.server";
-import { Database } from "#/server/database.server";
 import { Conflict, Validation } from "#/server/public-error";
 
 /** A join waiting for a person's approval, as the page shows it. */
@@ -37,11 +35,7 @@ export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (a
     Effect.catch((error) => Effect.logWarning("Could not read the joins waiting for approval.", error).pipe(Effect.as(null))),
   );
   if (pending === null || pending.joins.length === 0) return none;
-  const { drizzle } = yield* Database;
-  const own = new Map((yield* drizzle.select({ code: passkeyRequest.code, credentialId: passkeyRequest.credentialId })
-    .from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organization.id), eq(passkeyRequest.userId, actor.userId))))
-    .map((row) => [row.code, row.credentialId]));
+  const own = new Map((yield* ownPasskeys(actor.userId)).map((row) => [row.code, row.credentialId]));
   return pending.joins.map((join): PendingJoin => {
     const expected = pending.first_keys?.[join.machine.id] ?? null;
     return {

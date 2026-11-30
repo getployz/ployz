@@ -214,11 +214,6 @@ pub(super) async fn publish_group<C: MachineOperations>(
         shared.gapped.record(service, gapped);
     }
     let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
-    let listed_on: BTreeSet<MachineId> = new
-        .first()
-        .map(|(_, machine, _)| *machine)
-        .into_iter()
-        .collect();
     // What each old copy's removal asks for its anonymous Volumes: they go only with a
     // copy its Machine made to take its place that this Deploy keeps.
     let mut running_old = BTreeSet::new();
@@ -261,7 +256,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
     // one slow Server holds only its own. A Server's copies go in turn: once one waits
     // until that Server lists the new copies, the rest there need not.
     let checked = join_all(checks.into_iter().map(|(machine_id, copies)| {
-        let mut listed = listed_on.contains(&machine_id);
+        let mut listed = false;
         let (ids, gapped) = (&ids, &gapped);
         async move {
             let mut checked = Checked::default();
@@ -301,7 +296,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                         .collect();
                     let left = match cleanup::wait_listed_beside(
                         client,
-                        &copy.machine_id,
+                        Some(&copy.machine_id),
                         service,
                         ids,
                         &gaps,
@@ -464,7 +459,7 @@ async fn unrouted<C: MachineOperations>(
     container_id: &ContainerId,
 ) -> bool {
     client
-        .read_routes(machine_id, service)
+        .read_routes(Some(machine_id), service)
         .await
         .is_ok_and(|read| {
             read.complete
@@ -505,7 +500,7 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     gaps: impl IntoIterator<Item = MachineId>,
 ) -> Option<cleanup::Unconfirmed> {
     let read = client
-        .read_routes(&copy.machine_id, &copy.service)
+        .read_routes(Some(&copy.machine_id), &copy.service)
         .await
         .ok();
     let routing: Vec<MachineId> = gaps
@@ -557,7 +552,6 @@ pub(super) async fn route_new<C: MachineOperations>(
     new: &[(usize, MachineId, ContainerId)],
     cancellation: &CancellationToken,
 ) -> Result<Option<cleanup::Unconfirmed>, Published> {
-    let (_, first_machine, _) = new.first().expect("a published group started copies");
     let brought = join_all(
         new.iter()
             .map(|(task, machine_id, container_id)| async move {
@@ -592,13 +586,15 @@ pub(super) async fn route_new<C: MachineOperations>(
     .await;
     brought.into_iter().collect::<Result<Vec<()>, _>>()?;
     let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
-    let gaps = shared.gens.gaps(service);
+    // The entry's view, which every group's publish shares: an old copy's owner, which
+    // must see the new copies acked before it lets that copy Out, is asked on its own
+    // before each Out.
     match cleanup::wait_listed_beside(
         client,
-        first_machine,
+        None,
         service,
         &ids,
-        &gaps,
+        shared.plan.gaps(),
         cancellation,
         |_| {},
     )

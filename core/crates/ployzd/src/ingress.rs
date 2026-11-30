@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::watch;
@@ -591,27 +592,55 @@ pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     config_file: &Path,
     admin: Option<&A>,
 ) -> Result<(), ApplyError> {
-    write_certificate_files(
-        config_file,
-        &projection.sites,
-        0o600,
-        prepare_directory,
-        set_ployz_group,
-    )
+    let sites = Arc::new(projection.sites.clone());
+    off_runtime({
+        let (config_file, sites) = (config_file.to_owned(), Arc::clone(&sites));
+        move || {
+            write_certificate_files(
+                &config_file,
+                &sites,
+                0o600,
+                prepare_directory,
+                set_ployz_group,
+            )
+        }
+    })
+    .await
     .map_err(|error| ApplyError::BeforeServing(error.into()))?;
     let caddyfile = caddy::load(projection, admin)
         .await
         .map_err(ApplyError::BeforeServing)?;
-    caddy::write_caddyfile(config_file, &caddyfile).map_err(|error| {
+    off_runtime({
+        let config_file = config_file.to_owned();
+        move || caddy::write_caddyfile(&config_file, &caddyfile)
+    })
+    .await
+    .map_err(|error| {
         if admin.is_some() {
             ApplyError::AfterServing(error, CaddyFile::Stale)
         } else {
             ApplyError::BeforeServing(error)
         }
     })?;
-    remove_stale_certificate_files(config_file, &projection.sites)
-        .map_err(|error| ApplyError::AfterServing(error.into(), CaddyFile::Current))?;
+    off_runtime({
+        let config_file = config_file.to_owned();
+        move || remove_stale_certificate_files(&config_file, &sites)
+    })
+    .await
+    .map_err(|error| ApplyError::AfterServing(error.into(), CaddyFile::Current))?;
     Ok(())
+}
+
+/// Runs file work that fsyncs on a blocking thread: on a slow disk one fsync takes a
+/// tenth of a second, and a runtime worker held that long stops this daemon answering.
+async fn off_runtime<T, E>(work: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<io::Error> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|joined| E::from(io::Error::other(joined)))?
 }
 
 async fn wait_before_retry(shutdown: &CancellationToken) -> bool {

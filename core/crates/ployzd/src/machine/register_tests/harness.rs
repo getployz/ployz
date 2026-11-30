@@ -123,7 +123,7 @@ pub(super) async fn rpc_list_machines(
     service: &MachineService,
 ) -> Result<ployz_core::MachineList, RpcError> {
     let request = Request::new(
-        op::ListMachines::into_request(ployz_core::ListMachinesRequest {})
+        op::ListMachines::into_request(ployz_core::ListMachinesRequest::default())
             .encode()
             .unwrap(),
     );

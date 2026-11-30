@@ -21,7 +21,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use ployz_core::{
@@ -160,6 +160,8 @@ pub(super) struct InstallPaths {
     pub(super) bin_dir: PathBuf,
     pub(super) systemd_dir: PathBuf,
     pub(super) docker_config: PathBuf,
+    /// man-db rebuilds its database after a package install only while this file exists.
+    pub(super) man_db_auto_update: PathBuf,
     pub(super) modprobe_dir: PathBuf,
     pub(super) modules_load_dir: PathBuf,
     pub(super) yum_repos_dir: PathBuf,
@@ -187,6 +189,7 @@ impl InstallPaths {
             systemd_dir: PathBuf::from(DEFAULT_SYSTEMD_DIR),
             layout: MachineLayout::production_in(run_dir, data_dir),
             docker_config: PathBuf::from("/etc/docker/daemon.json"),
+            man_db_auto_update: PathBuf::from("/var/lib/man-db/auto-update"),
             modprobe_dir: PathBuf::from("/etc/modprobe.d"),
             modules_load_dir: PathBuf::from("/etc/modules-load.d"),
             yum_repos_dir: PathBuf::from("/etc/yum.repos.d"),
@@ -227,6 +230,7 @@ impl InstallPaths {
             bin_dir: root.join("bin"),
             systemd_dir: root.join("systemd"),
             docker_config: root.join("docker/daemon.json"),
+            man_db_auto_update: root.join("man-db/auto-update"),
             modprobe_dir: root.join("modprobe"),
             modules_load_dir: root.join("modules-load"),
             yum_repos_dir: root.join("yum.repos.d"),
@@ -257,13 +261,15 @@ pub(crate) fn require_standard_machine_paths(data_dir: &Path, socket: &Path) -> 
     ))
 }
 
-/// Install into global host locations for the standard Machine data and socket paths.
+/// Install into global host locations for the standard Machine data and socket paths, from the
+/// release staged in `release_dir` when there is one, or else from Ployz's published releases.
 ///
 /// # Errors
 ///
 /// Returns the observed first failed installation stage.
 pub async fn install(
     request: InstallRequest,
+    release_dir: Option<PathBuf>,
     data_dir: impl Into<PathBuf>,
     socket: impl Into<PathBuf>,
 ) -> Result<InstallOutcome, Error> {
@@ -271,7 +277,7 @@ pub async fn install(
     let socket = socket.into();
     require_standard_machine_paths(&data_dir, &socket).map_err(Error::NonstandardPaths)?;
     install_at(
-        &ReleaseSource::Published,
+        &release_dir.map_or(ReleaseSource::Published, ReleaseSource::Local),
         request,
         InstallPaths::system(data_dir, MachineLayout::production().run_dir()),
     )
@@ -325,14 +331,18 @@ async fn install_locked(
             group_user,
         } => {
             // Before the ZFS build or any change: Ployz can't use every Docker it would retain.
+            let started = Instant::now();
             verify_docker()?;
+            finished("Checked Docker", started);
             prepare_storage(storage, paths)?;
+            let started = Instant::now();
             install_prerequisites()?;
             let inherited_group = sudo_user();
             create_user_and_directories(
                 group_user.as_deref().or(inherited_group.as_deref()),
                 paths,
             )?;
+            finished("Created the ployz user and directories", started);
         }
     }
 
@@ -372,10 +382,12 @@ async fn install_locked(
     if downgrade {
         host::remove_fence_files(&paths.systemd_dir, paths.layout.data_dir())?;
     }
+    let started = Instant::now();
     install_units(paths).await?;
     if !installation_only {
         activate_units(&paths.systemd_dir)?;
     }
+    finished("Installed the Ployz units", started);
     if matches!(request.mode, InstallMode::PrepareHost { .. }) {
         install_docker(paths).await?;
     }
@@ -387,12 +399,14 @@ async fn install_locked(
     let readiness = if installation_only {
         Readiness::InstallationOnly
     } else {
+        let started = Instant::now();
         if restart_required {
             progress(MachineUpgradeStage::Restarting)?;
             restart_units()?;
         }
         progress(MachineUpgradeStage::Readiness)?;
         verify_running_daemon(paths, &target).await?;
+        finished("Started ployzd", started);
         if downgrade {
             host::remove_unknown_fence(paths.layout.data_dir())?;
         }
@@ -474,6 +488,12 @@ fn sudo_user() -> Option<String> {
     std::env::var("SUDO_USER")
         .ok()
         .filter(|user| !user.is_empty())
+}
+
+/// Says that `step` is done and how long it took since `started`, so an install shows where its
+/// time goes.
+pub(super) fn finished(step: &str, started: Instant) {
+    println!("{step} ({:.1}s)", started.elapsed().as_secs_f64());
 }
 
 /// A refusal at `stage`, worded for the user.
@@ -667,7 +687,7 @@ mod tests {
             (fixture.path(), standard.socket().as_path()),
             (standard.data_dir(), fixture.path()),
         ] {
-            let error = install(request.clone(), data_dir, socket)
+            let error = install(request.clone(), None, data_dir, socket)
                 .await
                 .unwrap_err();
             assert!(matches!(error, Error::NonstandardPaths(_)));
@@ -744,7 +764,7 @@ mod tests {
     fn zfs_candidate_download_contract() {
         if env::var_os("PLOYZ_ZFS_CANDIDATE_CONTRACT").is_some() {
             let root = PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
-            super::storage::install_zfs_packages("test-kernel", &root.join("var/tmp")).unwrap();
+            super::storage::install_zfs_packages("test-kernel", &InstallPaths::at(&root)).unwrap();
             fs::write(root.join("child-completed"), "zfs-candidate").unwrap();
             return;
         }
@@ -763,8 +783,10 @@ mod tests {
         );
         write_script(
             &commands.join("apt-get"),
-            "case \"$*\" in\n  *download*) : > module.deb ;;\n  *install*) : > \"$PLOYZ_ZFS_INSTALLED\" ;;\nesac",
+            "case \"$*\" in\n  *download*) : > module.deb ;;\n  *install*) : > \"$PLOYZ_ZFS_INSTALLED\"; if [ -e \"$PLOYZ_INSTALLER_CONTRACT_ROOT/man-db/auto-update\" ]; then : > \"$PLOYZ_INSTALLER_CONTRACT_ROOT/man-db-rebuilt\"; fi ;;\nesac",
         );
+        fs::create_dir_all(fixture.path().join("man-db")).unwrap();
+        fs::write(fixture.path().join("man-db/auto-update"), "").unwrap();
         write_script(
             &commands.join("dpkg-deb"),
             "echo /lib/modules/test-kernel/kernel/zfs.ko",
@@ -781,6 +803,8 @@ mod tests {
             )],
         );
         assert!(fixture.path().join("installed").is_file());
+        assert!(!fixture.path().join("man-db-rebuilt").exists());
+        assert!(fixture.path().join("man-db/auto-update").is_file());
     }
 
     async fn run_installation_case(case: &str) {

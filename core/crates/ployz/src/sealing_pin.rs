@@ -2,8 +2,9 @@
 //!
 //! The CLI never seals to a key on Cloud's word. Over a connection the person chose that
 //! Cloud doesn't carry, the local socket or SSH, the entry Server reports its own key.
-//! Through Cloud, a relayed key is compared with the one `ployz device pin` read from a
-//! Server that way, and a seal goes ahead only when they match.
+//! Through Cloud, a relayed key is compared with the one `ployz device pin`, or `ployz
+//! server add` founding a Cluster, read from a Server that way, and a seal goes ahead only
+//! when they match. Forgetting every Server drops the pin with the Cluster.
 
 use std::{
     collections::BTreeMap,
@@ -90,6 +91,20 @@ impl Pins {
         let replaced = file.organizations.insert(organization.to_owned(), pin);
         self.save(&file)?;
         Ok(replaced)
+    }
+
+    /// Drop the pin for `organization`, whose Cluster is gone, answering the pin it held.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be read, isn't a pin file, or can't be written.
+    pub(crate) fn remove(&self, organization: &str) -> Result<Option<Pin>, PinError> {
+        let mut file = self.load()?;
+        let Some(removed) = file.organizations.remove(organization) else {
+            return Ok(None);
+        };
+        self.save(&file)?;
+        Ok(Some(removed))
     }
 
     fn load(&self) -> Result<PinFile, PinError> {
@@ -223,6 +238,27 @@ pub(crate) async fn entry_pin(client: &mut Client) -> Result<Pin, Failure> {
         )
         .await?;
     pin_from(details)
+}
+
+/// Pin, for `organization`, the key of the Cluster this computer founded through `client`,
+/// as `ployz device pin` would. Through a connection Cloud chose or carries, nothing is
+/// pinned, since only the founder's own report counts.
+///
+/// # Errors
+///
+/// Fails when the founder doesn't answer or holds no key it can open with, or the pins
+/// can't be written.
+pub(crate) async fn pin_founded(
+    client: &mut Client,
+    pins: &Pins,
+    organization: &str,
+) -> Result<Option<Pin>, Failure> {
+    if !SealTo::direct(client) {
+        return Ok(None);
+    }
+    let pin = entry_pin(client).await?;
+    pins.set(organization, pin.clone())?;
+    Ok(Some(pin))
 }
 
 /// The pin an entry's own report gives.

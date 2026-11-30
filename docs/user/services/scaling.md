@@ -119,7 +119,12 @@ To bring services back:
    A server that answers within 10 seconds, however slowly, is deployed as usual. Before 0.4 a
    deploy skipped only a server with dropped large packets (from 0.3.8) or with Ployz stopped
    (from 0.3.12), and any other silence failed it with `Machine web-3 did not answer`. A skipped
-   server's replicas start on your other servers, and a service that
+   server's replicas start on your other servers. Each service whose replicas moved says so on its
+   row, as in `switched 1/1; web-3 skipped, copies started on web-1, any copy on web-3 still answers`,
+   and `--json` lists a `moved_off` warning naming the service, the skipped server and where its
+   replicas started. Before 0.4 the row read only `switched 1/1`. The next deploy that reaches
+   web-3 replaces the replica left there and takes the extra one off web-1, and that service's row
+   reads `switched 1/1, removed from 1 other server`. A service that
    references another, such as a cache running on a different server, no longer fails with
    `Dependency … failed its health gate`. Its proxy keeps sending requests to the replicas it
    knew, so the deploy doesn't wait for it to confirm the switch. Instead the replicas the switch

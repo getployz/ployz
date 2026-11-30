@@ -176,6 +176,17 @@ store_string!(
     RunnerId, "a runner ID of 1-64 letters, digits, - or _", is_id
 );
 mint_fresh!(EnvironmentId, RemovalId, DeploymentId);
+impl DeploymentId {
+    /// The W3C trace id every call of its Deploy carries, so each Server's spans of the
+    /// Deploy join one trace: its UUID as 32 lowercase hex digits.
+    #[must_use]
+    pub fn trace_id(&self) -> String {
+        uuid::Uuid::parse_str(&self.0)
+            .expect("a Deployment ID parses as a UUID")
+            .simple()
+            .to_string()
+    }
+}
 impl EnvironmentId {
     /// The UUID it is, which a value sealed for the Environment binds to.
     #[must_use]

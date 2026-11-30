@@ -40,7 +40,7 @@ pub(crate) async fn target_versions(
         .connect()
         .await?;
     MachineRpcClient::new(channel)
-        .list_machines(op::ListMachines::into_request(ListMachinesRequest {}).encode()?)
+        .list_machines(op::ListMachines::into_request(ListMachinesRequest::default()).encode()?)
         .await?
         .into_inner()
         .decode_response()?

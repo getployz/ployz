@@ -5,8 +5,8 @@ use ployz_core::{Hint, Namespace, RequestedServiceSpec, ServiceName};
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Needs, Probe, Ruled, consent, enforced, outdated, pin_tags, signable,
-    unpinnable,
+    Behind, Enforcing, Needs, Probe, Ruled, admit, consent, enforced, outdated, pin_tags, signable,
+    unclaimed, unpinnable,
 };
 use crate::image::PinError;
 
@@ -498,6 +498,37 @@ fn an_enforcing_server_without_signed_versions_is_named_to_upgrade() {
     );
 }
 
+/// A Server that doesn't answer, as one stopped, partitioned or still joining, doesn't
+/// hold up a deploy to the others: it is named, and checks the signature itself if a copy
+/// ever reaches it. One whose row says it can't check still refuses the deploy.
+#[test]
+fn a_server_that_doesnt_answer_holds_up_no_deploy_to_the_others() {
+    let signed = [ployz_core::SIGNED_VERSION_CAPABILITY];
+    let up = [
+        serving(server(1, Some(true), Some(9)), &signed),
+        serving(server(2, Some(true), Some(9)), &signed),
+        server(3, None, None),
+    ];
+    let Probe::Signing(enforcing) = enforced(&up, &BTreeMap::new(), SIGNED) else {
+        panic!("expected signing");
+    };
+    assert_eq!(enforcing.behind.unverified, ["machine-3"]);
+    assert_eq!(enforcing.machines.len(), 3);
+    admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap();
+    let mut down = server(3, None, None);
+    down.membership = ployz_core::MembershipObservation::Down;
+    assert!(unclaimed(&[down], SIGNED).is_empty());
+
+    let old = ["ployz.container.deploy-approval.v1"];
+    let mut behind = up;
+    behind[1] = serving(server(2, Some(true), Some(9)), &old);
+    let Probe::Signing(enforcing) = enforced(&behind, &BTreeMap::new(), SIGNED) else {
+        panic!("expected signing");
+    };
+    let refused = admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap_err();
+    assert_eq!(refused.report().code, ployz_core::RpcErrorCode::Unsupported);
+}
+
 /// The upgrade it names reaches the Cluster this deploy went to.
 #[test]
 fn the_upgrade_named_keeps_the_cluster_the_deploy_was_given() {
@@ -545,7 +576,7 @@ fn without_a_terminal_a_deploy_ships_only_named_images_and_never_forgets() {
         let root = crate::cli::command()
             .try_get_matches_from(["ployz", "deploy"].iter().chain(args))
             .unwrap();
-        super::without_terminal(
+        super::unasked_rerun(
             crate::handlers::leaf_matches(&root),
             crate::cli::Rerun::again(&root),
         )
@@ -562,28 +593,24 @@ fn without_a_terminal_a_deploy_ships_only_named_images_and_never_forgets() {
     assert_eq!(line(&["--no-prune", "--forget-older"]), None);
 }
 
-/// Without a terminal nothing is signed: the refusal says to run it at one.
+/// A run that can't ask signs nothing, and its refusal says why nothing asked.
 #[test]
 fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None),
         Some(deploying()),
-        |question, refusal, declined| crate::ui::confirm(question, || refusal, declined),
+        |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
     .unwrap_err();
     let rpc = error.report();
     assert_eq!(rpc.code, ployz_core::RpcErrorCode::ConfirmationRequired);
     assert!(
-        rpc.message.contains("Run it at a terminal"),
+        rpc.message.contains("there's no terminal to ask in"),
         "{}",
         rpc.message
     );
-    assert!(
-        rpc.message.ends_with("Nothing deployed."),
-        "{}",
-        rpc.message
-    );
+    assert!(rpc.message.contains("Nothing deployed."), "{}", rpc.message);
 }
 
 /// A silent deploy signs an edit only a Server with scoped keys and parent versions

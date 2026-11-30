@@ -1190,6 +1190,14 @@ pub enum DeployWarning {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
     },
+    /// `machine` was skipped, so `service`'s new copies started on `started_on`
+    /// instead. A copy `machine` already ran keeps running and answering beside them
+    /// until a Deploy that reaches `machine` removes it.
+    MovedOff {
+        service: QualifiedService,
+        machine: MachineName,
+        started_on: Vec<MachineName>,
+    },
     /// `service` runs in the Namespace, and neither the target nor the removals
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
@@ -1227,6 +1235,7 @@ impl DeployWarning {
             | Self::ImagePortMismatch { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::MovedOff { .. }
             | Self::NotInStore { .. } => None,
         }
     }
@@ -1251,6 +1260,7 @@ impl DeployWarning {
             | Self::LeftRunning { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::MovedOff { .. }
             | Self::NotInStore { .. } => None,
         }
     }
@@ -1332,6 +1342,19 @@ impl Display for DeployWarning {
             Self::NotInStore { service } => write!(
                 f,
                 "{service}: running, not in this environment; kept."
+            ),
+            Self::MovedOff {
+                service,
+                machine,
+                started_on,
+            } => write!(
+                f,
+                "{service}: {machine} was skipped, so its new copies started on {}. Any copy still on {machine} keeps answering until a deploy reaches {machine}.",
+                started_on
+                    .iter()
+                    .map(MachineName::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }

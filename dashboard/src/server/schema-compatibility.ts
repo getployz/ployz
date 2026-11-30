@@ -11,6 +11,10 @@ export class UnsupportedDatabaseSchema extends Data.TaggedError("UnsupportedData
   readonly message: string;
 }> {}
 
+export class PendingDatabaseMigrations extends Data.TaggedError("PendingDatabaseMigrations")<{
+  readonly message: string;
+}> {}
+
 /** A row of Drizzle's history. Older rows have no name. */
 type AppliedMigration = { readonly hash: string; readonly name?: string | null; readonly created_at?: string | number | null };
 
@@ -24,10 +28,13 @@ export const assertSchemaCompatible = Effect.fn("Database.assertSchemaCompatible
   databaseUrl,
   imageVersion,
   migrationsFolder = resolve("drizzle"),
+  requireApplied = false,
 }: {
   readonly databaseUrl: string;
   readonly imageVersion: string;
   readonly migrationsFolder?: string;
+  /** Also refuse a database missing any migration the image ships, as web and worker need every one of them. */
+  readonly requireApplied?: boolean;
 }) {
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000, query_timeout: 10_000 })),
@@ -65,6 +72,15 @@ export const assertSchemaCompatible = Effect.fn("Database.assertSchemaCompatible
   if (!applied.every(explained)) {
     return yield* new UnsupportedDatabaseSchema({
       message: `Ployz Cloud image ${imageVersion} does not ship all migrations recorded in drizzle.__drizzle_migrations. Use a newer Ployz Cloud image.`,
+    });
+  }
+  if (!requireApplied) return;
+  // Drizzle runs every shipped migration whose name its history lacks, so that is what is missing.
+  const appliedNames = new Set(applied.map(migration => migration.name));
+  const pending = shipped.filter(migration => !appliedNames.has(migration.name)).map(migration => migration.name);
+  if (pending.length > 0) {
+    return yield* new PendingDatabaseMigrations({
+      message: `The database is missing ${pending.length} migration${pending.length === 1 ? "" : "s"} that Ployz Cloud image ${imageVersion} needs: ${pending.join(", ")}. Run \`npm run db:migrate\` with this image, then start it again.`,
     });
   }
 });

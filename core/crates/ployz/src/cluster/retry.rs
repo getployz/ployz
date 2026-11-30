@@ -106,7 +106,7 @@ async fn drops(drops: usize) -> (Client, Record, Server) {
 
 async fn ask(client: &mut Client, pacing: impl Pacing) -> Result<MachineList, ConnectError> {
     client
-        .call::<op::ListMachines>(ListMachinesRequest {}, pacing)
+        .call::<op::ListMachines>(ListMachinesRequest::default(), pacing)
         .await
 }
 
@@ -155,7 +155,7 @@ async fn a_call_made_once_on_a_shared_client_is_never_sent_again() {
     let (client, record, server) = drops(1).await;
 
     let answer = client
-        .call_shared::<op::ListMachines>(ListMachinesRequest {}, Call::once())
+        .call_shared::<op::ListMachines>(ListMachinesRequest::default(), Call::once())
         .await;
 
     assert!(answer.is_err(), "{answer:?}");

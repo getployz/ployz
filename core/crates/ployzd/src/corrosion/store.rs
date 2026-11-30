@@ -2,11 +2,13 @@
 
 pub(super) mod crsql;
 mod decode;
+mod rows;
 pub(super) mod tombstone;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
     decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
 };
+pub(crate) use rows::{RowTable, TableChange, TableRows};
 use tombstone::Tombstone;
 
 use std::{
@@ -28,8 +30,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch, Error,
-    REFRESH_INTERVAL, Statement, Subscription, Wake, WatchPolicy,
+    ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch, Debounce,
+    Error, REFRESH_INTERVAL, Statement, Subscription, Wake, WatchPolicy,
 };
 use crate::machine::{LocalMachineBody, LocalMachineError, LocalMachineRecord, RecordOwner};
 
@@ -76,6 +78,7 @@ pub struct ReplicatedStore {
 pub(crate) struct RuntimeOverlay {
     pub(crate) running_builds: u32,
     pub(crate) pool_committable_bytes: Option<u64>,
+    pub(crate) storage: Option<ployz_core::StorageReading>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -262,6 +265,7 @@ pub(crate) fn publishable_machine(
             let mut machine = machine.clone();
             machine.runtime.running_builds = overlay.running_builds;
             machine.runtime.pool_committable_bytes = overlay.pool_committable_bytes;
+            machine.runtime.storage = overlay.storage;
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
@@ -927,7 +931,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT id, machine_id, container FROM containers ORDER BY id",
+                format!("{CONTAINERS_QUERY} ORDER BY id"),
                 [],
             ))
             .await?;
@@ -980,10 +984,7 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_container_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT id, machine_id, container FROM containers",
-                [],
-            ))
+            .subscribe(Statement::new(CONTAINERS_QUERY, []))
             .await
     }
 
@@ -1034,7 +1035,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT machine_id, name, volume FROM volumes ORDER BY machine_id, name",
+                format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
                 [],
             ))
             .await?;
@@ -1488,7 +1489,7 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT hostname, body FROM certificates ORDER BY hostname",
+                format!("{CERTIFICATES_QUERY} ORDER BY hostname"),
                 [],
             ))
             .await?;
@@ -1536,63 +1537,96 @@ impl ReplicatedStore {
 
     pub(crate) async fn subscribe_certificate_changes(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new(
-                "SELECT hostname, body FROM certificates",
-                [],
-            ))
+            .subscribe(Statement::new(CERTIFICATES_QUERY, []))
             .await
     }
 
-    /// Wake when any replicated observation table changes.
+    /// Wake with the table to re-read when one of Runtime Watch's tables changes, after a
+    /// quiet window, on each table's refresh tick, and after a dropped subscription reopens.
     ///
-    /// The Corrosion `Change` payload is discarded; callers re-read the store. A
-    /// subscription that ends or stalls after the first opening is reopened in place, and
-    /// the reopening wakes the caller, so the stream itself does not fail.
+    /// The Corrosion `Change` payload is discarded; callers re-read the named table.
     ///
     /// # Errors
     ///
-    /// Returns if the subscriptions cannot be opened the first time.
+    /// Returns if the subscriptions cannot be opened the first time. After that a
+    /// subscription that ends or stalls is reopened in place, and the reopening wakes the
+    /// caller, so the stream itself does not fail.
     pub(crate) async fn subscribe_runtime_watch_changes(
         &self,
-    ) -> Result<impl Stream<Item = Result<(), Error>> + Send + use<>, Error> {
-        let store = self.clone();
-        let mut changes = ChangeWatch::new(
-            "Runtime Watch",
-            move || {
-                let store = store.clone();
-                async move { store.runtime_watch_subscriptions().await }
-            },
-            WatchPolicy {
-                debounce: None,
-                refresh: REFRESH_INTERVAL,
-                retry: RUNTIME_WATCH_RETRY,
-            },
-            CancellationToken::new(),
-        );
-        changes.connect().await?;
-        Ok(futures_util::stream::unfold(changes, |mut changes| async {
-            match changes.next().await {
-                Wake::Changed | Wake::Tick => Some((Ok(()), changes)),
-                Wake::Shutdown => None,
-            }
-        }))
+    ) -> Result<impl Stream<Item = Result<RuntimeTable, Error>> + Send + use<>, Error> {
+        let mut tables = Vec::new();
+        for table in RuntimeTable::ALL {
+            let store = self.clone();
+            let mut changes = ChangeWatch::new(
+                table.watch_name(),
+                move || {
+                    let store = store.clone();
+                    async move { Ok(vec![store.subscribe_runtime_table(table).await?]) }
+                },
+                WatchPolicy {
+                    debounce: Some(Debounce {
+                        quiet: RUNTIME_WATCH_QUIET,
+                        limit: RUNTIME_WATCH_DEBOUNCE_LIMIT,
+                        settle_snapshots: true,
+                    }),
+                    refresh: REFRESH_INTERVAL,
+                    retry: RUNTIME_WATCH_RETRY,
+                },
+                CancellationToken::new(),
+            );
+            changes.connect().await?;
+            tables.push(Box::pin(futures_util::stream::unfold(
+                changes,
+                move |mut changes| async move {
+                    match changes.next().await {
+                        Wake::Changed | Wake::Tick => Some((Ok(table), changes)),
+                        Wake::Shutdown => None,
+                    }
+                },
+            )));
+        }
+        Ok(futures_util::stream::select_all(tables))
     }
 
-    async fn runtime_watch_subscriptions(&self) -> Result<Vec<Subscription>, Error> {
-        Ok(vec![
-            self.subscribe_machine_changes().await?,
-            self.subscribe_container_changes().await?,
-            self.api
-                .subscribe(Statement::new(
-                    "SELECT machine_id, name, volume FROM volumes",
-                    [],
-                ))
-                .await?,
-            self.subscribe_certificate_changes().await?,
-            self.api
-                .subscribe(Statement::new("SELECT key, value FROM cluster", []))
-                .await?,
-        ])
+    async fn subscribe_runtime_table(&self, table: RuntimeTable) -> Result<Subscription, Error> {
+        match table {
+            RuntimeTable::Machines => self.subscribe_machine_changes().await,
+            RuntimeTable::Containers => self.subscribe_container_changes().await,
+            RuntimeTable::Volumes => self.api.subscribe(Statement::new(VOLUMES_QUERY, [])).await,
+            RuntimeTable::Certificates => self.subscribe_certificate_changes().await,
+        }
+    }
+}
+
+/// Quiet window after a Runtime Watch table changes before it is re-read, as Ingress waits.
+const RUNTIME_WATCH_QUIET: Duration = Duration::from_millis(50);
+/// Longest a steady stream of changes defers a Runtime Watch re-read.
+const RUNTIME_WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_secs(2);
+
+/// A replicated table Runtime Watch assembles its frames from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RuntimeTable {
+    Machines,
+    Containers,
+    Volumes,
+    Certificates,
+}
+
+impl RuntimeTable {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Machines,
+        Self::Containers,
+        Self::Volumes,
+        Self::Certificates,
+    ];
+
+    fn watch_name(self) -> &'static str {
+        match self {
+            Self::Machines => "Runtime Watch machines",
+            Self::Containers => "Runtime Watch containers",
+            Self::Volumes => "Runtime Watch volumes",
+            Self::Certificates => "Runtime Watch certificates",
+        }
     }
 }
 
@@ -1690,6 +1724,11 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
         ],
     )
 }
+
+/// Every row of an observation table, as its base read and its subscriptions select it.
+const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
+const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
 const SERVICE_INGRESS_ROUTES: &str =

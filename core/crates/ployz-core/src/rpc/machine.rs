@@ -240,8 +240,28 @@ pub struct ConfirmJoinRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct JoinConfirmed {}
 
+/// Whether a Machine listing carries the enrollment snapshot. A daemon that predates the
+/// choice ignores it and always sends the snapshot.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ListMachinesRequest {}
+#[serde(rename_all = "snake_case")]
+pub enum ListedEnrollment {
+    #[default]
+    Included,
+    Omitted,
+}
+
+impl ListedEnrollment {
+    fn is_included(&self) -> bool {
+        *self == Self::Included
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ListMachinesRequest {
+    /// Whether the answer carries the enrollment snapshot; see [`ListedEnrollment`].
+    #[serde(default, skip_serializing_if = "ListedEnrollment::is_included")]
+    pub enrollment: ListedEnrollment,
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeWatchRequest {}

@@ -107,5 +107,7 @@ declare module "@tanstack/react-router" {
     secret?: boolean;
     /** The rail place the page belongs to. A page without one is a panel over the canvas, so it is Architecture. */
     section?: DashboardSection;
+    /** The page stands alone, without the rail, top bar or agent: first-run setup. */
+    bare?: boolean;
   }
 }
