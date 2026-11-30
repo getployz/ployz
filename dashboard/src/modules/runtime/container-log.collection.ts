@@ -3,30 +3,17 @@ import { Schema } from "effect";
 import type { LogRecord } from "@ployz/sdk";
 
 const timestamp = Schema.String.check(Schema.isPattern(/^-?\d+$/));
-const source = {
+export const containerLogRowSchema = Schema.Struct({
   id: Schema.String,
   timestamp: timestamp,
   machineId: Schema.String,
   machineName: Schema.String,
   containerId: Schema.String,
   serviceName: Schema.String,
-};
-export const containerLogLineSchema = Schema.Struct({
-  kind: Schema.Literal("line"),
-  ...source,
   channel: Schema.Literals(["stdout", "stderr"]),
   level: Schema.Literals(["error", "warn", "info", "debug"]),
   message: Schema.String,
 });
-/** A line the reader couldn't check for Sealed values; `timestamp` is where it starts. */
-export const containerLogGapSchema = Schema.Struct({
-  kind: Schema.Literal("gap"),
-  ...source,
-  until: timestamp,
-  reason: Schema.Literal("hidden"),
-});
-export const containerLogRowSchema = Schema.Union([containerLogLineSchema, containerLogGapSchema]);
-export type ContainerLogLine = typeof containerLogLineSchema.Type;
 export type ContainerLogRow = typeof containerLogRowSchema.Type;
 const why = { message: Schema.String, code: Schema.optionalKey(Schema.String), capability: Schema.optionalKey(Schema.String) };
 export const logSourceErrorSchema = Schema.Struct({
@@ -44,16 +31,14 @@ export const containerLogPageSchema = Schema.Struct({
   rows: Schema.Array(containerLogRowSchema), failures: Schema.Array(missingServerSchema), cursor: Schema.NullOr(Schema.String),
 });
 
-/** A line the reader couldn't check for Sealed values arrives as a gap of its own, without its text. */
 export function projectContainerLog(record: LogRecord): ContainerLogRow {
   if (record.source.origin.origin !== "service" || record.channel === "error") throw new Error("Expected container output");
-  const source = {
+  return {
     id: record.id, timestamp: record.timestamp_nanos,
     machineId: record.source.machine_id, machineName: record.source.machine_name,
     containerId: record.source.origin.container_id, serviceName: record.source.origin.service_name,
+    channel: record.channel, level: record.level, message: record.message,
   };
-  if (record.text === "hidden") return { kind: "gap", ...source, until: record.timestamp_nanos, reason: "hidden" };
-  return { kind: "line", ...source, channel: record.channel, level: record.level, message: record.message };
 }
 
 export type ContainerLogs = Collection<ContainerLogRow, string>;
@@ -97,7 +82,7 @@ export function trimContainerLogs(collection: ContainerLogs, limit = LIVE_LOG_LI
 export function restartContainerLogs(collection: ContainerLogs, waiting: readonly ContainerLogRow[]) {
   const from = waiting.reduce<bigint | null>((min, row) => (min === null || BigInt(row.timestamp) < min ? BigInt(row.timestamp) : min), null);
   const waitingGroups = byGroup([...new Map(waiting.filter(row => !collection.has(row.id)).map(row => [row.id, row])).values()]);
-  const shown = byGroup([...collection.values()].filter(row => from !== null && BigInt(row.timestamp) >= from && row.kind === "line"));
+  const shown = byGroup([...collection.values()].filter(row => from !== null && BigInt(row.timestamp) >= from));
   const dropped = [...collection.values()].filter(row => from === null || BigInt(row.timestamp) < from).map(row => row.id);
   const landing: ContainerLogRow[] = [];
   for (const [key, rows] of waitingGroups) {
@@ -116,8 +101,8 @@ export function restartContainerLogs(collection: ContainerLogs, waiting: readonl
  */
 export function mergeContainerHistory(collection: ContainerLogs, rows: readonly ContainerLogRow[], stored: Set<string>) {
   const page = new Set(rows.map(row => row.id));
-  const groups = new Set(rows.filter(row => row.kind === "line").map(group));
-  const replaced = [...collection.values()].filter(row => row.kind === "line" && !page.has(row.id) && !stored.has(group(row)) && groups.has(group(row))).map(row => row.id);
+  const groups = new Set(rows.map(group));
+  const replaced = [...collection.values()].filter(row => !page.has(row.id) && !stored.has(group(row)) && groups.has(group(row))).map(row => row.id);
   if (replaced.length) collection.delete(replaced);
   for (const key of groups) stored.add(key);
   const fresh = new Map(rows.filter(row => !collection.has(row.id)).map(row => [row.id, row]));

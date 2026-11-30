@@ -17,11 +17,6 @@ impl Frames {
             .await;
     }
 
-    async fn err(&self, timestamp: i64, text: &str) {
-        self.send(frame(timestamp, LogBody::Stderr(text.as_bytes().to_vec())))
-            .await;
-    }
-
     async fn send(&self, payload: OpaquePayload) {
         self.0.send(Ok(payload)).await.unwrap();
     }
@@ -36,6 +31,8 @@ struct Fake {
     session: Session,
     names: SealedNames,
     answer: Answer,
+    /// How many env reads still fail before the Machine answers them.
+    env_failures: Arc<std::sync::atomic::AtomicUsize>,
     _server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 }
 
@@ -52,10 +49,17 @@ async fn fake<const STREAMS: usize>(env: Option<&str>) -> (Fake, [Frames; STREAM
     let receivers = Arc::new(std::sync::Mutex::new(receivers));
     let container = running_on(&machine('a', "one"), '1');
     let env = env.map(|value| BTreeMap::from([("TOKEN".to_owned(), value.to_owned())]));
+    let env_failures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failing = Arc::clone(&env_failures);
     let (client, server) = rpc_routes(
         move |rpc: tonic::Request<OpaquePayload>| {
             let container = container.clone();
-            let env = env.clone();
+            let failed = failing
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok();
+            let env = env.clone().filter(|_| !failed);
             async move {
                 #[expect(
                     clippy::wildcard_enum_match_arm,
@@ -107,7 +111,7 @@ async fn fake<const STREAMS: usize>(env: Option<&str>) -> (Fake, [Frames; STREAM
             let read = feed.begin();
             match answered.lock().unwrap().clone() {
                 Ok(names) => read.done(names),
-                Err(()) => read.failed(),
+                Err(()) => drop(read),
             }
         }
     });
@@ -115,6 +119,7 @@ async fn fake<const STREAMS: usize>(env: Option<&str>) -> (Fake, [Frames; STREAM
         session,
         names,
         answer,
+        env_failures,
         _server: server,
     };
     (fake, senders)
@@ -167,22 +172,17 @@ async fn live(fake: &Fake) -> ScrubbedLogStream {
         .unwrap()
 }
 
-async fn shown(reader: &ScrubbedLogStream) -> Vec<LogLine> {
-    let mut lines = Vec::new();
+async fn shown(reader: &ScrubbedLogStream) -> String {
+    let mut lines = String::new();
     while let Some(record) = reader.next().await.unwrap() {
-        lines.push(record.line);
+        lines.push_str(&record.message);
     }
     lines
 }
 
-fn messages(lines: &[LogLine]) -> String {
-    lines
-        .iter()
-        .map(|line| match line {
-            LogLine::Shown { message, .. } => message.as_str(),
-            LogLine::Hidden => "<hidden>",
-        })
-        .collect()
+/// The next record's message, which the test expects to arrive.
+async fn next(reader: &ScrubbedLogStream) -> String {
+    reader.next().await.unwrap().unwrap().message
 }
 
 #[tokio::test(start_paused = true)]
@@ -190,22 +190,14 @@ async fn a_name_sealed_mid_stream_is_scrubbed_from_then_on() {
     let (fake, [frames]) = fake(Some(VALUE)).await;
     let reader = live(&fake).await;
     frames.line(1, &format!("before {VALUE}\n")).await;
-    let Some(LiveLogRecord {
-        line: LogLine::Shown { message, .. },
-        ..
-    }) = reader.next().await.unwrap()
-    else {
-        panic!("the first line was not shown");
-    };
-    assert_eq!(message, format!("before {VALUE}\n"));
+    assert_eq!(next(&reader).await, format!("before {VALUE}\n"));
 
     *fake.answer.lock().unwrap() = Ok(sealed("TOKEN"));
     fake.names.begin().done(sealed("TOKEN"));
     frames.line(2, &format!("after {VALUE}\n")).await;
     drop(frames);
 
-    let lines = shown(&reader).await;
-    assert_eq!(messages(&lines), "after [secret TOKEN]\n");
+    assert_eq!(shown(&reader).await, "after [secret TOKEN]\n");
 }
 
 #[tokio::test(start_paused = true)]
@@ -227,7 +219,7 @@ async fn a_value_split_across_frames_is_scrubbed() {
     drop(second);
     let after = shown(&reopened).await;
 
-    let joined = messages(&before) + &messages(&after);
+    let joined = before + &after;
     assert_eq!(
         joined,
         "pass [secret TOKEN] ok\nkey=[secret TOKEN]key=[secret TOKEN]\n"
@@ -239,152 +231,54 @@ async fn a_value_split_across_frames_is_scrubbed() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn unreadable_names_or_env_hide_the_lines() {
-    let (names_failed, [frames]) = fake(Some(VALUE)).await;
-    *names_failed.answer.lock().unwrap() = Err(());
-    let reader = live(&names_failed).await;
+async fn lines_show_with_every_env_value_masked_until_a_names_read_lands() {
+    let (fake, [frames]) = fake(Some(VALUE)).await;
+    *fake.answer.lock().unwrap() = Err(());
+    let reader = live(&fake).await;
     frames.line(1, &format!("live {VALUE}\n")).await;
-    drop(frames);
-    assert!(matches!(shown(&reader).await.as_slice(), [LogLine::Hidden]));
+    assert_eq!(next(&reader).await, "live [secret TOKEN]\n");
 
-    let (env_unreadable, [frames]) = fake(None).await;
-    *env_unreadable.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    let reader = live(&env_unreadable).await;
-    frames.line(1, &format!("first {VALUE}\n")).await;
+    *fake.answer.lock().unwrap() = Ok(Some(BTreeSet::new()));
+    fake.names.begin().done(Some(BTreeSet::new()));
+    frames.line(2, &format!("plain {VALUE}\n")).await;
     drop(frames);
-    assert!(matches!(shown(&reader).await.as_slice(), [LogLine::Hidden]));
+    assert_eq!(shown(&reader).await, format!("plain {VALUE}\n"));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_names_read_after_a_failure_shows_lines_again() {
+async fn a_failed_names_read_keeps_the_names_already_read() {
     let (fake, [frames]) = fake(Some(VALUE)).await;
-    *fake.answer.lock().unwrap() = Err(());
+    *fake.answer.lock().unwrap() = Ok(sealed("TOKEN"));
     let reader = live(&fake).await;
     frames.line(1, &format!("before {VALUE}\n")).await;
-    let first = reader.next().await.unwrap().map(|record| record.line);
-    assert!(matches!(first, Some(LogLine::Hidden)), "{first:?}");
+    assert_eq!(next(&reader).await, "before [secret TOKEN]\n");
 
-    *fake.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    fake.names.begin().done(sealed("TOKEN"));
-    frames
-        .line(2, "the first line after a failed read is veiled\n")
-        .await;
-    frames.line(3, &format!("after {VALUE}\n")).await;
+    *fake.answer.lock().unwrap() = Err(());
+    drop(fake.names.begin());
+    frames.line(2, &format!("after {VALUE}\n")).await;
     drop(frames);
-    assert_eq!(messages(&shown(&reader).await), "after [secret TOKEN]\n");
-}
-
-/// The next record's line, which the test expects to arrive.
-async fn next(reader: &ScrubbedLogStream) -> LogLine {
-    reader.next().await.unwrap().unwrap().line
+    assert_eq!(shown(&reader).await, "after [secret TOKEN]\n");
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_value_begun_in_a_hidden_frame_at_stream_start_stays_hidden() {
-    let (head, tail) = VALUE.split_at(10);
-    let (started, [frames]) = fake(Some(VALUE)).await;
-    *started.answer.lock().unwrap() = Err(());
-    let reader = live(&started).await;
-    frames.line(1, &format!("start TOKEN={head}")).await;
-    assert!(matches!(next(&reader).await, LogLine::Hidden));
-    *started.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    started.names.begin().done(sealed("TOKEN"));
-    frames.line(2, &format!("{tail}\n")).await;
-    frames.line(3, "the line the veil ends in\n").await;
-    frames.line(4, &format!("after {VALUE}\n")).await;
-    drop(frames);
-    let joined = messages(&shown(&reader).await);
-    assert_eq!(joined, "after [secret TOKEN]\n");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_value_begun_in_a_hidden_frame_after_a_failed_read_stays_hidden() {
-    let (head, tail) = VALUE.split_at(10);
-    let (recovered, [frames]) = fake(Some(VALUE)).await;
-    *recovered.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    let reader = live(&recovered).await;
-    frames.line(1, "before\n").await;
-    assert_eq!(messages(&[next(&reader).await]), "before\n");
-    *recovered.answer.lock().unwrap() = Err(());
-    recovered.names.begin().failed();
-    frames.line(2, &format!("TOKEN={head}")).await;
-    assert!(matches!(next(&reader).await, LogLine::Hidden));
-    *recovered.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    recovered.names.begin().done(sealed("TOKEN"));
-    frames.line(3, &format!("{tail}\n")).await;
-    frames.line(4, "the line the veil ends in\n").await;
-    frames.line(5, "later\n").await;
-    drop(frames);
-    let joined = messages(&shown(&reader).await);
-    assert_eq!(joined, "later\n");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_hidden_frame_on_one_channel_keeps_the_other_channel_scrubbing() {
-    let (head, tail) = VALUE.split_at(10);
+async fn an_env_read_that_failed_is_asked_again_once_the_stream_opens() {
     let (fake, [frames]) = fake(Some(VALUE)).await;
     *fake.answer.lock().unwrap() = Ok(sealed("TOKEN"));
+    fake.env_failures.store(1, Ordering::SeqCst);
     let reader = live(&fake).await;
-    frames.err(1, &format!("err {head}")).await;
-    frames.line(2, "out\n").await;
-    assert_eq!(messages(&[next(&reader).await]), "out\n");
-    *fake.answer.lock().unwrap() = Err(());
-    fake.names.begin().failed();
-    frames.line(3, "gone\n").await;
-    assert!(matches!(next(&reader).await, LogLine::Hidden));
+    frames.line(1, &format!("first {VALUE}\n")).await;
+    drop(frames);
+    assert_eq!(shown(&reader).await, "first [secret TOKEN]\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lines_show_when_the_env_cannot_be_read() {
+    let (fake, [frames]) = fake(None).await;
     *fake.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    fake.names.begin().done(sealed("TOKEN"));
-    frames.err(4, &format!("{tail} done\n")).await;
+    let reader = live(&fake).await;
+    frames.line(1, "listening on :80\n").await;
     drop(frames);
-    let joined = messages(&shown(&reader).await);
-    assert_eq!(joined, "err [secret TOKEN] done\n");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_multiline_value_begun_in_the_veil_stays_hidden() {
-    let value = "abcde\nfghij\nklmno";
-    let (recovered, [frames]) = fake(Some(value)).await;
-    *recovered.answer.lock().unwrap() = Err(());
-    let reader = live(&recovered).await;
-    frames.line(1, "hidden\n").await;
-    assert!(matches!(next(&reader).await, LogLine::Hidden));
-    *recovered.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    recovered.names.begin().done(sealed("TOKEN"));
-    frames
-        .line(2, &format!("{}{value}\n", "x".repeat(18)))
-        .await;
-    frames.line(3, "later\n").await;
-    drop(frames);
-    let joined = messages(&shown(&reader).await);
-    assert!(
-        !joined.contains("fghij") && !joined.contains("klmno"),
-        "{joined:?}"
-    );
-    assert_eq!(joined, "later\n");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_multiline_value_begun_in_the_veil_and_ending_in_the_next_frame_stays_hidden() {
-    let value = "abcde\nfghij\nklmno";
-    let (recovered, [frames]) = fake(Some(value)).await;
-    *recovered.answer.lock().unwrap() = Err(());
-    let reader = live(&recovered).await;
-    frames.line(1, "hidden\n").await;
-    assert!(matches!(next(&reader).await, LogLine::Hidden));
-    *recovered.answer.lock().unwrap() = Ok(sealed("TOKEN"));
-    recovered.names.begin().done(sealed("TOKEN"));
-    frames
-        .line(2, &format!("{}abcde\nfg", "x".repeat(18)))
-        .await;
-    frames.line(3, "hij\nklmno\n").await;
-    frames.line(4, "later\n").await;
-    drop(frames);
-    let joined = messages(&shown(&reader).await);
-    assert!(
-        !joined.contains("fghij") && !joined.contains("klmno"),
-        "{joined:?}"
-    );
-    assert_eq!(joined, "later\n");
+    assert_eq!(shown(&reader).await, "listening on :80\n");
 }
 
 #[tokio::test(start_paused = true)]
@@ -421,6 +315,5 @@ fn names_say_which_env_values_are_sealed() {
     assert_eq!(scrubbed(&only), "[secret TOKEN] second-plain-value");
     assert_eq!(scrubbed(&Names::held(None)), "[secret TOKEN] [secret MODE]");
     assert_eq!(scrubbed(&Names::held(Some(&BTreeSet::new()))), text);
-    assert_eq!(scrubbed(&Names::Unread), text);
-    assert_eq!(scrubbed(&Names::Failed), text);
+    assert_eq!(scrubbed(&Names::Unread), "[secret TOKEN] [secret MODE]");
 }

@@ -1,9 +1,9 @@
 import { createCollection, localOnlyCollectionOptions } from "@tanstack/react-db";
 import { expect, it } from "vitest";
-import { appendContainerLogs, mergeContainerHistory, restartContainerLogs, trimContainerLogs, type ContainerLogLine, type ContainerLogRow } from "./container-log.collection";
+import { appendContainerLogs, mergeContainerHistory, restartContainerLogs, trimContainerLogs, type ContainerLogRow } from "./container-log.collection";
 
-const row = (containerId: string, timestamp: string, ordinal = 0, origin = "live"): ContainerLogLine => ({
-  kind: "line", id: `${origin}/server/${containerId}/${timestamp}/${ordinal}`, timestamp,
+const row = (containerId: string, timestamp: string, ordinal = 0, origin = "live"): ContainerLogRow => ({
+  id: `${origin}/server/${containerId}/${timestamp}/${ordinal}`, timestamp,
   machineId: "server", machineName: "Server", containerId, serviceName: "api", channel: "stdout", level: "info", message: "same message",
 });
 

@@ -172,9 +172,10 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
   variable you seal while you watch is scrubbed from the next lines on. A variable whose `${{ … }}`
   reads a Sealed value is scrubbed whole too; one that reads only plain values shows as it is. A container a deploy
   removed is still checked against the variables it ran with, which its server kept beside its
-  logs. Lines it couldn't check, say because your servers couldn't read the service's variables,
-  show as **Hidden: couldn’t check these lines for Sealed values.** When a server fails, the
-  banner says **Container logs are unavailable.** instead of quoting the server's error.
+  logs. The server replaces the Sealed values it holds before a line leaves it, so lines always
+  show: if Cloud can't read which variables are Sealed yet, it replaces every variable's value
+  until it can. When a server fails, the banner says **Container logs are unavailable.** instead
+  of quoting the server's error.
 - **A server that doesn't answer is named** in a banner above the log, and the other servers'
   lines still show.
 - **A server on an older Ployz shows no logs.** The page says **Upgrade web-1 to see its logs**

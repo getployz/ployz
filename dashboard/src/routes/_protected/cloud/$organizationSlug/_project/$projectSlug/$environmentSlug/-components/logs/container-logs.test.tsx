@@ -14,7 +14,7 @@ const withHistoryOff = (history: (url: string, init: RequestInit) => Promise<Res
   url.includes("log-history-status") ? Promise.resolve(Response.json({ history: false, machines: [] })) : history(url, init);
 const bodyOf = (init: RequestInit | undefined) => JSON.parse(String(init?.body)) as { cursor?: string; before?: string };
 const cursorOf = (init: RequestInit | undefined) => bodyOf(init).cursor;
-const line = { kind: "line", id: "m/c/100/0", timestamp: "100", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: "hello" } as const;
+const line = { id: "m/c/100/0", timestamp: "100", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: "hello" } as const;
 
 it("retains logs and exhausted history across navigation, and reconnects only on failure", async () => {
   const sources: FakeEventSource[] = [];
@@ -249,7 +249,7 @@ it("offers a service or server filter only once there is more than one to pick",
   const selection = { organizationSlug: "acme", environmentSlug: "varying" };
   const stream = getContainerLogStream(selection, { queryClient: client, sessionId: "session", userId: "user" });
   const line = (id: string, serviceName: string, machineName: string, message: string) => new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-    kind: "line", id, timestamp: id, machineId: machineName, machineName, containerId: serviceName, serviceName, channel: "stdout", level: "info", message,
+    id, timestamp: id, machineId: machineName, machineName, containerId: serviceName, serviceName, channel: "stdout", level: "info", message,
   } }) });
   try {
     render(<QueryClientProvider client={client}><DbProvider client={getDbClient(client)}><RouterContextProvider router={router}>
@@ -284,7 +284,7 @@ it("tags a line with its container only when a service has more than one, as a D
   expect([old, worker].map(sourceTag([old, worker], {}))).toEqual(["api", "worker"]);
 });
 
-it("shows an old Deployment's stored lines with their hidden stretches and missing servers, pages on scroll up, and filters by level", async () => {
+it("shows an old Deployment's stored lines and missing servers, pages on scroll up, and filters by level", async () => {
   // jsdom lays nothing out; give the log a height so its virtual rows render.
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, top: 0, left: 0, right: 800, bottom: 2_000, width: 800, height: 2_000, toJSON: () => ({}) });
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(2_000);
@@ -296,10 +296,10 @@ it("shows an old Deployment's stored lines with their hidden stretches and missi
   }
   vi.stubGlobal("EventSource", FakeEventSource);
   const line = (timestamp: string, level: string, message: string) => ({
-    kind: "line", id: `store/hel-1/c/${timestamp}/0`, timestamp, machineId: "hel-1", machineName: "hel-1", containerId: "c", serviceName: "api", channel: "stderr", level, message,
+    id: `store/hel-1/c/${timestamp}/0`, timestamp, machineId: "hel-1", machineName: "hel-1", containerId: "c", serviceName: "api", channel: "stderr", level, message,
   });
   const fetchHistory = vi.fn(async (_url: string, init: RequestInit) => Response.json(cursorOf(init) !== undefined ? { rows: [line("10", "error", "boom")], failures: [], cursor: null } : {
-    rows: [line("50", "info", "listening"), line("60", "warn", "slow query"), { kind: "gap", id: "hel-1/c/gap/40", timestamp: "40", until: "45", machineId: "hel-1", machineName: "hel-1", containerId: "c", serviceName: "api", reason: "hidden" }],
+    rows: [line("50", "info", "listening"), line("60", "warn", "slow query")],
     failures: [{ machineId: "fsn-1", machineName: "fsn-1", message: "Its log service isn’t running." }],
     cursor: "page-2",
   }));
@@ -321,7 +321,6 @@ it("shows an old Deployment's stored lines with their hidden stretches and missi
     // Its containers are gone, so the live tail is empty and Cloud's history answers.
     await act(async () => source.dispatchEvent(new Event("live")));
     await waitFor(() => expect(screen.getByText("slow query")).toBeTruthy());
-    expect(screen.getByText("Hidden: couldn’t check these lines for Sealed values.")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("fsn-1: Its log service isn’t running.");
     expect(screen.queryByText("boom")).toBeNull();
     fireEvent.wheel(screen.getByLabelText("Container logs"), { deltaY: -100 });
@@ -333,7 +332,6 @@ it("shows an old Deployment's stored lines with their hidden stretches and missi
     expect(screen.getByText("boom")).toBeTruthy();
     expect(screen.queryByText("listening")).toBeNull();
     expect(screen.queryByText("slow query")).toBeNull();
-    expect(screen.queryByText("Hidden: couldn’t check these lines for Sealed values.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "warn" }));
     expect(screen.getByText("slow query")).toBeTruthy();
   } finally {

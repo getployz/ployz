@@ -28,9 +28,6 @@ const LOG_HISTORY_DOCS = docsUrl("/docs/self-hosting");
 
 const LEVELS = ["error", "warn", "info", "debug"] as const;
 const levelTone = { error: "text-destructive", warn: "text-warning", info: null, debug: "text-muted-foreground" } as const;
-const gapReasons = {
-  hidden: "Hidden: couldn’t check these lines for Sealed values.",
-} as const;
 
 export function ContainerLogs({ selection }: { selection: ContainerLogSelection }) {
   const scope = useCollectionScope();
@@ -65,9 +62,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     if (historyOn) stream.focus(service);
   }, [stream, historyOn, service]);
   const [levels, setLevels] = useState<readonly string[]>([]);
-  // A gap is about every line, so it hides only behind a filter on what lines say.
-  const matches = (row: ContainerLogRow) => row.kind === "gap" ? !search && !levels.length
-    : (!levels.length || levels.includes(row.level)) && row.message.toLowerCase().includes(search.toLowerCase());
+  const matches = (row: ContainerLogRow) => (!levels.length || levels.includes(row.level)) && row.message.toLowerCase().includes(search.toLowerCase());
   const rows = loaded.filter(row => (!machine || row.machineId === machine) && (!service || row.serviceName === service) && matches(row)).sort(compareLogRows);
   const failures = [...Object.entries(missing.live).flatMap(([machineId, { machineName, failed }]) =>
     Object.values(failed).map(reason => ({ machineId, machineName, ...reason }))), ...missing.history];
@@ -169,12 +164,6 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
             {virtual.getVirtualItems().map(item => {
               const row = rows[item.index];
               if (!row) return null;
-              if (row.kind === "gap") {
-                return <div key={item.key} ref={virtual.measureElement} data-index={item.index} role="note" className="absolute left-0 top-0 flex w-full gap-3 px-1 leading-6 text-muted-foreground italic max-sm:flex-col max-sm:gap-0" style={{ transform: `translateY(${item.start}px)` }}>
-                  <time className={cn("shrink-0 max-sm:w-auto", LOG_TIME_COLUMN.container)}>{timestamp(new Date(Number(BigInt(row.timestamp) / 1_000_000n)))}</time>
-                  <span className="min-w-0 flex-1">{tag(row) ? <span className="mr-3">{tag(row)}</span> : null}{gapReasons[row.reason]}</span>
-                </div>;
-              }
               // A phone stacks the time over its line, which keeps the width.
               return <div key={item.key} ref={virtual.measureElement} data-index={item.index} className="absolute left-0 top-0 flex w-full gap-3 px-1 leading-6 max-sm:flex-col max-sm:gap-0" style={{ transform: `translateY(${item.start}px)` }}>
                 <time className={cn("shrink-0 text-muted-foreground max-sm:w-auto", LOG_TIME_COLUMN.container)}>{timestamp(new Date(Number(BigInt(row.timestamp) / 1_000_000n)))}</time>

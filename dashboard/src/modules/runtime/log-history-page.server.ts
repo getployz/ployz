@@ -7,7 +7,7 @@ import { authorizeRequest } from "#/modules/organization/access.server";
 import { organizationSlugSchema } from "#/modules/organization/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden } from "#/server/public-error";
-import type { ContainerLogLine } from "./container-log.collection";
+import type { ContainerLogRow } from "./container-log.collection";
 import { type LogSearch, logSearchSchema, resolveLogFilter } from "./container-logs.server";
 import { type ClickhouseEndpoint, clickhouseEndpoint } from "#/modules/observe-store/clickhouse.server";
 import { type LogHistoryRow, type LogHistoryScope, logHistoryCursor, readLogHistory, readLogServices } from "./log-history.server";
@@ -29,9 +29,9 @@ export type LogHistoryRequest = typeof logHistorySchema.Type;
 
 export const historyStatusSchema = Schema.Struct({ organizationSlug: organizationSlugSchema });
 
-export function projectHistoryRow(row: LogHistoryRow, machineName: string): ContainerLogLine {
+export function projectHistoryRow(row: LogHistoryRow, machineName: string): ContainerLogRow {
   return {
-    kind: "line", id: `${row.machineId}/${row.containerId}/${row.timestamp}/h${row.hash}`, timestamp: row.timestamp,
+    id: `${row.machineId}/${row.containerId}/${row.timestamp}/h${row.hash}`, timestamp: row.timestamp,
     machineId: row.machineId, machineName, containerId: row.containerId, serviceName: row.serviceName,
     channel: row.stream, level: logLevel(row.message), message: row.message,
   };

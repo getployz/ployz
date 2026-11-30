@@ -15,7 +15,7 @@ use std::{
 use ployz::{
     connect::{Client, SystemConnector, connect_selected_with},
     context::{Connection, ConnectionSource, SelectedConnections},
-    sdk::{self, ContainerLogInput, LogLine, SealedNames},
+    sdk::{self, ContainerLogInput, SealedNames},
 };
 use ployz_core::{
     ContainerLocator, ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId, Drain,
@@ -235,10 +235,7 @@ async fn logs_stream_the_fixture_lines_and_honor_tail() {
             .unwrap();
         let mut lines = Vec::new();
         while let Some(record) = stream.next().await.unwrap() {
-            let LogLine::Shown { message, .. } = record.line else {
-                panic!("a fixture line was hidden");
-            };
-            lines.push(message);
+            lines.push(record.message);
         }
         assert_eq!(lines, wanted);
     }
