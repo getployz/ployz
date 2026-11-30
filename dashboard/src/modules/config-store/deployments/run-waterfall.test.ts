@@ -44,6 +44,24 @@ describe("run waterfall", () => {
     expect(rows[0]?.bar).toEqual({ start: 13, end: 100, open: false, light: "gap" });
   });
 
+  it("says each finding once on its row, however often the plan and the run repeat it", () => {
+    const machine_id = asTestDouble<MachineId>()("m3");
+    const down = (kind: "container" | "volume") => ({ type: "observation_omitted" as const, gap: { machine_name: "s003", reason: "down" as const }, kind, machine_id });
+    const view = deployment({
+      nodes: [service("web", [done])],
+      preview: asTestDouble<NonNullable<DeploymentView["preview"]>>()({
+        depths: {}, dependencies: [],
+        warnings: [down("container"), down("volume"), { type: "mixed_after_return", machine: "s003" }, { type: "unbudgeted_disk_usage" }],
+        waiting: [{ service: "web", regions: { syd: { waiting: 2, outdated: 0 } }, error: { code: "conflict", message: "no Server in syd", details: {} } }],
+      }),
+      warnings: [{ warning: { type: "mixed_after_return", machine: "s003" } }, { service: "web", variable: "TOKEN" }],
+    });
+    expect(waterfall(view).rows.map(({ name, warnings }) => [name, warnings])).toEqual([
+      ["s003", ["Down, so this deployment couldn't check it or put anything new on it", expect.stringMatching(/^If s003 restarts /)]],
+      ["web", ["TOKEN not set in web", "2 replicas waiting: no Server in syd"]],
+    ]);
+  });
+
   it("queues a pending node until a Server runs it, while the Deployment runs", () => {
     const view = deployment({
       status: "running", in_flight: true, ended_at: null,

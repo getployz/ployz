@@ -483,27 +483,6 @@ export function warnedService(deployment: Pick<DeploymentView, "nodes" | "runtim
   return deployment.nodes.find((node) => node.type === "service" && (deployment.runtime_names[node.name] ?? node.name) === runtime);
 }
 
-/**
- * The header's line for each thing the Deploy found, with the Service it links to: each Server its plan couldn't check
- * (a gap) and what its old copies may do once it is back, which the planner keeps on the Deploy Preview, then what it
- * found while executing. Only a port mismatch asks for a port. A Server's container and volume listings each leave a
- * gap, and the run may repeat what the plan found; those read the same, so each line shows once.
- */
-export function deployWarningNotices(deployment: Pick<DeploymentView, "nodes" | "runtime_names" | "warnings" | "preview">) {
-  const planned = (deployment.preview?.warnings ?? []).filter((warning) => warning.type === "mixed_after_return"
-    || ((warning.type === "observation_failed" || warning.type === "observation_omitted") && warning.gap !== undefined));
-  const found = [...planned.map((warning) => ({ warning })), ...deployment.warnings ?? []].flatMap((warning) => {
-    if (!("warning" in warning)) return [];
-    const node = warnedService(deployment, warning);
-    return [{ node, text: deploymentWarningText(warning, node?.name), port: warning.warning.type === "image_port_mismatch" }];
-  });
-  const waiting = (deployment.preview?.waiting ?? []).map((entry) => {
-    const node = deployment.nodes.find((candidate) => candidate.type === "service" && (deployment.runtime_names[candidate.name] ?? candidate.name) === entry.service);
-    return { node, text: `${node?.name ?? entry.service}: ${heldBack(entry.regions)}, ${entry.error.message}`, port: false };
-  });
-  return [...found, ...waiting].filter(({ text }, index, all) => all.findIndex((other) => other.text === text) === index);
-}
-
 /** A Service's runtime name from the Engine's `namespace/name`. */
 export const runtimeName = (qualified: string) => qualified.slice(qualified.indexOf("/") + 1);
 

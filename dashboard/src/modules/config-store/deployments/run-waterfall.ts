@@ -87,7 +87,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       warn(`server:${warning.machine}`, deploymentWarningText({ warning }));
     } else if (warning.type === "left_running" || warning.type === "image_port_mismatch") {
       const node = warnedService(deployment, { warning });
-      if (node) warn(node.id, deploymentWarningText({ warning }, node.name));
+      if (node) warn(node.id, deploymentWarningText({ warning }, node.name) + (warning.type === "image_port_mismatch" ? ". Set the domain port or PORT" : ""));
     }
   };
   for (const warning of deployment.preview?.warnings ?? []) deployWarning(warning, true);
