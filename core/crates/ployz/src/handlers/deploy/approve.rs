@@ -58,18 +58,19 @@ pub(in crate::handlers) struct Enforcing {
     pub(in crate::handlers) machines: Vec<ployz_core::MachineId>,
     /// The name each Server reports, which a person reads its signed lines by.
     pub(in crate::handlers) names: BTreeMap<ployz_core::MachineId, String>,
-    /// Each Server that enforces and can't be shown to check a signed version. It would
-    /// refuse every Service this Device signs.
+    /// Each Server that can't be shown to check a signed version.
     pub(in crate::handlers) behind: Behind,
 }
 
-/// Servers that enforce Device approval and that this Device can't sign for yet, by name.
+/// Servers that can't be shown to check what this Device signs, by name.
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::handlers) struct Behind {
-    /// Each runs a ployz too old to check a signed version.
+    /// Each runs a ployz too old to check a signed version, by its own row, so it would
+    /// refuse every copy this Device signs. Signing refuses.
     pub(in crate::handlers) outdated: Vec<String>,
-    /// Each was seen with no capabilities, as through a relay, and didn't answer when
-    /// asked itself.
+    /// Each was seen with no capabilities, as through a relay or still joining, and didn't
+    /// answer when asked itself, or couldn't be asked. Signing names them and goes on: each
+    /// checks a signature itself, so one that can't refuses only its own copies.
     pub(in crate::handlers) unverified: Vec<String>,
 }
 
@@ -90,7 +91,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// can ask, when a Service it ships builds from source and no automatic deploy rule
 /// builds it, when a tag image can't be pinned
 /// (its registry wants credentials, can't be reached, or has no such tag), when no Server
-/// answers or reports the Cluster's key, when a Server can't check what this CLI signs, and
+/// answers or reports the Cluster's key, when a Server's row says it can't check what this
+/// CLI signs, and
 /// when the Store can't lower the plan; returns the plan's or the key's error.
 ///
 /// [`silent::sign`]: super::silent::sign
@@ -149,17 +151,7 @@ pub(in crate::handlers) fn sign(
         }
         Probe::Signing(enforcing) => enforcing,
     };
-    let capability = needs.named();
-    if !enforcing.behind.outdated.is_empty() {
-        return Err(outdated(matches, &enforcing.behind.outdated, capability));
-    }
-    if !enforcing.behind.unverified.is_empty() {
-        return Err(unverified(
-            matches,
-            &enforcing.behind.unverified,
-            capability,
-        ));
-    }
+    admit(matches, &enforcing.behind, needs.named())?;
     let plan = plan?;
     if silent {
         return silent::sign(matches, store, (environment, plan), edits, &signing).map(Some);
@@ -901,11 +893,13 @@ pub(in crate::handlers) fn probe(matches: &ArgMatches, needs: Needs) -> Probe {
     })
 }
 
-/// Each Server seen with no capabilities. An empty list claims nothing: an older entry
-/// relays a newer peer's record without one.
+/// Each Server seen with no capabilities that can be asked. An empty list claims nothing:
+/// an older entry relays a newer peer's record without one. One that can't be asked, as
+/// one down or still joining, is left unverified without a wait.
 fn unclaimed(observed: &[MachineObservation], needs: Needs) -> BTreeSet<MachineId> {
     observed
         .iter()
+        .filter(|observed| observed.can_be_asked())
         .map(|observed| &observed.machine)
         .filter(|machine| {
             needs
@@ -1041,23 +1035,35 @@ pub(super) fn outdated(matches: &ArgMatches, servers: &[String], capability: &st
     .hint(Hint::Next(super::super::rerun(matches, &upgrade)))
 }
 
-/// The refusal for Servers that didn't say whether they have `capability`, before anything
-/// is signed or admitted.
-pub(super) fn unverified(matches: &ArgMatches, servers: &[String], capability: &str) -> Error {
-    Error::detailed(
-        RpcErrorCode::Unavailable,
-        format!(
-            "Couldn't confirm {} can check this device's signature: {} didn't answer. \
-             Nothing signed or deployed.",
-            listed(servers),
-            if servers.len() == 1 { "it" } else { "each" },
-        ),
-        json!({
-            "servers": servers,
-            "capability": capability,
-        }),
+/// Whether this CLI signs for Servers `behind`. It refuses before anything is signed when
+/// a Server's own row says it lacks `capability`: it would refuse every copy it gets. A
+/// Server that didn't answer, as one stopped, partitioned or still joining, is named and
+/// signed past. Each Server checks a signature itself before it makes a copy that reaches
+/// data, so one that can't check refuses its own copies and holds up no other Server.
+///
+/// # Errors
+/// Returns [`outdated`]'s refusal.
+pub(super) fn admit(matches: &ArgMatches, behind: &Behind, capability: &str) -> Result<(), Error> {
+    if !behind.outdated.is_empty() {
+        return Err(outdated(matches, &behind.outdated, capability));
+    }
+    if !behind.unverified.is_empty() {
+        crate::ui::warn(unverified(&behind.unverified));
+    }
+    Ok(())
+}
+
+/// The warning for Servers that didn't say whether they can check a signature.
+fn unverified(servers: &[String]) -> String {
+    let (they, them) = match servers {
+        [_] => ("it", "it"),
+        _ => ("they", "them"),
+    };
+    format!(
+        "{} didn't answer, so this device couldn't confirm {they} can check its signature. A \
+         copy placed on {them} may fail there.",
+        listed(servers),
     )
-    .hint(Hint::Inspect(super::super::rerun(matches, &["status"])))
 }
 
 /// Whether `spec` runs the image a build or upload will make, which no Device can

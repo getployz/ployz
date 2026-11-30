@@ -5,8 +5,8 @@ use ployz_core::{Hint, Namespace, RequestedServiceSpec, ServiceName};
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Needs, Probe, Ruled, consent, enforced, outdated, pin_tags, signable,
-    unpinnable,
+    Behind, Enforcing, Needs, Probe, Ruled, admit, consent, enforced, outdated, pin_tags, signable,
+    unclaimed, unpinnable,
 };
 use crate::image::PinError;
 
@@ -496,6 +496,37 @@ fn an_enforcing_server_without_signed_versions_is_named_to_upgrade() {
             unverified: vec!["machine-3".into()],
         }
     );
+}
+
+/// A Server that doesn't answer, as one stopped, partitioned or still joining, doesn't
+/// hold up a deploy to the others: it is named, and checks the signature itself if a copy
+/// ever reaches it. One whose row says it can't check still refuses the deploy.
+#[test]
+fn a_server_that_doesnt_answer_holds_up_no_deploy_to_the_others() {
+    let signed = [ployz_core::SIGNED_VERSION_CAPABILITY];
+    let up = [
+        serving(server(1, Some(true), Some(9)), &signed),
+        serving(server(2, Some(true), Some(9)), &signed),
+        server(3, None, None),
+    ];
+    let Probe::Signing(enforcing) = enforced(&up, &BTreeMap::new(), SIGNED) else {
+        panic!("expected signing");
+    };
+    assert_eq!(enforcing.behind.unverified, ["machine-3"]);
+    assert_eq!(enforcing.machines.len(), 3);
+    admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap();
+    let mut down = server(3, None, None);
+    down.membership = ployz_core::MembershipObservation::Down;
+    assert!(unclaimed(&[down], SIGNED).is_empty());
+
+    let old = ["ployz.container.deploy-approval.v1"];
+    let mut behind = up;
+    behind[1] = serving(server(2, Some(true), Some(9)), &old);
+    let Probe::Signing(enforcing) = enforced(&behind, &BTreeMap::new(), SIGNED) else {
+        panic!("expected signing");
+    };
+    let refused = admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap_err();
+    assert_eq!(refused.report().code, ployz_core::RpcErrorCode::Unsupported);
 }
 
 /// The upgrade it names reaches the Cluster this deploy went to.
