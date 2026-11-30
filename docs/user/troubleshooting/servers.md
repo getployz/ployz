@@ -605,6 +605,16 @@ answered but its cluster store wasn't running. If it was stopped, as by
 `docker stop ployz-corrosion`, Ployz starts it again within a few seconds, including while the
 daemon is still starting; try again then.
 
+## The CLI says a server needs an upgrade
+
+```text
+error: Server web-1 needs an upgrade: it doesn't serve ployz.runtime.changes.v1.
+```
+
+`ployz volume restore` and the `ployz trash` commands read the cluster from the server you connect
+through, and that server runs a Ployz too old to send it. Upgrade that server, or connect through
+one that's already upgraded.
+
 ## A server's cluster store was lost
 
 ```text
