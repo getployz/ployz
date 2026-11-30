@@ -220,6 +220,7 @@ fn main() -> ExitCode {
     } else {
         runtime.shutdown_timeout(Duration::from_secs(5));
     }
+    ployzd::trace::flush();
     code
 }
 

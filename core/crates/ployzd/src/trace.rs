@@ -7,7 +7,7 @@
 //! refused and the spans are dropped. The standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
 //! `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment sends them elsewhere instead.
 
-use std::{future::Future, path::Path, pin::Pin, time::Duration};
+use std::{future::Future, path::Path, pin::Pin, sync::OnceLock, time::Duration};
 
 use opentelemetry::{Context, propagation::TextMapPropagator, trace::TracerProvider as _};
 use opentelemetry_http::{HeaderExtractor, HeaderInjector};
@@ -30,6 +30,17 @@ const ENDPOINT_ENV: [&str; 2] = [
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
 ];
+
+/// The exporter's provider, so the daemon can send what it still holds before it exits.
+static PROVIDER: OnceLock<SdkTracerProvider> = OnceLock::new();
+
+/// Send the spans still buffered, as the daemon exits: an enroll's span would otherwise be
+/// lost to the restart it asks for, leaving the joiner's spans after it without a parent.
+pub fn flush() {
+    if let Some(provider) = PROVIDER.get() {
+        let _ = provider.force_flush();
+    }
+}
 
 /// The layer exporting this module's spans, or none when an `OTEL_*` endpoint the daemon
 /// was given doesn't parse, which the journal says once.
@@ -70,9 +81,11 @@ where
                 .build(),
         )
         .build();
+    let tracer = provider.tracer("ployzd");
+    let _ = PROVIDER.set(provider);
     Some(
         tracing_opentelemetry::layer()
-            .with_tracer(provider.tracer("ployzd"))
+            .with_tracer(tracer)
             .with_filter(filter_fn(|metadata| metadata.target() == TARGET)),
     )
 }

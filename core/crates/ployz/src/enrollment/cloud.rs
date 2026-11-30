@@ -62,11 +62,7 @@ where
     /// the best-effort setup report for the outcome.
     pub(crate) async fn run(&self) -> Result<Enrolled, Error> {
         let mut report = SetupReport::start();
-        let traced = crate::trace::phase("server.add");
-        if let Some(destination) = self.plan.destination() {
-            traced.record("ployz.destination", destination);
-        }
-        let setup = self.steps(&mut report).instrument(traced).await;
+        let setup = self.steps(&mut report).await;
         report
             .send(
                 &CloudOrigin::new(self.cloud_url).report_url(),

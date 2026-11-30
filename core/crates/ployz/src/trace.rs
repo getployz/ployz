@@ -45,8 +45,10 @@ pub(crate) fn export() -> Option<Exporting> {
         .build()
     {
         Ok(exporter) => exporter,
-        Err(error) => {
-            crate::ui::warn(format!("No trace is exported: {error}"));
+        Err(_) => {
+            crate::ui::warn(
+                "No trace is exported: OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT isn't a usable endpoint.",
+            );
             return None;
         }
     };
@@ -67,7 +69,6 @@ pub(crate) fn phase(name: &'static str) -> Span {
         target: TARGET,
         "phase",
         otel.name = name,
-        ployz.destination = tracing::field::Empty,
         ployz.server = tracing::field::Empty,
     )
 }
