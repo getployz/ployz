@@ -1880,7 +1880,7 @@ fn validate_volume_inventory(
     Ok(inventory)
 }
 
-async fn list_on_machine(
+pub(crate) async fn list_on_machine(
     mut client: Client,
     machine_id: MachineId,
     environment: EnvironmentValues,
