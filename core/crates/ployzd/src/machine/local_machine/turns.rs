@@ -344,6 +344,7 @@ impl LocalMachine {
                         Claim::Gate(Side::Exclusive) => {
                             Box::new(self.owner.admission_lock().write_owned().await)
                         }
+                        Claim::Stops => Box::new(self.owner.claims().stop_slot().await),
                     }
                 }
                 .instrument(span)
@@ -448,5 +449,6 @@ fn claim_name(claim: &Claim<QualifiedService>) -> &'static str {
         Claim::Service(_, Side::Exclusive) => "claim.service_exclusive",
         Claim::Gate(Side::Shared) => "claim.gate_shared",
         Claim::Gate(Side::Exclusive) => "claim.gate_exclusive",
+        Claim::Stops => "claim.stops",
     }
 }
