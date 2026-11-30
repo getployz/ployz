@@ -349,7 +349,8 @@ first, so deploy at a terminal when you want to check what Ployz Cloud planned.
 
 Without `--yes`, a deploy with no terminal signs nothing, exits 4 and names the command to run
 again with `--yes`, and the one with `--approve link`, which prints a link for a person to approve
-with their passkey. Under a coding agent it names only the link. See
+with their passkey. Under a coding agent it names only the link, and with `--forget-older` only
+`--yes`, since a link can't forget. See
 [Wait for a person's yes](../cli/overview.md#wait-for-a-persons-yes).
 
 ### Deploy from CI with a key

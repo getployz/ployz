@@ -559,14 +559,16 @@ fn consent(
             marked.push(format!("builder {builder}, not Ployz's own release"));
         }
     }
-    let answer = |why| (!matches!(why, Unasked::Agent(_))).then(|| Hint::from(yes.clone()));
+    let answer = crate::agent_call::agent_name()
+        .is_none()
+        .then(|| Hint::from(yes));
     let refusal = |why| {
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!("This deploy uses data that needs your yes, and {why}. Nothing deployed."),
             json!({ "services": services, "confirm": marked }),
         )
-        .hint(answer(why))
+        .hint(answer.clone())
     };
     ask_data(
         &marked,
@@ -579,7 +581,7 @@ fn consent(
             format!("Signing this deploy needs your yes, and {why}. Nothing deployed."),
             json!({ "services": services }),
         )
-        .hint(answer(why))
+        .hint(answer.clone())
     };
     let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
         ployz_core::authority::SourceSummary::Github { branch, .. } => {
