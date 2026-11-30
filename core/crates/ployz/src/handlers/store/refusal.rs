@@ -40,6 +40,11 @@ impl Store<'_> {
         Error::from(error).hint(hint)
     }
 
+    /// `words`, run with this command line's Ployz config, connection and context.
+    pub(crate) fn then(&self, words: &[&str]) -> Rerun {
+        Rerun::then(self.matches, words)
+    }
+
     /// This command line again, with what [`Self::retrying`] gives it.
     pub(crate) fn again(&self) -> Rerun {
         self.retry_sets

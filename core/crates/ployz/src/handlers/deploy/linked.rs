@@ -1,11 +1,12 @@
 //! A Deploy this CLI can't sign waits on a person's passkey. Cloud answers it with a
 //! proposal and the link where someone approves it; with a person there, or under
 //! `--approve link` in any output mode, the deploy follows that proposal until it becomes its
-//! Deployment, is denied, or [`WAIT`] runs out. The proposal outlives the wait.
+//! Deployment, is denied, or [`WAIT`] runs out. The proposal outlives the wait, and
+//! `ployz approval wait` follows it again.
 
 use std::time::Duration;
 
-use ployz_core::RpcErrorCode;
+use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{DeploymentId, DeploymentQuery, DeploymentSummary, Trusted};
 use reqwest::Method;
 use serde::Deserialize;
@@ -24,14 +25,15 @@ const WAIT: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Approval {
     Waits,
-    /// Under `--json` or `--detach`, or with nobody there to wait (an agent or
-    /// `PLOYZ_NO_PROMPT`), and without `--approve link`: Cloud's answer as it is.
+    /// Under `--no-wait`; or under `--json` or `--detach`, or with nobody there to wait
+    /// (an agent or `PLOYZ_NO_PROMPT`), without `--approve link`: the link, at once.
     AtOnce,
 }
 
 impl Approval {
-    pub(super) const fn of(link: bool, unwatched: bool, detach: bool) -> Self {
-        if link || !(unwatched || detach) {
+    /// `watched`: a person follows this run's output as it goes.
+    pub(super) const fn of(link: bool, no_wait: bool, watched: bool) -> Self {
+        if !no_wait && (link || watched) {
             Self::Waits
         } else {
             Self::AtOnce
@@ -44,6 +46,9 @@ impl Approval {
 struct Linked {
     proposal_id: String,
     url: String,
+    /// The command that follows this link again, once this command knows its own line.
+    #[serde(skip)]
+    wait: Option<String>,
 }
 
 impl Linked {
@@ -56,10 +61,18 @@ impl Linked {
             .flatten()
     }
 
+    /// This link, naming `store`'s command line that follows it again.
+    fn followed_by(mut self, store: &Store) -> Self {
+        self.wait = Some(store.then(&["approval", "wait", &self.proposal_id]).line());
+        self
+    }
+
+    /// `error` for a deploy still waiting at this link, naming the command that follows it.
     fn not_yet(&self, error: Error) -> StoreCallError {
         let error = error
             .with_detail("proposal_id", self.proposal_id.clone().into())
-            .with_detail("url", self.url.clone().into());
+            .with_detail("url", self.url.clone().into())
+            .hint(self.wait.clone().map(Hint::Next));
         StoreCallError::Stopped(error)
     }
 
@@ -74,7 +87,7 @@ impl Linked {
         match (last, lost) {
             (Stand::Admitted(deployment), _) => Ok(*deployment),
             (Stand::Denied(reason), _) => Err(StoreCallError::Stopped(denied(reason))),
-            (_, None) => Err(self.not_yet(Error::conflict(left))),
+            (_, None) => Err(self.not_yet(unapproved(left))),
             (_, Some(error)) => Err(self.not_yet(Error::from(error).context(left))),
         }
     }
@@ -88,6 +101,14 @@ impl Linked {
                 self.url
             ),
         }
+    }
+
+    fn event(&self, state: &str, fields: serde_json::Value) {
+        let mut event = json!({ "state": state, "id": self.proposal_id });
+        if let (Some(event), serde_json::Value::Object(fields)) = (event.as_object_mut(), fields) {
+            event.extend(fields);
+        }
+        crate::ui::event("approval", event);
     }
 }
 
@@ -109,30 +130,80 @@ impl Stand {
 
 /// The Deployment `id` once someone approves the proposal Cloud answered `refused` with.
 /// Any other refusal comes back as it came; a link `approval` doesn't wait for comes back
-/// as the command's failure, whose next step is the link.
+/// as the command's failure, whose next step follows the link.
 pub(super) fn admitted(
     store: &Store,
     refused: StoreCallError,
     id: &DeploymentId,
     approval: Approval,
 ) -> Result<DeploymentSummary, StoreCallError> {
-    let Some(linked) = Linked::of(&refused) else {
+    let Some(linked) = Linked::of(&refused).map(|linked| linked.followed_by(store)) else {
         return Err(refused);
     };
-    let (Backend::Cloud(runtime, credential), Approval::Waits) = (store.backend(), approval) else {
+    let Backend::Cloud(runtime, credential) = store.backend() else {
         return Err(StoreCallError::Stopped(Error::from(refused)));
     };
+    if approval == Approval::AtOnce {
+        linked.event("waiting", json!({ "url": linked.url }));
+        let StoreCallError::Refused(refused) = refused else {
+            unreachable!("only a refusal carries a link");
+        };
+        return Err(linked.not_yet(unapproved(refused.message)));
+    }
+    followed((runtime, credential), &linked, id)
+}
+
+/// The Deployment the proposal `proposal` asked for, once someone approves it: `ployz
+/// approval wait`, for a deploy that printed its link and didn't wait.
+pub(super) fn awaited(store: &Store, proposal: &str) -> Result<DeploymentSummary, StoreCallError> {
+    #[derive(Deserialize)]
+    struct Read {
+        proposal: Asked,
+    }
+    #[derive(Deserialize)]
+    struct Asked {
+        url: String,
+        deployment_id: String,
+    }
+    if uuid::Uuid::parse_str(proposal).is_err() {
+        return Err(StoreCallError::Stopped(Error::usage(
+            "Approval IDs look like 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a.",
+        )));
+    }
+    let Backend::Cloud(runtime, credential) = store.backend() else {
+        return Err(StoreCallError::Stopped(Error::coded(
+            RpcErrorCode::Unsupported,
+            "Approvals live in Ployz Cloud.",
+        )));
+    };
+    let path = format!("proposals/{proposal}");
+    let read: Read = runtime.block_on(account::refusable(credential, Method::GET, &path, None))?;
+    let id = DeploymentId::parse(read.proposal.deployment_id)
+        .map_err(|error| StoreCallError::Stopped(Error::from(error)))?;
+    let linked = Linked {
+        proposal_id: proposal.to_owned(),
+        url: read.proposal.url,
+        wait: None,
+    }
+    .followed_by(store);
+    followed((runtime, credential), &linked, &id)
+}
+
+/// Follow `linked` until its Deployment `id` is admitted, it is denied, or [`WAIT`] runs out.
+fn followed(
+    (runtime, credential): (&tokio::runtime::Runtime, &Credential),
+    linked: &Linked,
+    id: &DeploymentId,
+) -> Result<DeploymentSummary, StoreCallError> {
     let until = chrono::Local::now() + WAIT;
     crate::ui::note(format_args!(
         "Waiting until {} for a person to approve this deploy:",
         until.format("%H:%M")
     ));
     crate::ui::note(format_args!("  {}", linked.url));
-    crate::ui::event(
-        "approval",
+    linked.event(
+        "waiting",
         json!({
-            "state": "waiting",
-            "id": linked.proposal_id,
             "url": linked.url,
             "until": until.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         }),
@@ -143,7 +214,7 @@ pub(super) fn admitted(
     let ended = runtime.block_on(async {
         tokio::select! {
             () = interrupted.cancelled() => None,
-            lost = settled(WAIT, &mut last, async |last| stand(credential, &linked, id, last).await) => Some(lost),
+            lost = settled(WAIT, &mut last, async |last| stand(credential, linked, id, last).await) => Some(lost),
         }
     });
     let state = match (&last, &ended) {
@@ -156,18 +227,22 @@ pub(super) fn admitted(
         crate::ui::note("Approved.");
     }
     let fields = match &last {
-        Stand::Denied(Some(reason)) => {
-            json!({ "state": state, "id": linked.proposal_id, "reason": reason })
-        }
-        Stand::Waiting | Stand::Approved | Stand::Denied(None) | Stand::Admitted(_) => {
-            json!({ "state": state, "id": linked.proposal_id })
-        }
+        Stand::Denied(Some(reason)) => json!({ "reason": reason }),
+        Stand::Waiting | Stand::Approved | Stand::Denied(None) | Stand::Admitted(_) => json!({}),
     };
-    crate::ui::event("approval", fields);
+    linked.event(state, fields);
     match ended {
         Some(lost) => linked.ended(last, lost),
-        None => Err(linked.not_yet(Error::conflict(linked.left(&last)).interrupted())),
+        None => Err(linked.not_yet(unapproved(linked.left(&last)).interrupted())),
     }
+}
+
+/// A deploy that stopped without the yes it waits on.
+fn unapproved(message: String) -> Error {
+    Error::coded(
+        RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE),
+        message,
+    )
 }
 
 fn denied(reason: Option<String>) -> Error {
@@ -178,7 +253,7 @@ fn denied(reason: Option<String>) -> Error {
         }
         _ => "Denied. Nothing deployed.".to_owned(),
     };
-    Error::conflict(message)
+    unapproved(message)
 }
 
 /// Look until the proposal is admitted or denied, or `within` passes, keeping in `last`

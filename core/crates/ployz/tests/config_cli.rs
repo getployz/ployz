@@ -169,11 +169,14 @@ fn retried(target: &Target, retry: &str) -> (Option<i32>, Value) {
     (output.status.code(), result_of(&output.stdout))
 }
 
-/// A refusal, exiting 2 when the command must change and 1 otherwise.
+/// A refusal, exiting 2 when the command must change, 4 when it waits on a yes, 5 when
+/// access refused it, and 1 otherwise.
 fn error(store: &Target, args: &[&str]) -> Value {
     let (code, json) = ployz(Some(store), args);
     let exit = match json["error"]["code"].as_str() {
-        Some("invalid_argument" | "confirmation_required" | "ambiguous") => 2,
+        Some("invalid_argument" | "ambiguous") => 2,
+        Some("confirmation_required" | "approval_required") => 4,
+        Some("forbidden") => 5,
         _ => 1,
     };
     assert_eq!(code, Some(exit), "{args:?}: {json}");
@@ -3997,7 +4000,7 @@ fn a_member_reaching_a_server_is_told_to_ask_an_admin() {
         let home = tempfile::tempdir().unwrap();
         let output = linus.command(home.path()).args(args).output().unwrap();
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert_eq!(output.status.code(), Some(5), "{args:?}: {stderr}");
         assert!(
             stderr.contains("Server access needs an admin. Ask an owner or admin of acme."),
             "{args:?}: {stderr}"
