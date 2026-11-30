@@ -1,9 +1,10 @@
 import "@tanstack/react-start/server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Context, Effect, Layer } from "effect";
 import { type Actor, type Caller, callerEnvironment, callerOrSupportCan } from "#/modules/identity/actor";
 import { FULL_GRANT, granted, OUTSIDE_ENVIRONMENT, type TokenGrant } from "#/modules/identity/token-grant";
 import { member, organization } from "#/modules/organization/tables";
+import { organizationSetup } from "#/modules/organization-setup/tables";
 import { organizationSupportAccess } from "#/modules/support-access/tables";
 import { Auth } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
@@ -211,6 +212,8 @@ const organizationColumns = {
   name: organization.name,
   slug: organization.slug,
   logo: organization.logo,
+  /** Setup gates every page of the Organization until an owner or admin finishes it. */
+  setupCompleted: sql<boolean>`${organizationSetup.completedAt} is not null`,
 };
 
 /**
@@ -224,6 +227,7 @@ export const listAccessibleOrganizations = Effect.fn("Access.listAccessibleOrgan
     .select(organizationColumns)
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))
+    .leftJoin(organizationSetup, eq(organizationSetup.organizationId, organization.id))
     .where(eq(member.userId, actor.userId))
     .orderBy(organization.name);
   const own = memberships.map((row) => ({ ...row, access: "member" as const }));
@@ -233,6 +237,7 @@ export const listAccessibleOrganizations = Effect.fn("Access.listAccessibleOrgan
     .select(organizationColumns)
     .from(organizationSupportAccess)
     .innerJoin(organization, eq(organizationSupportAccess.organizationId, organization.id))
+    .leftJoin(organizationSetup, eq(organizationSetup.organizationId, organization.id))
     .where(eq(organizationSupportAccess.allowed, true))
     .orderBy(organization.name);
   return [

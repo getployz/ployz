@@ -14,7 +14,7 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { requireAccess } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
-import { passkeyRequest } from "#/modules/passkeys/tables";
+import { passkey } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
 import { AppConfig } from "#/server/config.server";
@@ -33,27 +33,48 @@ const challengeKey = (userId: string) => `passkey-registration:${userId}`;
 /** The relying party a page at the Cloud URL registers for: its host, and its origin as the browser reports it. */
 export const relyingPartyOf = (cloud: URL) => ({ id: cloud.hostname, origin: cloud.origin });
 
-const member = Effect.fn("Passkeys.member")(function* (actor: Actor, organizationSlug: string) {
-  const access = yield* requireAccess(actor, organizationSlug, "servers:read");
-  if (access.kind !== "member") return yield* new PasskeyRefused({ message: "Only a member of the Organization can add a passkey here." });
+const person = Effect.fn("Passkeys.person")(function* (actor: Actor) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, actor.userId)).limit(1);
   if (row === undefined) return yield* new PasskeyRefused({ message: "Sign in again to add a passkey." });
-  return { ...row, organizationId: access.organization.id };
+  return row;
+});
+
+/** The Organization a member reads their passkeys' trust in. A support visit has no passkeys there. */
+const member = Effect.fn("Passkeys.member")(function* (actor: Actor, organizationSlug: string) {
+  const access = yield* requireAccess(actor, organizationSlug, "servers:read");
+  if (access.kind !== "member") return yield* new PasskeyRefused({ message: "Only a member of the Organization has passkeys here." });
+  return { organizationId: access.organization.id };
+});
+
+/** Whether this person has filed a passkey, which every Organization page waits on. */
+export const hasPasskey = Effect.fn("Passkeys.has")(function* (userId: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, userId)).limit(1);
+  return row !== undefined;
+});
+
+/** The passkeys this person filed, newest first, as a browser asks for one and a Server's install line names it. */
+export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) {
+  const { drizzle } = yield* Database;
+  return yield* drizzle.select({
+    code: passkey.code, credentialId: passkey.credentialId, algorithm: passkey.algorithm,
+    publicKey: passkey.publicKey, account: passkey.account, createdAt: passkey.createdAt,
+  }).from(passkey).where(eq(passkey.userId, userId)).orderBy(desc(passkey.createdAt));
 });
 
 /**
  * WebAuthn creation options for a new passkey that answers only to a verified user, kept on the device. The challenge
  * waits five minutes, one per user, so a second "Add passkey" replaces the first.
  */
-export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (actor: Actor, organizationSlug: string) {
-  const person = yield* member(actor, organizationSlug);
+export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (actor: Actor) {
+  const who = yield* person(actor);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const options = yield* Effect.promise(() => generateRegistrationOptions({
     rpName: "Ployz",
     rpID: rp.id,
-    userName: person.email,
-    userDisplayName: person.name,
+    userName: who.email,
+    userDisplayName: who.name,
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
     supportedAlgorithmIDs: [-8, -7],
@@ -73,8 +94,8 @@ export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (a
  * verified, then files the passkey under the code its key hashes to. Filing proves nothing to a Server: only
  * `sudo ployz key add` there, with the passkey's key from an install command, makes the passkey trusted.
  */
-export const finishPasskeyRegistration = Effect.fn("Passkeys.finish")(function* (actor: Actor, organizationSlug: string, responseJson: string) {
-  const person = yield* member(actor, organizationSlug);
+export const finishPasskeyRegistration = Effect.fn("Passkeys.finish")(function* (actor: Actor, responseJson: string) {
+  const who = yield* person(actor);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const { drizzle } = yield* Database;
   const [challenge] = yield* drizzle.delete(verification)
@@ -94,34 +115,15 @@ export const finishPasskeyRegistration = Effect.fn("Passkeys.finish")(function* 
   const credential = verified.registrationInfo.credential;
   const key = passkeyKeyOf(credential.publicKey);
   if (key === null) return yield* new PasskeyRefused({ message: "This passkey uses a kind of key Ployz servers can't check. Try another authenticator." });
-  yield* drizzle.insert(passkeyRequest).values({
-    organizationId: person.organizationId,
-    code: key.code,
+  yield* drizzle.insert(passkey).values({
     userId: actor.userId,
+    code: key.code,
     credentialId: credential.id,
     algorithm: key.algorithm,
     publicKey: key.key,
-    account: person.email,
-    expiresAt: sql`now() + interval '24 hours'`,
+    account: who.email,
   }).onConflictDoNothing();
   return { code: key.code };
-});
-
-/** The Organization's passkey at `code` while the CLI may still fetch it, as the CLI reads it. */
-export const readPasskeyRequest = Effect.fn("Passkeys.readRequest")(function* (organizationId: string, code: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select().from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.code, code), gt(passkeyRequest.expiresAt, checkedNow())))
-    .limit(1);
-  if (row === undefined) return null;
-  // SAFETY: the passkey_request_algorithm check admits only these two names.
-  return {
-    code: row.code,
-    credential_id: row.credentialId,
-    public_key: { algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey },
-    account: row.account,
-    expires_at: row.expiresAt.toISOString(),
-  };
 });
 
 /**
@@ -137,16 +139,12 @@ export type PasskeyApproval =
 type ServerTrust = { readonly server: string; readonly approval: PasskeyApproval | "unanswered" };
 
 /**
- * The passkeys this person added in the Organization, newest first, each with what every Server says about it. Cloud's
+ * This person's passkeys, newest first, each with what every Server says about it. Cloud's
  * own rows never mark a passkey approved, so a passkey is trusted only on the Servers that list it.
  */
 export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, organizationSlug: string) {
   const { organizationId } = yield* member(actor, organizationSlug);
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({ code: passkeyRequest.code, createdAt: passkeyRequest.createdAt, account: passkeyRequest.account })
-    .from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.userId, actor.userId)))
-    .orderBy(desc(passkeyRequest.createdAt));
+  const rows = yield* ownPasskeys(actor.userId);
   const servers = rows.length === 0 ? [] : (yield* trustedPasskeys(organizationId)) ?? [];
   return {
     observed: servers.some((server) => server.passkeys !== null),
@@ -214,15 +212,9 @@ export type InstallKey =
 
 export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor: Actor, organizationSlug: string) {
   const { organizationId } = yield* member(actor, organizationSlug);
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({
-    code: passkeyRequest.code, credentialId: passkeyRequest.credentialId, algorithm: passkeyRequest.algorithm,
-    publicKey: passkeyRequest.publicKey, account: passkeyRequest.account,
-  }).from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.userId, actor.userId)))
-    .orderBy(desc(passkeyRequest.createdAt));
+  const rows = yield* ownPasskeys(actor.userId);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
-  // SAFETY: the passkey_request_algorithm check admits only the algorithms a Passkey names.
+  // SAFETY: the passkey_algorithm check admits only the algorithms a Passkey names.
   const filed = (row: (typeof rows)[number]): Passkey => ({
     credential_id: row.credentialId,
     public_key: { algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey },

@@ -8,7 +8,7 @@ import {
   listGithubInstallationsForOrganization,
   upsertGithubInstallation,
 } from "#/modules/github/github.repository";
-import { MAX_OFFERED_INSTALLATIONS, type ConnectNotice } from "#/modules/github/github-connect";
+import { MAX_OFFERED_INSTALLATIONS, type ConnectNotice, type ConnectReturn } from "#/modules/github/github-connect";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { githubIdSchema } from "#/modules/github/github-ingestion.contracts";
 import type { Actor } from "#/modules/identity/actor";
@@ -29,6 +29,8 @@ const ConnectState = Schema.Struct({
   expiresAt: Schema.Number,
   /** "Use existing" asks for every installation the user reaches; a fresh install names one installation. */
   existing: Schema.Boolean,
+  /** Where the connect lands. Signed with the rest, so only these pages are reachable; a state without it lands on settings. */
+  returnTo: Schema.optional(Schema.Literals(["settings", "setup"])),
 });
 /** Ids only, so a long offer still fits a URL; the picker reads display data from the stored installations. */
 const ConnectOffer = Schema.Struct({
@@ -64,14 +66,18 @@ const verify = Effect.fn("GithubConnect.verify")(function* <S extends Schema.Top
 export const getGithubAppInstallUrl = (github: { readonly appSlug: string; readonly origins: GithubOrigins }) =>
   `${github.origins.web}/apps/${github.appSlug}/installations/new`;
 
-const settingsPath = (organizationSlug: string, search: { connect: ConnectNotice } | { offer: string }) =>
-  `/cloud/${organizationSlug}/~/settings?${new URLSearchParams({ section: "github", ...search }).toString()}`;
+const landingPath = (organizationSlug: string, returnTo: ConnectReturn, search: { connect: ConnectNotice } | { offer: string }) =>
+  returnTo === "setup"
+    ? `/cloud/${organizationSlug}/~/setup?${new URLSearchParams(search).toString()}`
+    : `/cloud/${organizationSlug}/~/settings?${new URLSearchParams({ section: "github", ...search }).toString()}`;
 
-export const startGithubConnect = Effect.fn("GithubConnect.start")(function* (actor: Actor, organizationSlug: string, existing: boolean) {
+export const startGithubConnect = Effect.fn("GithubConnect.start")(function* (
+  actor: Actor, organizationSlug: string, existing: boolean, returnTo: ConnectReturn = "settings",
+) {
   const config = yield* AppConfig;
   const { organization } = yield* requireAccess(actor, organizationSlug, "github:connect");
   yield* requireClaimed(organization.id, "github_connect");
-  const state = yield* sign(STATE, { organizationId: organization.id, userId: actor.userId, expiresAt: Date.now() + TOKEN_TTL_MS, existing });
+  const state = yield* sign(STATE, { organizationId: organization.id, userId: actor.userId, expiresAt: Date.now() + TOKEN_TTL_MS, existing, returnTo });
   if (!existing) return `${getGithubAppInstallUrl(config.github)}?${new URLSearchParams({ state }).toString()}`;
   return `${config.github.origins.web}/login/oauth/authorize?${new URLSearchParams({
     client_id: config.github.appClientId,
@@ -100,7 +106,7 @@ export const completeGithubConnect = Effect.fn("GithubConnect.complete")(functio
     return yield* new Forbidden({ message: "This GitHub link expired or isn't yours." });
   }
   const { organization } = yield* requireAccessById(actor, state.organizationId, "github:connect");
-  const land = (search: Parameters<typeof settingsPath>[1]) => settingsPath(organization.slug, search);
+  const land = (search: Parameters<typeof landingPath>[2]) => landingPath(organization.slug, state.returnTo ?? "settings", search);
   // An org member asked an owner to install; nothing is theirs to link yet, whatever else the redirect carries.
   if (params.get("setup_action") === "request") return land({ connect: "pending" });
   const code = params.get("code");

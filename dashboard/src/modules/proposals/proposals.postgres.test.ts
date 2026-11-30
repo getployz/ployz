@@ -213,7 +213,7 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* refused(yield* provided(signedApproval(bo, id)))).toEqual({ ok: false, message: NOT_YOUR_PASSKEY });
     const otherSigned = yield* provided(signedApproval(owner, other));
     expect(yield* refused(otherSigned)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
-    const passkey = yield* provided(passkeyOf(ORGANIZATION, owner.userId));
+    const passkey = yield* provided(passkeyOf(owner.userId));
     expect(yield* refused({ approve: { passkey: answer(passkey, new Uint8Array(32), { id: "localhost", origin: "http://localhost:3000" }) } })).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
     // A step swapped in the database after the card drew is not what the passkey signed.
     const signed = yield* provided(signedApproval(owner, id));

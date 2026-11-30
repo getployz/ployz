@@ -38,8 +38,11 @@ import { clusterSealingKey, organizationMachine } from "#/modules/machines/table
 import { ensurePersonalOrganizationForUser } from "#/modules/organization/organization-state.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import { member, organization } from "#/modules/organization/tables";
+import { organizationSetup } from "#/modules/organization-setup/tables";
+import { passkey } from "#/modules/passkeys/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { Database } from "#/server/database.server";
+import { testPasskey } from "#/test/passkey-approval";
 import { AppRuntime } from "#/server/runtime.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { secretKey } from "./seed-sealed";
@@ -338,6 +341,15 @@ const seed = Effect.gen(function* () {
       updated: "2026-10-01T11:00:00Z",
     });
   }
+
+  // Everyone signed up past the passkey page and finished each Organization's Setup, so pages open as they would for them.
+  const people = yield* drizzle.select({ id: user.id, email: user.email }).from(user);
+  for (const person of people) {
+    const { code, credentialId, key } = testPasskey();
+    yield* drizzle.insert(passkey).values({ userId: person.id, code, credentialId, algorithm: "es256", publicKey: key, account: person.email });
+  }
+  const organizations = yield* drizzle.select({ organizationId: organization.id }).from(organization);
+  yield* drizzle.insert(organizationSetup).values(organizations.map((o) => ({ ...o, completedAt: new Date() })));
 
   return {
     organizationSlug, cookie, cliToken, graceCookie: grace.cookie, graceToken: grace.cliToken,

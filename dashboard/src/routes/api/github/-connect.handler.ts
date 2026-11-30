@@ -47,7 +47,8 @@ export const githubConnectResponse = (request: Request) => {
   const params = new URL(request.url).searchParams;
   return answer(Effect.gen(function* () {
     const actor = yield* signedIn(request);
-    return yield* startGithubConnect(actor, params.get("organization") ?? "", params.get("existing") === "1");
+    const returnTo = params.get("return") === "setup" ? "setup" : "settings";
+    return yield* startGithubConnect(actor, params.get("organization") ?? "", params.get("existing") === "1", returnTo);
   }));
 };
 

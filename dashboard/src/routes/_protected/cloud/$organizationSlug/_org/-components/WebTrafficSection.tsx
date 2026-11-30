@@ -1,18 +1,20 @@
 import { useState } from "react";
+import { CloudflareTunnelDialog } from "#/modules/ingress/cloudflare-tunnel-dialog";
+import { useTrafficPlan } from "#/modules/organization-setup/organization-setup.hooks";
+import { TrafficPlanPicker } from "#/modules/organization-setup/traffic-plan-picker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
 import { Item, ItemContent, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
-import { normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
 import {
   type CloudflareSetup,
   type ClusterIngressObservation,
+  type ClusterIngressView,
   doorWords,
   holdingCount,
   type LatestDoorsChange,
@@ -20,7 +22,7 @@ import {
   switchProgress,
 } from "#/modules/ingress/doors";
 import type { DoorsWant } from "#/modules/ingress/doors.states";
-import { listCloudflareZonesServerFn, setUpCloudflareServerFn, switchDoorsServerFn } from "#/modules/ingress/doors.functions";
+import { setUpCloudflareServerFn, switchDoorsServerFn } from "#/modules/ingress/doors.functions";
 import {
   clusterIngressKeys,
   clusterIngressObservationQueryOptions,
@@ -30,10 +32,26 @@ import {
 import { useMemberGate } from "#/modules/organization/members.queries";
 
 
-/** Web traffic: whether the Cluster takes it on public ports or through a Cloudflare tunnel, and the switch between them. */
+/**
+ * Web traffic: before the first Server, the plan it founds with; after, whether the Cluster takes it on public ports or
+ * through a Cloudflare tunnel, and the switch between them.
+ */
 export function WebTrafficSection({ organizationSlug }: { organizationSlug: string }) {
-  const queryClient = useQueryClient();
   const view = useClusterIngress(organizationSlug);
+  return view.hasFirstServer ? <ClusterWebTraffic organizationSlug={organizationSlug} view={view} /> : <PlannedWebTraffic organizationSlug={organizationSlug} />;
+}
+
+function PlannedWebTraffic({ organizationSlug }: { organizationSlug: string }) {
+  const editable = useMemberGate(organizationSlug, "servers:operate").allowed;
+  return (
+    <SettingsSection id="web-traffic" title="Web traffic" description="Your first server sets this up when it joins.">
+      <TrafficPlanPicker organizationSlug={organizationSlug} traffic={useTrafficPlan(organizationSlug)} disabled={!editable} />
+    </SettingsSection>
+  );
+}
+
+function ClusterWebTraffic({ organizationSlug, view }: { organizationSlug: string; view: ClusterIngressView }) {
+  const queryClient = useQueryClient();
   const editable = useMemberGate(organizationSlug, "servers:operate").allowed;
   const { setup, change, foundedClosed } = view;
   const switching = change !== null && (change.state === "pending" || change.state === "running");
@@ -71,16 +89,14 @@ export function WebTrafficSection({ organizationSlug }: { organizationSlug: stri
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />{progress.step === 0 ? `${progress.label}…` : `${progress.label}. Step ${progress.step} of 3.`}</p>
         )}
       </SettingsRow>
-      {settingUp && (setup === null || setup.state === "left" || setup.state === "setting_up") ? (
-        <CloudflareSetupForm
-          organizationSlug={organizationSlug}
-          onCancel={() => setSettingUp(false)}
-          onDone={() => {
-            setSettingUp(false);
+      <CloudflareTunnelDialog organizationSlug={organizationSlug} open={settingUp} onOpenChange={setSettingUp} submitLabel="Set up"
+        onZone={async ({ token, zone }) => {
+          try {
+            await setUpCloudflareServerFn({ data: { organizationSlug, token, zone } });
+          } finally {
             void refresh();
-          }}
-        />
-      ) : null}
+          }
+        }} />
       {reviewing === null ? null : (
         <SwitchDialog
           organizationSlug={organizationSlug}
@@ -151,113 +167,6 @@ function cloudflareControl({ setup, change, switching, editable, settingUp, onSe
     return <Button type="button" variant="outline" size="sm" disabled={settingUp || switching || setup?.state === "setting_up"} onClick={onSetUp}>Set up</Button>;
   }
   return <Button type="button" size="sm" disabled={switching} onClick={onSwitch}>Review and switch</Button>;
-}
-
-/** The setup form's steps. A step that waits on Cloudflare or Ployz Cloud can't be left until it answers. */
-type SetupStep =
-  | { readonly at: "token"; readonly refusal: string | null }
-  | { readonly at: "finding_zones" }
-  | { readonly at: "zone"; readonly zones: readonly string[]; readonly refusal: string | null }
-  | { readonly at: "setting_up"; readonly zones: readonly string[] };
-
-function CloudflareSetupForm({ organizationSlug, onCancel, onDone }: {
-  organizationSlug: string;
-  onCancel: () => void;
-  onDone: () => void;
-}) {
-  const [token, setToken] = useState("");
-  const [zone, setZone] = useState("");
-  const [step, setStep] = useState<SetupStep>({ at: "token", refusal: null });
-  const pending = step.at === "finding_zones" || step.at === "setting_up";
-  const zones = step.at === "zone" || step.at === "setting_up" ? step.zones : null;
-  const refusal = step.at === "token" || step.at === "zone" ? step.refusal : null;
-  const problem = zones === null ? null : zoneProblem(zone, zones);
-
-  const findZones = async () => {
-    setStep({ at: "finding_zones" });
-    try {
-      const found = await listCloudflareZonesServerFn({ data: { organizationSlug, token: token.trim() } });
-      if (zone === "" && found.zones.length === 1) setZone(found.zones[0] ?? "");
-      setStep({ at: "zone", zones: found.zones, refusal: null });
-    } catch (error) {
-      setStep({ at: "token", refusal: toErrorMessage(error, "Cloudflare didn't answer. Try again.") });
-    }
-  };
-  const setUp = async (found: readonly string[]) => {
-    setStep({ at: "setting_up", zones: found });
-    try {
-      await setUpCloudflareServerFn({ data: { organizationSlug, token: token.trim(), zone: normalizeZone(zone) } });
-      setToken("");
-      onDone();
-    } catch (error) {
-      setStep({ at: "zone", zones: found, refusal: toErrorMessage(error, "Ployz Cloud didn't answer, so setup may not have finished. Try again.") });
-    }
-  };
-
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (step.at === "token" && token.trim() !== "") void findZones();
-        if (step.at === "zone" && problem === null && zone !== "") void setUp(step.zones);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !pending) onCancel();
-      }}
-    >
-      <SettingsRow
-        label="Cloudflare API token"
-        hint="Needs Zone Read, DNS Edit and Cloudflare Tunnel Edit. Used once, never stored."
-        commit="form"
-        control={(
-          <div className="flex w-full gap-2">
-            <Input
-              aria-label="Cloudflare API token"
-              type="password"
-              value={token}
-              autoFocus
-              spellCheck={false}
-              autoComplete="off"
-              disabled={step.at !== "token"}
-              className="font-mono"
-              onChange={(event) => setToken(event.target.value)}
-            />
-            {zones === null ? <Button type="submit" size="sm" disabled={token.trim() === "" || pending}>{pending ? <Spinner /> : null}Find zones</Button> : null}
-          </div>
-        )}
-      />
-      {zones === null ? null : (
-        <SettingsRow
-          label="Zone"
-          hint={zones.length === 0 ? "This token can't see any zones. Give it access to your domain's zone." : "Apps get addresses like web-production.example.com."}
-          commit="form"
-          control={(
-            <div className="flex w-full gap-2">
-              <Input
-                aria-label="Zone"
-                list="cloudflare-zones"
-                value={zone}
-                spellCheck={false}
-                autoComplete="off"
-                disabled={pending}
-                aria-invalid={problem !== null && zone !== ""}
-                aria-describedby={problem === null ? undefined : "cloudflare-zone-problem"}
-                className="font-mono"
-                onChange={(event) => setZone(event.target.value)}
-              />
-              <datalist id="cloudflare-zones">{zones.map((name) => <option key={name} value={name} />)}</datalist>
-              <Button type="submit" size="sm" disabled={problem !== null || zone === "" || pending}>{pending ? <Spinner /> : null}Set up</Button>
-            </div>
-          )}
-        >
-          {problem === null || zone === "" ? null : <p id="cloudflare-zone-problem" className="text-sm text-destructive">{problem}</p>}
-        </SettingsRow>
-      )}
-      <SettingsRow label="" commit="none" control={<Button type="button" variant="ghost" size="sm" disabled={pending} onClick={onCancel}>Cancel</Button>}>
-        {refusal === null ? null : <p role="alert" className="text-sm text-destructive">{refusal}</p>}
-      </SettingsRow>
-    </form>
-  );
 }
 
 function SwitchDialog({ organizationSlug, to, onOpenChange, onConfirm }: {
