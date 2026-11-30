@@ -100,6 +100,7 @@ pub(crate) fn command(command: Command) -> Command {
 
 pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
+    let _exporting = crate::trace::export();
     if matches.get_flag("standalone") {
         return standalone(root);
     }

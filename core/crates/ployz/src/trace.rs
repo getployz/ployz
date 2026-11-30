@@ -61,6 +61,17 @@ pub(crate) fn export() -> Option<Exporting> {
     Some(Exporting(provider))
 }
 
+/// One step of a `server add`'s trace, under the current span.
+pub(crate) fn phase(name: &'static str) -> Span {
+    tracing::info_span!(
+        target: TARGET,
+        "phase",
+        otel.name = name,
+        ployz.destination = tracing::field::Empty,
+        ployz.server = tracing::field::Empty,
+    )
+}
+
 /// The current span's W3C `traceparent`, or None outside an exported span.
 pub(crate) fn traceparent() -> Option<String> {
     let context = Span::current().context();
