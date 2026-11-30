@@ -335,7 +335,7 @@ export function makeOrganizationRuntimeLayer(
         return { cursor, access: yield* loadConnections(organizationId) } satisfies Loaded;
       });
       const openSession = Effect.fn("OrganizationRuntime.open")(function* (
-        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loaded?: Loaded,
+        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loaded?: Loaded, closeWithin = clusterRead,
       ) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
@@ -376,7 +376,7 @@ export function makeOrganizationRuntimeLayer(
             // pairing without a recorded key can't be told apart, and connects as before.
             const sealingPublicKey = access.sealingPublicKey ?? null;
             const options = sealingPublicKey === null ? { connections } : { connections, expect: { sealingPublicKey } };
-            return yield* ployz.connect(options, { closeWithin: clusterRead }).pipe(
+            return yield* ployz.connect(options, { closeWithin }).pipe(
               Effect.timeoutOrElse({
                 duration: ORGANIZATION_CONNECT_TIMEOUT,
                 orElse: () => Effect.fail(new PloyzProviderError({
@@ -429,7 +429,8 @@ export function makeOrganizationRuntimeLayer(
             shared.set(organizationId, opening);
             held = opening;
             held.users += 1;
-            yield* openSession(organizationId, undefined, unshare(organizationId, opening), loaded).pipe(
+            // No caller's budget reaches the shared session's close, so it gets its own; past it the connection is aborted.
+            yield* openSession(organizationId, undefined, unshare(organizationId, opening), loaded, <A, E, R>(close: Effect.Effect<A, E, R>) => clusterRead(close).pipe(withClusterBudget(SESSION_CLOSE_CLUSTER_MS))).pipe(
               Effect.provideService(Scope.Scope, opening.scope),
               Effect.provideService(ClusterBudget, null),
               Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value.status === "connected" ? Effect.void : unshare(organizationId, opening)),

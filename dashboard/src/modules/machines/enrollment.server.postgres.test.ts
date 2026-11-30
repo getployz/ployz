@@ -791,6 +791,16 @@ describe("organization enrollment coordinator", () => {
     expect(fake.aborts.aborted().at(-1)).toBe(true);
   }, 30_000);
 
+  it("answers a join, and aborts the connection, when the shared Cluster session never closes", async () => {
+    const fake = fakeSession(harness.database);
+    await readyFounder(fake);
+    fake.connection.closeHangs = true;
+    const started = performance.now();
+    expect(await fake.coordinator.enroll({ token: tokens[1] ?? "", identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
+    expect(performance.now() - started).toBeLessThan(SESSION_CLOSE_CLUSTER_MS + 8_000);
+    expect(fake.aborts.aborted().at(-1)).toBe(true);
+  }, 30_000);
+
   const cantReach = expect.objectContaining({
     _tag: "Unavailable", userFacing: true, message: expect.stringContaining("through the relay or directly"),
   });
