@@ -6,64 +6,43 @@ use ployz_core::{Hint, Machine, QualifiedService};
 use crate::connect::Client;
 use crate::failure::Failure;
 use crate::global_catch_up::{CatchUpError, CatchUpFact, catch_up_globals};
-use crate::global_slot::ServerNames;
 
 pub(crate) fn joined_catch_up_error(
     error: CatchUpError,
     server: &Machine,
     command: impl Fn(&[&str]) -> crate::cli::Rerun,
 ) -> Failure {
-    let mut message = if error.cause.is_interrupted() {
+    let message = if error.cause.is_interrupted() {
         "Server joined; Global catch-up was interrupted. It remains a Cluster member."
     } else {
         "Server joined, but Global catch-up is incomplete; it remains a Cluster member."
-    }
-    .to_owned();
-    for identity in &error.unresolved {
-        if *identity != QualifiedService::system_ingress() && !identity.is_private_access_router() {
-            message.push_str(&format!(
-                " To finish, redeploy Namespace Service `{identity}`."
-            ));
-        }
-    }
+    };
     let mut failure = error.cause.context(message);
     for identity in error.unresolved {
         let hint = if identity == QualifiedService::system_ingress() {
-            Hint::from(command(&[
+            command(&[
                 "server",
                 "set",
                 &server.id.to_string(),
                 "--accepts-ingress=true",
-            ]))
-        } else if identity.is_private_access_router() {
-            Hint::from(command(&["private-access", "on", "--auth-key-stdin"]))
+            ])
         } else {
-            Hint::Inspect(
-                command(&[
-                    "logs",
-                    &identity.to_string(),
-                    "--machine",
-                    &server.id.to_string(),
-                ])
-                .line(),
-            )
+            command(&["private-access", "on", "--auth-key-stdin"])
         };
-        failure = failure.hint(hint);
+        failure = failure.hint(Hint::from(hint));
     }
     failure
 }
 
-/// Follow target-only catch-up with the shared progress block. Returns the Unarrived
-/// Servers it reported, whether or not catch-up then succeeded.
+/// Follow target-only catch-up with the shared progress block.
 pub(crate) async fn follow_globals(
     client: &mut Client,
     assigned: &Machine,
-    command: impl Fn(&[&str]) -> crate::cli::Rerun,
-) -> (Vec<serde_json::Value>, Result<(), CatchUpError>) {
+) -> Result<(), CatchUpError> {
     use crate::ui::progress::{Disposition, Frame, Progress, Row, Run, State, Subject, Timing};
     let signal = match crate::cancellation::interrupted() {
         Ok(signal) => signal,
-        Err(error) => return (Vec::new(), Err(CatchUpError::new(error.into(), Vec::new()))),
+        Err(error) => return Err(CatchUpError::new(error.into(), Vec::new())),
     };
     let mut frame = Frame {
         run: Run::CatchUp(assigned.id),
@@ -73,11 +52,11 @@ pub(crate) async fn follow_globals(
         held_back: ployz_core::RegionWait::default(),
     };
     let mut progress = Progress::start(frame.clone());
-    let mut not_arrived = ServerNames::default();
+    let mut legacy = Vec::new();
     let result = catch_up_globals(client, assigned, &signal, |fact| {
         let (identity, state) = match fact {
-            CatchUpFact::NotArrived(names) => {
-                not_arrived = names;
+            CatchUpFact::Legacy(services) => {
+                legacy = services;
                 return;
             }
             CatchUpFact::Identified(services) => {
@@ -137,35 +116,13 @@ pub(crate) async fn follow_globals(
             Disposition::Settled
         },
     );
-    let mut unarrived = Vec::new();
-    // A Server enrolled moments ago looks the same as one that never will join,
-    // so forgetting it is offered only with its condition.
-    let list = command(&["server", "ls"]).line();
-    for (id, name) in not_arrived {
-        let next = command(&["server", "forget", id.as_str(), "--confirm", "dead"]).line();
+    for service in legacy {
         crate::ui::warn(format!(
-            "Server {name} may still be joining, so Global catch-up did not wait on it; if `{}` \
-             keeps showing it down with no version, remove it with `{}`.",
-            crate::ui::pasteable(&list),
-            crate::ui::pasteable(&next)
+            "{} won't run `{service}`: it runs on every Server, as Compose made it before \
+             0.1.2-beta.42, and a joining Server gets no copy. Remove it and add it back to run \
+             it with a replica count.",
+            assigned.name
         ));
-        unarrived.push(serde_json::json!({ "id": id, "name": name, "next": next }));
-    }
-    if !unarrived.is_empty() {
-        crate::ui::hint(&Hint::Inspect(list));
-    }
-    (unarrived, result)
-}
-
-/// Add the Unarrived Servers catch-up skipped to a join result, when there are any.
-pub(crate) fn with_unarrived(
-    mut result: serde_json::Value,
-    unarrived: &[serde_json::Value],
-) -> serde_json::Value {
-    if !unarrived.is_empty()
-        && let Some(fields) = result.as_object_mut()
-    {
-        fields.insert("unarrived".into(), unarrived.into());
     }
     result
 }

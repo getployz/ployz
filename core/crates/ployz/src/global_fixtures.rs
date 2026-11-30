@@ -142,10 +142,6 @@ pub(crate) fn running_on(machine: &Machine, hex: char) -> ContainerObservation {
     )
 }
 
-pub(crate) fn created_on(machine: &Machine, hex: char) -> ContainerObservation {
-    container_on(machine, hex, ContainerRuntimeObservation::Created)
-}
-
 fn container_on(
     machine: &Machine,
     hex: char,

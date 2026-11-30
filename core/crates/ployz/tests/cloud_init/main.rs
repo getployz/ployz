@@ -1314,7 +1314,7 @@ async fn join_places_observed_ingress_on_this_machine() {
 }
 
 #[tokio::test]
-async fn partial_peer_observation_reports_incomplete_catch_up_before_placement() {
+async fn a_server_that_never_answers_does_not_hold_up_the_join() {
     let founder = founder_machine();
     let mut unreachable = founder.clone();
     unreachable.id = ployz_core::MachineId::parse("d".repeat(32)).unwrap();
@@ -1351,21 +1351,24 @@ async fn partial_peer_observation_reports_incomplete_catch_up_before_placement()
         .output()
         .await
         .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("partial Service observations"), "{stderr}");
-    assert!(stderr.contains("it remains a Cluster member"), "{stderr}");
     assert!(
-        stderr.contains("observations: unreachable: "),
-        "the unseen Server reads by name: {stderr}"
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!stderr.contains(unreachable.id.as_str()), "{stderr}");
     assert!(daemon.ensure_requests().is_empty());
-    daemon.join_request();
+    assert_eq!(
+        daemon.door_requests(),
+        [ployz_core::SetIngressDoorsRequest {
+            doors: ployz_core::IngressDoors::public(),
+            proxy_service: ployz_core::ServiceId::parse("c".repeat(32)).unwrap(),
+            sealed_token: None,
+        }]
+    );
 }
 
 #[tokio::test]
-async fn join_ingress_rejection_is_durable_and_still_places_other_globals() {
+async fn join_ingress_rejection_is_durable_and_skips_a_user_global() {
     let founder = founder_machine();
     let mut registration = registration();
     registration.assigned_machine.accepts_ingress = false;
@@ -1408,8 +1411,12 @@ async fn join_ingress_rejection_is_durable_and_still_places_other_globals() {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    let ensured = daemon.ensure_requests();
-    assert_eq!(ensure_names(&ensured), [("app", "api")]);
+    assert!(daemon.ensure_requests().is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("joiner won't run `app/api`"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(daemon.containers().iter().all(|container| {
         container.machine_id == founder.id || container.resolved_spec.name.as_str() != "ingress"
     }));
@@ -1581,18 +1588,6 @@ async fn join_against_founder(
     );
     assert!(daemon.ensure_requests().is_empty());
     daemon.door_requests()
-}
-
-fn ensure_names(requests: &[ployz_core::NewContainer]) -> Vec<(&str, &str)> {
-    requests
-        .iter()
-        .map(|request| {
-            (
-                request.slot.namespace.as_str(),
-                request.resolved_spec.name.as_str(),
-            )
-        })
-        .collect()
 }
 
 async fn connect_daemon(address: std::net::SocketAddr) -> ployz::connect::Client {

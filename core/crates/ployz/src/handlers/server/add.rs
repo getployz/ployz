@@ -183,7 +183,6 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         Ok::<_, Error>(assigned)
     })?;
     // The Machine joined: everything after is a follow-up that makes the result partial.
-    let mut unarrived = Vec::new();
     let follow_up = (|| {
         connection = connection.with_machine_id(assigned.id);
         config.save_connection(&context_name, connection.clone())?;
@@ -195,15 +194,9 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
             "added Server did not become ready",
         ))?;
 
-        let catch_up;
-        (unarrived, catch_up) = runtime.block_on(async {
+        let catch_up = runtime.block_on(async {
             let mut entry = super::super::reconnect_client(matches, options.context()).await?;
-            Ok::<_, Error>(
-                crate::enrollment::catch_up::follow_globals(&mut entry, &assigned, |args| {
-                    crate::cli::Rerun::then(matches, args).set("context", &context_name)
-                })
-                .await,
-            )
+            Ok::<_, Error>(crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await)
         })?;
         catch_up.map_err(|error| {
             crate::enrollment::catch_up::joined_catch_up_error(error, &assigned, |args| {
@@ -215,10 +208,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         Ok(())
     })();
     crate::ui::emit_committed(
-        crate::enrollment::catch_up::with_unarrived(
-            json!({ "server": crate::enrollment::output::server_json(&assigned) }),
-            &unarrived,
-        ),
+        json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )
 }
