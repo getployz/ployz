@@ -8,6 +8,7 @@ import { canvasPositions } from "#/modules/canvas/canvas.collection";
 import { clusterDomain } from "#/modules/cluster-domain/cluster-domain.collection";
 import { clusterName } from "#/modules/cluster-name/cluster-name.collection";
 import { organizationEnrollment } from "#/modules/machines/enrollment.collection";
+import { organizationSetupCollection } from "#/modules/organization-setup/organization-setup.collection";
 import { serverUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.collection";
 import { supportAccess } from "#/modules/support-access/support-access.collection";
 
@@ -31,6 +32,7 @@ export const getClusterDomainCollection = changeCollection(clusterDomain);
 export const getClusterNameCollection = changeCollection(clusterName);
 export const getServerUpgradeSettingsCollection = changeCollection(serverUpgradeSettings);
 export const getSupportAccessCollection = changeCollection(supportAccess);
+export const getOrganizationSetupCollection = changeCollection(organizationSetupCollection);
 
 /**
  * Every Org Store table by the name the Organization change stream sends.
@@ -43,4 +45,5 @@ export const orgStoreTables = {
   [clusterName.name]: getClusterNameCollection,
   [serverUpgradeSettings.name]: getServerUpgradeSettingsCollection,
   [supportAccess.name]: getSupportAccessCollection,
+  [organizationSetupCollection.name]: getOrganizationSetupCollection,
 } satisfies Record<CollectionName, (organizationSlug: string, scope: CollectionScope) => object>;

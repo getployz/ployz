@@ -14,12 +14,14 @@ import { RouteContentSkeleton } from "../route-content-skeleton";
 import { RouteErrorAlert } from "../route-error-alert";
 import { useCanvasShowing, useDashboardNavigation, useDashboardSection, useRouteCrumb } from "./use-dashboard-section";
 import DashboardAccountMenu from "#/components/shell/DashboardAccountMenu";
+import { PloyzMark } from "#/components/icons/ployz-logo";
 
 export function DashboardShell({
   scope,
   chat,
   onChat,
   banner,
+  bare = false,
   children,
 }: {
   scope: DashboardScope;
@@ -28,6 +30,8 @@ export function DashboardShell({
   onChat: (thread: string | undefined) => void;
   /** A thin line above the top bar, such as the support visit notice. */
   banner?: ReactNode;
+  /** Setup: the page alone under the logo, with no rail, top bar or agent, behind the same Org Store gate. */
+  bare?: boolean;
   children: ReactNode;
 }) {
   const collectionScope = useCollectionScope();
@@ -40,6 +44,25 @@ export function DashboardShell({
   const placeLabel = places.find((place) => place.current)?.label ?? getDashboardSectionLabel(section);
   // Pages behind the Org Store gate own their h1, so its loading and error states stand in with the place's name.
   const gateHeading = <h1 className={canvas ? "sr-only" : "text-2xl font-semibold"}>{placeLabel}</h1>;
+  const gated = (
+    <CatchBoundary getResetKey={() => scope.organizationSlug} errorComponent={(props) => <OrgStoreError {...props} heading={gateHeading} />}>
+      <Suspense fallback={<div className="flex flex-col gap-4 p-4 md:p-6">{gateHeading}<RouteContentSkeleton /></div>}>
+        <OrgStoreGate organizationSlug={scope.organizationSlug}>{children}</OrgStoreGate>
+      </Suspense>
+    </CatchBoundary>
+  );
+  if (bare) {
+    return (
+      <div className="flex h-dvh min-h-0 flex-col bg-background">
+        {banner}
+        <header className="flex h-12 shrink-0 items-center justify-between px-3 min-wf-nav:px-4">
+          <PloyzMark className="size-7" />
+          <DashboardAccountMenu scope={scope} minimal />
+        </header>
+        <main data-scroll-restoration-id="wireframe-content" className="min-h-0 flex-1 overflow-y-auto">{gated}</main>
+      </div>
+    );
+  }
   return (
     <AgentDock.Provider value={dock}>
     <div className="flex h-dvh min-h-0 overflow-hidden">
@@ -87,11 +110,7 @@ export function DashboardShell({
               className="min-h-0 min-w-0 flex-1 overflow-y-auto"
             >
               {/* The one Org Store gate: pages below it read org rows synchronously; chrome above it never waits. */}
-              <CatchBoundary getResetKey={() => scope.organizationSlug} errorComponent={(props) => <OrgStoreError {...props} heading={gateHeading} />}>
-                <Suspense fallback={<div className="flex flex-col gap-4 p-4 md:p-6">{gateHeading}<RouteContentSkeleton /></div>}>
-                  <OrgStoreGate organizationSlug={scope.organizationSlug}>{children}</OrgStoreGate>
-                </Suspense>
-              </CatchBoundary>
+              {gated}
             </div>
           </main>
           <AgentColumn organizationSlug={scope.organizationSlug} collectionScope={collectionScope} page={page} chat={chat} onChat={onChat} dock={setDock} />

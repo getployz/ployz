@@ -75,6 +75,9 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-web-traffic-section.tsx": "the web server starting or stopping on the Server",
   "routes/_public/-components/LoginPanel.tsx": "sign-in in flight",
   "routes/device.tsx": "device approval in flight",
+  "modules/ingress/cloudflare-tunnel-dialog.tsx": "Find zones and the zone's own step in flight",
+  "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
+  "routes/_protected/cloud/$organizationSlug/_org/~/setup.tsx": "token mint and finishing in flight, then listening for the first server",
   "routes/connect.tsx": "consent answer in flight",
 };
 
@@ -82,12 +85,11 @@ const READ_SERVER_FN = /\b(get|load|list|preview|search|resolve|read)[A-Z]\w*Ser
 const SERVER_FN_FILE = /[.-]functions\.ts$|\.server\.ts$/;
 /** Reads that are one step of a user command (preview, evidence, wait for completion), not page state. */
 const COMMAND_READ_FILES = {
+  "modules/ingress/cloudflare-tunnel-dialog.tsx": "find the zones a pasted Cloudflare token reaches; the token stays in the tab and is never stored",
   "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "resolve a pasted public repository before connecting it",
-  "modules/machines/add-server/install-command.tsx": "find the zones a pasted Cloudflare token reaches before founding closed; the token stays in the tab and is never stored",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "gather data-loss evidence, then wait for the confirmed removal",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/stray-namespaces.tsx": "gather a Namespace's data-loss evidence before the user confirms its removal",
   "routes/_protected/cloud/$organizationSlug/_org/-components/forget-servers-dialog.tsx": "try every Server and list what goes before the user confirms forgetting them",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/WebTrafficSection.tsx": "find the zones a pasted Cloudflare token reaches before setting up; the token is used once and never stored",
 };
 
 const NETWORK = /\bfetch\(|new EventSource\(/;
@@ -140,7 +142,10 @@ const COMMAND_FILES = {
   "modules/deploy-approval/deploy-sheet.tsx": "a Deploy its Servers run only signed waits for its own passkey prompt before it is sent; the sheet stays open to show a refusal and sign again, and a caller opens the Deployment only once the Store has it",
   "modules/deploy-approval/save-sheet.tsx": "a Save that signs the automatic deploy rule waits for its own passkey prompt before it is sent; the sheet stays open to show a refusal and sign again, and a Volume-loss retry carries the same answer",
   "modules/machines/server-regions.hooks.ts": "the Store refuses an unknown region or another region's name, and the rename dialog stays open to show it; the cached names change only once the Store has taken one",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/passkeys-section.tsx": "adding a passkey waits on the browser's authenticator and on the server, which assigns its code",
+  "modules/ingress/cloudflare-tunnel-dialog.tsx": "a zone's step reaches Cloudflare with a token used once, and the dialog stays open to show a refusal and try again with it",
+  "modules/organization-setup/organization-setup.hooks.ts": "an install line founds with the saved traffic plan, so saving it is awaited before the line is minted",
+  "modules/passkeys/use-add-passkey.ts": "adding a passkey waits on the browser's authenticator and on the server, which assigns its code",
+  "routes/_protected/cloud/$organizationSlug/_org/~/setup.tsx": "finishing setup waits on the server's check that the traffic plan is chosen, then on the Organization's gate opening",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-automatic-deploys.tsx": "a rule is signed by its own passkey prompt before it can be saved, so nothing shows before it is; the dialog stays open to show a refusal, such as a newer rule another tab approved",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "the Store derives a sealed History inverse and exact overwrite review before staging; it cannot be guessed optimistically",
   "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "the server assigns a new project's id and slug, and its canvas can't show the new Service before the Store has it",
@@ -158,7 +163,6 @@ const COMMAND_FILES = {
   "routes/connect.tsx": "the answer sends the browser to the agent's callback, a URL only the server builds",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-settings.tsx": "renaming a Project changes its URLs: the page opens the new one once the Store has it",
   "components/shell/create-environment-dialog.tsx": "over the Store the dialog stays open until the name is accepted, then opens the new environment",
-  "modules/machines/add-server/install-command.tsx": "checking a Cloudflare zone reaches Cloudflare with a token used once, and the install line waits for the founding choices to be accepted",
   "modules/ingress/cloudflare-setup.ts": "setting up the tunnel creates it in Cloudflare and runs on the first Server, so the card waits for the result",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/first-tunnel.tsx": "setting up the tunnel creates it in Cloudflare and runs on the first Server, so the card waits for the result",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "removing a server is destructive and waits on the runtime",

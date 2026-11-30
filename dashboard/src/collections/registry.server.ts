@@ -6,6 +6,7 @@ import { canvasPositionsProjection } from "#/modules/canvas/canvas.collection.se
 import { clusterDomainProjection } from "#/modules/cluster-domain/cluster-domain.collection.server";
 import { clusterNameProjection } from "#/modules/cluster-name/cluster-name.collection.server";
 import { organizationEnrollmentProjection } from "#/modules/machines/enrollment.collection.server";
+import { organizationSetupProjection } from "#/modules/organization-setup/organization-setup.collection.server";
 import { serverUpgradeSettingsProjection } from "#/modules/server-upgrade/server-upgrade.collection.server";
 import { supportAccessProjection } from "#/modules/support-access/support-access.collection.server";
 
@@ -17,4 +18,5 @@ export const projections = {
   organization_cluster_name: clusterNameProjection,
   organization_server_upgrades: serverUpgradeSettingsProjection,
   organization_support_access: supportAccessProjection,
+  organization_setup: organizationSetupProjection,
 } satisfies Record<CollectionName, { sources: ChangeSources; project: Projection<object> }>;

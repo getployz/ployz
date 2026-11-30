@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, readInstallKey } from "#/modules/passkeys/passkeys.server";
+import { beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey } from "#/modules/passkeys/passkeys.server";
+import { Effect } from "effect";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 
@@ -11,17 +12,22 @@ export const listPasskeysServerFn = createServerFn({ method: "GET" })
   .validator(strictValidator(InOrganization))
   .handler(({ context, data }) => runActor(context, listPasskeys(context.actor, data.organizationSlug)));
 
+/** The passkeys you filed, before any Organization's Servers say what they trust. */
+export const ownPasskeysServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .handler(({ context }) => runActor(context, ownPasskeys(context.actor.userId).pipe(
+    Effect.map((rows) => rows.map(({ code, account, createdAt }) => ({ code, account, createdAt: createdAt.toISOString() }))),
+  )));
+
 export const beginPasskeyServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
-  .validator(strictValidator(InOrganization))
-  .handler(({ context, data }) => runActor(context, beginPasskeyRegistration(context.actor, data.organizationSlug)));
+  .handler(({ context }) => runActor(context, beginPasskeyRegistration(context.actor)));
 
 /** The browser's `navigator.credentials.create` answer as JSON text; the WebAuthn verifier checks all of it. */
 export const finishPasskeyServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, response: Schema.String.check(Schema.isMaxLength(64_000)) })))
-  .handler(({ context, data }) =>
-    runActor(context, finishPasskeyRegistration(context.actor, data.organizationSlug, data.response)));
+  .validator(strictValidator(Schema.Struct({ response: Schema.String.check(Schema.isMaxLength(64_000)) })))
+  .handler(({ context, data }) => runActor(context, finishPasskeyRegistration(context.actor, data.response)));
 
 export const installKeyServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)

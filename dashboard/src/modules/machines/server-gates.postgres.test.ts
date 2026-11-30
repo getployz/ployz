@@ -71,7 +71,7 @@ const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArr
   ["loadMachineDataLoss", (actor) => loadMachineDataLoss(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["enqueueMachineRemove", (actor) => enqueueMachineRemove(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["forgetServerFromDashboard", (actor) => forgetServerFromDashboard(caller(actor.userId), MACHINE as never, "forget") as never, "Error: Service not found: ployz/OrganizationRuntime", []],
-  ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG, ingressClosed: false }).pipe(
+  ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG }).pipe(
     Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],
   ["deleteCopy", (actor) =>
     deleteCopy(actor, { organizationSlug: SLUG, volumeId: "v", environment: { project: "shop", environment: "production" }, server: MACHINE, copy: null }).pipe(

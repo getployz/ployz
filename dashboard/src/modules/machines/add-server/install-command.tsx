@@ -1,34 +1,33 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { CheckIcon, ChevronRightIcon, TerminalIcon } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronRightIcon, TerminalIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "#/components/ui/item";
+import { Item, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "#/components/ui/item";
 import { Separator } from "#/components/ui/separator";
 import { Spinner } from "#/components/ui/spinner";
-import { Switch } from "#/components/ui/switch";
-import { toErrorMessage } from "#/lib/error-message";
 import { clusterNameProblem } from "#/modules/cluster-name/cluster-name";
 import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
-import { normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
-import { checkCloudflareServerFn, listCloudflareZonesServerFn } from "#/modules/ingress/doors.functions";
 import { useRoleGate } from "#/modules/organization/members.queries";
+import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
+import { TrafficPlanPicker, useTunnelTokenMissing } from "#/modules/organization-setup/traffic-plan-picker";
 import { InstallTabs } from "./copy-block";
-import { holdCloudflare } from "#/modules/ingress/cloudflare-setup";
-import { abandonCloudflare, type CardCloudflare, installGate } from "./cloudflare-choice";
 import { ADD_SERVERS_REFUSED, type useMintInstallLine } from "./use-install-line";
 
 const STEPS = ["Run the command", "Paste the token", "It joins"] as const;
 
 /**
- * One Server's install line. Before the first Server, `cluster` tucks the Cluster's choices under it: its name, and
- * Cloudflare Tunnel instead of public ports. Every later Server joins under its own approval, so its line says how.
+ * One Server's install line. Before the first Server, `cluster` tucks the Cluster's choices under it: its name, and how
+ * visitors reach your apps. Every later Server joins under its own approval, so its line says how.
  */
 export function InstallCommand({ organizationSlug, cluster, mint, steps = true }: {
   organizationSlug: string;
-  /** The Cluster's choices, for the line that founds it. Null once a Server is in. */
-  cluster: ClusterNameControl | null;
+  /**
+   * The Cluster's choices, for the line that founds it: its name, and the traffic plan Setup may have chosen, which Get
+   * install command saves as public ports when none is. Null once a Server is in.
+   */
+  cluster: { readonly name: ClusterNameControl; readonly traffic: TrafficPlanControl } | null;
   /** The caller's, so the line it minted outlives this card. */
   mint: ReturnType<typeof useMintInstallLine>;
   /** The three steps under the line. The dialog leaves them out. */
@@ -36,32 +35,27 @@ export function InstallCommand({ organizationSlug, cluster, mint, steps = true }
 }) {
   const gate = useRoleGate(organizationSlug, "servers:add", ADD_SERVERS_REFUSED);
   const operate = useRoleGate(organizationSlug, "servers:operate");
-  const saved = cluster?.view.name ?? "";
+  const saved = cluster?.name.view.name ?? "";
   const [name, setName] = useState(saved);
-  const [open, setOpen] = useState(false);
-  const [cloudflare, setCloudflare] = useState<CardCloudflare>({ at: "off", abandoned: false });
-  const [token, setToken] = useState("");
-  const install = installGate(cloudflare);
-  const choose = (next: CardCloudflare) => {
-    setCloudflare(next);
-    if (next.at === "off") setToken("");
-  };
+  const plan = cluster?.traffic.plan ?? null;
+  const tokenMissing = useTunnelTokenMissing(organizationSlug, plan);
+  const [open, setOpen] = useState(plan?.kind === "tunnel");
+  const [saving, setSaving] = useState(false);
   const nameProblem = clusterNameProblem(name);
 
-  // The token moves to the tab's hold only once a line that founds closed exists, so a failed mint leaves nothing waiting.
-  const asked = useRef<{ readonly token: string; readonly zone: string } | null>(null);
-  const minted = mint.data;
-  useEffect(() => {
-    if (minted === undefined || asked.current === null) return;
-    holdCloudflare(organizationSlug, { kind: "waiting", ...asked.current });
-    asked.current = null;
-    setToken("");
-  }, [minted, organizationSlug]);
-
-  const getLine = () => {
-    if (cluster !== null && name !== saved && nameProblem === null) cluster.rename(name);
-    asked.current = cloudflare.at === "ready" ? { token, zone: cloudflare.zone } : null;
-    mint.mutate({ ingressClosed: install.foundsClosed });
+  const getLine = async () => {
+    if (cluster !== null && name !== saved && nameProblem === null) cluster.name.rename(name);
+    if (cluster !== null && plan === null) {
+      setSaving(true);
+      try {
+        await cluster.traffic.choose({ kind: "public" });
+      } catch {
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    mint.mutate();
   };
 
   const line = gate.reason === ADD_SERVERS_REFUSED ? (
@@ -71,14 +65,14 @@ export function InstallCommand({ organizationSlug, cluster, mint, steps = true }
       <Button
         variant="ink"
         className="w-fit"
-        disabled={!gate.allowed || mint.isPending || !install.allowed || (cluster !== null && nameProblem !== null)}
+        disabled={!gate.allowed || saving || mint.isPending || tokenMissing || (cluster !== null && nameProblem !== null)}
         title={gate.reason}
-        onClick={getLine}
+        onClick={() => void getLine()}
       >
-        {mint.isPending ? <Spinner data-icon="inline-start" /> : <TerminalIcon data-icon="inline-start" />}
+        {saving || mint.isPending ? <Spinner data-icon="inline-start" /> : <TerminalIcon data-icon="inline-start" />}
         Get install command
       </Button>
-      {install.note === null ? null : <p role="status" className="text-sm text-muted-foreground">{install.note}</p>}
+      {tokenMissing ? <p role="status" className="text-sm text-muted-foreground">Paste your Cloudflare token again, or use public ports.</p> : null}
     </div>
   ) : (
     <div className="flex flex-col gap-3">
@@ -95,7 +89,7 @@ export function InstallCommand({ organizationSlug, cluster, mint, steps = true }
           Waiting for your server…
         </div>
       )}
-      {cloudflare.at === "ready" ? (
+      {cluster !== null && plan?.kind === "tunnel" ? (
         <p className="text-sm text-muted-foreground">Keep this tab open until your server joins. Cloudflare Tunnel is set up then.</p>
       ) : null}
     </div>
@@ -107,25 +101,16 @@ export function InstallCommand({ organizationSlug, cluster, mint, steps = true }
       {cluster !== null && mint.data === undefined && gate.reason !== ADD_SERVERS_REFUSED ? (
         <Collapsible
           open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (!next && cloudflare.at !== "ready") choose(abandonCloudflare(cloudflare));
-          }}
+          onOpenChange={setOpen}
         >
           <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
-            Use Cloudflare Tunnel instead of public ports
+            Cluster name and web traffic
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="mt-3 flex min-w-0 flex-col gap-4 rounded-lg border p-3">
               <ClusterNameField name={name} problem={nameProblem} disabled={!operate.allowed} onName={setName} />
-              <CloudflareChoice
-                organizationSlug={organizationSlug}
-                choice={cloudflare}
-                token={token}
-                onToken={setToken}
-                onChoice={choose}
-              />
+              <TrafficPlanPicker organizationSlug={organizationSlug} traffic={cluster.traffic} disabled={!operate.allowed} />
             </div>
           </CollapsibleContent>
         </Collapsible>
@@ -175,115 +160,5 @@ function ClusterNameField({ name, problem, disabled, onName }: {
         {problem ?? <>Private addresses end in <span className="font-mono break-all">.{name}.ployz.internal</span>.</>}
       </FieldDescription>
     </Field>
-  );
-}
-
-/**
- * The tunnel half of the choice, run in the card: the token finds its zones, then Cloud checks the token can set the
- * tunnel up on the zone picked. Nothing is created until the first Server joins.
- */
-export function CloudflareChoice({ organizationSlug, choice, token, onToken, onChoice }: {
-  organizationSlug: string;
-  choice: CardCloudflare;
-  token: string;
-  onToken: (token: string) => void;
-  onChoice: (choice: CardCloudflare) => void;
-}) {
-  const operate = useRoleGate(organizationSlug, "servers:operate");
-  const switchId = useId();
-  const tokenId = useId();
-  const zoneId = useId();
-  const zonesId = useId();
-  const [zone, setZone] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const on = choice.at !== "off";
-  const problem = choice.at === "zone" && zone !== "" ? zoneProblem(zone, choice.zones) : null;
-
-  const run = async (step: () => Promise<void>) => {
-    setBusy(true);
-    setRefusal(null);
-    try {
-      await step();
-    } catch (error) {
-      setRefusal(toErrorMessage(error, "Cloudflare didn't answer. Try again."));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const findZones = () => run(async () => {
-    const found = await listCloudflareZonesServerFn({ data: { organizationSlug, token: token.trim() } });
-    if (zone === "" && found.zones.length === 1) setZone(found.zones[0] ?? "");
-    onChoice({ at: "zone", zones: found.zones });
-  });
-  const check = () => run(async () => {
-    const checked = await checkCloudflareServerFn({ data: { organizationSlug, token: token.trim(), zone: normalizeZone(zone) } });
-    onChoice({ at: "ready", zone: checked.zone });
-  });
-
-  return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <Field orientation="horizontal">
-        <Switch
-          id={switchId}
-          checked={on}
-          disabled={!operate.allowed || busy}
-          onCheckedChange={(next) => {
-            setRefusal(null);
-            onChoice(next ? { at: "token" } : abandonCloudflare(choice));
-          }}
-        />
-        <FieldContent>
-          <FieldLabel htmlFor={switchId}>Cloudflare Tunnel</FieldLabel>
-          {operate.allowed ? null : <FieldDescription>{operate.reason}</FieldDescription>}
-        </FieldContent>
-      </Field>
-      {choice.at === "token" ? (
-        <form className="flex min-w-0 flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (!busy && token.trim() !== "") void findZones(); }}>
-          <Field>
-            <FieldLabel htmlFor={tokenId}>Cloudflare API token</FieldLabel>
-            <div className="flex min-w-0 gap-2">
-              <Input id={tokenId} type="password" value={token} autoComplete="off" spellCheck={false} className="min-w-0 font-mono"
-                onChange={(event) => onToken(event.target.value)} />
-              <Button type="submit" variant="outline" disabled={busy || token.trim() === ""}>{busy ? <Spinner /> : null}Find zones</Button>
-            </div>
-            <FieldDescription>
-              Needs Zone Read, DNS Edit and Cloudflare Tunnel Edit. Never stored.
-            </FieldDescription>
-          </Field>
-        </form>
-      ) : null}
-      {choice.at === "zone" ? (
-        <form className="flex min-w-0 flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (!busy && zone !== "" && problem === null) void check(); }}>
-          <Field>
-            <FieldLabel htmlFor={zoneId}>Zone</FieldLabel>
-            <div className="flex min-w-0 gap-2">
-              <Input id={zoneId} list={zonesId} value={zone} autoComplete="off" spellCheck={false} className="min-w-0 font-mono"
-                aria-invalid={problem !== null} onChange={(event) => setZone(event.target.value)} />
-              <datalist id={zonesId}>{choice.zones.map((name) => <option key={name} value={name} />)}</datalist>
-              <Button type="submit" variant="outline" disabled={busy || zone === "" || problem !== null}>{busy ? <Spinner /> : null}Check</Button>
-            </div>
-            <FieldDescription className={problem === null ? undefined : "text-destructive"}>
-              {problem ?? (choice.zones.length === 0
-                ? "This token can't see any zones. Give it access to your domain's zone."
-                : <>Apps get addresses like <span className="font-mono break-all">web-production.{zone === "" ? "example.com" : normalizeZone(zone)}</span>.</>)}
-            </FieldDescription>
-          </Field>
-          <Button type="button" variant="ghost" size="sm" className="w-fit" disabled={busy} onClick={() => onChoice({ at: "token" })}>Back</Button>
-        </form>
-      ) : null}
-      {choice.at === "ready" ? (
-        <Item variant="outline" size="sm">
-          <ItemMedia variant="icon"><CheckIcon className="text-success" /></ItemMedia>
-          <ItemContent className="min-w-0">
-            <ItemTitle className="break-all">Ready for <span className="font-mono">{choice.zone}</span></ItemTitle>
-          </ItemContent>
-          <ItemActions>
-            <Button type="button" size="sm" variant="ghost" onClick={() => onChoice({ at: "zone", zones: [choice.zone] })}>Change</Button>
-          </ItemActions>
-        </Item>
-      ) : null}
-      {refusal === null ? null : <p role="alert" className="text-sm text-destructive">{refusal}</p>}
-    </div>
   );
 }

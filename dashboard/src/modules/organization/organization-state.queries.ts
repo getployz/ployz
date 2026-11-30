@@ -13,7 +13,7 @@ export const organizationKeys = {
 
 export const organizationChange = defineChange({
   name: "organization",
-  sources: ["organization"],
+  sources: ["organization", "organization_setup"],
   invalidate: (_slug, scope) => void scope.queryClient.invalidateQueries({ queryKey: organizationKeys.all }),
 });
 

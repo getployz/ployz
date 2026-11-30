@@ -58,6 +58,8 @@ export type ClusterIngressView = {
   readonly hostedName: string | null;
   /** Cloud told the first Server to found the Cluster with every Door closed. What the Servers hold now is observed apart. */
   readonly foundedClosed: boolean;
+  /** A first Server founded the Cluster or is founding it. Before that, web traffic is the Organization's traffic plan. */
+  readonly hasFirstServer: boolean;
 };
 
 export const CheckCloudflareInput = SetUpCloudflareInput;

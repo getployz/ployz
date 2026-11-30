@@ -8,9 +8,8 @@ import { toErrorMessage } from "#/lib/error-message";
 import { openPublicPortsServerFn } from "#/modules/ingress/doors.functions";
 import { clusterIngressKeys, clusterIngressObservationQueryOptions, clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { CloudflareChoice } from "#/modules/machines/add-server/install-command";
+import { CloudflareTunnelDialog } from "#/modules/ingress/cloudflare-tunnel-dialog";
 import { forgetCloudflare, holdCloudflare, runFirstSetup, useHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
-import { type CardCloudflare } from "#/modules/machines/add-server/cloudflare-choice";
 import { firstTunnelState } from "./servers-page-state";
 
 /** On the Servers page once the first Server joined: how the Cloudflare Tunnel chosen for it stands, and the ways on. */
@@ -67,27 +66,21 @@ export function FirstTunnelStatus({ organizationSlug }: { organizationSlug: stri
 /** A Cluster founded closed with no token left in this tab, as after a reload: paste it again, or open the ports. */
 function Unfinished({ organizationSlug }: { organizationSlug: string }) {
   const queryClient = useQueryClient();
-  const [choice, setChoice] = useState<CardCloudflare>({ at: "token" });
-  const [token, setToken] = useState("");
+  const [dialog, setDialog] = useState(false);
   return (
     <Alert>
       <AlertTitle>Your apps aren't reachable yet</AlertTitle>
       <AlertDescription className="flex min-w-0 flex-col gap-3">
         <p>Cloudflare Tunnel setup didn't finish, and ports 80 and 443 are closed.</p>
-        <CloudflareChoice
-          organizationSlug={organizationSlug}
-          choice={choice}
-          token={token}
-          onToken={setToken}
-          onChoice={(next) => {
-            setChoice(next.at === "off" ? { at: "token" } : next);
-            if (next.at !== "ready") return;
-            holdCloudflare(organizationSlug, { kind: "waiting", token, zone: next.zone });
-            setToken("");
-            void runFirstSetup(organizationSlug, queryClient);
-          }}
-        />
-        <OpenPublicPorts organizationSlug={organizationSlug} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => setDialog(true)}>Finish Cloudflare Tunnel</Button>
+          <OpenPublicPorts organizationSlug={organizationSlug} />
+        </div>
+        <CloudflareTunnelDialog organizationSlug={organizationSlug} open={dialog} onOpenChange={setDialog} submitLabel="Set up"
+          onZone={async ({ token, zone }) => {
+            holdCloudflare(organizationSlug, { kind: "waiting", token, zone });
+            await runFirstSetup(organizationSlug, queryClient);
+          }} />
       </AlertDescription>
     </Alert>
   );

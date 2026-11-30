@@ -1,7 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, sourceNeed } from "@ployz/sdk/authority";
-import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -9,14 +8,12 @@ import { beyondEnvironment, requireAccess } from "#/modules/organization/access.
 import type { Permission } from "#/modules/organization/permissions";
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
-import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
-import { passkeyRequest } from "#/modules/passkeys/tables";
+import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
 import { underRule } from "#/modules/deploy-approval/deploy-tap";
-import { Database } from "#/server/database.server";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
@@ -231,9 +228,7 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
     if (held === null || held === undefined) return refused(`Couldn't reach ${server.name}. Try again.`);
     lists.push(held);
   }
-  const { drizzle } = yield* Database;
-  const own = userId === null ? null : yield* drizzle.select({ code: passkeyRequest.code, credentialId: passkeyRequest.credentialId }).from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.userId, userId)));
+  const own = userId === null ? null : yield* ownPasskeys(userId);
   const trusted = answers.find(({ id }) => id === keyed.id)?.keys;
   if (trusted === null || trusted === undefined) return refused(UNREACHED);
   const passkeys = (own ?? []).filter((row) => lists.every((held) => held?.some(({ trusted }) => passkeyCode(trusted.passkey.public_key) === row.code)));

@@ -6,10 +6,10 @@ import { refusalFor } from "#/modules/organization/permissions";
 
 export const ADD_SERVERS_REFUSED = refusalFor("servers:add", "add servers");
 
-/** Mints one Server's enrollment token. The secret lives only in the result, so it shows once. */
+/** Mints one Server's enrollment token, founding with the saved traffic plan. The secret lives only in the result, so it shows once. */
 export function useMintInstallLine(organizationSlug: string) {
   return useExclusiveMutation({
-    mutationFn: (input: { ingressClosed: boolean }) => mintMachineEnrollmentServerFn({ data: { organizationSlug, ...input } }),
+    mutationFn: () => mintMachineEnrollmentServerFn({ data: { organizationSlug } }),
     onError: (cause) => toast.error(toErrorMessage(cause, "Couldn't make the install command.")),
   });
 }

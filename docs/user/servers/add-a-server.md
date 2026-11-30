@@ -319,9 +319,8 @@ The server then joins and trusts the same devices and passkeys as your other ser
 
 ### The key on the dashboard's line
 
-Add a passkey in **Account** before your first server: the line carries it, and your first
-server trusts that passkey. With no passkey, the card shows no install line. It says to add a
-passkey first, with a link to **Account**, since a cluster never starts without a key.
+Ployz Cloud asks for your passkey when you sign up, before any organization opens, so the line
+for your first server always carries it, and your first server trusts that passkey.
 
 For a later server, the line carries your passkey once every server trusts it. The server takes
 only that passkey's approval, so `ployz device approve --join` doesn't work for it.
@@ -341,23 +340,24 @@ get an install command. For a member, **Add server** and **Get install command**
 
 ### Choose a name and Cloudflare Tunnel first
 
-On the **Add your first server** card, under **Get install command**, **Use Cloudflare Tunnel
-instead of public ports** opens two choices for the Cluster your first server starts. Leave it
-closed and the first server starts with ports 80 and 443 open, and your apps get addresses under
-your organization's free domain.
+Your organization's **Setup** asks how visitors reach your apps before your first server, and
+the **Add your first server** card shows the same choice under **Cluster name and web traffic**.
+Ployz remembers it, and your first server starts with it.
 
 - **Cluster name** is the name your services' private addresses end in, like
   `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
   **Organization → Network**.
+- **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
+  organization's free domain. **Get install command** picks it when you chose nothing.
 - **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
-  open ports 80 and 443. Turn it on, paste a Cloudflare API token with **Zone Read**, **DNS Edit**
-  and **Cloudflare Tunnel Edit**, and click **Find zones**. Pick the
-  zone, like `example.com`, and click **Check**. Ployz checks the token can set up the tunnel and
-  that `*.example.com` is free, and creates nothing yet. The card says **Ready for example.com**.
+  open ports 80 and 443. It opens the **Cloudflare Tunnel** dialog: paste a Cloudflare API token
+  with **Zone Read**, **DNS Edit** and **Cloudflare Tunnel Edit**, click **Find zones**, pick the
+  zone, like `example.com`, and click **Use Cloudflare Tunnel**. Ployz checks the token can set up
+  the tunnel and that `*.example.com` is free, and creates nothing yet.
 
-**Get install command** waits until Cloudflare is ready. Turn the switch off, or close the
-section before it's ready, and the card says **Without Cloudflare Tunnel, your servers open ports
-80 and 443.**
+The token stays in this tab and Ployz never stores it. If you reload or come back later, the
+choice says **Paste your token again before your first server**, and **Get install command**
+waits until you paste it again or pick **Public ports**.
 
 With Cloudflare ready, the install line starts your first server with ports 80 and 443 closed.
 Keep the tab open while it joins: the tab holds your token, and Ployz never stores it. Once the

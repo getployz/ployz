@@ -62,7 +62,9 @@ fn release_fixture(root: &Path, log: &Path, status: u8) -> PathBuf {
 }
 
 async fn bootstrap(release: &Path) -> Result<Bootstrap, ProvisionError> {
-    Bootstrap::from_release_dir(release, env::consts::ARCH).await
+    Release::from_release_dir(release, env::consts::ARCH)?
+        .download()
+        .await
 }
 
 /// A remote whose `ssh` runs `ssh_script` and whose `scp` logs and succeeds.
@@ -90,9 +92,9 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
 
 async fn run_remote(remote: &Remote, release: &Path) -> Result<(), ProvisionError> {
     let host = remote.preflight().await?;
-    let bootstrap = Bootstrap::from_release_dir(release, &host.architecture).await?;
+    let release = Release::from_release_dir(release, &host.architecture)?;
     remote
-        .install_bootstrap(&host, &bootstrap, VERSION, &StoragePreparation::None)
+        .install_release(&host, &release, VERSION, &StoragePreparation::None)
         .await
 }
 
@@ -203,8 +205,87 @@ async fn unsigned_bootstrap_is_rejected_before_execution() {
     assert!(!log.exists(), "unsigned bootstrap executed");
 }
 
+/// A fake ssh that runs the stage and fetch commands here for real, as the host would.
+fn fetching_host(log: &Path) -> String {
+    format!(
+        r#"#!/bin/sh
+printf 'ssh %s\n' "$*" >> '{log}'
+for last; do :; done
+case "$*" in
+  *' whoami') echo root ;;
+  *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
+  *'mkdir -m 700 -- '*|*'curl '*) exec sh -c "$last" ;;
+  *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;
+  *" 'install' "*) ;;
+  *'rm -rf -- '*) ;;
+  *' -O exit '*) ;;
+  *) echo "unexpected ssh invocation: $*" >&2; exit 24 ;;
+esac
+"#,
+        log = log.display(),
+        arch = env::consts::ARCH,
+    )
+}
+
+/// The stage directory the setup made, from its log.
+fn stage_directory(log: &str) -> PathBuf {
+    let start = log.find("/tmp/ployz-bootstrap-").expect(log);
+    PathBuf::from(
+        log[start..]
+            .split(|c: char| c == '\'' || c.is_whitespace())
+            .next()
+            .unwrap(),
+    )
+}
+
 #[tokio::test]
-async fn ssh_setup_transfers_one_bootstrap() {
+async fn the_host_downloads_the_release_itself_and_nothing_is_sent() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+
+    run_remote(&remote, &release).await.unwrap();
+
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(!log.contains("scp "), "{log}");
+    let stage = stage_directory(&log);
+    let staged = stage.join("ployzd").exists();
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(staged, "{log}");
+    assert!(log.contains("'install' '--version'"), "{log}");
+}
+
+/// The host runs only an archive whose sha256 is the one the signed checksums give.
+#[tokio::test]
+async fn an_archive_that_does_not_match_the_signed_checksum_never_runs_on_the_host() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+    let host = remote.preflight().await.unwrap();
+    let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
+    fs::write(release.join(daemon_archive()), b"swapped").unwrap();
+
+    let error = remote
+        .install_release(&host, &verified, VERSION, &StoragePreparation::None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::BootstrapVerification(_)),
+        "{error:?}"
+    );
+    let log = fs::read_to_string(&log).unwrap();
+    let stage = stage_directory(&log);
+    let staged = stage.join("ployzd").exists();
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(!staged, "{log}");
+    assert!(!log.contains("'install' '--version'"), "{log}");
+}
+
+#[tokio::test]
+async fn ssh_setup_transfers_one_bootstrap_when_the_host_cannot_download_it() {
     let fixture = tempfile::tempdir().unwrap();
     let log = fixture.path().join("commands.log");
     let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
