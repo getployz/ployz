@@ -1,7 +1,18 @@
-# iroh-relay v1.2.0 configuration for relay.ployz.dev.
-# No [tls] section: the relay serves plain HTTP on port 80 and Caddy terminates TLS in front.
+# iroh-relay v1.2.0 configuration for relay.ployz.dev, installed at /etc/iroh-relay/iroh-relay.toml.
+# The relay terminates TLS itself: HTTPS on 443, the captive portal on 80 and QUIC address
+# discovery on UDP 7842. See README.md.
 access = "everyone"
 enable_metrics = false
+enable_quic_addr_discovery = true
+
+[tls]
+# Let's Encrypt over TLS-ALPN-01 on 443. The first certificate is issued by DNS-01 before
+# cutover and seeded into cert_dir (bootstrap-cert.sh); the relay serves it from the cache and
+# renews it itself once two thirds of its lifetime has passed.
+cert_mode = "LetsEncrypt"
+hostname = "relay.ployz.dev"
+contact = "nick@ployz.dev"
+cert_dir = "/var/lib/iroh-relay/acme"
 
 [limits]
 # New connections per second, and the burst allowed above that rate.
