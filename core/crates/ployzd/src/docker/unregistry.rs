@@ -115,6 +115,37 @@ impl ImageIngest {
         Ok(opened)
     }
 
+    /// Pull the helper's pinned image when Docker lacks it, so the first `open` on this
+    /// Machine, on a Deploy's critical path, starts the helper without fetching it.
+    /// Nothing waits for this: a pull that fails leaves `open` to pull it as before. It
+    /// takes no lock, so an `open` meanwhile never waits on it; Docker joins two pulls of
+    /// one image into one.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker can't say whether it holds the image, or the pull fails.
+    pub async fn prepare(&self) -> Result<(), Error> {
+        let Some(docker) = &self.docker else {
+            return Ok(());
+        };
+        if !matches!(
+            docker
+                .image_ingest_prerequisite(self.configured_socket.as_deref())
+                .await?,
+            ImageIngestPrerequisite::Ready(_)
+        ) {
+            return Ok(());
+        }
+        crate::docker_image::prepare_image(
+            docker.client(),
+            IMAGE.as_str(),
+            ployz_core::PullPolicy::Missing,
+            None,
+        )
+        .await
+        .map_err(Error::ImagePull)
+    }
+
     /// Remove the disposable helper, including one left by a previous process.
     ///
     /// # Errors

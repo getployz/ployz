@@ -431,6 +431,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "AwaitPeerPullSent",
+        "await_peer_pull_sent",
+        "ployz.image.pull-from-machine.sent.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "MintBuildGrant",
         "mint_build_grant",
         "ployz.build.grant.mint.v1",
@@ -688,7 +696,11 @@ fn the_path_scope_capability_and_fanout_of_every_route_read_from_its_row() {
             Some((*scope).to_owned()),
             "{route}"
         );
-        assert_eq!(supports_fanout(&path), *shape != "BidiStreaming", "{route}");
+        assert_eq!(
+            supports_fanout(&path),
+            *shape != "BidiStreaming" && *route != "AwaitPeerPullSent",
+            "{route}"
+        );
     }
     for path in [
         "/ployz.rpc.v1.MachineRpc/Nope",
