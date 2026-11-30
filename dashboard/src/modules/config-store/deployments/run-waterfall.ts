@@ -35,8 +35,11 @@ const groupOf = (node: RunNode, live: boolean): RunGroup => {
   if (node.light === "failed") return "problems";
   if (node.light === "deployed") return "done";
   if (!live) return "other";
-  return working(node) ? "running" : "queued";
+  return working(node) || finishing(node) ? "running" : "queued";
 };
+
+/** A node whose Servers all finished while the Deployment hasn't yet recorded it, as when it stops the old copies. */
+const finishing = (node: RunNode) => node.light !== "deployed" && nodeRows(node).length > 0 && nodeRows(node).every((row) => row.state === "completed");
 
 export function formatRunSpan(seconds: number) {
   const whole = Math.max(0, Math.round(seconds));
@@ -165,7 +168,9 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     const timing = node.timing;
     const status = node.type === "build" ? undefined : node.type === "untargeted" ? node.status : shownNodeStatus(node.node);
     const running = nodeRows(node).find((row) => row.state === "running");
+    const done = nodeRows(node);
     const label = running && live ? `${rowLabel(running)} on ${running.server}`
+      : live && finishing(node) ? `Done on ${done.length === 1 ? done[0]?.server : `${done.length} Servers`}, finishing up`
       : node.light === "failed" ? (subs.find((sub) => sub.failure)?.failure?.[0] ?? "Failed")
       : status && nodeApplied(status) ? (timing?.finished != null ? `Done in ${formatRunSpan(timing.finished - timing.started)}` : nodeStatusLabels[status])
       : node.type === "build" ? node.build.status === "building" ? "Building" : node.light === "deployed" ? "Built" : "Waiting to build"

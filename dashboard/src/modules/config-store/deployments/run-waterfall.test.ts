@@ -89,12 +89,18 @@ describe("run waterfall", () => {
     ]);
   });
 
-  it("queues a pending node until a Server runs it, while the Deployment runs", () => {
+  it("queues a pending node until a Server runs it, and keeps it running until the Deployment records it", () => {
     const view = deployment({
       status: "running", in_flight: true, ended_at: null,
-      nodes: [service("a", [{ ...at, finished_at: null, state: "running", phase: "starting", serving: false }], "pending"), service("b", [{ ...at, started_at: null, finished_at: null, state: "pending" }], "pending")],
+      nodes: [
+        service("a", [{ ...at, finished_at: null, state: "running", phase: "starting", serving: false }], "pending"),
+        service("b", [{ ...at, started_at: null, finished_at: null, state: "pending" }], "pending"),
+        service("c", [done], "pending"),
+      ],
     });
-    expect(waterfall(view).rows.map(({ name, group }) => [name, group])).toEqual([["a", "running"], ["b", "queued"]]);
+    expect(waterfall(view).rows.map(({ name, group, label }) => [name, group, label])).toEqual([
+      ["a", "running", "Starting on s001"], ["c", "running", "Done on s001, finishing up"], ["b", "queued", "Queued"],
+    ]);
   });
 
   it("says nothing retries a failed Deployment, and waits for the Server that stopped answering", () => {
