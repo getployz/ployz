@@ -9,7 +9,7 @@ import { deviceApprovalQueryOptions } from "#/modules/devices/device-approval.qu
 import type { DeviceMember } from "#/modules/devices/tables";
 import { askPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 
-/** How long a passkey's approval of a Device stays open on the Servers. */
+/** How long a passkey's approval of a Device stays open on the Servers, as Cloud keeps it. */
 const APPROVAL_WINDOW_MS = 10 * 60_000;
 
 type Terms = { readonly cluster: string; readonly members: readonly DeviceMember[] };
@@ -32,7 +32,7 @@ async function approveDevice(key: string, terms: Terms): Promise<Signed> {
 /** The computer that signed in, approved on the Organization's Servers with this person's passkey. */
 export function DeviceTrust({ organizationSlug, code }: { organizationSlug: string; code: string }) {
   const request = useQuery(deviceApprovalQueryOptions(organizationSlug, code));
-  const pending = request.data;
+  const pending = request.data?.kind === "request" ? request.data : request.data === undefined ? undefined : null;
   const shown = useMemo(
     () => (pending?.terms ? draftOf(pending.key, pending.terms, Date.now()).code : null),
     [pending?.key, pending?.terms],
@@ -48,6 +48,7 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
   });
 
   if (request.isError) return <Done title="Couldn't read this computer's request" detail="Run ployz login again." />;
+  if (request.data?.kind === "no_access") return <Done title="Your terminal is signed in" detail="Approving a computer on your servers needs an owner or admin." />;
   if (pending === undefined || pending === null) {
     return (
       <div className="flex flex-col items-center gap-2 text-center">

@@ -118,10 +118,16 @@ pub(in crate::handlers) async fn trust_this_device(
         .map(|member| member.key)
         .collect();
     missing.sort_by_key(|member| member.id);
-    file(credential, key, Some((roster.cluster()?, &missing))).await?;
+    let cluster = roster.cluster()?;
+    file(credential, key, Some((cluster, &missing))).await?;
     let unread = std::mem::take(&mut roster.gaps);
     if missing.is_empty() {
-        return Ok(step("trusted", Vec::new(), unread));
+        let status = if unread.is_complete() {
+            "trusted"
+        } else {
+            "partial"
+        };
+        return Ok(step(status, Vec::new(), unread));
     }
     if !wait {
         return Ok(DeviceStep {
@@ -144,7 +150,7 @@ pub(in crate::handlers) async fn trust_this_device(
     ui::note(format_args!(
         "Check the page shows device {code}. Waiting for approval... "
     ));
-    let approval = approval(credential, key).await?;
+    let approval = approval(credential, key, cluster, &missing).await?;
     let (answers, sent) = Bundle::of(vec![approval])
         .send(&client, &roster.reach)
         .await;
@@ -189,9 +195,15 @@ struct Pending {
     key_step: Option<String>,
 }
 
-/// The passkey's approval of `key` once the sign-in page gives one. One naming any other
-/// change is refused: Cloud carries it, so only what it names counts.
-async fn approval(credential: &Credential, key: DeviceKey) -> Result<Signed<KeyStep>, Error> {
+/// The passkey's approval of `key` on `cluster`'s `missing` Members, which this run read,
+/// once the sign-in page gives one. One naming any other change or Servers is refused:
+/// Cloud carries it, so only what it names counts.
+async fn approval(
+    credential: &Credential,
+    key: DeviceKey,
+    cluster: SealingPublicKey,
+    missing: &[KeyMember],
+) -> Result<Signed<KeyStep>, Error> {
     let path = format!("device-requests/{}", key.code());
     let deadline = tokio::time::Instant::now() + PATIENCE;
     let text = loop {
@@ -208,11 +220,22 @@ async fn approval(credential: &Credential, key: DeviceKey) -> Result<Signed<KeyS
         tokio::time::sleep(POLL).await;
     };
     let step: Signed<KeyStep> = serde_json::from_str(&text).map_err(|_| refused())?;
-    match step.open().map(|body| body.change) {
-        Ok(KeyChange::Trust { key: trusted, .. }) if *trusted == (NewKey::Device { key }) => {
+    let Ok(body) = step.open() else {
+        return Err(refused());
+    };
+    match body.change {
+        KeyChange::Trust {
+            key: trusted,
+            mut members,
+            ..
+        } if *trusted == (NewKey::Device { key }) && body.cluster == cluster => {
+            members.sort_by_key(|member| member.id);
+            if members != missing {
+                return Err(refused());
+            }
             Ok(step)
         }
-        _ => Err(refused()),
+        KeyChange::Trust { .. } | KeyChange::Remove { .. } => Err(refused()),
     }
 }
 

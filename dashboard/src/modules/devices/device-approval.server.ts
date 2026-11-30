@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
-import type { Actor } from "#/modules/identity/actor";
+import { type Actor, callerCan } from "#/modules/identity/actor";
 import { approveDeviceRequest, readDeviceRequest } from "#/modules/devices/device-request.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { NotFound } from "#/server/public-error";
@@ -10,10 +10,12 @@ import { NotFound } from "#/server/public-error";
  * Null until the CLI files it.
  */
 export const deviceApproval = Effect.fn("Devices.approval")(function* (actor: Actor, input: { readonly organizationSlug: string; readonly code: string }) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
-  const pending = yield* readDeviceRequest(organization.id, input.code);
+  const access = yield* requireAccess(actor, input.organizationSlug, "servers:read");
+  if (access.kind !== "member" || !callerCan({ role: access.role }, "servers:shell")) return { kind: "no_access" as const };
+  const pending = yield* readDeviceRequest(access.organization.id, input.code);
   if (pending === null) return null;
   return {
+    kind: "request" as const,
     key: pending.key,
     terms: pending.cluster === null ? null : { cluster: pending.cluster, members: pending.members ?? [] },
     approved: pending.approval !== null,

@@ -2733,9 +2733,13 @@ it.live(
         // A passkey's approval stands while `ployz login` files the same request again, and goes when the Servers change.
         const terms = { key: deviceKey, cluster: "c".repeat(43) + "=", members: [{ id: "a".repeat(32), public_key: Array.from({ length: 32 }, () => 7) }] };
         assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
-        yield* drizzle.update(deviceRequest).set({ approval: "answered" }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        yield* drizzle.update(deviceRequest).set({ approval: "answered", approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
         assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
         assert.strictEqual(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step, "answered");
+        // Past its signed window it reads as absent, so the page offers another prompt.
+        yield* drizzle.update(deviceRequest).set({ approvedAt: new Date(Date.now() - 11 * 60_000) }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
+        yield* drizzle.update(deviceRequest).set({ approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
         assert.strictEqual((yield* cli("POST", "device-requests", alice, { ...terms, members: [] })).status, 200);
         assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
 

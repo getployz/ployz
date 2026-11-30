@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "2653d8de-662c-42d1-9e59-c9a3475287e6",
+  "id": "5b42a709-eb2a-4474-a4ac-cbc89ae09e13",
   "prevIds": [
     "9d420de5-ffdb-4ad2-9956-59e80af7a669"
   ],
@@ -6431,6 +6431,19 @@
       "generated": null,
       "identity": null,
       "name": "approval",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "device_request"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "approved_at",
       "entityType": "columns",
       "schema": "public",
       "table": "device_request"

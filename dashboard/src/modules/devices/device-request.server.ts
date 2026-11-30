@@ -6,6 +6,9 @@ import { type DeviceMember, deviceRequest } from "#/modules/devices/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
+/** The approval while the ten-minute window the page signs it for holds, else null. */
+const freshApproval = sql<string | null>`case when ${deviceRequest.approvedAt} > ${checkedNow()} - interval '10 minutes' then ${deviceRequest.approval} end`;
+
 /** What `ployz login` read from the Servers for a passkey to approve the Device against: null when it has none. */
 export type DeviceTerms = { readonly cluster: string; readonly members: readonly DeviceMember[] };
 
@@ -30,7 +33,7 @@ export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organ
         // An approval still answers a refile of the same request on the same Servers, as `ployz login --wait` sends.
         approval: sql`case when ${deviceRequest.key} = excluded.key and ${deviceRequest.expiresAt} > ${checkedNow()}
           and ${deviceRequest.cluster} is not distinct from excluded.cluster and ${deviceRequest.members} is not distinct from excluded.members
-          then ${deviceRequest.approval} end`,
+          then ${freshApproval} end`,
         expiresAt: sql`excluded.expires_at`,
         createdAt: sql`case when ${deviceRequest.key} = excluded.key then ${deviceRequest.createdAt} else excluded.created_at end`,
       },
@@ -45,7 +48,7 @@ export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({
     code: deviceRequest.code, key: deviceRequest.key, cluster: deviceRequest.cluster, members: deviceRequest.members,
-    approval: deviceRequest.approval, expiresAt: deviceRequest.expiresAt,
+    approval: freshApproval, expiresAt: deviceRequest.expiresAt,
   })
     .from(deviceRequest)
     .where(and(eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), gt(deviceRequest.expiresAt, checkedNow())))
@@ -60,7 +63,7 @@ export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function
 export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(function* (organizationId: string, code: string, key: string, approval: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.update(deviceRequest)
-    .set({ approval })
+    .set({ approval, approvedAt: checkedNow() })
     .where(and(
       eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, key),
       gt(deviceRequest.expiresAt, checkedNow()),

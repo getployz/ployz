@@ -13,7 +13,7 @@ export type DeviceMember = KeyMember;
  *
  * `cluster` and `members` are what `ployz login` read from the Servers: the Cluster key and the Servers that don't trust
  * the Device yet, which a passkey's approval names. `approval` is that passkey-answered step, carried to the CLI, which
- * hands it to each Server.
+ * hands it to each Server; it reads as absent once its signed window has passed, `approved_at` plus ten minutes.
  */
 export const deviceRequest = pgTable("device_request", {
   organizationId: uuid("organization_id").notNull()
@@ -23,6 +23,7 @@ export const deviceRequest = pgTable("device_request", {
   cluster: text("cluster"),
   members: jsonb("members").$type<readonly DeviceMember[]>(),
   approval: text("approval"),
+  approvedAt: timestamp("approved_at", { mode: "date", withTimezone: true }),
   expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }).notNull(),
   createdAt,
 }, (table) => [
