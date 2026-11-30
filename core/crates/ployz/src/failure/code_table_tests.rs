@@ -588,7 +588,7 @@ fn operator_rows() -> Vec<Row> {
                     &io::Error::other("needs Full access"),
                     serde_json::json!({
                         "capability": "ployz.container.exec.v1",
-                        "next": "ployz device request",
+                        "next": "ployz login",
                     }),
                 )),
             },

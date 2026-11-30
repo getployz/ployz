@@ -6,11 +6,13 @@ import { useAuth } from "#/auth/auth.hooks";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
+import { DeviceTrust } from "#/modules/devices/device-trust";
 import { LoginPanel } from "#/routes/_public/-components/LoginPanel";
 
-const DeviceSearch = Schema.Struct({ user_code: Schema.optional(Schema.String) });
+const DeviceSearch = Schema.Struct({ user_code: Schema.optional(Schema.String), device: Schema.optional(Schema.String) });
 
-// `ployz login` sends the user here with its code (RFC 8628 verification_uri_complete).
+// `ployz login` sends the user here with its code (RFC 8628 verification_uri_complete), and with `device`, the code of
+// this computer's Device to approve once it is signed in.
 export const Route = createFileRoute("/device")({
   staticData: { secret: true },
   validateSearch: Schema.toStandardSchemaV1(DeviceSearch),
@@ -45,6 +47,14 @@ function DeviceSignIn() {
 
 function DeviceApproval({ email, organization }: { email: string; organization: NamedOrganization | null }) {
   const search = Route.useSearch();
+  const device = search.device?.trim().toLowerCase();
+  const [signedIn, setSignedIn] = useState(search.user_code === undefined);
+  if (signedIn && device && organization) return <DeviceTrust organizationSlug={organization.slug} code={device} />;
+  return <SignInApproval email={email} organization={organization} onApproved={() => setSignedIn(true)} />;
+}
+
+function SignInApproval({ email, organization, onApproved }: { email: string; organization: NamedOrganization | null; onApproved: () => void }) {
+  const search = Route.useSearch();
   const [code, setCode] = useState(search.user_code ?? "");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +84,7 @@ function DeviceApproval({ email, organization }: { email: string; organization: 
         return;
       }
       setOutcome(decision);
+      if (decision === "approved") onApproved();
     });
   }
 

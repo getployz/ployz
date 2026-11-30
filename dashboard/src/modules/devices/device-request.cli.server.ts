@@ -1,10 +1,17 @@
 import { Effect, Schema } from "effect";
+import { rustMachineIdSchema } from "#/lib/schema";
 import { DEVICE_KEY } from "#/modules/devices/device-code";
 import { readDeviceRequest, requestDevice } from "#/modules/devices/device-request.server";
 import { decodeBody, missingRefusal, personOnly, shellPersonOnly, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse } from "#/server/public-error";
 
-const NewDeviceRequest = Schema.Struct({ key: Schema.String.check(Schema.isPattern(DEVICE_KEY)) });
+const Member = Schema.Struct({ id: rustMachineIdSchema, public_key: Schema.mutable(Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))).check(Schema.isMinLength(32), Schema.isMaxLength(32))) });
+/** The Cluster key and the Servers that don't trust the Device yet, as `ployz login` read them, which a passkey approves it on. */
+const NewDeviceRequest = Schema.Struct({
+  key: Schema.String.check(Schema.isPattern(DEVICE_KEY)),
+  cluster: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  members: Schema.optional(Schema.Array(Member).check(Schema.isMaxLength(1000))),
+});
 
 /** A Device asking to join: the code it shows, and the key it holds. */
 export const deviceRequestCliRoutes = {
@@ -12,8 +19,8 @@ export const deviceRequestCliRoutes = {
     Effect.gen(function* () {
       const refused = personOnly(caller, "Only a signed-in person can request a Device. No changes made.");
       if (refused !== null) return refused;
-      const { key } = yield* decodeBody(NewDeviceRequest, request, "A Device request takes the Device's key as 64 lowercase hex digits.");
-      const requested = yield* requestDevice(caller.organization.id, key);
+      const { key, cluster, members } = yield* decodeBody(NewDeviceRequest, request, "A Device request takes the Device's key as 64 lowercase hex digits.");
+      const requested = yield* requestDevice(caller.organization.id, key, cluster === undefined ? null : { cluster, members: members ?? [] });
       if (requested === null) {
         return cliRefusalResponse({ code: "device_request_conflict", message: "Another Device's request holds this code. No changes made.", details: null });
       }
@@ -25,6 +32,6 @@ export const deviceRequestCliRoutes = {
       if (refused !== null) return refused;
       const pending = yield* readDeviceRequest(caller.organization.id, decodeURIComponent(id ?? "").trim().toLowerCase());
       if (pending === null) return missingRefusal("No such Device request.");
-      return { code: pending.code, key: pending.key, expires_at: pending.expiresAt.toISOString() };
+      return { code: pending.code, key: pending.key, approval: pending.approval, expires_at: pending.expiresAt.toISOString() };
     }),
 } satisfies CliRoutes;

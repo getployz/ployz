@@ -1488,7 +1488,7 @@ fn upgrade_error(error: crate::installer::upgrade::Error) -> Result<RpcError, St
                 &error,
                 serde_json::json!({
                     "capability": ployz_core::UPGRADE_EXACT_CAPABILITY,
-                    "next": "ployz device request",
+                    "next": "ployz login",
                 }),
             ));
         }

@@ -1,0 +1,88 @@
+import type { Signed } from "@ployz/sdk";
+import { passkeyDeviceStep } from "@ployz/sdk/authority";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
+import { approveDeviceServerFn } from "#/modules/devices/device-approval.functions";
+import { deviceApprovalQueryOptions } from "#/modules/devices/device-approval.queries";
+import type { DeviceMember } from "#/modules/devices/tables";
+import { askPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+
+/** How long a passkey's approval of a Device stays open on the Servers. */
+const APPROVAL_WINDOW_MS = 10 * 60_000;
+
+type Terms = { readonly cluster: string; readonly members: readonly DeviceMember[] };
+
+const draftOf = (key: string, terms: Terms, now: number) => passkeyDeviceStep({
+  cluster: terms.cluster, key, members: terms.members,
+  operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + APPROVAL_WINDOW_MS,
+});
+
+/**
+ * Trusting the Device `key` on the Servers `terms` names, as the one step of a bundle the person's passkey answers. The
+ * step is written here by the ployz-core code the Servers check it with, so the passkey signs the Device whose code this
+ * page shows.
+ */
+async function approveDevice(key: string, terms: Terms): Promise<Signed> {
+  const draft = draftOf(key, terms, Date.now());
+  return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
+}
+
+/** The computer that signed in, approved on the Organization's Servers with this person's passkey. */
+export function DeviceTrust({ organizationSlug, code }: { organizationSlug: string; code: string }) {
+  const request = useQuery(deviceApprovalQueryOptions(organizationSlug, code));
+  const pending = request.data;
+  const shown = useMemo(
+    () => (pending?.terms ? draftOf(pending.key, pending.terms, Date.now()).code : null),
+    [pending?.key, pending?.terms],
+  );
+  const approve = useMutation({
+    mutationFn: async () => {
+      const terms = pending?.terms;
+      if (!pending || !terms) return;
+      const answered = await askPasskey(() => approveDevice(pending.key, terms));
+      if (!answered.ok) throw new Error(answered.problem);
+      await approveDeviceServerFn({ data: { organizationSlug, code, key: pending.key, approval: JSON.stringify(answered.value) } });
+    },
+  });
+
+  if (request.isError) return <Done title="Couldn't read this computer's request" detail="Run ployz login again." />;
+  if (pending === undefined || pending === null) {
+    return (
+      <div className="flex flex-col items-center gap-2 text-center">
+        <Spinner />
+        <p className="text-sm text-muted-foreground">Waiting for your terminal…</p>
+      </div>
+    );
+  }
+  if (pending.terms === null) return <Done title="Your terminal is signed in" detail="You have no servers yet, so there's nothing to approve." />;
+  if (pending.terms.members.length === 0) return <Done title="Your terminal is signed in" detail="This computer is already approved on your servers." />;
+  if (approve.isSuccess || pending.approved) return <Done title="Computer approved" detail="Return to your terminal to finish." />;
+
+  return (
+    <div className="flex flex-col items-center gap-6 text-center">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">Approve this computer</h1>
+        <p className="text-sm text-muted-foreground">
+          It gets full access to {pending.terms.members.length === 1 ? "your server" : `your ${pending.terms.members.length} servers`}. Approve only if your terminal shows this code.
+        </p>
+      </div>
+      <p className="font-mono text-2xl tracking-widest">{shown}</p>
+      <Button className="w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
+        {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
+        Approve with passkey
+      </Button>
+      {approve.isError ? <p role="alert" className="text-sm text-destructive">{approve.error.message}</p> : null}
+    </div>
+  );
+}
+
+function Done({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 text-center">
+      <h1 className="text-2xl font-semibold">{title}</h1>
+      <p className="text-sm text-muted-foreground">{detail}</p>
+    </div>
+  );
+}

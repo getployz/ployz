@@ -303,8 +303,9 @@ def approve_device(run, commands):
     organization = session["session"]["activeOrganizationId"]
     browser("/api/auth/device?user_code=" + urllib.parse.quote(code))
     browser("/api/auth/device/approve", {"userCode": code, "organizationId": organization})
-    cli(run, commands, ["login", "--wait"], device=True, timeout=120)
-    code = json.loads(cli(run, commands, ["--json", "device", "request"], device=True).stdout)["code"]
+    cli(run, commands, ["--json", "login", "--wait"], device=True, timeout=120)
+    # Signed in, `--json login` files this computer's Device and returns without waiting for a passkey.
+    code = json.loads(cli(run, commands, ["--json", "login"], device=True, timeout=120).stdout.splitlines()[-1])["device"]["code"]
     # A device is approved from an approved device or over SSH on a Server; this one is the first.
     members = [machine for machine in run["machines"] if "machine_id" in machine]
     for machine in members:
