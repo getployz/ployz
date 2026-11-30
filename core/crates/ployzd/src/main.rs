@@ -234,6 +234,20 @@ fn runtime() -> io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+/// The release `ployz` staged in `directory`, which is always its own and so this daemon's.
+/// Any other request downloads its release.
+fn staged_release(
+    release: &MachineRelease,
+    directory: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    match release {
+        MachineRelease::Exact(version) if version.to_string() == env!("CARGO_PKG_VERSION") => {
+            directory.map(PathBuf::from)
+        }
+        MachineRelease::Stable | MachineRelease::Beta | MachineRelease::Exact(_) => None,
+    }
+}
+
 fn daemon_error_exit_code(error: &Error) -> ExitCode {
     if error.needs_operator() {
         ExitCode::from(NETWORK_CONFLICT_EXIT_STATUS)
@@ -301,14 +315,10 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
             }
             InstallAction::Install(request) => request,
         };
-        // `ployz` stages only its own release, which is this daemon's.
-        let release_dir = matches!(
+        let release_dir = staged_release(
             &request.release,
-            MachineRelease::Exact(version) if version.to_string() == env!("CARGO_PKG_VERSION")
-        )
-        .then(|| std::env::var_os(ployz_core::RELEASE_DIR_ENV))
-        .flatten()
-        .map(PathBuf::from);
+            std::env::var_os(ployz_core::RELEASE_DIR_ENV),
+        );
         let outcome =
             ployzd::installer::install(request, release_dir, &args.data_dir, &args.socket)
                 .await
@@ -455,6 +465,18 @@ mod tests {
 
     fn release(value: &str) -> MachineRelease {
         MachineRelease::parse(value).unwrap()
+    }
+
+    #[test]
+    fn only_this_daemons_own_release_installs_from_a_stage() {
+        let stage = || Some(std::ffi::OsString::from("/tmp/stage"));
+        assert_eq!(
+            staged_release(&release(env!("CARGO_PKG_VERSION")), stage()),
+            Some(PathBuf::from("/tmp/stage"))
+        );
+        for other in ["stable", "beta", "0.0.1"] {
+            assert_eq!(staged_release(&release(other), stage()), None, "{other}");
+        }
     }
 
     async fn bridged(
