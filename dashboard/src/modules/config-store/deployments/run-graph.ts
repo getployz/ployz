@@ -1,6 +1,5 @@
 import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, ServerRow } from "@ployz/sdk";
 import { buildInterrupted, buildNodeId, nodeLight, shownNodeStatus, type NodeLight, type ShownNodeStatus } from "#/modules/config-store/store-deployments";
-import type { RunSearch } from "./run-search";
 
 /** Unix seconds over a node's rows; `finished` stays null until every row finished. */
 export type RunTiming = { started: number; finished: number | null };
@@ -187,21 +186,4 @@ export function makeRunGraph(deployment: DeploymentView): RunGraph {
   );
   const nodes = unplaced.map((node) => ({ ...node, row: rows.get(node.id) ?? 0 }));
   return { nodes, edges: [...edges.values()], done: nodes.filter((node) => node.light === "deployed").length, total: nodes.length };
-}
-
-/**
- * The node the page opens on: the picked one, the one it was opened from, the first failed, the first with a running row
- * or building, the first still to run, the first Service.
- */
-export function selectRunNode(graph: RunGraph, search: RunSearch): RunNode | undefined {
-  const { nodes } = graph;
-  const origin = search.origin?.node;
-  return nodes.find((node) => node.id === search.job)
-    ?? (origin && "id" in origin ? nodes.find((node) => node.type === origin.kind && node.id === origin.id) : undefined)
-    ?? nodes.find((node) => node.light === "failed")
-    ?? nodes.find((node) => "node" in node && node.node.rows.some((row) => row.state === "running"))
-    ?? nodes.find((node) => node.type === "build" && node.build.status === "building")
-    ?? nodes.find((node) => node.light === "deploying")
-    ?? nodes.find((node) => node.type === "service")
-    ?? nodes[0];
 }
