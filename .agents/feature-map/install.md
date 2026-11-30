@@ -157,7 +157,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-19 Configure and start self-hosted Ployz Cloud
 - **Surface:** install
-- **Reach:** download `ployz-cloud-compose.yml` and `ployz-cloud.env.example` from a release, fill `.env` (APP_URL, generated secrets, GitHub app values), `docker compose run --rm web npm run db:migrate`, `docker compose up -d`, proxy to `127.0.0.1:3000` (`WEB_PORT`, `WEB_BIND`, `COMPOSE_PROJECT_NAME` for a second install)
+- **Reach:** download `ployz-cloud-compose.yml` and `ployz-cloud.env.example` from a release, fill `.env` (APP_URL, generated secrets, GitHub app values), `docker compose up -d` (its `migrate` service applies migrations before web and worker start), proxy to `127.0.0.1:3000` (`WEB_PORT`, `WEB_BIND`, `COMPOSE_PROJECT_NAME` for a second install)
 - **Proof:** `docker compose ps` shows `worker` **healthy**; sign-in with GitHub works at APP_URL; a missing or malformed required variable stops `web` and `worker` with `docker compose logs web worker` naming it; port 3000 isn't reachable from another host; partial PostShiba settings stop startup
 - **Needs:** 0 Machines (a Docker host) · Volumes: none · Cloud: self-hosted (not prod) · External: GitHub OAuth App and GitHub App, a public https address
 - **Drive:** verify-dashboard (its local Cloud runs the same app but not the compose packaging); otherwise manual on this host
@@ -175,7 +175,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-21 Upgrade self-hosted Cloud, and refuse an older image
 - **Surface:** install
-- **Reach:** the upgrade script in self-hosting.md with `VERSION=vX.Y.Z` (fetch compose, `pull`, `db:migrate`, `up -d`); then start an older image against the migrated database; `PLOYZ_ALLOW_OLDER_IMAGE=1`
+- **Reach:** the upgrade script in self-hosting.md with `VERSION=vX.Y.Z` (fetch compose, `pull`, `up -d`, whose `migrate` service applies the migrations); then start an older image against the migrated database; `PLOYZ_ALLOW_OLDER_IMAGE=1`
 - **Proof:** the script refuses a tag older than the running one (`… is older than …. Not downgrading.`); after the upgrade `docker compose config --images` shows the new tag and pages load; an older image's `db:migrate`, `web` and `worker` refuse and name the image version; with `PLOYZ_ALLOW_OLDER_IMAGE=1` it starts with a warning
 - **Needs:** 0 Machines (a Docker host) · Volumes: none · Cloud: self-hosted · External: GitHub apps and https address from INS-19
 - **Drive:** manual on this host (no verify skill covers compose packaging)

@@ -1,21 +1,42 @@
-//! The claim tables behind [`ployz_decide::order`]: the create lock, the membership lock
-//! and one read-write lock per Service, which [`super::turns`] takes with the access gate in the order the decision
-//! gives. A Service's lock lives while some work holds or waits for it.
+//! The claim tables behind [`ployz_decide::order`]: the stop slots, the create lock, the
+//! membership lock and one read-write lock per Service, which [`super::turns`] takes with
+//! the access gate in the order the decision gives. A Service's lock lives while some work holds or waits for it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use ployz_core::QualifiedService;
-use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
-#[derive(Default)]
+/// How many Docker stops of copies run at once on one Machine.
+const STOPS_AT_ONCE: usize = 4;
+
 pub(crate) struct Claims {
     creates: Arc<Mutex<()>>,
     members: Arc<Mutex<()>>,
+    stops: Arc<Semaphore>,
     services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
 }
 
+impl Default for Claims {
+    fn default() -> Self {
+        Self {
+            creates: Arc::default(),
+            members: Arc::default(),
+            stops: Arc::new(Semaphore::new(STOPS_AT_ONCE)),
+            services: std::sync::Mutex::default(),
+        }
+    }
+}
+
 impl Claims {
+    pub(super) async fn stop_slot(&self) -> OwnedSemaphorePermit {
+        Arc::clone(&self.stops)
+            .acquire_owned()
+            .await
+            .expect("the stop slots are never closed")
+    }
+
     pub(super) async fn creates(&self) -> OwnedMutexGuard<()> {
         Arc::clone(&self.creates).lock_owned().await
     }

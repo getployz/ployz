@@ -129,7 +129,7 @@ async fn server_removal_without_the_typed_name_names_what_goes_and_the_retry() {
     };
 
     let output = run(&[]).await;
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let at = |pointer: &str| error.pointer(pointer).unwrap().clone();
     assert_eq!(at("/error/code"), "confirmation_required", "{error}");
@@ -736,7 +736,7 @@ async fn a_server_that_does_not_answer_is_forgotten_only_when_dead_is_typed() {
     };
 
     let output = run("two", &[]).await;
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
     let error = error_of(&output);
     assert_eq!(
         error.pointer("/error/code").unwrap(),
@@ -875,7 +875,7 @@ async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed()
     };
 
     let output = run(&[]).await;
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
     let error: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     assert_eq!(
@@ -926,7 +926,7 @@ async fn a_server_that_stops_answering_after_its_name_is_typed_is_kept() {
         .output()
         .await
         .unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
     let error: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     assert_eq!(
@@ -961,7 +961,7 @@ async fn server_rm_input_errors_name_servers_and_volumes() {
     let refused = remove_server(&service, Dial::Connect, "machine-1", &[], &[]).await;
     cli_transcript(&refused);
     let json: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert_eq!(refused.status.code(), Some(2), "{json}");
+    assert_eq!(refused.status.code(), Some(4), "{json}");
     assert!(
         message(&json).contains("machine-1 holds the only copy of Volumes: data"),
         "{json}"

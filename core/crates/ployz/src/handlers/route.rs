@@ -27,6 +27,30 @@ pub(crate) async fn connect(matches: &ArgMatches, context: Option<&str>) -> Resu
         .ok_or_else(no_servers)
 }
 
+/// [`connect`] for a command that acts through its entry alone, as a join's approval does:
+/// signed in, Cloud hands over one Server to enter by rather than every Server.
+pub(crate) async fn connect_entry(
+    matches: &ArgMatches,
+    context: Option<&str>,
+) -> Result<Client, Error> {
+    let credential = match access(matches, context).await? {
+        Access::Cloud(credential) => credential,
+        Access::Direct { signed_out } => return direct_client(matches, context, signed_out).await,
+    };
+    let access = cloud::account::entry_access(&credential, false).await?;
+    let dialed = match dial_held(matches, access).await {
+        Err(error) if cleared_holder(&error) => {
+            dial_held(
+                matches,
+                cloud::account::entry_access(&credential, true).await?,
+            )
+            .await?
+        }
+        dialed => dialed?,
+    };
+    dialed.map(|(client, _)| client).ok_or_else(no_servers)
+}
+
 /// [`connect`] for what needs Full scope: exec, tunnels and the Device roster. The
 /// `--connect`, `--context` or current context, or the local daemon, goes first, so over SSH
 /// on a Server that approves the first Device; signed in, Cloud's Server Access follows.

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use super::{
     Error, MachineView, MachinesSnapshot, ReplicatedStore,
@@ -125,9 +126,21 @@ pub async fn run_machine_publisher(
             | LocalMachineBody::Participating { .. }
             | LocalMachineBody::Resetting { .. } => None,
         };
+        if target.is_none() {
+            crate::trace::forget_join_trace(local.data_dir());
+        }
         if let Some(target) = target {
+            let join = crate::trace::join(local.data_dir());
+            let step = |name: &'static str| tracing::info_span!(target: crate::trace::TARGET, parent: &join, "join", otel.name = name);
+            let catch_up = tracing::info_span!(
+                target: crate::trace::TARGET,
+                parent: &join,
+                "join",
+                otel.name = "join.catch_up",
+                ployz.bootstrap = local.record().bootstrap().len(),
+            );
             tokio::select! {
-                result = wait_for_catch_up(replicated, &target) => {
+                result = wait_for_catch_up(replicated, &target).instrument(catch_up) => {
                     result.map_err(io::Error::other)?;
                 }
                 () = shutdown.cancelled() => {
@@ -146,7 +159,7 @@ pub async fn run_machine_publisher(
                 )
             });
             tokio::select! {
-                result = restricted => {
+                result = restricted.instrument(step("join.restrictions")) => {
                     if result.is_err() {
                         return Ok(());
                     }
@@ -155,11 +168,18 @@ pub async fn run_machine_publisher(
                     return Ok(());
                 }
             }
-            let publication = replicated.machine_publication().await;
-            let completed = publication
-                .complete_catch_up(&local)
-                .await
-                .map_err(io::Error::other)?;
+            let completed = async {
+                replicated
+                    .machine_publication()
+                    .await
+                    .complete_catch_up(&local)
+                    .await
+            }
+            .instrument(step("join.complete"))
+            .await
+            .map_err(io::Error::other)?;
+            drop(join);
+            crate::trace::forget_join_trace(local.data_dir());
             if completed {
                 // Join already restarted into Joining. The published Participating
                 // record starts DNS/ingress in-process; another process restart

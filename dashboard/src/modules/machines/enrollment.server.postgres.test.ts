@@ -791,6 +791,16 @@ describe("organization enrollment coordinator", () => {
     expect(fake.aborts.aborted().at(-1)).toBe(true);
   }, 30_000);
 
+  it("answers a join, and aborts the connection, when the shared Cluster session never closes", async () => {
+    const fake = fakeSession(harness.database);
+    await readyFounder(fake);
+    fake.connection.closeHangs = true;
+    const started = performance.now();
+    expect(await fake.coordinator.enroll({ token: tokens[1] ?? "", identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
+    expect(performance.now() - started).toBeLessThan(SESSION_CLOSE_CLUSTER_MS + 8_000);
+    expect(fake.aborts.aborted().at(-1)).toBe(true);
+  }, 30_000);
+
   const cantReach = expect.objectContaining({
     _tag: "Unavailable", userFacing: true, message: expect.stringContaining("through the relay or directly"),
   });
@@ -1281,12 +1291,11 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.publish({ ...candidate, capability: "ployz1:replacement" }))
       .toMatchObject({ success: { machineId: candidate.machineId } });
 
-    fake.connection.error = new Error("Joining candidate unavailable");
-    expect(await fake.coordinator.completeFounding(candidate)).toMatchObject({ failure: { _tag: "Unavailable" } });
-    fake.connection.error = null;
+    const dialsBeforeCompletion = fake.connected.length;
     expect(await fake.coordinator.completeFounding(candidate)).toMatchObject({ success: { machineId: candidate.machineId } });
     expect(await fake.coordinator.completeFounding(candidate)).toMatchObject({ success: { machineId: candidate.machineId } });
-    expect(fake.connected.at(-1)).toMatchObject({ connections: [{ management: "ployz1:replacement", machine_id: candidate.machineId }] });
+    expect(fake.connected).toHaveLength(dialsBeforeCompletion);
+    expect(fake.connected).toContainEqual(expect.objectContaining({ connections: [{ management: "ployz1:replacement", machine_id: candidate.machineId }] }));
     expect((await harness.pool.query("select founder_machine_id, founder_claim_machine_id from organization_pairing")).rows)
       .toEqual([{ founder_machine_id: founder.machineId, founder_claim_machine_id: founder.machineId }]);
     await harness.pool.query("update organization_machine set is_dial_entry = (machine_id = $1)", [candidate.machineId]);
@@ -2052,21 +2061,22 @@ describe("organization enrollment coordinator", () => {
     ).rejects.toMatchObject({ code: "23514" });
   });
 
-  it("answers completion with a retryable 503 while the joining Machine is unreachable, then completes", async () => {
+  it("answers a joiner's publication with a retryable 503 while Cloud can't reach it, then completes", async () => {
     const fake = fakeSession(harness.database);
     fake.cluster.joins = true;
     const founder = await readyFounder(fake);
     const token = await issueToken();
     expect(await fake.coordinator.enroll({ token, identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
     const attempt = { token, machineId: identity(1).machineId, pairingCredential: founder.pairingCredential };
-    await fake.coordinator.publish({ ...attempt, capability: keyed(1) });
 
-    fake.connection.error = new Error("Candidate unreachable");
-    const unreachable = await fake.coordinator.completeFounding(attempt);
-    if (!Result.isFailure(unreachable)) throw new Error("Completion succeeded without reaching the Machine");
+    fake.connection.error = new RpcError({ code: "unavailable", message: "tcp connect error", details: null, unanswered: true });
+    const unreachable = await fake.coordinator.publish({ ...attempt, capability: keyed(1) });
+    if (!Result.isFailure(unreachable)) throw new Error("Publication succeeded without reaching the Machine");
     expect(statusForPublicError(encodePublicError(unreachable.failure))).toBe(503);
+    expect(Result.isFailure(await fake.coordinator.completeFounding(attempt))).toBe(true);
 
     fake.connection.error = null;
+    expect(await fake.coordinator.publish({ ...attempt, capability: keyed(1) })).toMatchObject({ success: { machineId: attempt.machineId } });
     expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
   });
 

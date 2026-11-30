@@ -288,6 +288,8 @@ struct State {
     switch: Option<Actor>,
     creates: Option<Actor>,
     members: Option<Actor>,
+    /// The stop slots, modelled as one: the tightest the daemon could set.
+    stops: Option<Actor>,
     service_a: Rw,
     service_b: Rw,
     gate: Rw,
@@ -364,7 +366,12 @@ impl State {
     }
 
     fn release(&mut self, actor: Actor) {
-        for lock in [&mut self.switch, &mut self.creates, &mut self.members] {
+        for lock in [
+            &mut self.switch,
+            &mut self.creates,
+            &mut self.members,
+            &mut self.stops,
+        ] {
             if *lock == Some(actor) {
                 *lock = None;
             }
@@ -382,7 +389,7 @@ impl State {
             Claim::Service(Service::A, _) => Some(&self.service_a),
             Claim::Service(Service::B, _) => Some(&self.service_b),
             Claim::Gate(_) => Some(&self.gate),
-            Claim::Switch | Claim::Creates | Claim::Members => None,
+            Claim::Switch | Claim::Creates | Claim::Members | Claim::Stops => None,
         }
     }
 }
@@ -608,6 +615,7 @@ impl MachineOrder {
                 Claim::Switch => state.switch,
                 Claim::Creates => state.creates,
                 Claim::Members => state.members,
+                Claim::Stops => state.stops,
                 Claim::Service(..) | Claim::Gate(_) => None,
             };
             return lock.into_iter().collect();
@@ -632,7 +640,8 @@ impl MachineOrder {
             | Claim::Gate(Side::Shared)
             | Claim::Switch
             | Claim::Creates
-            | Claim::Members => {}
+            | Claim::Members
+            | Claim::Stops => {}
         }
         holders
     }
@@ -713,6 +722,7 @@ impl MachineOrder {
             Claim::Switch => return state.switch = Some(actor),
             Claim::Creates => return state.creates = Some(actor),
             Claim::Members => return state.members = Some(actor),
+            Claim::Stops => return state.stops = Some(actor),
             Claim::Service(Service::A, _) => &mut state.service_a,
             Claim::Service(Service::B, _) => &mut state.service_b,
             Claim::Gate(_) => &mut state.gate,
@@ -725,7 +735,8 @@ impl MachineOrder {
             | Claim::Gate(Side::Exclusive)
             | Claim::Switch
             | Claim::Creates
-            | Claim::Members => rw.writer = Some(actor),
+            | Claim::Members
+            | Claim::Stops => rw.writer = Some(actor),
         }
     }
 
@@ -748,6 +759,7 @@ impl Model for MachineOrder {
                 switch: None,
                 creates: None,
                 members: None,
+                stops: None,
                 service_a: Rw::default(),
                 service_b: Rw::default(),
                 gate: Rw::default(),

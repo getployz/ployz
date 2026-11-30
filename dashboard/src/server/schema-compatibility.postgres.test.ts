@@ -176,3 +176,61 @@ it("PLOYZ_ALLOW_OLDER_IMAGE=1 lets an older image start, with a warning, so a ro
     await harness.pool.query("delete from drizzle.__drizzle_migrations where hash = $1", ["migration-not-shipped-by-this-image"]);
   }
 }, 30_000);
+
+const checkApplied = () => Effect.runPromise(assertSchemaCompatible({
+  databaseUrl: harness.databaseUrl,
+  imageVersion: "v0.3.0-test-image",
+  requireApplied: true,
+}).pipe(Effect.scoped));
+
+/** Removes the newest history row for one test, as a database one upgrade behind would have it. */
+async function withoutLastMigration(body: (name: string) => Promise<void>) {
+  const { rows: [last] } = await harness.pool.query<{ id: number; hash: string; created_at: string; name: string }>(
+    "delete from drizzle.__drizzle_migrations where id = (select max(id) from drizzle.__drizzle_migrations) returning *",
+  );
+  if (!last) throw new Error("The test database has no migration history.");
+  try {
+    await body(last.name);
+  } finally {
+    await harness.pool.query("insert into drizzle.__drizzle_migrations (id, hash, created_at, name) values ($1, $2, $3, $4)", [
+      last.id, last.hash, last.created_at, last.name,
+    ]);
+  }
+}
+
+it("with requireApplied, accepts a database with every shipped migration applied", async () => {
+  await expect(checkApplied()).resolves.toBeUndefined();
+});
+
+it("with requireApplied, refuses a database missing a shipped migration and names it", async () => {
+  await withoutLastMigration(async (name) => {
+    await expect(checkApplied()).rejects.toThrow(new RegExp(`missing 1 migration that .*v0\\.3\\.0-test-image.*${name}.*npm run db:migrate`));
+  });
+});
+
+it("with requireApplied, refuses a fresh database", async () => {
+  try {
+    await harness.pool.query("alter schema drizzle rename to saved_drizzle");
+    await expect(checkApplied()).rejects.toThrow(/missing \d+ migrations .*_baseline, .*npm run db:migrate/);
+  } finally {
+    await harness.pool.query("alter schema saved_drizzle rename to drizzle");
+  }
+});
+
+for (const command of ["start", "start:worker"]) {
+  it(`${command} refuses a database missing a migration before loading its server entrypoint`, async () => {
+    await withoutLastMigration(async (name) => {
+      await expect(execFile("npm", ["run", command], {
+        env: { ...process.env, DATABASE_URL: harness.databaseUrl },
+      })).rejects.toThrow(new RegExp(`missing 1 migration .*${name}`));
+    });
+  }, 30_000);
+}
+
+it("db:migrate's check before migrating accepts a database missing a migration", async () => {
+  await withoutLastMigration(async () => {
+    await expect(execFile("node", ["scripts/check-schema.ts", "--before-migrate"], {
+      env: { ...process.env, DATABASE_URL: harness.databaseUrl },
+    })).resolves.toBeDefined();
+  });
+}, 30_000);

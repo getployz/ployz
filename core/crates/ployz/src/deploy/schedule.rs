@@ -345,11 +345,13 @@ impl Schedule {
             .flatten()
     }
 
-    /// The row a failed publish of `group` is reported under: the Service's last
-    /// operation, since a publish has no row of its own.
-    pub(crate) fn publish_failure_task(&self, group: usize) -> usize {
+    /// The row a failed publish of `group` is reported under, since a publish has no
+    /// row of its own: the Service's last operation `on` accepts, which the runner
+    /// keeps to unfinished rows on the Server the failure was on, else its last
+    /// operation.
+    pub(crate) fn publish_failure_task(&self, group: usize, on: impl Fn(usize) -> bool) -> usize {
         self.tasks_of(group)
-            .max()
+            .max_by_key(|task| (on(*task), *task))
             .expect("a publishing group has a task of its own or after it")
     }
 

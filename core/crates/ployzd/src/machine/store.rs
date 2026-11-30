@@ -84,9 +84,11 @@ struct Removed {
 enum Installing {
     /// It founds the Cluster, so it participates at once.
     Founding(FoundingCluster),
-    /// It joins through the peers its approval names.
+    /// It joins through the peers its approval names, which it pins as Members, and the
+    /// ones it `learned` from its admitting Machine's answer.
     Joining {
         bootstrap: Vec<Machine>,
+        learned: Vec<Machine>,
         min_store_version: std::collections::BTreeMap<String, i64>,
     },
 }
@@ -442,7 +444,12 @@ impl LocalMachineStore {
         first_key: Option<&FirstKey>,
         now: ployz_core::authority::Timestamp,
     ) -> Result<EnrollPlan<Installation>, StoreError> {
-        if self.record.enrollment.as_ref() == Some(&request) {
+        if self
+            .record
+            .enrollment
+            .as_ref()
+            .is_some_and(|enrolled| same_enrollment(enrolled, &request))
+        {
             return Ok(match (self.record.phase(), self.record.machine()) {
                 (LocalMachinePhase::Joining | LocalMachinePhase::Participating, Some(machine)) => {
                     EnrollPlan::Replay(machine.clone())
@@ -624,6 +631,7 @@ impl LocalMachineStore {
             }
         };
         let (keys, removed) = sealed_trust(trust, approved_by)?;
+        let offered = std::mem::take(&mut visible_peers);
         visible_peers = body
             .bootstrap
             .iter()
@@ -646,12 +654,21 @@ impl LocalMachineStore {
         if visible_peers.is_empty() {
             return Err(StoreError::MissingPeers);
         }
+        let learned = learned_peers(
+            offered,
+            &visible_peers,
+            &machine,
+            &keys,
+            &removed.members,
+            sealing_key.public_key(),
+        );
         machine.join_approval = Some(approval);
         machine.runtime = crate::host_facts::local_runtime_blocking(&self.data_dir);
         Ok(Enrolled {
             machine,
             installing: Installing::Joining {
                 bootstrap: visible_peers,
+                learned,
                 min_store_version: target_versions,
             },
             sealing_key: Some(sealing_key),
@@ -685,25 +702,34 @@ impl LocalMachineStore {
         }
         self.set_sealing_key(installation.sealing_key.as_ref())?;
         self.commit(|installed| {
-            installed.body = match installation.installing {
-                Installing::Founding(cluster) => LocalMachineBody::Participating {
-                    machine: installation.machine,
-                    origin: ParticipationOrigin::Founder { cluster },
-                },
+            let (body, pinned) = match installation.installing {
+                Installing::Founding(cluster) => (
+                    LocalMachineBody::Participating {
+                        machine: installation.machine,
+                        origin: ParticipationOrigin::Founder { cluster },
+                    },
+                    Vec::new(),
+                ),
                 Installing::Joining {
                     bootstrap,
+                    learned,
                     min_store_version,
-                } => LocalMachineBody::Joining {
-                    machine: installation.machine,
-                    bootstrap,
-                    min_store_version,
-                    awaits_restrictions: true,
-                },
+                } => (
+                    LocalMachineBody::Joining {
+                        machine: installation.machine,
+                        bootstrap: bootstrap.iter().cloned().chain(learned).collect(),
+                        min_store_version,
+                        awaits_restrictions: true,
+                    },
+                    bootstrap.iter().map(Into::into).collect(),
+                ),
             };
+            installed.body = body;
             installed.filters_peers = true;
             let joins = installed.phase() == LocalMachinePhase::Joining;
-            installed.trusted_machines =
-                installed.body.bootstrap().iter().map(Into::into).collect();
+            // Only the peers the approval names are pinned; a learned peer stays a peer for
+            // as long as its own approval admits it.
+            installed.trusted_machines = pinned;
             installed.membership_cluster = installation
                 .sealing_key
                 .as_ref()
@@ -834,6 +860,44 @@ impl LocalMachineStore {
         } else {
             Err(StoreError::AlreadyInitialized)
         }
+    }
+
+    /// Take, while this Machine joins, the Members a resent enrollment's answer lists that
+    /// it doesn't peer with yet and admits by their own signed join approvals, as peers it
+    /// catches up through. Answers whether any was new, so the daemon restarts onto them.
+    ///
+    /// # Errors
+    /// Returns a storage error if the updated record cannot be saved atomically.
+    pub(crate) fn learn_peers(&mut self, offered: Vec<Machine>) -> Result<bool, StoreError> {
+        let LocalMachineBody::Joining {
+            machine, bootstrap, ..
+        } = &self.record.body
+        else {
+            return Ok(false);
+        };
+        let new: Vec<Machine> = offered
+            .into_iter()
+            .filter(|peer| {
+                peer.id != machine.id
+                    && !bootstrap.iter().any(|known| known.id == peer.id)
+                    && !self.record.removes_member(peer.id, Some(peer.public_key))
+                    && ployz_core::authority::join::admits_row(
+                        peer,
+                        &self.record.trusted_keys(),
+                        self.record.membership_cluster,
+                    )
+            })
+            .collect();
+        if new.is_empty() {
+            return Ok(false);
+        }
+        self.commit(|record| {
+            if let LocalMachineBody::Joining { bootstrap, .. } = &mut record.body {
+                bootstrap.extend(new);
+            }
+            Ok::<_, StoreError>(())
+        })?;
+        Ok(true)
     }
 
     pub fn complete_catch_up(&mut self) -> Result<(), StoreError> {
@@ -1744,6 +1808,43 @@ fn not_first_key(
 /// The keys a joiner trusts from the trust its admitting Machine sealed, and the ones it
 /// holds removed. A sealed list that trusts a key it also removed, or lists one key twice
 /// under two kinds, is refused whole.
+/// Whether `request` asks for the enrollment `enrolled` took. The peers an admitting
+/// Machine lists change as Members come and go, so they are no part of it.
+fn same_enrollment(enrolled: &EnrollRequest, request: &EnrollRequest) -> bool {
+    let without_peers = |request: &EnrollRequest| {
+        let mut request = request.clone();
+        if let EnrollAs::Member { registration, .. } = &mut request.role {
+            registration.visible_peers.clear();
+        }
+        request
+    };
+    without_peers(enrolled) == without_peers(request)
+}
+
+/// The Members of `offered` a joiner peers with beside its approval's `bootstrap`: each
+/// admitted by its own join approval, signed by a key the joiner trusts for this Cluster,
+/// so whoever relayed the list can't add a Machine of its own.
+fn learned_peers(
+    offered: Vec<Machine>,
+    bootstrap: &[Machine],
+    joiner: &Machine,
+    keys: &ployz_core::authority::TrustedKeys,
+    removed: &[ployz_core::RemovedMember],
+    cluster: ployz_core::SealingPublicKey,
+) -> Vec<Machine> {
+    offered
+        .into_iter()
+        .filter(|peer| {
+            peer.id != joiner.id
+                && !bootstrap.iter().any(|pinned| pinned.id == peer.id)
+                && !removed
+                    .iter()
+                    .any(|gone| gone.id == peer.id || gone.public_key == Some(peer.public_key))
+                && ployz_core::authority::join::admits_row(peer, keys, Some(cluster))
+        })
+        .collect()
+}
+
 fn sealed_trust(
     trust: crate::sealing_key::JoinTrust,
     approved_by: ployz_core::authority::PasskeyApprover,

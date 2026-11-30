@@ -261,13 +261,15 @@ pub(crate) fn require_standard_machine_paths(data_dir: &Path, socket: &Path) -> 
     ))
 }
 
-/// Install into global host locations for the standard Machine data and socket paths.
+/// Install into global host locations for the standard Machine data and socket paths, from the
+/// release staged in `release_dir` when there is one, or else from Ployz's published releases.
 ///
 /// # Errors
 ///
 /// Returns the observed first failed installation stage.
 pub async fn install(
     request: InstallRequest,
+    release_dir: Option<PathBuf>,
     data_dir: impl Into<PathBuf>,
     socket: impl Into<PathBuf>,
 ) -> Result<InstallOutcome, Error> {
@@ -275,7 +277,7 @@ pub async fn install(
     let socket = socket.into();
     require_standard_machine_paths(&data_dir, &socket).map_err(Error::NonstandardPaths)?;
     install_at(
-        &ReleaseSource::Published,
+        &release_dir.map_or(ReleaseSource::Published, ReleaseSource::Local),
         request,
         InstallPaths::system(data_dir, MachineLayout::production().run_dir()),
     )
@@ -685,7 +687,7 @@ mod tests {
             (fixture.path(), standard.socket().as_path()),
             (standard.data_dir(), fixture.path()),
         ] {
-            let error = install(request.clone(), data_dir, socket)
+            let error = install(request.clone(), None, data_dir, socket)
                 .await
                 .unwrap_err();
             assert!(matches!(error, Error::NonstandardPaths(_)));
