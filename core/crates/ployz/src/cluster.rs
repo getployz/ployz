@@ -883,6 +883,36 @@ impl Client {
         }
     }
 
+    /// Fill in each Machine's storage from the reading its row publishes, reachable or
+    /// not, and read it live only from Machines whose row carries none: a daemon that
+    /// predates the reading or hasn't taken one, or an older entry that drops it. Returns
+    /// the Machines that live read left without it.
+    pub(crate) async fn published_machine_storage(
+        &self,
+        machines: &mut [MachineObservation],
+    ) -> StorageGaps {
+        let mut unpublished = Vec::new();
+        for machine in machines.iter_mut() {
+            match machine.machine.runtime.storage {
+                Some(reading) => machine.storage = reading.storage,
+                None => unpublished.push(machine.clone()),
+            }
+        }
+        if unpublished.is_empty() {
+            return StorageGaps::default();
+        }
+        let gaps = self.observe_machine_storage(&mut unpublished).await;
+        for observed in unpublished {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.machine.id == observed.machine.id)
+            {
+                machine.storage = observed.storage;
+            }
+        }
+        gaps
+    }
+
     /// Read the space under each reachable Machine's Docker root. A Machine that fails or is
     /// slow to answer is left out, since the reading only ever adds a warning.
     pub(crate) async fn observe_docker_disks(
