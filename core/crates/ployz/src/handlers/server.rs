@@ -324,12 +324,12 @@ fn confirm_ingress_off(
     );
     crate::ui::confirm(
         &format!("Turn off web traffic on {name}, {last_one}? Every domain goes dark"),
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{name} is {last_one}; turning it off takes every domain dark. No changes \
-                     made."
+                    "{name} is {last_one}; turning it off takes every domain dark. That needs \
+                     your yes, and {why}. No changes made."
                 ),
             )
             .hint(yes)

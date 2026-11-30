@@ -328,10 +328,10 @@ impl MismatchField {
             }
             Self::KeptKey => "The key that approved this was rotated or removed; deploy again.",
             Self::Parent => {
-                "This deploy edits an earlier version a person approved, but that version didn't arrive with it or isn't one this server trusts. Deploy the service once from a terminal."
+                "This deploy edits an earlier version a person approved, but that version didn't arrive with it or isn't one this server trusts. Deploy the service once on a Device, answering y."
             }
             Self::ForgetParent => {
-                "A deploy that only changes the last version a person approved can't forget older versions. Run --forget-older from a terminal."
+                "A deploy that only changes the last version a person approved can't forget older versions. Run --forget-older on a Device, answering y."
             }
             Self::Signer
             | Self::OneAdmittingMachine

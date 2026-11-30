@@ -184,9 +184,8 @@ fn founding_name(root: &ArgMatches) -> Result<Option<ClusterName>, Error> {
     if let Some(name) = super::founding_cluster_name(leaf_matches(root))? {
         return Ok(Some(name));
     }
-    let unnamed_founding = || unnamed_founding(root);
     if crate::ui::json() {
-        return Err(unnamed_founding());
+        return Err(unnamed_founding(root));
     }
     if !crate::ui::can_prompt() {
         return Ok(None);
@@ -194,7 +193,7 @@ fn founding_name(root: &ArgMatches) -> Result<Option<ClusterName>, Error> {
     crate::ui::input(
         "Name this Cluster",
         |typed: &str| ClusterName::parse(typed).map_err(|_| crate::cluster::name::VALID_NAME),
-        unnamed_founding,
+        |_| unnamed_founding(root),
         "Cancelled. No Server was set up.",
     )
     .map(Some)

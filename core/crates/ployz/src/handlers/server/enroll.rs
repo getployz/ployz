@@ -321,7 +321,7 @@ fn parse_enroll_token(raw: &str, from: &str) -> Result<CloudEnrollToken, Error> 
 fn prompted_token(remote: bool) -> Result<CloudEnrollToken, Error> {
     let token = crate::ui::secret(
         "Enrollment token",
-        || no_terminal_for_token(remote),
+        |why| no_terminal_for_token(remote, why),
         "Cancelled. Nothing was enrolled.",
     )?;
     parse_enroll_token(&token, "What you pasted")
@@ -330,11 +330,11 @@ fn prompted_token(remote: bool) -> Result<CloudEnrollToken, Error> {
 /// Run from a script, nothing can answer the prompt. Adding a remote Server, signing in
 /// here is the way on; on the Server itself, `sudo` drops an exported
 /// `PLOYZ_ENROLL_TOKEN`, so name the form that survives it.
-fn no_terminal_for_token(remote: bool) -> Error {
+fn no_terminal_for_token(remote: bool, why: crate::ui::Unasked) -> Error {
     Error::coded(
         RpcErrorCode::Unauthenticated,
         format!(
-            "No terminal to ask for the enrollment token. Pass it with --token-stdin, --token-file or {}.",
+            "Ployz can't ask for the enrollment token, as {why}. Pass it with --token-stdin, --token-file or {}.",
             env::ENROLL_TOKEN
         ),
     )
@@ -1093,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_missing_terminal_names_the_scripted_token_sources() {
-        let refusal = no_terminal_for_token(false);
+        let refusal = no_terminal_for_token(false, crate::ui::Unasked::NoTerminal);
         let message = refusal.to_string();
         assert!(!message.contains("Not signed in"), "{message}");
         assert!(message.contains("--token-stdin"), "{message}");
@@ -1105,7 +1105,7 @@ mod tests {
                 .all(|hint| *hint != Hint::Next("ployz login".into()))
         );
         assert!(
-            no_terminal_for_token(true)
+            no_terminal_for_token(true, crate::ui::Unasked::NoTerminal)
                 .hints()
                 .contains(&Hint::Next("ployz login".into()))
         );
