@@ -100,6 +100,9 @@ pub(crate) fn command(command: Command) -> Command {
 
 pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
+    let _exporting = crate::trace::export();
+    let traced = crate::trace::phase("server.add");
+    let _in_add = traced.enter();
     if matches.get_flag("standalone") {
         return standalone(root);
     }

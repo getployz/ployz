@@ -168,12 +168,15 @@ for a containerized proxy. The default names below still apply when you leave it
 
 ## 3. Start it
 
-1. Create the database tables, then start everything:
+1. Start everything. The `migrate` service creates the database tables first, then `web` and
+   `worker` start:
 
    ```sh
-   docker compose run --rm web npm run db:migrate
    docker compose up -d
    ```
+
+   A `compose.yml` from an older release has no `migrate` service. With one of those, run
+   `docker compose run --rm web npm run db:migrate` before `docker compose up -d`.
 
 2. Point your proxy or tunnel at port 3000, or at `WEB_PORT` if you set it. With Caddy on the
    same server as Ployz Cloud, the whole config is:
@@ -274,7 +277,7 @@ If the database contains migrations the image does not ship, `db:migrate`, `web`
 refuse to start. The error names the image version and asks you to use a newer image.
 To roll back to an older image anyway, set `PLOYZ_ALLOW_OLDER_IMAGE=1` in `.env`. It starts with
 a warning, and requests that need the newer tables fail. Remove it once you run a newer image.
-Rolling forward again needs nothing beyond the usual `db:migrate`.
+Rolling forward again needs nothing extra.
 
 Once 0.3.6 has made any [generated value](services/variables.md#generate-a-value) (Create →
 Database makes one for every new database's password), don't roll Cloud back to an earlier
@@ -304,12 +307,15 @@ if [ -n "$verdict" ]; then
 else
   curl -fsSLo compose.yml "https://github.com/getployz/ployz/releases/download/$VERSION/ployz-cloud-compose.yml" &&
     docker compose pull &&
-    docker compose run --rm web npm run db:migrate &&
+    { grep -q '^  migrate:' compose.yml || docker compose run --rm web npm run db:migrate; } &&
     docker compose up -d
 fi
 ```
 
-Nothing migrates the database on start, so run the migration on every upgrade.
+`docker compose up -d` runs the `migrate` service first, which applies the new release's database
+migrations. `web` and `worker` start only once it succeeds. If it fails, `docker compose logs migrate`
+shows why. If the database still lacks a migration the release needs, `web` and `worker` refuse to
+start and their logs name the missing migrations.
 `docker compose up -d` can take up to 30 minutes: `worker` finishes the work it's running
 before it stops.
 

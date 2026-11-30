@@ -32,6 +32,11 @@ pub enum Work<S> {
 /// One claim, in the order work takes them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Claim<S> {
+    /// One of a few stop slots: Docker stops of this Machine's copies run a few at a
+    /// time, so a Deploy that retires every old copy at once doesn't pile them on
+    /// Docker past its client's timeout on a slow disk. It comes first, so a stop waiting
+    /// for a slot holds neither its Service nor the access gate.
+    Stops,
     /// The Machine's Volume switch: a key change lands only between switch steps.
     Switch,
     /// The create lock: creates run one at a time, and work that runs alone waits for
@@ -75,6 +80,7 @@ impl<S: Clone> Work<S> {
                 ]
             }
             Self::Stop(service) => vec![
+                Claim::Stops,
                 Claim::Service(service.clone(), Side::Shared),
                 Claim::Gate(Side::Shared),
             ],

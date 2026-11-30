@@ -308,6 +308,12 @@ impl Reach {
 
     /// The Cluster entry that signs a join waiting for approval.
     pub(crate) async fn entry(&self) -> Result<Client, Error> {
+        crate::handlers::route::connect_entry(leaf_matches(&self.0), None).await
+    }
+
+    /// A Cluster entry through any of the Organization's Servers, for a join the first
+    /// [`Self::entry`] didn't hold.
+    pub(crate) async fn any_entry(&self) -> Result<Client, Error> {
         crate::handlers::route::connect(leaf_matches(&self.0), None).await
     }
 }

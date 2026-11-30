@@ -100,6 +100,12 @@ impl CallError {
                 | RpcErrorCode::ConfirmationRequired
                 | RpcErrorCode::Ambiguous => ErrorType::Validation,
                 RpcErrorCode::Unauthenticated => ErrorType::Permission,
+                RpcErrorCode::Unknown(code) if code == ployz_core::FORBIDDEN_CODE => {
+                    ErrorType::Permission
+                }
+                RpcErrorCode::Unknown(code) if code == ployz_core::APPROVAL_REQUIRED_CODE => {
+                    ErrorType::Validation
+                }
                 RpcErrorCode::NotFound | RpcErrorCode::Conflict | RpcErrorCode::Unsupported => {
                     ErrorType::Api4xx
                 }

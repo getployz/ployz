@@ -1377,6 +1377,9 @@ pub enum Error {
     NoAddress(#[from] crate::network::bridge::address::NoAddress),
     #[error("Docker operation failed")]
     Docker(#[from] bollard::errors::Error),
+    /// Docker's client gave up waiting on a stop request it sent, which Docker goes on with.
+    #[error("Docker did not answer a stop in time")]
+    StopUnanswered,
     #[error("Docker inspect JSON failed")]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
@@ -1678,6 +1681,7 @@ impl Error {
             | Self::PreviewRefused(_)
             | Self::NotManaged => RpcErrorCode::InvalidArgument,
             Self::Docker(_)
+            | Self::StopUnanswered
             | Self::ImagePull(_)
             | Self::DiskFull { .. }
             | Self::Io(_)

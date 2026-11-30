@@ -149,7 +149,7 @@ login/unknown-organization | not_found | {"next":"ployz org ls"}
 login/unknown-credential | not_found | {"next":"ployz token ls"}
 login/ambiguous-credential | ambiguous | {"next":"ployz token ls"}
 enroll/json | internal | null
-enroll/status-403 | unauthenticated | null
+enroll/status-403 | forbidden | null
 enroll/status-500 | unavailable | null
 enroll/coded-conflict | conflict | null
 enroll/token-refused | unauthenticated | null

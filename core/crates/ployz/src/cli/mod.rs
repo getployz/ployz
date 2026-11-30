@@ -410,6 +410,22 @@ pub(crate) fn approves_by_link(matches: &clap::ArgMatches) -> bool {
         .is_some_and(|how| how == "link")
 }
 
+/// `--no-wait`: a deploy that waits on a link prints it and stops; `ployz approval wait`
+/// follows it later.
+pub(crate) fn no_wait() -> Arg {
+    switch("no-wait", None).help("Print the approval link and exit 4 instead of waiting for it")
+}
+
+/// Whether a deploy stops at its approval link: `--no-wait`.
+pub(crate) fn stops_at_link(matches: &clap::ArgMatches) -> bool {
+    matches
+        .try_get_one::<bool>("no-wait")
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(false)
+}
+
 /// `--approval DIGEST`, which older scripts pass after Cloud asked: it means `--yes` for
 /// one more release, and Cloud ignores the digest.
 pub(crate) fn approval() -> Arg {

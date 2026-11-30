@@ -48,6 +48,11 @@ const SETTLE_POLL: Duration = Duration::from_millis(100);
 /// Reading a copy's sockets is cheap, so a short poll costs little and sets how late
 /// an idle copy is seen.
 const DRAIN_POLL: Duration = Duration::from_millis(50);
+/// How often a stop Docker's client gave up on reads whether the Container still runs.
+const STOP_POLL: Duration = Duration::from_secs(2);
+/// How long such a stop keeps its slot at most, so a Docker that never ends the stop
+/// can't hold one forever.
+const STOP_WAIT: Duration = Duration::from_secs(120);
 
 /// How long an idle copy stays withdrawn before its stop, so every Server's Internal
 /// DNS stops answering it first: a withdrawal reached them 0.3 to 0.72 s later on a
@@ -678,14 +683,25 @@ impl Installed {
             Err(refused) => return Ok(Err(refused)),
         };
         let issued = chrono::Utc::now();
-        containers
+        let stopped = containers
             .lifecycle()
             .stop(
                 container,
                 stop.signal.as_deref(),
                 stop.grace_period_seconds.map(i32::from),
             )
-            .await?;
+            .await;
+        if let Err(crate::docker::Error::StopUnanswered) = &stopped {
+            // Docker goes on with a stop its client stopped waiting for, so the stop keeps
+            // its claims, its slot among them, until the Container no longer runs: a stop
+            // sent next would pile onto a disk Docker can't keep up with.
+            let _ = tokio::time::timeout(
+                STOP_WAIT,
+                until_not_running(containers, container, &machine_id),
+            )
+            .await;
+        }
+        stopped?;
         let ended = if guard.records() {
             containers
                 .observation()
@@ -703,6 +719,27 @@ impl Installed {
             .observation()
             .inspect_managed(container, &machine_id)
             .await?))
+    }
+}
+
+/// Ends once Docker no longer runs `container`, read every [`STOP_POLL`]. A read that
+/// fails is read again.
+async fn until_not_running(
+    containers: &ContainerRuntime,
+    container: &ContainerId,
+    machine_id: &ployz_core::MachineId,
+) {
+    loop {
+        match containers
+            .observation()
+            .inspect_managed(container, machine_id)
+            .await
+        {
+            Ok(observed) if is_running(&observed.runtime) => {}
+            Ok(_) | Err(crate::docker::Error::ContainerNotFound(_)) => return,
+            Err(_) => {}
+        }
+        tokio::time::sleep(STOP_POLL).await;
     }
 }
 
