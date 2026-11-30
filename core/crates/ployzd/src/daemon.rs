@@ -371,6 +371,10 @@ impl Daemon {
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::pool_committable_bytes,
                 ),
+                containers.as_ref().map_or_else(
+                    || tokio::sync::watch::channel(None).1,
+                    ContainerRuntime::storage_reading,
+                ),
             ),
             shutdown.clone(),
         );

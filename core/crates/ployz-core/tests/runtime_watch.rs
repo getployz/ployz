@@ -329,6 +329,7 @@ fn expected_frame() -> RuntimeWatchFrame {
                     device_enforcement: None,
                     management_identity: None,
                     leaving: false,
+                    storage: None,
                 },
                 join_approval: None,
                 build_concurrency: None,

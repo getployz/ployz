@@ -28,7 +28,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
                 let mut machines = client.machines().await?;
                 let listed = machines.clone();
                 let (storage, disks) = tokio::join!(
-                    client.observe_machine_storage(&mut machines),
+                    client.published_machine_storage(&mut machines),
                     client.observe_docker_disks(&listed),
                 );
                 (machines, storage, disks, client.entry_machine())
@@ -74,6 +74,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
             ],
             "No Servers yet.",
         );
+        let now = chrono::Utc::now();
         for observed in &machines {
             let machine = &observed.machine;
             table.row([
@@ -90,7 +91,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
                     observed.membership.as_str(),
                     membership_tone(&observed.membership),
                 ),
-                Cell::from(format_storage(observed.storage)),
+                Cell::from(storage_as_of(observed, now)),
                 Cell::from(
                     machine
                         .public_ip
@@ -218,6 +219,22 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
         Some((last, [])) => (*last).to_owned(),
         Some((last, rest)) => format!("{} {conjunction} {last}", rest.join(", ")),
     }
+}
+
+/// The storage column: a reading the Server's row published says how long ago it was
+/// taken, since a Server that is off keeps its last one. A live read says nothing more.
+fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Utc>) -> String {
+    let shown = format_storage(observed.storage);
+    let Some(reading) = observed.machine.runtime.storage else {
+        return shown;
+    };
+    let Some(at) = i64::try_from(reading.observed_at_unix_seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+    else {
+        return shown;
+    };
+    format!("{shown}, as of {}", ui::ago(at, now))
 }
 
 #[must_use]
