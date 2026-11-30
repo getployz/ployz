@@ -37,11 +37,18 @@ pub(super) fn decode_machine(id: &str, encoded: &str) -> Result<Option<Machine>,
     Ok(machine)
 }
 
+/// A Container row whose `machine_id` cell is still the column default is incomplete, as one
+/// with an empty document is. Corrosion applies an actor's versions out of order, so a peer can
+/// take a later upsert, which carries the document but not an unchanged Machine, before the
+/// insert that set it.
 pub(super) fn decode_container(
     id: &ContainerId,
     machine_id: &str,
     encoded: &str,
 ) -> Result<Option<ContainerObservation>, Error> {
+    if machine_id.is_empty() {
+        return Ok(None);
+    }
     let observation: Option<ContainerObservation> = decode_json_document(encoded)?;
     if let Some(observation) = &observation
         && (observation.container_id != *id || observation.machine_id.as_str() != machine_id)

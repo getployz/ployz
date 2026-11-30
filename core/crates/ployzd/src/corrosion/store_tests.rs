@@ -1661,7 +1661,6 @@ async fn container_reads_reject_row_identity_and_owner_mismatches() {
     for (id, owner) in [
         ("b".repeat(64), machine.to_string()),
         (container.container_id.to_string(), "b".repeat(32)),
-        (container.container_id.to_string(), String::new()),
     ] {
         let db = corrosion_db();
         db.execute(
@@ -1791,6 +1790,17 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
         [unowned_container.as_str()],
     )
     .unwrap();
+    let unplaced_container = ployz_core::ContainerId::parse("d".repeat(64)).unwrap();
+    let mut documented = serde_json::to_value(identity_container(machine.id)).unwrap();
+    documented
+        .as_object_mut()
+        .unwrap()
+        .insert("container_id".into(), json!(unplaced_container));
+    db.execute(
+        "INSERT INTO containers (id, container) VALUES (?, ?)",
+        rusqlite::params![unplaced_container.as_str(), documented.to_string()],
+    )
+    .unwrap();
     db.execute(
         "INSERT INTO volumes (machine_id, name) VALUES (?, ?)",
         rusqlite::params![machine.id.as_str(), incomplete_volume.name.as_str()],
@@ -1818,6 +1828,7 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
     );
     assert_eq!(store.container(&incomplete_container).await.unwrap(), None);
     assert_eq!(store.container(&unowned_container).await.unwrap(), None);
+    assert_eq!(store.container(&unplaced_container).await.unwrap(), None);
     assert_eq!(store.volume(&incomplete_volume).await.unwrap(), None);
     assert_eq!(
         store.machines().await.unwrap(),
@@ -1830,7 +1841,7 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
         store.containers().await.unwrap(),
         super::ReplicatedObservations {
             observations: vec![container.clone()],
-            incomplete_ids: vec![incomplete_container, unowned_container]
+            incomplete_ids: vec![unplaced_container, incomplete_container, unowned_container]
         }
     );
     assert_eq!(
