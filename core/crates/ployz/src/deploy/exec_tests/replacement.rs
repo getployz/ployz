@@ -728,7 +728,10 @@ async fn a_failed_stop_first_service_restores_its_old_copies_on_every_server_at_
         observed(Call::Inspect(second, old_second), running()),
         observed(Call::Inspect(third, old_third), running()),
         ok(Call::Stop(first, old_first)),
-        created(Call::Run(first, ContainerKind::ServiceContainer), &new_first),
+        created(
+            Call::Run(first, ContainerKind::ServiceContainer),
+            &new_first,
+        ),
         ok(Call::Stop(second, old_second)),
         created(
             Call::Run(second, ContainerKind::ServiceContainer),
