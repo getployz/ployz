@@ -757,7 +757,7 @@ impl Cluster {
 
     /// The Ingress Proxy configuration the daemon on Machine `index` last wrote.
     pub fn ingress_proxy_config(&self, index: usize) -> Result<String, TestkitError> {
-        self.machine_shell(index, "cat /var/lib/ployz/ingress/caddy/Caddyfile")
+        self.machine_shell(index, "cat /var/lib/ployz/ingress/caddy/caddy.json")
     }
 
     /// Request each host through Machine `index`'s Ingress Proxy in a loop until `stop_probe`,
@@ -1150,6 +1150,35 @@ async fn enroll(
         } => Ok((machine, join_confirmation)),
         Enrolled::Refused { error, .. } => Err(TestkitError::Rpc(error.message)),
     }
+}
+
+/// The certificate file, as Caddy names it, that an Ingress Proxy `config` serves `hostname`
+/// with, when its HTTPS listener pins one.
+#[must_use]
+pub fn pinned_certificate(config: &str, hostname: &str) -> Option<String> {
+    let config: serde_json::Value = serde_json::from_str(config).ok()?;
+    let tag = config
+        .pointer("/apps/http/servers")?
+        .as_object()?
+        .values()
+        .filter_map(|server| server.get("tls_connection_policies")?.as_array())
+        .flatten()
+        .find(|policy| {
+            policy
+                .pointer("/match/sni/0")
+                .and_then(serde_json::Value::as_str)
+                == Some(hostname)
+        })?
+        .pointer("/certificate_selection/any_tag/0")?
+        .clone();
+    config
+        .pointer("/apps/tls/certificates/load_files")?
+        .as_array()?
+        .iter()
+        .find(|file| file.pointer("/tags/0") == Some(&tag))?
+        .get("certificate")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

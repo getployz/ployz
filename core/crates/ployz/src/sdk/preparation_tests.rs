@@ -2112,3 +2112,123 @@ fn only_a_free_builds_receipt_serves_a_free_service() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Two slow destinations take both of the founder's slots. A destination that reports
+/// every layer received frees its slot while its pull still runs, so a third is served
+/// meanwhile; one that predates the report holds its slot until its pull ends.
+#[tokio::test]
+async fn a_holder_serves_the_next_pull_once_a_slow_destination_reports_its_layers_received() {
+    for reports in [true, false] {
+        let (root, service, builds) = fixture();
+        let native = |hex, name| {
+            let mut machine = machine(hex, name);
+            machine.machine.runtime.architecture = "x86_64".into();
+            machine
+        };
+        let (founder, first, second, next) = (
+            native('a', "founder"),
+            native('b', "first"),
+            native('c', "second"),
+            native('d', "next"),
+        );
+        let image = &format!("docker.io/library/busybox@sha256:{}", "4".repeat(64));
+        builds.stores.lock().unwrap().insert(
+            founder.machine.id,
+            MachineImages {
+                containerd_store: true,
+                images: vec![ployz_core::ImageSummary {
+                    id: format!("sha256:{}", "4".repeat(64)),
+                    repo_tags: Vec::new(),
+                    created: 0,
+                    size: 1,
+                    containers: 0,
+                    platforms: vec!["linux/amd64".into()],
+                    last_tagged: None,
+                }],
+                docker_root: None,
+            },
+        );
+        let release = [first.machine.id, second.machine.id].map(|slow| {
+            let release = Arc::new(tokio::sync::Notify::new());
+            builds
+                .pull_holds
+                .lock()
+                .unwrap()
+                .insert(slow, release.clone());
+            if reports {
+                builds.reports_sent.lock().unwrap().insert(slow);
+            }
+            release
+        });
+        let (client, server) = connected(service.with_machines(vec![
+            founder.clone(),
+            first.clone(),
+            second.clone(),
+            next.clone(),
+        ]))
+        .await;
+        let holders = crate::image::ImageHolders::default();
+        let pull = |dest: ployz_core::MachineId| {
+            let (client, holders) = (&client, &holders);
+            async move {
+                crate::image::ensure_cluster_image(
+                    client,
+                    holders,
+                    &dest,
+                    image,
+                    ployz_core::PullPolicy::Missing,
+                )
+                .await
+                .unwrap();
+            }
+        };
+        let slow = async { tokio::join!(pull(first.machine.id), pull(second.machine.id)) };
+        let mut slow = std::pin::pin!(slow);
+        let pulled = |id| {
+            builds
+                .pulls
+                .lock()
+                .unwrap()
+                .iter()
+                .position(|(machine, _)| *machine == id)
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::select! {
+                _ = &mut slow => unreachable!("the slow pulls are held"),
+                () = async {
+                    while builds.opened.lock().unwrap().len() < 2 {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            if reports {
+                tokio::select! {
+                    _ = &mut slow => unreachable!("the slow pulls are held"),
+                    () = pull(next.machine.id) => {}
+                }
+                assert_eq!(pulled(first.machine.id), None, "still writing");
+                release.iter().for_each(|release| release.notify_one());
+                slow.await;
+            } else {
+                // Only the first slow pull ends; the next pull can be served only after it.
+                release[0].notify_one();
+                tokio::join!(
+                    async {
+                        pull(next.machine.id).await;
+                        release[1].notify_one();
+                    },
+                    slow
+                );
+            }
+        })
+        .await
+        .expect("a pull waited on a slot nothing frees");
+        let order = (
+            pulled(first.machine.id).unwrap(),
+            pulled(next.machine.id).unwrap(),
+        );
+        assert_eq!(order.1 < order.0, reports, "reports: {reports}");
+        server.abort();
+        fs::remove_dir_all(root).unwrap();
+    }
+}

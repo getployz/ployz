@@ -79,6 +79,30 @@ pub struct PullImageFromMachineRequest {
     /// Platform the destination must receive, so a partial source cannot
     /// answer with an index whose selected variant it does not hold.
     pub platform: String,
+    /// Names this pull for [`AwaitPeerPullSentRequest`]. A Machine without that route
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<crate::PeerPullId>,
+}
+
+/// Wait until the pull named `pull` on this Machine has received every layer from its
+/// source, or has ended. Ends when the caller stops waiting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AwaitPeerPullSentRequest {
+    pub pull: crate::PeerPullId,
+}
+
+/// What the destination saw of a peer pull's transfer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "seen", rename_all = "snake_case")]
+pub enum PeerPullSent {
+    /// Docker on the destination reported every layer of the pulled manifest
+    /// downloaded, or already held. The pull may still be writing it to disk, and may
+    /// still fail.
+    Sent,
+    /// The pull ended before the destination saw that, whether it succeeded or failed.
+    /// Claims nothing about what was sent.
+    Unseen,
 }
 
 /// Whether peer delivery follows a reference or publishes a tag for exact content.

@@ -111,7 +111,7 @@ impl LocalMachine {
         &self,
         request: ApproveJoinRequest,
     ) -> Result<JoinApproved, Error> {
-        self.finish_mutation(move |local| async move {
+        self.finish_members(move |local| async move {
             let body = request.approval.open().map_err(Error::JoinRefused)?;
             local
                 .refuse_removed(body.machine.id, Some(body.machine.public_key))

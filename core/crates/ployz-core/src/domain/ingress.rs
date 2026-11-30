@@ -27,12 +27,29 @@ pub fn ingress_certs_dir() -> String {
     format!("{INGRESS_CONFIG_MOUNT}/caddy/certs")
 }
 
+/// The command an older CLI's Caddy spec carries, which it still deploys and the daemon
+/// recognises as a legacy Deploy.
 fn caddy_ingress_command() -> Vec<String> {
     ["caddy", "run", "-c"]
         .map(str::to_owned)
         .into_iter()
         .chain([format!("{INGRESS_CONFIG_MOUNT}/caddy/Caddyfile")])
         .collect()
+}
+
+/// The daemon's Caddy starts from the JSON config the daemon writes, or, before it has
+/// written one, from the Caddyfile an older daemon left, so an upgraded Machine keeps
+/// serving what it served.
+fn joined_caddy_command() -> Vec<String> {
+    let json = format!("{INGRESS_CONFIG_MOUNT}/caddy/caddy.json");
+    let caddyfile = format!("{INGRESS_CONFIG_MOUNT}/caddy/Caddyfile");
+    vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "if [ -e {json} ]; then exec caddy run --config {json}; fi; exec caddy run --config {caddyfile}"
+        ),
+    ]
 }
 
 fn caddy_ingress_admin() -> String {
@@ -120,6 +137,7 @@ impl IngressWiring {
 #[must_use]
 pub fn caddy_service_spec(image: &str) -> RequestedServiceSpec {
     let mut spec = legacy_caddy_spec(image.to_owned(), BTreeSet::new());
+    spec.container.command = joined_caddy_command();
     spec.container.network = Some(ServiceNetwork::IngressHolder);
     spec.ports = Vec::new();
     spec
@@ -364,6 +382,14 @@ mod tests {
         assert_eq!(
             caddy_ingress_command(),
             ["caddy", "run", "-c", "/config/caddy/Caddyfile"]
+        );
+        assert_eq!(
+            joined_caddy_command(),
+            [
+                "sh",
+                "-c",
+                "if [ -e /config/caddy/caddy.json ]; then exec caddy run --config /config/caddy/caddy.json; fi; exec caddy run --config /config/caddy/Caddyfile"
+            ]
         );
         assert_eq!(caddy_ingress_admin(), "unix//run/ingress/caddy/admin.sock");
         assert_eq!(INGRESS_PROXY_DATA_PATH, "/var/lib/ployz/ingress");

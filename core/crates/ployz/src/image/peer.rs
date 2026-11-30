@@ -1,8 +1,8 @@
 //! A peer image pull: open a Machine's image ingest, then have another Machine pull from it.
 
 use ployz_core::{
-    EnsureImageIngestRequest, ImageIngestDestination, MachineId, MachineTarget, PeerImagePull,
-    PullImageFromMachineRequest, op,
+    AwaitPeerPullSentRequest, EnsureImageIngestRequest, ImageIngestDestination, MachineId,
+    MachineTarget, PeerImagePull, PeerPullId, PeerPullSent, PullImageFromMachineRequest, op,
 };
 
 use crate::{
@@ -55,10 +55,52 @@ impl PeerSource {
                     pull,
                     source: self.destination,
                     platform: platform.to_owned(),
+                    id: None,
                 },
                 Call::keyed().to(&MachineTarget::from(dest)),
             )
             .await
             .map(drop)
+    }
+
+    /// [`Self::pull_into`], calling `sent` once `dest` reports it received every layer
+    /// from this Machine while its pull still runs. A destination that saw no such thing,
+    /// or that predates the report and refuses the question, never calls it, and the pull
+    /// answers as before.
+    ///
+    /// # Errors
+    /// The pull's failure, for the caller to name its Machine and step. The question's
+    /// failure is no failure: it only leaves `sent` uncalled.
+    pub(super) async fn pull_into_reporting_sent(
+        &self,
+        client: &mut Client,
+        dest: &MachineId,
+        pull: PeerImagePull,
+        platform: &str,
+        sent: impl FnOnce(),
+    ) -> Result<(), ConnectError> {
+        let target = MachineTarget::from(dest);
+        let id = PeerPullId::random();
+        let mut asking = client.clone();
+        let pulled = client.call::<op::PullImageFromMachine>(
+            PullImageFromMachineRequest {
+                pull,
+                source: self.destination,
+                platform: platform.to_owned(),
+                id: Some(id),
+            },
+            Call::keyed().to(&target),
+        );
+        let heard = asking.call::<op::AwaitPeerPullSent>(
+            AwaitPeerPullSentRequest { pull: id },
+            Call::read().to(&target),
+        );
+        let mut pulled = std::pin::pin!(pulled);
+        tokio::select! {
+            biased;
+            result = &mut pulled => return result.map(drop),
+            Ok(PeerPullSent::Sent) = heard => sent(),
+        }
+        pulled.await.map(drop)
     }
 }
