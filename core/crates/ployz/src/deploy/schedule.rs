@@ -349,13 +349,8 @@ impl Schedule {
     /// row of its own: the Service's last operation `on` accepts, so the row names
     /// the Server the failure was on, else its last operation.
     pub(crate) fn publish_failure_task(&self, group: usize, on: impl Fn(usize) -> bool) -> usize {
-        let tasks: Vec<usize> = self.tasks_of(group).collect();
-        tasks
-            .iter()
-            .copied()
-            .filter(|task| on(*task))
-            .max()
-            .or_else(|| tasks.iter().copied().max())
+        self.tasks_of(group)
+            .max_by_key(|task| (on(*task), *task))
             .expect("a publishing group has a task of its own or after it")
     }
 

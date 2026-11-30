@@ -521,7 +521,8 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     | Published::Failed(_) => &[],
                 };
                 let row = schedule.publish_failure_task(group, |task| {
-                    on.contains(&operation_at(operations, task).machine_id())
+                    !completed.contains(&task)
+                        && on.contains(&operation_at(operations, task).machine_id())
                 });
                 let record = records.entry(group).or_default();
                 let mut ledger = Ledger::new(progress, &mut stop, &mut schedule);
