@@ -2,7 +2,9 @@
 
 use crate::cluster::{Call, Deadline};
 use clap::{ArgMatches, Command};
-use ployz_core::{MachineTarget, RpcErrorCode, RpcRequest, RpcRequestBody, RpcResponseBody};
+use ployz_core::{
+    MachineTarget, RowKind, RpcErrorCode, RpcRequest, RpcRequestBody, RpcResponseBody,
+};
 use serde_json::json;
 
 use crate::{
@@ -27,6 +29,36 @@ pub(super) fn local_rpc_command(command: Command) -> Command {
     base(command, "Send one unary Machine RPC to the dialed daemon, unrouted")
         .long_about("Send one unary Machine RPC to the daemon this CLI dials, with no routing, and print the response body. It reaches a Machine outside any cluster, which volume-rpc cannot route to. REQUEST is the JSON request body, as for volume-rpc.")
         .arg(positional("request", true).value_name("REQUEST").help("The JSON request body"))
+}
+
+pub(super) fn runtime_rows_command(command: Command) -> Command {
+    base(command, "Print the entry's runtime rows as the changes route folds them")
+        .long_about("Open ployz.runtime.changes.v1 on the entry, fold it until its snapshot is ready, and print every row and incomplete key, for parity checks against the entry's replicated tables.")
+}
+
+pub(super) fn runtime_rows(root: &ArgMatches) -> Result<(), Error> {
+    with_client(root, |client| {
+        Box::pin(async move {
+            let view = client.runtime_rows().await?;
+            let incomplete = |kind| view.incomplete(kind).collect::<Vec<_>>();
+            ui::show(&json!({
+                "runtime_rows": {
+                    "entry": view.entry(),
+                    "at": view.at(),
+                    "machines": view.machines().collect::<Vec<_>>(),
+                    "containers": view.containers().collect::<Vec<_>>(),
+                    "volumes": view.volumes().collect::<Vec<_>>(),
+                    "certificates": view.certificates().collect::<Vec<_>>(),
+                    "incomplete": {
+                        "machines": incomplete(RowKind::Machine),
+                        "containers": incomplete(RowKind::Container),
+                        "volumes": incomplete(RowKind::Volume),
+                        "certificates": incomplete(RowKind::Certificate),
+                    },
+                }
+            }))
+        })
+    })
 }
 
 pub(super) fn volume_rpc(root: &ArgMatches) -> Result<(), Error> {
