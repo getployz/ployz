@@ -15,7 +15,7 @@ import {
 import { organizationPairing as schemaOrganizationPairing } from "#/modules/runtime/tables";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
-import { Ployz, type PloyzProviderError, type PloyzSdkError, type PloyzSession, ployzVersion, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
+import { Ployz, PloyzProviderError, type PloyzSdkError, type PloyzSession, ployzVersion, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
 import { compareVersions, releaseLine } from "#/modules/server-upgrade/server-upgrade";
 import { ClusterOutOfTime, clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
@@ -23,6 +23,7 @@ import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LE
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import { readOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -81,6 +82,16 @@ const unlessAnswered = (error: PloyzProviderError | Cause.TimeoutError) =>
   Cause.isTimeoutError(error) || (error.cause instanceof RpcError && (error.cause.unanswered || error.cause.targetUnreached))
     ? cantReachServer(error)
     : error;
+
+/**
+ * A Server that answered Cloud's connection but refused it, as one in another Cluster or too old to show its Cluster
+ * does. Still retryable, as every failed enrollment step is, but a Server that answered isn't blamed on the relay.
+ */
+const refusedConnection = <E>(error: E) => {
+  if (!(error instanceof PloyzProviderError) || !(error.cause instanceof RpcError)) return error;
+  if (predatesSealing(error)) return predatesSealingRefusal(error);
+  return new Unavailable({ message: "This Server refused Cloud's connection.", userFacing: true, cause: error });
+};
 
 export function hashEnrollmentToken(token: string) {
   return sha256Hex(token);
@@ -901,14 +912,22 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
       // Shared negotiation confirms the intended Machine; no row lock spans the network call. Cloud times the connect
       // itself, since the SDK's own deadline fails like any cancellation.
       return yield* Effect.scoped(Effect.gen(function* () {
-        const connect = (yield* Ployz).connect({
-          connections: [{ machine_id: input.machineId, management: input.capability }],
-        }, { closeWithin: clusterRead }).pipe(Effect.timeout(SERVER_REACH_TIMEOUT_MS), Effect.mapError(unlessAnswered));
+        const ployz = yield* Ployz;
+        const connection = { machine_id: input.machineId, management: input.capability };
+        const connect = ployz.connect({ connections: [connection] }, { closeWithin: clusterRead })
+          .pipe(Effect.timeout(SERVER_REACH_TIMEOUT_MS), Effect.mapError(unlessAnswered));
         if (!verify.founding) {
+          // A joiner's completion trusts this check rather than dialing it again: Cloud's connection reaches this Machine
+          // in the pairing's Cluster, holding its recorded Sealing Key once the pairing has one. Only a Server that can't
+          // show its key in its handshake is asked by Inspect, which activates the new credential; Cloud's sessions
+          // refuse such a Server anyway.
+          const sealingPublicKey = (yield* readSealingPublicKey(token.organizationId, hashEnrollmentToken(input.pairingCredential))) ?? null;
+          const reach = ployz.connect(sealingPublicKey === null ? { connections: [connection] } : { connections: [connection], expect: { sealingPublicKey } }, { closeWithin: clusterRead })
+            .pipe(Effect.timeout(SERVER_REACH_TIMEOUT_MS), Effect.mapError(unlessAnswered), Effect.mapError(refusedConnection));
           // Cloud dials an Organization through any Server it holds a connection for, so the Organization's own Cluster
           // must have seen this one join before Cloud keeps its connection. Both are asked at once, so the two deadlines
           // overlap inside the CLI's request.
-          const [, observed] = yield* Effect.all([connect, observeClusterEnrollment(token.organizationId)], { concurrency: "unbounded" });
+          const [, observed] = yield* Effect.all([reach, observeClusterEnrollment(token.organizationId)], { concurrency: "unbounded" });
           if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
           if (observed.kind === "unreachable") return yield* notJoinedYet();
           if (!joinedOrganizationCluster(observed.snapshot, input.machineId, token.claimedPublicKey)) return yield* notJoinedYet();
@@ -993,13 +1012,12 @@ export const completeMachineEnrollment = Effect.fn(
     if (!candidate) {
       return yield* refuse("not_connected");
     }
-    // Shared negotiation verifies machine_id before this transaction can make it ready. Bounded so the Server hears why.
-    yield* Effect.scoped(Effect.gen(function* () {
+    // Shared negotiation verifies a founder's machine_id before this transaction can make it ready, bounded so the Server
+    // hears why. A joiner's publication already dialed it on this connection, expecting the pairing's Sealing Key.
+    if (row.founderClaimMachineId === machineId) yield* Effect.scoped(Effect.gen(function* () {
       const opened = yield* (yield* OrganizationRuntime).open(token.organizationId, { only: machineId });
       if (opened.status === "unreachable" && opened.error?.cause instanceof RpcError && unlessAnswered(opened.error) === opened.error) {
-        if (predatesSealing(opened.error)) return yield* predatesSealingRefusal(opened.error);
-        // Still retryable, as every failed completion is, but a Server that answered isn't blamed on the relay.
-        return yield* new Unavailable({ message: "This Server refused Cloud's connection.", userFacing: true, cause: opened.error });
+        return yield* refusedConnection(opened.error);
       }
       if (opened.status !== "connected") return yield* cantReachServer(opened);
       if (isFounding(row, machineId)
