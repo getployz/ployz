@@ -247,7 +247,11 @@ async fn held_live_write(write: LiveWrite) {
         );
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(600)).await;
-        let error = tokio::time::timeout(Duration::from_secs(1), running)
+        // The run's last steps wait on I/O, and a paused clock doesn't wait for I/O: it
+        // would jump to the timeout below while that work is still out.
+        tokio::time::resume();
+        // real-wait: the run's last steps after its lease ran out are real I/O.
+        let error = tokio::time::timeout(Duration::from_secs(10), running)
             .await
             .expect("the Live wait ends at the last acknowledged lease")
             .unwrap()
