@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use ployz_core::authority::{KeyChange, KeyMember, KeyStep, NewKey, Signed};
-use ployz_core::{CheckCode, DeviceKey, SealingPublicKey};
+use ployz_core::{CheckCode, DeviceKey, RpcErrorCode, SealingPublicKey};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,6 +15,7 @@ use super::members::{Bundle, Roster};
 use super::{Answer, answered, results};
 use crate::cloud;
 use crate::cloud::account::Credential;
+use crate::cloud::login::SignedIn;
 use crate::ui::{self, Gaps};
 
 /// How long `ployz login` waits for a passkey on the sign-in page.
@@ -28,7 +29,7 @@ pub(in crate::handlers) fn page(sign_in: &str, key: DeviceKey) -> String {
     format!("{sign_in}{separator}device={}", key.code())
 }
 
-/// What the Device step did.
+/// What the Device step did, and the Servers it couldn't confirm.
 #[derive(Serialize)]
 pub(in crate::handlers) struct DeviceStep {
     code: CheckCode,
@@ -37,20 +38,31 @@ pub(in crate::handlers) struct DeviceStep {
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     servers: Vec<Answer>,
+    #[serde(flatten)]
+    gaps: Gaps,
 }
 
 impl DeviceStep {
     /// Show what happened, at a terminal.
     pub(in crate::handlers) fn say(&self) {
         match self.status {
-            "no_servers" => {}
             "trusted" => ui::stream(format_args!(
                 "This computer's device {} is approved on your servers.",
                 self.code
             )),
-            "pending" => {}
-            _ => ui::rows(&results(&self.servers)),
+            "approved" => ui::rows(&results(&self.servers)),
+            _ => {}
         }
+    }
+
+    /// Name each Server that didn't confirm it trusts this computer, and fail as partial.
+    ///
+    /// # Errors
+    /// Returns [`crate::Failure::partial`] when any Server didn't confirm.
+    pub(in crate::handlers) fn outcome(&self) -> Result<(), Error> {
+        self.gaps
+            .warn_that("it may not trust this computer yet; run ployz login again once it's back");
+        self.gaps.outcome()
     }
 }
 
@@ -64,38 +76,57 @@ impl DeviceStep {
 /// another Device, or no approval comes in time.
 pub(in crate::handlers) async fn trust_this_device(
     leaf: &clap::ArgMatches,
-    credential: &Credential,
+    signed_in: &SignedIn,
     key: DeviceKey,
     shown: bool,
     wait: bool,
 ) -> Result<DeviceStep, Error> {
     let code = key.check_code();
-    let url = page(&format!("{}/device", credential.cloud()), key);
-    let step = |status, servers| DeviceStep {
+    let credential = &Credential::Device(signed_in.clone());
+    let url = format!(
+        "{}&organization={}",
+        page(&format!("{}/device", signed_in.cloud), key),
+        signed_in.organization.slug
+    );
+    let step = |status, servers, gaps| DeviceStep {
         code,
         status,
         url: None,
         servers,
+        gaps,
     };
-    let Some(mut client) = route::connect_or_none(leaf, None).await? else {
+    let client = match route::connect_or_none(leaf, None).await {
+        Ok(client) => client,
+        Err(error) if error.report().code == RpcErrorCode::from(ployz_core::FORBIDDEN_CODE) => {
+            ui::note(format_args!(
+                "{} This computer isn't approved on your servers.",
+                error.report().message
+            ));
+            return Ok(step("skipped", Vec::new(), Gaps::default()));
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(mut client) = client else {
         file(credential, key, None).await?;
-        return Ok(step("no_servers", Vec::new()));
+        return Ok(step("no_servers", Vec::new(), Gaps::default()));
     };
-    let roster = Roster::read(&mut client).await?;
-    let missing: Vec<KeyMember> = roster
+    let mut roster = Roster::read(&mut client).await?;
+    let mut missing: Vec<KeyMember> = roster
         .members
         .iter()
         .filter(|member| !member.trusted.devices().any(|held| held == key))
         .map(|member| member.key)
         .collect();
+    missing.sort_by_key(|member| member.id);
     file(credential, key, Some((roster.cluster()?, &missing))).await?;
+    let unread = std::mem::take(&mut roster.gaps);
     if missing.is_empty() {
-        return Ok(step("trusted", Vec::new()));
+        return Ok(step("trusted", Vec::new(), unread));
     }
     if !wait {
         return Ok(DeviceStep {
             url: Some(url),
-            ..step("pending", Vec::new())
+            ..step("pending", Vec::new(), unread)
         });
     }
     if !shown {
@@ -114,31 +145,14 @@ pub(in crate::handlers) async fn trust_this_device(
         "Check the page shows device {code}. Waiting for approval... "
     ));
     let approval = approval(credential, key).await?;
-    let (answers, gaps) = Bundle::of(vec![approval])
+    let (answers, sent) = Bundle::of(vec![approval])
         .send(&client, &roster.reach)
         .await;
-    warn_missing(&roster, &gaps);
-    Ok(step("approved", answered(&roster.reach, answers)))
-}
-
-/// Name the Servers that didn't answer, which still don't trust this computer.
-fn warn_missing(roster: &Roster, gaps: &Gaps) {
-    let missing: Vec<String> = [&roster.gaps, gaps]
-        .into_iter()
-        .flat_map(|gaps| {
-            gaps.failures
-                .iter()
-                .map(|failure| failure.machine_id)
-                .chain(gaps.omitted.iter().copied())
-        })
-        .map(|machine_id| roster.reach.name(&machine_id))
-        .collect();
-    if !missing.is_empty() {
-        ui::warn(format!(
-            "{} didn't answer and doesn't trust this computer yet. Run ployz login again once it's back.",
-            missing.join(", ")
-        ));
-    }
+    let gaps = roster.reach.named(Gaps::from_parts(
+        unread.failures.into_iter().chain(sent.failures).collect(),
+        unread.omitted.into_iter().chain(sent.omitted).collect(),
+    ));
+    Ok(step("approved", answered(&roster.reach, answers), gaps))
 }
 
 async fn file(
@@ -169,9 +183,10 @@ struct Filed {
     code: String,
 }
 
+/// A filed request, with the passkey-answered Key step once the sign-in page gives one.
 #[derive(Deserialize)]
 struct Pending {
-    approval: Option<String>,
+    key_step: Option<String>,
 }
 
 /// The passkey's approval of `key` once the sign-in page gives one. One naming any other
@@ -181,7 +196,7 @@ async fn approval(credential: &Credential, key: DeviceKey) -> Result<Signed<KeyS
     let deadline = tokio::time::Instant::now() + PATIENCE;
     let text = loop {
         let pending: Pending = cloud::account::call(credential, Method::GET, &path, None).await?;
-        if let Some(text) = pending.approval {
+        if let Some(text) = pending.key_step {
             break text;
         }
         if tokio::time::Instant::now() >= deadline {

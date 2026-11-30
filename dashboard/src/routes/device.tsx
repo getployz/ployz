@@ -9,10 +9,14 @@ import { Spinner } from "#/components/ui/spinner";
 import { DeviceTrust } from "#/modules/devices/device-trust";
 import { LoginPanel } from "#/routes/_public/-components/LoginPanel";
 
-const DeviceSearch = Schema.Struct({ user_code: Schema.optional(Schema.String), device: Schema.optional(Schema.String) });
+const DeviceSearch = Schema.Struct({
+  user_code: Schema.optional(Schema.String),
+  device: Schema.optional(Schema.String),
+  organization: Schema.optional(Schema.String),
+});
 
 // `ployz login` sends the user here with its code (RFC 8628 verification_uri_complete), and with `device`, the code of
-// this computer's Device to approve once it is signed in.
+// this computer's Device to approve once it is signed in, in `organization` when the terminal was already signed in.
 export const Route = createFileRoute("/device")({
   staticData: { secret: true },
   validateSearch: Schema.toStandardSchemaV1(DeviceSearch),
@@ -49,7 +53,8 @@ function DeviceApproval({ email, organization }: { email: string; organization: 
   const search = Route.useSearch();
   const device = search.device?.trim().toLowerCase();
   const [signedIn, setSignedIn] = useState(search.user_code === undefined);
-  if (signedIn && device && organization) return <DeviceTrust organizationSlug={organization.slug} code={device} />;
+  const slug = search.organization || organization?.slug;
+  if (signedIn && device && slug) return <DeviceTrust organizationSlug={slug} code={device} />;
   return <SignInApproval email={email} organization={organization} onApproved={() => setSignedIn(true)} />;
 }
 

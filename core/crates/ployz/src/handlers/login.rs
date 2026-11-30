@@ -8,7 +8,6 @@ use super::key::login::{DeviceStep, page, trust_this_device};
 use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::switch;
 use crate::cloud;
-use crate::cloud::account::Credential;
 use crate::cloud::login::{Account, CredentialStore, LoginError, Organization, Pending, Start};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 
@@ -85,8 +84,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             "Signed in to {} as {} in Organization {}.",
             signed_in.cloud, signed_in.account.email, signed_in.organization.slug
         ));
-        let credential = Credential::Device(signed_in.clone());
-        let device = trust_this_device(matches, &credential, key, shown, wait).await?;
+        let device = trust_this_device(matches, &signed_in, key, shown, wait).await?;
         let report = SignInReport {
             status: "signed_in",
             cloud: &signed_in.cloud,
@@ -94,7 +92,8 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             organization: &signed_in.organization,
             device: &device,
         };
-        crate::ui::finish(&report, || device.say())
+        crate::ui::finish(&report, || device.say())?;
+        device.outcome()
     })
 }
 

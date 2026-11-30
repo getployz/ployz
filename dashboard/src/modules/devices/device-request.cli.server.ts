@@ -13,6 +13,9 @@ const NewDeviceRequest = Schema.Struct({
   members: Schema.optional(Schema.Array(Member).check(Schema.isMaxLength(1000))),
 });
 
+/** A filed request as the CLI reads it, with the passkey-answered Key step once the sign-in page gave one. */
+type DeviceRequestRead = { code: string; key: string; expires_at: string; key_step?: string };
+
 /** A Device asking to join: the code it shows, and the key it holds. */
 export const deviceRequestCliRoutes = {
   "POST device-requests": ({ caller, request }) =>
@@ -32,6 +35,10 @@ export const deviceRequestCliRoutes = {
       if (refused !== null) return refused;
       const pending = yield* readDeviceRequest(caller.organization.id, decodeURIComponent(id ?? "").trim().toLowerCase());
       if (pending === null) return missingRefusal("No such Device request.");
-      return { code: pending.code, key: pending.key, approval: pending.approval, expires_at: pending.expiresAt.toISOString() };
+      const read: DeviceRequestRead = {
+        code: pending.code, key: pending.key, expires_at: pending.expiresAt.toISOString(),
+      };
+      if (pending.approval !== null) read.key_step = pending.approval;
+      return read;
     }),
 } satisfies CliRoutes;

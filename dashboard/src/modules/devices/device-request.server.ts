@@ -11,8 +11,8 @@ export type DeviceTerms = { readonly cluster: string; readonly members: readonly
 
 /**
  * Holds `key`'s request in the Organization for a day, under the code Cloud computes from it, with the `terms` a passkey
- * approves it under. The same key again refreshes it and drops an earlier approval, and an expired request at its code
- * gives way; null when another key's request holds the code.
+ * approves it under. The same key again refreshes it, keeping an approval only while its terms are unchanged, and an
+ * expired request at its code gives way; null when another key's request holds the code.
  */
 export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, key: string, terms: DeviceTerms | null) {
   const { drizzle } = yield* Database;
@@ -27,7 +27,10 @@ export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organ
         key: sql`excluded.key`,
         cluster: sql`excluded.cluster`,
         members: sql`excluded.members`,
-        approval: null,
+        // An approval still answers a refile of the same request on the same Servers, as `ployz login --wait` sends.
+        approval: sql`case when ${deviceRequest.key} = excluded.key and ${deviceRequest.expiresAt} > ${checkedNow()}
+          and ${deviceRequest.cluster} is not distinct from excluded.cluster and ${deviceRequest.members} is not distinct from excluded.members
+          then ${deviceRequest.approval} end`,
         expiresAt: sql`excluded.expires_at`,
         createdAt: sql`case when ${deviceRequest.key} = excluded.key then ${deviceRequest.createdAt} else excluded.created_at end`,
       },
