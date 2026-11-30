@@ -250,6 +250,9 @@ fn proxy_spec(service_id: ServiceId) -> ResolvedServiceSpec {
 #[cfg(test)]
 pub(crate) fn legacy_caddy_for_tests(image: &str) -> ployz_core::RequestedServiceSpec {
     let mut spec = caddy_service_spec(image);
+    spec.container.command = ["caddy", "run", "-c", "/config/caddy/Caddyfile"]
+        .map(str::to_owned)
+        .to_vec();
     spec.container.network = None;
     spec.ports = holder_service_spec(image, IngressPorts::Public).ports;
     spec
