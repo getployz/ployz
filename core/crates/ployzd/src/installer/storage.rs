@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
+    time::Instant,
 };
 
 use crate::machine_pool::{DEVICE_BACKED_POOL_NAME, DeviceMarker};
@@ -19,7 +20,9 @@ use super::assess::{
 };
 use super::packages::PackageManager;
 use super::zfs_route::{RouteStop, ZfsRoute, choose};
-use super::{Error, InstallPaths, command_exists, refuse, run_apt, run_command, run_host};
+use super::{
+    Error, InstallPaths, command_exists, finished, refuse, run_apt, run_command, run_host,
+};
 use super::{
     host::write_file_atomically,
     release::{staging_directory, verify_checksum, write_private},
@@ -291,7 +294,7 @@ fn install_route(
         paths,
         route.package_manager(),
         || match route {
-            ZfsRoute::Ubuntu => install_zfs_packages(kernel, &paths.staging_dir),
+            ZfsRoute::Ubuntu => install_zfs_packages(kernel, paths),
             ZfsRoute::Debian { codename, keyring } => prepare_debian_zfs(
                 &paths.apt_dir,
                 os,
@@ -324,13 +327,17 @@ fn prepare_zfs(paths: &InstallPaths) -> Result<(), Error> {
     require_host_root_reserve()?;
     let cap = zfs_arc_max(paths)?;
     if install {
+        let started = Instant::now();
         install_route(route, paths, &os, &kernel)?;
+        finished("Installed ZFS", started);
     }
+    let started = Instant::now();
     // Written only once ZFS is in place, so every refusal above leaves the host untouched.
     persist_zfs_arc_max(paths, cap)?;
     run_host("load ZFS kernel module", "modprobe", ["zfs"])?;
     set_and_verify_zfs_arc_max(paths, cap)?;
     validate_zfs(paths)?;
+    finished("Loaded ZFS and tested it with a scratch Pool", started);
     Ok(())
 }
 
@@ -793,8 +800,29 @@ fn installed_package_files(candidate: &str) -> Result<Option<String>, Error> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-pub(super) fn install_zfs_packages(kernel: &str, staging: &Path) -> Result<(), Error> {
+/// Runs `install` with man-db's database rebuild paused, then turns it back on. On a fresh
+/// Ubuntu 24.04 Server, indexing zfsutils-linux's manual pages took 8 of the install's 29 seconds;
+/// man-db's daily timer indexes them later.
+fn without_man_db_update<T>(
+    auto_update: &Path,
+    install: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let paused = fs::remove_file(auto_update).is_ok();
+    let result = install();
+    if paused && let Err(error) = fs::write(auto_update, b"") {
+        eprintln!(
+            "Couldn't turn man-db's database rebuild back on; create {} to: {error}",
+            auto_update.display()
+        );
+    }
+    result
+}
+
+pub(super) fn install_zfs_packages(kernel: &str, paths: &InstallPaths) -> Result<(), Error> {
+    let staging = &paths.staging_dir;
+    let started = Instant::now();
     run_apt("refresh Ubuntu packages for ZFS", ["update", "-qq"], None)?;
+    finished("Refreshed Ubuntu's package lists", started);
     let mut package = None;
     let mut download_error = None;
     for candidate in [
@@ -860,10 +888,12 @@ pub(super) fn install_zfs_packages(kernel: &str, staging: &Path) -> Result<(), E
                 "Ubuntu has no packaged ZFS module for the running kernel {kernel}; install a supported Ubuntu kernel and retry"
             )))
     })?;
-    run_command(
-        "install ZFS packages",
-        &mut PackageManager::Apt.install(["zfsutils-linux", &package]),
-    )?;
+    without_man_db_update(&paths.man_db_auto_update, || {
+        run_command(
+            "install ZFS packages",
+            &mut PackageManager::Apt.install(["zfsutils-linux", &package]),
+        )
+    })?;
     let files = command_stdout(
         "verify installed Ubuntu ZFS module package",
         "dpkg-query",

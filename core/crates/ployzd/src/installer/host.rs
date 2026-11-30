@@ -517,6 +517,7 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
     if command_exists("dockerd") {
         return enable_live_restore(paths);
     }
+    let started = std::time::Instant::now();
     if os_release::read(&paths.os_release)?.is_amazon_linux() {
         write_file_atomically(
             &paths.yum_repos_dir.join("ployz-docker-ce.repo"),
@@ -565,7 +566,9 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
         "restart Docker",
         ["restart", "docker.socket", "docker.service"],
     )?;
-    verify_docker()
+    verify_docker()?;
+    super::finished("Installed Docker", started);
+    Ok(())
 }
 
 /// Turns on live-restore in a retained Docker, keeping the rest of its daemon.json. Without

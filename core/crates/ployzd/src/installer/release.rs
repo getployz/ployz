@@ -226,6 +226,7 @@ pub(super) async fn install_binaries(
     }
 
     progress(MachineUpgradeStage::Acquiring)?;
+    let started = std::time::Instant::now();
     let archive = daemon_archive()?;
     let stage = staging_directory(&paths.bin_dir)?;
     let archive_path = stage.path().join(archive);
@@ -244,6 +245,7 @@ pub(super) async fn install_binaries(
     sync_staged_files(&daemon, &uninstall, stage.path())?;
     progress(MachineUpgradeStage::Activating)?;
     activate(&daemon, &uninstall, paths)?;
+    super::finished(&format!("Installed ployzd {target}"), started);
     Ok(true)
 }
 

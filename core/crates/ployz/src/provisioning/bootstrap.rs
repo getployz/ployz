@@ -19,66 +19,61 @@ use super::ProvisionError;
 
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A verified copy of this CLI release's daemon, owned by a private directory.
-pub(super) struct Bootstrap {
-    /// Removes the extracted daemon on drop.
-    _directory: TempDir,
-    daemon: PathBuf,
+/// This CLI release's daemon archive for one Linux architecture, with the sha256 its
+/// `checksums.txt` gives it once that file's signature checks against the release key.
+pub(super) struct Release {
+    archive: &'static str,
+    sha256: String,
+    mirrors: Mirrors,
 }
 
-impl Bootstrap {
-    /// Download, checksum, and extract this release's bootstrap for a Linux architecture, from
-    /// the [`release_mirrors`]: GitHub or, when GitHub can't be reached, ployz.sh.
-    pub(super) async fn acquire(architecture: &str) -> Result<Self, ProvisionError> {
-        let archive_name = daemon_archive(architecture)?;
-        let release = concat!("v", env!("CARGO_PKG_VERSION"));
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .user_agent("ployz-bootstrap")
-            .build()
-            .map_err(|source| ProvisionError::BootstrapDownload {
-                stage: "build bootstrap download client",
-                source,
-            })?;
+/// Where a [`Release`]'s archive is downloaded from.
+enum Mirrors {
+    /// The [`release_mirrors`]: GitHub or, when GitHub can't be reached, ployz.sh.
+    Published,
+    /// A local release directory, for tests.
+    #[cfg(test)]
+    Local(PathBuf),
+}
+
+const RELEASE: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
+impl Release {
+    /// Download this release's `checksums.txt` and its signature from the [`release_mirrors`]
+    /// and verify them, without the archive itself.
+    pub(super) async fn verify(architecture: &str) -> Result<Self, ProvisionError> {
+        let archive = daemon_archive(architecture)?;
+        let client = download_client()?;
         let failed = |stage| move |source| ProvisionError::BootstrapDownload { stage, source };
         let mirrors = release_mirrors();
         let mirrors = mirrors.each_ref().map(String::as_str);
-        let archive = from_release_mirrors(mirrors, &format!("{release}/{archive_name}"), |url| {
-            download(&client, url)
-        })
-        .await
-        .map_err(failed("download bootstrap daemon archive"))?;
-        let checksums = from_release_mirrors(mirrors, &format!("{release}/checksums.txt"), |url| {
+        let checksums = from_release_mirrors(mirrors, &format!("{RELEASE}/checksums.txt"), |url| {
             download(&client, url)
         })
         .await
         .map_err(failed("download bootstrap release checksums"))?;
         let signature = from_release_mirrors(
             mirrors,
-            &format!("{release}/{RELEASE_SIGNATURE_ASSET}"),
+            &format!("{RELEASE}/{RELEASE_SIGNATURE_ASSET}"),
             |url| download_if_present(&client, url),
         )
         .await
         .map_err(failed("download bootstrap release checksums signature"))?;
-        Self::extract(
+        Self::from_checksums(
             RELEASE_PUBLIC_KEY,
-            archive_name,
-            &archive,
+            archive,
             &checksums,
             signature.as_deref(),
+            Mirrors::Published,
         )
-        .await
     }
 
-    /// Build a bootstrap from a local release directory, verified like a download.
+    /// A release directory's release, verified like a download.
     #[cfg(test)]
-    pub(super) async fn from_release_dir(
+    pub(super) fn from_release_dir(
         release: &Path,
         architecture: &str,
     ) -> Result<Self, ProvisionError> {
-        let archive_name = daemon_archive(architecture)?;
         let read_if_present = |name: &str| match fs::read(release.join(name)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -87,31 +82,118 @@ impl Bootstrap {
                 source,
             }),
         };
-        let read = |name: &str| {
-            fs::read(release.join(name)).map_err(|source| ProvisionError::BootstrapIo {
+        let checksums = fs::read(release.join("checksums.txt")).map_err(|source| {
+            ProvisionError::BootstrapIo {
                 stage: "read local bootstrap release",
                 source,
-            })
-        };
-        Self::extract(
+            }
+        })?;
+        Self::from_checksums(
             &ployz_testkit::release_key::release_public_key(),
-            archive_name,
-            &read(archive_name)?,
-            &read("checksums.txt")?,
+            daemon_archive(architecture)?,
+            &checksums,
             read_if_present(RELEASE_SIGNATURE_ASSET)?.as_deref(),
+            Mirrors::Local(release.to_owned()),
         )
-        .await
     }
 
-    async fn extract(
+    fn from_checksums(
         public_key: &str,
-        archive_name: &str,
-        archive: &[u8],
+        archive: &'static str,
         checksums: &[u8],
         signature: Option<&[u8]>,
+        mirrors: Mirrors,
     ) -> Result<Self, ProvisionError> {
         verify_signature(public_key, checksums, signature)?;
-        verify_checksum(archive, checksums, archive_name)?;
+        Ok(Self {
+            archive,
+            sha256: checksum_for(checksums, archive)?,
+            mirrors,
+        })
+    }
+
+    pub(super) fn archive(&self) -> &'static str {
+        self.archive
+    }
+
+    /// The archive's sha256 from the verified `checksums.txt`.
+    pub(super) fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// Where the archive can be downloaded, in the order to try them.
+    pub(super) fn urls(&self) -> Vec<String> {
+        match &self.mirrors {
+            Mirrors::Published => release_mirrors()
+                .iter()
+                .map(|mirror| format!("{mirror}/{RELEASE}/{}", self.archive))
+                .collect(),
+            #[cfg(test)]
+            Mirrors::Local(directory) => {
+                vec![format!("file://{}", directory.join(self.archive).display())]
+            }
+        }
+    }
+
+    /// Download the archive here and extract its daemon, once its sha256 matches.
+    pub(super) async fn download(&self) -> Result<Bootstrap, ProvisionError> {
+        let archive = match &self.mirrors {
+            Mirrors::Published => {
+                let client = download_client()?;
+                let mirrors = release_mirrors();
+                let mirrors = mirrors.each_ref().map(String::as_str);
+                from_release_mirrors(mirrors, &format!("{RELEASE}/{}", self.archive), |url| {
+                    download(&client, url)
+                })
+                .await
+                .map_err(|source| ProvisionError::BootstrapDownload {
+                    stage: "download bootstrap daemon archive",
+                    source,
+                })?
+            }
+            #[cfg(test)]
+            Mirrors::Local(directory) => {
+                fs::read(directory.join(self.archive)).map_err(|source| {
+                    ProvisionError::BootstrapIo {
+                        stage: "read local bootstrap release",
+                        source,
+                    }
+                })?
+            }
+        };
+        Bootstrap::extract(self, &archive).await
+    }
+}
+
+fn download_client() -> Result<reqwest::Client, ProvisionError> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .user_agent("ployz-bootstrap")
+        .build()
+        .map_err(|source| ProvisionError::BootstrapDownload {
+            stage: "build bootstrap download client",
+            source,
+        })
+}
+
+/// A verified copy of this CLI release's daemon, owned by a private directory.
+pub(super) struct Bootstrap {
+    /// Removes the extracted daemon on drop.
+    _directory: TempDir,
+    daemon: PathBuf,
+}
+
+impl Bootstrap {
+    async fn extract(release: &Release, archive: &[u8]) -> Result<Self, ProvisionError> {
+        let actual = hex::encode(Sha256::digest(archive));
+        if actual != release.sha256 {
+            return Err(ProvisionError::BootstrapVerification(format!(
+                "{} checksum was {actual}, expected {}",
+                release.archive, release.sha256
+            )));
+        }
         let directory = tempfile::Builder::new()
             .prefix("ployz-bootstrap-")
             .tempdir()
@@ -119,7 +201,7 @@ impl Bootstrap {
                 stage: "create bootstrap directory",
                 source,
             })?;
-        let archive_path = directory.path().join(archive_name);
+        let archive_path = directory.path().join(release.archive);
         fs::write(&archive_path, archive).map_err(|source| ProvisionError::BootstrapIo {
             stage: "stage bootstrap daemon archive",
             source,
@@ -216,15 +298,11 @@ fn verify_signature(
         .map_err(ProvisionError::BootstrapSignature)
 }
 
-fn verify_checksum(
-    archive: &[u8],
-    checksums: &[u8],
-    archive_name: &str,
-) -> Result<(), ProvisionError> {
+fn checksum_for(checksums: &[u8], archive_name: &str) -> Result<String, ProvisionError> {
     let checksums = std::str::from_utf8(checksums).map_err(|error| {
         ProvisionError::BootstrapVerification(format!("checksums.txt is not UTF-8: {error}"))
     })?;
-    let expected = checksums
+    checksums
         .lines()
         .find_map(|line| {
             let mut fields = line.split_whitespace();
@@ -239,15 +317,7 @@ fn verify_checksum(
             ProvisionError::BootstrapVerification(format!(
                 "checksums.txt has no SHA-256 hash for {archive_name}"
             ))
-        })?;
-    let actual = hex::encode(Sha256::digest(archive));
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(ProvisionError::BootstrapVerification(format!(
-            "{archive_name} checksum was {actual}, expected {expected}"
-        )))
-    }
+        })
 }
 
 async fn command_status(stage: &'static str, command: Command) -> Result<(), ProvisionError> {
