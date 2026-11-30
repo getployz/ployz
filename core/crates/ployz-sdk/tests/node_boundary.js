@@ -8,7 +8,7 @@ const path = require("node:path");
 const pkg = path.join(__dirname, "..");
 const binding = require(path.join(pkg, "ployz-sdk.node"));
 const { RpcError, rpc } = require(path.join(pkg, "wrap.js"));
-const { RuntimeRows } = require(pkg);
+const { Client, RuntimeRows } = require(pkg);
 
 const key = `${"A".repeat(43)}=`;
 const tcp = [{ tcp: "127.0.0.1:1" }];
@@ -88,4 +88,23 @@ test("RuntimeRows refuses a broken stream order and keeps its fold for the recon
   assert.equal(view.entry, entry);
   assert.deepEqual(view.incomplete, [{ kind: "volume", key: `${entry}/pgdata` }]);
   assert.deepEqual(view.machines, []);
+});
+
+test("the log tail finds its Containers in the entry's runtime rows", async () => {
+  const container = require("./runtime-container.json");
+  const changes = [
+    { t: "snapshot", entry: container.machine_id },
+    { t: "rows", ops: [{ op: "put", kind: "container", row: container }], at: "2026-11-30T14:29:16Z" },
+    { t: "ready" },
+  ];
+  const opened = [];
+  const client = new Client({
+    runtimeChanges: async () => ({ next: async () => changes.shift() ?? null, cancel() {} }),
+    containerLogs: async (input) => {
+      opened.push(input.container_id);
+      return { next: async () => null, cancel() {} };
+    },
+  });
+  for await (const event of client.runtime.logs({ sealed: {}, follow: false })) assert.fail(`unexpected ${event.type}`);
+  assert.deepEqual(opened, [container.container_id]);
 });

@@ -23,7 +23,8 @@ export const requestClusterDomainSync = (organizationId: string) =>
 export const clusterDomainSyncHook = (run: (request: Effect.Effect<void, never, InngestClient>) => void): RuntimeHubHook => (organizationId) => {
   const watch = onIngressChange(() => run(requestClusterDomainSync(organizationId)));
   return (rows, ops) => {
-    if (!ops.some((op) => op.kind === "container")) return;
+    // Every ready calls it, even with no ops, so an empty Cluster is the baseline its first Ingress Proxy moves from.
+    if (ops.length > 0 && !ops.some((op) => op.kind === "container")) return;
     watch(rowsOf([...rows.values()], "container"));
   };
 };

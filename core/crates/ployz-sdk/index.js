@@ -11,7 +11,7 @@ class Client {
   constructor(inner) {
     this._inner = inner;
     const logTransport = {
-      watch: (options) => iterateWatch(() => inner.watch(), options.signal),
+      watch: (options) => containerObservations(inner, options.signal),
       open: async (input, sealed) => {
         const reader = await withRpcError(inner.containerLogs(input, sealed));
         return { next: () => withRpcError(reader.next()), cancel: () => reader.cancel() };
@@ -130,6 +130,18 @@ function wrapRunning(running, signal) {
       }
     },
   };
+}
+
+/** The entry's Containers after each change once its runtime rows are ready, for the log tail to find its sources. */
+async function* containerObservations(inner, signal) {
+  const rows = new RuntimeRows();
+  for await (const change of iterateWatch(() => inner.runtimeChanges(), signal)) {
+    rows.apply(change);
+    if (!rows.ready()) continue;
+    const view = rows.view();
+    const keys = (kind) => view.incomplete.filter((row) => row.kind === kind).map((row) => row.key);
+    yield { containers: view.containers, incomplete_ids: { machines: keys("machine"), containers: keys("container") } };
+  }
 }
 
 async function* iterateWatch(start, signal) {

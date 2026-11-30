@@ -8,6 +8,7 @@ import {
   clusterRead,
   firstRuntimeRows,
   makeOrganizationRuntimeLayer,
+  makeRuntimeRecorder,
   ORGANIZATION_CONNECT_TIMEOUT,
   PAIRING_CHANGE_POLL,
   PAIRING_CHECK_FAILURE_LIMIT,
@@ -626,6 +627,28 @@ it.effect("writes a record that asked again a minute later, and not before", () 
       assert.strictEqual(yield* writesOfAnotherRead(writes), 1);
     }).pipe(Effect.provide(runtime));
   }),
+);
+
+it.effect("rewrites a record that asked only from a fold still live, never from rows a read left behind", () =>
+  Effect.scoped(Effect.gen(function* () {
+    const writes = yield* Queue.unbounded<string>();
+    const record = yield* makeRuntimeRecorder([{ write: () => Queue.offer(writes, "asked").pipe(Effect.as("asked" as const)) }]);
+    const rows = { machines: [], incomplete: [] };
+    record("org-ended", "g", rows);
+    let live = true;
+    record("org-live", "g", rows, () => live);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    assert.strictEqual(yield* Queue.size(writes), 2);
+    yield* Queue.takeAll(writes);
+    yield* TestClock.adjust(RECORD_REASK_MS);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    assert.strictEqual(yield* Queue.size(writes), 1, "only the live fold's record is written again");
+    yield* Queue.takeAll(writes);
+    live = false;
+    yield* TestClock.adjust(2 * RECORD_REASK_MS);
+    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    assert.strictEqual(yield* Queue.size(writes), 0);
+  })),
 );
 
 it.effect("waits twice as long before each re-ask, up to the ceiling", () =>

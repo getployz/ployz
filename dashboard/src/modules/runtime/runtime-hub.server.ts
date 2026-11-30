@@ -21,7 +21,7 @@ export type RuntimeTap = {
   readonly close: () => void;
 };
 
-/** What a hook sees after each message that changed the rows: the browser's rows after `ops`, and `ops`. */
+/** What a hook sees after each message that changed the rows, and at each ready: the browser's rows after `ops`, and `ops`. */
 export type RuntimeHubHook = (organizationId: string) => (rows: ReadonlyMap<string, RuntimeRow>, ops: readonly RuntimeRowOp[]) => void;
 
 /** One open of the Organization's session, as a hub reads it. `generation` is the pairing it opened under. */
@@ -143,10 +143,10 @@ export const makeRuntimeHubs = Effect.fnUntraced(function* (deps: HubDeps) {
       if (change.t === "rows") at = change.at;
       if (change.t === "ready") reached = true;
       if (reached && at !== null) hub.at = at;
-      if (ops.length > 0) opened.observe(ops, fold);
+      if (ops.length > 0) opened.observe(ops, fold, () => !hub.closed && hub.status.status === "live");
       const browser = rowOpsForBrowser(ops, () => fold.view());
       applyBrowserOps(hub.rows, browser);
-      if (browser.length > 0) hub.hook(hub.rows, browser);
+      if (browser.length > 0 || change.t === "ready") hub.hook(hub.rows, browser);
       if (change.t === "ready") {
         hub.shown = true;
         for (const tapped of hub.taps) {

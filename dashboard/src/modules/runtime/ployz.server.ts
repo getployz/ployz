@@ -212,7 +212,8 @@ export type Settle = { readonly settled: (view: RuntimeView) => boolean; readonl
 /** The fold of one stream of runtime changes, as the SDK's `RuntimeRows` folds it. */
 export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view">;
 
-export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold) => void;
+/** `live`, from a fold that stays open, says whether its rows are still the Cluster's now. */
+export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold, live?: () => boolean) => void;
 
 export type ServiceCopies = Awaited<ReturnType<Client["observeService"]>>;
 export type NamespaceContainers = Awaited<ReturnType<Client["observeNamespace"]>>;

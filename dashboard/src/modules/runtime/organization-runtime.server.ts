@@ -167,17 +167,19 @@ export const touchesMachines = (ops: readonly RowOp[]) => ops.some((op) => op.ki
  * that folded them: the read never waits on the write, so no deadline of the read's reaches the SQL. A fold hands its
  * rows over only when a Machine row changed. Each Organization writes in one fiber of the layer's scope at a time;
  * rows handed over during a write coalesce into the latest, written next. A record whose write asked is not written
- * again for `RECORD_REASK_MS`, twice that each time it asks again, up to `RECORD_REASK_CEILING_MS`; after that the next
- * rows a fold hands over write it again, in case the job never finished. Only fresh rows do: rows kept from an earlier
- * read may predate a Server that joined since, so time alone never rewrites them. A failed write is logged and retried
- * by the next change. A new pairing generation forgets the waits. When the layer closes, the write in flight finishes
+ * again for `RECORD_REASK_MS`, twice that each time it asks again, up to `RECORD_REASK_CEILING_MS`; then it is written
+ * with the latest rows, in case the job never finished, but only while the fold that handed them is live. Rows kept
+ * from a read that ended may predate a Server that joined since, so they wait for the next fold's. A failed write is
+ * logged and retried by the next change. A new pairing generation forgets the waits. When the layer closes, the write in flight finishes
  * and the rest are dropped.
  */
 export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonly RuntimeRecord[]) {
   const run = yield* FiberSet.makeRuntime<never>();
   const clock = yield* Clock.Clock;
   type Asked = { readonly until: number; readonly wait: number };
-  type Organization = { generation: string; rows?: MachineRows; due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean };
+  type Organization = {
+    generation: string; rows?: MachineRows; live: () => boolean; due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean;
+  };
   const organizations = new Map<string, Organization>();
   const writeAll = (organizationId: string, organization: Organization): Effect.Effect<void> => Effect.gen(function* () {
     for (;;) {
@@ -203,6 +205,13 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
         const previous = organization.asked.get(record);
         const wait = previous === undefined ? RECORD_REASK_MS : Math.min(2 * previous.wait, RECORD_REASK_CEILING_MS);
         organization.asked.set(record, { until: clock.currentTimeMillisUnsafe() + wait, wait });
+        const generation = next.generation;
+        run(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(() => {
+          // Kept rows from a read that ended may predate a Server that joined since; only a live fold's are current.
+          if (organization.generation !== generation || !organization.live()) return;
+          organization.due.add(record);
+          start(organizationId, organization);
+        }))));
       }
     }
   });
@@ -211,13 +220,14 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
     organization.writing = true;
     run(writeAll(organizationId, organization));
   };
-  return (organizationId: string, generation: string, rows: MachineRows) => {
+  return (organizationId: string, generation: string, rows: MachineRows, live: () => boolean = () => false) => {
     let organization = organizations.get(organizationId);
     if (organization === undefined || organization.generation !== generation) {
-      organization = { generation, due: new Set(), asked: new Map(), writing: false };
+      organization = { generation, live, due: new Set(), asked: new Map(), writing: false };
       organizations.set(organizationId, organization);
     }
     organization.rows = rows;
+    organization.live = live;
     const now = clock.currentTimeMillisUnsafe();
     for (const record of records) {
       const asked = organization.asked.get(record);
@@ -360,10 +370,10 @@ export function makeOrganizationRuntimeLayer(
                 status: "connected",
                 generation: access.generation,
                 session: recordingRows(connected, (rows) => record(organizationId, access.generation, rows)),
-                observe: (ops, fold) => {
+                observe: (ops, fold, live) => {
                   if (!touchesMachines(ops)) return;
                   const { machines, incomplete } = fold.view();
-                  record(organizationId, access.generation, { machines, incomplete });
+                  record(organizationId, access.generation, { machines, incomplete }, live);
                 },
               })),
               // Out of Cluster time fails the open, so its plan refuses instead of reading on as if unpaired.
