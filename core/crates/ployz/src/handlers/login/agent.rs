@@ -213,7 +213,7 @@ mod tests {
     fn a_login_whose_connection_reaches_another_cluster_is_refused_naming_both() {
         let theirs = BTreeMap::from([(id('1'), "prod-1".to_owned())]);
         let refused = same_cluster("acme", &[(id('2'), "lab-1".to_owned())], &theirs).unwrap_err();
-        let message = refused.report().message.clone();
+        let message = refused.report().message;
         assert!(
             message.contains("lab-1") && message.contains("prod-1"),
             "{message}"
