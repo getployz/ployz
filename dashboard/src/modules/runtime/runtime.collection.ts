@@ -244,7 +244,7 @@ export type RuntimeEventName = keyof typeof runtimeEventSchemas;
 export type RuntimeEvent = { [N in RuntimeEventName]: { readonly name: N; readonly data: typeof runtimeEventSchemas[N]["Type"] } }[RuntimeEventName];
 
 /** Whether a status says Cloud has no Cluster rows to show, so the rows it held must go. */
-const clearsRows = (status: RuntimeHubStatus) =>
+export const clearsRows = (status: RuntimeHubStatus) =>
   status.status === "no_connection" || status.status === "unreachable" || status.status === "needs_upgrade";
 
 const LOST = new Error("Live status dropped. Showing what Ployz Cloud last saw.");

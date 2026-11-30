@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
-import type { RuntimeEvent, RuntimeRowOp } from "#/modules/runtime/runtime.collection";
+import { clearsRows, type RuntimeEvent, type RuntimeRowOp } from "#/modules/runtime/runtime.collection";
 
 /**
  * The ops one slow tab still has to receive, at most two per key: a put or a delete replaces whatever the key had
@@ -86,7 +86,11 @@ export function createRuntimeEventsResponse(input: {
       }, 25_000);
 
       const tap: RuntimeTap = {
-        status: (status) => send({ name: "runtime.status", data: status }),
+        status: (status) => {
+          // Rows queued before a status that clears them would bring them back after it.
+          if (clearsRows(status)) outbox.clear();
+          send({ name: "runtime.status", data: status });
+        },
         snapshot: (rows, snapshotAt) => {
           outbox.clear();
           at = snapshotAt;

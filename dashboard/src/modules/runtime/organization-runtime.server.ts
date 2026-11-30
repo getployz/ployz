@@ -167,9 +167,11 @@ export const touchesMachines = (ops: readonly RowOp[]) => ops.some((op) => op.ki
  * that folded them: the read never waits on the write, so no deadline of the read's reaches the SQL. A fold hands its
  * rows over only when a Machine row changed. Each Organization writes in one fiber of the layer's scope at a time;
  * rows handed over during a write coalesce into the latest, written next. A record whose write asked is not written
- * again for `RECORD_REASK_MS`, twice that each time it asks again, up to `RECORD_REASK_CEILING_MS`; then it is written
- * with the latest rows, in case the job never finished. A failed write is logged and retried by the next change. A new
- * pairing generation forgets the waits. When the layer closes, the write in flight finishes and the rest are dropped.
+ * again for `RECORD_REASK_MS`, twice that each time it asks again, up to `RECORD_REASK_CEILING_MS`; after that the next
+ * rows a fold hands over write it again, in case the job never finished. Only fresh rows do: rows kept from an earlier
+ * read may predate a Server that joined since, so time alone never rewrites them. A failed write is logged and retried
+ * by the next change. A new pairing generation forgets the waits. When the layer closes, the write in flight finishes
+ * and the rest are dropped.
  */
 export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonly RuntimeRecord[]) {
   const run = yield* FiberSet.makeRuntime<never>();
@@ -201,12 +203,6 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
         const previous = organization.asked.get(record);
         const wait = previous === undefined ? RECORD_REASK_MS : Math.min(2 * previous.wait, RECORD_REASK_CEILING_MS);
         organization.asked.set(record, { until: clock.currentTimeMillisUnsafe() + wait, wait });
-        const generation = next.generation;
-        run(Effect.sleep(wait).pipe(Effect.andThen(Effect.sync(() => {
-          if (organization.generation !== generation) return;
-          organization.due.add(record);
-          start(organizationId, organization);
-        }))));
       }
     }
   });
