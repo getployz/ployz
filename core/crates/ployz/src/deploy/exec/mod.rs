@@ -41,6 +41,7 @@ use super::machine_calls::{
     DeployOperations, MachineOperations, RestartTolerant, SlotPolicy, naming_machine,
 };
 use gens::Gens;
+pub(crate) use gens::Start;
 use health::wait_healthy;
 use hooks::run_hook;
 use publish::{
@@ -242,7 +243,17 @@ pub(super) async fn execute_operation_sequence<C: MachineOperations>(
     cancellation: &CancellationToken,
     tx: Option<UnboundedSender<DeployEvent>>,
 ) -> DeployOutcome<ExecutionError> {
-    execute_with_switch_commit(plan, run, client, cancellation, tx, None).await
+    execute_with_switch_commit(plan, run, client, cancellation, tx, None, test_start()).await
+}
+
+/// A run that starts at a fixed time with no draw, so its gen is the plan's newest
+/// copy's plus one, or [`ployz_core::Gen::FIRST`] when the plan saw none.
+#[cfg(test)]
+pub(super) const fn test_start() -> Start {
+    Start {
+        at: std::time::SystemTime::UNIX_EPOCH,
+        draw: 0,
+    }
 }
 
 pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
@@ -252,6 +263,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     cancellation: &CancellationToken,
     tx: Option<UnboundedSender<DeployEvent>>,
     switch_commit: Option<tokio::sync::oneshot::Receiver<crate::deploy::SwitchDecision>>,
+    start: Start,
 ) -> DeployOutcome<ExecutionError> {
     // TODO: there is deliberately no persisted "already run" guard at this boundary.
     let operations = plan.operations();
@@ -275,7 +287,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut exposed = BTreeMap::new();
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
-    let shared = Shared::new(plan, run);
+    let shared = Shared::new(plan, run, start);
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
     let mut stop = None;
     let switches = Switches::new(plan, switch_commit);
@@ -1060,12 +1072,12 @@ struct Shared<'a> {
 }
 
 impl<'a> Shared<'a> {
-    fn new(plan: &'a super::DeployPlan, run: &'a DeploymentLogId) -> Self {
+    fn new(plan: &'a super::DeployPlan, run: &'a DeploymentLogId, start: Start) -> Self {
         let facts = plan.facts();
         Self {
             plan: PlanFacts::new(plan, run),
             report: Report::new(&facts.machine_names, &facts.dropped_large_packets),
-            gens: Gens::new(&facts.unobserved_containers, &facts.retiring),
+            gens: Gens::new(facts, start),
             gapped: GappedPublishes::default(),
             retiring: Retiring::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
@@ -1082,6 +1094,8 @@ struct PlanFacts<'a> {
     removals: BTreeMap<usize, &'a ServiceName>,
     /// The removals of copies ended runs left Pending, with each copy's Service.
     strays: &'a BTreeMap<usize, ServiceName>,
+    operations: &'a [DeployOperation],
+    facts: &'a super::planning::Facts,
 }
 
 impl<'a> PlanFacts<'a> {
@@ -1115,11 +1129,49 @@ impl<'a> PlanFacts<'a> {
             run,
             removals,
             strays: &plan.facts().strays,
+            operations,
+            facts: plan.facts(),
         }
+    }
+
+    /// The Machines that can hold `service`'s copies a health wait counts: where this run
+    /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
+    fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
+        let started = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+                ) && service.namespace == *self.namespace
+                    && operation
+                        .spec()
+                        .is_some_and(|spec| spec.name == service.name)
+            })
+            .map(DeployOperation::machine_id);
+        started
+            .chain(
+                self.facts
+                    .serving
+                    .get(service)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .chain(self.facts.unobserved_containers.iter().copied())
+            .collect()
     }
 
     fn run(&self) -> &'a DeploymentLogId {
         self.run
+    }
+
+    /// The Machines the plan's listing left unanswered whose proxy acks nothing, so no
+    /// publish waits on them. A Suspect Machine still turns Down, and one behind a path
+    /// dropping large packets still acks.
+    fn gaps(&self) -> &'a BTreeSet<MachineId> {
+        &self.facts.acks_unwritten
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {
@@ -1187,6 +1239,7 @@ async fn execute_operation<C: MachineOperations>(
             index,
             progress,
             dependency,
+            &shared.plan.holding(dependency),
             shared.plan.run(),
             cancellation,
         )
@@ -1199,16 +1252,7 @@ async fn execute_operation<C: MachineOperations>(
             skip_health_monitor,
         } => {
             let slot = slots.slot(ContainerKind::ServiceContainer, spec, index, None);
-            let r#gen = shared
-                .gens
-                .gen_for(
-                    client,
-                    progress,
-                    &shared.plan.service(&spec.name),
-                    machine_id,
-                    cancellation,
-                )
-                .await?;
+            let r#gen = shared.gens.r#gen()?;
             let run = SlotRun {
                 machine_id,
                 slot,
@@ -1286,16 +1330,7 @@ async fn execute_operation<C: MachineOperations>(
                 index,
                 Some(replacement.old_container_id),
             );
-            let r#gen = shared
-                .gens
-                .gen_for(
-                    client,
-                    progress,
-                    &shared.plan.service(&replacement.spec.name),
-                    &replacement.machine_id,
-                    cancellation,
-                )
-                .await?;
+            let r#gen = shared.gens.r#gen()?;
             if replacement.spec.update.order.stops_first() {
                 let old = shared
                     .stop_first

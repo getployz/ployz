@@ -274,6 +274,11 @@ impl Client {
             .or_else(|| self.session.entry().map(|machine| machine.to_string()))
     }
 
+    /// Every call from now on joins `deployment`'s trace: see [`Session::trace`].
+    pub(crate) fn trace(&mut self, deployment: &ployz_store::DeploymentId) {
+        self.session.trace(deployment.trace_id());
+    }
+
     /// The transition a Deploy's shared client makes: see [`Session::redial_shared`].
     ///
     /// # Errors
@@ -1930,7 +1935,7 @@ fn validate_volume_inventory(
     Ok(inventory)
 }
 
-async fn list_on_machine(
+pub(crate) async fn list_on_machine(
     mut client: Client,
     machine_id: MachineId,
     environment: EnvironmentValues,

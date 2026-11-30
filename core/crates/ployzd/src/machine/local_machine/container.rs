@@ -9,6 +9,7 @@ use crate::machine::has_cluster_identity;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument as _;
 
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerLocator,
@@ -29,7 +30,7 @@ use ployz_core::{
 use super::super::ingress::{admit_door, admit_router, admit_unreserved};
 use super::{
     AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
-    turns::{ExclusiveTurn, Installed, SharedTurn},
+    turns::{ExclusiveTurn, Installed, ServiceTurn},
 };
 use crate::docker::{
     ContainerCreated, ContainerRequest, ContainerRuntime, ImageIngest, RotationTurn, Withdrawal,
@@ -136,7 +137,7 @@ impl LocalMachine {
 
     /// Recheck the complete local placement and secure all provisioned Volumes before applications start.
     ///
-    /// Holds the switch lock, as a Forget does, from before the admission turn through
+    /// Holds the switch lock, as a Forget does, from before its claims through
     /// provisioning, so no Forget lands between the read of the forgotten record and
     /// the read of the copy.
     pub(crate) async fn prepare_volumes(
@@ -327,7 +328,8 @@ impl LocalMachine {
         ),
     ) -> Result<ContainerCreated, Error> {
         let (namespace, spec) = (namespace.clone(), spec.clone());
-        self.finish_mutation(move |local| async move {
+        let service = QualifiedService::new(namespace.clone(), spec.name.clone());
+        self.finish_create(&service, move |local| async move {
             local
                 .create_container_admitted(CreationFacts {
                     kind,
@@ -346,8 +348,8 @@ impl LocalMachine {
         .await
     }
 
-    /// Start one local container while holding Machine mutation admission, and `switch`
-    /// until the start ends, even when the caller stops waiting.
+    /// Start one local container holding its Service's claim, and `switch` until the start
+    /// ends, even when the caller stops waiting.
     ///
     /// # Errors
     ///
@@ -358,11 +360,25 @@ impl LocalMachine {
         container_id: ContainerId,
         switch: Option<SwitchGuard>,
     ) -> Result<(), Error> {
-        self.finish_mutation(move |local| async move {
+        let service = self.service_of(&container_id).await?;
+        self.finish_service(&service, move |local| async move {
             let _switch = switch;
             local.start_kept(local.docker()?, &container_id).await
         })
         .await
+    }
+
+    /// The Service `container_id` is a copy of, as its labels say.
+    pub(super) async fn service_of(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<QualifiedService, Error> {
+        Ok(self
+            .docker()?
+            .observation()
+            .inspect_managed(container_id, &self.record().id())
+            .await?
+            .identity())
     }
 
     /// Place the image a Writer start's Create runs, under shared admission like
@@ -422,11 +438,12 @@ impl LocalMachine {
         .await
     }
 
-    /// A Writer's start: create its Container when absent, then start it, under one
-    /// exclusive turn. A floor raised above `gen` starts nothing, since the newer lane
-    /// may have started its own holder of the Volume already. A start ordered after
-    /// the check waits for the turn, so it sees this holder running. A Create runs the
-    /// image `placed` before the promote, and pulls nothing.
+    /// A Writer's start: create its Container when absent, then start it, all under the
+    /// create lock, with the start also under its Service's claim. A floor raised above
+    /// `gen` starts nothing, since the newer lane may have started its own holder of the
+    /// Volume already. A cut takes the create lock too, so one ordered after the check
+    /// waits and sees this holder running. A Create runs the image `placed` before the
+    /// promote, and pulls nothing.
     ///
     /// # Errors
     ///
@@ -467,7 +484,15 @@ impl LocalMachine {
         placed: Option<PlacedHolder>,
         run: bool,
     ) -> Result<Result<(), VolumeGen>, Error> {
-        self.finish_mutation(move |local| async move {
+        let service = match &start {
+            Start::Kept { container_id } => self.service_of(container_id).await?,
+            Start::Create {
+                namespace,
+                resolved_spec,
+                ..
+            } => QualifiedService::new(namespace.clone(), resolved_spec.name.clone()),
+        };
+        self.finish_create(&service.clone(), move |local| async move {
             let containers = local.docker()?;
             if let Err(floor) = containers
                 .lifecycle()
@@ -481,7 +506,8 @@ impl LocalMachine {
             let container_id = match start {
                 Start::Kept { container_id } => {
                     if run {
-                        local.start_kept(containers, &container_id).await?;
+                        let turn = local.service_turn(&service).await?;
+                        turn.start_kept(containers, &container_id).await?;
                     }
                     return Ok(Ok(()));
                 }
@@ -510,7 +536,8 @@ impl LocalMachine {
                 }
             };
             if run {
-                local.start_checked(containers, &container_id).await?;
+                let turn = local.service_turn(&service).await?;
+                turn.start_checked(containers, &container_id).await?;
             }
             Ok(Ok(()))
         })
@@ -545,11 +572,11 @@ impl LocalMachine {
 impl Installed {
     /// Take one running managed Container out of ingress, wait `drain`, stop it.
     ///
-    /// The helper takes the exclusive turn for the Docker stop itself, so a caller
-    /// holding a turn deadlocks, and no other stop or start runs beside it.
+    /// The helper takes the claims of work that runs alone for the Docker stop itself, so
+    /// a caller holding a claim deadlocks, and no other stop or start runs beside it.
     ///
     /// The stopping mark is set without a turn so replication tells every proxy and
-    /// Internal DNS during the drain. It is set under the config lock, so a removal
+    /// Internal DNS during the drain. It is set under the Service's claim, so a removal
     /// that took a replaced copy's anonymous volumes on this Container's word finished
     /// before it. An idle copy ends its drain early, though not
     /// before `WITHDRAWAL_PROPAGATION`, so Internal DNS has heard before the stop. A
@@ -577,17 +604,20 @@ impl Installed {
         let guard = Fence {
             containers: self.docker()?,
             container,
+            service: self.service_of(container).await?,
             fence,
         };
         self.stop_checked(container, drain, stop, guard).await
     }
 
     /// The rotation is read before the withdrawal, so a copy In is never taken out of
-    /// routing, and again under a shared turn: an In write that won the exclusive turn
-    /// since the stop was planned keeps the copy running. Stops of other copies run beside
-    /// this one, while an In write or a start waits for the exclusive turn until it ends.
+    /// routing, and again under the Service's claim shared: an In write that took the
+    /// claim since the stop was planned keeps the copy running. Stops of other copies run
+    /// beside this one, while the Service's In writes, starts and removals wait for the
+    /// claim until it ends.
     async fn stop_out_of_rotation(
         &self,
+        service: &QualifiedService,
         container: &ContainerId,
         target: RotationTarget,
         drain: Drain,
@@ -596,6 +626,7 @@ impl Installed {
         let guard = Leaving {
             containers: self.docker()?,
             container,
+            service,
             target: &target,
         };
         self.stop_checked(container, drain, stop, guard).await
@@ -628,7 +659,7 @@ impl Installed {
         if !is_running(&observed.runtime) {
             return Ok(Ok(observed));
         }
-        let _withdrawal = match guard.withdraw().await? {
+        let _withdrawal = match guard.withdraw(self).await? {
             Ok(withdrawal) => withdrawal,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -1233,7 +1264,7 @@ impl LocalMachine {
     ///
     /// A Leave stops and removes every copy itself, and this call answers exactly
     /// what it saw: a want that runs a copy ([`ContainerWant::Running`]) waits for
-    /// the Leave's admission turn and runs as ever, a stop, a remove and a rotation
+    /// the Leave, which runs alone, and runs as ever, a stop, a remove and a rotation
     /// write run as ever, and a copy the Leave took answers as missing. When a
     /// Running want did not deliver a running copy, by an error or by a verdict that
     /// is not Healthy, and a Leave is under way or has committed as it returns, the
@@ -1460,10 +1491,13 @@ impl LocalMachine {
         let containers = self.docker()?;
         let doors = containers.doors().hold().await;
         let local = self.clone();
-        tokio::spawn(async move {
-            let _doors = doors;
-            local.ensure_unlocked(want, admitted).await
-        })
+        tokio::spawn(
+            async move {
+                let _doors = doors;
+                local.ensure_unlocked(want, admitted).await
+            }
+            .in_current_span(),
+        )
         .await?
     }
 
@@ -1671,10 +1705,13 @@ impl LocalMachine {
             // Detached so a caller that stops waiting still removes what the
             // admitted create puts in the slot.
             let local = self.clone();
-            return tokio::spawn(async move {
-                local.wait_for_admitted_work().await;
-                local.converge_now(want, admitted).await
-            })
+            return tokio::spawn(
+                async move {
+                    local.wait_for_creates().await;
+                    local.converge_now(want, admitted).await
+                }
+                .in_current_span(),
+            )
             .await?;
         }
         self.converge_now(want, admitted).await
@@ -1797,7 +1834,10 @@ impl LocalMachine {
                         Some(refusal)
                     }
                     Some(_) | None => match fence {
-                        Some((run, expect)) => self.start_routed(id, run, expect, switch).await?,
+                        Some((run, expect)) => {
+                            self.start_routed(service_of(&now)?, id, run, expect, switch)
+                                .await?
+                        }
                         None => {
                             self.start_container(id, switch).await?;
                             None
@@ -1806,16 +1846,17 @@ impl LocalMachine {
                 }
             }
             ContainerStep::Stop { id, drain, stop } => {
+                let service = service_of(&now)?;
                 self.finish_installed(move |local| async move {
                     Ok(local
-                        .stop_out_of_rotation(&id, RotationTarget::Stopped, drain, &stop)
+                        .stop_out_of_rotation(&service, &id, RotationTarget::Stopped, drain, &stop)
                         .await?
                         .err())
                 })
                 .await?
             }
             ContainerStep::Hold(id) => {
-                self.finish_mutation(move |local| async move {
+                self.finish_service(&service_of(&now)?, move |local| async move {
                     let containers = local.docker()?;
                     let turn =
                         match leave_rotation(containers, &id, &RotationTarget::Stopped).await? {
@@ -1834,9 +1875,11 @@ impl LocalMachine {
                 anonymous_volumes,
                 logs_to_read,
             } => {
+                let service = service_of(&now)?;
                 self.finish_installed(move |local| async move {
                     match local
                         .stop_out_of_rotation(
+                            &service,
                             &id,
                             RotationTarget::Gone,
                             drain,
@@ -1849,7 +1892,7 @@ impl LocalMachine {
                         Ok(Err(refusal)) => return Ok(Some(refusal)),
                         Err(error) => return Err(error),
                     }
-                    let turn = local.exclusive_turn().await?;
+                    let turn = local.service_turn(&service).await?;
                     let containers = local.docker()?;
                     removed(
                         remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
@@ -1863,9 +1906,14 @@ impl LocalMachine {
                 anonymous_volumes,
                 logs_to_read,
             } => {
+                let service = now.present().map(ContainerObservation::identity);
                 self.finish_installed(move |local| async move {
                     local.await_log_read(&id, logs_to_read).await;
-                    let turn = local.exclusive_turn().await?;
+                    let turn = match &service {
+                        Some(service) => local.service_turn(service).await?,
+                        // Docker no longer has it, so only its records go.
+                        None => local.free_turn().await?,
+                    };
                     let containers = local.docker()?;
                     removed(
                         remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
@@ -1961,7 +2009,8 @@ impl LocalMachine {
     }
 
     /// A create may adopt a copy another request made since the slot was read, so an
-    /// In want's start is fenced like any start of an existing copy.
+    /// In want's start is fenced like any start of an existing copy. The create runs under
+    /// the create lock, and what follows it under the Service's claim.
     async fn create_and_start(
         &self,
         new: NewContainer,
@@ -1970,8 +2019,9 @@ impl LocalMachine {
         admitted: AdmittedSpec,
         switch: Option<SwitchGuard>,
     ) -> Result<Made, Error> {
+        let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
         let outcome = self
-            .finish_mutation(move |local| async move {
+            .finish_create(&service.clone(), move |local| async move {
                 let _switch = switch;
                 let sealing = local.docker()?.sealing().clone();
                 let created = local
@@ -2005,6 +2055,7 @@ impl LocalMachine {
                     Err(error) => return create_refusal(error).map(Made::Refused),
                 };
                 let acted = |refusal| Made::Acted(created.container_id, refusal);
+                let local = local.service_turn(&service).await?;
                 // A create may adopt a Container another request made from the same spec,
                 // which may run another image: it never starts for a pinned request.
                 if let Some(pin) = runs.id()
@@ -2184,11 +2235,11 @@ enum Made {
     Acted(ContainerId, Option<ContainerRefusal>),
 }
 
-/// What a stop checks around its drain and its admission turn.
+/// What a stop checks around its drain and the claims it stops under.
 trait StopGuard {
     /// Why the stop is refused.
     type Refusal;
-    /// The admission turn the stop runs under.
+    /// The claims the stop runs under.
     type Turn;
     /// What `check` holds through the stop.
     type Held;
@@ -2196,7 +2247,8 @@ trait StopGuard {
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
     /// Takes the copy out of ingress, held until the stop ends.
-    async fn withdraw(&self) -> Result<Result<Withdrawal, Self::Refusal>, Error>;
+    async fn withdraw(&self, local: &Installed)
+    -> Result<Result<Withdrawal, Self::Refusal>, Error>;
     /// Checked once the drain ends, before the turn.
     async fn drained(&self) -> Result<Result<(), Self::Refusal>, Error>;
     /// Taken once `drained` passes and held through the stop.
@@ -2210,6 +2262,7 @@ trait StopGuard {
 struct Fence<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
+    service: QualifiedService,
     fence: Option<(&'a DockerVolumeName, VolumeGen)>,
 }
 
@@ -2222,12 +2275,13 @@ impl<'a> StopGuard for Fence<'a> {
         false
     }
 
-    async fn withdraw(&self) -> Result<Result<Withdrawal, VolumeGen>, Error> {
-        Ok(Ok(self
-            .containers
-            .lifecycle()
-            .withdraw_locked(*self.container)
-            .await))
+    /// Marked under the Service's claim shared, so a removal that took a replaced copy's
+    /// anonymous volumes on this Container's word finished first. The claim checks no
+    /// access, so a cut the floor already refuses returns its holder before queueing
+    /// behind work that runs alone.
+    async fn withdraw(&self, local: &Installed) -> Result<Result<Withdrawal, VolumeGen>, Error> {
+        let _claim = local.withdrawal_claim(&self.service).await;
+        Ok(Ok(self.containers.lifecycle().withdraw(*self.container)))
     }
 
     async fn drained(&self) -> Result<Result<(), VolumeGen>, Error> {
@@ -2261,19 +2315,25 @@ impl<'a> StopGuard for Fence<'a> {
 struct Leaving<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
+    service: &'a QualifiedService,
     target: &'a RotationTarget,
 }
 
 impl<'a> StopGuard for Leaving<'a> {
     type Refusal = ContainerRefusal;
-    type Turn = SharedTurn;
+    type Turn = ServiceTurn;
     type Held = ();
 
     fn records(&self) -> bool {
         *self.target == RotationTarget::Stopped
     }
 
-    async fn withdraw(&self) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
+    /// Marked under the Service's claim shared, as [`Fence`]'s is.
+    async fn withdraw(
+        &self,
+        local: &Installed,
+    ) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
+        let _claim = local.withdrawal_claim(self.service).await;
         Ok(leave_rotation(self.containers, self.container, self.target)
             .await?
             .map(|_turn| self.containers.lifecycle().withdraw(*self.container)))
@@ -2283,8 +2343,8 @@ impl<'a> StopGuard for Leaving<'a> {
         Ok(Ok(()))
     }
 
-    async fn turn(&self, local: &Installed) -> Result<SharedTurn, Error> {
-        local.shared_turn().await
+    async fn turn(&self, local: &Installed) -> Result<ServiceTurn, Error> {
+        local.stop_turn(self.service).await
     }
 
     async fn check(&self) -> Result<Result<(), ContainerRefusal>, Error> {
@@ -2569,7 +2629,7 @@ async fn leave_rotation<'a>(
 
 /// A Container Docker no longer has serves nothing, so only its records go.
 async fn remove_out_of_rotation(
-    _turn: &ExclusiveTurn,
+    _turn: &ServiceTurn,
     containers: &crate::docker::ContainerRuntime,
     container: &ContainerId,
     volumes: crate::docker::VolumeDisposal,
@@ -2595,6 +2655,13 @@ fn removed(
         Err(Error::Docker(crate::docker::Error::ContainerNotFound(_))) => Ok(None),
         outcome => outcome,
     }
+}
+
+/// The Service of the copy a step acts on, which the plan found present.
+fn service_of(now: &ContainerNow) -> Result<QualifiedService, Error> {
+    now.present()
+        .map(ContainerObservation::identity)
+        .ok_or(Error::Docker(crate::docker::Error::NotManaged))
 }
 
 fn run_step(observed: &ContainerObservation) -> ContainerStep {

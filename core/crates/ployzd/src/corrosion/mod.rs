@@ -33,8 +33,8 @@ pub use service::{
 };
 pub(crate) use store::{
     AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange, IngressRouteRow,
-    LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard, RowTable, TableChange,
-    TableRows,
+    LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard, RowTable, RuntimeTable,
+    TableChange, TableRows,
 };
 pub use store::{ReplicatedObservations, ReplicatedStore};
 pub(crate) use watch::{ChangeWatch, Debounce, Wake, WatchPolicy};

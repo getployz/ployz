@@ -13,7 +13,7 @@ use futures_util::{Stream, StreamExt};
 use ployz_core::{
     CertificateHost, ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine,
     MachineId, MachineObservation, ManagementAddress, MembershipObservation, OpaquePayload,
-    RuntimeWatchFrame, RuntimeWatchIncompleteIds, RuntimeWatchPayloadError,
+    RttStatistics, RuntimeWatchFrame, RuntimeWatchIncompleteIds, RuntimeWatchPayloadError,
     encode_runtime_watch_frame,
 };
 use tokio::sync::{Mutex, mpsc, watch};
@@ -21,7 +21,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 
 use crate::{
-    corrosion::{CertificateRow, Error, ReplicatedObservations, ReplicatedStore},
+    corrosion::{CertificateRow, Error, ReplicatedObservations, ReplicatedStore, RuntimeTable},
     logs::RpcStream,
     machine::{LocalMachine, RuntimeWatchTelemetry},
     network::PathBook,
@@ -29,6 +29,9 @@ use crate::{
 
 /// How often Watch samples membership and RTT from the local admin socket.
 const TELEMETRY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+/// An RTT median that moves by no more than this, or by no more than a fifth of the one
+/// last sent, is the same observation: the samples jitter every second.
+const RTT_JITTER_NS: u64 = 1_000_000;
 
 /// A client's complete observations, with subscription lifetime owned by the stream.
 pub type RuntimeWatchStream = Pin<Box<dyn Stream<Item = Result<OpaquePayload, Status>> + Send>>;
@@ -130,6 +133,14 @@ pub(crate) struct RuntimeWatchSnapshot {
     pub certificates: ReplicatedObservations<(CertificateHost, CertificateRow), CertificateHost>,
 }
 
+/// One table's rows, re-read after its subscription woke.
+pub(crate) enum TableRows {
+    Machines(ReplicatedObservations<Machine, MachineId>),
+    Containers(ReplicatedObservations<ContainerObservation, ContainerId>),
+    Volumes(ReplicatedObservations<DockerVolume, DockerVolumeId>),
+    Certificates(ReplicatedObservations<(CertificateHost, CertificateRow), CertificateHost>),
+}
+
 /// Latest entry-local membership/RTT sample used to assemble a frame.
 #[derive(Clone)]
 struct LatestSample {
@@ -151,22 +162,49 @@ impl RuntimeWatchSnapshot {
             certificates: store.certificate_rows().await?,
         })
     }
+
+    /// Read one table from the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns when a replicated row cannot be read or decoded.
+    pub(crate) async fn read(
+        store: &ReplicatedStore,
+        table: RuntimeTable,
+    ) -> Result<TableRows, Error> {
+        Ok(match table {
+            RuntimeTable::Machines => TableRows::Machines(store.machines().await?),
+            RuntimeTable::Containers => TableRows::Containers(store.containers().await?),
+            RuntimeTable::Volumes => TableRows::Volumes(store.volumes().await?),
+            RuntimeTable::Certificates => TableRows::Certificates(store.certificate_rows().await?),
+        })
+    }
+
+    fn replace(&mut self, rows: TableRows) {
+        match rows {
+            TableRows::Machines(rows) => self.machines = rows,
+            TableRows::Containers(rows) => self.containers = rows,
+            TableRows::Volumes(rows) => self.volumes = rows,
+            TableRows::Certificates(rows) => self.certificates = rows,
+        }
+    }
 }
 
 /// Serve complete Runtime Watch frames from the replicated store.
 ///
 /// Subscribes first, then yields one complete frame immediately. Later frames
-/// are assembled on store wakeups, on a store re-read every 30s that catches a
-/// subscription gone quiet, or on once-per-second membership/RTT samples from
-/// the local admin source and the mesh echo. While it runs, one prober asks each
+/// are assembled when a table changes (after a 50 ms quiet window, re-reading only
+/// that table), on each table's re-read every 30s that catches a subscription gone
+/// quiet, or when a once-per-second membership/RTT sample from the local admin
+/// source and the mesh echo moves. While it runs, one prober asks each
 /// peer that invites RPC for a cheap read and names those that miss in a row in
 /// `unanswered` and those that answered in `answered`, beside the entry itself; a
 /// change in either list yields too. The first frame comes before any probe, so it
 /// names every peer in neither. The notification payload is not
 /// the observation. Unchanged observations do not yield, including when only
-/// `observed_at` advances. A dropped store subscription reopens in place and
-/// rereads the store; a failed store read ends the stream. Admin telemetry
-/// failure keeps replicated rows.
+/// `observed_at` advances or an RTT only jitters. A dropped store subscription
+/// reopens in place and rereads its table; a failed store read ends the stream.
+/// Admin telemetry failure keeps replicated rows.
 ///
 /// # Errors
 ///
@@ -186,11 +224,16 @@ pub(crate) async fn serve_replicated_runtime_watch(
     let dialer = std::sync::Arc::new(crate::runtime_watch_probe::Dialer::new(
         ployz_core::MACHINE_API_PORT,
     ));
+    let reader = store.clone();
     Ok(serve_runtime_watch(
         entry_id,
         move || {
             let store = store.clone();
             async move { RuntimeWatchSnapshot::from_store(&store).await }
+        },
+        move |table| {
+            let store = reader.clone();
+            async move { RuntimeWatchSnapshot::read(&store, table).await }
         },
         move || {
             let local = local.clone();
@@ -218,15 +261,19 @@ pub(crate) async fn serve_replicated_runtime_watch(
 /// Serve complete Runtime Watch frames from replicated store reads.
 ///
 /// Yields one complete frame immediately, then another when a store
-/// notification, Global reconcile observation, or telemetry sample wakes
-/// assembly and the assembled
-/// observation changed. Ticks resample membership/RTT only. Store wakes
-/// reload the snapshot only. `observed_at` is the time of the latest
-/// membership/RTT sample and is ignored when deciding whether the
-/// observation changed.
-fn serve_runtime_watch<L, Fut, S, SFut, C, T, P, PFut>(
+/// notification, probe result, or telemetry sample wakes assembly and the
+/// assembled observation changed. Ticks resample membership/RTT only, and
+/// assemble only when the sample moved. A store wake re-reads only the table it
+/// names. `observed_at` is the time of the latest membership/RTT sample and is
+/// ignored when deciding whether the observation changed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each source is a seam the tests replace"
+)]
+fn serve_runtime_watch<L, Fut, R, RFut, S, SFut, C, T, P, PFut>(
     entry_id: MachineId,
     load: L,
+    reload: R,
     sample: S,
     changes: C,
     ticks: T,
@@ -238,9 +285,11 @@ where
     PFut: Future<Output = bool> + Send + 'static,
     L: Fn() -> Fut + Send + 'static,
     Fut: Future<Output = Result<RuntimeWatchSnapshot, Error>> + Send,
+    R: Fn(RuntimeTable) -> RFut + Send + 'static,
+    RFut: Future<Output = Result<TableRows, Error>> + Send,
     S: Fn() -> SFut + Send + 'static,
     SFut: Future<Output = LatestSample> + Send,
-    C: Stream<Item = Result<(), Error>> + Send + 'static,
+    C: Stream<Item = Result<RuntimeTable, Error>> + Send + 'static,
     T: Stream<Item = ()> + Send + 'static,
 {
     let (sender, receiver) = mpsc::channel(8);
@@ -253,6 +302,9 @@ where
         let mut changes = std::pin::pin!(changes);
         let mut ticks = std::pin::pin!(ticks);
         let mut last = None;
+        // The sample the last sent frame was assembled from, so a tick that only jitters
+        // assembles nothing.
+        let mut sent_telemetry = None;
         let (loaded, mut latest) = tokio::join!(load(), sample());
         let mut snapshot = match loaded {
             Ok(snapshot) => snapshot,
@@ -266,71 +318,82 @@ where
                 return;
             }
         };
+        let mut moved = true;
         loop {
-            // Keep the snapshot so a tick resamples without another store read.
-            let mut frame = assemble_runtime_watch_frame(
-                snapshot.clone(),
-                &entry_id,
-                latest.telemetry.as_ref(),
-                latest.observed_at.clone(),
-            );
-            let probed = probed_peers(&frame, &entry_id);
-            let is_probed = |machine: &&MachineId| probed.iter().any(|(id, _)| id == *machine);
-            {
-                let heard = heard.borrow_and_update();
-                frame.unanswered = heard.unanswered.iter().filter(is_probed).copied().collect();
-                let mut answered: Vec<MachineId> =
-                    heard.answered.iter().filter(is_probed).copied().collect();
-                answered.push(entry_id);
-                answered.sort_unstable();
-                frame.answered = Some(answered);
-            }
-            peers_tx.send_if_modified(|current| {
-                let changed = *current != probed;
-                if changed {
-                    *current = probed;
+            if moved {
+                let mut frame = assemble_runtime_watch_frame(
+                    &snapshot,
+                    &entry_id,
+                    latest.telemetry.as_ref(),
+                    latest.observed_at.clone(),
+                );
+                let probed = probed_peers(&frame, &entry_id);
+                let is_probed = |machine: &&MachineId| probed.iter().any(|(id, _)| id == *machine);
+                {
+                    let heard = heard.borrow_and_update();
+                    frame.unanswered = heard.unanswered.iter().filter(is_probed).copied().collect();
+                    let mut answered: Vec<MachineId> =
+                        heard.answered.iter().filter(is_probed).copied().collect();
+                    answered.push(entry_id);
+                    answered.sort_unstable();
+                    frame.answered = Some(answered);
                 }
-                changed
-            });
-            if last
-                .as_ref()
-                .is_none_or(|previous| observation_changed(previous, &frame))
-            {
-                let payload = match encode_runtime_watch_frame(&frame) {
-                    Ok(payload) => payload,
-                    Err(error @ RuntimeWatchPayloadError::MessageTooLarge { .. }) => {
-                        let _ = sender
-                            .send(Err(ployz_core::rpc::caused_status(
-                                tonic::Code::OutOfRange,
-                                &error,
-                            )))
-                            .await;
+                peers_tx.send_if_modified(|current| {
+                    let changed = *current != probed;
+                    if changed {
+                        *current = probed;
+                    }
+                    changed
+                });
+                if last
+                    .as_ref()
+                    .is_none_or(|previous| observation_changed(previous, &frame))
+                {
+                    let payload = match encode_runtime_watch_frame(&frame) {
+                        Ok(payload) => payload,
+                        Err(error @ RuntimeWatchPayloadError::MessageTooLarge { .. }) => {
+                            let _ = sender
+                                .send(Err(ployz_core::rpc::caused_status(
+                                    tonic::Code::OutOfRange,
+                                    &error,
+                                )))
+                                .await;
+                            return;
+                        }
+                        Err(error) => {
+                            let _ = sender
+                                .send(Err(ployz_core::rpc::caused_status(
+                                    tonic::Code::Internal,
+                                    &error,
+                                )))
+                                .await;
+                            return;
+                        }
+                    };
+                    if sender.send(Ok(payload)).await.is_err() {
                         return;
                     }
-                    Err(error) => {
-                        let _ = sender
-                            .send(Err(ployz_core::rpc::caused_status(
-                                tonic::Code::Internal,
-                                &error,
-                            )))
-                            .await;
-                        return;
-                    }
-                };
-                if sender.send(Ok(payload)).await.is_err() {
-                    return;
+                    last = Some(frame);
+                    sent_telemetry.clone_from(&latest.telemetry);
                 }
-                last = Some(frame);
             }
-            tokio::select! {
+            moved = tokio::select! {
                 biased;
                 Some(()) = ticks.next() => {
                     latest = sample().await;
+                    telemetry_moved(
+                        sent_telemetry.as_ref(),
+                        latest.telemetry.as_ref(),
+                        &snapshot.machines.observations,
+                    )
                 }
-                Ok(()) = heard.changed() => {}
+                Ok(()) = heard.changed() => true,
                 changed = changes.next() => match changed {
-                    Some(Ok(())) => match load().await {
-                        Ok(next) => snapshot = next,
+                    Some(Ok(table)) => match reload(table).await {
+                        Ok(rows) => {
+                            snapshot.replace(rows);
+                            true
+                        }
                         Err(error) => {
                             let _ = sender
                                 .send(Err(ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error)))
@@ -353,7 +416,7 @@ where
                         return;
                     }
                 },
-            }
+            };
         }
     };
     tokio::spawn(async move {
@@ -389,13 +452,65 @@ fn observation_changed(previous: &RuntimeWatchFrame, next: &RuntimeWatchFrame) -
         answered: next_answered,
         observed_at: _,
     } = next;
-    machines != next_machines
+    machines.len() != next_machines.len()
+        || machines
+            .iter()
+            .zip(next_machines)
+            .any(|(machine, next)| machine_changed(machine, next))
         || containers != next_containers
         || volumes != next_volumes
         || certificates != next_certificates
         || incomplete_ids != next_incomplete_ids
         || unanswered != next_unanswered
         || answered != next_answered
+}
+
+fn machine_changed(previous: &MachineObservation, next: &MachineObservation) -> bool {
+    let MachineObservation {
+        machine,
+        membership,
+        membership_evidence,
+        storage,
+        selected_endpoint,
+        rtt,
+        path,
+        wireguard,
+    } = previous;
+    machine != &next.machine
+        || membership != &next.membership
+        || membership_evidence != &next.membership_evidence
+        || storage != &next.storage
+        || selected_endpoint != &next.selected_endpoint
+        || path != &next.path
+        || wireguard != &next.wireguard
+        || rtt_moved(rtt.as_ref(), next.rtt.as_ref())
+}
+
+/// Whether a new sample would assemble Machines that differ from the last sent frame's.
+fn telemetry_moved(
+    sent: Option<&RuntimeWatchTelemetry>,
+    next: Option<&RuntimeWatchTelemetry>,
+    machines: &[Machine],
+) -> bool {
+    let (Some(sent), Some(next)) = (sent, next) else {
+        return sent.is_some() != next.is_some();
+    };
+    if sent.states != next.states || sent.selected_endpoints != next.selected_endpoints {
+        return true;
+    }
+    let (sent, next) = (sent.rtts(machines), next.rtts(machines));
+    machines
+        .iter()
+        .any(|machine| rtt_moved(sent.get(&machine.id), next.get(&machine.id)))
+}
+
+fn rtt_moved(sent: Option<&RttStatistics>, next: Option<&RttStatistics>) -> bool {
+    match (sent, next) {
+        (Some(sent), Some(next)) => {
+            sent.median_ns.abs_diff(next.median_ns) > RTT_JITTER_NS.max(sent.median_ns / 5)
+        }
+        (sent, next) => sent.is_some() != next.is_some(),
+    }
 }
 
 /// The peers the entry would call: every Machine but itself whose membership invites RPC.
@@ -422,33 +537,34 @@ fn probed_peers(
 /// except the entry Machine, which is Up, with no selected endpoint or RTT.
 #[must_use]
 pub(crate) fn assemble_runtime_watch_frame(
-    snapshot: RuntimeWatchSnapshot,
+    snapshot: &RuntimeWatchSnapshot,
     entry_id: &MachineId,
     telemetry: Option<&RuntimeWatchTelemetry>,
     observed_at: String,
 ) -> RuntimeWatchFrame {
+    let machines = snapshot.machines.observations.clone();
     let machines = match telemetry {
-        Some(telemetry) => telemetry.overlay(snapshot.machines.observations, entry_id),
-        None => unavailable_machine_observations(snapshot.machines.observations, entry_id),
+        Some(telemetry) => telemetry.overlay(machines, entry_id),
+        None => unavailable_machine_observations(machines, entry_id),
     };
-    let mut containers = snapshot.containers.observations;
+    let mut containers = snapshot.containers.observations.clone();
     containers.sort_by_key(|container| container.container_id);
     let certificates = snapshot
         .certificates
         .observations
-        .into_iter()
-        .map(|(hostname, row)| row.observation(hostname))
+        .iter()
+        .map(|(hostname, row)| row.observation(hostname.clone()))
         .collect();
     RuntimeWatchFrame {
         machines,
         containers,
-        volumes: snapshot.volumes.observations,
+        volumes: snapshot.volumes.observations.clone(),
         certificates,
         incomplete_ids: RuntimeWatchIncompleteIds {
-            machines: snapshot.machines.incomplete_ids,
-            containers: snapshot.containers.incomplete_ids,
-            volumes: snapshot.volumes.incomplete_ids,
-            certificates: snapshot.certificates.incomplete_ids,
+            machines: snapshot.machines.incomplete_ids.clone(),
+            containers: snapshot.containers.incomplete_ids.clone(),
+            volumes: snapshot.volumes.incomplete_ids.clone(),
+            certificates: snapshot.certificates.incomplete_ids.clone(),
         },
         unanswered: Vec::new(),
         answered: None,

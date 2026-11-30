@@ -20,10 +20,12 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::{
-    LatestSample, RuntimeWatchSnapshot, RuntimeWatchTelemetry, assemble_runtime_watch_frame,
-    serve_runtime_watch,
+    LatestSample, RuntimeWatchSnapshot, RuntimeWatchTelemetry, TableRows,
+    assemble_runtime_watch_frame, serve_runtime_watch,
 };
-use crate::corrosion::{CertificateChallenge, CertificateRow, Error, ReplicatedObservations};
+use crate::corrosion::{
+    CertificateChallenge, CertificateRow, Error, ReplicatedObservations, RuntimeTable,
+};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -63,7 +65,7 @@ fn assembled_frame_keeps_replicated_rows_and_derives_services() {
     };
 
     let frame = assemble_runtime_watch_frame(
-        RuntimeWatchSnapshot {
+        &RuntimeWatchSnapshot {
             machines: observations(vec![entry.clone(), peer.clone()]),
             containers: observations(vec![service.clone(), hook.clone()]),
             volumes: observations(vec![volume.clone()]),
@@ -130,7 +132,7 @@ fn incomplete_ids_are_preserved_and_are_not_deletes() {
     let incomplete_cert = CertificateHost::parse("pending.example.com").unwrap();
 
     let frame = assemble_runtime_watch_frame(
-        RuntimeWatchSnapshot {
+        &RuntimeWatchSnapshot {
             machines: ReplicatedObservations {
                 observations: vec![entry.clone()],
                 incomplete_ids: vec![incomplete_machine],
@@ -194,7 +196,7 @@ fn serialized_frame_redacts_certificate_material_and_dns_credentials() {
         clock,
     );
     let frame = assemble_runtime_watch_frame(
-        RuntimeWatchSnapshot {
+        &RuntimeWatchSnapshot {
             machines: observations(vec![entry.clone()]),
             containers: observations(Vec::new()),
             volumes: observations(Vec::new()),
@@ -340,7 +342,7 @@ fn unavailable_telemetry_keeps_replicated_machines_with_entry_up() {
     let entry = machine("edge", ENTRY_ID, 1);
     let peer = machine("peer", PEER_ID, 2);
     let frame = assemble_runtime_watch_frame(
-        RuntimeWatchSnapshot {
+        &RuntimeWatchSnapshot {
             machines: observations(vec![entry.clone(), peer.clone()]),
             containers: observations(Vec::new()),
             volumes: observations(Vec::new()),
@@ -568,7 +570,7 @@ async fn store_notification_yields_when_the_assembled_observation_changes() {
         vec![entry.clone()],
         vec![first.clone(), second.clone()],
     ));
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
 
     let frame = next_frame(&mut stream).await;
     assert_eq!(frame.volumes, vec![first, second]);
@@ -587,14 +589,14 @@ async fn unavailable_volume_is_incomplete_until_a_healthy_observation_recovers()
     let mut unavailable = snapshot(vec![entry.clone()], Vec::new());
     unavailable.volumes.incomplete_ids = vec![volume.id.clone()];
     fixture.set(unavailable);
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
 
     let incomplete = next_frame(&mut stream).await;
     assert!(incomplete.volumes.is_empty());
     assert_eq!(incomplete.incomplete_ids.volumes, vec![volume.id.clone()]);
 
     fixture.set(snapshot(vec![entry], vec![volume.clone()]));
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
 
     let recovered = next_frame(&mut stream).await;
     assert_eq!(recovered.volumes, vec![volume]);
@@ -610,7 +612,7 @@ async fn unchanged_assembled_observation_does_not_yield() {
     let mut stream = serve_fixture(entry.id, &fixture, changes);
 
     let _first = next_frame(&mut stream).await;
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
     assert!(
         tokio::time::timeout(Duration::from_millis(50), stream.next())
             .await
@@ -643,7 +645,7 @@ async fn reordered_container_rows_do_not_yield_a_phantom_update() {
     let mut reordered = snapshot(vec![entry], Vec::new());
     reordered.containers = observations(vec![hook, service]);
     fixture.set(reordered);
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Containers)).await.unwrap();
     assert!(
         tokio::time::timeout(Duration::from_millis(50), stream.next())
             .await
@@ -661,7 +663,7 @@ async fn store_failure_ends_the_stream() {
 
     let _first = next_frame(&mut stream).await;
     fixture.fail("store closed");
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
 
     let error = tokio::time::timeout(Duration::from_secs(1), stream.next())
         .await
@@ -702,7 +704,7 @@ async fn each_store_ending_is_one_unavailable_status_after_the_last_frame() {
     let mut stream = serve_fixture(entry.id, &fixture, changes);
     let _first = next_frame(&mut stream).await;
     fixture.fail("reload");
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
     let status = next_status(&mut stream).await;
     assert_eq!(status.code(), tonic::Code::Unavailable);
     assert_eq!(
@@ -848,6 +850,62 @@ async fn unchanged_telemetry_sample_does_not_yield_when_observed_at_advances() {
             .await
             .is_err(),
         "an unchanged membership/RTT sample must not yield because time or observed_at advanced"
+    );
+}
+
+#[tokio::test]
+async fn rtt_jitter_does_not_yield_and_a_real_move_does() {
+    let entry = machine("edge", ENTRY_ID, 1);
+    let peer = machine("peer", PEER_ID, 2);
+    let rtt = |median_ns| RttStatistics {
+        median_ns,
+        population_stddev_ns: median_ns / 7,
+    };
+    let fixture = WatchFixture::new(snapshot(vec![entry.clone(), peer.clone()], Vec::new()));
+    fixture.set_sample(
+        Some(peer_sample(
+            &peer,
+            ployz_core::MembershipEvidence::Up,
+            Some(rtt(20_000_000)),
+        )),
+        OBSERVED_AT,
+    );
+    let (_wake, changes) = mpsc::channel(1);
+    let (ticks, tick_rx) = mpsc::channel(1);
+    let mut stream = serve_sampled(entry.id, &fixture, changes, tick_rx);
+    heard_frame(&mut stream).await;
+
+    for median_ns in [20_400_000, 19_700_000, 21_900_000] {
+        fixture.set_sample(
+            Some(peer_sample(
+                &peer,
+                ployz_core::MembershipEvidence::Up,
+                Some(rtt(median_ns)),
+            )),
+            "2024-01-01T00:00:01Z",
+        );
+        ticks.send(()).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), stream.next())
+                .await
+                .is_err(),
+            "an RTT that only jitters must not yield a frame"
+        );
+    }
+
+    fixture.set_sample(
+        Some(peer_sample(
+            &peer,
+            ployz_core::MembershipEvidence::Up,
+            Some(rtt(45_000_000)),
+        )),
+        "2024-01-01T00:00:02Z",
+    );
+    ticks.send(()).await.unwrap();
+    let frame = next_frame(&mut stream).await;
+    assert_eq!(
+        frame.machines.get(1).expect("peer Machine").rtt,
+        Some(rtt(45_000_000))
     );
 }
 
@@ -1014,6 +1072,16 @@ impl WatchFixture {
         }
     }
 
+    async fn reload(&self, table: RuntimeTable) -> Result<TableRows, Error> {
+        let snapshot = self.load().await?;
+        Ok(match table {
+            RuntimeTable::Machines => TableRows::Machines(snapshot.machines),
+            RuntimeTable::Containers => TableRows::Containers(snapshot.containers),
+            RuntimeTable::Volumes => TableRows::Volumes(snapshot.volumes),
+            RuntimeTable::Certificates => TableRows::Certificates(snapshot.certificates),
+        })
+    }
+
     fn silence(&self, machine: &Machine, silent: bool) {
         let mut set = self.silent.lock().unwrap();
         if silent {
@@ -1039,7 +1107,7 @@ impl WatchFixture {
 fn serve_fixture(
     entry_id: MachineId,
     fixture: &WatchFixture,
-    changes: mpsc::Receiver<Result<(), Error>>,
+    changes: mpsc::Receiver<Result<RuntimeTable, Error>>,
 ) -> crate::logs::RpcStream {
     serve_sampled(entry_id, fixture, changes, mpsc::channel(1).1)
 }
@@ -1047,10 +1115,11 @@ fn serve_fixture(
 fn serve_sampled(
     entry_id: MachineId,
     fixture: &WatchFixture,
-    changes: mpsc::Receiver<Result<(), Error>>,
+    changes: mpsc::Receiver<Result<RuntimeTable, Error>>,
     ticks: mpsc::Receiver<()>,
 ) -> crate::logs::RpcStream {
     let load_fixture = fixture.clone();
+    let reload_fixture = fixture.clone();
     let sample_fixture = fixture.clone();
     let probe_fixture = fixture.clone();
     serve_runtime_watch(
@@ -1058,6 +1127,10 @@ fn serve_sampled(
         move || {
             let fixture = load_fixture.clone();
             async move { fixture.load().await }
+        },
+        move |table| {
+            let fixture = reload_fixture.clone();
+            async move { fixture.reload(table).await }
         },
         move || {
             let fixture = sample_fixture.clone();

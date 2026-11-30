@@ -96,7 +96,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # The observe profile keeps the logs and metrics Machines send. Start it with
+  # The observe profile keeps the logs, metrics and traces Machines send. Start it with
   # `docker compose --profile observe up -d`. None of these publish a port: Cloud's web service
   # forwards a verified Machine's OTLP posts to the Collector over the compose network.
   clickhouse:
@@ -202,6 +202,13 @@ configs:
               statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
             - context: datapoint
               statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+          trace_statements:
+            - context: resource
+              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+            - context: scope
+              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+            - context: span
+              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
         resource/org:
           attributes:
             - { key: ployz.org, from_context: metadata.x-ployz-org, action: upsert }
@@ -237,6 +244,7 @@ configs:
         pipelines:
           logs: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
           metrics: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
+          traces: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
 
 volumes:
   postgres-data:
