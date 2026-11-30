@@ -443,10 +443,10 @@ impl LocalMachine {
         .await
     }
 
-    /// A Writer's start: create its Container when absent, then start it, all in a create
-    /// slot, with the start also under its Service's claim. A floor raised above
+    /// A Writer's start: create its Container when absent, then start it, all under the
+    /// create lock, with the start also under its Service's claim. A floor raised above
     /// `gen` starts nothing, since the newer lane may have started its own holder of the
-    /// Volume already. A cut takes every create slot, so one ordered after the check
+    /// Volume already. A cut takes the create lock too, so one ordered after the check
     /// waits and sees this holder running. A Create runs the image `placed` before the
     /// promote, and pulls nothing.
     ///
@@ -2046,8 +2046,8 @@ impl LocalMachine {
     }
 
     /// A create may adopt a copy another request made since the slot was read, so an
-    /// In want's start is fenced like any start of an existing copy. The create runs in a
-    /// create slot, and what follows it under the Service's claim.
+    /// In want's start is fenced like any start of an existing copy. The create runs under
+    /// the create lock, and what follows it under the Service's claim.
     async fn create_and_start(
         &self,
         new: NewContainer,

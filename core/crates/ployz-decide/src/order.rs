@@ -39,9 +39,9 @@ pub enum Claim<S> {
     Stops,
     /// The Machine's Volume switch: a key change lands only between switch steps.
     Switch,
-    /// The create slots: shared, creates run a few at a time; exclusive, work that runs
-    /// alone waits out every create under way.
-    Creates(Side),
+    /// The create lock: creates run one at a time, and work that runs alone waits for
+    /// the one under way.
+    Creates,
     /// One Service: exclusive for its rotation writes, starts, removals and a create's
     /// start, shared for its stops and withdrawals.
     Service(S, Side),
@@ -62,9 +62,8 @@ impl<S: Clone> Work<S> {
     #[must_use]
     pub fn admit(&self) -> Vec<Claim<S>> {
         match self {
-            Self::Create(_) => vec![Claim::Creates(Side::Shared)],
-            Self::Whole => vec![Claim::Creates(Side::Exclusive)],
-            Self::Keys => vec![Claim::Switch, Claim::Creates(Side::Exclusive)],
+            Self::Create(_) | Self::Whole => vec![Claim::Creates],
+            Self::Keys => vec![Claim::Switch, Claim::Creates],
             Self::Service(_) | Self::Stop(_) | Self::Withdraw(_) | Self::Free => Vec::new(),
         }
     }
