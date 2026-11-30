@@ -11,12 +11,12 @@
 </p>
 
 <p align="center">
-  <a href="https://ployz.dev">Website</a> · <a href="#quick-start">Quick start</a> · <a href="#use-it-with-your-agent">Agents</a> · <a href="#status">Status</a> · <a href="#self-hosting-the-dashboard">Self-host</a>
+  <a href="https://ployz.dev">Website</a> · <a href="#use-it-with-your-agent">Agents</a> · <a href="#quick-start">Quick start</a> · <a href="#status">Status</a> · <a href="#self-hosting-the-dashboard">Self-host</a>
 </p>
 
-Ployz turns Linux servers you rent into a deployment platform. It builds your app, gives it an
-https address and runs its databases and workers next to it. Every pull request can get its own
-environment. Start with one server and add more when you need them.
+Ployz turns Linux servers you rent into a platform your coding agent can run. It builds your app,
+gives it an https address and runs its databases and workers next to it. Any pull request can get
+its own preview environment. Start with one server and add more when you need them.
 
 <p align="center">
   The workflow of the hosted platforms you like, on servers you rent.
@@ -25,24 +25,6 @@ environment. Start with one server and add more when you need them.
   <br>
   <sub>Six hosted platforms. Ployz isn't affiliated with any of them.</sub>
 </p>
-
-## What's different
-
-- **An environment for every pull request.** Each preview runs the pull request's code at its own
-  https address. Copy the database service and the preview gets its own empty database, seeded by
-  your setup command. A database you leave shared gives the preview production data. On merge,
-  production gets the code and the preview's setting changes. The **Ployz · ready to merge** check
-  lists those changes on the pull request first.
-- **Review before you deploy.** Edits from the dashboard, the CLI or an agent wait as a draft. You
-  read the diff, then deploy it.
-- **The CLI does what the dashboard does.** Commands print JSON with `--json`. Every deploy, stop
-  or restart your agent asks for through `ployz mcp` waits for you to approve it, and a change that
-  would delete a service, a volume or a domain asks a person first.
-- **One private network across your servers.** Add a server with `ployz server add`. Your servers
-  share a WireGuard network, and a service runs up to 50 replicas across them. A service with a
-  volume runs on the server that holds its data, one replica by default.
-- **Apps that outlive Ployz Cloud.** Your apps keep running on your servers if Ployz Cloud is down
-  or goes away. The engine and the dashboard are open source.
 
 ## Use it with your agent
 
@@ -53,16 +35,34 @@ Set me up for Ployz: https://ployz.dev/agents.md
 ```
 
 It installs the CLI and the Ployz skill, signs you in and registers the Ployz MCP tools. From
-then on it runs the same commands you would.
+then on it runs the same commands you would: it deploys, adds databases, reads logs and metrics,
+scales services and rolls back.
 
 ```text
-> Copy production with its own worker, deploy it there, then stage it back.
-$ ployz env branch try-worker --copy worker   # Made Branch shop/try-worker of production.
-$ ployz deploy --env try-worker               # 2 deployed · across 1 server
-$ ployz env sync --env try-worker --to        # Synced try-worker → shop/production.
+> web got slow when traffic picked up. Find out why, then run it on both servers.
+$ ployz metrics web               # CPU, memory, network and disk
+$ ployz logs web --since 1h       # what web printed in the last hour
+$ ployz set web.replicas=2        # Staged web.replicas in shop/production.
+$ ployz deploy
 ```
 
-The change waits in production for you to review and deploy.
+## What's different
+
+- **The CLI does what the dashboard does.** Commands print JSON with `--json`, so your agent can
+  run the whole platform. Every deploy, stop or restart your agent asks for through `ployz mcp`
+  waits for you to approve it, and a change that would delete a service, a volume or a domain
+  asks a person first.
+- **A preview environment for any pull request.** Turn previews on once, and each open pull
+  request gets a **Deploy as a preview** link. One click runs the pull request's code as a copy of
+  staging at its own https address, with its own empty databases. Each push from a member
+  redeploys it, and it's deleted when the pull request closes.
+- **Review before you deploy.** Edits from the dashboard, the CLI or an agent wait as a draft. You
+  read the diff, then deploy it.
+- **One private network across your servers.** Add a server with `ployz server add`. Your servers
+  share a WireGuard network, and a service runs up to 50 replicas across them. A service with a
+  volume runs on the server that holds its data, one replica by default.
+- **Apps that outlive Ployz Cloud.** Your apps keep running on your servers if Ployz Cloud is down
+  or goes away. The engine and the dashboard are open source.
 
 ## Quick start
 
@@ -86,16 +86,20 @@ You need a Linux server with systemd that you can reach as root over SSH. See th
 
    Ployz installs itself on the server, builds your app and prints its https address.
 
-4. Deploy on every push, and give each pull request a preview with its own seeded database.
+4. Deploy on every push.
    ```sh
    ployz github connect                # install the Ployz GitHub App
    ployz set shop.repository=you/shop  # build from GitHub instead of uploads
    ployz deploy
-   ployz env pr you/shop --on --from production --copy postgres --setup 'shop=pnpm db:seed'
    ```
 
-   `ployz up` names the service after your app's directory, here `shop`. The preview copies a
-   [`postgres` service](docs/user/services/databases.md) you've added.
+   `ployz up` names the service after your app's directory, here `shop`.
+
+5. Give pull requests a preview. Copy production into `staging` with
+   `ployz env new staging --from production`, then `ployz deploy --env staging`. In Ployz Cloud,
+   open **Preview settings**, pick `staging` for previews to copy, and turn previews on with your
+   passkey. Each open pull request then gets a **Deploy as a preview** link. See
+   [Preview environments](docs/user/environments/preview-environments.md).
 
 ## How it works
 
@@ -116,13 +120,14 @@ backups and automatic failover today, wait. Ployz is young and changes quickly. 
   on a schedule and keep the dumps off your servers, or keep your hosted database.
 - **No automatic failover.** If a server dies, what ran only there stops. Replicas on other
   servers keep running.
+- **Rollback is by hand.** Roll back to an earlier deployment or saved version from the deploy
+  history. A failed deploy doesn't undo itself.
 - **Docker Compose files don't run as they are.** Your coding agent reads one and adds each
   container as its own service.
 - **Alerts are email only.** Ployz Cloud emails you when a service crashes. With Production it also
   emails you when a service goes down.
 
-**Soon:** offsite backups, automatic rollbacks, and moving a database to a bigger server without
-downtime.
+**Soon:** offsite backups and automatic rollback of a failed deploy.
 
 ## Pricing
 
