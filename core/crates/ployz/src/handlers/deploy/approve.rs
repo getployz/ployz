@@ -251,7 +251,15 @@ pub(in crate::handlers) fn sign(
             source.as_ref().map(|drafted| &drafted.summary),
         ),
         unasked_rerun(matches, store.again()),
-        |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
+        |question, refusal, declined| {
+            if crate::cli::approves_by_link(matches) && !forget_older {
+                return Err(Error::coded(
+                    RpcErrorCode::ConfirmationRequired,
+                    "This deploy waits on a link a person approves.",
+                ));
+            }
+            crate::ui::confirm(question, refusal, declined)
+        },
     )?;
     let versions = approved
         .iter()

@@ -326,10 +326,11 @@ nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
 
-A deploy that needs a person's yes and has no terminal to ask in refuses, and names
-`--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set once for
-a script or agent, it prints a link, waits up to 10 minutes for a person to approve it with their
-passkey, then follows the deploy, even with `--json`. This also works with a device key or
+A deploy that needs a person's yes asks at the terminal. With no terminal to ask in, it refuses
+and names `--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set
+once for a script or agent, it doesn't ask, even at a terminal: it prints a link, waits up to 10
+minutes for a person to approve it with their passkey, then follows the deploy, even with
+`--json`. `--forget-older` still asks, since only this computer's yes can forget. This also works with a device key or
 `PLOYZ_KEY`, for a deploy the key can't sign alone.
 
 ```sh
