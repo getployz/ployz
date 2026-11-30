@@ -1,12 +1,13 @@
 import "@tanstack/react-start/server-only";
 import { createPublicKey, verify } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { Effect } from "effect";
 import type { MachineId } from "@ployz/sdk";
+import { checkedNow } from "#/db/tables";
 import { decryptPairingSecret, managementIdentity } from "#/modules/runtime/connections.server";
-import { organizationMachine } from "#/modules/machines/tables";
+import { machineEnrollmentToken, organizationMachine } from "#/modules/machines/tables";
 import { Database } from "#/server/database.server";
-import { Unauthorized } from "#/server/public-error";
+import { Unauthorized, Unavailable } from "#/server/public-error";
 
 export function verifyManagementSignature(identity: string, message: Uint8Array, signature: Uint8Array) {
   try {
@@ -20,7 +21,8 @@ export function verifyManagementSignature(identity: string, message: Uint8Array,
 /**
  * The one Organization whose enrolled Machine holds a management key that `signedBy` accepts. A row enrolled before
  * Cloud kept management keys gets its key from its capability on first use. A Machine with no row, or whose key
- * verifies in more than one Organization, is refused.
+ * verifies in more than one Organization, is refused. A Machine still enrolling under a live token it claimed has no
+ * row until it is published, so it is told to retry: its Collector keeps what it sent until Cloud can verify it.
  */
 export const organizationOfSigningMachine = Effect.fn("ObserveIngest.signingOrganization")(function* (
   machineId: MachineId,
@@ -46,6 +48,16 @@ export const organizationOfSigningMachine = Effect.fn("ObserveIngest.signingOrga
     if (signedBy(identity)) signers.push(row.organizationId);
   }
   const [organizationId, ...others] = signers;
+  if (rows.length === 0) {
+    const [enrolling] = yield* drizzle.select({ machineId: machineEnrollmentToken.claimedMachineId }).from(machineEnrollmentToken).where(and(
+      eq(machineEnrollmentToken.claimedMachineId, machineId),
+      isNull(machineEnrollmentToken.joinedMachineId),
+      gt(machineEnrollmentToken.expiresAt, checkedNow()),
+    )).limit(1);
+    if (enrolling !== undefined) {
+      return yield* new Unavailable({ message: "This Machine is still enrolling; Cloud takes its pushes once it is published.", userFacing: true });
+    }
+  }
   if (organizationId === undefined) return yield* new Unauthorized();
   if (others.length > 0) {
     // A Machine that left one Organization's Cluster without Cloud seeing it keeps its key, and its row, there.

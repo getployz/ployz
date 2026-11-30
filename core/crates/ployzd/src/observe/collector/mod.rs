@@ -140,6 +140,14 @@ impl Collector {
         Ok(())
     }
 
+    /// Brings the Collector to the push target the record holds now, as a new target asks,
+    /// rather than at the next tick. A failure is logged, and the tick tries again.
+    pub(crate) async fn follow_push_target(&self) {
+        if let Some(inner) = &self.0 {
+            inner.converge_target().await;
+        }
+    }
+
     /// Keeps the Collector converged until `shutdown`, leaving it running.
     pub(crate) async fn run(&self, shutdown: CancellationToken) -> io::Result<()> {
         let Some(inner) = &self.0 else {
@@ -213,6 +221,11 @@ impl Inner {
 
     async fn tick(&self) -> Duration {
         self.refresh_salts().await;
+        self.converge_target().await
+    }
+
+    /// Converges to the record's push target, and says when to look again.
+    async fn converge_target(&self) -> Duration {
         let mut state = self.state.lock().await;
         let converged = match self.target() {
             None => self.tear_down(&mut state).await,

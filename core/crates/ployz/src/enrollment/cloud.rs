@@ -9,7 +9,7 @@ use ployz_core::{
     CloudEnrollToken, DescribeContractRequest, EnrollAs, EnrollRequest, Hint, InspectRequest,
     LocalMachinePhase, Machine, MachineDetails, MachineName, MachineToken, ManagementCapability,
     ManagementClientLabel, PinnedAddresses, RecoveryCode, SetManagementClientRequest,
-    StorageChoice, op,
+    SetPushTargetRequest, StorageChoice, op,
 };
 
 use super::recovery::{KEEP_THE_CODE, RECOVERY_CODE_NOT_SAVED, wrap_sealing_key};
@@ -310,6 +310,7 @@ where
         let confirmation = if local.is_some() {
             report.step(Step::Join);
             if relays {
+                push_to_cloud(&mut client, self.cloud_url, assigned.id).await;
                 machine::enroll_member(&mut client, member)
                     .instrument(crate::trace::phase("joiner.enroll"))
                     .await?
@@ -326,6 +327,7 @@ where
                 .await
                 .map_err(undoable)?;
             report.step(Step::Join);
+            push_to_cloud(&mut client, self.cloud_url, assigned.id).await;
             machine::enroll_member(&mut client, member)
                 .instrument(crate::trace::phase("joiner.enroll"))
                 .await?
@@ -918,6 +920,22 @@ fn founder_result(
         ui::hint(&Hint::Inspect(next.to_owned()));
     }
     Ok(result)
+}
+
+/// Point a joiner's Collector at Cloud before it enrolls, so the spans of its enroll and of
+/// the join after its restart wait in the Collector's queue until Cloud publishes the
+/// Machine and takes them. Cloud sets the same target once it publishes the Machine, so a
+/// failure here only loses those spans.
+async fn push_to_cloud(client: &mut Client, cloud_url: &str, machine: ployz_core::MachineId) {
+    let Ok(url) = CloudOrigin::new(cloud_url).observe_url(machine).parse() else {
+        return;
+    };
+    let _ = client
+        .call::<op::SetPushTarget>(
+            SetPushTargetRequest { url: Some(url) },
+            Call::keyed().waiting(Wait::standard()),
+        )
+        .await;
 }
 
 /// Take a fresh Management Capability for Cloud's `cloud` Management Client slot.
