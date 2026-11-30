@@ -265,7 +265,16 @@ const agentTools = rpc(native.agentTools);
 const agentStart = rpc(native.agentStart);
 const agentResume = rpc(native.agentResume);
 const agentCloudCall = rpc(native.agentCloudCall);
-const { SealedNames, RuntimeRows } = native;
+const { SealedNames } = native;
+
+/** The native fold, throwing `RpcError` when a stream breaks its order. */
+class RuntimeRows {
+  constructor() {
+    this._inner = new native.RuntimeRows();
+  }
+}
+
+forward(RuntimeRows, native.RuntimeRows, []);
 
 function setVolumeCopyRefusal(error) {
   const details = error?.details;

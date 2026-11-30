@@ -21,7 +21,6 @@ import type {
   RpcErrorCode,
   RuntimeWatchView,
   RuntimeChange,
-  RowOp,
   RowKind,
   MachineRow,
   MachineObservation,
@@ -57,6 +56,7 @@ export {
   observeVolumes,
   pinImages,
   ployzVersion,
+  RuntimeRows,
   SealedNames,
 } from "./generated/native";
 export type { NamesRead } from "./generated/native";
@@ -265,16 +265,6 @@ export type RuntimeView = {
   joined_at: Record<MachineId, Timestamp>;
 };
 
-/** Folds `runtime.changes()` across reconnects. Feed every message of every stream to one fold. */
-export declare class RuntimeRows {
-  constructor();
-  /** The ops a reader of `view()` applies to stay equal. Throws when the stream broke its order: reconnect. */
-  apply(change: RuntimeChange): RowOp[];
-  /** Whether a snapshot has completed since this fold was made. */
-  ready(): boolean;
-  view(): RuntimeView;
-}
-
 /** The Machines an entry lists, as `ListMachines` answers: every 0.3 and later daemon serves it. */
 export type MachineList = { machines: MachineObservation[] };
 
@@ -299,8 +289,6 @@ export interface Client extends Omit<native.Client, WrappedClientMethods> {
     logs(options: LogOptions): AsyncIterable<LogEvent>;
     /** Sums a Service across the Machines that answered; names each Machine that did not. */
   };
-  /** Every Machine the entry lists, from `ListMachines`. */
-  listMachines(): Promise<MachineList>;
   preview(intent: DeployIntent): Promise<PreparedDeploy>;
   previewNamespaceRemoval(namespace: Namespace, destroy_volumes: boolean): Promise<PreparedDeploy>;
   run(intent: DeployIntent, options?: RunOptions): Promise<DeployOutcome<ExecutionError>>;
