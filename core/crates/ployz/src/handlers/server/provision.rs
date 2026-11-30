@@ -20,10 +20,11 @@ pub(crate) fn resolve_storage(root: &ArgMatches) -> Result<StoragePreparation, F
                 "Storage preparation",
                 &["zfs (recommended)", "none (Docker only, not recommended)"],
                 0,
-                || {
-                    Failure::usage(
-                        "Choosing storage needs a terminal; pass --storage zfs or --storage none.",
-                    )
+                |why| {
+                    Failure::usage(format!(
+                        "Ployz can't ask which storage to prepare, as {why}. Pass --storage zfs \
+                         or --storage none."
+                    ))
                     .hint(crate::cli::Rerun::again(root).set("storage", "zfs"))
                 },
                 "Cancelled. Nothing was installed.",

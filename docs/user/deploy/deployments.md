@@ -215,8 +215,8 @@ your servers no longer run, a move to another driver, the first time a service m
 already exists, and a new volume that takes a path where other data was. The line says which
 service uses the data now, or that no server lists a container using it. A server that doesn't
 answer is named, since it may hold other data. Try again when it answers, or remove it with
-`ployz server rm`. Answer no and nothing is signed. With no terminal, the deploy stops before it
-signs.
+`ployz server rm`. Answer no and nothing is signed. When Ployz can't ask, the deploy stops before
+it signs and says why: no terminal, `CI` or `PLOYZ_NO_PROMPT` set, or a coding agent running it.
 
 A volume from before this version passes only when the version you approved mounts it, or a
 server lists a container that uses it. Otherwise the deploy stops and names the service and
@@ -344,19 +344,20 @@ ployz deploy web --image web=ghcr.io/acme/web:1.5 --yes
 approved of it, with only its image changed. It saves the image to the service's settings, prints
 the same lines it would ask about, and signs without asking. `PLOYZ_AUTO_CONFIRM=1` works the same
 as `--yes`, and `--json` needs `--yes` too. Anything else changed in a service you name, such as a
-variable or a volume, stops the deploy and names what changed. Run that deploy at a terminal, then
-CI can ship images on top of it again. `--forget-older` always needs a terminal.
+variable or a volume, stops the deploy and names what changed. Deploy that change without `--yes`
+on a device, where you can answer y, then CI can ship images on top of it again. `--forget-older`
+always needs that yes.
 
 Every other service the deploy ships keeps the versions it already runs under, and nothing new is
 signed for it. So `--yes` ships nothing else that is staged: when any other change waits to deploy,
 in any service, volume or config, the deploy stops before it signs and names what changed:
 
 ```text
-error: api has a staged change at api.startCommand that no person approved. --yes and CI or agent keys ship only the images --image names. Deploy it from a terminal. Nothing signed or deployed.
+error: api has a staged change at api.startCommand that no person approved. --yes and CI or agent keys ship only the images --image names. Deploy it without --yes on a Device, where you can answer y. Nothing signed or deployed.
 next: ployz deploy api
 ```
 
-Deploy those changes at a terminal first, or discard them.
+Deploy those changes on a device first, answering y, or discard them.
 
 A deploy that stops while it signs or uploads, such as one that says `Nothing signed or
 deployed.`, sets back each image it saved over another image. It warns instead when it can't: for
@@ -370,7 +371,7 @@ you set an image with `ployz set web.image=...`, deploy it with
 `--image` doesn't name stops before it signs.
 
 A service built from source, by an automatic deploy rule, or deployed before Ployz signed deploys
-has no approved version to start from. Switch it to an image and deploy it once at a terminal
+has no approved version to start from. Switch it to an image and deploy it once on a device, answering y,
 first.
 
 ### Deploy from CI with a key
@@ -394,7 +395,7 @@ within the environments, services and volumes the key was given, so a leaked CI 
 service no person approved. Every server needs the current version of Ployz for this, and
 `ployz deploy` names any older one so you can upgrade it. Removing the device that approved a
 version stops CI deploys built on it, and stops scaling and moving the services that run it, until
-a person deploys from a terminal again.
+a person deploys on a device again, answering y.
 
 ### Deploy with no key
 

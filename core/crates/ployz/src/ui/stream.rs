@@ -129,15 +129,8 @@ pub(super) fn stderr_colors() -> bool {
     anstream::AutoStream::choice(&io::stderr()) != anstream::ColorChoice::Never
 }
 
-/// The terminal on stderr, for the prompt and live-progress libraries that draw on it.
-/// What they draw is masked before it is handed over: prompts mask their text, and the
-/// live rows mask each line.
-#[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(super) fn terminal() -> console::Term {
-    console::Term::stderr()
-}
-
-/// [`terminal`], buffered until a flush, for drawing a frame at once.
+/// The terminal on stderr, buffered until a flush, for live progress to draw a frame at
+/// once. Each live row is masked before it is handed over.
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
 pub(super) fn terminal_buffered() -> console::Term {
     console::Term::buffered_stderr()

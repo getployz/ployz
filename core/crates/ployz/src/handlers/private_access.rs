@@ -212,10 +212,12 @@ fn read_key(stdin: impl Read) -> Result<String, Error> {
 fn ask_key() -> Result<String, Error> {
     let key = ui::secret(
         "Tailscale auth key",
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::InvalidArgument,
-                "No terminal to ask for the auth key. Pipe it with --auth-key-stdin.",
+                format!(
+                    "Ployz can't ask for the auth key, as {why}. Pipe it with --auth-key-stdin."
+                ),
             )
         },
         "Cancelled. Private Access stays as it is.",

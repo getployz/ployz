@@ -545,7 +545,7 @@ fn without_a_terminal_a_deploy_ships_only_named_images_and_never_forgets() {
         let root = crate::cli::command()
             .try_get_matches_from(["ployz", "deploy"].iter().chain(args))
             .unwrap();
-        super::without_terminal(
+        super::unasked_rerun(
             crate::handlers::leaf_matches(&root),
             crate::cli::Rerun::again(&root),
         )
@@ -562,28 +562,24 @@ fn without_a_terminal_a_deploy_ships_only_named_images_and_never_forgets() {
     assert_eq!(line(&["--no-prune", "--forget-older"]), None);
 }
 
-/// Without a terminal nothing is signed: the refusal says to run it at one.
+/// A run that can't ask signs nothing, and its refusal says why nothing asked.
 #[test]
 fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None),
         Some(deploying()),
-        |question, refusal, declined| crate::ui::confirm(question, || refusal, declined),
+        |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
     .unwrap_err();
     let rpc = error.report();
     assert_eq!(rpc.code, ployz_core::RpcErrorCode::ConfirmationRequired);
     assert!(
-        rpc.message.contains("Run it at a terminal"),
+        rpc.message.contains("there's no terminal to ask in"),
         "{}",
         rpc.message
     );
-    assert!(
-        rpc.message.ends_with("Nothing deployed."),
-        "{}",
-        rpc.message
-    );
+    assert!(rpc.message.contains("Nothing deployed."), "{}", rpc.message);
 }
 
 /// A silent deploy signs an edit only a Server with scoped keys and parent versions

@@ -324,12 +324,12 @@ fn confirm_ingress_off(
     );
     crate::ui::confirm(
         &format!("Turn off web traffic on {name}, {last_one}? Every domain goes dark"),
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{name} is {last_one}; turning it off takes every domain dark. No changes \
-                     made."
+                    "{name} is {last_one}; turning it off takes every domain dark. That needs \
+                     your yes, and {why}. No changes made."
                 ),
             )
             .hint(yes)
@@ -1712,7 +1712,8 @@ mod tests {
         assert_eq!(
             refused.message,
             "fra-1 is the last Server with a door open (tunnel); turning it off takes every \
-             domain dark. No changes made."
+             domain dark. That needs your yes, and there's no terminal to ask in. No changes \
+             made."
         );
     }
 }
