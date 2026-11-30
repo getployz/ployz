@@ -1358,6 +1358,9 @@ impl Lifecycle {
             .stop_container(container_id.as_str(), Some(options.build()))
             .await;
         drop(changing);
+        if let Err(bollard::errors::Error::RequestTimeoutError) = result {
+            return Err(Error::StopUnanswered.into());
+        }
         idempotent_lifecycle_result(container_id, result)?;
         Ok(true)
     }

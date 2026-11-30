@@ -690,9 +690,7 @@ impl Installed {
                 stop.grace_period_seconds.map(i32::from),
             )
             .await;
-        if let Err(crate::docker::Error::Docker(bollard::errors::Error::RequestTimeoutError)) =
-            &stopped
-        {
+        if let Err(crate::docker::Error::StopUnanswered) = &stopped {
             // Docker goes on with a stop its client stopped waiting for, so the stop keeps
             // its claims, its slot among them, until the Container no longer runs: a stop
             // sent next would pile onto a disk Docker can't keep up with.
