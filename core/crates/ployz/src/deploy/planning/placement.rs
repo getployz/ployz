@@ -254,22 +254,19 @@ impl HostSockets {
     }
 }
 
-/// Whether `machine` has room for one new Container of `requested`: a free address in
-/// its part and none of its host ports taken.
-pub(super) fn fits_one_more(
+/// Whether `machine` has none of `requested`'s host ports taken.
+pub(super) fn fits_host_ports(
     snapshot: &super::DeploySnapshot,
     machine: MachineId,
     requested: &RequestedServiceSpec,
-    parts: Parts,
 ) -> bool {
-    CapacityBudget::from_snapshot(snapshot, parts).fits(&machine, &requested.name, 1)
-        && HostSockets::from_snapshot(snapshot).fits(
-            machine,
-            requested,
-            None,
-            EndpointOperation::Create,
-            &[],
-        )
+    HostSockets::from_snapshot(snapshot).fits(
+        machine,
+        requested,
+        None,
+        EndpointOperation::Create,
+        &[],
+    )
 }
 
 fn socket_error(requested: &RequestedServiceSpec) -> PlanError {

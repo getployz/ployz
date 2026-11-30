@@ -1397,6 +1397,38 @@ mod tests {
         }]
     }
 
+    /// A drain can't tell whether the destination admits the copy Signed or Free, so a
+    /// Server with room in only one of those parts still takes it.
+    #[test]
+    fn a_server_with_room_in_either_part_takes_a_move() {
+        let service = QualifiedService::parse("app/api").unwrap();
+        for (open, free, refused) in [(0, 5, false), (5, 0, false), (0, 0, true)] {
+            let snapshot = DeploySnapshot {
+                capacity: Some(
+                    [(
+                        machine('b', true).machine.id,
+                        ployz_core::BridgeEndpointCapacity::new(
+                            253,
+                            2,
+                            ployz_core::FreeAddresses {
+                                open,
+                                free,
+                                ..ployz_core::FreeAddresses::each(32)
+                            },
+                        ),
+                    )]
+                    .into(),
+                ),
+                ..two_on_a()
+            };
+            assert_eq!(
+                refusal(&snapshot, &service, &movable(&snapshot, &service)).is_some(),
+                refused,
+                "open {open}, free {free}"
+            );
+        }
+    }
+
     #[test]
     fn held_and_out_copies_are_not_moved() {
         let service = QualifiedService::parse("app/api").unwrap();
