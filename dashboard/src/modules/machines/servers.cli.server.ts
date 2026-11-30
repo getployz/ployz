@@ -134,8 +134,8 @@ export const serversCliRoutes = {
     }),
   "POST server-access": ({ caller, request }) =>
     Effect.gen(function* () {
-      const ask = yield* decodeBody(ServerAccessAsk, request, "Server access takes no body, or check_holders.");
-      const access = yield* provideServerAccess(caller, { checkHolders: ask?.check_holders === true });
+      const ask = yield* decodeBody(ServerAccessAsk, request, "Server access takes no body, or check_holders and entry.");
+      const access = yield* provideServerAccess(caller, { checkHolders: ask?.check_holders === true, entry: ask?.entry === true });
       return access.ok ? access.value : cliRefusalResponse(access.refusal);
     }),
 } satisfies CliRoutes;
