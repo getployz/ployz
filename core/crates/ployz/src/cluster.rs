@@ -61,8 +61,6 @@ pub(crate) use routes::FullRoutes;
 pub(crate) use session::Refusal;
 use session::Session;
 
-const STORAGE_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(3);
-
 /// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
 /// and the rule's proof that approve it, and for an unsigned creation of a Free Build's
 /// image, that image's Free receipt.
@@ -899,7 +897,7 @@ impl Client {
             let target = MachineTarget::from(&observed.machine.id);
             let read = self.call_shared::<op::Inspect>(request, Call::once().to(&target));
             Ok::<_, ()>(
-                match tokio::time::timeout(STORAGE_OBSERVATION_TIMEOUT, read).await {
+                match tokio::time::timeout(crate::connect::observe_read_timeout(), read).await {
                     Ok(Ok(details)) => match details.telemetry {
                         Some(TelemetryObservation::Full { host, .. }) => Some(host.docker_root()),
                         _ => None,
@@ -1805,7 +1803,7 @@ pub(crate) struct StorageGaps {
     pub omissions: Vec<MachineId>,
 }
 
-/// `Ok(None)` when the Machine did not answer within the storage budget, and `Some(None)`
+/// `Ok(None)` when the Machine did not answer within the read timeout, and `Some(None)`
 /// when it answered that it cannot report storage.
 async fn observe_machine_storage(
     client: Client,
@@ -1835,7 +1833,7 @@ async fn observe_machine_storage(
             .map_err(unanswered_kept)?
             .storage)
     };
-    match tokio::time::timeout(STORAGE_OBSERVATION_TIMEOUT, observation).await {
+    match tokio::time::timeout(crate::connect::observe_read_timeout(), observation).await {
         Ok(observed) => observed.map(Some),
         Err(_) => Ok(None),
     }
