@@ -335,13 +335,13 @@ fn set(root: &ArgMatches, effect: Effect) -> Result<(), Error> {
         .as_deref()
         .map_or(String::new(), |kind| format!(" for {kind} logins"));
     let said = match rule.effect {
-        Effect::Allow => "goes ahead without asking",
-        Effect::Ask => "waits for a person's yes",
-        Effect::Deny => "is refused",
+        Effect::Allow => "now goes ahead without asking",
+        Effect::Ask => "now waits for a person's yes",
+        Effect::Deny => "is now refused",
     };
     ui::done(
         &answer,
-        format_args!("{}{place}{kind} now {said}.", rule.action),
+        format_args!("{}{place}{kind} {said}.", rule.action),
     )
 }
 
