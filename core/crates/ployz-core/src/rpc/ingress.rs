@@ -76,6 +76,54 @@ pub struct RoutesRead {
     pub down: BTreeSet<MachineId>,
 }
 
+/// Read which copies of each named Service each live proxy routes, from the target
+/// Machine's replicated store under one membership sample, so one read answers every
+/// Service a Deploy waits on there.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadRoutesBatchRequest {
+    #[serde(default)]
+    pub services: BTreeSet<QualifiedService>,
+}
+
+/// [`RoutesRead`] for several Services, read against one membership sample.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutesBatch {
+    /// Each Service asked for, with each Machine not reported Down and the copies its
+    /// proxy acks, as [`RoutesRead::routes`].
+    #[serde(default)]
+    pub services: Vec<ServiceRoutes>,
+    /// As [`RoutesRead::complete`], for every Service here.
+    #[serde(default)]
+    pub complete: bool,
+    /// As [`RoutesRead::down`], for every Service here.
+    #[serde(default)]
+    pub down: BTreeSet<MachineId>,
+}
+
+/// One Service's routes in a [`RoutesBatch`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ServiceRoutes {
+    pub service: QualifiedService,
+    #[serde(default)]
+    pub routes: BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>,
+}
+
+impl RoutesBatch {
+    /// `service`'s routes as one [`RoutesRead`]; `None` when the batch didn't answer for it.
+    #[must_use]
+    pub fn read(&self, service: &QualifiedService) -> Option<RoutesRead> {
+        let routes = self
+            .services
+            .iter()
+            .find(|routes| routes.service == *service)?;
+        Some(RoutesRead {
+            routes: routes.routes.clone(),
+            complete: self.complete,
+            down: self.down.clone(),
+        })
+    }
+}
+
 /// Read the address this Machine's proxy routes each copy at.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadRoutedAddressesRequest {}

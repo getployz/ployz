@@ -703,8 +703,8 @@ async fn removing_a_service_sets_every_copy_out_before_waiting_on_any() {
     let client = Scripted::new(vec![
         observed(Call::Inspect(machine, first), exited(1)),
         observed(Call::Inspect(machine, second), exited(1)),
-        ok(Call::Remove(machine, second)),
         ok(Call::Remove(machine, first)),
+        ok(Call::Remove(machine, second)),
     ])
     .with_copy(&machine, &first, CopyRotation::In)
     .with_copy(&machine, &second, CopyRotation::In);

@@ -957,8 +957,12 @@ impl FakeMachine for DeployService {
         if let Some(refusal) = self.describe_refusal.lock().unwrap().clone() {
             return Err(Status::unauthenticated(refusal));
         }
-        let mut capabilities: BTreeSet<_> =
-            [CapabilityName::parse(MACHINE_STORAGE_OBSERVATION_CAPABILITY).unwrap()].into();
+        let mut capabilities: BTreeSet<_> = [
+            MACHINE_STORAGE_OBSERVATION_CAPABILITY,
+            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
+        ]
+        .map(|name| CapabilityName::parse(name).unwrap())
+        .into();
         if self.grants {
             capabilities.extend(
                 [
@@ -1632,6 +1636,36 @@ impl FakeMachine for DeployService {
             panic!("expected a routes read");
         };
         reply(self.routes(&read.service))
+    }
+    async fn read_routes_batch(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        let RpcRequestBody::ReadRoutesBatch(read) =
+            request.into_inner().decode_request().unwrap().body
+        else {
+            panic!("expected a routes batch read");
+        };
+        let reads: Vec<_> = read
+            .services
+            .into_iter()
+            .map(|service| (self.routes(&service), service))
+            .collect();
+        let (complete, down) = reads
+            .first()
+            .map(|(read, _)| (read.complete, read.down.clone()))
+            .unwrap_or((true, Default::default()));
+        reply(ployz_core::RoutesBatch {
+            services: reads
+                .into_iter()
+                .map(|(read, service)| ployz_core::ServiceRoutes {
+                    service,
+                    routes: read.routes,
+                })
+                .collect(),
+            complete,
+            down,
+        })
     }
     async fn read_routed_addresses(
         &self,

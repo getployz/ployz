@@ -1075,6 +1075,16 @@ pub enum PlanError {
         /// The Servers left out for it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
+    /// A Server this Deploy waits on route acks through runs a ployz that can't read
+    /// them for several Services at once.
+    #[error(
+        "Upgrade {} first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.",
+        all_of(names.iter().map(ToString::to_string))
+    )]
+    RouteReadsUnbatched {
+        /// The Servers that lack it, in snapshot order. Never empty.
+        names: Vec<MachineName>,
+    },
     /// No Server in a region the Service runs in can run it.
     #[error("{}", region_unmatched(regions))]
     RegionUnmatched {
@@ -1388,7 +1398,9 @@ impl PlanError {
 
     /// This refusal's row: its code on each surface and whether it holds again.
     pub(crate) fn refusal(&self) -> Refusal {
-        use RpcErrorCode::{Conflict, Internal, InvalidArgument as Invalid, Unavailable};
+        use RpcErrorCode::{
+            Conflict, Internal, InvalidArgument as Invalid, Unavailable, Unsupported,
+        };
         use ployz_core::CodedRefusal as _;
         let row = |cli, rpc, preparation, same_again| Refusal {
             cli,
@@ -1440,6 +1452,7 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::FreeReceiptsUntaken { .. } => row(Conflict, Conflict, Internal, false),
+            Self::RouteReadsUnbatched { .. } => row(Unsupported, Unsupported, Unsupported, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumesApart { .. }
@@ -1504,6 +1517,7 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::FreeReceiptsUntaken { .. }
+            | Self::RouteReadsUnbatched { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumesApart { .. }
@@ -1531,6 +1545,11 @@ impl PlanError {
             | Self::FreeReceiptsUntaken { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
+            }),
+            Self::RouteReadsUnbatched { names } => serde_json::json!({
+                "reason": "upgrade_required",
+                "servers": names,
+                "capability": ployz_core::READ_ROUTES_BATCH_CAPABILITY,
             }),
             Self::RegionUnmatched { regions } => serde_json::json!({
                 "reason": "region_unmatched",
