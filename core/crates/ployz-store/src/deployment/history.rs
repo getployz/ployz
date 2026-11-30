@@ -739,6 +739,7 @@ pub(crate) fn view(
         }
     }
     Ok(DeploymentView {
+        trace_id: stored.summary.id.trace_id(),
         steps,
         builds,
         runtime_names,

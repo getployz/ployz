@@ -550,13 +550,19 @@ A `read` or `deploy` token without server access doesn't show this line yet.
 
 `error: web: A newer deploy is already serving my-app-production/web.`
 
-Another deploy brought a newer version of `web` online while yours ran. Yours fails and exits 1.
+Another deploy that started after yours brought its version of `web` online while yours ran.
+Yours fails and exits 1.
 It removed the replicas it had started for `web`, and the newer version keeps serving. When the
 service deploys **Stop first** ([Service settings](../services/settings.md)), yours also removes
 the old replica it stopped, and says
 `A newer deploy is already serving; the old Container will not serve again.` A deploy that loses
 this way shows no log tail, because nothing failed to start. `ployz deployment show` lists the
 service as `web: a newer deploy serves it`. If you want your version, deploy again.
+
+Deploys are ordered by when they start, read from the clock of the computer or Cloud that runs
+them. A deploy also always orders after every replica its plan saw, so a computer whose clock runs
+behind loses only to replicas on a server that didn't answer when it planned. Set that computer's
+clock right before you deploy again.
 
 ## A stopped replica won't start
 
@@ -583,7 +589,7 @@ ployz deploy web
 
 ## A restarted replica is left out of routing
 
-`Container … is left Held and not routed: copy … of app/web is In at gen 3, newer than this copy's gen 2. The newer copy serves the Service; ployz deploy web replaces this one.`
+`Container … is left Held and not routed: copy … of app/web is In at gen 1843200001228800, newer than this copy's gen 1843199998771201. The newer copy serves the Service; ployz deploy web replaces this one.`
 
 A later deploy changed the service and started a newer replica, but this older one still runs the
 old version. `ployz service restart` and `ployz service start` keep it out of routing, because the

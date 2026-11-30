@@ -348,10 +348,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
     // proxy, which never acks its drain (#3676).
     if copy.drains()
         && matches!(purpose, RemoveContainerPurpose::Rollout)
-        && let Some(gaps) = shared
-            .gens
-            .gaps_routing(client, progress, &copy, cancellation)
-            .await
+        && let Some(gaps) =
+            gaps_still_routing(client, &copy, shared.plan.gaps().iter().copied()).await
     {
         shared
             .report

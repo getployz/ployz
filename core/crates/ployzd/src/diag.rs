@@ -6,7 +6,12 @@ use std::{
 };
 
 use thiserror::Error;
-use tracing_subscriber::{EnvFilter, fmt::MakeWriter};
+use tracing_subscriber::{
+    EnvFilter, Layer as _,
+    filter::{FilterExt as _, filter_fn},
+    fmt::MakeWriter,
+    layer::SubscriberExt as _,
+};
 
 /// Environment variable that raises verbosity without editing the unit file.
 pub const ENV: &str = "PLOYZ_LOG";
@@ -22,18 +27,27 @@ pub enum Error {
     NotUnicode,
 }
 
+/// Which spans a process exports besides its journal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Spans {
+    /// The daemon's: a traced call's spans go to this Server's Collector.
+    Traced,
+    JournalOnly,
+}
+
 /// Install the journal subscriber. `--log-level` overrides [`ENV`]; default is `info`.
 ///
 /// # Errors
 ///
 /// If the CLI or `PLOYZ_LOG` filter cannot be parsed.
-pub fn init(cli: Option<&str>) -> Result<(), Error> {
+pub fn init(cli: Option<&str>, spans: Spans) -> Result<(), Error> {
     let filter = match env::var(ENV) {
         Ok(value) => directive(cli, Some(&value))?,
         Err(VarError::NotPresent) => directive(cli, None)?,
         Err(VarError::NotUnicode(_)) => return Err(Error::NotUnicode),
     };
-    tracing::subscriber::set_global_default(subscriber(filter, io::stderr))
+    let traces = (spans == Spans::Traced).then(crate::trace::layer).flatten();
+    tracing::subscriber::set_global_default(subscriber(filter, io::stderr).with(traces))
         .expect("tracing subscriber already installed");
     Ok(())
 }
@@ -42,18 +56,23 @@ fn directive(cli: Option<&str>, env: Option<&str>) -> Result<EnvFilter, Error> {
     Ok(EnvFilter::try_new(cli.or(env).unwrap_or(DEFAULT))?)
 }
 
-fn subscriber<W>(filter: EnvFilter, writer: W) -> impl tracing::Subscriber + Send + Sync
+/// The journal, which leaves out the spans [`crate::trace`] exports so a traced call's
+/// lines read as an untraced one's.
+fn subscriber<W>(
+    filter: EnvFilter,
+    writer: W,
+) -> impl tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span> + Send + Sync
 where
     W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
 {
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let journal = tracing_subscriber::fmt::layer()
         .with_writer(writer)
         .with_ansi(false)
         .without_time()
         .with_target(false)
         .compact()
-        .finish()
+        .with_filter(filter.and(filter_fn(|metadata| !crate::trace::exported(metadata))));
+    tracing_subscriber::registry().with(journal)
 }
 
 #[cfg(test)]

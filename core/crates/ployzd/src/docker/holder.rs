@@ -66,7 +66,7 @@ pub(crate) async fn start_inspected(
         clippy::disallowed_methods,
         reason = "the one Docker start of a Container, which checks its Volume's holders"
     )]
-    client.start_container(id, None).await?;
+    crate::trace::docker("start", client.start_container(id, None)).await?;
     Ok(())
 }
 

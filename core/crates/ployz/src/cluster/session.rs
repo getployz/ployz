@@ -49,6 +49,8 @@ pub(crate) struct Session {
     pub(super) cluster: Option<Box<ExpectedCluster>>,
     /// Set once a redial finds the entry in another Cluster. Every clone shares it.
     refused: Refusal,
+    /// The trace every call joins, a Deploy's; None outside one.
+    trace: Option<Arc<str>>,
 }
 
 /// Which Machine this clone's channel reaches, as its daemon described itself.
@@ -142,7 +144,25 @@ impl Session {
             entry: Entry::Unconfirmed,
             cluster: None,
             refused: Refusal::default(),
+            trace: None,
         }
+    }
+
+    /// Every call from now on carries a W3C `traceparent` in `trace_id`, each with its own
+    /// span id, so the Servers' spans of a Deploy join its one trace.
+    pub(super) fn trace(&mut self, trace_id: String) {
+        self.trace = Some(trace_id.into());
+    }
+
+    fn traced<T>(&self, mut request: tonic::Request<T>) -> tonic::Request<T> {
+        if let Some(trace_id) = &self.trace {
+            let span_id = uuid::Uuid::new_v4().simple().to_string();
+            let parent = format!("00-{trace_id}-{}-01", span_id.get(..16).unwrap_or("1"));
+            if let Ok(parent) = parent.parse() {
+                request.metadata_mut().insert("traceparent", parent);
+            }
+        }
+        request
     }
 
     /// The Machine the channel reaches now, when a dial confirmed it and no redial lost it.
@@ -183,9 +203,11 @@ impl Session {
         });
     }
 
-    /// A Session to another entry of the same client: it ends when this one does.
+    /// A Session to another entry of the same client: it ends when this one does, and its
+    /// calls join the same trace.
     pub(super) fn ending_with(&mut self, other: &Self) {
         self.refused = other.refused.clone();
+        self.trace.clone_from(&other.trace);
     }
 
     /// Fails once a redial found the entry in another Cluster.
@@ -258,7 +280,7 @@ impl Session {
             .map_err(|error| tonic::Status::unknown(format!("Service was not ready: {error}")))?;
         Ok(grpc
             .streaming(
-                request,
+                self.traced(request),
                 PathAndQuery::from_static(path),
                 ProstCodec::<OpaquePayload, OpaquePayload>::default(),
             )
@@ -286,7 +308,7 @@ impl Session {
         let mut grpc = self.grpc().await?;
         let response = grpc
             .unary(
-                target_request(payload, target),
+                self.traced(target_request(payload, target)),
                 PathAndQuery::from_static(path),
                 ProstCodec::<OpaquePayload, OpaquePayload>::default(),
             )

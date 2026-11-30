@@ -19,6 +19,7 @@ use tonic::{
 };
 
 use provenance::Provenance;
+use tracing::Instrument as _;
 
 use crate::{
     docker::ImageIngest,
@@ -191,7 +192,17 @@ impl Service<http::Request<Body>> for MachineApi {
         self.proxy.poll_ready(context)
     }
 
-    fn call(&mut self, mut request: http::Request<Body>) -> Self::Future {
+    fn call(&mut self, request: http::Request<Body>) -> Self::Future {
+        let span = crate::trace::rpc(request.headers(), request.uri().path(), self.machine_id);
+        Box::pin(self.serve(request).instrument(span))
+    }
+}
+
+impl MachineApi {
+    fn serve(
+        &mut self,
+        mut request: http::Request<Body>,
+    ) -> <MachineProxy as Service<http::Request<Body>>>::Future {
         let Some(connection) = request
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
