@@ -37,7 +37,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch,
-        REFRESH_INTERVAL, ReplicatedStore, Retry, Wake, WatchPolicy, published_cover,
+        REFRESH_INTERVAL, ReplicatedStore, Wake, WatchPolicy, published_cover,
     },
     filesystem::{atomic_write, set_ployz_group},
 };
@@ -357,12 +357,12 @@ pub(crate) async fn run(
         WatchPolicy {
             debounce: None,
             refresh: REFRESH_INTERVAL,
-            retry: Retry::InPlace(RESUBSCRIBE_INTERVAL),
+            retry: RESUBSCRIBE_INTERVAL,
         },
         shutdown.clone(),
     );
     // The first wake is the subscription opening, so the first pass reads after it exists.
-    if !matches!(changes.next().await, Ok(Wake::Changed)) {
+    if changes.next().await != Wake::Changed {
         return;
     }
     loop {
@@ -391,9 +391,9 @@ pub(crate) async fn run(
         loop {
             tokio::select! {
                 woke = changes.next() => match woke {
-                    Ok(Wake::Changed) => break,
-                    Ok(Wake::Tick) => {}
-                    Ok(Wake::Shutdown) | Err(_) => return,
+                    Wake::Changed => break,
+                    Wake::Tick => {}
+                    Wake::Shutdown => return,
                 },
                 () = &mut due => break,
                 () = shutdown.cancelled() => return,
