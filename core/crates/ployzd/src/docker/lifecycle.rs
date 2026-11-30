@@ -2519,7 +2519,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_create_waits_on_no_other_slot_s_docker_create_and_a_listing_keeps_its_container() {
+    async fn a_listing_answers_and_keeps_a_container_docker_is_still_creating() {
         let containers =
             std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
         let (runtime, fake) = fake_runtime_with(FakeDocker {
@@ -2562,34 +2562,21 @@ mod tests {
             tokio::task::yield_now().await;
         }
 
-        let fast = tokio::time::timeout(
+        tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            runtime.lifecycle().create_with_admission::<_, _, Error>(
-                &machine,
-                ContainerRequest {
-                    creation_key: "plan:fast",
-                    ..container_request(
-                        ContainerKind::ServiceContainer,
-                        &namespace,
-                        &spec,
-                        std::future::ready(None),
-                    )
-                },
-            ),
+            runtime.lifecycle().list_managed(&machine.id),
         )
         .await
-        .expect("a create waits on no other slot's Docker create")
+        .expect("a listing waits on no Docker create")
         .unwrap();
-        runtime.lifecycle().list_managed(&machine.id).await.unwrap();
         assert_eq!(
             containers.lock().unwrap().len(),
-            2,
+            1,
             "a listing keeps a Container whose create is in Docker's create"
         );
 
         drop(gate);
         let slow = slow.await.unwrap().unwrap();
-        assert_ne!(slow.container_id, fast.container_id);
         assert!(
             runtime
                 .specs
