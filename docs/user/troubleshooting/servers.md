@@ -344,24 +344,32 @@ your other servers list it as joined before the wait ran out. Start at step 1.
 
 ## A new server joined, but Global catch-up can't read another server
 
+After a server joins, Ployz starts the ingress proxy on it, and the Private Access router when
+Private Access is on. It plans them from the first servers that answer, so a busy or unreachable
+server doesn't hold the join up. It stops only when it can't hear from the new server, from any
+other server, or from any other server that takes web traffic:
+
 ```text
 Joined Server MY-SERVER.
 error: Server joined, but Global catch-up is incomplete; it remains a Cluster member.
-  cause: Global catch-up cannot plan from partial Service observations: web-1: Machine RPC payload failed: Could not decode the JSON payload: ...
+  cause: Global catch-up cannot plan: no other Server answered (web-1: Machine RPC payload failed: Could not decode the JSON payload: ...); this ployz can't read web-1's answer, so update ployz on this host and redeploy
 ```
 
-The `ployz` that ran the join is older than web-1, and it can't read what web-1 runs. That's the
-`ployz` where you ran `ployz server add`: the new server's own when you ran its install line
-there, or your computer's. Usually web-1 runs a service with a
-[sealed variable](../services/variables.md#seal-a-secret), and that `ployz` is 0.3.3 or earlier.
-The message ends with `restore peer connectivity and redeploy`, but your network is fine. Releases
-after 0.3.5 say `this ployz can't read web-1's answer, so update ployz on this host` instead.
+When the cause says `this ployz can't read`, the `ployz` that ran the join is older than web-1.
+That's the `ployz` where you ran `ployz server add`: the new server's own when you ran its install
+line there, or your computer's. Releases 0.3.5 and earlier end the message with `restore peer
+connectivity and redeploy` instead, but your network is fine. Otherwise the cause names the servers
+that didn't answer; check that your servers reach each other on UDP 51820.
 
 The server has joined and stays joined. To finish:
 
-1. Update `ployz` where the join ran to the release your other servers run, 0.3.4 or later. For
-   the new server, [upgrade Ployz on it](../servers/manage-servers.md#upgrade-ployz-on-a-server).
-2. Redeploy, so its global services start on it.
+1. Update `ployz` where the join ran to the release your other servers run. For the new server,
+   [upgrade Ployz on it](../servers/manage-servers.md#upgrade-ployz-on-a-server).
+2. Redeploy, so the ingress proxy starts on it.
+
+A join that finds a service deployed with `deploy.mode: global` before 0.1.2-beta.42 says
+`MY-SERVER won't run SERVICE` and finishes without it. To run that service on the new server,
+[move it off `deploy.mode: global`](#move-a-service-off-deploymodeglobal).
 
 ## Move a service off `deploy.mode: global`
 
@@ -488,10 +496,8 @@ sudo systemctl start ployz.socket
 The containers that `docker network inspect` lists are the apps and the ingress proxy the server ran
 before. Removing them stops those apps; their volume data stays on the disk.
 
-Your server list still shows the old identity as a second row with the same name, so the join can
-end with `Global catch-up is incomplete` and `MY-SERVER: no terminal response`. The server has
-joined all the same. Forget the old row by its ID, which `ployz --json server ls` shows, as in
-[Forget a server that is gone](../servers/manage-servers.md#forget-a-server-that-is-gone). Then
+Your server list still shows the old identity as a second row with the same name. Forget it by
+its ID, which `ployz --json server ls` shows, as in [Forget a server that is gone](../servers/manage-servers.md#forget-a-server-that-is-gone). Then
 redeploy, so your apps and the ingress proxy start on the server again.
 
 ## My first server never finished joining

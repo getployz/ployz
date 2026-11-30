@@ -644,7 +644,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-72 A joining server runs Global catch-up
 - **Surface:** daemon
 - **Reach:** deploy a Service set to run on every Server, then `ployz server add` a new Server
-- **Proof:** after the join, `ployz ps <service>` shows a replica on the new Server; joined with an older `ployz` that can't read a peer, it prints `Joined Server …` then `error: Server joined, but Global catch-up is incomplete; it remains a Cluster member.` with `update ployz on this host`, and the Server stays in `ployz server ls`
+- **Proof:** the join places the Ingress Proxy on the new Server even while another Server never answers (`iptables -t raw -I PREROUTING -p tcp --dport 7569 -j DROP` on it); a Service deployed with `deploy.mode: global` before 0.1.2-beta.42 gets a `won't run` warning and no copy; when no other Server answers, it prints `Joined Server …` then `error: Server joined, but Global catch-up is incomplete; it remains a Cluster member.` with `Global catch-up cannot plan: no other Server answered`, and the Server stays in `ployz server ls`
 - **Needs:** 2–3 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: a joining `ployz` older than its peers can't read their answers (≤0.3.3 vs sealed variables)
@@ -662,7 +662,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-74 Retry a failed add, and see servers that never joined
 - **Surface:** CLI
 - **Reach:** interrupt `ployz server add root@HOST` after Cloud took the Server (e.g. kill during daemon install), rerun with other `--storage`; or use a token on a host that never joins, then `ployz server add` another
-- **Proof:** the retry finishes the same Server with the same address; the next add warns `Server web-3 may still be joining` and `--json` lists it under `unarrived` with `next` = `ployz server forget <id> --confirm dead`; after `server forget` the retry is refused naming `--reset` and a new token
+- **Proof:** the retry finishes the same Server with the same address; the next add finishes without waiting on web-3, which `ployz server ls` shows down with no version, and `ployz server forget <id> --confirm dead` removes it; after `server forget` the retry is refused naming `--reset` and a new token
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud

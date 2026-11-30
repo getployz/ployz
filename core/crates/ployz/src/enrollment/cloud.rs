@@ -344,9 +344,7 @@ where
         progress(EnrollStage::Publishing);
         // Mint a fresh capability; Cloud verifies replacements when enrollment resumes.
         let capability = set_cloud_management_client(plan, &mut ready).await?;
-        let (unarrived, catch_up) =
-            super::catch_up::follow_globals(&mut ready, &assigned, |args| plan.reach().rerun(args))
-                .await;
+        let catch_up = super::catch_up::follow_globals(&mut ready, &assigned).await;
         // Cloud may use the replacement after publication, revoking this key.
         // A committed join remains enrolled even when Global catch-up needs a separate retry.
         cloud::enroll::publish(
@@ -369,10 +367,7 @@ where
         ui::stream(format_args!("Joined Server {}.", assigned.name));
         // The join is committed; a catch-up failure makes it partial.
         let printed = ui::emit_committed(
-            super::catch_up::with_unarrived(
-                serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
-                &unarrived,
-            ),
+            serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
             catch_up.map_err(|error| {
                 super::catch_up::joined_catch_up_error(error, &assigned, |args| {
                     plan.reach().rerun(args)
