@@ -1,11 +1,51 @@
 ---
 title: Permissions
-description: Who can do what in Ployz. Roles, tokens, Protected environments and who says yes, in one place.
+description: Who can do what in Ployz, and how to check it with ployz permissions. Roles, tokens, Protected environments and who says yes, in one place.
 ---
 
 Three things decide what you can do in Ployz: your role, the token you use, and whether the
 environment is Protected. You get the smallest of the three. A token never does more than your
 role, and a Protected environment holds some changes back even from a token that could deploy.
+
+## See what you can do
+
+`ployz permissions` asks Ployz Cloud what you may do, what asks someone first and what's refused,
+and names the rule behind each answer. Cloud decides; the CLI only shows what it says.
+
+```sh
+ployz permissions --as agent --project shop --env production
+```
+
+```text
+An agent acting as you, as owner, in shop/production (Protected):
+EFFECT               ACTION                  PLACE                                                  SOURCE
+✔ allow              changes:deploy          -                                                      built-in (role:changes:deploy)
+✔ allow              servers:remove          -                                                      built-in (role:servers:remove)
+...
+ask                  deploy                  -                                                      built-in (agent:deploy)
+✘ deny               remove                  a Protected Environment, or a Project that holds one   built-in (protected:remove)
+ask if it destroys   server.drain            -                                                      built-in (agent:operation)
+...
+```
+
+Without `--env`, it answers for the organization. Add `--project` when several projects have an
+environment by that name. An effect that reads **ask if it destroys** holds only when the change
+removes or interrupts something, such as a deploy that drops a service.
+
+Check one action before you run it, the way a script would:
+
+```sh
+ployz permissions check deploy --env production
+```
+
+It exits 0 when the action is allowed, 4 when it asks someone first, and 3 when it's refused, and
+prints the rule either way. `--json` prints Cloud's answer as it came.
+
+See what someone else gets with `--as`:
+
+- `--as agent` shows an agent acting as you, such as one you connected with `ployz mcp login`.
+- `--as <token ID>` shows a token from `ployz token ls`. Owners and admins can check any token in
+  the organization; anyone else can check their own.
 
 ## Pick a role for each person
 
