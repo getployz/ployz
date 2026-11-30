@@ -378,11 +378,12 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   const holding = BUILT_IN.filter((rule) => rule.covers(action) && rule.holds(facts));
   const allowed = holding.find((rule) => rule.effect === "allow");
   if (allowed === undefined && isPermission(action)) return { effect: "deny", reason: refusalFor(action), rule: shown(roleRule(action)) };
-  const denied = holding.find((rule) => rule.effect === "deny");
-  if (denied !== undefined) return { effect: "deny", reason: denied.reason?.(facts) ?? OWNER_OR_ADMIN, rule: shown(denied) };
+  // An Organization deny is shown before a built-in one, so every surface that enforces only the Organization's sees it.
   const ruled = organizationRules(who, action, place);
   const refused = ruled.find((rule) => rule.effect === "deny");
   if (refused !== undefined) return { effect: "deny", reason: `An Organization rule refuses ${action} here.`, rule: organizationShown(refused) };
+  const denied = holding.find((rule) => rule.effect === "deny");
+  if (denied !== undefined) return { effect: "deny", reason: denied.reason?.(facts) ?? OWNER_OR_ADMIN, rule: shown(denied) };
   // In the dashboard the person's own click answers an Organization ask; an agent and a token wait for a person.
   const ruledAsk = who.via === "dashboard" ? undefined : ruled.find((rule) => rule.effect === "ask");
   // A Protected Environment keeps every built-in ask: an Organization allow lifts one a person answers anywhere else.
@@ -392,7 +393,9 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   if (asked !== undefined) {
     const answerer = asked.answers === "person" && place.protected === true ? "protector" : asked.answers ?? "person";
     const destroys = asked.destroying === true && place.destroys === undefined;
-    return destroys ? { effect: "ask", who: answerer, destroys, rule: shown(asked) } : { effect: "ask", who: answerer, rule: shown(asked) };
+    // The built-in ask names who answers; an Organization ask that also holds is the rule shown, so it stays bound.
+    const rule = ruledAsk === undefined ? shown(asked) : organizationShown(ruledAsk);
+    return destroys ? { effect: "ask", who: answerer, destroys, rule } : { effect: "ask", who: answerer, rule };
   }
   if (ruledAllow !== undefined) return { effect: "allow", rule: organizationShown(ruledAllow) };
   return { effect: "allow", rule: shown(allowed ?? CHANGE_DEFAULT) };

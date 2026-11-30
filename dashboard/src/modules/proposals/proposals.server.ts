@@ -462,7 +462,7 @@ const liveCredential = Effect.fn("Proposals.liveCredential")(function* (row: Pro
 const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, asker: string) {
   const credential = yield* liveCredential(row, asker);
   if (credential === null) return { refusal: "The sign-in or token that asked for it is gone." };
-  const access = yield* requireAccessById({ userId: asker, credential }, row.organizationId, "changes:deploy");
+  const access = yield* requireAccessById({ userId: asker, credential }, row.organizationId, "changes:deploy", "store");
   const beyond = beyondEnvironment(callerEnvironment({ credential }), row.environmentId === null ? "organization" : { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
   const caller = askerCaller(access, row.credentialId);

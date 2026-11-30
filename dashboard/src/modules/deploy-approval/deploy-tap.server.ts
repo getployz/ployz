@@ -72,7 +72,8 @@ type TapInput = {
 };
 
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
-  const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
+  // The Store holds the read to an Environment-bound token's own Environment.
+  const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
   const read = yield* callStore(access.organization.id, actor.userId, {
     operation: "read",
     query: { query: "plan", environment: input.environment, services: [...input.services], target: true },

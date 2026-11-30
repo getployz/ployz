@@ -75,21 +75,19 @@ const SEVERITY = { deny: 2, ask: 1, allow: 0 } as const;
 /**
  * What `who`'s Store `command` gets once the Organization's rules are weighed in every Environment it lands in, with
  * `facts` about where it lands; null for a write that is no change. Where it lands is read only when a rule names the
- * change. When that can't be read, every deny and ask for it holds wherever it was set, and only an allow for every
- * Environment does.
+ * change. When that can't be read, every deny and ask for it holds wherever it was set, and no allow does.
  */
 export const changeDecision = Effect.fn("Policy.changeDecision")(function* (organizationId: string, who: Who, command: ConfigCommand, facts: Omit<Place, "rules" | "lands" | "protected"> = {}) {
   const change = storeChange(command);
   if (change === null) return null;
   const rules = yield* organizationRules(organizationId);
   if (!rules.some((rule) => rule.action === change)) return decide(who, change, { ...facts, rules });
-  const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
-  if (landed === null) {
-    const anywhere = rules.flatMap((rule) => rule.environment === null ? [rule] : rule.effect === "allow" ? [] : [{ ...rule, environment: null }]);
+  const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed([])));
+  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, rules, lands: { environment: environment.id }, protected: environment.protected }));
+  if (first === undefined) {
+    const anywhere = rules.flatMap((rule) => rule.effect === "allow" ? [] : [{ ...rule, environment: null }]);
     return decide(who, change, { ...facts, rules: anywhere });
   }
-  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, rules, lands: { environment: environment.id }, protected: environment.protected === true }));
-  if (first === undefined) return decide(who, change, { ...facts, rules });
   return rest.reduce((worst, each) => SEVERITY[each.effect] > SEVERITY[worst.effect] ? each : worst, first);
 });
 

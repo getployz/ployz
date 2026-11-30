@@ -139,4 +139,10 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("deny", "deploy", null, "agent")])).effect).toBe("deny");
   });
+
+  it("shows an Organization deny or ask over a built-in one, so a surface enforcing only the Organization's still sees it", () => {
+    const protectedAt = (rules: ReadonlyArray<OrganizationRule>) => ({ ...at(SHOP_PRODUCTION, rules), protected: true });
+    expect(decide(caller("member", "cli"), "deploy", protectedAt([rule("deny", "deploy", SHOP_PRODUCTION)])).rule.source).toBe("organization");
+    expect(decide(caller("member", "agent"), "deploy", protectedAt([rule("ask", "deploy")]))).toMatchObject({ effect: "ask", who: "protector", rule: { source: "organization" } });
+  });
 });
