@@ -775,6 +775,7 @@ async fn deploy_pulls_only_from_a_peer_that_holds_the_destinations_variant() {
     .await;
     crate::image::ensure_cluster_image(
         &client,
+        &crate::image::ImageHolders::default(),
         &destination.machine.id,
         image,
         ployz_core::PullPolicy::Never,
@@ -793,6 +794,7 @@ async fn deploy_pulls_only_from_a_peer_that_holds_the_destinations_variant() {
         .insert(complete.machine.id, store(&["linux/amd64", "linux/arm64"]));
     crate::image::ensure_cluster_image(
         &client,
+        &crate::image::ImageHolders::default(),
         &destination.machine.id,
         image,
         ployz_core::PullPolicy::Missing,
@@ -817,6 +819,7 @@ async fn deploy_pulls_only_from_a_peer_that_holds_the_destinations_variant() {
     // The destination now holds it, so a second Deploy step pulls nothing.
     crate::image::ensure_cluster_image(
         &client,
+        &crate::image::ImageHolders::default(),
         &destination.machine.id,
         image,
         ployz_core::PullPolicy::Missing,

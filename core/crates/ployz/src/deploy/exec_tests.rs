@@ -1556,6 +1556,7 @@ impl DeployOperations for Scripted {
         machine_id: &MachineId,
         _spec: &ResolvedServiceSpec,
         _auth: Option<ployz_core::SealedLogin>,
+        _holders: &crate::image::ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
         if let Some(delay) = self.pull_delays.get(machine_id) {
             delay().await;

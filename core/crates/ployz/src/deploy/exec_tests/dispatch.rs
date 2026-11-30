@@ -564,7 +564,9 @@ async fn a_private_image_is_pulled_with_its_services_credentials_only() {
     ];
     let logins = std::collections::BTreeMap::from([(private.name.clone(), auth.clone())]);
     for pull in super::pulls(&operations, &[]) {
-        pull.run(&client, &logins).await.unwrap();
+        pull.run(&client, &logins, &crate::image::ImageHolders::default())
+            .await
+            .unwrap();
     }
     server.abort();
     let sent = captured

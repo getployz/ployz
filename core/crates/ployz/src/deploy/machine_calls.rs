@@ -18,6 +18,7 @@ use ployz_core::{
 
 use super::approvals::Approvals;
 use super::progress::Progress;
+use crate::image::ImageHolders;
 
 mod set_each;
 mod transport;
@@ -180,12 +181,13 @@ pub(crate) trait DeployOperations: Session {
     ) -> Result<bool, RpcError>;
     /// Make the image `spec` runs present on `machine_id`, pulled as its policy
     /// asks with `auth`, before any Container changes, and answer what the Machine
-    /// reports of it.
+    /// reports of it. `holders` is shared by every pull of one Deploy.
     async fn ensure_image(
         &self,
         machine_id: &MachineId,
         spec: &ResolvedServiceSpec,
         auth: Option<SealedLogin>,
+        holders: &ImageHolders,
     ) -> Result<ImagePulled, RpcError>;
 }
 
@@ -502,9 +504,11 @@ impl DeployOperations for Client {
         machine_id: &MachineId,
         spec: &ResolvedServiceSpec,
         auth: Option<SealedLogin>,
+        holders: &ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
         crate::image::pull_cluster_image(
             self,
+            holders,
             machine_id,
             &spec.container.image,
             spec.container.pull_policy,
@@ -702,8 +706,11 @@ impl DeployOperations for Approved {
         machine_id: &MachineId,
         spec: &ResolvedServiceSpec,
         auth: Option<SealedLogin>,
+        holders: &ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
-        self.client.ensure_image(machine_id, spec, auth).await
+        self.client
+            .ensure_image(machine_id, spec, auth, holders)
+            .await
     }
 }
 
