@@ -301,14 +301,18 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
             }
             InstallAction::Install(request) => request,
         };
-        let outcome = ployzd::installer::install(
-            request,
-            std::env::var_os(ployz_core::RELEASE_DIR_ENV).map(PathBuf::from),
-            &args.data_dir,
-            &args.socket,
+        // `ployz` stages only its own release, which is this daemon's.
+        let release_dir = matches!(
+            &request.release,
+            MachineRelease::Exact(version) if version.to_string() == env!("CARGO_PKG_VERSION")
         )
-        .await
-        .map_err(io::Error::other)?;
+        .then(|| std::env::var_os(ployz_core::RELEASE_DIR_ENV))
+        .flatten()
+        .map(PathBuf::from);
+        let outcome =
+            ployzd::installer::install(request, release_dir, &args.data_dir, &args.socket)
+                .await
+                .map_err(io::Error::other)?;
         match outcome.readiness {
             Readiness::InstallationOnly => {
                 println!(
