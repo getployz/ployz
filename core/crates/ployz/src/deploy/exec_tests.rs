@@ -939,13 +939,16 @@ impl Scripted {
             let verdict = if stopped {
                 match self.next(Call::Restart(*machine_id, container_id)) {
                     Reply::Ok | Reply::Created(_) => None,
+                    Reply::OkAfter(delay) => {
+                        delay().await;
+                        None
+                    }
                     Reply::Settled(_, verdict) => Some(verdict),
                     Reply::Error(error) => return Err(error),
                     Reply::Pending => std::future::pending().await,
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
-                    | Reply::OkAfter(_)
                     | Reply::Observed(..)
                     | Reply::ObservedDoor(..)
                     | Reply::Refused(..) => {

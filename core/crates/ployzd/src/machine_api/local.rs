@@ -909,7 +909,7 @@ impl MachineRpc for MachineService {
             Ok(rows) => rows,
             Err(error) => return respond(cluster_store_error(error)),
         };
-        let membership = match self.local.route_membership().await {
+        let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
             Err(error) => return local_error(error),
         };
