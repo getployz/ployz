@@ -9,21 +9,41 @@ import { cn } from "#/lib/utils";
 import { buildInterrupted, missingDeployLogs, nodeStatusLabels, outcomeReason, shownNodeStatus, unstartedServices } from "#/modules/config-store/store-deployments";
 import { buildLogQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { buildLabel, rowLabel, rowLight, rowStopped, rowTiming, type OutcomeRunNode, type RunNode } from "#/modules/config-store/deployments/run-graph";
-import { RunTime, runNodeIcons, runNodeKinds } from "./RunCanvas";
+import { buildLabel, rowLabel, rowLight, rowStopped, rowTiming, type OutcomeRunNode, type RunNode, type RunTiming } from "#/modules/config-store/deployments/run-graph";
+import { BoxIcon, DatabaseIcon, FolderIcon, HammerIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
+import { RunningTime } from "#/components/relative-time";
+import { formatDuration } from "#/utils/relative-time";
+
+export const runNodeIcons = {
+  build: HammerIcon, service: BoxIcon, volume: DatabaseIcon, config: FolderIcon, untargeted: BoxIcon,
+} satisfies Record<RunNode["type"], LucideIcon>;
+export const runNodeKinds = {
+  build: "Build", service: "Service", volume: "Volume", config: "Config", untargeted: "Not in this environment",
+} satisfies Record<RunNode["type"], string>;
+
+/** How long a node ran, counting up while it runs. */
+export function RunTime({ timing }: { timing: RunTiming | undefined }) {
+  if (!timing) return null;
+  return (
+    <span className="shrink-0 text-muted-foreground tabular-nums">
+      {timing.finished === null ? <RunningTime from={new Date(timing.started * 1000)} /> : formatDuration(timing.finished - timing.started)}
+    </span>
+  );
+}
 
 /** The picked node: its status, each Server's row as reported, then its logs. */
-export function RunPanel({ deployment, node }: { deployment: DeploymentView; node: RunNode | undefined }) {
+export function RunPanel({ deployment, node, warnings }: { deployment: DeploymentView; node: RunNode | undefined; warnings?: readonly string[] }) {
   return (
     <aside aria-label="Run node" className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm @max-5xl:min-h-full @max-5xl:shrink-0 @5xl:w-md @5xl:shrink-0">
-      {node ? <RunNodeDetail key={node.id} deployment={deployment} node={node} /> : (
+      {node ? <RunNodeDetail key={node.id} deployment={deployment} node={node} warnings={warnings} /> : (
         <LogEmpty title="Nothing in this deployment" />
       )}
     </aside>
   );
 }
 
-function RunNodeDetail({ deployment, node }: { deployment: DeploymentView; node: RunNode }) {
+/** The picked node's status, the warnings about it, each Server's row, then its logs or build output. */
+export function RunNodeDetail({ deployment, node, warnings = [] }: { deployment: DeploymentView; node: RunNode; warnings?: readonly string[] }) {
   const Icon = runNodeIcons[node.type];
   const status = node.type === "build" ? buildLabel(node.build)
     : node.type === "untargeted" ? nodeStatusLabels[node.status]
@@ -42,6 +62,11 @@ function RunNodeDetail({ deployment, node }: { deployment: DeploymentView; node:
           <Icon aria-hidden />{runNodeKinds[node.type]}
           {node.type === "build" && node.build.commit ? ` · ${node.build.commit.slice(0, 7)}` : null}
         </p>
+        {warnings.map((warning) => (
+          <p key={warning} role="status" className="flex items-start gap-1.5 text-sm text-warning">
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{warning}.</span>
+          </p>
+        ))}
       </div>
       {node.type === "build" ? <BuildDetail deployment={deployment} build={node.build} />
         : node.type === "untargeted" ? <Rows rows={node.rows} className="min-h-0" />

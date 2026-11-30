@@ -6,7 +6,7 @@ import {
   buildInterrupted, showCancelling,
   changeGroups, deploymentWarningText, deploymentActions, deploymentByline, deploymentLight, deploymentStatusLabel, deploysLabel, missingDeployLogs, outcomeReason, waitingServices,
   deploymentLabel, freshRollback, nodeLight, nodeStatusLabels, reviewGroups, rollbackConfirm, shippedService, shownNodeStatus, shownValue,
-  uploadLabel, warnedService, deployWarningNotices,
+  uploadLabel, warnedService,
 } from "./store-deployments";
 
 // The grouping reads only the changes and each Service's id and source.
@@ -497,11 +497,10 @@ it("links a port warning to the Service by its runtime name, so a rename keeps t
   // The warned Service was web when it got its DNS name and is frontend now; another Service took the name web.
   const nodes = [node("frontend", "deployed"), node("web", "deployed")];
   const runtime_names = { frontend: "web", web: "web-2" };
-  expect(warnedService({ nodes, runtime_names }, mismatch)?.id).toBe("id-frontend");
+  expect(warnedService({ nodes, runtime_names }, mismatch.warning.service)?.id).toBe("id-frontend");
   // A Service that never changed name matches by its own name.
-  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, mismatch)?.id).toBe("id-web");
-  expect(warnedService({ nodes: [node("api", "deployed")], runtime_names: { api: "api" } }, mismatch)).toBeUndefined();
-  expect(warnedService({ nodes, runtime_names }, { service: "web", variable: "TOKEN" })).toBeUndefined();
+  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, mismatch.warning.service)?.id).toBe("id-web");
+  expect(warnedService({ nodes: [node("api", "deployed")], runtime_names: { api: "api" } }, mismatch.warning.service)).toBeUndefined();
 });
 
 it("names the Server a deployment couldn't check, and a copy it left running with the Engine's reason", () => {
@@ -515,8 +514,8 @@ it("names the Server a deployment couldn't check, and a copy it left running wit
   expect(deploymentWarningText({ warning: { type: "mixed_after_return", machine: "machine-3" } })).toBe(
     "If machine-3 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next full deploy",
   );
-  // Without a gap the Engine doesn't claim the Server matters to this Deploy.
-  expect(deploymentWarningText({ warning: { type: "observation_omitted", kind: "container", machine_id } })).toBe("The deployment found something to check");
+  // Without a gap the Engine doesn't claim the Server matters to this Deploy, but the finding still shows.
+  expect(deploymentWarningText({ warning: { type: "observation_omitted", kind: "container", machine_id } })).toBe(`${machine_id} didn't finish listing its containers`);
   const left = (machine: string, reason: string, container = "d") => ({
     warning: { type: "left_running" as const, service: "cl-production/stray2", container_id: container.repeat(64) as ContainerId, machine, reason },
   });
@@ -526,59 +525,9 @@ it("names the Server a deployment couldn't check, and a copy it left running wit
   // A reason that doesn't name the Server still says where the copy runs.
   expect(deploymentWarningText(left("machine-2", "the Deploy failed."), "web"))
     .toBe("web copy dddddddddddd left running on machine-2 (the Deploy failed). The next full deploy cleans it up");
-  // Copies on two Servers, or two on one, each keep their line.
-  const notices = deployWarningNotices({
-    nodes: [], runtime_names: {}, preview: null,
-    warnings: [left("machine-1", "interrupted"), left("machine-2", "interrupted"), left("machine-2", "interrupted", "e")],
-  });
-  expect(notices).toHaveLength(3);
   // A Service not in this deployment has no node; one in it is found by its runtime name.
-  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, unreached)).toBeUndefined();
-  expect(warnedService({ nodes: [node("extra", "deployed")], runtime_names: { extra: "stray2" } }, unreached)?.id).toBe("id-extra");
-});
-
-it("lists each Server the plan couldn't check, then each run finding, once, and asks for a port only on a port mismatch", () => {
-  const machine_id = "c".repeat(32) as MachineId;
-  const gap = (kind: "container" | "volume") => ({ type: "observation_omitted" as const, gap: { machine_name: "machine-3", reason: "down" as const }, kind, machine_id });
-  const mismatch = { warning: { type: "image_port_mismatch" as const, service: "web", service_id: "f".repeat(32) as ServiceId, image: "nginx", machines: [], exposed: [80], routed: [8080] } };
-  // The planner keeps its gaps on the Deploy Preview; a preview warning without a gap adds no line.
-  const preview = asTestDouble<NonNullable<DeploymentView["preview"]>>()({
-    warnings: [
-      gap("container"), gap("volume"), { type: "mixed_after_return", machine: "machine-3" },
-      { type: "unbudgeted_disk_usage" }, { type: "observation_omitted", kind: "container", machine_id },
-    ],
-  });
-  // The run repeats the plan's restart note, which shows once; a copy left by a renamed Service reads its current name.
-  const left = {
-    warning: {
-      type: "left_running" as const, service: "shop-production/stray2", container_id: "d".repeat(64) as ContainerId, machine: "machine-3", reason: "interrupted",
-    },
-  };
-  const notices = deployWarningNotices({
-    nodes: [node("web", "deployed"), node("extra", "deployed")], runtime_names: { web: "web", extra: "stray2" }, preview,
-    warnings: [mismatch, { warning: { type: "mixed_after_return", machine: "machine-3" } }, left, { service: "web", variable: "TOKEN" }],
-  });
-  expect(notices.map(({ text, port, node }) => [text, port, node?.id])).toEqual([
-    ["machine-3 is down, so this deployment couldn't check it", false, undefined],
-    [expect.stringMatching(/^If machine-3 restarts /), false, undefined],
-    ["web's image nginx exposes 80; its domains send to 8080", true, "id-web"],
-    ["extra copy dddddddddddd left running on machine-3 (interrupted). The next full deploy cleans it up", false, "id-extra"],
-  ]);
-  expect(deployWarningNotices({ nodes: [], runtime_names: {}, preview: null, warnings: [] })).toEqual([]);
-});
-
-it("lists the replicas a Service has waiting, under the Service", () => {
-  const preview = asTestDouble<NonNullable<DeploymentView["preview"]>>()({
-    warnings: [], waiting: [
-      { service: "web", regions: { syd: { waiting: 2, outdated: 0 } }, error: { code: "conflict", message: "no Server in syd", details: {} } },
-      { service: "api", regions: { lhr: { waiting: 1, outdated: 0 }, syd: { waiting: 0, outdated: 1 } }, error: { code: "conflict", message: "no Server in lhr; syd-1 takes no services", details: {} } },
-    ],
-  });
-  const notices = deployWarningNotices({ nodes: [node("web", "deployed")], runtime_names: { web: "web" }, preview, warnings: [] });
-  expect(notices.map(({ text, port, node }) => [text, port, node?.id])).toEqual([
-    ["web: 2 replicas waiting, no Server in syd", false, "id-web"],
-    ["api: 1 replica waiting and 1 still on the old version, no Server in lhr; syd-1 takes no services", false, undefined],
-  ]);
+  expect(warnedService({ nodes: [node("web", "deployed")], runtime_names: { web: "web" } }, unreached.warning.service)).toBeUndefined();
+  expect(warnedService({ nodes: [node("extra", "deployed")], runtime_names: { extra: "stray2" } }, unreached.warning.service)?.id).toBe("id-extra");
 });
 
 it("shows a Cancel at once as Cancelling while the Deployment runs or waits, and leaves an ended one alone", () => {
