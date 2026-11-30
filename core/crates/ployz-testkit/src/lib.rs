@@ -1152,6 +1152,35 @@ async fn enroll(
     }
 }
 
+/// The certificate file, as Caddy names it, that an Ingress Proxy `config` serves `hostname`
+/// with, when its HTTPS listener pins one.
+#[must_use]
+pub fn pinned_certificate(config: &str, hostname: &str) -> Option<String> {
+    let config: serde_json::Value = serde_json::from_str(config).ok()?;
+    let tag = config
+        .pointer("/apps/http/servers")?
+        .as_object()?
+        .values()
+        .filter_map(|server| server.get("tls_connection_policies")?.as_array())
+        .flatten()
+        .find(|policy| {
+            policy
+                .pointer("/match/sni/0")
+                .and_then(serde_json::Value::as_str)
+                == Some(hostname)
+        })?
+        .pointer("/certificate_selection/any_tag/0")?
+        .clone();
+    config
+        .pointer("/apps/tls/certificates/load_files")?
+        .as_array()?
+        .iter()
+        .find(|file| file.pointer("/tags/0") == Some(&tag))?
+        .get("certificate")?
+        .as_str()
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1267,33 +1296,4 @@ mod tests {
             Err(TestkitError::InvalidClusterName(name)) if name == "has space"
         ));
     }
-}
-
-/// The certificate file, as Caddy names it, that an Ingress Proxy `config` serves `hostname`
-/// with, when its HTTPS listener pins one.
-#[must_use]
-pub fn pinned_certificate(config: &str, hostname: &str) -> Option<String> {
-    let config: serde_json::Value = serde_json::from_str(config).ok()?;
-    let tag = config
-        .pointer("/apps/http/servers")?
-        .as_object()?
-        .values()
-        .filter_map(|server| server.get("tls_connection_policies")?.as_array())
-        .flatten()
-        .find(|policy| {
-            policy
-                .pointer("/match/sni/0")
-                .and_then(serde_json::Value::as_str)
-                == Some(hostname)
-        })?
-        .pointer("/certificate_selection/any_tag/0")?
-        .clone();
-    config
-        .pointer("/apps/tls/certificates/load_files")?
-        .as_array()?
-        .iter()
-        .find(|file| file.pointer("/tags/0") == Some(&tag))?
-        .get("certificate")?
-        .as_str()
-        .map(str::to_owned)
 }
