@@ -18,23 +18,23 @@ ployz permissions --as agent --project shop --env production
 
 ```text
 An agent acting as you, as owner, in shop/production (Protected):
-EFFECT               ACTION                  PLACE                                                  SOURCE
-✔ allow              changes:deploy          -                                                      built-in (role:changes:deploy)
-✔ allow              servers:remove          -                                                      built-in (role:servers:remove)
+EFFECT                      ACTION                 PLACE   SOURCE
+✔ allow                     changes:deploy         -       built-in (role:changes:deploy)
+✔ allow                     servers:remove         -       built-in (role:servers:remove)
 ...
-ask                  deploy                  -                                                      built-in (agent:deploy)
-✘ deny               remove                  a Protected Environment, or a Project that holds one   built-in (protected:remove)
-ask if it destroys   server.drain            -                                                      built-in (agent:operation)
-...
+allow; ask if it destroys   save                   -       built-in (change:default; agent:store if it destroys)
+ask                         deploy                 -       built-in (agent:deploy)
+allow; ask if it destroys   shut_down              -       built-in (change:default; agent:store if it destroys)
 ```
 
 Without `--env`, it answers for the organization. Add `--project` when several projects have an
-environment by that name. An effect that reads **ask if it destroys** holds only when the change
-removes or interrupts something, such as a deploy that drops a service.
+environment by that name. A change that gets a different answer when it destroys something, such
+as a deploy that drops a service, shows both: **allow; ask if it destroys**.
 
-Server, volume and service operations, such as a drain or a restart, aren't listed. Whether one
-asks first depends on what it would change, so Ployz answers when you run it. The permission each
-needs, such as `servers:operate` or `services:control`, is listed.
+Some actions aren't listed, because the answer depends on what they'd change, so Ployz answers
+when you run them: server, volume and service operations such as a drain or a restart, removing
+an environment or project, and cancelling a deploy. The permission each needs, such as
+`servers:operate` or `environment:delete`, is listed.
 
 Check one action before you run it, the way a script would:
 
@@ -43,7 +43,9 @@ ployz permissions check deploy --env production
 ```
 
 It exits 0 when the action is allowed, 4 when it asks someone first, and 3 when it's refused, and
-prints the rule either way. `--json` prints Cloud's answer as it came.
+prints the rule either way. It answers for a change that destroys nothing and notes what a
+destructive one gets. Add `--destroys` to answer for that instead. `--json` prints Cloud's answer
+as it came.
 
 See what someone else gets with `--as`:
 

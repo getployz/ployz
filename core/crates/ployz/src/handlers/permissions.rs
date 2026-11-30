@@ -8,7 +8,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
 use super::{Error, account::in_cloud, leaf_matches};
-use crate::cli::{positional, value};
+use crate::cli::{positional, switch, value};
 use crate::cloud;
 use crate::ui::{self, Cell, Table, Tone};
 
@@ -48,6 +48,7 @@ pub(super) fn check_command(command: Command) -> Command {
     command
         .about("Answer one action without running it: exit 0 when allowed, 4 when it asks first, 3 when refused")
         .arg(positional("action", true).help("An action from ployz permissions, e.g. deploy or servers:remove"))
+        .arg(switch("destroys", None).help("Answer for a change that destroys something, such as a deploy that drops a service"))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -92,23 +93,24 @@ impl Effect {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum When {
-    Always,
-    Destroys,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
 enum Answerer {
     Person,
     Protector,
 }
 
+/// What an action gets, when it destroys nothing.
 #[derive(Deserialize, Serialize)]
 struct Effective {
     action: String,
+    #[serde(flatten)]
+    outcome: Outcome,
+    /// What it gets when it destroys something, when that differs.
+    destroying: Option<Outcome>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Outcome {
     effect: Effect,
-    when: When,
     answers: Option<Answerer>,
     reason: Option<String>,
     rule: Rule,
@@ -140,18 +142,41 @@ fn ask(root: &ArgMatches, action: Option<&str>) -> Result<Answer, Error> {
     })
 }
 
-/// What the effect reads as: an ask or refusal that holds only when the action destroys something says so.
+/// The effect, then what changes when the action destroys something.
 fn effect(rule: &Effective) -> Cell {
-    let tone = match rule.effect {
+    let tone = |outcome: &Outcome| match outcome.effect {
         Effect::Allow => Tone::Good,
         Effect::Deny => Tone::Bad,
         Effect::Ask => Tone::Change,
     };
-    let shown = match rule.when {
-        When::Destroys => format!("{} if it destroys", rule.effect.as_str()),
-        When::Always => rule.effect.as_str().to_owned(),
+    match &rule.destroying {
+        None => Cell::status(rule.outcome.effect.as_str(), tone(&rule.outcome)),
+        Some(destroying) => Cell::status(
+            format!(
+                "{}; {} if it destroys",
+                rule.outcome.effect.as_str(),
+                destroying.effect.as_str()
+            ),
+            tone(destroying),
+        ),
+    }
+}
+
+/// One sentence for `outcome`, and its rule.
+fn said(action: &str, outcome: &Outcome, when: &str) -> String {
+    let asks = match outcome.answers {
+        Some(Answerer::Protector) => " someone who can protect the Environment",
+        Some(Answerer::Person) | None => " a person",
     };
-    Cell::status(shown, tone)
+    let effect = match outcome.effect {
+        Effect::Allow => "is allowed".to_owned(),
+        Effect::Deny => "is refused".to_owned(),
+        Effect::Ask => format!("asks{asks} first"),
+    };
+    format!(
+        "{action} {effect}{when}. Rule: {} ({}).",
+        outcome.rule.id, outcome.rule.source
+    )
 }
 
 fn heading(answer: &Answer) -> String {
@@ -178,8 +203,14 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
         table.row([
             effect(rule),
             Cell::from(&rule.action),
-            Cell::from(rule.rule.place.as_deref().unwrap_or("")),
-            Cell::from(format!("{} ({})", rule.rule.source, rule.rule.id)),
+            Cell::from(rule.outcome.rule.place.as_deref().unwrap_or("")),
+            Cell::from(match &rule.destroying {
+                None => format!("{} ({})", rule.outcome.rule.source, rule.outcome.rule.id),
+                Some(destroying) => format!(
+                    "{} ({}; {} if it destroys)",
+                    rule.outcome.rule.source, rule.outcome.rule.id, destroying.rule.id
+                ),
+            }),
         ]);
     }
     ui::finish(&answer, || {
@@ -189,41 +220,39 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
 }
 
 pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
-    let action = leaf_matches(root)
+    let matches = leaf_matches(root);
+    let action = matches
         .get_one::<String>("action")
         .expect("action is required");
+    let destroys = matches.get_flag("destroys");
     let answer = ask(root, Some(action))?;
     let Some(rule) = answer.rules.first() else {
         return Err(Error::usage("Cloud answered no rule for that action"));
     };
-    let code = match rule.effect {
+    let (answered, other) = match (&rule.destroying, destroys) {
+        (Some(destroying), true) => (
+            destroying,
+            Some((&rule.outcome, " when it destroys nothing")),
+        ),
+        (Some(destroying), false) => (
+            &rule.outcome,
+            Some((destroying, " when it destroys something")),
+        ),
+        (None, _) => (&rule.outcome, None),
+    };
+    let code = match answered.effect {
         Effect::Allow => None,
         Effect::Deny => Some(REFUSED_EXIT),
         Effect::Ask => Some(ASKS_EXIT),
     };
-    let asks = match rule.answers {
-        Some(Answerer::Protector) => " someone who can protect the Environment",
-        Some(Answerer::Person) => " a person",
-        None => "",
-    };
     ui::finish(&answer, || {
-        let said = match rule.effect {
-            Effect::Allow => format!("{} is allowed", rule.action),
-            Effect::Deny => format!("{} is refused", rule.action),
-            Effect::Ask => format!("{} asks{asks} first", rule.action),
-        };
-        let when = match rule.when {
-            When::Destroys => " when it destroys something",
-            When::Always => "",
-        };
         let mut stdout = ui::stdout();
-        let _ = writeln!(
-            stdout,
-            "{said}{when}. Rule: {} ({}).",
-            rule.rule.id, rule.rule.source
-        );
-        if let Some(reason) = &rule.reason {
+        let _ = writeln!(stdout, "{}", said(&rule.action, answered, ""));
+        if let Some(reason) = &answered.reason {
             let _ = writeln!(stdout, "{reason}");
+        }
+        if let Some((outcome, when)) = other {
+            ui::note(said(&rule.action, outcome, when));
         }
     })?;
     code.map_or(Ok(()), |code| Err(Error::exit(code)))

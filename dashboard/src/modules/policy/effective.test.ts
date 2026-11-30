@@ -14,17 +14,17 @@ const at = (environment: string, isProtected = false): Where => ({ lands: { envi
 describe("effective", () => {
   it("lets a Deploy token deploy only in its Environment, and refuses one that destroys something", () => {
     const deploy = token({ preset: "deploy", environmentId: STAGING });
-    expect(effective(deploy, "deploy", at(STAGING))).toMatchObject({ effect: "deny", when: "destroys", rule: { id: "token:grant" } });
-    expect(effective(deploy, "deploy", at(PRODUCTION))).toMatchObject({ effect: "deny", when: "always", rule: { id: "token:environment" } });
+    expect(effective(deploy, "deploy", at(STAGING))).toMatchObject({ effect: "allow", destroying: { effect: "deny", rule: { id: "token:grant" } } });
+    expect(effective(deploy, "deploy", at(PRODUCTION))).toMatchObject({ effect: "deny", destroying: null, rule: { id: "token:environment" } });
   });
 
   it("refuses a read-only token's save, which the Store refuses", () => {
-    expect(effective(token({ preset: "read" }), "save", at(STAGING))).toMatchObject({ effect: "deny", when: "always" });
+    expect(effective(token({ preset: "read" }), "save", at(STAGING))).toMatchObject({ effect: "deny", destroying: null });
   });
 
   it("says an agent's save asks only when it destroys something", () => {
-    expect(effective(person("admin", "agent"), "save", at(STAGING))).toMatchObject({ effect: "ask", when: "destroys", answers: "person" });
-    expect(effective(person("admin"), "save", at(STAGING))).toMatchObject({ effect: "allow", when: "always" });
+    expect(effective(person("admin", "agent"), "save", at(STAGING))).toMatchObject({ effect: "allow", destroying: { effect: "ask", answers: "person" } });
+    expect(effective(person("admin"), "save", at(STAGING))).toMatchObject({ effect: "allow", destroying: null });
   });
 
   it("asks someone who can protect it for a member's deploy to a Protected Environment", () => {
@@ -32,8 +32,8 @@ describe("effective", () => {
     expect(effective(person("admin"), "deploy", at(PRODUCTION, true))).toMatchObject({ effect: "allow" });
   });
 
-  it("refuses a member's removal of an Environment, which needs environment:delete", () => {
-    expect(effective(person("member"), "remove", at(STAGING))).toMatchObject({ effect: "deny", rule: { id: "role:environment:delete" } });
-    expect(effective(person("admin"), "remove", at(STAGING))).toMatchObject({ effect: "allow" });
+  it("keeps an agent's ask for a harmless deploy beside the refusal of a destructive one", () => {
+    const agentDeploy: Who = { ...token({ preset: "deploy", environmentId: STAGING }), via: "agent" };
+    expect(effective(agentDeploy, "deploy", at(STAGING))).toMatchObject({ effect: "ask", destroying: { effect: "deny", rule: { id: "token:grant" } } });
   });
 });
