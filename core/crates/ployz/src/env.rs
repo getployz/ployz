@@ -1,5 +1,7 @@
 //! The environment variables Ployz reads, and the one parser of a test-mode duration.
 
+/// `deploy --approve`: `link` waits on a link a person approves when the deploy needs their yes.
+pub const APPROVE: &str = "PLOYZ_APPROVE";
 pub const AUTO_CONFIRM: &str = "PLOYZ_AUTO_CONFIRM";
 pub const BUILD_GRANT: &str = "PLOYZ_BUILD_GRANT";
 pub const CLOUD_URL: &str = "PLOYZ_CLOUD_URL";

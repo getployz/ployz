@@ -222,6 +222,31 @@ fn phase_and_detail_changes_are_preserved_and_restart_quiet_period() {
     assert!(!text.contains("still waiting:"));
 }
 
+/// `--json` streams one event per row whose phase changes, in the words the plain lines
+/// use, and none for a snapshot that changed only its timing.
+#[test]
+fn a_json_event_streams_each_phase_change_once() {
+    let waiting = frame(State::Running(RowPhase::WaitingForHealth));
+    let first = phases(None, &waiting);
+    assert_eq!(
+        first,
+        [(
+            "service",
+            serde_json::json!({ "service": "web", "server": "alpha", "phase": "waiting for health" })
+        )]
+    );
+    let mut timed = waiting.clone();
+    timed.rows.first_mut().unwrap().timing = Timing::Finished(Duration::from_secs(3));
+    assert!(phases(Some(&waiting), &timed).is_empty());
+    let mut done = waiting.clone();
+    done.rows.first_mut().unwrap().state = State::Completed;
+    let completed = phases(Some(&timed), &done);
+    let [(_, event)] = completed.as_slice() else {
+        panic!("one event per changed row: {completed:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("completed")));
+}
+
 #[test]
 fn replacement_run_resets_row_deduplication() {
     let initial = frame(State::Pending);

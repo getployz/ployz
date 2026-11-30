@@ -386,6 +386,29 @@ fn review_version(version: &str) -> Result<String, &'static str> {
 const MALFORMED_VERSION: &str =
     "Use the version ployz diff --json or a refusal gave, such as 3:1:0.1";
 
+/// `--approve link`, or `PLOYZ_APPROVE=link`: a deploy that needs a person's yes waits on a
+/// link they approve instead of refusing.
+pub(crate) fn approve() -> Arg {
+    value("approve", None)
+        .env(env::APPROVE)
+        .value_name("HOW")
+        .value_parser(["link", "none"])
+        .default_value("none")
+        .help(
+            "When this deploy needs a person's yes: link prints a link they approve and waits, \
+             then deploys; none refuses",
+        )
+}
+
+/// Whether a deploy waits on a link a person approves: `--approve link`.
+pub(crate) fn approves_by_link(matches: &clap::ArgMatches) -> bool {
+    matches
+        .try_get_one::<String>("approve")
+        .ok()
+        .flatten()
+        .is_some_and(|how| how == "link")
+}
+
 /// `--approval DIGEST`, which older scripts pass after Cloud asked: it means `--yes` for
 /// one more release, and Cloud ignores the digest.
 pub(crate) fn approval() -> Arg {

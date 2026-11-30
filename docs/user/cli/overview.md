@@ -311,18 +311,30 @@ On a computer with no device key or `PLOYZ_KEY`, `deploy` and `up` print a link 
 need a passkey to run the deploy:
 
 ```text
-Approve this deploy at https://ployz.dev/cloud/acme/approve/6f1c2b9e-…
-Waiting for approval… approved.
+Waiting until 09:20 for a person to approve this deploy:
+  https://ployz.dev/cloud/acme/approve/6f1c2b9e-…
+Approved.
 ```
 
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, when a coding agent runs it or
-`PLOYZ_NO_PROMPT=1` is set, or on a computer that has a device key or `PLOYZ_KEY`, it returns the
-link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
-kept for a day, so approving it after that deploys nothing. See
-[Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it or
+`PLOYZ_NO_PROMPT=1` is set, it returns the link at once, and `--json` also gives the
+`proposal_id`. An upload from `ployz up` is kept for a day, so approving it after that deploys
+nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+
+### Wait for a person's yes
+
+A deploy that needs a person's yes and has no terminal to ask in refuses, and names
+`--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set once for
+a script or agent, it prints a link, waits up to 10 minutes for a person to approve it with their
+passkey, then follows the deploy, even with `--json`. This also works with a device key or
+`PLOYZ_KEY`, for a deploy the key can't sign alone.
+
+```sh
+PLOYZ_APPROVE=link ployz deploy --json
+```
 
 ## Deploy a directory
 
@@ -576,7 +588,26 @@ fails with `Too many failed sign-ins from this address. Try again in 55 minutes.
 and fix what keeps failing first, such as a script that still sends a revoked token.
 
 Add `--json` to any command to get one JSON object instead of text. A stream, such as `ployz logs`,
-prints JSON Lines instead: one object per line. If the command fails before it prints anything,
+prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
+`ployz server add` print events as they happen, one per line, and end with the same result
+object as the last line:
+
+```text
+{"event":"approval","at":"…","state":"waiting","id":"…","url":"https://…","until":"2026-11-30T09:20:00Z"}
+{"event":"approval","at":"…","state":"approved","id":"…"}
+{"event":"deployment","at":"…","state":"started","id":"…","number":42}
+{"event":"plan","at":"…","deployment":"…","environment":"shop/production","nodes":[{"type":"service","id":"…","name":"web"}]}
+{"event":"service","at":"…","service":"web","server":"fra-1","phase":"booting","deployment":"…"}
+{"event":"service","at":"…","service":"web","phase":"switched 2/2","deployment":"…"}
+{"id":"…","number":42,"status":"applied",…}
+```
+
+`plan` comes once for each deployment it follows, and lists what that deployment ships. `approval` comes only while a deploy waits on a link,
+and ends `approved`, `denied` (with the `reason` given), `timed_out` or `stopped`. `service` and
+`node` events use the words the progress lines on stderr use. `server add` sends `phase` events
+instead: `installing`, `enrolling`, `storage`, `joining` and `publishing`. Read the last line for
+the result. Without `--json`, when stderr isn't a terminal, the same progress prints one line at a
+time and nothing is redrawn. If the command fails before it prints anything,
 that object is `{"error": {...}}`. A stream that fails after it printed names the failure on stderr
 and exits with code 3. Its `cause` lists every underlying error, outermost first, and
 `details` holds the next command to run when there is one. When a Ployz Cloud command such as

@@ -170,7 +170,7 @@ fn an_approval_denied_when_its_deploy_couldn_t_start_ends_with_the_denial() {
 }
 
 #[test]
-fn json_detach_or_a_keyed_cli_gets_cloud_s_answer_without_following_it() {
+fn json_or_detach_without_approve_link_gets_cloud_s_answer_without_following_it() {
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&reads);
     let cloud = fake_cloud(move |_, _| {
@@ -180,12 +180,13 @@ fn json_detach_or_a_keyed_cli_gets_cloud_s_answer_without_following_it() {
     let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
     let id = DeploymentId::parse(mint()).unwrap();
-    for (json, detach, keyed) in [
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-    ] {
-        let approval = Approval::of(json, detach, keyed);
+    for (unwatched, detach) in [(true, false), (false, true)] {
+        assert_eq!(
+            Approval::of(true, unwatched, detach),
+            Approval::Waits,
+            "--approve link waits whatever the output mode"
+        );
+        let approval = Approval::of(false, unwatched, detach);
         let Err(StoreCallError::Stopped(failure)) =
             admitted(&store, link_answer(&cloud), &id, approval)
         else {
@@ -301,7 +302,7 @@ async fn losing_cloud_after_the_approval_says_it_was_approved_with_the_link() {
 }
 
 #[test]
-fn a_keyed_up_that_cloud_answers_with_a_link_returns_it_without_waiting() {
+fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
     let config = tempfile::tempdir().unwrap();
     let config = config.path().join("config.toml");
     crate::device::key::store(
@@ -330,7 +331,14 @@ fn a_keyed_up_that_cloud_answers_with_a_link_returns_it_without_waiting() {
         (409, json!({ "error": refused }))
     });
     let root = crate::cli::command()
-        .try_get_matches_from(["ployz", "--ployz-config", config.to_str().unwrap(), "up"])
+        .try_get_matches_from([
+            "ployz",
+            "--ployz-config",
+            config.to_str().unwrap(),
+            "up",
+            "--approve",
+            "link",
+        ])
         .unwrap();
     let matches = crate::cli::leaf_matches(&root);
     let store = cloud_store(&cloud, matches);
@@ -343,16 +351,16 @@ fn a_keyed_up_that_cloud_answers_with_a_link_returns_it_without_waiting() {
         message: None,
         no_prune: false,
     };
+    let _json = crate::ui::test_mode(true);
     let Err(failure) = super::super::upload_and_ship(matches, &store, request, None) else {
-        panic!("a link admitted a Deployment");
+        panic!("a denied link admitted a Deployment");
     };
     assert_eq!(
         reads.load(Ordering::SeqCst),
-        0,
-        "a keyed CLI followed the link"
+        1,
+        "a keyed CLI under --approve link and --json follows the link"
     );
-    let details = failure.json().get("details").cloned().unwrap_or_default();
-    assert_eq!(details.get("proposal_id"), Some(&json!(PROPOSAL)));
+    assert_eq!(failure.to_string(), "Denied. Nothing deployed.");
 }
 
 #[test]

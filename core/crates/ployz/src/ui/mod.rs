@@ -24,7 +24,7 @@ pub use mode::{Mode, Surroundings, mode};
 pub(crate) use prompt::{can_prompt, confirm, confirm_name, input, secret, select};
 pub use result::json;
 pub(crate) use result::{
-    Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, fields, finish,
+    Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, event, fields, finish,
     finish_fanout, hint, interactive, list, note, note_inline, printed, record, record_warning,
     rows, show, stream, unanswered, warn, write_fields,
 };
@@ -159,6 +159,7 @@ fn clicolor_force() -> bool {
 pub fn init(json: bool, color: Color) {
     let mode = Mode::resolve(Surroundings::of_process(json));
     mode::set(mode);
+    result::reset_stream();
     color.apply(mode);
 }
 
