@@ -88,7 +88,9 @@ export const changeDecision = Effect.fn("Policy.changeDecision")(function* (orga
     const anywhere = rules.flatMap((rule) => rule.effect === "allow" ? [] : [{ ...rule, environment: null }]);
     return decide(who, change, { ...facts, rules: anywhere });
   }
-  return rest.reduce((worst, each) => SEVERITY[each.effect] > SEVERITY[worst.effect] ? each : worst, first);
+  // On equal effect the Organization's rule wins, so a built-in deny in one Environment never hides its deny in another.
+  const weight = (decision: Decision) => SEVERITY[decision.effect] * 2 + (decision.rule.source === "organization" ? 1 : 0);
+  return rest.reduce((worst, each) => weight(each) > weight(worst) ? each : worst, first);
 });
 
 /** The refusal an Organization rule's deny answers, or null when no Organization rule refuses. */
