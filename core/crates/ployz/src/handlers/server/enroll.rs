@@ -220,6 +220,7 @@ where
     Install: Fn(Installation) -> InstallFuture,
     InstallFuture: Future<Output = Result<(), Error>>,
 {
+    let streamed = std::cell::Cell::new(None);
     let enrollment = crate::enrollment::cloud::Enrollment {
         plan,
         token,
@@ -228,6 +229,9 @@ where
         progress: &|stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
+            }
+            if streamed.replace(Some(stage)) != Some(stage) {
+                crate::ui::event("phase", json!({ "phase": stage.as_str() }));
             }
         },
     };
