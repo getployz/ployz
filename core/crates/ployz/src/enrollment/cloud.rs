@@ -187,11 +187,6 @@ where
             {
                 let config = plan.reach().config();
                 if device::key::load(&device::key::path(&config))?.is_some() {
-                    let mut entry = plan
-                        .reach()
-                        .entry()
-                        .instrument(crate::trace::phase("entry.connect"))
-                        .await?;
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
                         join_confirmation: None,
@@ -207,18 +202,50 @@ where
                         capabilities: Vec::new(),
                         first_key: None,
                     };
-                    // This join's pin is this computer's Device alone, whatever the route.
-                    let from = if crate::sealing_pin::SealTo::direct(&entry) {
-                        JoinEntry::Chosen {
-                            pins_its_devices: false,
+                    // The join waits on the Server Cloud's Register reached. The one entry Cloud
+                    // hands over is usually it; when it holds no such join, every Server is asked.
+                    let mut signed = false;
+                    for every in [false, true] {
+                        let mut entry = if every {
+                            plan.reach()
+                                .any_entry()
+                                .instrument(crate::trace::phase("entry.connect"))
+                                .await?
+                        } else {
+                            match plan
+                                .reach()
+                                .entry()
+                                .instrument(crate::trace::phase("entry.connect"))
+                                .await
+                            {
+                                Ok(entry) => entry,
+                                // An entry Cloud handed over that doesn't answer leaves the others.
+                                Err(error)
+                                    if error.connect_error().is_some()
+                                        || error.connect_failure().is_some() =>
+                                {
+                                    continue;
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        };
+                        // This join's pin is this computer's Device alone, whatever the route.
+                        let from = if crate::sealing_pin::SealTo::direct(&entry) {
+                            JoinEntry::Chosen {
+                                pins_its_devices: false,
+                            }
+                        } else {
+                            JoinEntry::relayed(&config).await?
+                        };
+                        if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                            .instrument(crate::trace::phase("approve"))
+                            .await?
+                        {
+                            signed = true;
+                            break;
                         }
-                    } else {
-                        JoinEntry::relayed(&config).await?
-                    };
-                    if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                        .instrument(crate::trace::phase("approve"))
-                        .await?
-                    {
+                    }
+                    if signed {
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))
                             .await?
