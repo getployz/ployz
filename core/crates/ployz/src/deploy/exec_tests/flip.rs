@@ -1372,6 +1372,7 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
         &cancel,
         Some(events),
         Some(commit),
+        super::super::test_start(),
     );
     let decide = async {
         while let Some(event) = rx.recv().await {
@@ -1905,6 +1906,23 @@ async fn execute_groups_reported<C: MachineOperations>(
     reported(&plan, client, &CancellationToken::new()).await
 }
 
+/// A plan whose listing left `gaps` unanswered while they read Up, so their proxies
+/// ack nothing.
+fn gapped(
+    plan: &[DeployOperation],
+    groups: Vec<crate::deploy::schedule::ServiceGroup>,
+    named: &[MachineId],
+    gaps: &[MachineId],
+) -> crate::deploy::DeployPlan {
+    crate::deploy::DeployPlan::for_execution_test_with_groups(
+        plan.to_vec(),
+        test_namespace(),
+        groups,
+    )
+    .with_machine_names(named)
+    .with_acks_unwritten(gaps)
+}
+
 async fn reported<C: MachineOperations>(
     plan: &crate::deploy::DeployPlan,
     client: &C,
@@ -2005,9 +2023,13 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     .with_copy(&machine, &old, CopyRotation::In);
     let began = tokio::time::Instant::now();
 
-    let (outcome, warnings) = execute_reported(
-        &plan,
-        &[machine, undialed],
+    let (outcome, warnings) = reported(
+        &gapped(
+            &plan,
+            crate::deploy::planning::test_groups(&plan),
+            &[machine, undialed],
+            &[undialed],
+        ),
         &client,
         &CancellationToken::new(),
     )
@@ -2033,7 +2055,6 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     assert_eq!(
         warnings,
         [
-            "Could not fully observe containers on Server machine-2: tcp connect error".to_owned(),
             left_running(&old, "machine-1", "proxy on machine-2 did not confirm"),
             mixed_after_return("machine-2"),
         ]
@@ -2069,8 +2090,12 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_the_rollout_would_remove
     let groups = crate::deploy::planning::test_groups(&plan);
     let began = tokio::time::Instant::now();
 
-    let (outcome, warnings) =
-        execute_groups_reported(&plan, groups, &[machine, undialed], &client).await;
+    let (outcome, warnings) = reported(
+        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(began.elapsed() < cleanup::ACK_WAIT);
     assert!(
@@ -2120,7 +2145,12 @@ async fn an_undialed_servers_proxy_keeps_a_surplus_copy_already_out() {
     let groups = crate::deploy::planning::test_groups(&plan);
     let began = tokio::time::Instant::now();
 
-    let (outcome, _) = execute_groups_reported(&plan, groups, &[machine, undialed], &client).await;
+    let (outcome, _) = reported(
+        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(began.elapsed() < cleanup::ACK_WAIT);
     assert!(
@@ -2169,8 +2199,17 @@ async fn an_undialed_servers_proxy_keeps_a_copy_an_earlier_gapped_deploy_left() 
     );
     let began = tokio::time::Instant::now();
 
-    let (outcome, warnings) =
-        execute_groups_reported(&plan, scale_down_groups(), &[machine, undialed], &client).await;
+    let (outcome, warnings) = reported(
+        &gapped(
+            &plan,
+            scale_down_groups(),
+            &[machine, undialed],
+            &[undialed],
+        ),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(began.elapsed() < cleanup::ACK_WAIT);
     assert!(
@@ -2185,7 +2224,6 @@ async fn an_undialed_servers_proxy_keeps_a_copy_an_earlier_gapped_deploy_left() 
     assert_eq!(
         warnings,
         [
-            "Could not fully observe containers on Server machine-2: tcp connect error".to_owned(),
             left_running(
                 &container('a'),
                 "machine-1",
@@ -2240,8 +2278,12 @@ async fn an_undialed_servers_proxy_lets_the_copies_it_never_routed_go_at_the_swi
     let groups = crate::deploy::planning::test_groups(&plan);
     let began = tokio::time::Instant::now();
 
-    let (outcome, warnings) =
-        execute_groups_reported(&plan, groups, &[machine, other, undialed], &client).await;
+    let (outcome, warnings) = reported(
+        &gapped(&plan, groups, &[machine, other, undialed], &[undialed]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(began.elapsed() < cleanup::ACK_WAIT);
     assert!(
@@ -2311,7 +2353,12 @@ async fn a_gapped_publish_removes_a_surplus_the_undialed_proxy_never_routed() {
     let groups = crate::deploy::planning::test_groups(&plan);
     let began = tokio::time::Instant::now();
 
-    let (outcome, _) = execute_groups_reported(&plan, groups, &[machine, undialed], &client).await;
+    let (outcome, _) = reported(
+        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(began.elapsed() < cleanup::ACK_WAIT);
     assert_eq!(
@@ -2367,8 +2414,12 @@ async fn a_gapped_publish_leaves_a_surplus_the_owner_refuses_to_take_out() {
     client.record(surplus, |copy| copy.in_before = false);
     let groups = crate::deploy::planning::test_groups(&plan);
 
-    let (outcome, warnings) =
-        execute_groups_reported(&plan, groups, &[machine, undialed], &client).await;
+    let (outcome, warnings) = reported(
+        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
@@ -3510,6 +3561,7 @@ async fn an_unconfirmed_unlisting_leaves_every_old_copy_of_the_group_running() {
         &cancel,
         Some(tx),
         Some(commit),
+        super::super::test_start(),
     );
     tokio::pin!(work);
     let unlisting_deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
@@ -4233,7 +4285,8 @@ async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
     let groups = crate::deploy::planning::test_groups(&plan);
     let plan =
         crate::deploy::DeployPlan::for_execution_test_with_groups(plan, test_namespace(), groups)
-            .with_machine_names(&[first, second, gap]);
+            .with_machine_names(&[first, second, gap])
+            .with_acks_unwritten(&[gap]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
     let outcome = super::super::execute_operation_sequence(
@@ -4314,7 +4367,8 @@ async fn a_copy_its_owner_lost_that_a_gap_proxy_still_routes_keeps_its_group_swi
     let groups = crate::deploy::planning::test_groups(&plan);
     let plan =
         crate::deploy::DeployPlan::for_execution_test_with_groups(plan, test_namespace(), groups)
-            .with_machine_names(&[first, second, gap]);
+            .with_machine_names(&[first, second, gap])
+            .with_acks_unwritten(&[gap]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
     let outcome = super::super::execute_operation_sequence(
@@ -4584,6 +4638,7 @@ async fn a_listed_dependency_keeps_its_old_copy_until_the_whole_switch_is_acknow
         &cancel,
         Some(tx),
         Some(commit),
+        super::super::test_start(),
     );
     let store = async {
         assert!(matches!(

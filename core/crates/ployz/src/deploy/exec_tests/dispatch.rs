@@ -388,10 +388,13 @@ async fn another_servers_not_found_is_kept_on_a_removed_servers_turn() {
         vec![run(&removed, spec(None, None, None), true)],
         test_namespace(),
     );
-    let client = Scripted::new(vec![Step(
-        Call::List(api()),
-        Reply::Error(no_server_named(&other)),
-    )]);
+    let client = Scripted::new(vec![
+        Step(
+            Call::Run(removed, ContainerKind::ServiceContainer),
+            Reply::Error(no_server_named(&other)),
+        ),
+        ok(Call::DiscardSlot(removed, ContainerKind::ServiceContainer)),
+    ]);
 
     let outcome = super::super::execute_operation_sequence(
         &plan,

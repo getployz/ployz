@@ -592,13 +592,12 @@ pub(super) async fn route_new<C: MachineOperations>(
     .await;
     brought.into_iter().collect::<Result<Vec<()>, _>>()?;
     let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
-    let gaps = shared.gens.gaps(service);
     match cleanup::wait_listed_beside(
         client,
         first_machine,
         service,
         &ids,
-        &gaps,
+        shared.plan.gaps(),
         cancellation,
         |_| {},
     )
