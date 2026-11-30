@@ -854,6 +854,14 @@ impl SshDestination {
         &self.target
     }
 
+    /// The host, without the user.
+    #[must_use]
+    pub(crate) fn host(&self) -> &str {
+        self.target
+            .split_once('@')
+            .map_or(self.target.as_str(), |(_, host)| host)
+    }
+
     /// Return the SCP target, with IPv6 hosts bracketed to distinguish its path separator.
     #[must_use]
     pub(crate) fn copy_target(&self) -> &str {

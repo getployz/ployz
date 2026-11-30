@@ -50,25 +50,26 @@ pub enum ProvisionError {
     EmptyUser,
     /// ssh refused a host key this computer has never seen, with nobody at a terminal to
     /// trust it.
-    #[error("This computer doesn't know the SSH host key of {host} yet.")]
+    #[error("This computer doesn't know the SSH host key of {} yet.", .destination.host())]
     HostKeyUnknown {
-        host: String,
+        destination: SshDestination,
         /// The command line again, trusting the key.
         accept: String,
     },
     /// The host's key differs from the one in known_hosts.
     #[error(
-        "The SSH host key of {host} changed since this computer last connected. Check the change with your host provider before you trust it."
+        "The SSH host key of {} changed since this computer last connected. Check the change with your host provider before you trust it.",
+        .destination.host()
     )]
     HostKeyChanged {
-        host: String,
+        destination: SshDestination,
         /// The known_hosts entry `ssh-keygen -R` removes.
         entry: String,
     },
     /// ssh didn't log in within the deadline of a run that can't answer a prompt.
-    #[error("SSH to {host} didn't log in within {seconds}s.")]
+    #[error("SSH to {} didn't log in within {seconds}s.", .destination.host())]
     SshDeadline {
-        host: String,
+        destination: SshDestination,
         seconds: u64,
         /// The login to try by hand, to see what ssh waits for.
         probe: String,
@@ -403,26 +404,21 @@ impl Remote {
         arguments
     }
 
-    /// The host as the user typed it, without the user.
-    fn host(&self) -> &str {
-        let target = self.destination.target();
-        target.split_once('@').map_or(target, |(_, host)| host)
-    }
-
     /// Why ssh failed to log in, when the host key is the reason.
     fn host_key_refusal(&self, stderr: &str) -> Option<ProvisionError> {
-        let host = self.host().to_owned();
+        let destination = self.destination.clone();
         if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-            let entry = match self.destination.port() {
+            let host = destination.host();
+            let entry = match destination.port() {
                 Some(port) => format!("[{host}]:{port}"),
-                None => host.clone(),
+                None => host.to_owned(),
             };
-            return Some(ProvisionError::HostKeyChanged { host, entry });
+            return Some(ProvisionError::HostKeyChanged { destination, entry });
         }
         stderr
             .contains("Host key verification failed")
             .then(|| ProvisionError::HostKeyUnknown {
-                host,
+                destination,
                 accept: self.host_keys.accept.clone(),
             })
     }
@@ -539,7 +535,7 @@ impl Remote {
         tokio::time::timeout(deadline, self.log_in())
             .await
             .map_err(|_| ProvisionError::SshDeadline {
-                host: self.host().to_owned(),
+                destination: self.destination.clone(),
                 seconds: deadline.as_secs(),
                 probe: self.probe_command(),
             })?
