@@ -603,12 +603,16 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin { loads: load_tx };
     let shutdown = CancellationToken::new();
+    let (route_publishes, mut published) = watch::channel(Default::default());
+    // A pass's file work runs on blocking threads, which paused time doesn't wait for, so
+    // each step waits for the pass to publish before the clock moves.
+    let mut passes = 0;
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
@@ -617,6 +621,14 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         .await
         .expect("first snapshot was not loaded")
         .unwrap();
+    passes += 1;
+    timeout(
+        Duration::from_secs(1),
+        published.wait_for(|p| p.count >= passes),
+    )
+    .await
+    .expect("the first pass did not publish")
+    .unwrap();
     settle().await;
     pause();
     state.replace(observation(
@@ -635,6 +647,14 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         .expect("periodic resnapshot did not recover the missed notification")
         .unwrap();
     assert!(recovered.contains("10.210.1.3:80"), "{recovered}");
+    passes += 1;
+    timeout(
+        Duration::from_secs(1),
+        published.wait_for(|p| p.count >= passes),
+    )
+    .await
+    .expect("the recovered pass did not publish")
+    .unwrap();
     settle().await;
 
     pause();
@@ -1597,12 +1617,13 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     admin_up.store(false, Ordering::SeqCst);
     state.set_address(api.container_id, [10, 210, 1, 7]);
     wait_for_caddyfile(&caddyfile, "10.210.1.7:80").await;
-    settle().await;
-    assert_eq!(
-        published.borrow().addresses,
-        None,
-        "Caddy serves 10.210.1.2 until it restarts from the file that routes 10.210.1.7"
-    );
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| published.addresses.is_none()),
+    )
+    .await
+    .expect("Caddy serves 10.210.1.2 until it restarts from the file that routes 10.210.1.7")
+    .unwrap();
     state.set_address(api.container_id, [10, 210, 1, 2]);
     wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
     settle().await;
