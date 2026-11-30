@@ -147,7 +147,12 @@ pub(super) fn capacity(
     Some(
         entries
             .into_iter()
-            .map(|(machine, free)| (machine_id(machine), BridgeEndpointCapacity::new(free, 0)))
+            .map(|(machine, free)| {
+                (
+                    machine_id(machine),
+                    BridgeEndpointCapacity::new(free, 0, ployz_core::FreeAddresses::each(free)),
+                )
+            })
             .collect(),
     )
 }

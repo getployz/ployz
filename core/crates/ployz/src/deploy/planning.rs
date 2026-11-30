@@ -1285,7 +1285,10 @@ fn assemble_plan(
     let mut volume_plan = VolumePlan::new(snapshot, intent, &target, &requested)?;
     let name_errors_with_service = requested.len() > 1;
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
-    let mut reservations = PlacementReservations::new(snapshot);
+    let mut reservations = PlacementReservations::new(
+        snapshot,
+        address_parts(&intent.namespace, &requested, &intent.options),
+    );
     let mut blocked =
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
@@ -2068,21 +2071,21 @@ fn place_service<'snapshot>(
                 && PlacementState::keeps_container(container, requested, options, landing)
         }));
         if requested.pre_deploy.is_some() && up_to_date < replicas {
-            placement.release_hooks(hooks);
+            placement.release_hooks(&requested.name, hooks);
         }
         let relevant = machines
             .iter()
             .map(|machine| machine.machine.id)
             .collect::<Vec<_>>();
-        capacity_error = Some(placement.capacity_error_for(&relevant));
+        capacity_error = Some(placement.capacity_error_for(&relevant, &requested.name));
         machines.retain(|machine| {
             current.iter().any(|container| {
                 container.as_observation().machine_id == machine.machine.id
                     && PlacementState::keeps_container(container, requested, options, landing)
-            }) || placement.capacity_fits(&machine.machine.id, 1)
+            }) || placement.capacity_fits(&machine.machine.id, &requested.name, 1)
         });
         if machines.is_empty() {
-            return Err(placement.capacity_error_for(&relevant));
+            return Err(placement.capacity_error_for(&relevant, &requested.name));
         }
     }
     let volumes = volume_plan.place(requested, machines)?;
@@ -2207,6 +2210,33 @@ fn eligible_machines<'snapshot>(
     Ok(machines)
 }
 
+/// The part of the Machine Subnet each of `services` takes its new addresses in, as its
+/// Servers will admit it: a Free receipt's create as Free, any other as Signed.
+fn address_parts(
+    namespace: &Namespace,
+    services: &[RequestedServiceSpec],
+    options: &PlanOptions,
+) -> capacity::Parts {
+    std::sync::Arc::new(
+        services
+            .iter()
+            .map(|spec| {
+                let admission = if options.free.contains(&spec.name) {
+                    ployz_core::Admission::Free
+                } else {
+                    ployz_core::Admission::Signed
+                };
+                let part = ployz_core::part_of(
+                    &ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
+                    Some(admission),
+                    spec.volume_graph(),
+                );
+                (spec.name.clone(), part)
+            })
+            .collect(),
+    )
+}
+
 /// The Machine for one more Container of a running replicated Service: one of
 /// [`destinations`], holding the fewest of this Service's Containers.
 pub(crate) fn place_one(
@@ -2243,22 +2273,25 @@ pub(crate) fn destinations<'snapshot>(
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let parts = address_parts(namespace, std::slice::from_ref(requested), options);
     let fitting = machines
         .iter()
         .copied()
-        .filter(|machine| placement::fits_one_more(snapshot, machine.machine.id, requested))
+        .filter(|machine| {
+            placement::fits_one_more(snapshot, machine.machine.id, requested, parts.clone())
+        })
         .collect::<Vec<_>>();
     if !fitting.is_empty() {
         return Ok(fitting);
     }
-    let budget = capacity::CapacityBudget::from_snapshot(snapshot);
+    let budget = capacity::CapacityBudget::from_snapshot(snapshot, parts);
     let ids = machines.iter().map(|machine| &machine.machine.id);
-    if ids.clone().any(|id| budget.fits(id, 1)) {
+    if ids.clone().any(|id| budget.fits(id, &requested.name, 1)) {
         Err(PlanError::HostPortConflict {
             service: requested.name.clone(),
         })
     } else {
-        Err(budget.error_for(ids))
+        Err(budget.error_for(ids, &requested.name))
     }
 }
 

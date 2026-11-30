@@ -1354,7 +1354,11 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(1, 1),
+                        ployz_core::BridgeEndpointCapacity::new(
+                            1,
+                            1,
+                            ployz_core::FreeAddresses::each(1),
+                        ),
                     )]
                     .into(),
                 ),
