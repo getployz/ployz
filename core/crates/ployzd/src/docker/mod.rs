@@ -316,11 +316,11 @@ pub struct ServiceCopy {
     pub deployment: Option<ployz_core::DeploymentLogId>,
 }
 
-/// One existing copy's rotation, read under the lock `remove` takes and held until
-/// the rotation is written, the Container removed, or the caller drops it.
+/// One existing copy's rotation, read under the rotation lock `remove` takes and held
+/// until the rotation is written, the Container removed, or the caller drops it.
 pub struct RotationTurn<'a> {
     runtime: &'a Lifecycle,
-    operation: spec_store::ConfigOperation<'a>,
+    operation: spec_store::RotationOperation<'a>,
     container_id: ContainerId,
     rotation: ployz_core::CopyRotation,
 }
@@ -348,9 +348,10 @@ impl RotationTurn<'_> {
     /// # Errors
     ///
     /// As [`Lifecycle::remove`].
-    pub async fn remove(mut self, volumes: VolumeDisposal, force: bool) -> Result<(), Error> {
+    pub async fn remove(self, volumes: VolumeDisposal, force: bool) -> Result<(), Error> {
+        let mut config_operation = self.runtime.specs.config_operation().await;
         self.runtime
-            .remove_locked(&mut self.operation, &self.container_id, volumes, force)
+            .remove_locked(&mut config_operation, &self.container_id, volumes, force)
             .await
     }
 }
@@ -706,7 +707,8 @@ impl Observation {
         if unrotated.is_empty() {
             return Ok(());
         }
-        // Rotation turns read under this lock, so none decides on Pending meanwhile.
+        // Rotation turns read under the rotation lock, so none decides on Pending meanwhile.
+        let _rotations = self.specs.rotation_operation().await;
         Ok(self
             .specs
             .config_operation()

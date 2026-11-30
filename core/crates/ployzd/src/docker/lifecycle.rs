@@ -343,8 +343,9 @@ impl Lifecycle {
         Ok(())
     }
 
-    /// Take the lock `remove` takes and read a copy's rotation under it, so no other
-    /// rotation write or removal lands before the turn is spent.
+    /// Take the rotation lock `remove` takes and read a copy's rotation under it, so no
+    /// other rotation write or removal lands before the turn is spent. A create holds
+    /// only the config lock across Docker's create, so a turn never waits one out.
     ///
     /// # Errors
     ///
@@ -354,7 +355,7 @@ impl Lifecycle {
         &self,
         container_id: &ContainerId,
     ) -> Result<RotationTurn<'_>, Error> {
-        let operation = self.specs.config_operation().await;
+        let operation = self.specs.rotation_operation().await;
         self.observation.ensure_managed(container_id).await?;
         let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
         Ok(RotationTurn {
@@ -698,9 +699,8 @@ impl Lifecycle {
             .pin_external_drivers(&machine.id, spec, mounts)
             .await?;
         mounts.extend(docker_config_mounts(&mut config_operation, spec).await?);
-        let replaced = self.slot_taken(&creating).await;
         let result = self
-            .create_and_record(&creating, &mut config_operation, body, reused, replaced)
+            .create_and_record(&creating, &mut config_operation, body, reused)
             .await;
         if result.is_err()
             && let Err(error) = config_operation.garbage_collect_configs().await
@@ -710,7 +710,19 @@ impl Lifecycle {
                 error = ployz_core::error_chain::inline(&error),
             );
         }
-        result
+        drop(config_operation);
+        let created = result?;
+        // The rotation lock comes after the config lock is released, never under it, and
+        // the slot is read once Docker made the Container: a copy that went Out or was
+        // removed meanwhile takes no record. A daemon killed before this write leaves no
+        // record, so the old copy's anonymous volumes stay.
+        let mut rotations = self.specs.rotation_operation().await;
+        if let Some(replaced) = self.slot_taken(&creating).await {
+            rotations
+                .record_replacement(&created.container_id, &replaced)
+                .await?;
+        }
+        Ok(created)
     }
 
     /// Inspect `image` once for a Container in `namespace`, `None` outside a preview.
@@ -852,7 +864,6 @@ impl Lifecycle {
         config_operation: &mut ConfigOperation<'_>,
         body: ContainerCreateBody,
         reused: ReusedImage<'_>,
-        replaced: Option<ContainerId>,
     ) -> Result<ContainerCreated, Error> {
         let Creating {
             machine,
@@ -920,13 +931,6 @@ impl Lifecycle {
             self.remove_if_present(&container_id).await?;
             return Err(error.into());
         }
-        // A daemon killed before this write leaves no record, so the old copy's anonymous
-        // volumes stay.
-        if let Some(replaced) = replaced {
-            config_operation
-                .record_replacement(&container_id, &replaced)
-                .await?;
-        }
         Ok(ContainerCreated {
             container_id,
             display_name,
@@ -935,7 +939,7 @@ impl Lifecycle {
 
     /// The copy whose slot this creation takes: the one the caller names, when it is a
     /// Container of the same Service and kind on this Machine that is In or Held, so it
-    /// is what the slot routes. Read under the config lock, which every rotation write
+    /// is what the slot routes. Read under the rotation lock, which every rotation write
     /// takes. A copy this Machine can't read takes no record, so its volumes stay.
     async fn slot_taken(&self, creating: &Creating<'_>) -> Option<ContainerId> {
         let replaced = creating.replaces?;
@@ -1387,6 +1391,7 @@ impl Lifecycle {
         volumes: VolumeDisposal,
         force: bool,
     ) -> Result<(), Error> {
+        let _rotations = self.specs.rotation_operation().await;
         let mut config_operation = self.specs.config_operation().await;
         self.remove_locked(&mut config_operation, container_id, volumes, force)
             .await
@@ -1414,6 +1419,7 @@ impl Lifecycle {
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
+        let _rotations = self.specs.rotation_operation().await;
         let mut config_operation = self.specs.config_operation().await;
         let managed = self
             .docker
@@ -1435,6 +1441,7 @@ impl Lifecycle {
 
     pub async fn remove_all_managed(&self) -> Result<(), Error> {
         self.departure.begin();
+        let _rotations = self.specs.rotation_operation().await;
         let mut config_operation = self.specs.config_operation().await;
         // A Caddy in a holder's network goes before the holder, and a connector before
         // its Tunnel Origin, so no Container is ever left in a removed Container's
@@ -2501,6 +2508,52 @@ mod tests {
                 .map(|listed| listed.container_id)
                 .collect::<Vec<_>>(),
             vec![created.container_id]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rotation_turn_answers_while_a_create_holds_the_config_lock() {
+        let containers =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        let (runtime, _fake) = fake_runtime_with(FakeDocker {
+            named_containers: Some(containers.clone()),
+            list_named: true,
+            ..Default::default()
+        })
+        .await;
+        let machine = machine();
+        let namespace = Namespace::parse("app").unwrap();
+        let spec = spec_with_sources(Vec::new());
+        let created = runtime
+            .lifecycle()
+            .create_with_admission::<_, _, Error>(
+                &machine,
+                ContainerRequest {
+                    creation_key: "plan:0",
+                    ..container_request(
+                        ContainerKind::ServiceContainer,
+                        &namespace,
+                        &spec,
+                        std::future::ready(None),
+                    )
+                },
+            )
+            .await
+            .unwrap();
+        let _create = runtime.specs.config_operation().await;
+
+        let turn = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            runtime.lifecycle().rotation_turn(&created.container_id),
+        )
+        .await
+        .expect("a rotation turn waits on no create")
+        .unwrap();
+        turn.write(&ployz_core::CopyRotation::In).await.unwrap();
+
+        assert_eq!(
+            runtime.specs.rotation(&created.container_id).await.unwrap(),
+            Some(ployz_core::CopyRotation::In)
         );
     }
 

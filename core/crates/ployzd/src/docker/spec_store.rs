@@ -148,6 +148,7 @@ impl CreationSlot {
 pub struct MachineSpecStore {
     path: PathBuf,
     config_operations: Arc<Mutex<()>>,
+    rotation_operations: Arc<Mutex<()>>,
     floors: Arc<Mutex<()>>,
     rotations: watch::Sender<()>,
     /// How many reads and writes under the floor lock have begun on a blocking thread.
@@ -159,6 +160,14 @@ pub struct MachineSpecStore {
 }
 
 pub(super) struct ConfigOperation<'a> {
+    store: &'a MachineSpecStore,
+    _guard: MutexGuard<'a, ()>,
+}
+
+/// The rotation lock, held. Every rotation write, replacement record and removal takes
+/// it, so a copy's rotation read under it stands until it is released. Whoever needs
+/// both takes it before the config lock, which a create holds across Docker's create.
+pub(super) struct RotationOperation<'a> {
     store: &'a MachineSpecStore,
     _guard: MutexGuard<'a, ()>,
 }
@@ -185,6 +194,7 @@ impl MachineSpecStore {
         Ok(Self {
             path,
             config_operations: Arc::new(Mutex::new(())),
+            rotation_operations: Arc::new(Mutex::new(())),
             floors: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             #[cfg(test)]
@@ -589,6 +599,13 @@ impl MachineSpecStore {
         }
     }
 
+    pub(super) async fn rotation_operation(&self) -> RotationOperation<'_> {
+        RotationOperation {
+            store: self,
+            _guard: self.rotation_operations.lock().await,
+        }
+    }
+
     pub async fn get(
         &self,
         container_id: &ContainerId,
@@ -601,7 +618,7 @@ impl MachineSpecStore {
     }
 }
 
-impl ConfigOperation<'_> {
+impl RotationOperation<'_> {
     /// Also wakes the observation publisher. The caller checks the edge under this
     /// same lock, so no removal lands between check and write.
     pub async fn set_rotation(
@@ -624,6 +641,29 @@ impl ConfigOperation<'_> {
         Ok(())
     }
 
+    /// Record that `container_id` was made to take `replaced`'s place. Records nothing
+    /// when another Container already took it, so each copy has one replacement at most,
+    /// or when `container_id` has no spec, as once it is removed. The record goes when
+    /// `container_id` does.
+    pub(super) async fn record_replacement(
+        &mut self,
+        container_id: &ContainerId,
+        replaced: &ContainerId,
+    ) -> Result<(), Error> {
+        let (container_id, replaced) = (container_id.to_string(), replaced.to_string());
+        self.store
+            .run(move |connection| {
+                connection.execute(
+                    "INSERT INTO replacements (id, replaces) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?1) ON CONFLICT DO NOTHING",
+                    params![container_id, replaced],
+                )?;
+                Ok(())
+            })
+            .await
+    }
+}
+
+impl ConfigOperation<'_> {
     /// Record In for each listed Container that has a spec and no rotation yet.
     pub(super) async fn adopt_unrotated(
         &mut self,
@@ -749,26 +789,6 @@ impl ConfigOperation<'_> {
             Ok(())
         })
         .await
-    }
-
-    /// Record that `container_id` was made to take `replaced`'s place. Records nothing
-    /// when another Container already took it, so each copy has one replacement at most.
-    /// The record goes when `container_id` does.
-    pub(super) async fn record_replacement(
-        &mut self,
-        container_id: &ContainerId,
-        replaced: &ContainerId,
-    ) -> Result<(), Error> {
-        let (container_id, replaced) = (container_id.to_string(), replaced.to_string());
-        self.store
-            .run(move |connection| {
-                connection.execute(
-                    "INSERT INTO replacements (id, replaces) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-                    params![container_id, replaced],
-                )?;
-                Ok(())
-            })
-            .await
     }
 
     /// [`MachineSpecStore::replaced_by`], read under the config lock.
