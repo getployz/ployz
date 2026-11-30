@@ -316,12 +316,13 @@ pub struct ServiceCopy {
     pub deployment: Option<ployz_core::DeploymentLogId>,
 }
 
-/// One existing copy's rotation, read under the lock `remove` takes and held until
-/// the rotation is written, the Container removed, or the caller drops it.
+/// One existing copy's rotation as read, which a write records only while it still
+/// reads so. The caller holds the copy's Service claim, which every rotation write and
+/// removal of the copy takes, so the read stands until the turn writes or removes.
 pub struct RotationTurn<'a> {
     runtime: &'a Lifecycle,
-    operation: spec_store::ConfigOperation<'a>,
     container_id: ContainerId,
+    read: Option<ployz_core::CopyRotation>,
     rotation: ployz_core::CopyRotation,
 }
 
@@ -335,12 +336,19 @@ impl RotationTurn<'_> {
     ///
     /// # Errors
     ///
-    /// Returns when the Machine database cannot be written.
-    pub async fn write(mut self, rotation: &ployz_core::CopyRotation) -> Result<(), Error> {
-        Ok(self
-            .operation
-            .set_rotation(&self.container_id, rotation)
-            .await?)
+    /// Returns [`Error::RotationMoved`] when the rotation changed since the read, and an
+    /// error when the Machine database cannot be written.
+    pub async fn write(self, rotation: &ployz_core::CopyRotation) -> Result<(), Error> {
+        if self
+            .runtime
+            .specs
+            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(Error::RotationMoved(self.container_id))
+        }
     }
 
     /// Remove the Container and its records, as [`Lifecycle::remove`] does.
@@ -348,9 +356,9 @@ impl RotationTurn<'_> {
     /// # Errors
     ///
     /// As [`Lifecycle::remove`].
-    pub async fn remove(mut self, volumes: VolumeDisposal, force: bool) -> Result<(), Error> {
+    pub async fn remove(self, volumes: VolumeDisposal, force: bool) -> Result<(), Error> {
         self.runtime
-            .remove_locked(&mut self.operation, &self.container_id, volumes, force)
+            .remove(&self.container_id, volumes, force)
             .await
     }
 }
@@ -706,7 +714,8 @@ impl Observation {
         if unrotated.is_empty() {
             return Ok(());
         }
-        // Rotation turns read under this lock, so none decides on Pending meanwhile.
+        // Only rows still absent are written, so a rotation write that read Pending
+        // meanwhile finds this row and refuses.
         Ok(self
             .specs
             .config_operation()
@@ -1501,6 +1510,9 @@ pub enum Error {
     ContainerNotFound(ContainerId),
     #[error("Docker name '{0}' is occupied by incompatible creation inputs")]
     SlotNameOccupied(String),
+    /// A listing adopted the copy from before rotation while a rotation write read it.
+    #[error("container {0}'s rotation changed while it was being written")]
+    RotationMoved(ContainerId),
     #[error("no Ingress Proxy holder is running on this Server")]
     IngressHolderNotRunning,
     #[error("no Tunnel Origin is running on this Server")]
@@ -1623,6 +1635,7 @@ impl Error {
             | Self::VolumeHeld { .. }
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
+            | Self::RotationMoved(_)
             | Self::RetentionNameTaken(_)
             | Self::ServicePlacementMismatch
             | Self::LimitsRefused { .. }

@@ -94,6 +94,9 @@ pub(crate) struct FakeDocker {
     /// Every inspect of this Container waits while a test holds `inspect_gate` for writing.
     pub(crate) gated_inspects: Arc<Mutex<Option<String>>>,
     pub(crate) inspect_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Every pull of an image naming this waits while a test holds `pull_gate` for writing.
+    pub(crate) gated_pulls: Arc<Mutex<Option<String>>>,
+    pub(crate) pull_gate: Arc<tokio::sync::RwLock<()>>,
     pub(crate) on_stop: Arc<Mutex<Option<StopHook>>>,
     pub(crate) list_warnings: Arc<Mutex<Vec<String>>>,
     /// Docker Volumes a list answers beside its fixed ones.
@@ -267,6 +270,24 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
             .is_some_and(|container| path.contains(container.as_str()));
     if gated {
         drop(fake.inspect_gate.read().await);
+    }
+    let gated_pull = method == Method::POST
+        && path.ends_with("/images/create")
+        && fake
+            .gated_pulls
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|image| {
+                uri.query().is_some_and(|query| {
+                    query
+                        .replace("%2F", "/")
+                        .replace("%3A", ":")
+                        .contains(image.as_str())
+                })
+            });
+    if gated_pull {
+        drop(fake.pull_gate.read().await);
     }
     let hold = (method == Method::GET && is_inspect(&path))
         .then(|| fake.inspect_hold.lock().unwrap().take())

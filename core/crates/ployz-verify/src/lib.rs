@@ -6,8 +6,9 @@
 //! `ployz_decide::bound_work` in `bound_work`,
 //! `ployz_decide::bridge` and `RestartPolicy` in `bridge_notes`, `ployz_decide::github_build` in
 //! `build_handoff`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::copy_gen` in
-//! `copy_order`, `ployz_decide::fate` in
-//! `mcp_login`, `ployz_decide::standing` in `runner_standing`, `ployz_decide::volume_root`
+//! `copy_order`, `ployz_decide::order` (`Work::admit` and `Work::commit`) and
+//! `CopyRotation::edge` in `machine_order`, `ployz_decide::fate` in `mcp_login`,
+//! `ployz_decide::standing` in `runner_standing`, `ployz_decide::volume_root`
 //! and `volume_floor` in `volume_marks`, `plan`, `ployz_decide::volume_size` and
 //! `volume_floor` in `volume_runs`, `MachineUpgradeOutcome::is_terminal` in
 //! `upgrade_attempt`, the `ployz_decide::service_floor` decisions in `service_floor`, the
@@ -35,6 +36,8 @@ mod drain_copy;
 mod first_placement;
 #[cfg(test)]
 mod harness;
+#[cfg(test)]
+mod machine_order;
 #[cfg(test)]
 mod mcp_login;
 #[cfg(test)]
