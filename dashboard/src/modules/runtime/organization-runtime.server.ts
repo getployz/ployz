@@ -447,7 +447,7 @@ export function makeOrganizationRuntimeLayer(
             leased.users -= 1;
             if (leased.users > 0) return Effect.void;
             if (shared.get(organizationId) === leased) shared.delete(organizationId);
-            return Effect.forkIn(Scope.close(leased.scope, Exit.void), layerScope).pipe(Effect.asVoid);
+            return Scope.close(leased.scope, Exit.void);
           }));
           return leased;
         }));
