@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::{
-    StreamExt,
+    FutureExt, StreamExt,
     future::{Either, join_all},
     stream::FuturesUnordered,
 };
@@ -9,8 +9,8 @@ use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
     DeployEvent, DeployWarning, DeploymentLogId, Drain, ExecutionError, ExposedPort,
-    FailedOperation, HealthFailure, HealthVerdict, InPlaceChange, MachineAction, MachineId,
-    Namespace, OperationPhase, PortPublication, PullPolicy, QualifiedService,
+    FailedOperation, HealthFailure, HealthVerdict, ImagePulled, InPlaceChange, MachineAction,
+    MachineId, Namespace, OperationPhase, PortPublication, PullPolicy, QualifiedService,
     RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode, SealedLogin, ServiceId,
     ServiceName, ServiceOutcome, SlotKey, StopOptions, TransportProtocol,
 };
@@ -22,11 +22,12 @@ use tokio_util::sync::CancellationToken;
 use super::{
     DeployOperation, DeployOutcome, ReplacementCompensation, ReplacementOperation, RestoreAttempt,
     StopAttempt,
-    schedule::{Action, Event, GroupRole, Schedule, Stage, Task, TaskKind},
+    schedule::{Action, Event, GroupRole, Schedule, ServiceGroup, Stage, Task, TaskKind},
 };
 
 use super::cleanup::{self, ACK_WAIT};
 pub(super) use super::progress::Progress;
+use crate::image::ImageHolders;
 
 mod gens;
 mod health;
@@ -36,7 +37,9 @@ mod report;
 mod start;
 mod stop_first;
 
-use super::machine_calls::{MachineOperations, RestartTolerant, SlotPolicy, naming_machine};
+use super::machine_calls::{
+    DeployOperations, MachineOperations, RestartTolerant, SlotPolicy, naming_machine,
+};
 use gens::Gens;
 use health::wait_healthy;
 use hooks::run_hook;
@@ -265,13 +268,12 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         })
         .collect();
     let mut schedule = Schedule::new(plan.groups().to_vec(), tasks);
-
-    match pull_images(&client, operations, plan.registry_logins()).await {
-        Ok(warnings) => warnings
-            .into_iter()
-            .for_each(|warning| progress.warn(warning)),
-        Err((index, error)) => return untouched(&progress, &schedule, operations, index, error),
+    let pulls = pulls(operations, plan.groups());
+    for task in pulls.iter().flat_map(|pull| &pull.tasks) {
+        schedule.wait_for_pull(*task);
     }
+    let mut exposed = BTreeMap::new();
+    let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run);
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
@@ -284,26 +286,38 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut blocked_before = Vec::new();
     let (progress, client, slots, shared) = (&progress, &client, &slots, &shared);
     let mut inflight = FuturesUnordered::new();
+    let auth = plan.registry_logins();
+    let holders = &ImageHolders::default();
+    let mut pulling = pulls
+        .iter()
+        .enumerate()
+        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth, holders).await) })
+        .collect::<FuturesUnordered<_>>();
 
     loop {
         for action in schedule.next() {
             let next = match action {
-                Action::Start(index) => Either::Left(Either::Left(async move {
-                    let result = if cancellation.is_cancelled() {
-                        Err(ExecutionError::Cancelled.into())
-                    } else {
-                        execute_operation(
-                            operation_at(operations, index),
-                            Row { progress, index },
-                            client,
-                            cancellation,
-                            slots,
-                            shared,
-                        )
-                        .await
-                    };
-                    Done::Task(index, result)
-                })),
+                Action::Start(index) => {
+                    let pull_failure = pull_failures.get(&index).cloned();
+                    Either::Left(Either::Left(async move {
+                        let result = if let Some(error) = pull_failure {
+                            Err(error.into())
+                        } else if cancellation.is_cancelled() {
+                            Err(ExecutionError::Cancelled.into())
+                        } else {
+                            execute_operation(
+                                operation_at(operations, index),
+                                Row { progress, index },
+                                client,
+                                cancellation,
+                                slots,
+                                shared,
+                            )
+                            .await
+                        };
+                        Done::Task(index, result)
+                    }))
+                }
                 Action::Publish(group, service) => {
                     let service = QualifiedService::new(plan.namespace.clone(), service);
                     let new = records
@@ -355,7 +369,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             blocked_since = None;
             blocked_before.clone_from(&blocked);
         }
-        if blocked.is_empty() && inflight.is_empty() {
+        if blocked.is_empty() && inflight.is_empty() && pulling.is_empty() {
             break;
         }
         let done = tokio::select! {
@@ -365,6 +379,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 continue;
             },
             done = inflight.next(), if !inflight.is_empty() => done,
+            done = pulling.next(), if !pulling.is_empty() => done,
             () = ack_tick(cancellation, blocked_since), if !blocked.is_empty() => None,
         };
         match done {
@@ -439,6 +454,46 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             compensation,
                             Event::Failed(index),
                         );
+                    }
+                }
+            }
+            Some(Done::Pulled(at, pulled)) => {
+                // Pulls that already ended land together, so a step whose images
+                // are all in place starts in plan order.
+                let mut ended = vec![(at, pulled)];
+                while let Some(Some(Done::Pulled(at, pulled))) = pulling.next().now_or_never() {
+                    ended.push((at, pulled));
+                }
+                for (at, pulled) in ended {
+                    let pull = pulls.get(at).expect("pull indices come from this Deploy");
+                    match pulled {
+                        Ok(pulled) => {
+                            exposed.insert(
+                                (pull.machine, pull.spec.container.image.as_str()),
+                                pulled.exposed_ports,
+                            );
+                        }
+                        Err(error) => {
+                            for task in &pull.tasks {
+                                pull_failures.entry(*task).or_insert_with(|| error.clone());
+                            }
+                            let group = schedule.group_of(pull.owner);
+                            Ledger::new(progress, &mut stop, &mut schedule).fail(
+                                group,
+                                pull.owner,
+                                error,
+                                None,
+                                Event::Failed(pull.owner),
+                            );
+                        }
+                    }
+                    for task in &pull.tasks {
+                        schedule.apply(Event::Pulled(*task));
+                    }
+                }
+                if pulling.is_empty() {
+                    for warning in port_mismatches(operations, &exposed) {
+                        progress.warn(warning);
                     }
                 }
             }
@@ -533,20 +588,33 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        for group in schedule.failed_groups() {
-            shared
-                .stop_first
-                .restore_unclaimed(client, progress, shared, |task| {
-                    schedule.group_of(task) == group
-                })
-                .await;
-            let service = schedule
-                .group(group)
-                .service()
-                .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-            let record = records.remove(&group).unwrap_or_default();
-            restore_group(client, progress, service.as_ref(), record, shared).await;
-        }
+        // Failed groups restore side by side, each on its own Servers.
+        let failed: Vec<_> = schedule
+            .failed_groups()
+            .into_iter()
+            .map(|group| {
+                let service = schedule
+                    .group(group)
+                    .service()
+                    .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
+                (group, service, records.remove(&group).unwrap_or_default())
+            })
+            .collect();
+        let schedule = &schedule;
+        join_all(
+            failed
+                .into_iter()
+                .map(|(group, service, record)| async move {
+                    shared
+                        .stop_first
+                        .restore_unclaimed(client, progress, shared, |task| {
+                            schedule.group_of(task) == group
+                        })
+                        .await;
+                    restore_group(client, progress, service.as_ref(), record, shared).await;
+                }),
+        )
+        .await;
     }
 
     progress.settle_unexecuted();
@@ -843,80 +911,71 @@ fn lost_to_newer(
         )
 }
 
-/// The Deploy ends at `index` before any Container changed.
-fn untouched(
-    progress: &Progress,
-    schedule: &Schedule,
-    operations: &[DeployOperation],
-    index: usize,
-    error: ExecutionError,
-) -> DeployOutcome<ExecutionError> {
-    progress.fail(index, error.clone());
-    progress.settle_unexecuted();
-    let outcome = outcome_from(
-        operations,
-        &BTreeSet::new(),
-        Some(Stop {
-            index,
-            error,
-            compensation: None,
-        }),
-        schedule.services(),
-    );
-    progress.outcome(outcome.clone(), None);
-    outcome
+/// One pull of an image on one Machine, and the tasks that wait for it.
+struct Pull<'a> {
+    machine: MachineId,
+    /// The operation whose Service asked for the strongest policy: the pull runs its
+    /// spec, and a failed pull fails it.
+    owner: usize,
+    spec: &'a ResolvedServiceSpec,
+    tasks: BTreeSet<usize>,
 }
 
-/// Pull every image the plan runs, then warn about each Service whose image exposes
-/// TCP ports none of its domains send to.
-async fn pull_images<C: MachineOperations>(
-    client: &C,
-    operations: &[DeployOperation],
-    auth: &BTreeMap<ServiceName, SealedLogin>,
-) -> Result<Vec<DeployWarning>, (usize, ExecutionError)> {
-    // One pull per image on each Machine, under the strongest policy any of its
-    // Services asks for: what `Always` pulls also satisfies `Missing` and `Never`.
-    let mut pulls: BTreeMap<(MachineId, &str), (usize, &ResolvedServiceSpec)> = BTreeMap::new();
+impl Pull<'_> {
+    async fn run<C: DeployOperations>(
+        &self,
+        client: &C,
+        auth: &BTreeMap<ServiceName, SealedLogin>,
+        holders: &ImageHolders,
+    ) -> Result<ImagePulled, ExecutionError> {
+        client
+            .ensure_image(
+                &self.machine,
+                self.spec,
+                auth.get(&self.spec.name).cloned(),
+                holders,
+            )
+            .await
+            .map_err(|error| machine_error(MachineAction::PullImage, error))
+    }
+}
+
+/// One pull per image on each Machine, under the strongest policy any of its
+/// Services asks for: what `Always` pulls also satisfies `Missing` and `Never`.
+/// A task that runs an image waits only for that image on its own Machine. A task
+/// that runs none, such as a stop that frees host ports, waits for every pull of
+/// its group, so nothing of a Service stops before its new image is in place.
+fn pulls<'a>(operations: &'a [DeployOperation], groups: &[ServiceGroup]) -> Vec<Pull<'a>> {
+    let mut pulls: BTreeMap<(MachineId, &str), Pull<'a>> = BTreeMap::new();
     for (index, operation) in operations.iter().enumerate() {
         let Some(spec) = operation.spec() else {
             continue;
         };
         let pull = pulls
             .entry((operation.machine_id(), spec.container.image.as_str()))
-            .or_insert((index, spec));
-        if strength(spec.container.pull_policy) > strength(pull.1.container.pull_policy) {
-            *pull = (index, spec);
+            .or_insert_with(|| Pull {
+                machine: operation.machine_id(),
+                owner: index,
+                spec,
+                tasks: BTreeSet::new(),
+            });
+        pull.tasks.insert(index);
+        if strength(spec.container.pull_policy) > strength(pull.spec.container.pull_policy) {
+            pull.owner = index;
+            pull.spec = spec;
         }
     }
-    let results = join_all(
-        pulls
-            .iter()
-            .map(|((machine, _), (index, spec))| async move {
-                client
-                    .ensure_image(machine, spec, auth.get(&spec.name).cloned())
-                    .await
-                    .map_err(|error| (*index, machine_error(MachineAction::PullImage, error)))
-            }),
-    )
-    .await;
-    let mut exposed = BTreeMap::new();
-    let mut failure: Option<(usize, ExecutionError)> = None;
-    for (key, result) in pulls.keys().zip(results) {
-        match result {
-            Ok(pulled) => {
-                exposed.insert(*key, pulled.exposed_ports);
-            }
-            Err(error) => {
-                if failure.as_ref().is_none_or(|(first, _)| error.0 < *first) {
-                    failure = Some(error);
-                }
+    for group in groups {
+        let tasks = group.steps.iter().flat_map(Stage::tasks).copied();
+        let (runs, others): (Vec<_>, Vec<_>) =
+            tasks.partition(|task| operation_at(operations, *task).spec().is_some());
+        for pull in pulls.values_mut() {
+            if runs.iter().any(|task| pull.tasks.contains(task)) {
+                pull.tasks.extend(&others);
             }
         }
     }
-    match failure {
-        Some(error) => Err(error),
-        None => Ok(port_mismatches(operations, &exposed)),
-    }
+    pulls.into_values().collect()
 }
 
 /// One warning per Service that some Machine pulled an image for whose TCP ports
@@ -1023,6 +1082,8 @@ struct PlanFacts<'a> {
     removals: BTreeMap<usize, &'a ServiceName>,
     /// The removals of copies ended runs left Pending, with each copy's Service.
     strays: &'a BTreeMap<usize, ServiceName>,
+    operations: &'a [DeployOperation],
+    facts: &'a super::planning::Facts,
 }
 
 impl<'a> PlanFacts<'a> {
@@ -1056,7 +1117,38 @@ impl<'a> PlanFacts<'a> {
             run,
             removals,
             strays: &plan.facts().strays,
+            operations,
+            facts: plan.facts(),
         }
+    }
+
+    /// The Machines that can hold `service`'s copies a health wait counts: where this run
+    /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
+    fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
+        let started = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+                ) && service.namespace == *self.namespace
+                    && operation
+                        .spec()
+                        .is_some_and(|spec| spec.name == service.name)
+            })
+            .map(DeployOperation::machine_id);
+        started
+            .chain(
+                self.facts
+                    .serving
+                    .get(service)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .chain(self.facts.unobserved_containers.iter().copied())
+            .collect()
     }
 
     fn run(&self) -> &'a DeploymentLogId {
@@ -1128,6 +1220,7 @@ async fn execute_operation<C: MachineOperations>(
             index,
             progress,
             dependency,
+            &shared.plan.holding(dependency),
             shared.plan.run(),
             cancellation,
         )

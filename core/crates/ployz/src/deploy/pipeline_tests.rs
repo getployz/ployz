@@ -18,14 +18,17 @@ fn deploy_warning_display_is_the_cli_line_body() {
         }]
     }))
     .unwrap();
-    let warning =
-        crate::dns::ingress_dns_warnings([&spec], &["192.0.2.1".parse().unwrap()], None, |_| {
-            ployz_core::HostnameVerdict::Refused(ployz_core::Refusal::DoesNotResolve)
-        })
-        .into_iter()
-        .map(DeployWarning::from)
-        .next()
-        .expect("unresolved Ingress Hostname warns");
+    let warning = crate::dns::ingress_dns_warnings(
+        [&spec],
+        &["192.0.2.1".parse().unwrap()],
+        None,
+        false,
+        |_| ployz_core::HostnameVerdict::Refused(ployz_core::Refusal::DoesNotResolve),
+    )
+    .into_iter()
+    .map(DeployWarning::from)
+    .next()
+    .expect("unresolved Ingress Hostname warns");
     assert_eq!(
         warning.to_string(),
         "app.example.com does not resolve. Add a DNS record pointing at 192.0.2.1. A certificate cannot be issued until then."

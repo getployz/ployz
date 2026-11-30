@@ -53,6 +53,105 @@ async fn a_pull_failure_fails_the_deploy_with_nothing_touched() {
     client.assert_done();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_slow_pull_holds_up_only_the_services_that_run_its_image() {
+    let slow = machine('1');
+    let fast = machine('2');
+    let mut big = spec(None, None, None);
+    big.name = ServiceName::parse("big").unwrap();
+    big.container.image = "registry.example/big:1".into();
+    let mut web = spec(None, None, None);
+    web.name = ServiceName::parse("web").unwrap();
+    let plan = vec![run(&slow, big.clone(), true), run(&fast, web.clone(), true)];
+    let groups = [big.name, web.name]
+        .into_iter()
+        .enumerate()
+        .map(|(index, service)| crate::deploy::schedule::ServiceGroup {
+            role: GroupRole::Service {
+                service,
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![Stage::Serial(index)],
+        })
+        .collect();
+    let client = Scripted {
+        pull_delays: BTreeMap::from([(
+            slow,
+            (|| tokio::time::sleep(Duration::from_secs(60 * 60))) as fn() -> tokio::time::Sleep,
+        )]),
+        ..Scripted::new(vec![
+            created(
+                Call::Run(fast, ContainerKind::ServiceContainer),
+                &container('b'),
+            ),
+            created(
+                Call::Run(slow, ContainerKind::ServiceContainer),
+                &container('a'),
+            ),
+        ])
+    };
+
+    let outcome = execute_groups(&plan, groups, &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_failed_pull_stops_nothing_its_service_would_have_stopped() {
+    let machine = machine('1');
+    let old = container('a');
+    let plan = vec![
+        DeployOperation::StopContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
+        },
+        replacement(&machine, &old, UpdateOrder::StartFirst),
+    ];
+    let groups = vec![crate::deploy::schedule::ServiceGroup {
+        role: GroupRole::Service {
+            service: ServiceName::parse("api").unwrap(),
+            dependencies: Vec::new(),
+            drained: Vec::new(),
+            publish: true,
+        },
+        steps: vec![Stage::Serial(0), Stage::Serial(1)],
+    }];
+    let client = Scripted {
+        pull_error: Some(error("manifest unknown")),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_groups(&plan, groups, &client).await;
+
+    assert!(
+        matches!(
+            &outcome,
+            DeployOutcome::Failed {
+                completed,
+                failed: FailedOperation::Operation {
+                    error: ExecutionError::Machine {
+                        action: MachineAction::PullImage,
+                        ..
+                    },
+                    ..
+                },
+                ..
+            } if completed.is_empty()
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    client.assert_done();
+}
+
 #[tokio::test]
 async fn a_failed_start_removes_every_new_container_of_its_service_and_brings_none_in() {
     let first = machine('1');
@@ -748,7 +847,7 @@ async fn a_rollout_removal_waits_until_every_machine_lists_the_new_copy() {
         },
     ];
     let client = Scripted {
-        acks: BTreeMap::from([(lagging, Ack::Never)]),
+        acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
         ..Scripted::new(vec![created(
             Call::Run(machine, ContainerKind::ServiceContainer),
             &new,
@@ -1496,7 +1595,7 @@ async fn a_dependency_one_machine_never_lists_starts_none_of_its_dependents() {
         web_run(&second),
     ];
     let client = Scripted {
-        acks: BTreeMap::from([(second, Ack::Missing)]),
+        acks: BTreeMap::from([(first, Ack::Missing), (second, Ack::Missing)]),
         ..Scripted::new(vec![created(
             Call::Run(first, ContainerKind::ServiceContainer),
             &container('a'),
@@ -1854,7 +1953,7 @@ async fn a_new_copy_no_proxy_confirms_names_the_machines_that_did_not_confirm() 
     let new = container('a');
     let plan = vec![run(&machine, spec(None, None, None), true)];
     let client = Scripted {
-        acks: BTreeMap::from([(lagging, Ack::Never)]),
+        acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
         ..Scripted::new(vec![created(
             Call::Run(machine, ContainerKind::ServiceContainer),
             &new,
@@ -1881,7 +1980,7 @@ async fn a_new_copy_no_proxy_confirms_names_the_machines_that_did_not_confirm() 
                     ..
                 },
                 ..
-            } if error.message == "proxy on machine-2 did not confirm"
+            } if error.message == "proxy on machine-1, machine-2 did not confirm"
         ),
         "{outcome:?}"
     );
@@ -2387,24 +2486,24 @@ async fn a_suspect_servers_proxy_still_refuses_a_copy_an_earlier_deploy_left() {
     client.assert_done();
 }
 
-/// A Suspect Server's proxy still turns Down or acks, so the switch waits for it as
-/// before.
+/// A Suspect Server's proxy may still turn Down or ack, but once every other proxy has
+/// confirmed, its silence past the straggler bound makes it a gap like any other.
 #[tokio::test(start_paused = true)]
-async fn a_suspect_servers_proxy_still_holds_the_switch() {
+async fn a_suspect_servers_silent_proxy_becomes_a_gap_that_keeps_the_old_copy() {
     let (machine, suspect) = (machine('1'), machine('2'));
     let (old, new) = (container('a'), container('b'));
     let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
     let client = Scripted {
         acks: BTreeMap::from([(suspect, Ack::Never)]),
         suspect: BTreeMap::from([(suspect, "machine-2")]),
-        ..Scripted::new(vec![created(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            &new,
-        )])
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
     }
     .with_copy(&machine, &old, CopyRotation::In);
 
-    let (outcome, _) = execute_reported(
+    let (outcome, warnings) = execute_reported(
         &plan,
         &[machine, suspect],
         &client,
@@ -2412,11 +2511,73 @@ async fn a_suspect_servers_proxy_still_holds_the_switch() {
     )
     .await;
 
-    assert!(
-        matches!(outcome, DeployOutcome::Failed { .. }),
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)]),
         "{outcome:?}"
     );
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
+    assert_eq!(
+        client.moves(),
+        [Move::To(new, CopyRotation::In)],
+        "the old copy machine-2's proxy may still route stays In"
+    );
+    assert!(
+        warnings.iter().any(|warning| warning.contains("machine-2")),
+        "{warnings:?}"
+    );
+    client.assert_done();
+}
+
+/// One stopped or wedged proxy no longer holds a Deploy for the whole ack wait: once the
+/// others confirm, it gets the straggler bound and its Server becomes a gap.
+#[tokio::test(start_paused = true)]
+async fn a_proxy_silent_after_the_others_confirm_becomes_a_gap_within_its_bound() {
+    let (machine, silent) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted {
+        acks: BTreeMap::from([(silent, Ack::Never)]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let began = tokio::time::Instant::now();
+
+    let (outcome, warnings) = execute_reported(
+        &plan,
+        &[machine, silent],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    let took = began.elapsed();
+    assert!(
+        took >= cleanup::STRAGGLER_WAIT && took < cleanup::ACK_WAIT,
+        "the switch waits out the straggler bound, not the ack wait: {took:?}"
+    );
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)])
+    );
+    assert_eq!(
+        client.moves(),
+        [Move::To(new, CopyRotation::In)],
+        "the old copy machine-2's proxy may still route stays In"
+    );
+    assert_eq!(
+        warnings,
+        [
+            left_running(&old, "machine-1", "proxy on machine-2 did not confirm"),
+            mixed_after_return("machine-2"),
+        ]
+    );
     client.assert_done();
 }
 
@@ -2464,7 +2625,7 @@ async fn a_proxy_that_never_confirms_over_a_dropping_path_is_named_with_the_caus
     let new = container('a');
     let plan = vec![run(&machine, spec(None, None, None), true)];
     let client = Scripted {
-        acks: BTreeMap::from([(dropping, Ack::Never)]),
+        acks: BTreeMap::from([(machine, Ack::Never), (dropping, Ack::Never)]),
         ..Scripted::new(vec![created(
             Call::Run(machine, ContainerKind::ServiceContainer),
             &new,
@@ -2488,7 +2649,7 @@ async fn a_proxy_that_never_confirms_over_a_dropping_path_is_named_with_the_caus
                     ..
                 },
                 ..
-            } if error.message == "proxy on machine-2 did not confirm; large packets to machine-2 \
+            } if error.message == "proxy on machine-1, machine-2 did not confirm; large packets to machine-2 \
                 are dropped on its mesh path from the Server this command entered by"
         ),
         "{outcome:?}"
@@ -3087,7 +3248,7 @@ async fn an_unconfirmed_stop_first_publish_keeps_the_old_copy_stopped() {
     let (old, new) = (container('a'), container('b'));
     let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
     let client = Scripted {
-        acks: BTreeMap::from([(lagging, Ack::Never)]),
+        acks: BTreeMap::from([(machine, Ack::Never), (lagging, Ack::Never)]),
         ..Scripted::new(vec![
             observed(Call::Inspect(machine, old), running()),
             ok(Call::Stop(machine, old)),
@@ -3698,6 +3859,60 @@ async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
     );
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(client.rotation(&two), None, "the old copy retired");
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_copies_on_lagging_servers_wait_for_their_listing_side_by_side() {
+    let (first, second, third) = (machine('1'), machine('2'), machine('3'));
+    let (one, two, three) = (container('a'), container('b'), container('c'));
+    let (new_one, new_two, new_three) = (container('d'), container('e'), container('f'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StartFirst),
+        global_replacement(&second, &two, UpdateOrder::StartFirst),
+        global_replacement(&third, &three, UpdateOrder::StartFirst),
+    ];
+    // Each lagging view takes about 100 s of 200 ms reads to list the new copies.
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(second, 500), (third, 500)])),
+        ..Scripted::new(vec![
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            created(
+                Call::Run(third, ContainerKind::ServiceContainer),
+                &new_three,
+            ),
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            observed(Call::Inspect(third, three), running()),
+            ok(Call::Remove(first, one)),
+            ok(Call::Remove(second, two)),
+            ok(Call::Remove(third, three)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In)
+    .with_copy(&third, &three, CopyRotation::In);
+    let started = tokio::time::Instant::now();
+
+    let (outcome, warnings) = execute_reported(
+        &plan,
+        &[first, second, third],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(200),
+        "two lagging Servers wait at once: {:?}",
+        started.elapsed()
+    );
     client.assert_done();
 }
 

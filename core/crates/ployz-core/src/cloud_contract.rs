@@ -27,6 +27,9 @@ pub const REQUEST_KEY_HEADER: &str = "x-ployz-request-key";
 pub const AGENT_HEADER: &str = "x-ployz-agent";
 /// The reply header that carries Cloud's machine-readable code for a refusal.
 pub const ERROR_CODE_HEADER: &str = "Ployz-Error-Code";
+/// The reply header that names, in a stable `snake_case` word, why Cloud refused an
+/// enrollment step whose sentence it wrote for a person.
+pub const REFUSAL_REASON_HEADER: &str = "Ployz-Refusal-Reason";
 
 /// Cloud's device-authorization client id for this CLI.
 pub const CLIENT_ID: &str = "ployz-cli";

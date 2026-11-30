@@ -44,15 +44,15 @@ pub(crate) fn resolve_storage(root: &ArgMatches) -> Result<StoragePreparation, F
 
 /// Prepare the remote Machine the command line names, at the release it names.
 pub(super) async fn provision(
-    matches: &ArgMatches,
+    root: &ArgMatches,
     storage: &StoragePreparation,
 ) -> Result<(), ProvisionError> {
-    let version = matches
+    let version = crate::cli::leaf_matches(root)
         .get_one::<MachineRelease>("version")
         .expect("version has a default")
         .to_string();
     provisioning::provision_target(
-        &crate::enrollment::plan::remote_target(matches),
+        &crate::enrollment::plan::remote_target(root),
         &version,
         storage,
     )

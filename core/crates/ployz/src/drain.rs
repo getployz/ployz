@@ -760,13 +760,10 @@ impl DrainClient for Approved {
         service: &QualifiedService,
     ) -> Result<Vec<Copy>, RpcError> {
         Ok(self
-            .service_containers(service)
+            .target_copies(server, service)
             .await?
             .iter()
-            .filter(|observation| {
-                observation.machine_id == *server
-                    && observation.resolved_spec.mode != ServiceMode::Global
-            })
+            .filter(|observation| observation.resolved_spec.mode != ServiceMode::Global)
             .map(Copy::observed)
             .collect())
     }

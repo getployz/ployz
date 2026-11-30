@@ -265,6 +265,8 @@ struct Scripted {
     /// What each Machine reports of each image it pulls; none when absent.
     pull_replies: BTreeMap<MachineId, ImagePulled>,
     pulled: Mutex<BTreeSet<MachineId>>,
+    /// Each Machine's pull ends once the test's own delay ends.
+    pull_delays: BTreeMap<MachineId, fn() -> tokio::time::Sleep>,
     copies: Mutex<BTreeMap<ContainerId, Recorded>>,
     /// A Machine it omits acks promptly.
     acks: BTreeMap<MachineId, Ack>,
@@ -352,6 +354,7 @@ impl Scripted {
             pull_error: None,
             pull_replies: BTreeMap::new(),
             pulled: Mutex::new(BTreeSet::new()),
+            pull_delays: BTreeMap::new(),
             copies: Mutex::new(BTreeMap::new()),
             acks: BTreeMap::new(),
             undialed: BTreeMap::new(),
@@ -936,13 +939,16 @@ impl Scripted {
             let verdict = if stopped {
                 match self.next(Call::Restart(*machine_id, container_id)) {
                     Reply::Ok | Reply::Created(_) => None,
+                    Reply::OkAfter(delay) => {
+                        delay().await;
+                        None
+                    }
                     Reply::Settled(_, verdict) => Some(verdict),
                     Reply::Error(error) => return Err(error),
                     Reply::Pending => std::future::pending().await,
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
-                    | Reply::OkAfter(_)
                     | Reply::Observed(..)
                     | Reply::ObservedDoor(..)
                     | Reply::Refused(..) => {
@@ -1550,7 +1556,11 @@ impl DeployOperations for Scripted {
         machine_id: &MachineId,
         _spec: &ResolvedServiceSpec,
         _auth: Option<ployz_core::SealedLogin>,
+        _holders: &crate::image::ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
+        if let Some(delay) = self.pull_delays.get(machine_id) {
+            delay().await;
+        }
         self.pulled.lock().unwrap().insert(*machine_id);
         self.pull_error.clone().map_or_else(
             || {

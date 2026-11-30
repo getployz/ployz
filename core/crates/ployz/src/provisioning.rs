@@ -48,6 +48,32 @@ pub enum ProvisionError {
     WhoamiUtf8,
     #[error("ssh whoami returned an empty user")]
     EmptyUser,
+    /// ssh refused a host key this computer has never seen, with nobody at a terminal to
+    /// trust it.
+    #[error("This computer doesn't know the SSH host key of {} yet.", .destination.host())]
+    HostKeyUnknown {
+        destination: SshDestination,
+        /// The command line again, trusting the key.
+        accept: String,
+    },
+    /// The host's key differs from the one in known_hosts.
+    #[error(
+        "The SSH host key of {} changed since this computer last connected. Check the change with your host provider before you trust it.",
+        .destination.host()
+    )]
+    HostKeyChanged {
+        destination: SshDestination,
+        /// The known_hosts entry `ssh-keygen -R` removes.
+        entry: String,
+    },
+    /// ssh didn't log in within the deadline of a run that can't answer a prompt.
+    #[error("SSH to {} didn't log in within {seconds}s.", .destination.host())]
+    SshDeadline {
+        destination: SshDestination,
+        seconds: u64,
+        /// The login to try by hand, to see what ssh waits for.
+        probe: String,
+    },
     /// The remote sudo preflight could not be run.
     #[error("Could not check sudo on the Machine.")]
     Sudo(#[source] io::Error),
@@ -148,9 +174,10 @@ impl Coded for ProvisionError {
             | ProvisionError::RemoteTransport(_)
             | ProvisionError::Connection(_)
             | ProvisionError::ZfsWithoutInstaller => RpcErrorCode::InvalidArgument,
-            ProvisionError::NotRoot | ProvisionError::SudoRequired { .. } => {
-                RpcErrorCode::Unauthenticated
-            }
+            ProvisionError::HostKeyUnknown { .. } => RpcErrorCode::ConfirmationRequired,
+            ProvisionError::NotRoot
+            | ProvisionError::SudoRequired { .. }
+            | ProvisionError::HostKeyChanged { .. } => RpcErrorCode::Unauthenticated,
             ProvisionError::UnsupportedOs
             | ProvisionError::UnsupportedArchitecture(_)
             | ProvisionError::BootstrapUnsigned(_) => RpcErrorCode::Unsupported,
@@ -160,6 +187,7 @@ impl Coded for ProvisionError {
             | ProvisionError::Sudo(_)
             | ProvisionError::Platform(_)
             | ProvisionError::PlatformFailed(_)
+            | ProvisionError::SshDeadline { .. }
             | ProvisionError::BootstrapDownload { .. }
             | ProvisionError::Transfer(_)
             | ProvisionError::TransferFailed { .. } => RpcErrorCode::Unavailable,
@@ -190,7 +218,16 @@ impl Coded for ProvisionError {
 
     fn hints(&self) -> Vec<Hint> {
         if let Self::CleanupAfter { remove, .. } = self {
-            return vec![Hint::Next(remove.to_string())];
+            return vec![Hint::Next(remove.clone())];
+        }
+        if let Self::HostKeyUnknown { accept, .. } = self {
+            return vec![Hint::Next(accept.clone())];
+        }
+        if let Self::HostKeyChanged { entry, .. } = self {
+            return vec![Hint::Next(format!("ssh-keygen -R {}", shell::quote(entry)))];
+        }
+        if let Self::SshDeadline { probe, .. } = self {
+            return vec![Hint::Inspect(probe.clone())];
         }
         Vec::new()
     }
@@ -243,6 +280,7 @@ struct Remote {
     destination: SshDestination,
     key: PathBuf,
     timeout: std::time::Duration,
+    host_keys: HostKeys,
     version_timeout: std::time::Duration,
     control_path: Option<PathBuf>,
     ssh: PathBuf,
@@ -260,6 +298,20 @@ pub(crate) struct RemoteTarget {
     destination: Option<String>,
     ssh_key: Option<String>,
     timeout: std::time::Duration,
+    host_keys: HostKeys,
+}
+
+/// How provisioning's ssh treats the host's key and any prompt.
+#[derive(Clone, Debug)]
+pub(crate) struct HostKeys {
+    /// A person at a terminal can answer ssh's prompts: a new host key, a password, a
+    /// passphrase. Otherwise ssh never asks, and logging in has a deadline.
+    pub(crate) prompts: bool,
+    /// `--accept-new-host-key`: trust a key this computer has never seen. A changed key is
+    /// still refused.
+    pub(crate) accept_new: bool,
+    /// The command line again with `--accept-new-host-key`.
+    pub(crate) accept: String,
 }
 
 impl RemoteTarget {
@@ -267,11 +319,13 @@ impl RemoteTarget {
         destination: Option<String>,
         ssh_key: Option<String>,
         timeout: std::time::Duration,
+        host_keys: HostKeys,
     ) -> Self {
         Self {
             destination,
             ssh_key,
             timeout,
+            host_keys,
         }
     }
 }
@@ -290,6 +344,7 @@ impl Remote {
             destination: destination.clone(),
             key: ssh_key(target.ssh_key.as_deref().expect("ssh-key has a default")),
             timeout: target.timeout,
+            host_keys: target.host_keys.clone(),
             version_timeout: bootstrap::VERSION_TIMEOUT,
             control_path: crate::connect::control_path(),
             ssh: "ssh".into(),
@@ -303,7 +358,6 @@ impl Remote {
         if let Some(port) = self.destination.port() {
             command.args([OsString::from("-p"), port.to_string().into()]);
         }
-        // Provisioning may wait for human authentication; only network setup is timed.
         command.args(["-tt", self.destination.target()]);
         command.stdin(Stdio::inherit());
         // Remote installer chatter is progress, not the result: stdout stays for `--json`.
@@ -336,17 +390,44 @@ impl Remote {
             "-o".into(),
             format!("ConnectTimeout={}", self.timeout.as_secs().max(1)).into(),
             "-o".into(),
-            "BatchMode=no".into(),
-            "-i".into(),
-            self.key.as_os_str().to_owned(),
+            if self.host_keys.prompts {
+                "BatchMode=no"
+            } else {
+                "BatchMode=yes"
+            }
+            .into(),
         ]);
+        if self.host_keys.accept_new {
+            arguments.extend(["-o".into(), "StrictHostKeyChecking=accept-new".into()]);
+        }
+        arguments.extend(["-i".into(), self.key.as_os_str().to_owned()]);
         arguments
+    }
+
+    /// Why ssh failed to log in, when the host key is the reason.
+    fn host_key_refusal(&self, stderr: &str) -> Option<ProvisionError> {
+        let destination = self.destination.clone();
+        if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+            let host = destination.host();
+            let entry = match destination.port() {
+                Some(port) => format!("[{host}]:{port}"),
+                None => host.to_owned(),
+            };
+            return Some(ProvisionError::HostKeyChanged { destination, entry });
+        }
+        stderr
+            .contains("Host key verification failed")
+            .then(|| ProvisionError::HostKeyUnknown {
+                destination,
+                accept: self.host_keys.accept.clone(),
+            })
     }
 
     async fn platform(&self) -> Result<String, ProvisionError> {
         let mut command = self.ssh();
         command.arg("uname -s; uname -m").stdout(Stdio::piped());
         let output = tokio::process::Command::from(command)
+            .kill_on_drop(true)
             .output()
             .await
             .map_err(ProvisionError::Platform)?;
@@ -444,11 +525,41 @@ impl Remote {
         let _ = tokio::process::Command::from(command).status().await;
     }
 
-    /// Confirm the remote user can install and report its architecture.
+    /// Confirm the remote user can install and report its architecture. With nobody to
+    /// answer a prompt, logging in has a deadline: ssh can still stall after it connects.
     async fn preflight(&self) -> Result<RemoteHost, ProvisionError> {
+        if self.host_keys.prompts {
+            return self.log_in().await;
+        }
+        let deadline = self.timeout * 3;
+        tokio::time::timeout(deadline, self.log_in())
+            .await
+            .map_err(|_| ProvisionError::SshDeadline {
+                destination: self.destination.clone(),
+                seconds: deadline.as_secs(),
+                probe: self.probe_command(),
+            })?
+    }
+
+    /// `ssh … true` with this run's port and key, never asking, to see why it doesn't log in.
+    fn probe_command(&self) -> String {
+        let port = self
+            .destination
+            .port()
+            .map(|port| format!("-p {port} "))
+            .unwrap_or_default();
+        format!(
+            "ssh -o BatchMode=yes {port}-i {} {} true",
+            shell::quote(&self.key.to_string_lossy()),
+            self.destination.target()
+        )
+    }
+
+    async fn log_in(&self) -> Result<RemoteHost, ProvisionError> {
         let mut whoami = self.ssh();
         whoami.arg("whoami").stdout(Stdio::piped());
         let output = tokio::process::Command::from(whoami)
+            .kill_on_drop(true)
             .output()
             .await
             .map_err(|error| {
@@ -459,9 +570,10 @@ impl Remote {
                 }
             })?;
         if !output.status.success() {
-            return Err(ProvisionError::WhoamiFailed(
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            ));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(self
+                .host_key_refusal(&stderr)
+                .unwrap_or_else(|| ProvisionError::WhoamiFailed(stderr.trim().to_owned())));
         }
         let user = String::from_utf8(output.stdout).map_err(|_| ProvisionError::WhoamiUtf8)?;
         let user = user.trim().to_owned();
@@ -471,8 +583,14 @@ impl Remote {
 
         if user != "root" {
             let mut sudo = self.ssh();
-            sudo.arg("sudo true");
+            // `-n`: sudo fails instead of asking for a password nobody can type.
+            sudo.arg(if self.host_keys.prompts {
+                "sudo true"
+            } else {
+                "sudo -n true"
+            });
             let status = tokio::process::Command::from(sudo)
+                .kill_on_drop(true)
                 .status()
                 .await
                 .map_err(ProvisionError::Sudo)?;
@@ -818,23 +936,23 @@ mod tests {
     }
 
     #[test]
-    fn provisioning_ssh_allows_interactive_authentication_with_shared_options() {
+    fn provisioning_ssh_never_asks_without_a_terminal_and_shares_options() {
         for (extra, seconds) in [(vec![], "20"), (vec!["--ssh-timeout", "17"], "17")] {
             let mut args = vec!["ployz", "server", "add", "root@host"];
             args.extend(extra);
             let root = crate::cli::command().try_get_matches_from(args).unwrap();
-            let matches = root
-                .subcommand_matches("server")
-                .unwrap()
-                .subcommand_matches("add")
-                .unwrap();
             let remote =
-                Remote::from_target(&crate::enrollment::plan::remote_target(matches)).unwrap();
+                Remote::from_target(&crate::enrollment::plan::remote_target(&root)).unwrap();
             let ssh = remote.ssh();
             let scp = remote.scp();
             for command in [&ssh, &scp] {
                 let args: Vec<_> = command.get_args().collect();
-                assert!(args.contains(&std::ffi::OsStr::new("BatchMode=no")));
+                assert!(args.contains(&std::ffi::OsStr::new("BatchMode=yes")));
+                assert!(
+                    !args
+                        .iter()
+                        .any(|arg| arg.to_string_lossy().starts_with("StrictHostKeyChecking"))
+                );
                 for arg in crate::connect::ssh_control_args(
                     crate::connect::control_path().as_deref(),
                     crate::connect::SshMaster::Share,
@@ -849,6 +967,58 @@ mod tests {
             }
             assert!(ssh.get_args().any(|arg| arg == "-tt"));
         }
+    }
+
+    #[test]
+    fn accepting_a_new_host_key_is_explicit_and_never_takes_a_changed_one() {
+        let root = crate::cli::command()
+            .try_get_matches_from([
+                "ployz",
+                "server",
+                "add",
+                "root@host",
+                "--accept-new-host-key",
+            ])
+            .unwrap();
+        let remote = Remote::from_target(&crate::enrollment::plan::remote_target(&root)).unwrap();
+        for command in [&remote.ssh(), &remote.scp()] {
+            let args: Vec<_> = command.get_args().collect();
+            assert!(args.contains(&std::ffi::OsStr::new("StrictHostKeyChecking=accept-new")));
+        }
+        let changed = remote
+            .host_key_refusal("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.")
+            .unwrap();
+        assert!(matches!(changed, ProvisionError::HostKeyChanged { .. }));
+        assert_eq!(
+            crate::failure::Failure::from(changed).hints(),
+            [Hint::Next("ssh-keygen -R 'host'".into())]
+        );
+    }
+
+    #[test]
+    fn an_unknown_host_key_names_the_flag_that_trusts_it() {
+        let root = crate::cli::command()
+            .try_get_matches_from(["ployz", "server", "add", "root@host:2222", "--yes"])
+            .unwrap();
+        let remote = Remote::from_target(&crate::enrollment::plan::remote_target(&root)).unwrap();
+        let unknown = remote
+            .host_key_refusal("No ED25519 host key is known for [host]:2222 and you have requested strict checking.\nHost key verification failed.")
+            .unwrap();
+        let failure = crate::failure::Failure::from(unknown);
+        assert_eq!(
+            failure.to_string(),
+            "This computer doesn't know the SSH host key of host yet."
+        );
+        let hints = failure.hints();
+        let [Hint::Next(next)] = hints.as_slice() else {
+            panic!("{hints:?}");
+        };
+        assert!(next.contains("--accept-new-host-key"), "{next}");
+        assert!(
+            remote
+                .host_key_refusal("Permission denied (publickey).")
+                .is_none()
+        );
     }
 
     #[test]

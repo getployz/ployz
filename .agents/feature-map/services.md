@@ -556,7 +556,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 ### SVC-62 Global services catch up on a new server
 - **Surface:** daemon
 - **Reach:** a running Cluster; `scripts/verify-cluster add "$run"` (or `ployz server add …`)
-- **Proof:** the join ends with no Global catch-up error; on the new Machine `sudo docker ps --format '{{.Names}}'` lists the Ingress Proxy (and the Private Access router when on); a generated domain answers through the new Machine's address; when the joining `ployz` is older than another Server it ends with `Server joined, but Global catch-up is incomplete; it remains a Cluster member.` and the Server stays a member
+- **Proof:** the join ends with no Global catch-up error; on the new Machine `sudo docker ps --format '{{.Names}}'` lists the Ingress Proxy (and the Private Access router when on); a generated domain answers through the new Machine's address; a Server that never answers doesn't hold the join up; when the joining `ployz` can't read any other Server it ends with `Server joined, but Global catch-up is incomplete; it remains a Cluster member.` and the Server stays a member
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** Server↔Server: a 0.3.x Server can't join a 0.4 Cluster (#4194); a 0.3.3-or-older `ployz` can't read sealed-variable services and leaves catch-up incomplete

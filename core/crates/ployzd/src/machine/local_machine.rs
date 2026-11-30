@@ -35,6 +35,8 @@ pub struct LocalMachine {
     /// each Container.
     call: Call,
     cluster: Option<ClusterContext>,
+    /// The daemon's shared Machines view, which route reads use instead of the store.
+    machines: Option<crate::corrosion::MachineView>,
     containers: Option<ContainerRuntime>,
     plugin: crate::storage::Plugin,
     zpool: PathBuf,
@@ -332,6 +334,7 @@ impl LocalMachine {
             owner,
             call: Call::daemon(),
             cluster: None,
+            machines: None,
             containers: None,
             plugin: crate::storage::Plugin::default(),
             zpool: PathBuf::from("zpool"),
@@ -401,6 +404,15 @@ impl LocalMachine {
     #[must_use]
     pub(crate) fn with_cluster_context(mut self, cluster: Option<ClusterContext>) -> Self {
         self.cluster = cluster;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_machine_view(
+        mut self,
+        machines: Option<crate::corrosion::MachineView>,
+    ) -> Self {
+        self.machines = machines;
         self
     }
 
@@ -527,7 +539,30 @@ impl LocalMachine {
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
         let machines = cluster.replicated.machines().await?;
-        Ok(crate::route_acks::sample_ackers(machines, &self.record().id(), &cluster.admin).await)
+        Ok(crate::route_acks::sample_ackers(&machines, &self.record().id(), &cluster.admin).await)
+    }
+
+    /// [`Self::route_membership`] from the daemon's shared Machines view, for the route
+    /// reads a waiter polls. It reads the store only until the view first answers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::route_membership`].
+    pub(crate) async fn viewed_route_membership(
+        &self,
+    ) -> Result<crate::route_acks::Membership, Error> {
+        let Some(viewed) = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current)
+        else {
+            return self.route_membership().await;
+        };
+        let cluster = self
+            .cluster
+            .as_ref()
+            .ok_or(Error::ClusterStoreUnavailable)?;
+        Ok(crate::route_acks::sample_ackers(&viewed, &self.record().id(), &cluster.admin).await)
     }
 
     /// `container` as `machine` observes it now, with the environment and Config content

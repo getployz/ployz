@@ -165,7 +165,8 @@ impl RuntimeWatchSnapshot {
 /// change in either list yields too. The first frame comes before any probe, so it
 /// names every peer in neither. The notification payload is not
 /// the observation. Unchanged observations do not yield, including when only
-/// `observed_at` advances. Store failure ends the stream. Admin telemetry
+/// `observed_at` advances. A dropped store subscription reopens in place and
+/// rereads the store; a failed store read ends the stream. Admin telemetry
 /// failure keeps replicated rows.
 ///
 /// # Errors

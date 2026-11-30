@@ -54,7 +54,6 @@ pub enum EnrollStage {
     Unknown,
     Installing,
     Enrolling,
-    Queued,
     Storage,
     Joining,
     Publishing,
@@ -68,7 +67,6 @@ impl EnrollStage {
             Self::Installing => "installing",
             Self::Storage => "storage",
             Self::Enrolling => "enrolling",
-            Self::Queued => "queued",
             Self::Joining => "joining",
             Self::Publishing => "publishing",
         }
@@ -93,7 +91,6 @@ impl From<String> for EnrollStage {
             "installing" => Self::Installing,
             "storage" => Self::Storage,
             "enrolling" => Self::Enrolling,
-            "queued" => Self::Queued,
             "joining" => Self::Joining,
             "publishing" => Self::Publishing,
             _ => Self::Unknown,

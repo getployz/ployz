@@ -26,10 +26,9 @@ import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
 import { useCopiesWait, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
 import { formatDuration } from "#/utils/relative-time";
-import { makeRunGraph, selectRunNode, type RunGraph, type RunNode } from "#/modules/config-store/deployments/run-graph";
-import { RunWaterfall } from "./deployments/RunWaterfall";
+import { makeRunGraph, type RunGraph } from "#/modules/config-store/deployments/run-graph";
+import { RunTimeline } from "./deployments/RunTimeline";
 import { failedAt, terminalMessage, working } from "#/modules/config-store/deployments/run-waterfall";
-import { useMediaQuery } from "#/hooks/use-media-query";
 import { deploymentDestination, nodeDestination, type RunSearch } from "#/modules/config-store/deployments/run-search";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
 
@@ -44,18 +43,14 @@ export function StoreDeploymentPage({ deploymentId, search }: { deploymentId: st
   const result = useStoreView(params.organizationSlug, deploymentQuery(deploymentId));
   const writer = useStoreWriter(params.organizationSlug);
   const cancelling = useStoreCancelling(params.organizationSlug, deploymentId);
-  const wide = useMediaQuery("(min-width: 1024px)");
   if (!result.ok) return <Empty variant="placeholder" className="m-4"><EmptyDescription>Deployment not found</EmptyDescription></Empty>;
   const deployment = showCancelling(result.value, cancelling);
   const cancel = () => void writer.commit({ command: "cancel", deployment: deployment.id });
   const graph = makeRunGraph(deployment);
-  // A phone opens a node's sheet only when one is picked; a wide screen always shows one.
-  const picked = graph.nodes.find((node) => node.id === search.job);
-  const selected = wide ? selectRunNode(graph, search) : picked;
-  const pick = (node: RunNode | undefined) =>
-    void navigate({ ...deploymentDestination(params, deploymentId, { ...search, job: node?.id }), replace: true });
+  const pick = (job: string | undefined) =>
+    void navigate({ ...deploymentDestination(params, deploymentId, { ...search, job }), replace: true });
   return (
-    <RunWaterfall deployment={deployment} graph={graph} selected={selected} wide={wide} onSelect={pick}
+    <RunTimeline deployment={deployment} graph={graph} selected={search.job} onSelect={pick}
       header={<RunHeader deployment={deployment} graph={graph} search={search} onCancel={cancel} />} />
   );
 }

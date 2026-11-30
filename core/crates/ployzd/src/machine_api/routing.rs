@@ -28,7 +28,7 @@ use tonic::{
 };
 
 use super::provenance::Provenance;
-use crate::corrosion::ReplicatedStore;
+use crate::corrosion::{MachineView, ReplicatedObservations, ReplicatedStore};
 
 #[derive(Debug, Error)]
 enum BackendError {
@@ -91,6 +91,7 @@ pub struct MachineProxy {
     local_id: MachineId,
     remote_port: u16,
     replicated: Option<ReplicatedStore>,
+    machines: Option<MachineView>,
     // TODO: stale remote backends intentionally reconnect until ployzd restarts.
     remote_backends: Arc<Mutex<HashMap<ManagementAddress, Channel>>>,
     paths: crate::network::PathBook,
@@ -109,6 +110,7 @@ impl MachineProxy {
             local_id,
             remote_port,
             replicated,
+            machines: None,
             remote_backends: Arc::new(Mutex::new(HashMap::new())),
             paths: crate::network::PathBook::default(),
         }
@@ -119,6 +121,39 @@ impl MachineProxy {
     pub(crate) fn with_paths(mut self, paths: crate::network::PathBook) -> Self {
         self.paths = paths;
         self
+    }
+
+    /// Where the router finds its targets: the daemon's shared Machines view, so a
+    /// fan-out through this Machine costs no store read per target.
+    #[must_use]
+    pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
+        self.machines = Some(machines);
+        self
+    }
+
+    /// The Machines `routing` resolves among: the shared view when it names every target,
+    /// else a fresh read of the store, so a Machine that joined since the view's last
+    /// read is still found.
+    async fn visible(
+        &self,
+        routing: &RoutingRequest,
+    ) -> Result<Arc<ReplicatedObservations<Machine, MachineId>>, Status> {
+        let Some(store) = &self.replicated else {
+            return Ok(Arc::new(ReplicatedObservations {
+                observations: Vec::new(),
+                incomplete_ids: Vec::new(),
+            }));
+        };
+        if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current)
+            && resolve_route(routing.clone(), &viewed.observations).is_ok()
+        {
+            return Ok(viewed);
+        }
+        store
+            .machines()
+            .await
+            .map(Arc::new)
+            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))
     }
 
     pub(super) fn with_local(mut self, local: Routes) -> Self {
@@ -474,20 +509,13 @@ impl Service<http::Request<Body>> for MachineProxy {
             if routing == RoutingRequest::Local {
                 return Ok(proxy.dispatch(request, routing, &[]).await);
             }
-            let visible = match &proxy.replicated {
-                Some(store) => match store.machines().await {
-                    Ok(snapshot) => snapshot.observations,
-                    Err(error) => {
-                        return Ok(ployz_core::rpc::caused_status(
-                            tonic::Code::Unavailable,
-                            &error,
-                        )
-                        .into_http());
-                    }
-                },
-                None => Vec::new(),
+            let visible = match proxy.visible(&routing).await {
+                Ok(visible) => visible,
+                Err(status) => return Ok(status.into_http()),
             };
-            Ok(proxy.dispatch(request, routing, &visible).await)
+            Ok(proxy
+                .dispatch(request, routing, &visible.observations)
+                .await)
         })
     }
 }

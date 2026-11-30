@@ -10,8 +10,7 @@ use super::harness::{
 };
 use ployz::context::{Config, Connection, Context};
 use ployz_core::{
-    ContainerId, ContainerObservation, Machine, MachineId, MachineName, MachineObservation,
-    MembershipObservation, Namespace, ServiceId, ServiceName, WireGuardPublicKey,
+    ContainerId, ContainerObservation, MembershipObservation, Namespace, ServiceId, ServiceName,
 };
 use serde_json::json;
 
@@ -37,24 +36,27 @@ fn with_faults(daemon: JoinDaemon, target: Fault, ensure: Fault) -> JoinDaemon {
 
 #[tokio::test]
 async fn cloud_join_finishes_rpc_work_before_publishing_the_rotated_capability() {
-    let (output, _) = cloud_join(Fault::Healthy, Fault::Healthy).await;
+    let (output, daemon) = cloud_join(Fault::Healthy, Fault::Healthy).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    // A user Global from before 0.1.2-beta.42 is named, and the join goes on without it.
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        stderr.contains("joiner won't run `shop/worker`"),
+        "{stderr}"
     );
+    assert!(daemon.ensure_requests().is_empty());
 }
 
 #[tokio::test]
 async fn cloud_join_retries_target_readiness_and_reports_failure() {
     let (recovered, daemon) = cloud_join(Fault::Transient, Fault::Healthy).await;
     assert!(recovered.status.success());
-    // The worker reads eligibility and capacity, and the Ingress Proxy only the role.
-    assert_eq!(daemon.target_inspect_attempts(), 4);
+    // The Ingress Proxy reads only the role, once more after the transient failure.
+    assert_eq!(daemon.target_inspect_attempts(), 2);
 
     let (failed, daemon) = cloud_join(Fault::Permanent, Fault::Healthy).await;
     assert!(!failed.status.success());
-    assert_eq!(daemon.target_inspect_attempts(), 2);
+    assert_eq!(daemon.target_inspect_attempts(), 1);
     assert_eq!(daemon.ensure_attempts(), 0);
     assert_joined_with_incomplete_catch_up(&failed);
     daemon.join_request();
@@ -64,13 +66,13 @@ async fn cloud_join_retries_target_readiness_and_reports_failure() {
 async fn machine_add_retries_target_readiness_and_reports_failure() {
     let (recovered, entry, target) = machine_add(Fault::Transient, Fault::Healthy).await;
     assert!(recovered.status.success());
-    // The worker reads eligibility and capacity, and the Ingress Proxy only the role.
-    assert_eq!(entry.target_inspect_attempts(), 4);
+    // The Ingress Proxy reads only the role, once more after the transient failure.
+    assert_eq!(entry.target_inspect_attempts(), 2);
     target.join_request();
 
     let (failed, entry, target) = machine_add(Fault::Permanent, Fault::Healthy).await;
     assert!(!failed.status.success());
-    assert_eq!(entry.target_inspect_attempts(), 2);
+    assert_eq!(entry.target_inspect_attempts(), 1);
     assert_eq!(entry.ensure_attempts(), 0);
     assert!(String::from_utf8_lossy(&failed.stdout).contains("Added Server joiner"));
     assert_joined_with_incomplete_catch_up(&failed);
@@ -78,28 +80,19 @@ async fn machine_add_retries_target_readiness_and_reports_failure() {
 }
 
 #[tokio::test]
-async fn cloud_join_retries_catch_up_and_reports_failure() {
-    let (recovered, daemon) = cloud_join(Fault::Healthy, Fault::Transient).await;
-    assert!(recovered.status.success());
-    assert_eq!(daemon.ensure_attempts(), 3);
-
+async fn cloud_join_reports_a_failed_catch_up() {
     let (failed, daemon) = cloud_join(Fault::Healthy, Fault::Permanent).await;
     assert!(!failed.status.success());
-    assert_eq!(daemon.ensure_attempts(), 2);
+    assert_eq!(daemon.ensure_attempts(), 1);
     assert_joined_with_incomplete_catch_up(&failed);
     daemon.join_request();
 }
 
 #[tokio::test]
-async fn machine_add_retries_catch_up_and_reports_failure() {
-    let (recovered, entry, target) = machine_add(Fault::Healthy, Fault::Transient).await;
-    assert!(recovered.status.success());
-    assert_eq!(entry.ensure_attempts(), 3);
-    target.join_request();
-
+async fn machine_add_reports_a_failed_catch_up() {
     let (failed, entry, target) = machine_add(Fault::Healthy, Fault::Permanent).await;
     assert!(!failed.status.success());
-    assert_eq!(entry.ensure_attempts(), 2);
+    assert_eq!(entry.ensure_attempts(), 1);
     assert!(String::from_utf8_lossy(&failed.stdout).contains("Added Server joiner"));
     assert_joined_with_incomplete_catch_up(&failed);
     target.join_request();
@@ -117,158 +110,15 @@ async fn machine_add_reports_omitted_targets_before_catch_up() {
         .await;
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("partial Service observations"), "{stderr}");
-        assert!(stderr.contains("no terminal response"), "{stderr}");
+        assert!(
+            stderr.contains("Global catch-up cannot plan: the new Server didn't answer"),
+            "{stderr}"
+        );
         assert!(stderr.contains("remains a Cluster member"), "{stderr}");
         assert_eq!(entry.target_inspect_attempts(), 0);
         assert_eq!(entry.ensure_attempts(), 0);
         target.join_request();
     }
-}
-
-fn unarrived_registration(entry: JoinDaemon) -> JoinDaemon {
-    entry.listing(MachineObservation::new(
-        Machine {
-            id: MachineId::parse("c".repeat(32)).unwrap(),
-            name: MachineName::parse("claim-only").unwrap(),
-            subnet: "10.210.3.0/24".parse().unwrap(),
-            public_key: WireGuardPublicKey([3; 32]),
-            ..founder_machine()
-        },
-        MembershipObservation::Down,
-    ))
-}
-
-#[tokio::test]
-async fn machine_add_plans_catch_up_past_an_unarrived_registration() {
-    let (output, entry, target) =
-        machine_add_with(Fault::Healthy, Fault::Healthy, unarrived_registration, &[]).await;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    assert!(entry.ensure_attempts() > 0);
-    assert_unarrived_on_stderr(&stderr);
-    target.join_request();
-
-    let (output, _, target) = machine_add_with(
-        Fault::Healthy,
-        Fault::Healthy,
-        unarrived_registration,
-        &["--json"],
-    )
-    .await;
-    assert!(output.status.success());
-    assert_unarrived_in_result(&output);
-    target.join_request();
-}
-
-#[tokio::test]
-async fn cloud_join_reports_an_unarrived_registration_in_its_result() {
-    let (output, _) = cloud_join_with(
-        Fault::Healthy,
-        Fault::Healthy,
-        unarrived_registration,
-        &["--json"],
-    )
-    .await;
-    assert!(output.status.success());
-    assert_unarrived_in_result(&output);
-}
-
-/// A real Down member, or a failed start, still fails catch-up after it skipped the
-/// Unarrived Server; the result and the hint still name that Server.
-#[tokio::test]
-async fn a_failed_catch_up_still_reports_the_unarrived_registration() {
-    let down_member = |entry: JoinDaemon| {
-        unarrived_registration(entry.with_membership(MembershipObservation::Down))
-    };
-    for (ensure, entry) in [
-        (
-            Fault::Healthy,
-            &down_member as &dyn Fn(JoinDaemon) -> JoinDaemon,
-        ),
-        (Fault::Permanent, &unarrived_registration),
-    ] {
-        for json in [false, true] {
-            let args: &[&str] = if json { &["--json"] } else { &[] };
-            let (output, _, target) = machine_add_with(Fault::Healthy, ensure, entry, args).await;
-            assert_unarrived_in_failure(&output, json);
-            target.join_request();
-            let (output, _) = cloud_join_with(Fault::Healthy, ensure, entry, args).await;
-            assert_unarrived_in_failure(&output, json);
-        }
-    }
-}
-
-fn assert_unarrived_in_failure(output: &Output, json: bool) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(3), "{stderr}");
-    assert!(stderr.contains("remains a Cluster member"), "{stderr}");
-    if json {
-        assert!(
-            stderr.contains("Server claim-only may still be joining"),
-            "{stderr}"
-        );
-        assert_unarrived_in_result(output);
-    } else {
-        assert_unarrived_on_stderr(&stderr);
-    }
-}
-
-/// An Unarrived Server may be one still joining, so the forget command comes only with
-/// its condition, never as the next step.
-fn assert_unarrived_on_stderr(stderr: &str) {
-    assert!(
-        stderr.contains("Server claim-only may still be joining"),
-        "{stderr}"
-    );
-    let forget = stderr
-        .lines()
-        .find(|line| line.contains("keeps showing it down with no version, remove it with `"))
-        .unwrap_or_else(|| panic!("{stderr}"));
-    assert!(
-        forget.contains(&format!("server forget {} --confirm dead", "c".repeat(32))),
-        "{stderr}"
-    );
-    assert!(
-        stderr
-            .lines()
-            .any(|line| line.starts_with("inspect: ") && line.contains(" server ls")),
-        "{stderr}"
-    );
-    assert!(
-        !stderr
-            .lines()
-            .any(|line| line.starts_with("next: ") && line.contains("server forget")),
-        "{stderr}"
-    );
-}
-
-/// A `--json` join names each Unarrived Server and the command that forgets it.
-fn assert_unarrived_in_result(output: &Output) {
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let Some([entry]) = result
-        .get("unarrived")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::as_slice)
-    else {
-        panic!("one Unarrived Server in {result}");
-    };
-    let id = "c".repeat(32);
-    let next = entry
-        .get("next")
-        .and_then(serde_json::Value::as_str)
-        .unwrap();
-    assert_eq!(
-        entry,
-        &json!({ "id": id, "name": "claim-only", "next": next })
-    );
-    assert!(
-        next.contains(&format!("server forget {id} --confirm dead")),
-        "{next}"
-    );
-    ployz::cli::command()
-        .try_get_matches_from(shell_words::split(next).unwrap())
-        .unwrap();
 }
 
 async fn cloud_join(target_failures: Fault, ensure_failures: Fault) -> (Output, JoinDaemon) {
@@ -432,22 +282,8 @@ fn assert_joined_with_incomplete_catch_up(output: &Output) {
         "stderr: {stderr}"
     );
     assert_ingress_retry(&stderr);
-    assert!(stderr.contains("shop/worker"), "stderr: {stderr}");
-    assert_eq!(
-        stderr
-            .matches("redeploy Namespace Service `shop/worker`")
-            .count(),
-        1,
-        "stderr: {stderr}"
-    );
-    assert_eq!(
-        stderr
-            .lines()
-            .filter(|line| line.starts_with("inspect: ")
-                && line.contains("logs shop/worker --machine "))
-            .count(),
-        1
-    );
+    // No redeploy brings a user Global back, so the failure never asks for one.
+    assert!(!stderr.contains("redeploy"), "stderr: {stderr}");
 }
 
 pub(super) fn assert_ingress_retry(stderr: &str) {

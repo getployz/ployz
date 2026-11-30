@@ -16,7 +16,7 @@ use ployz_core::{ClusterName, InspectRequest, MachineName, MachineRelease, Stora
 use crate::cli::{Rerun, leaf_matches, string_values};
 use crate::connect::Client;
 use crate::failure::Failure as Error;
-use crate::provisioning::RemoteTarget;
+use crate::provisioning::{HostKeys, RemoteTarget};
 
 /// The flags of `server add` that shape the Server.
 pub(crate) struct Shaping {
@@ -233,7 +233,7 @@ impl EnrollPlan {
             destination: text("destination").map(|address| Destination {
                 address,
                 ssh_key: text("ssh-key"),
-                remote: remote_target(matches),
+                remote: remote_target(root),
             }),
             no_install: flag("no-install"),
             show_recovery_code: flag("show-recovery-code"),
@@ -312,12 +312,19 @@ impl Reach {
     }
 }
 
-/// Where `server add` or `server init` installs and how it reaches it.
-pub(crate) fn remote_target(matches: &ArgMatches) -> RemoteTarget {
+/// Where `server add` installs and how it reaches it, from the command line's root matches.
+pub(crate) fn remote_target(root: &ArgMatches) -> RemoteTarget {
+    let matches = leaf_matches(root);
+    let flag = |id: &str| matches.try_get_one::<bool>(id).ok().flatten() == Some(&true);
     RemoteTarget::new(
         matches.get_one::<String>("destination").cloned(),
         matches.get_one::<String>("ssh-key").cloned(),
         crate::cli::ssh_timeout(matches),
+        HostKeys {
+            prompts: !flag("yes") && crate::ui::can_prompt(),
+            accept_new: flag("accept-new-host-key"),
+            accept: Rerun::again(root).switch("accept-new-host-key").line(),
+        },
     )
 }
 

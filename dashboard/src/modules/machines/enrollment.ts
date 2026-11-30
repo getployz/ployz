@@ -7,12 +7,12 @@ import { RecoveryBackup, SealingPublicKey } from "#/modules/sealing/sealing-key"
 export class JoinApprovalRequired extends Data.TaggedError("JoinApprovalRequired")<{ readonly message: string }> {
   readonly publicErrorCategory = "conflict";
   readonly userFacing = true;
+  readonly reason = "approval_required";
   readonly details = { capability: "ployz.machine.join.device-approval.v1" };
 }
 
 export const ENROLLMENT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const ENROLL_NOT_YET_RETRY_AFTER_SECONDS = 2;
-export const ENROLL_QUEUED_RETRY_AFTER_SECONDS = 5;
 export const ENROLLMENT_PROTOCOL_VERSION = 1 as const;
 
 /** The CLI names its Organization by ID, the dashboard by the slug in its URL. */
@@ -328,16 +328,9 @@ export type JoinEnrollMaterial = {
   registration: JsonValue;
 };
 
-/** `reason` and `ahead` are optional on the wire: a CLI that predates them retries as for any `not_yet`. */
 export type NotYetEnrollMaterial = {
   kind: "not_yet";
   retryAfter: number;
-  reason?: "founder" | "queued";
-  /**
-   * An estimate of the joins that must finish before this one may start. It can rise again when a
-   * waiter that went quiet returns to its old place.
-   */
-  ahead?: number;
 };
 
 export type EnrollResponse =
@@ -360,9 +353,5 @@ export function organizationEnrollmentStatus(row: OrganizationEnrollmentRow | un
 }
 
 export function waitForFounder(): NotYetEnrollMaterial {
-  return { kind: "not_yet", retryAfter: ENROLL_NOT_YET_RETRY_AFTER_SECONDS, reason: "founder" };
-}
-
-export function waitForJoinSlot(ahead: number): NotYetEnrollMaterial {
-  return { kind: "not_yet", retryAfter: ENROLL_QUEUED_RETRY_AFTER_SECONDS, reason: "queued", ahead };
+  return { kind: "not_yet", retryAfter: ENROLL_NOT_YET_RETRY_AFTER_SECONDS };
 }

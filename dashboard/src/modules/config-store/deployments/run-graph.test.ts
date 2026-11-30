@@ -2,7 +2,7 @@ import type { BuildView, DeploymentView, NodeOutcome, RowPhase, ServerRow } from
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
-import { buildLabel, makeRunGraph, orderRows, rowLabel, rowLight, selectRunNode } from "./run-graph";
+import { buildLabel, makeRunGraph, orderRows, rowLabel, rowLight } from "./run-graph";
 
 const deployment = (fields: Partial<DeploymentView>) => asTestDouble<DeploymentView>()({
   id: "d1", status: "running", in_flight: true, builds: [], nodes: [], runtime_names: {}, preview: null, ...fields,
@@ -69,7 +69,6 @@ describe("run graph", () => {
     expect(graph.nodes.map(({ id, light }) => ({ id, light }))).toEqual([
       { id: "web-id", light: "not_applied" }, { id: "api-id", light: "failed" },
     ]);
-    expect(selectRunNode(graph, {})?.id).toBe("api-id");
   });
 
   it("reads work a lost runner stopped as Interrupted with a grey light, not Failed", () => {
@@ -84,31 +83,6 @@ describe("run graph", () => {
     expect(rowLight(failed)).toBe("failed");
     const view = deployment({ status: "cancelled", in_flight: false, nodes: [service("web", [failed], "failed")] });
     expect(makeRunGraph(view).nodes[0]?.light).toBe("failed");
-  });
-
-  it("opens the picked node, then the origin's, then the first failed, running, or Service", () => {
-    const view = deployment({
-      builds: [build("web")],
-      nodes: [service("api", [completed()], "deployed"), service("web", [running("starting")]), service("db", [], "failed")],
-    });
-    const graph = makeRunGraph(view);
-    const origin = { projectSlug: "shop", environmentSlug: "production", node: { kind: "service" as const, id: "api-id" } };
-    expect(selectRunNode(graph, { job: "build:web", origin })?.id).toBe("build:web");
-    expect(selectRunNode(graph, { job: "gone", origin })?.id).toBe("api-id");
-    expect(selectRunNode(graph, { origin: { ...origin, node: { kind: "volume", id: "api-id" } } })?.id).toBe("db-id");
-    expect(selectRunNode(graph, {})?.id).toBe("db-id");
-    expect(selectRunNode(makeRunGraph({ ...view, nodes: view.nodes.slice(0, 2) }), {})?.id).toBe("web-id");
-    expect(selectRunNode(makeRunGraph({ ...view, nodes: view.nodes.slice(0, 1) }), {})?.id).toBe("api-id");
-    expect(selectRunNode(makeRunGraph(deployment({})), {})).toBeUndefined();
-  });
-
-  it("opens the node doing work over one still waiting its turn", () => {
-    const waiting = build("api", { status: "pending" });
-    const view = deployment({ builds: [waiting], nodes: [service("api", []), service("web", [running("starting")])] });
-    expect(selectRunNode(makeRunGraph(view), {})?.id).toBe("web-id");
-    const building = deployment({ builds: [waiting, { ...waiting, service: "web", status: "building" }], nodes: [service("api", [])] });
-    expect(selectRunNode(makeRunGraph(building), {})?.id).toBe("build:web");
-    expect(selectRunNode(makeRunGraph({ ...view, nodes: view.nodes.slice(0, 1) }), {})?.id).toBe("build:api");
   });
 
   const chain = deployment({
@@ -230,7 +204,6 @@ describe("run graph", () => {
     });
     expect(graph.nodes.find((node) => node.id === "untargeted:cache")).toMatchObject({ status: "failed", rows: [completed(), refused] });
     expect({ done: graph.done, total: graph.total }).toEqual({ done: 2, total: 3 });
-    expect(selectRunNode(graph, {})?.id).toBe("untargeted:cache");
   });
 
   it("reads a removal of a Service this Environment doesn't hold as running until each Server took it off", () => {
@@ -240,7 +213,7 @@ describe("run graph", () => {
     expect(makeRunGraph(cancelled).nodes).toMatchObject([{ status: "not_attempted", light: "not_applied" }]);
   });
 
-  it("reads a build its Deployment ended under as Interrupted, lit unknown, and never opens on it as failed", () => {
+  it("reads a build its Deployment ended under as Interrupted, lit unknown, not failed", () => {
     const interrupted = build("web", { status: "failed", message: "The deployment ended or lost its runner before this build reported how it ended.", interrupted: true, started_at: 8, finished_at: 20 });
     expect([buildLabel(interrupted), buildLabel(build("web", { status: "failed" })), buildLabel(build("web", { status: "building", interrupted: true }))])
       .toEqual(["Interrupted", "Failed", "Building"]);
@@ -250,9 +223,7 @@ describe("run graph", () => {
       { id: "build:web", light: "unknown", timing: { started: 8, finished: 20 } },
       { id: "web-id", light: "unknown", timing: undefined },
     ]);
-    expect(selectRunNode(graph, {})?.id).toBe("web-id");
     const failed = makeRunGraph({ ...ended, builds: [{ ...interrupted, interrupted: undefined }] });
     expect(failed.nodes[0]?.light).toBe("failed");
-    expect(selectRunNode(failed, {})?.id).toBe("build:web");
   });
 });

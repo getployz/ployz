@@ -1,0 +1,90 @@
+[
+  {
+    "reason": "removal_pending",
+    "error": "Ployz Cloud is still disconnecting from your Servers. Try again in a minute, or use Forget Servers."
+  },
+  {
+    "reason": "attempt_replaced",
+    "error": "Ployz Cloud's connection to your Servers changed while this Server was joining. Run the join command again."
+  },
+  {
+    "reason": "servers_unreachable",
+    "error": "This Organization's Servers can't be reached. If they were deleted, run `ployz server forget` or use Forget Servers in the dashboard."
+  },
+  {
+    "reason": "already_joined",
+    "error": "This host already joined the Cluster, as a Server that doesn't match this add. To add it again, run ployz-uninstall on it and remove the old Server."
+  },
+  {
+    "reason": "allocation_conflict",
+    "error": "This Server clashes with another Server, or with an earlier try that used other options, or your Cluster has no free addresses. Check `ployz server ls`, then add it again with the options you used before."
+  },
+  {
+    "reason": "join_already_admitted",
+    "error": "This Server's join was already let in. Check it with `ployz server ls` before you add it again."
+  },
+  {
+    "reason": "forgotten",
+    "error": "This Server was forgotten, so it can't join again as it is. Add it with `ployz server add --reset`, and reinstall it first if it never finished joining."
+  },
+  {
+    "reason": "cannot_keep_doors",
+    "error": "This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command."
+  },
+  {
+    "reason": "identity_conflict",
+    "error": "The Cluster already lists a Server with this one's ID or address under another key. Find it in `ployz server ls`, remove it with `ployz server rm`, then add this Server again."
+  },
+  {
+    "reason": "other_server",
+    "error": "This join command belongs to another Server. Make a new one with `ployz server add --command`."
+  },
+  {
+    "reason": "connection_changed",
+    "error": "This Server's connection to Ployz Cloud changed while Cloud checked it. Run the join command again."
+  },
+  {
+    "reason": "not_connected",
+    "error": "Ployz Cloud has no connection to this Server yet. Run the join command again."
+  },
+  {
+    "reason": "identity_changed",
+    "error": "This Server's management key changed since it started joining. Remove it with `ployz server rm`, then add it again."
+  },
+  {
+    "reason": "cluster_not_fresh",
+    "error": "This Server is already in a Cluster with other Servers, or something other than Ployz Cloud manages it. An Organization's first Server starts a new Cluster: run `ployz server add --command` for a new token, and add a Server that isn't in a Cluster."
+  },
+  {
+    "reason": "founded_elsewhere",
+    "error": "Another Server already started your Organization's Cluster. Make a new join command with `ployz server add --command` and run it on this Server."
+  },
+  {
+    "reason": "other_organization",
+    "error": "This Server's Cluster is already connected to another Organization in Ployz Cloud. Contact Ployz support to move it."
+  },
+  {
+    "reason": "sealing_key_changed",
+    "error": "Your Organization already holds a Sealing Key from another Cluster. Contact Ployz support."
+  },
+  {
+    "reason": "no_founding",
+    "error": "This Server has no unfinished start of a Cluster to let go of."
+  },
+  {
+    "reason": "founding_moved_on",
+    "error": "Your Organization's first Server has moved on. Reset it in Ployz Cloud."
+  },
+  {
+    "reason": "approval_required",
+    "error": "This Server needs a person to approve its join. Approve it with your passkey on the Servers page in Ployz Cloud, or on an approved device run `ployz device approve --join abcdefgh2jklmnpqrstu`. Then run the join command again."
+  },
+  {
+    "reason": "approval_required",
+    "error": "This Server needs your approval to join. On the computer with device k3m7q2xw9a, run `ployz device approve --join abcdefgh2jklmnpqrstu`. Then run the join command again."
+  },
+  {
+    "reason": "approval_required",
+    "error": "This Server needs your approval to join. Choose Approve with passkey on the Servers page in Ployz Cloud, using passkey p4ss2key7z. Then run the join command again."
+  }
+]

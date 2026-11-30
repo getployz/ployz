@@ -815,6 +815,7 @@ mod tests {
     fn cloud_coded_conflict_keeps_its_code() {
         let failure = Failure::from(cloud::enroll::Error::CodedConflict {
             body: serde_json::json!({"error": "Bring existing Servers online."}).to_string(),
+            reason: None,
         });
         assert_eq!(failure.report().code, RpcErrorCode::Conflict);
     }

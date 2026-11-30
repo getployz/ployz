@@ -66,7 +66,7 @@ pub(in crate::handlers) fn init(root: &ArgMatches) -> Result<(), Error> {
     let runtime = runtime()?;
     let (machine, connection) = runtime.block_on(async {
         if !no_install {
-            super::provision::provision(matches, &storage).await?;
+            super::provision::provision(root, &storage).await?;
         }
         let mut target = if !no_install {
             helpers::reconnect_direct(matches, &connection).await?

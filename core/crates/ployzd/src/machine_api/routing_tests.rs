@@ -666,3 +666,60 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
         );
     }
 }
+
+#[tokio::test]
+async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
+    use std::sync::Arc;
+
+    use tonic::codegen::Service;
+
+    use crate::corrosion::{ApiClient, MachineView, ReplicatedObservations, ReplicatedStore};
+
+    let local = machine('1', "local", 1);
+    let silent_store = ReplicatedStore::new(
+        ApiClient::new(
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap(),
+            &"a".repeat(64),
+        )
+        .unwrap(),
+    );
+    let mut proxy = MachineProxy::new(
+        Routes::new(EchoService::default()),
+        local.id,
+        1,
+        Some(silent_store),
+    )
+    .with_machines(MachineView::fixed(Some(Arc::new(ReplicatedObservations {
+        observations: vec![local.clone()],
+        incomplete_ids: Vec::new(),
+    }))));
+    let call = |target: &str| {
+        let framed = encode_grpc_frame(b"{}");
+        let request = http::Request::builder()
+            .uri("/ployz.rpc.v1.MachineRpc/Inspect")
+            .header("content-type", "application/grpc")
+            .header("machine", target)
+            .body(Body::new(Full::new(Bytes::from(framed.clone()))))
+            .unwrap();
+        (request, framed)
+    };
+
+    let (request, framed) = call(local.name.as_str());
+    let response = proxy.call(request).await.unwrap();
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        framed
+    );
+
+    let (request, _) = call("joined-since");
+    let response = proxy.call(request).await.unwrap();
+    assert_eq!(
+        tonic::Status::from_header_map(response.headers())
+            .unwrap()
+            .code(),
+        tonic::Code::Unavailable
+    );
+}

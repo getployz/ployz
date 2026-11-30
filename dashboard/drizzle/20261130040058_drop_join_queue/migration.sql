@@ -1,0 +1,1 @@
+ALTER TABLE "machine_enrollment_token" DROP COLUMN "queued_at";

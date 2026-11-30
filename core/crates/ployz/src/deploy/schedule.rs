@@ -135,6 +135,8 @@ pub(crate) enum Event {
     NewerServing(usize),
     /// Every live proxy lists `service`'s new copies.
     Routed(ServiceName),
+    /// One pull `task` waits for ended.
+    Pulled(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -166,6 +168,8 @@ pub(crate) struct Schedule {
     starting: BTreeSet<usize>,
     unconfirmed: BTreeSet<usize>,
     newer_serving: BTreeSet<usize>,
+    /// The pulls each task still waits for. It waits without a window slot.
+    pulling: BTreeMap<usize, usize>,
     failed: bool,
 }
 
@@ -238,6 +242,7 @@ impl Schedule {
             starting: BTreeSet::new(),
             unconfirmed: BTreeSet::new(),
             newer_serving: BTreeSet::new(),
+            pulling: BTreeMap::new(),
             failed: false,
         }
     }
@@ -378,6 +383,11 @@ impl Schedule {
         blocked
     }
 
+    /// `task` waits for one more image pull before it starts.
+    pub(crate) fn wait_for_pull(&mut self, task: usize) {
+        *self.pulling.entry(task).or_insert(0) += 1;
+    }
+
     /// A listed Service can satisfy a start dependency while its old routes
     /// wait for the Deployment's switch to commit.
     pub(crate) fn listed(&mut self, service: ServiceName) {
@@ -425,6 +435,14 @@ impl Schedule {
             Event::Routed(service) => {
                 self.routed.insert(service);
             }
+            Event::Pulled(task) => {
+                if let Some(left) = self.pulling.get_mut(&task) {
+                    *left -= 1;
+                    if *left == 0 {
+                        self.pulling.remove(&task);
+                    }
+                }
+            }
         }
     }
 
@@ -458,7 +476,7 @@ impl Schedule {
             );
             let mut still_pending = Vec::new();
             for task in pending.drain(..) {
-                if serial && !running.is_empty() {
+                if (serial && !running.is_empty()) || self.pulling.contains_key(&task) {
                     still_pending.push(task);
                     continue;
                 }

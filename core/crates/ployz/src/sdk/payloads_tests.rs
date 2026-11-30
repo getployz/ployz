@@ -47,6 +47,11 @@ const CLOUD_CONTRACT: &[(&str, &str, &str)] = &[
         "\"Ployz-Error-Code\"",
         "\"Ployz-Error-Code\"",
     ),
+    (
+        "REFUSAL_REASON_HEADER",
+        "\"Ployz-Refusal-Reason\"",
+        "\"Ployz-Refusal-Reason\"",
+    ),
     ("CLIENT_ID", "\"ployz-cli\"", "\"ployz-cli\""),
     ("MANIFEST_FORMAT", "1", "1"),
     (
