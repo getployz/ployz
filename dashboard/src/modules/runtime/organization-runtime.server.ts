@@ -220,14 +220,15 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
     organization.writing = true;
     run(writeAll(organizationId, organization));
   };
-  return (organizationId: string, generation: string, rows: MachineRows, live: () => boolean = () => false) => {
+  return (organizationId: string, generation: string, rows: MachineRows, live?: () => boolean) => {
     let organization = organizations.get(organizationId);
     if (organization === undefined || organization.generation !== generation) {
-      organization = { generation, live, due: new Set(), asked: new Map(), writing: false };
+      organization = { generation, live: () => false, due: new Set(), asked: new Map(), writing: false };
       organizations.set(organizationId, organization);
     }
     organization.rows = rows;
-    organization.live = live;
+    // A one-shot read hands no `live`; it must not mark a hub that is still live as ended.
+    if (live !== undefined) organization.live = live;
     const now = clock.currentTimeMillisUnsafe();
     for (const record of records) {
       const asked = organization.asked.get(record);

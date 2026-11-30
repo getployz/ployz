@@ -31,3 +31,10 @@ it("asks for a Cluster Domain sync each time the Machines running the Ingress Pr
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send).toHaveBeenCalledWith({ name: "cluster-domain/sync.requested", data: { organizationId: "org-1" } });
 });
+
+it("asks for a sync when the first Ingress Proxy starts in a Cluster that had no Containers at ready", async () => {
+  const hook = clusterDomainSyncHook((request) => void Effect.runFork(request.pipe(Effect.provideService(InngestClient, inngest))))("org-1");
+  hook(new Map(), [{ op: "del", kind: "machine", key: "m3" }]);
+  hook(ingress("m1"), [{ op: "del", kind: "container", key: "gone" }]);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+});
