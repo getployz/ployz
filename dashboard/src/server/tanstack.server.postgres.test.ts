@@ -15,6 +15,7 @@ import { AppConfig } from "#/server/config.server";
 import { DatabaseLive } from "#/server/database.server";
 import { Polar } from "#/modules/billing/polar-provider.server";
 import { InngestClient } from "#/modules/inngest/client";
+import { testPasskey } from "#/test/passkey-approval";
 import { postgresTestDatabase } from "#/test/postgres";
 import { makeSecretEncryption } from "#/utils/encrypted-secret.server";
 
@@ -140,6 +141,11 @@ async function startCloud() {
     try {
       const { rows: [row] } = await database.query<{ id: string; slug: string }>("select id, slug from organization");
       if (!row) throw new Error("Signup did not create an organization.");
+      // Past the passkey page and Setup, so each page renders rather than redirecting to them.
+      const { code, credentialId, key } = testPasskey();
+      await database.query(`insert into passkey (user_id, code, credential_id, algorithm, public_key, account)
+        select id, $1, $2, 'es256', $3, email from "user"`, [code, credentialId, key]);
+      await database.query("insert into organization_setup (organization_id, completed_at) values ($1, now())", [row.id]);
       return row;
     } finally {
       await database.end();

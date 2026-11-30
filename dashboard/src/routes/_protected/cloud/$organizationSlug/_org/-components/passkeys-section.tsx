@@ -1,17 +1,15 @@
-import { startRegistration } from "@simplewebauthn/browser";
-import { useMutation, useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, getRouteApi, type ErrorComponentProps } from "@tanstack/react-router";
 import { KeyRoundIcon } from "lucide-react";
-import { Suspense, useState } from "react";
+import { Suspense } from "react";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
-import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
-import { isPublicError } from "#/lib/error-message";
-import { beginPasskeyServerFn, finishPasskeyServerFn } from "#/modules/passkeys/passkeys.functions";
+import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
+import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
 import { passkeysQueryOptions, type PasskeyRow, type PasskeysView, type ServerTrust, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
 import { RelativeTime } from "#/components/relative-time";
 
@@ -28,32 +26,16 @@ export function PasskeysSection() {
 }
 
 function MemberPasskeys({ organizationSlug }: { organizationSlug: string }) {
-  const queryClient = useQueryClient();
-  const [failure, setFailure] = useState<string | null>(null);
-  const add = useMutation({
-    mutationFn: async () => {
-      const options = await beginPasskeyServerFn({ data: { organizationSlug } });
-      const response = await startRegistration({ optionsJSON: options });
-      return finishPasskeyServerFn({ data: { organizationSlug, response: JSON.stringify(response) } });
-    },
-    onMutate: () => setFailure(null),
-    onError: (error) => setFailure(isPublicError(error) && error.code === "CONFLICT" ? error.message : "browser"),
-    // A read still out was asked before this passkey existed, so drop it and read again; also after a failure, since
-    // Cloud may have filed the passkey and lost only its answer.
-    onSettled: () => {
-      const list = passkeysQueryOptions(organizationSlug);
-      void queryClient.cancelQueries({ queryKey: list.queryKey }).then(() => queryClient.prefetchQuery(list));
-    },
-  });
+  const { add, failure } = useAddPasskey();
   return (
     <SettingsSection id="passkeys" title="Passkeys"
-      description="Approve changes from this browser."
+      description="Yours in every organization you belong to. Each server decides whether it trusts one."
       action={(
         <Button variant="outline" size="sm" disabled={add.isPending} onClick={() => add.mutate()}>
           Add passkey
         </Button>
       )}>
-      {failure === null ? null : <AddFailed message={failure} />}
+      {failure === null ? null : <AddPasskeyFailed message={failure} />}
       {/* Each Server is asked live what it says of a passkey, so the list lands after the page. */}
       <CatchBoundary getResetKey={() => organizationSlug} errorComponent={PasskeyListError}>
         <Suspense fallback={<Skeleton className="h-12 w-full" />}>
@@ -74,21 +56,6 @@ function PasskeyListError({ reset }: ErrorComponentProps) {
   return (
     <RouteErrorAlert title="Passkeys couldn’t load" description="Your passkeys are unavailable right now. Try loading them again."
       onRetry={() => { queries.reset(); reset(); }} />
-  );
-}
-
-function AddFailed({ message }: { message: string }) {
-  if (message !== "browser") {
-    return <Alert variant="destructive"><AlertTitle>{message}</AlertTitle></Alert>;
-  }
-  return (
-    <Alert variant="destructive">
-      <AlertTitle>This browser couldn't add a passkey.</AlertTitle>
-      <AlertDescription>
-        Try another browser, or approve from the CLI:
-        <code className="font-mono">ployz device request</code>
-      </AlertDescription>
-    </Alert>
   );
 }
 

@@ -30,6 +30,7 @@ import { observePushTargetRequested } from "#/modules/observe-ingest/observe.eve
 import { sealingKeyEnsureRequested } from "#/modules/sealing/sealing.events";
 import { requestClusterDomainSync } from "#/modules/cluster-domain/sync-request.server";
 import { configFirstServerJoined } from "#/modules/config-store/config-store.events";
+import { readTrafficPlan } from "#/modules/organization-setup/organization-setup.server";
 import { Database } from "#/server/database.server";
 import { approveWith, ENROLLMENT_REFUSALS, refuse } from "#/modules/machines/enrollment-refusals";
 import { Conflict, NotFound, Unauthorized, Unavailable, Validation } from "#/server/public-error";
@@ -157,9 +158,11 @@ export const refuseBehindCluster = Effect.fn("MachineEnrollment.refuseBehindClus
   });
 });
 
+/** A token founds with the Organization's traffic plan: Cloudflare Tunnel closes ports 80 and 443 on the first Server. */
 const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
-  function* (actor: Actor, named: OrganizationRef, source: "cli" | "dashboard", ingressClosed = false) {
+  function* (actor: Actor, named: OrganizationRef, source: "cli" | "dashboard") {
     const authorization = yield* authorizeEnrollmentOrganization(actor, named);
+    const ingressClosed = (yield* readTrafficPlan(authorization.organization.id))?.kind === "tunnel";
     const issued = yield* insertEnrollmentToken({
       organizationId: authorization.organization.id,
       userId: authorization.userId,
@@ -171,7 +174,7 @@ const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
       event: "server_enrollment_started",
       properties: { source },
     });
-    return issued;
+    return { ...issued, ingressClosed };
   },
 );
 
@@ -180,8 +183,8 @@ export const mintMachineEnrollment = Effect.fn("MachineEnrollment.mint")(
   function* (actor: Actor, input: MintMachineEnrollmentInput) {
     const { organization } = yield* authorizeEnrollmentOrganization(actor, input);
     yield* refuseBehindCluster(organization.id, ployzVersion());
-    const { token, expiresAt } = yield* issueEnrollmentToken(actor, input, "dashboard", input.ingressClosed);
-    return { token, expiresAt: expiresAt.toISOString(), ingressClosed: input.ingressClosed };
+    const { token, expiresAt, ingressClosed } = yield* issueEnrollmentToken(actor, input, "dashboard");
+    return { token, expiresAt: expiresAt.toISOString(), ingressClosed };
   },
 );
 

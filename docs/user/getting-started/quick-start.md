@@ -15,8 +15,17 @@ start. Builds run on it too, so give it 2 GB of memory or more.
 
 1. Go to [ployz.dev](https://ployz.dev) and click **Deploy**.
 2. GitHub opens. Approve Ployz there.
+3. On **Add a passkey**, choose **Add passkey** and answer your browser's prompt. Your passkey
+   approves changes to your servers, so Ployz asks for it before anything else. You add it once,
+   and it works in every organization you join.
 
-Ployz creates your organization and opens **Add your app**.
+Ployz creates your organization and opens **Set up your organization**:
+
+1. Under **Choose how visitors reach your apps**, keep **Public ports 80 and 443**. To use a
+   Cloudflare Tunnel instead, see [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
+2. Choose **Skip for now** on **Add a server** and **Connect GitHub**. You add the server later
+   on this page.
+3. Choose **Finish and add an app**. Ployz opens **Add your app**.
 
 ## Add the example app
 
@@ -70,8 +79,8 @@ firewall in front of it, open [these ports](../servers/add-a-server.md#open-the-
 
 **Add server** in the bottom bar gives you the same install line from the dashboard instead:
 click **Get install command**, run the line on the server and paste the token when it asks. Under
-it, **Use Cloudflare Tunnel instead of public ports** names the Cluster and can start your first
-server with ports 80 and 443 closed; see
+it, **Cluster name and web traffic** names the Cluster and can start your first server behind a
+Cloudflare Tunnel with ports 80 and 443 closed; see
 [Add a server from the dashboard](../servers/add-a-server.md#add-a-server-from-the-dashboard).
 Starting the server from cloud-init user data? Take the line from the **cloud-init** tab.
 

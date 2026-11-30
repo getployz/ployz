@@ -245,6 +245,7 @@ describe("every Org Store collection reads its changes from the Organization cha
     await sql("insert into organization_cluster_name (organization_id, name) values ($1, 'acme')", [organizationId]);
     await sql("insert into organization_server_upgrades (organization_id, automatic) values ($1, false)", [organizationId]);
     await sql("insert into organization_support_access (organization_id, allowed) values ($1, false)", [organizationId]);
+    await sql("insert into organization_setup (organization_id, completed_at) values ($1, now())", [organizationId]);
   }, 60_000);
 
   afterAll(async () => {

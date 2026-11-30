@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import { createFileRoute, Outlet, retainSearchParams, useNavigate, useParams } from "@tanstack/react-router";
+import { createFileRoute, Outlet, retainSearchParams, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useOrganizationChanges } from "#/collections/org-changes.stream";
 import { prefetchOrgStore } from "#/collections/route-data";
-import { requireOrganization } from "#/modules/organization/organization.route-data";
+import { requireOrganization, requirePasskey, requireSetup } from "#/modules/organization/organization.route-data";
 import { DashboardShell } from "#/components/shell/dashboard-shell";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
@@ -17,8 +17,10 @@ const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String) 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),
   search: { middlewares: [retainSearchParams(["chat"])] },
-  loader: async ({ params, context }) => {
+  loader: async ({ params, context, location }) => {
     const organization = await requireOrganization(context, params.organizationSlug);
+    requirePasskey(organization);
+    requireSetup(organization, location.pathname);
     await prefetchOrgStore(context, params.organizationSlug);
     return { organizationId: organization.id, access: organization.access };
   },
@@ -55,11 +57,12 @@ function OrganizationLayout() {
   const { access } = Route.useLoaderData();
   const organizationName = useOrganizationName(organizationSlug);
   const navigate = useNavigate();
+  const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) });
   const scope: DashboardScope = projectSlug && environmentSlug
     ? { kind: "environment", organizationSlug, projectSlug, environmentSlug }
     : { kind: "all", organizationSlug };
   return (
-    <DashboardShell scope={scope} chat={chat}
+    <DashboardShell scope={scope} chat={chat} bare={bare}
       banner={access === "support" ? (
         <div className="shrink-0 border-b bg-muted px-4 py-1.5 text-sm text-muted-foreground">Viewing {organizationName} as Ployz support.</div>
       ) : null}

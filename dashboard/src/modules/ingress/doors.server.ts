@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { hasFirstServer } from "#/modules/organization-setup/organization-setup.server";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { PublishedHostname, RuntimeWatchView } from "@ployz/sdk";
@@ -109,7 +110,10 @@ export const readClusterIngress = Effect.fn("IngressDoors.read")(function* (orga
   const setup = yield* loadCloudflareSetup(organizationId);
   const change = yield* latestChange(organizationId);
   const hosted = yield* loadClusterDomain(organizationId);
-  return { setup, change, hostedName: hosted?.name ?? null, foundedClosed: yield* foundedClosed(organizationId) } satisfies ClusterIngressView;
+  return {
+    setup, change, hostedName: hosted?.name ?? null,
+    foundedClosed: yield* foundedClosed(organizationId), hasFirstServer: yield* hasFirstServer(organizationId),
+  } satisfies ClusterIngressView;
 });
 
 /**

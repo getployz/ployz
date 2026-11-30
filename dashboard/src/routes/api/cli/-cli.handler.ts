@@ -5,7 +5,6 @@ import { resolveCaller } from "#/modules/identity/caller.server";
 import { tokensCliRoutes } from "#/modules/identity/tokens.cli.server";
 import { serversCliRoutes } from "#/modules/machines/servers.cli.server";
 import { organizationCliRoutes } from "#/modules/organization/organization.cli.server";
-import { passkeysCliRoutes } from "#/modules/passkeys/passkeys.cli.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
 import { serverUpgradeCliRoutes } from "#/modules/server-upgrade/server-upgrade.cli.server";
 import { volumeRunCliRoutes } from "#/modules/volume-run/volume-run.cli.server";
@@ -22,7 +21,6 @@ const CLI_ROUTES = {
   ...serverUpgradeCliRoutes,
   ...proposalsCliRoutes,
   ...deviceRequestCliRoutes,
-  ...passkeysCliRoutes,
   ...volumeRunCliRoutes,
   ...mirrorSyncCliRoutes,
   ...githubCliRoutes,

@@ -1,6 +1,6 @@
-/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page; polled every 5 seconds while one waits, since it is approved on a Server's terminal and no Cloud write announces it */
+/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved on a Server's terminal and no Cloud write announces it */
 import { queryOptions } from "@tanstack/react-query";
-import { listPasskeysServerFn } from "#/modules/passkeys/passkeys.functions";
+import { listPasskeysServerFn, ownPasskeysServerFn } from "#/modules/passkeys/passkeys.functions";
 
 export type PasskeysView = Awaited<ReturnType<typeof listPasskeysServerFn>>;
 export type PasskeyRow = PasskeysView["passkeys"][number];
@@ -23,5 +23,14 @@ export function passkeysQueryOptions(organizationSlug: string) {
     staleTime: 0,
     refetchInterval: (query) =>
       query.state.data?.passkeys.some((passkey) => !trustedEverywhere(passkey)) ? WAITING_POLL_MS : false,
+  });
+}
+
+/** The passkeys you filed, as the passkey page shows them before any Organization's Servers answer. */
+export function ownPasskeysQueryOptions() {
+  return queryOptions({
+    queryKey: ["passkeys", "own"],
+    queryFn: ({ signal }) => ownPasskeysServerFn({ signal }),
+    staleTime: 0,
   });
 }

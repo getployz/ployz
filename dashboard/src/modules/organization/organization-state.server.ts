@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { passkey } from "#/modules/passkeys/tables";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Actor, SessionActor } from "#/modules/identity/actor";
@@ -164,6 +165,8 @@ export const getOrganizationState = Effect.fn(
     uptimeEnabled: config.uptimeEnabled,
     /** Whether this Cloud has Ployz support at all, so the support switch means something. */
     supportAvailable: staff.available,
+    /** Whether this person filed a passkey, which every Organization they belong to waits on. */
+    hasPasskey: (yield* (yield* Database).drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, actor.userId)).limit(1)).length > 0,
     activeOrganization,
     organizations,
   };
