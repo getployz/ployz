@@ -1638,7 +1638,8 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
             .unwrap()
             .iter()
             .filter(|(target, command)| {
-                target.as_deref() == Some(dest.machine.id.as_str()) && *command != "list_images"
+                target.as_deref() == Some(dest.machine.id.as_str())
+                    && !matches!(*command, "list_images" | "await_peer_pull_sent")
             })
             .map(|(_, command)| *command)
             .collect::<Vec<_>>();
