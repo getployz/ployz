@@ -19,6 +19,7 @@ async fn last_disconnect_cancels_an_initial_read_that_never_completes() {
                         std::future::pending().await
                     }
                 },
+                |_| std::future::pending(),
                 async || LatestSample {
                     telemetry: None,
                     observed_at: OBSERVED_AT.into(),
@@ -59,7 +60,7 @@ async fn clients_share_acquisition_without_backpressure_or_shared_cancellation()
     for index in 0..20 {
         let volume = volume_on(ENTRY_ID, &format!("data-{index}"));
         fixture.set(snapshot(vec![entry.clone()], vec![volume.clone()]));
-        wake.send(Ok(())).await.unwrap();
+        wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
         assert_eq!(next_frame(&mut first).await.volumes, [volume]);
     }
     let mut late = shared
@@ -74,7 +75,7 @@ async fn clients_share_acquisition_without_backpressure_or_shared_cancellation()
     drop(slow);
     let volume = volume_on(ENTRY_ID, "after-disconnect");
     fixture.set(snapshot(vec![entry], vec![volume.clone()]));
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
     assert_eq!(next_frame(&mut first).await.volumes, [volume]);
     drop(first);
     tokio::time::timeout(Duration::from_secs(1), wake.closed())
@@ -98,7 +99,7 @@ async fn concurrent_subscribers_share_startup_and_reconnect_after_failure() {
     let (mut first, mut second) = (first.unwrap(), second.unwrap());
     assert_eq!(next_frame(&mut first).await, next_frame(&mut second).await);
     fixture.fail("store closed");
-    wake.send(Ok(())).await.unwrap();
+    wake.send(Ok(RuntimeTable::Volumes)).await.unwrap();
     for stream in [&mut first, &mut second] {
         let error = tokio::time::timeout(Duration::from_secs(1), stream.next())
             .await
@@ -212,6 +213,7 @@ async fn last_disconnect_stops_the_shared_prober() {
                     let snapshot = snapshot.clone();
                     async move { Ok(snapshot) }
                 },
+                |_| std::future::pending(),
                 move || {
                     let telemetry = telemetry.clone();
                     async move {
