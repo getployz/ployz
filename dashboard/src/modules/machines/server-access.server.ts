@@ -183,6 +183,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
     const stored = held.get(machineId);
     // A Server that didn't answer a moment ago keeps its holder, as one that doesn't answer the check below does, and
     // one without a holder is unreachable, as its dial would say.
+    yield* Effect.annotateCurrentSpan({ "ployz.recently_unanswered": silent, "ployz.held": held.has(machineId) });
     if (silent) return { machine_id: machineId, management: stored == null ? null : yield* decryptPairingSecret(stored), refused: null };
     if (stored != null) {
       const management = yield* decryptPairingSecret(stored);
@@ -354,7 +355,12 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       return yield* new Unauthorized();
     }
     return { machine_id: machineId, management: provisioned.capability, refused: provisioned.refused };
-  }), { concurrency: "unbounded" });
+  }).pipe(
+    Effect.tap(({ management, refused }) => Effect.annotateCurrentSpan(
+      "ployz.outcome", management !== null ? "held" : refused !== null ? "refused" : "unreachable",
+    )),
+    Effect.withSpan("ServerAccess.server", { attributes: { "ployz.machine_id": cloud.machine_id } }),
+  ), { concurrency: "unbounded" });
   const [allocation] = yield* drizzle.select({ assignments: enrollmentAllocation.assignments }).from(enrollmentAllocation)
     .where(and(eq(enrollmentAllocation.organizationId, caller.organization.id), eq(enrollmentAllocation.clusterKey, loaded.generation)));
   return { ok: true as const, value: {
