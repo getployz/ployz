@@ -115,6 +115,14 @@ pub(crate) struct Store<'m> {
     matches: &'m ArgMatches,
 }
 
+/// Whether the Store's loss review at `version` reviewed the plan at `bound`: the same
+/// version, or it with the loss the review bound it to after `:` or `#loss-`.
+pub(crate) fn refines(bound: &str, version: &str) -> bool {
+    version
+        .strip_prefix(bound)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with("#loss-"))
+}
+
 impl<'m> Store<'m> {
     #[cfg(test)]
     pub(super) fn for_test(backend: Backend, root: &'m ArgMatches) -> Self {
@@ -209,7 +217,7 @@ impl<'m> Store<'m> {
         }
     }
 
-    /// Run `write` at `bound`, the version the command names, if any. When the Store
+    /// Run `write` at `bound`, the version the command or its signed plan names, if any. When the Store
     /// refuses to delete Volume data nobody accepted, a person says yes to exactly what
     /// it lists: at the prompt, or with `--yes`, and the write runs again accepting that,
     /// at the version the Store showed it at. A plan that moved since asks again; one
@@ -239,7 +247,7 @@ impl<'m> Store<'m> {
             let Some(version) = confirmation.version.filter(|version| {
                 !names.is_empty()
                     && match &bound {
-                        Some(bound) => !resent && version == bound,
+                        Some(bound) => !resent && refines(bound, version),
                         None => accepted.1.as_ref() != Some(version),
                     }
             }) else {

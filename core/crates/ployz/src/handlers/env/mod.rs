@@ -152,12 +152,13 @@ pub(super) fn shutdown_command(command: Command) -> Command {
         )
         .long_about(
             "Take an Environment, such as a PR Environment, off the Servers: a removal \
-                 Deployment stops its Services and deletes its deployed Volumes once each is \
-                 accepted by name. Its configuration and history stay, and pushes \
+                 Deployment stops its Services and deletes its deployed Volumes, once you \
+                 say yes. Its configuration and history stay, and pushes \
                  leave it off; `ployz deploy --env NAME` turns it back on.",
         )
         .arg(positional("name", true).help("The Environment to take off the Servers"))
         .arg(project_arg())
+        .arg(crate::cli::yes("Delete its Volumes' data without asking"))
         .arg(crate::cli::reviewed_version()),
     )
 }

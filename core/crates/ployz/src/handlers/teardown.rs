@@ -319,11 +319,7 @@ fn bound(
             )));
         }
     }
-    if request.version.is_some() {
-        return send(request)
-            .map(|removal| (removal, Vec::new()))
-            .map_err(unbound);
-    }
+    let pinned = request.version.clone();
     let refused = match send(request) {
         Err(StoreCallError::Refused(refused)) => refused,
         sent => return sent.map(|removal| (removal, Vec::new())).map_err(unbound),
@@ -333,7 +329,11 @@ fn bound(
         effects,
         by_environment,
         lost,
-    }) = Reviewed::of(&refused)
+    }) = Reviewed::of(&refused).filter(|reviewed| {
+        pinned
+            .as_ref()
+            .is_none_or(|pinned| store::refines(pinned, &reviewed.version))
+    })
     else {
         return Err(unbound(StoreCallError::Refused(ask(
             refused,
