@@ -345,3 +345,13 @@ pub(super) fn by_region(
 pub(super) fn label_constraint(value: &str) -> PlacementConstraint {
     PlacementConstraint::parse(format!("node.labels.fixture == {value}")).unwrap()
 }
+
+/// An address in the Open part of a Machine Subnet, as a signed Container without data holds.
+pub(super) fn open_address(last: u8) -> ployz_core::ContainerAddress {
+    ployz_core::ContainerAddress(std::net::Ipv4Addr::new(10, 210, 1, last))
+}
+
+/// An address in the Free part, as a runner's unsigned Container holds.
+pub(super) fn free_address(last: u8) -> ployz_core::ContainerAddress {
+    ployz_core::ContainerAddress(std::net::Ipv4Addr::new(10, 210, 1, last))
+}

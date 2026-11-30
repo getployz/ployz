@@ -8,9 +8,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use ployz_core::{
-    AddressPart, Admission, MachineId, QualifiedService, ServiceName, ServiceVolumeGraph,
-};
+use ployz_core::{AddressPart, ContainerAddress, MachineId, ServiceName};
 
 use super::{DeploySnapshot, PlanError};
 
@@ -51,15 +49,8 @@ impl EndpointDemand {
     }
 }
 
-/// How each Service of the Deploy will be admitted, and the part its new Containers take
-/// addresses in.
-pub(super) type Parts = Arc<BTreeMap<ServiceName, Admitted>>;
-
-pub(super) struct Admitted {
-    pub(super) service: QualifiedService,
-    pub(super) admission: Admission,
-    pub(super) part: AddressPart,
-}
+/// The part each Service of the Deploy takes its new addresses in.
+pub(super) type Parts = Arc<BTreeMap<ServiceName, AddressPart>>;
 
 /// Free endpoints per Machine: on the bridge, and in each part of its Machine Subnet. A
 /// new Container needs both. A count goes negative when a reservation's credit for an old
@@ -113,22 +104,24 @@ impl CapacityBudget {
         }
     }
 
-    fn admitted(&self, service: &ServiceName) -> &Admitted {
-        self.parts
+    /// The part `service` takes its new addresses in.
+    fn part(&self, service: &ServiceName) -> AddressPart {
+        *self
+            .parts
             .get(service)
             .expect("every Service the Deploy places has a part")
     }
 
-    /// The part `service` takes its new addresses in.
-    fn part(&self, service: &ServiceName) -> AddressPart {
-        self.admitted(service).part
-    }
-
-    /// Whether removing an old Container of `service` that mounts `volumes` frees an
-    /// address in the part the Service's new Containers take.
-    pub(super) fn frees_for(&self, service: &ServiceName, volumes: &ServiceVolumeGraph) -> bool {
-        let admitted = self.admitted(service);
-        ployz_core::part_of(&admitted.service, Some(admitted.admission), volumes) == admitted.part
+    /// Whether removing an old Container of `service` at `address` frees one in the part
+    /// the Service's new Containers take. An address nobody observed frees nothing.
+    pub(super) fn frees_for(
+        &self,
+        service: &ServiceName,
+        address: Option<ContainerAddress>,
+    ) -> bool {
+        address.is_some_and(|address| {
+            AddressPart::of_last_octet(address.0.octets()[3]) == self.part(service)
+        })
     }
 
     pub(super) fn fits(&self, machine_id: &MachineId, service: &ServiceName, count: u64) -> bool {

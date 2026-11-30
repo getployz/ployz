@@ -1479,10 +1479,7 @@ fn reserve_replicated_service_demand(
                     .into_iter()
                     .flat_map(|service| &service.hook_containers)
                     .filter(|hook| {
-                        capacity.frees_for(
-                            &requested.name,
-                            hook.as_observation().resolved_spec.volume_graph(),
-                        )
+                        capacity.frees_for(&requested.name, hook.as_observation().address)
                     })
                     .map(|hook| hook.as_observation().machine_id),
             );
@@ -1537,7 +1534,7 @@ fn release_hooks<'a>(
 ) {
     for hook in hooks {
         let hook = hook.as_observation();
-        if capacity.frees_for(service, hook.resolved_spec.volume_graph()) {
+        if capacity.frees_for(service, hook.address) {
             capacity.release(&hook.machine_id, service);
         }
     }

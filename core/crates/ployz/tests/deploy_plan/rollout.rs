@@ -194,11 +194,17 @@ fn replaced_hooks_credit_all_reclaimed_endpoints() {
     let current_service_id = service_id('a');
     let mut old_hook = container('c', '1', &current, &current_service_id);
     old_hook
-        .try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
+        .try_update(|parts| {
+            parts.kind = ContainerKind::PreDeployHook;
+            parts.address = Some(open_address(10));
+        })
         .unwrap();
     let mut other_old_hook = container('d', '1', &current, &current_service_id);
     other_old_hook
-        .try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
+        .try_update(|parts| {
+            parts.kind = ContainerKind::PreDeployHook;
+            parts.address = Some(open_address(11));
+        })
         .unwrap();
     let plan = plan_deploy(
         [&requested],

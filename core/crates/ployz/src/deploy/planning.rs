@@ -2211,35 +2211,39 @@ fn eligible_machines<'snapshot>(
 }
 
 /// The part of the Machine Subnet each of `services` takes its new addresses in, as its
-/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed, and
-/// so is a person's own Deploy, which their Servers admit at Full access. A runner's
-/// unsigned create, which only an Operator can make, is Free.
+/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed. A
+/// copy carrying a Free receipt is Free, and so is any other create Cloud's runner makes,
+/// which reaches its Servers at Operator access. A person's own CLI reaches them at Full
+/// access, which is Signed.
 fn address_parts(
     namespace: &Namespace,
     services: &[RequestedServiceSpec],
     options: &PlanOptions,
 ) -> capacity::Parts {
-    let runner = matches!(options.mode(), ployz_core::PlanMode::Runner { .. });
+    let operator_access = matches!(
+        options.mode(),
+        ployz_core::PlanMode::Runner {
+            operator: ployz_core::Operator::Cloud,
+            ..
+        }
+    );
     std::sync::Arc::new(
         services
             .iter()
             .map(|spec| {
-                let admission = if runner && !options.signs(&spec.name) {
+                let free = !options.signs(&spec.name)
+                    && (options.free.contains(&spec.name) || operator_access);
+                let admission = if free {
                     ployz_core::Admission::Free
                 } else {
                     ployz_core::Admission::Signed
                 };
-                let service =
-                    ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone());
-                let part = ployz_core::part_of(&service, Some(admission), spec.volume_graph());
-                (
-                    spec.name.clone(),
-                    capacity::Admitted {
-                        service,
-                        admission,
-                        part,
-                    },
-                )
+                let part = ployz_core::part_of(
+                    &ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
+                    Some(admission),
+                    spec.volume_graph(),
+                );
+                (spec.name.clone(), part)
             })
             .collect(),
     )
