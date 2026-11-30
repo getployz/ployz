@@ -39,8 +39,9 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
 ] as const;
 export type OrganizationSettingsSection = (typeof ORGANIZATION_SETTINGS_SECTIONS)[number]["id"];
 
-/** Architecture is the Environment's canvas. */
+/** Architecture is the Environment's canvas. Pull requests opens from the Environment switcher, so the rail leaves it out. */
 const environmentPlaceOrder = ["architecture", "previews", "deployments", "logs", "analytics", "settings"] as const;
+const environmentRailOrder = environmentPlaceOrder.filter((place) => place !== "previews");
 type EnvironmentPlace = (typeof environmentPlaceOrder)[number];
 const environmentPlaces = {
   architecture: {
@@ -228,7 +229,8 @@ function placeSections(
 
 /**
  * The only enumeration of destinations. `places` are the scope's places: the rail's first group and the phone tab
- * bar. On an Environment, `organization` is the way back that the rail adds below them: Projects, Servers and Activity.
+ * bar. On an Environment, `organization` is the way back that the rail adds below them: Projects, Servers, Activity and
+ * Organization.
  */
 export function createDashboardNavigation(
   scope: DashboardScope,
@@ -253,8 +255,8 @@ export function createDashboardNavigation(
   const organization = organizationPlaceOrder.map((key) => item(organizationScope, key, organizationDestinations[key]));
   if (scope.kind === "all") return { places: organization, organization: [] };
   return {
-    places: environmentPlaceOrder.map((key) => item(scope, key, environmentPlaces[key])),
-    organization: organization.filter((place) => place.section !== "organization-settings"),
+    places: environmentRailOrder.map((key) => item(scope, key, environmentPlaces[key])),
+    organization,
   };
 }
 

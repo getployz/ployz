@@ -7,7 +7,7 @@ import { AgentButton, AgentColumn, AgentDock } from "../agent-sidebar/agent-side
 import { useAgentPage } from "../agent-sidebar/use-agent-page";
 import { getDashboardDestination, getDashboardSectionLabel, type DashboardScope } from "./dashboard-navigation-model";
 import { HomeLink, PhoneSections, PhoneTabBar, Rail } from "./dashboard-rail";
-import { Crumbs, EnvironmentCrumbs } from "./environment-breadcrumbs";
+import { Crumbs, EnvironmentCrumbs, PhoneEnvironmentSwitcher } from "./environment-breadcrumbs";
 import { NavigationProgress } from "../navigation-progress";
 import { OrganizationCollectionRefreshNotice } from "../organization-collection-refresh-notice";
 import { RouteContentSkeleton } from "../route-content-skeleton";
@@ -52,7 +52,11 @@ export function DashboardShell({
           <HomeLink organizationSlug={scope.organizationSlug} className="min-wf-nav:hidden" />
           {/* The bar navigates; each page names itself in its own h1 below it. */}
           {scope.kind === "environment"
-            ? <EnvironmentCrumbs scope={scope} />
+            ? <>
+                {/* On phones one switcher names the Project and the Environment in full; the page's h1 names the place. */}
+                <div className="min-w-0 min-wf-nav:hidden"><PhoneEnvironmentSwitcher scope={scope} /></div>
+                <div className="contents max-wf-nav:hidden"><EnvironmentCrumbs scope={scope} /></div>
+              </>
             : Crumb
               // A detail page declares its crumb: `Servers / hel-1 ⌄`.
               ? <Crumbs items={[
@@ -92,7 +96,7 @@ export function DashboardShell({
           </main>
           <AgentColumn organizationSlug={scope.organizationSlug} collectionScope={collectionScope} page={page} chat={chat} onChat={onChat} dock={setDock} />
         </div>
-        <PhoneTabBar places={places} />
+        <PhoneTabBar places={places} organization={organization} />
       </div>
     </div>
     </AgentDock.Provider>

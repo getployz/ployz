@@ -19,8 +19,9 @@ GitHub App, and they need a [passkey](../servers/manage-servers.md#add-a-passkey
 trust. Your project also needs a Protected environment, usually production, so Ployz knows which
 one previews must never copy.
 
-1. Open any environment of the project and click **Pull requests** in the left rail, then
-   **Preview settings**.
+1. Open any environment of the project, open the environment switcher at the top, click
+   **All pull requests**, then **Preview settings**. The switcher also lists each open pull
+   request with its preview.
 2. Under **Each preview is a copy of**, pick the environment previews copy, like `staging`.
    Production and other Protected environments are never offered: a pull request's code that
    nobody has reviewed yet runs with this environment's secrets. A copy of production is offered:

@@ -1,7 +1,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { CreateEnvironmentDialog } from "#/components/shell/create-environment-dialog";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronsUpDownIcon, LayoutGridIcon, LockIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, LockIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import type { PreviewRow } from "@ployz/sdk";
 import {
   getDashboardDestination,
   getDashboardSectionLabel,
@@ -16,6 +17,10 @@ import { cn } from "#/lib/utils";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "#/components/ui/popover";
 import { Command, CommandGroup, CommandItem, CommandList, CommandSeparator } from "#/components/ui/command";
 import { Skeleton } from "#/components/ui/skeleton";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "#/components/ui/sheet";
+import { PREVIEW_ROUTE_TO } from "#/lib/environment-routes";
+import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
+import { previewsQuery } from "#/modules/previews/previews.contract";
 import { environmentsQuery, projectsQuery, useCachedStoreRead } from "#/modules/config-store/store-view.queries";
 import { storeEnvironmentNotes } from "#/modules/config-store/store-workspace";
 
@@ -55,6 +60,8 @@ export function Crumbs({ items, flush }: { items: ReactNode[]; flush?: boolean }
     </Breadcrumb>
   );
 }
+
+const PREVIEWS_INDEX_ROUTE_TO = "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews";
 
 const phonesHidden = "hidden min-wf-nav:inline-flex";
 
@@ -143,49 +150,161 @@ function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
   );
 }
 
-function EnvironmentCrumb({ scope }: { scope: EnvironmentScope }) {
+/** The open pull requests of the repository Pull requests opens on, with their previews; none while unread or without one. */
+function usePullRequests(scope: EnvironmentScope) {
+  const plans = useCachedStoreRead(scope.organizationSlug, prPlansQuery(scope.projectSlug)).result;
+  const all = plans?.ok ? plans.value.plans : [];
+  const plan = all.find((candidate) => candidate.start_from === scope.environmentSlug) ?? all[0];
+  const previews = useCachedStoreRead(scope.organizationSlug,
+    plan ? previewsQuery({ project: scope.projectSlug, repository: plan.repository, number: null }) : null).result;
+  return {
+    repositoryId: plan ? String(plan.repository_id) : null,
+    rows: previews?.ok ? previews.value.pull_requests.filter((row) => row.open) : [],
+  };
+}
+
+const PREVIEW_STATE = {
+  live: { dot: "bg-success", text: "Live" },
+  deploying: { dot: "bg-info", text: "Deploying" },
+  not_deployed: { dot: "bg-muted-foreground", text: "Not deployed" },
+  closed: { dot: "bg-muted-foreground", text: "Closed" },
+} satisfies Record<PreviewRow["preview"]["state"], { dot: string; text: string }>;
+
+/**
+ * Where the switcher goes: the Project's Environments, then its open pull requests, whose previews are copies of one.
+ * `projects` adds the Projects first, for the phone sheet that stands in for both crumbs.
+ */
+function SwitcherCommand({ scope, projects, onPick, onCreate }: {
+  scope: EnvironmentScope;
+  projects: boolean;
+  onPick: () => void;
+  onCreate: () => void;
+}) {
   const { data: environments, isPending, retry } = useStoreEnvironments(scope);
+  const projectList = useCachedStoreRead(scope.organizationSlug, projects ? projectsQuery() : null).result;
+  const pullRequests = usePullRequests(scope);
   const navigate = useNavigate();
   const section = useDashboardSection();
+  const go = (to: () => Promise<void>) => { onPick(); void to(); };
+  const params = { organizationSlug: scope.organizationSlug, projectSlug: scope.projectSlug, environmentSlug: scope.environmentSlug };
+  return (
+    <SwitcherLoading isPending={isPending} retry={retry}>
+      <Command tabIndex={0} label="Environments" defaultValue={scope.environmentSlug}>
+        <CommandList className="max-h-[min(24rem,60dvh)]">
+          {projects && projectList?.ok ? <>
+            <CommandGroup heading="Projects">
+              {projectList.value.projects.map((candidate) => (
+                <CommandItem key={candidate.id} value={`project:${candidate.name}`} data-checked={candidate.name === scope.projectSlug}
+                  aria-label={`${candidate.name}, opens ${candidate.default_environment}`}
+                  onSelect={() => go(() => navigate(getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section)))}>
+                  <LayoutGridIcon /><span className="flex-1 truncate">{candidate.name}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandSeparator />
+          </> : null}
+          <CommandGroup heading="Environments">
+            {environments.map((environment) => {
+              const notes = storeEnvironmentNotes(environment);
+              return (
+                <CommandItem key={environment.id} value={environment.name} data-checked={environment.name === scope.environmentSlug}
+                  aria-label={[environment.name, ...notes].join(", ")}
+                  onSelect={() => go(() => navigate(getDashboardDestination({ ...scope, environmentSlug: environment.name }, section)))}>
+                  <LayersIcon /><span className="flex-1 truncate">{environment.name}</span>
+                  {notes.length > 0 && <span className="shrink-0 text-muted-foreground">{notes.join(", ")}</span>}
+                </CommandItem>
+              );
+            })}
+            <CommandItem value="new-environment" onSelect={onCreate}>
+              <PlusIcon />New environment
+            </CommandItem>
+          </CommandGroup>
+          {pullRequests.repositoryId === null ? null : <>
+            <CommandSeparator />
+            <CommandGroup heading="Pull requests">
+              {pullRequests.rows.map((row) => {
+                const state = PREVIEW_STATE[row.preview.state];
+                return (
+                  <CommandItem key={row.number} value={`pull-request:${row.number}`} aria-label={`#${row.number} ${row.title}, ${state.text}`}
+                    onSelect={() => go(() => navigate({ to: PREVIEW_ROUTE_TO, params: { ...params, repositoryId: pullRequests.repositoryId ?? "", number: String(row.number) } }))}>
+                    <GitPullRequestIcon />
+                    <span className="flex-1 truncate"><span className="text-muted-foreground">#{row.number}</span> {row.title}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                      <span aria-hidden="true" className={cn("size-2 rounded-full", state.dot)} />{state.text}
+                    </span>
+                  </CommandItem>
+                );
+              })}
+              <CommandItem value="all-pull-requests" onSelect={() => go(() => navigate({ to: PREVIEWS_INDEX_ROUTE_TO, params }))}>
+                <ListIcon />All pull requests
+              </CommandItem>
+            </CommandGroup>
+          </>}
+          {projects ? <>
+            <CommandSeparator />
+            <CommandGroup>
+              <CommandItem value="all-projects" onSelect={() => go(() => navigate(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects")))}>
+                <LayoutGridIcon />All projects
+              </CommandItem>
+            </CommandGroup>
+          </> : null}
+        </CommandList>
+      </Command>
+    </SwitcherLoading>
+  );
+}
+
+function CreateEnvironment({ scope, onOpenChange }: { scope: EnvironmentScope; onOpenChange: (open: boolean) => void }) {
+  const { data: environments } = useStoreEnvironments(scope);
+  const current = environments.find((row) => row.name === scope.environmentSlug);
+  return <CreateEnvironmentDialog onOpenChange={onOpenChange} organizationSlug={scope.organizationSlug} projectSlug={scope.projectSlug}
+    environments={environments.filter((row) => row.removal === null).map((row) => row.name)}
+    from={current && current.removal === null ? current.name : null} />;
+}
+
+function EnvironmentCrumb({ scope }: { scope: EnvironmentScope }) {
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const current = environments.find((row) => row.name === scope.environmentSlug);
-  const { organizationSlug, projectSlug } = scope;
-  const go = (to: () => Promise<void>) => { setOpen(false); void to(); };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <CrumbTrigger label="Environment" name={scope.environmentSlug} current />
-      <PopoverContent padding="none" align="start" className="w-[min(20rem,calc(100vw-2rem))]">
+      <PopoverContent padding="none" align="start" className="w-[min(22rem,calc(100vw-2rem))]">
         <PopoverTitle className="sr-only">Switch environment</PopoverTitle>
-        <SwitcherLoading isPending={isPending} retry={retry}>
-          <Command tabIndex={0} label="Environments" defaultValue={scope.environmentSlug}>
-            <CommandList className="max-h-[min(20rem,45dvh)]">
-              <CommandGroup heading="Environments">
-                {environments.map((environment) => {
-                  const notes = storeEnvironmentNotes(environment);
-                  return (
-                    <CommandItem key={environment.id} value={environment.name} data-checked={environment.name === scope.environmentSlug}
-                      aria-label={[environment.name, ...notes].join(", ")}
-                      onSelect={() => go(() => navigate(getDashboardDestination({ ...scope, environmentSlug: environment.name }, section)))}>
-                      <span className="flex-1 truncate">{environment.name}</span>
-                      {notes.length > 0 && <span className="shrink-0 text-muted-foreground">{notes.join(" · ")}</span>}
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-              <CommandSeparator />
-              <CommandGroup>
-                <CommandItem value="new-environment" onSelect={() => { setOpen(false); setCreating(true); }}>
-                  <PlusIcon />New environment
-                </CommandItem>
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </SwitcherLoading>
+        <SwitcherCommand scope={scope} projects={false} onPick={() => setOpen(false)} onCreate={() => { setOpen(false); setCreating(true); }} />
       </PopoverContent>
-      {creating && <CreateEnvironmentDialog onOpenChange={setCreating} organizationSlug={organizationSlug} projectSlug={projectSlug}
-        environments={environments.filter((row) => row.removal === null).map((row) => row.name)}
-        from={current && current.removal === null ? current.name : null} />}
+      {creating && <CreateEnvironment scope={scope} onOpenChange={setCreating} />}
     </Popover>
+  );
+}
+
+/**
+ * Phones: one button names the Project over the Environment and opens a sheet from the bottom that switches either, or
+ * opens a pull request's preview. The page's own heading names the place.
+ */
+export function PhoneEnvironmentSwitcher({ scope }: { scope: EnvironmentScope }) {
+  const { data: environments } = useStoreEnvironments(scope);
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const isProtected = environments.find((row) => row.name === scope.environmentSlug)?.protected === true;
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger render={<Button variant="ghost" aria-label={`Switch: ${scope.projectSlug}, ${scope.environmentSlug}`}
+        className="h-auto min-w-0 shrink justify-start py-1 text-left" />}>
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="truncate text-xs text-muted-foreground">{scope.projectSlug}</span>
+          <span className="flex min-w-0 items-center gap-1 font-semibold">
+            <span className="truncate">{scope.environmentSlug}</span>
+            {isProtected ? <LockIcon aria-label="Protected" className="text-muted-foreground" /> : null}
+          </span>
+        </span>
+        <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />
+      </SheetTrigger>
+      <SheetContent side="bottom" showCloseButton={false} className="gap-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]">
+        <SheetTitle className="sr-only">Switch project or environment</SheetTitle>
+        <div aria-hidden="true" className="mx-auto my-2 h-1 w-10 shrink-0 rounded-full bg-border" />
+        <SwitcherCommand scope={scope} projects onPick={() => setOpen(false)} onCreate={() => { setOpen(false); setCreating(true); }} />
+      </SheetContent>
+      {creating && <CreateEnvironment scope={scope} onOpenChange={setCreating} />}
+    </Sheet>
   );
 }
