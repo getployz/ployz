@@ -104,7 +104,7 @@ async fn caddy_projects_and_loads_on_three_machines() {
     let observations = wait_running(&mut client, &api_id, 3).await;
     for (index, machine) in machines.iter().enumerate() {
         wait_config(&cluster, index, |config| {
-            config.contains("http://example.test")
+            config.contains("\"example.test\"")
                 && observations.iter().all(|container| {
                     config.contains(&format!("{}:8080", container.address.unwrap().0))
                 })
