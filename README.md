@@ -38,6 +38,11 @@ It installs the CLI and the Ployz skill, signs you in and registers the Ployz MC
 then on it runs the same commands you would: it deploys, adds databases, reads logs and metrics,
 scales services and rolls back.
 
+An agent app with no terminal can add `https://ployz.dev/mcp` as a remote MCP server instead
+([how](docs/user/account/connect-an-agent.md)). The server is `dev.ployz/ployz` in the
+[MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dev.ployz/ployz) and on
+[Glama](https://glama.ai/mcp/connectors/dev.ployz/ployz).
+
 ```text
 > web got slow when traffic picked up. Find out why, then run it on both servers.
 $ ployz metrics web               # CPU, memory, network and disk
