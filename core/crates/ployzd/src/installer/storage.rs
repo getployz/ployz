@@ -315,8 +315,8 @@ fn install_route(
 fn prepare_zfs(paths: &InstallPaths) -> Result<(), Error> {
     let (os, route) = zfs_preflight(paths)?;
     let kernel = uname("-r", "read running kernel")?;
-    // A module this Machine built earlier stays; Ubuntu's install checks its own package.
-    let install = !(route.builds_module() && zfs_installed(&kernel));
+    // ZFS this Machine installed or built earlier stays, so a retry skips the package refresh.
+    let install = !zfs_installed(&kernel);
     // Before the host-root reserve, which reads the real disk, so tests can reach this refusal.
     if install && matches!(route, ZfsRoute::AmazonLinux) {
         require_kernel_devel(&os, &kernel)?;

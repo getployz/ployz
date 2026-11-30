@@ -21,6 +21,9 @@ mod setup_tests;
 
 use bootstrap::Bootstrap;
 
+/// Where the installer puts `ployzd` on a Machine.
+const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
+
 /// Whether this process runs as root.
 pub(crate) fn process_is_root() -> bool {
     rustix::process::geteuid().is_root()
@@ -291,6 +294,22 @@ struct Remote {
 struct RemoteHost {
     user: String,
     architecture: String,
+}
+
+impl RemoteHost {
+    fn via_sudo(&self) -> bool {
+        self.user != "root"
+    }
+
+    fn install_arguments(&self, version: &str, storage: &StoragePreparation) -> Vec<OsString> {
+        install_arguments(
+            version,
+            Preparation::Host {
+                storage,
+                group_user: self.via_sudo().then_some(self.user.as_str()),
+            },
+        )
+    }
 }
 
 /// Where `provision` installs and how it reaches it, as the command line gave them.
@@ -603,6 +622,37 @@ impl Remote {
         Ok(RemoteHost { user, architecture })
     }
 
+    /// Whether the host's installed `ployzd` is this CLI's release, as it is when an earlier
+    /// attempt installed it.
+    async fn installed_is_current(&self) -> bool {
+        let mut command = self.ssh();
+        command.arg(format!("{INSTALLED_DAEMON} version"));
+        bootstrap::verify_command_version("check installed daemon", command, self.version_timeout)
+            .await
+            .is_ok()
+    }
+
+    /// Run the installer with the host's installed `ployzd`, which is this CLI's release, so
+    /// no bootstrap is downloaded or staged.
+    async fn install_installed(
+        &self,
+        host: &RemoteHost,
+        version: &str,
+        storage: &StoragePreparation,
+    ) -> Result<(), ProvisionError> {
+        let result = self
+            .install(
+                INSTALLED_DAEMON,
+                &host.install_arguments(version, storage),
+                host.via_sudo(),
+            )
+            .await;
+        // Host preparation may add the SSH user to the ployz group. A multiplexed
+        // session authenticated before installation retains its old group list.
+        self.close_control_master().await;
+        result
+    }
+
     /// Stage, verify, and run `bootstrap` on the host, then remove the stage.
     async fn install_bootstrap(
         &self,
@@ -611,20 +661,14 @@ impl Remote {
         version: &str,
         storage: &StoragePreparation,
     ) -> Result<(), ProvisionError> {
-        let via_sudo = host.user != "root";
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
-        let arguments = install_arguments(
-            version,
-            Preparation::Host {
-                storage,
-                group_user: via_sudo.then_some(host.user.as_str()),
-            },
-        );
+        let arguments = host.install_arguments(version, storage);
         let primary = async {
             self.stage(bootstrap, &remote_directory).await?;
             self.verify(&remote_daemon).await?;
-            self.install(&remote_daemon, &arguments, via_sudo).await
+            self.install(&remote_daemon, &arguments, host.via_sudo())
+                .await
         }
         .await;
         let cleanup = self.cleanup(&remote_directory).await;
@@ -739,6 +783,9 @@ pub(crate) async fn provision_target(
 ) -> Result<(), ProvisionError> {
     let remote = Remote::from_target(target)?;
     let host = remote.preflight().await?;
+    if remote.installed_is_current().await {
+        return remote.install_installed(&host, version, storage).await;
+    }
     let bootstrap = Bootstrap::acquire(&host.architecture).await?;
     remote
         .install_bootstrap(&host, &bootstrap, version, storage)
@@ -761,7 +808,7 @@ pub(crate) async fn arm_first_key(
     let sudo = if host.user == "root" { "" } else { "sudo " };
     let mut command = remote.ssh();
     command.arg(format!(
-        "{sudo}/usr/local/bin/ployzd arm-first-key {}",
+        "{sudo}{INSTALLED_DAEMON} arm-first-key {}",
         shell::quote(&line.to_string())
     ));
     let status = tokio::process::Command::from(command)
