@@ -81,7 +81,7 @@ pub(crate) enum LoginError {
     )]
     TokenRefused,
     #[error(
-        "Cloud refused this computer's agent login: its token is revoked or expired, its maker left its Organization, or its Organization was deleted. Run ployz logout --agent, then ployz login --agent again."
+        "Cloud refused this computer's agent login. Run ployz logout --agent, then ployz login --agent."
     )]
     AgentTokenRefused,
     #[error(

@@ -147,7 +147,9 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
     ui::note(format_args!("Revoked the agent token {}.", login.token_id));
     match key::remove_key(leaf, code) {
         Ok(()) => {}
-        Err(error) if error.report().code == RpcErrorCode::NotFound => {}
+        Err(error) if error.report().code == RpcErrorCode::NotFound => ui::warn(format!(
+            "These servers don't trust agent key {code}. If another cluster does, run ployz key rm {code} there."
+        )),
         Err(error) => return Err(error),
     }
     std::fs::remove_file(AgentLogin::path(&config)).map_err(|source| LoginError::Store {

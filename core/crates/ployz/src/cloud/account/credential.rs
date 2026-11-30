@@ -133,8 +133,8 @@ pub(crate) async fn from_env(store: &CredentialStore) -> Result<Credential, Logi
     credential(store, env_token(), CloudOrigin::named_by_env()).await
 }
 
-/// What an agent acts with: this computer's agent login, else `PLOYZ_TOKEN`, as an Agent
-/// sandbox's token is; never the sign-in.
+/// What an agent acts with: this computer's agent login, else, for `ployz mcp` without
+/// `PLOYZ_LOGIN`, `PLOYZ_TOKEN`, as an Agent sandbox's token is; never the sign-in.
 ///
 /// # Errors
 ///
@@ -143,7 +143,7 @@ pub(crate) async fn agent(store: &CredentialStore) -> Result<Credential, LoginEr
     if let Some(login) = store.agent_login()? {
         return Ok(login.credential());
     }
-    match env_token() {
+    match env_token().filter(|_| !crate::agent_login::named()) {
         Some(token) => credential(store, Some(token), CloudOrigin::named_by_env()).await,
         None => Err(LoginError::NoAgentLogin),
     }

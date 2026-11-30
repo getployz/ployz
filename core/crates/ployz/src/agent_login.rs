@@ -39,6 +39,11 @@ pub(crate) fn select(path: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Whether `PLOYZ_LOGIN` names the agent login, so nothing else stands in for it.
+pub(crate) fn named() -> bool {
+    std::env::var_os(crate::env::LOGIN).is_some_and(|value| value == "agent")
+}
+
 /// Whether this process acts as the agent login.
 pub(crate) fn acting() -> bool {
     ACTING.load(Ordering::Relaxed)

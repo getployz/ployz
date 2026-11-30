@@ -128,6 +128,9 @@ pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSign
     {
         return login.signing().map(Some);
     }
+    if crate::agent_login::named() {
+        return Ok(None);
+    }
     let Some(value) = std::env::var_os(crate::env::KEY) else {
         return Ok(None);
     };
