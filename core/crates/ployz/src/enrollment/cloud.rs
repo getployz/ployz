@@ -1241,31 +1241,31 @@ async fn wait_phase(
     awaited: Awaited<'_>,
     timeout_message: &str,
 ) -> Result<Client, Error> {
-    let (phase, expected, wait) = match awaited {
+    let (phase, observer, wait): (_, &dyn crate::setup_retry::Observer, _) = match awaited {
         Awaited::Uninitialized => (
             LocalMachinePhase::Uninitialized,
-            None,
+            &crate::ui::WaitNotices,
             Duration::from_secs(60),
         ),
-        // The daemon restarts after it enrolls (#3581).
+        // The daemon restarts after it enrolls (#3581), then joins; `Joining` says which.
         Awaited::Enrolled { .. } => (
             LocalMachinePhase::Participating,
-            Some(machine::STARTING),
+            &machine::Quiet,
             ployz_core::MACHINE_START_WAIT,
         ),
     };
     let mut joining = machine::Joining::default();
-    crate::setup_retry::run_expecting(
+    crate::setup_retry::run(
         &mut joining,
-        &crate::ui::WaitNotices,
+        observer,
         &format!("Waiting for the {} phase", phase.as_str()),
-        expected,
         wait,
         ConnectError::is_start_retryable,
         async |joining| {
             if let Awaited::Enrolled { id, via } = awaited {
-                let mut client =
-                    machine::connect_direct_within(plan.reach().ssh_timeout(), via).await?;
+                let mut client = joining.unanswered(
+                    machine::connect_direct_within(plan.reach().ssh_timeout(), via).await,
+                )?;
                 check_enrolled(&mut client, id, joining).await?;
                 return Ok(client);
             }
@@ -1299,12 +1299,14 @@ async fn check_enrolled(
     expected: ployz_core::MachineId,
     joining: &mut machine::Joining,
 ) -> Result<(), ConnectError> {
-    let details = client
-        .call::<op::Inspect>(
-            InspectRequest::default(),
-            Call::once().within(Deadline::SetupRead),
-        )
-        .await?;
+    let details = joining.unanswered(
+        client
+            .call::<op::Inspect>(
+                InspectRequest::default(),
+                Call::once().within(Deadline::SetupRead),
+            )
+            .await,
+    )?;
     let reached = details.machine.map_or(details.id, |machine| machine.id);
     if reached != expected {
         return Err(ConnectError::Attempt(

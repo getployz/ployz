@@ -202,18 +202,48 @@ const JOINING_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs
 
 const STILL_JOINING: &str = "The Server's daemon is running but still joining: it hasn't caught up with the Cluster from your other Servers yet. They reach each other over WireGuard on UDP 51820, so check that no firewall between them blocks it.";
 
-/// Whether a readiness wait has seen the daemon answer while Joining, and since when (#3597).
+const CATCHING_UP: &str = "Catching up with your other Servers…";
+
+/// What a readiness wait has seen the daemon do, and says once each: not answering yet, as
+/// across its post-enroll restart, then answering while Joining, and since when (#3597).
 #[derive(Debug, Default)]
 pub(crate) struct Joining {
     since: Option<tokio::time::Instant>,
     told: bool,
+    said_starting: bool,
+    said_catching_up: bool,
+}
+
+/// A readiness wait whose [`Joining`] says what the daemon is doing, in place of the wait's
+/// own notice.
+pub(crate) struct Quiet;
+
+impl crate::setup_retry::Observer for Quiet {
+    fn waiting(&self, _: &crate::setup_retry::Notice<'_>) {}
 }
 
 impl Joining {
+    /// The daemon didn't answer this attempt: the first time, before it was seen joining,
+    /// the wait says it is starting.
+    pub(crate) fn unanswered<T>(
+        &mut self,
+        attempt: Result<T, ConnectError>,
+    ) -> Result<T, ConnectError> {
+        if attempt.is_err() && !self.said_starting && !self.said_catching_up {
+            crate::ui::note(STARTING.0);
+            self.said_starting = true;
+        }
+        attempt
+    }
+
     fn seen(&mut self, phase: &LocalMachinePhase) {
         if *phase != LocalMachinePhase::Joining {
             self.since = None;
             return;
+        }
+        if !self.said_catching_up {
+            crate::ui::note(CATCHING_UP);
+            self.said_catching_up = true;
         }
         let since = *self.since.get_or_insert_with(tokio::time::Instant::now);
         if !self.told && since.elapsed() >= JOINING_NOTICE_AFTER {
@@ -258,12 +288,14 @@ pub(crate) async fn check_listed(
     client: &mut Client,
     joining: &mut Joining,
 ) -> Result<(), ConnectError> {
-    let details = client
-        .call::<op::Inspect>(
-            InspectRequest::default(),
-            Call::once().within(Deadline::SetupRead),
-        )
-        .await?;
+    let details = joining.unanswered(
+        client
+            .call::<op::Inspect>(
+                InspectRequest::default(),
+                Call::once().within(Deadline::SetupRead),
+            )
+            .await,
+    )?;
     joining.seen(&details.phase);
     if details.phase != LocalMachinePhase::Participating {
         return Err(ConnectError::Attempt(
