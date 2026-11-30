@@ -375,7 +375,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
             Err(error) => {
                 unconfirmed.get_or_insert_with(|| {
                     // A call that never left this client says nothing of its target.
-                    let on = if error.never_reached() {
+                    let on = if error.never_reached() && !error.reply_lost() {
                         Vec::new()
                     } else {
                         vec![copy.machine_id]
