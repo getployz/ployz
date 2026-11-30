@@ -201,7 +201,7 @@ fn a_device_key_beside_the_config_is_never_read_and_the_first_line_says_so() {
     stderr.read_line(&mut first).unwrap();
     assert_eq!(
         first.trim_end(),
-        "ployz mcp: tools run with your Cloud credential, never this computer's Device key."
+        "ployz mcp: tools run as this computer's agent login, never its Device key."
     );
     initialize(&mut stdin, &mut stdout);
     send(

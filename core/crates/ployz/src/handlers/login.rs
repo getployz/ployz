@@ -32,7 +32,7 @@ pub(super) fn login_command(command: Command) -> Command {
                 .conflicts_with("agent"),
         )
         .arg(switch("agent", None).help("Add an agent login for coding agents on this computer"))
-        .mut_arg("env", |arg| arg.requires("agent"))
+        .mut_arg("env", |arg| arg.requires("agent").required_if_eq("agent", "true"))
         .mut_arg("service", |arg| arg.requires("agent"))
         .mut_arg("volume", |arg| arg.requires("agent"))
         .mut_arg("name", |arg| arg.requires("agent"))

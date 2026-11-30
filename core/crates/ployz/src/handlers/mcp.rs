@@ -48,7 +48,7 @@ pub(super) fn command(command: Command) -> Command {
 
 /// Where the agent's published commands come from: the Cloud its agent login acts in.
 fn publishing_setup(config: &std::path::Path) -> Setup {
-    let setup = Setup::beside(config, None);
+    let setup = Setup::beside(config, crate::cloud::origin::CloudOrigin::named_by_env());
     match CredentialStore::beside(config).agent_login() {
         Ok(Some(login)) => setup.in_cloud(&login.cloud),
         _ => setup,

@@ -187,9 +187,12 @@ impl Setup {
     pub(crate) fn beside(config: &Path, cloud: Option<String>) -> Self {
         let store = CredentialStore::beside(config);
         let token = cloud::account::acts_with_token();
-        let named = match crate::agent_login::acting() {
-            true => store.agent_login().ok().flatten().map(|login| login.cloud),
-            false => cloud::account::named_cloud(&store, token, cloud)
+        let agent = crate::agent_login::acting()
+            .then(|| store.agent_login().ok().flatten())
+            .flatten();
+        let named = match agent {
+            Some(login) => Some(login.cloud),
+            None => cloud::account::named_cloud(&store, token, cloud)
                 .ok()
                 .flatten(),
         };
