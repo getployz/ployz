@@ -538,7 +538,9 @@ async fn preflight(
                 || (observed.machine.accepts_services && observed.invites_rpc())
         })
         .map(|observed| &observed.machine);
-    let names = crate::deploy::pipeline::unbatched_route_readers(client, readers).await;
+    let names =
+        crate::deploy::pipeline::lacking(client, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
+            .await;
     if !names.is_empty() {
         let refusal = crate::deploy::PlanError::RouteReadsUnbatched { names };
         return Err(DrainError::Unchanged(Stop::Refused(

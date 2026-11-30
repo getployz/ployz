@@ -1341,7 +1341,10 @@ fn assemble_plan(
     let mut volume_plan = VolumePlan::new(snapshot, intent, &target, &requested)?;
     let name_errors_with_service = requested.len() > 1;
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
-    let mut reservations = PlacementReservations::new(snapshot);
+    let mut reservations = PlacementReservations::new(
+        snapshot,
+        address_parts(&intent.namespace, &requested, &intent.options),
+    );
     let mut blocked =
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
@@ -2124,21 +2127,21 @@ fn place_service<'snapshot>(
                 && PlacementState::keeps_container(container, requested, options, landing)
         }));
         if requested.pre_deploy.is_some() && up_to_date < replicas {
-            placement.release_hooks(hooks);
+            placement.release_hooks(&requested.name, hooks);
         }
         let relevant = machines
             .iter()
             .map(|machine| machine.machine.id)
             .collect::<Vec<_>>();
-        capacity_error = Some(placement.capacity_error_for(&relevant));
+        capacity_error = Some(placement.capacity_error_for(&relevant, &requested.name));
         machines.retain(|machine| {
             current.iter().any(|container| {
                 container.as_observation().machine_id == machine.machine.id
                     && PlacementState::keeps_container(container, requested, options, landing)
-            }) || placement.capacity_fits(&machine.machine.id, 1)
+            }) || placement.capacity_fits(&machine.machine.id, &requested.name, 1)
         });
         if machines.is_empty() {
-            return Err(placement.capacity_error_for(&relevant));
+            return Err(placement.capacity_error_for(&relevant, &requested.name));
         }
     }
     let volumes = volume_plan.place(requested, machines)?;
@@ -2263,6 +2266,43 @@ fn eligible_machines<'snapshot>(
     Ok(machines)
 }
 
+/// The part of the Machine Subnet each of `services` takes its new addresses in, as its
+/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed. Any
+/// other create Cloud's runner makes reaches its Servers at Operator access, which is
+/// Free. A person's own CLI reaches them at Full access, which is Signed whatever receipt
+/// the copy carries.
+fn address_parts(
+    namespace: &Namespace,
+    services: &[RequestedServiceSpec],
+    options: &PlanOptions,
+) -> capacity::Parts {
+    let operator_access = matches!(
+        options.mode(),
+        ployz_core::PlanMode::Runner {
+            operator: ployz_core::Operator::Cloud,
+            ..
+        }
+    );
+    std::sync::Arc::new(
+        services
+            .iter()
+            .map(|spec| {
+                let admission = if operator_access && !options.signs(&spec.name) {
+                    ployz_core::Admission::Free
+                } else {
+                    ployz_core::Admission::Signed
+                };
+                let part = ployz_core::part_of(
+                    &ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
+                    Some(admission),
+                    spec.volume_graph(),
+                );
+                (spec.name.clone(), part)
+            })
+            .collect(),
+    )
+}
+
 /// The Machine for one more Container of a running replicated Service: one of
 /// [`destinations`], holding the fewest of this Service's Containers.
 pub(crate) fn place_one(
@@ -2291,7 +2331,9 @@ pub(crate) fn place_one(
 }
 
 /// The Machines that could take one more Container of a running replicated Service:
-/// eligible, with a free bridge endpoint and its host ports. Never empty.
+/// eligible, with a free bridge endpoint and its host ports. Never empty. A drain can't
+/// tell whether its Servers admit the copy Signed or Free, which rests on who drives it,
+/// so it counts the whole bridge rather than one part of it.
 pub(crate) fn destinations<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -2299,22 +2341,40 @@ pub(crate) fn destinations<'snapshot>(
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let free = |id: &MachineId| {
+        snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
+            capacity
+                .get(id)
+                .map(ployz_core::BridgeEndpointCapacity::free_endpoints)
+        })
+    };
+    let fits = |id: &MachineId| free(id).is_some_and(|free| free > 0);
     let fitting = machines
         .iter()
         .copied()
-        .filter(|machine| placement::fits_one_more(snapshot, machine.machine.id, requested))
+        .filter(|machine| {
+            fits(&machine.machine.id)
+                && placement::fits_host_ports(snapshot, machine.machine.id, requested)
+        })
         .collect::<Vec<_>>();
     if !fitting.is_empty() {
         return Ok(fitting);
     }
-    let budget = capacity::CapacityBudget::from_snapshot(snapshot);
-    let ids = machines.iter().map(|machine| &machine.machine.id);
-    if ids.clone().any(|id| budget.fits(id, 1)) {
+    if machines.iter().any(|machine| fits(&machine.machine.id)) {
         Err(PlanError::HostPortConflict {
             service: requested.name.clone(),
         })
+    } else if machines
+        .iter()
+        .any(|machine| free(&machine.machine.id).is_none())
+    {
+        Err(PlanError::CapacityUnknown)
     } else {
-        Err(budget.error_for(ids))
+        Err(PlanError::InsufficientCapacity {
+            part: *address_parts(namespace, std::slice::from_ref(requested), options)
+                .get(&requested.name)
+                .expect("the parts name every Service they're asked for"),
+        })
     }
 }
 
