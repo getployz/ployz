@@ -1932,7 +1932,10 @@ fn refused<'a>(
                 store
                     .read(&ployz_store::DeploymentQuery { id: id.clone() })
                     .ok()
-                    .map_or_else(|| id_hint(id), |view| hint_for(matches, &view.deployment))
+                    .map_or_else(
+                        || id_hint(matches, id),
+                        |view| hint_for(matches, &view.deployment),
+                    )
             },
         ))
     }
@@ -1949,12 +1952,12 @@ pub(super) fn hint_for(matches: &ArgMatches, deployment: &DeploymentSummary) -> 
     let scoped = matches.try_get_one::<String>("env").is_ok();
     match deployment.number {
         Some(number) if scoped => show_hint(matches, number),
-        _ => id_hint(&deployment.id),
+        _ => id_hint(matches, &deployment.id),
     }
 }
 
-fn id_hint(id: &DeploymentId) -> String {
-    shell_words::join(["ployz", "deployment", "show", id.as_str()])
+fn id_hint(matches: &ArgMatches, id: &DeploymentId) -> String {
+    Rerun::then(matches, &["deployment", "show", id.as_str()]).line()
 }
 
 pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
