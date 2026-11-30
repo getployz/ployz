@@ -829,7 +829,8 @@ mod tests {
                 "bridge": {
                     "bridge_usable_endpoints": 253,
                     "bridge_attached_endpoints": 2,
-                    "bridge_free_endpoints": 251
+                    "bridge_free_endpoints": 251,
+                    "bridge_free_addresses": { "open": 124, "preview": 32, "signed_data": 32, "free": 63 }
                 }
             },
             "upgrade": {
