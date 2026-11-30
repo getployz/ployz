@@ -1246,7 +1246,7 @@ pub fn ployz_version() -> String {
 }
 
 /// The Sealed names one log request scrubs under. Feed it every read of the Store's
-/// `sealed_names`; readers given it wait for the first read and hide while the newest read failed.
+/// `sealed_names`; readers given it wait for the first read, and a read that fails lands nothing.
 #[napi]
 pub struct SealedNames {
     inner: sdk::SealedNames,
@@ -1286,7 +1286,7 @@ impl Default for SealedNames {
     }
 }
 
-/// One read of the Sealed names in flight; it lands once.
+/// One read of the Sealed names in flight; it lands once, or never when the read fails.
 #[napi]
 pub struct NamesRead {
     read: std::sync::Mutex<Option<sdk::PendingNames>>,
@@ -1301,13 +1301,6 @@ impl NamesRead {
     ) {
         if let Some(read) = self.take() {
             read.done(names.map(|names| names.into_iter().collect()));
-        }
-    }
-    /// The Store could not be read: readers hide every line from now on.
-    #[napi]
-    pub fn failed(&self) {
-        if let Some(read) = self.take() {
-            read.failed();
         }
     }
     fn take(&self) -> Option<sdk::PendingNames> {

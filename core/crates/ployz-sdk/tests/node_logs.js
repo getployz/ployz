@@ -16,7 +16,7 @@ function container(id, service = "service") {
   return { machine_id: "machine", container_id: id, namespace: "env", labels: { "cloud.ployz.service.id": service, "ployz.deployment.id": "deploy" }, resolved_spec: { name: "api" }, kind: "service_container", runtime: { state: "running" } };
 }
 function row(id, time, message = "output") {
-  return { source: { machine_id: "machine", machine_name: "server", origin: { origin: "service", container_id: id, service_name: "api" } }, timestamp_nanos: String(time), channel: "stdout", text: "shown", level: "info", message };
+  return { source: { machine_id: "machine", machine_name: "server", origin: { origin: "service", container_id: id, service_name: "api" } }, timestamp_nanos: String(time), channel: "stdout", level: "info", message };
 }
 function transport() {
   const frames = queue(); const readers = new Map(); const requests = [];
@@ -190,22 +190,6 @@ test("a value split across a clean end of stream and the reopen shows the marker
     const joined = shown.map(record => record.message).join("");
     assert.equal(joined, "key=[secret TOKEN]key=[secret TOKEN]\n");
     assert.doesNotMatch(joined, /[0-9]/);
-  } finally {
-    const end = output.next(); abort.abort(); await end;
-  }
-});
-
-test("a line the reader couldn't check reaches the viewer as a hidden record", async () => {
-  const t = transport(); const abort = new AbortController();
-  const output = logs(t, { sealed, signal: abort.signal });
-  try {
-    t.frames.push({ containers: [container("a")] });
-    const next = output.next(); await tick();
-    const { message: _message, level: _level, ...hidden } = row("a", 100);
-    t.readers.get("a").push({ ...hidden, text: "hidden" });
-    const record = (await next).value.record;
-    assert.equal(record.text, "hidden");
-    assert.equal(record.message, undefined);
   } finally {
     const end = output.next(); abort.abort(); await end;
   }

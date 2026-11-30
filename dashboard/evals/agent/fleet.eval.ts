@@ -23,7 +23,7 @@ describe("the fake fleet", () => {
       const events = yield* session.connected.logs({ filter: { serviceName: "web" }, sealed, tail: 50, follow: false });
       return yield* Effect.promise(async () => {
         const said: string[] = [];
-        for await (const event of events) if (event.type === "record" && event.record.text === "shown") said.push(event.record.message);
+        for await (const event of events) if (event.type === "record") said.push(event.record.message);
         return said;
       });
     }));

@@ -124,7 +124,7 @@ pub use preparation::{
     BuildReceipt, BuildVariables, OutsideBuildInput, PreparationInput, UploadDigest, VERSION,
     expected_fingerprints,
 };
-pub use sealed::{LiveLogRecord, LogLine, PendingNames, ScrubbedLogStream, SealedNames};
+pub use sealed::{LiveLogRecord, PendingNames, ScrubbedLogStream, SealedNames};
 
 /// The public SDK Watch frame: the RPC frame plus what this observer derives
 /// from it: the Services of its Containers, each Machine's build

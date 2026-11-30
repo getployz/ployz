@@ -113,7 +113,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 ### OBS-13 Sealed values are masked before lines leave the Server
 - **Surface:** daemon
 - **Reach:** a Sealed `web.env.API_KEY` the app prints whole, base64-encoded, inside a 20 KiB line, and a 4-byte Sealed `PIN` printed as `PIN=4821` and bare; seal a new variable and deploy
-- **Proof:** Cloud history, the Logs page and `ployz logs` show `[secret API_KEY]` for the whole value; base64 and the 16 KiB-split copy show through (documented limits); `PIN=4821` is hidden, a bare `4821` isn't; the deploy adding a Sealed value stops the Collector first and the new container's first line is already masked; a multiline Sealed value with a 1–5 byte line refuses the deploy; lines it couldn't check show **Hidden: couldn't check these lines for Sealed values.**
+- **Proof:** Cloud history, the Logs page and `ployz logs` show `[secret API_KEY]` for the whole value; base64 and the 16 KiB-split copy show through (documented limits); `PIN=4821` is hidden, a bare `4821` isn't; the deploy adding a Sealed value stops the Collector first and the new container's first line is already masked; a multiline Sealed value with a 1–5 byte line refuses the deploy; lines Cloud can't check against the Store's Sealed names still show, masked by the server
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none

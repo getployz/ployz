@@ -1,6 +1,7 @@
-//! Container log readers that never show a Sealed value. The caller feeds the Sealed names the
-//! Store holds into a [`SealedNames`] handle; the readers read each Container's env themselves
-//! and hide what they cannot check.
+//! Container log readers that mask the Sealed values they know. The caller feeds the Sealed
+//! names the Store holds into a [`SealedNames`] handle; the readers read each Container's env
+//! themselves. The Machine masks the values of its own Sealed record before sending a line, so
+//! this is a second pass over what the Store says is Sealed.
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use ployz_agent_tools::{Channel, FrameScrub, SealedForms, SealedValues};
@@ -20,15 +21,15 @@ use super::Session;
 use super::logs::{ContainerLogInput, ContainerLogStream, LogChannel, container_env};
 use crate::connect::Client;
 
-/// How long a reader waits for names read after its Container's env before it hides.
+/// How long a reader waits for names read after its Container's env before it shows lines
+/// under the names it has.
 const NAMES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the Store held Sealed, as of one read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Names {
+    /// No read has landed yet: every env value is scrubbed.
     Unread,
-    /// A read failed: nothing is shown until a later read lands.
-    Failed,
     /// The Store owns no such Namespace: every env value is scrubbed.
     Every,
     Only(BTreeSet<String>),
@@ -43,9 +44,8 @@ impl Names {
     /// Whether a Container env value under `name` is scrubbed.
     fn admits(&self, name: &str) -> bool {
         match self {
-            Self::Every => true,
+            Self::Unread | Self::Every => true,
             Self::Only(names) => names.contains(name),
-            Self::Unread | Self::Failed => false,
         }
     }
 }
@@ -67,8 +67,9 @@ struct Read {
     generation: u64,
 }
 
-/// The Sealed names one log request scrubs under, shared by its readers. Knows none until its
-/// first read lands; until then readers wait, and while the newest read failed they hide.
+/// The Sealed names one log request scrubs under, shared by its readers. Until its first read
+/// lands, readers wait, then scrub every env value. A failed read changes nothing: readers keep
+/// the names they have.
 #[derive(Clone)]
 pub struct SealedNames {
     shared: Arc<State>,
@@ -82,7 +83,8 @@ struct State {
     envs: std::sync::Mutex<BTreeMap<(MachineId, ContainerId), EnvRead>>,
 }
 
-/// One read of the names in flight. Consumed by `done` or `failed`, so it lands once.
+/// One read of the names in flight. Consumed by `done`, so it lands once; dropped, it lands
+/// nothing.
 pub struct PendingNames {
     generation: u64,
     shared: Arc<State>,
@@ -90,7 +92,8 @@ pub struct PendingNames {
 
 /// One Container's env as its Machine reported it. It never leaves this crate.
 struct Env {
-    /// None when the Container is gone or its Machine did not answer.
+    /// None when the Container is gone or its Machine did not answer: only the Machine's own
+    /// masking applies to its lines.
     values: Option<BTreeMap<String, String>>,
     /// The newest `begin` before this env was asked for; only a later read covers it.
     after: u64,
@@ -99,13 +102,6 @@ struct Env {
 }
 
 type EnvRead = Shared<BoxFuture<'static, Arc<Env>>>;
-
-/// Whether a Container's lines are shown, and under which forms, once no more names or env
-/// are being waited for.
-enum Settled {
-    Show(Arc<SealedForms>),
-    Hide,
-}
 
 impl Default for SealedNames {
     fn default() -> Self {
@@ -161,9 +157,17 @@ impl SealedNames {
         Arc::clone(&self.shared.read.borrow())
     }
 
-    /// `container`'s env, read once per request however many readers ask.
+    /// `container`'s env, read once per request however many readers ask. A read that came back
+    /// empty is asked again.
     fn env(&self, client: &Client, machine: MachineId, container: ContainerId) -> EnvRead {
         let mut envs = self.shared.envs.lock().expect("sealed env lock");
+        if envs
+            .get(&(machine, container))
+            .and_then(Shared::peek)
+            .is_some_and(|env| env.values.is_none())
+        {
+            envs.remove(&(machine, container));
+        }
         envs.entry((machine, container))
             .or_insert_with(|| {
                 let after = self.shared.begun.load(Ordering::SeqCst);
@@ -183,32 +187,26 @@ impl SealedNames {
             .clone()
     }
 
-    /// What `env`'s lines may show, waiting until `deadline` for names that cover it.
-    async fn settle(
-        &self,
-        env: &EnvRead,
-        deadline: Instant,
-        cancel: &CancellationToken,
-    ) -> Settled {
+    /// Wait until `deadline` for `env` and for names that cover it.
+    async fn settle(&self, env: &EnvRead, deadline: Instant, cancel: &CancellationToken) {
         let mut changes = self.shared.read.subscribe();
         if matches!(changes.borrow().names, Names::Unread) {
             self.want();
         }
         let env = tokio::select! {
-            () = cancel.cancelled() => return Settled::Hide,
-            env = tokio::time::timeout_at(deadline, env.clone()) => env.ok(),
+            () = cancel.cancelled() => return,
+            env = tokio::time::timeout_at(deadline, env.clone()) => match env {
+                Ok(env) => env,
+                Err(_) => return,
+            },
         };
-        loop {
-            let read = Arc::clone(&changes.borrow_and_update());
-            if let Some(settled) = verdict(&read, env.as_deref()) {
-                return settled;
-            }
+        while !covers(&changes.borrow_and_update(), &env) {
             self.want();
             tokio::select! {
-                () = cancel.cancelled() => return Settled::Hide,
+                () = cancel.cancelled() => return,
                 changed = tokio::time::timeout_at(deadline, changes.changed()) => {
                     if !matches!(changed, Ok(Ok(()))) {
-                        return Settled::Hide;
+                        return;
                     }
                 }
             }
@@ -220,11 +218,6 @@ impl PendingNames {
     /// The Store's answer: the names it holds Sealed, or None when it owns no such Namespace.
     pub fn done(self, names: Option<BTreeSet<String>>) {
         self.land(names.map_or(Names::Every, Names::Only));
-    }
-
-    /// The Store could not be read: hide every line until a later read lands.
-    pub fn failed(self) {
-        self.land(Names::Failed);
     }
 
     fn land(self, names: Names) {
@@ -239,20 +232,10 @@ impl PendingNames {
     }
 }
 
-/// The fail-closed table: what the lines show, or None while names or the env are still to
-/// come. `env` is None until the Container's env has been read.
-fn verdict(read: &Read, env: Option<&Env>) -> Option<Settled> {
-    match &read.names {
-        Names::Failed => Some(Settled::Hide),
-        Names::Unread => None,
-        Names::Every | Names::Only(_) => match env {
-            None => None,
-            // A Deploy may have Sealed a name and started this Container after these names were read.
-            Some(env) if read.generation <= env.after => None,
-            Some(Env { values: None, .. }) => Some(Settled::Hide),
-            Some(env) => Some(Settled::Show(env.forms(read))),
-        },
-    }
+/// Whether `read` was asked for after `env` was: a Deploy may have Sealed a name and started
+/// the Container just before its env was read.
+fn covers(read: &Read, env: &Env) -> bool {
+    !matches!(read.names, Names::Unread) && read.generation > env.after
 }
 
 impl Env {
@@ -276,30 +259,18 @@ impl Env {
     }
 }
 
-/// A line as it may be shown. `level` is read from the scrubbed text.
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "text", rename_all = "snake_case")]
-pub enum LogLine {
-    Shown {
-        level: LogLevel,
-        message: String,
-    },
-    /// The first line of a run that could not be checked for Sealed values. The rest of the
-    /// run is dropped; the next shown line ends it.
-    Hidden,
-}
-
-/// A Container's output as the viewer may show it.
+/// A Container's output with the Sealed values the reader knows masked. `level` is read from
+/// the scrubbed text.
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct LiveLogRecord {
     pub source: LogMetadata,
     pub timestamp_nanos: String,
     pub channel: LogChannel,
-    #[serde(flatten)]
-    pub line: LogLine,
+    pub level: LogLevel,
+    pub message: String,
 }
 
-/// A live Container log reader that scrubs Sealed values and hides what it cannot check.
+/// A live Container log reader that scrubs the Sealed values it knows.
 pub struct ScrubbedLogStream {
     raw: ContainerLogStream,
     names: SealedNames,
@@ -310,7 +281,6 @@ pub struct ScrubbedLogStream {
 #[derive(Default)]
 struct LiveRead {
     scrub: FrameScrub,
-    hiding: bool,
     /// The newest frame's source and time, which bytes released at the end carry.
     last: Option<(LogMetadata, i64)>,
     ready: VecDeque<Result<LiveLogRecord, RpcError>>,
@@ -319,7 +289,9 @@ struct LiveRead {
 
 impl Session {
     /// [`Session::container_logs`], scrubbed of the Sealed values in `names`. Reads the
-    /// Container's env and waits for names that cover it before the Docker stream opens.
+    /// Container's env and waits for names that cover it before the Docker stream opens. An env
+    /// read that failed, as one can while the connection to the Machine comes up, is asked again
+    /// once the stream is open.
     /// # Errors
     /// Returns invalid input, closed-session, or Machine transport errors.
     pub async fn scrubbed_logs(
@@ -328,12 +300,18 @@ impl Session {
         names: &SealedNames,
     ) -> Result<ScrubbedLogStream, RpcError> {
         let client = self.client()?;
-        let env = names.env(&client, input.machine_id, input.container_id);
+        let (machine, container) = (input.machine_id, input.container_id);
+        let env = names.env(&client, machine, container);
         let deadline = Instant::now() + NAMES_WAIT;
         names.settle(&env, deadline, &self.inner.cancel).await;
-        let env = env.await;
+        let mut env = env.await;
+        let raw = self.container_logs(input).await?;
+        if env.values.is_none() {
+            env = names.env(&client, machine, container).await;
+            names.want();
+        }
         Ok(ScrubbedLogStream {
-            raw: self.container_logs(input).await?,
+            raw,
             names: names.clone(),
             env,
             read: Mutex::default(),
@@ -355,10 +333,10 @@ impl ScrubbedLogStream {
                 return Ok(None);
             }
             match self.raw.entry().await {
-                Ok(Some(entry)) => read.take(entry, self.verdict()),
-                Ok(None) => read.end(self.verdict()),
+                Ok(Some(entry)) => read.take(entry, &self.forms()),
+                Ok(None) => read.end(&self.forms()),
                 Err(error) => {
-                    read.end(self.verdict());
+                    read.end(&self.forms());
                     read.ready.push_back(Err(error));
                 }
             }
@@ -370,62 +348,43 @@ impl ScrubbedLogStream {
         self.raw.cancel();
     }
 
-    fn verdict(&self) -> Settled {
-        verdict(&self.names.read(), Some(&self.env)).unwrap_or(Settled::Hide)
+    fn forms(&self) -> Arc<SealedForms> {
+        self.env.forms(&self.names.read())
     }
 }
 
 impl LiveRead {
-    fn take(&mut self, entry: LogEntry, verdict: Settled) {
+    fn take(&mut self, entry: LogEntry, forms: &SealedForms) {
         let (channel, bytes) = match entry.body {
             LogBody::Stdout(bytes) => (Channel::Stdout, bytes),
             LogBody::Stderr(bytes) => (Channel::Stderr, bytes),
             LogBody::Error(message) => {
-                self.end(verdict);
+                self.end(forms);
                 self.ready.push_back(Ok(LiveLogRecord {
                     source: entry.metadata,
                     timestamp_nanos: entry.timestamp_unix_nanos.to_string(),
                     channel: LogChannel::Error,
-                    line: LogLine::Shown {
-                        level: LogLevel::Error,
-                        message,
-                    },
+                    level: LogLevel::Error,
+                    message,
                 }));
                 return;
             }
             LogBody::Heartbeat => return,
         };
         self.last = Some((entry.metadata.clone(), entry.timestamp_unix_nanos));
-        match verdict {
-            Settled::Show(forms) => {
-                let shown = self.scrub.push(channel, &bytes, &forms);
-                self.show(channel, shown, entry.metadata, entry.timestamp_unix_nanos);
-            }
-            Settled::Hide => {
-                self.scrub.discard(channel);
-                self.hide(channel, entry.metadata, entry.timestamp_unix_nanos);
-            }
-        }
+        let shown = self.scrub.push(channel, &bytes, forms);
+        self.show(channel, shown, entry.metadata, entry.timestamp_unix_nanos);
     }
 
     /// Show what is held, scrubbed, and end the stream.
-    fn end(&mut self, verdict: Settled) {
+    fn end(&mut self, forms: &SealedForms) {
         self.ended = true;
         let scrub = std::mem::take(&mut self.scrub);
         let Some((source, timestamp)) = self.last.take() else {
             return;
         };
-        match verdict {
-            Settled::Show(forms) => {
-                for (channel, shown) in scrub.finish(&forms) {
-                    self.show(channel, shown, source.clone(), timestamp);
-                }
-            }
-            Settled::Hide => {
-                for (channel, _) in scrub.finish(&SealedForms::none()) {
-                    self.hide(channel, source.clone(), timestamp);
-                }
-            }
+        for (channel, shown) in scrub.finish(forms) {
+            self.show(channel, shown, source.clone(), timestamp);
         }
     }
 
@@ -433,27 +392,12 @@ impl LiveRead {
         if shown.is_empty() {
             return;
         }
-        self.hiding = false;
         self.ready.push_back(Ok(LiveLogRecord {
             source,
             timestamp_nanos: timestamp.to_string(),
             channel: log_channel(channel),
-            line: LogLine::Shown {
-                level: log_level(&shown),
-                message: String::from_utf8_lossy(&shown).into_owned(),
-            },
-        }));
-    }
-
-    fn hide(&mut self, channel: Channel, source: LogMetadata, timestamp: i64) {
-        if std::mem::replace(&mut self.hiding, true) {
-            return;
-        }
-        self.ready.push_back(Ok(LiveLogRecord {
-            source,
-            timestamp_nanos: timestamp.to_string(),
-            channel: log_channel(channel),
-            line: LogLine::Hidden,
+            level: log_level(&shown),
+            message: String::from_utf8_lossy(&shown).into_owned(),
         }));
     }
 }

@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { LogEvent, LogMetadata } from "@ployz/sdk";
-import { asTestDouble } from "#/lib/test-double";
+import type { LogEvent } from "@ployz/sdk";
 import { backfillThenFollow, containerLogResponse, whileLogsShown } from "./container-log-events.server";
 
 it("answers live only after the whole tail, holding what the follow read meanwhile", async () => {
@@ -171,18 +170,15 @@ it("ends support's stream without hidden when what it may see can't be read, so 
   expect(seen).toEqual([]);
 });
 
-it("sends a line it couldn't check as a hidden gap, and a Machine's error as fixed copy, never their text", async () => {
+it("sends a Machine's error as fixed copy, never its text", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const source = asTestDouble<LogMetadata>()({ machine_id: "m", machine_name: "fsn-1", origin: { origin: "service" as const, service_id: "s", service_name: "api", container_id: "c", hook: null } });
     async function* events(): AsyncIterable<LogEvent> {
-      yield { type: "record", record: { id: "m/c/100/000000000000", source, timestamp_nanos: "100", channel: "stdout", text: "hidden" } };
       yield { type: "source_error", machineId: "m", containerId: "c", message: "boom: TOKEN=73519086427351908642" };
     }
     const body = await containerLogResponse(new Request("http://localhost/logs"), events(), async () => {}).text();
     const logs = body.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
     expect(logs).toEqual([
-      { type: "record", record: { kind: "gap", id: "m/c/100/000000000000", timestamp: "100", until: "100", machineId: "m", machineName: "fsn-1", containerId: "c", serviceName: "api", reason: "hidden" } },
       { type: "source_error", machineId: "m", containerId: "c", message: "Container logs are unavailable." },
     ]);
     expect(body).not.toContain("7351908642");

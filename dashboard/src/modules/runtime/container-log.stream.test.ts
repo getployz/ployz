@@ -21,7 +21,7 @@ it("delivers a log burst together without losing or duplicating replayed records
     const baseline = changes.mock.calls.length;
     for (let i = 0; i < 3_001; i++) {
       source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-        kind: "line", id: String(i % 3_000), timestamp: String(i % 3_000), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: `line ${i % 3_000}`,
+        id: String(i % 3_000), timestamp: String(i % 3_000), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: `line ${i % 3_000}`,
       } }) }));
     }
     expect(stream.collection.size).toBe(0);
@@ -30,7 +30,7 @@ it("delivers a log burst together without losing or duplicating replayed records
     expect(changes.mock.calls.length - baseline).toBeLessThanOrEqual(2);
     expect(stream.collection.get("2999")).toMatchObject({ message: "line 2999" });
     source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-      kind: "line", id: "pending", timestamp: "3000", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: "pending",
+      id: "pending", timestamp: "3000", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: "pending",
     } }) }));
   } finally {
     subscription.unsubscribe();
@@ -60,7 +60,7 @@ it("closes the connection once no viewer is on screen, keeps the lines until DB 
   const leave = stream.view();
   try {
     expect(sources).toHaveLength(1);
-    stream.collection.insert({ kind: "line", level: "info", id: "1", timestamp: "1", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", message: "hello" });
+    stream.collection.insert({ level: "info", id: "1", timestamp: "1", machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", message: "hello" });
     expect(getContainerLogStream(selection, { ...scope, sessionId: "other" })).not.toBe(stream);
     expect(getContainerLogStream(selection, { ...scope, userId: "other" })).not.toBe(stream);
     expect(getContainerLogStream({ ...selection, organizationSlug: "other" }, scope)).not.toBe(stream);
@@ -110,7 +110,7 @@ it("holds live lines while the viewer reads older ones, and past the limit start
   const subscription = stream.collection.subscribeChanges(() => {});
   stream.view();
   const send = (at: number) => sources.at(-1)?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-    kind: "line", id: String(at), timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: `line ${at}`,
+    id: String(at), timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: `line ${at}`,
   } }) }));
   try {
     send(1);
@@ -150,7 +150,7 @@ it("keeps the newest waiting lines by time when a slower Server's older lines ar
   const subscription = stream.collection.subscribeChanges(() => {});
   stream.view();
   const send = (id: string, at: number, machineId: string) => sources.at(-1)?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-    kind: "line", id, timestamp: String(at), machineId, machineName: machineId, containerId: machineId, serviceName: "api", channel: "stdout", level: "info", message: id,
+    id, timestamp: String(at), machineId, machineName: machineId, containerId: machineId, serviceName: "api", channel: "stdout", level: "info", message: id,
   } }) }));
   try {
     stream.follow(false);
@@ -177,7 +177,7 @@ it("reads the newest page first for the lines the live tail lacks, then follows 
   }
   vi.stubGlobal("EventSource", FakeEventSource);
   const line = (at: number, channel: "stdout" | "stderr" = "stdout") => ({
-    kind: "line", id: `${channel}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel, level: "info", message: `line ${at}`,
+    id: `${channel}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel, level: "info", message: `line ${at}`,
   });
   const reads: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
@@ -214,7 +214,7 @@ async function withFocusedStream(run: (ctx: { stream: ReturnType<typeof getConta
   }
   vi.stubGlobal("EventSource", FakeEventSource);
   const line = (service: string, at: number) => ({
-    kind: "line", id: `${service}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: service, serviceName: service, channel: "stdout", level: "info", message: `${service} ${at}`,
+    id: `${service}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: service, serviceName: service, channel: "stdout", level: "info", message: `${service} ${at}`,
   });
   const bodies: Array<{ service?: string; contains?: string; cursor?: string }> = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
@@ -301,7 +301,7 @@ function storeFetch(stored: readonly Stored[], reads: string[]) {
     const oldest = page.at(-1);
     return Response.json({
       rows: page.map(row => ({
-        kind: "line", id: `m/${row.container}/${row.at}/h${row.hash}`, timestamp: String(row.at), machineId: "m", machineName: "Server",
+        id: `m/${row.container}/${row.at}/h${row.hash}`, timestamp: String(row.at), machineId: "m", machineName: "Server",
         containerId: row.container, serviceName: row.container, channel: "stdout", level: "info", message: `${row.container} ${row.at}`,
       })),
       failures: [],
@@ -351,7 +351,7 @@ it.each([
   try {
     for (const { container, at } of live) {
       source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-        kind: "line", id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
+        id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
       } }) }));
     }
     await vi.advanceTimersByTimeAsync(260);
@@ -384,7 +384,7 @@ it("holds each line once when lines waiting past the limit land after a read of 
   const send = async (rows: readonly Stored[]) => {
     for (const { container, at } of rows) {
       source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-        kind: "line", id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
+        id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
       } }) }));
     }
     await vi.advanceTimersByTimeAsync(260);
@@ -430,7 +430,7 @@ it("keeps every waiting line of a timestamp group Cloud's history had only part 
       const ordinal = seen.get(at) ?? 0;
       seen.set(at, ordinal + 1);
       source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-        kind: "line", id: `live/${container}/${at}/${ordinal}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
+        id: `live/${container}/${at}/${ordinal}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
       } }) }));
     }
     await vi.advanceTimersByTimeAsync(260);
@@ -473,7 +473,7 @@ it("drops a read of Cloud's history still in flight when the viewer returns to t
   const send = async (rows: readonly Stored[]) => {
     for (const { container, at } of rows) {
       source?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: {
-        kind: "line", id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
+        id: `live/${container}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: container, serviceName: container, channel: "stdout", level: "info", message: `${container} ${at}`,
       } }) }));
     }
     await vi.advanceTimersByTimeAsync(260);
@@ -516,7 +516,7 @@ it("keeps each failed container's reason on a Server's missing note until every 
   stream.view();
   const send = (data: string) => source?.dispatchEvent(new MessageEvent("log", { data }));
   const record = (containerId: string) => JSON.stringify({ type: "record", record: {
-    kind: "line", id: `${containerId}/1`, timestamp: "1", machineId: "m", machineName: "Server", containerId, serviceName: "api", channel: "stdout", level: "info", message: "back",
+    id: `${containerId}/1`, timestamp: "1", machineId: "m", machineName: "Server", containerId, serviceName: "api", channel: "stdout", level: "info", message: "back",
   } });
   try {
     send(JSON.stringify({ type: "source_error", machineId: "m", containerId: "c", message: "c is unavailable" }));
@@ -540,7 +540,7 @@ it("retries a failed cursor page after its Server recovers", async () => {
   vi.stubGlobal("EventSource", FakeEventSource);
   let recovered = false;
   const reads: string[] = [];
-  const line = (at: number) => ({ kind: "line", id: String(at), timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: String(at) });
+  const line = (at: number) => ({ id: String(at), timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel: "stdout", level: "info", message: String(at) });
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     const { cursor } = JSON.parse(String(init.body)) as { cursor?: string };
     reads.push(cursor ?? "newest");

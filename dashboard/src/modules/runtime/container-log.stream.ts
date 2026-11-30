@@ -176,7 +176,7 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
   const scrollback = () => {
     if (!focused) return collection.size;
     let lines = 0;
-    for (const row of collection.values()) if (row.kind === "line" && row.serviceName === focused) lines++;
+    for (const row of collection.values()) if (row.serviceName === focused) lines++;
     return lines;
   };
   async function loadOlder() {
