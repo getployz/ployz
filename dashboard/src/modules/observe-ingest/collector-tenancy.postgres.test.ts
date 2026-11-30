@@ -18,9 +18,9 @@ let collector = "";
 /** The Collector config exactly as compose ships it, with compose's `$$` escape resolved. */
 function shippedCollectorConfig() {
   const compose = readFileSync(join(process.cwd(), "self-host/compose.yml"), "utf8");
-  const block = /^ {2}observe-collector:\n {4}content: \|\n((?: {6}.*\n|\n)+)/m.exec(compose)?.[1];
+  const block = /^x-observe-collector-config: &observe-collector-config \|\n((?: {2}.*\n|\n)+)/m.exec(compose)?.[1];
   if (block === undefined) throw new Error("compose.yml has no observe-collector config");
-  return block.replace(/^ {6}/gm, "").replaceAll("$$", "$");
+  return block.replace(/^ {2}/gm, "").replaceAll("$$", "$");
 }
 
 type Row = Record<string, string | number>;
