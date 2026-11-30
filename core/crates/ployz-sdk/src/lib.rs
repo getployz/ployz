@@ -8,8 +8,8 @@ mod boundary;
 pub mod config_store;
 
 use boundary::{
-    call_to_napi, from_js, invalid_argument, parse_connections, parse_expect, rpc_to_napi, to_json,
-    whole_numbers,
+    call_to_napi, from_js, from_js_echo, invalid_argument, parse_connections, parse_expect,
+    rpc_to_napi, to_json, whole_numbers,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -1245,8 +1245,9 @@ impl RuntimeRows {
         &self,
         #[napi(ts_arg_type = "RuntimeChange")] change: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let change: ployz_core::RuntimeChange =
-            from_js(change).map_err(|_| invalid_argument("not a runtime change"))?;
+        let change: ployz_core::RuntimeChange = from_js_echo(change).map_err(|error| {
+            rpc_to_napi(RpcError::invalid_argument("not a runtime change").with_cause(&error))
+        })?;
         let ops = self.rows().apply(change).map_err(|error| {
             rpc_to_napi(RpcError::caused(
                 ployz_core::RpcErrorCode::Unavailable,
