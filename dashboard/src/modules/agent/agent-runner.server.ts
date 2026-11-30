@@ -261,10 +261,14 @@ const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: Json
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
 
-const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => {
+const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
-  return secret !== null ? Effect.succeed(answered({ ok: false, refusal: secret })) : callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) }).pipe(Effect.map((result) => answered(shownTo(caller, call, result))));
-};
+  if (secret !== null) return answered({ ok: false, refusal: secret });
+  const ruled = call.operation === "write" ? ruleRefusal(yield* changeDecision(caller.organization.id, caller, call.command)) : null;
+  if (ruled !== null) return answered({ ok: false, refusal: ruled });
+  const result = yield* callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
+  return answered(shownTo(caller, call, result));
+});
 
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
   return ask.at === "store"

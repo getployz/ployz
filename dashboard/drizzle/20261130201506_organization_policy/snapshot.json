@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "65d44719-ff9e-446e-ba35-d9c6ce3850ff",
+  "id": "c1fac8f7-6e9a-4365-9708-06663440a1ba",
   "prevIds": [
     "9d420de5-ffdb-4ad2-9956-59e80af7a669"
   ],
@@ -7408,6 +7408,19 @@
       "generated": null,
       "identity": null,
       "name": "credential_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "operation_proposals"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "via",
       "entityType": "columns",
       "schema": "public",
       "table": "operation_proposals"

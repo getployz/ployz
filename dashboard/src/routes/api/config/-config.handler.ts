@@ -80,6 +80,10 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     if (link !== null) {
       return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, url: link.linked.url }));
     }
+    // An Organization rule's ask never turns into a yes because Ployz couldn't hold the Deploy for a person.
+    if (!byAgent && decision?.effect === "ask" && decision.rule.source === "organization") {
+      return cliRefusalResponse(refusal("conflict", "An Organization rule asks a person before this deploy, and Ployz couldn't hold it for one. Nothing deployed.", { rule: decision.rule }));
+    }
   }
   // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
   const unprotect = call.operation === "write"

@@ -39,13 +39,21 @@ export const organizationRules = (organizationId: string) => Effect.flatMap(Requ
 const NO_REF = { project: null, environment: null };
 
 /**
- * The IDs of the Environments a Store change lands in: a Sync's destination, a Retry's or a Cancel's Deployment's, each
- * of a removed Project's, or the command's own, which the Store fills with the defaults when left out.
+ * The Environments a Store change lands in, by ID and whether each is Protected: a Sync's destination, a Retry's or a
+ * Cancel's Deployment's, each of a removed Project's, or the command's own, which the Store fills with the defaults when
+ * left out.
  */
 const landing = Effect.fn("Policy.landing")(function* (organizationId: string, command: ConfigCommand) {
   const store = yield* cloudStore;
-  const at = (environment: EnvironmentRef) => storeTry(() => store.read(organizationId, { query: "namespace", environment })).pipe(Effect.map((found) => [found.environment.id]));
-  const ofDeployment = (id: string) => storeTry(() => store.read(organizationId, { query: "deployment", id })).pipe(Effect.map((found) => [found.environment.id]));
+  const listed = (project: string, only?: string) => storeTry(() => store.read(organizationId, { query: "environments", project })).pipe(
+    Effect.map((found) => found.environments.filter((environment) => only === undefined || environment.id === only)),
+  );
+  const at = (environment: EnvironmentRef) => storeTry(() => store.read(organizationId, { query: "namespace", environment })).pipe(
+    Effect.flatMap((found) => listed(found.environment.project, found.environment.id)),
+  );
+  const ofDeployment = (id: string) => storeTry(() => store.read(organizationId, { query: "deployment", id })).pipe(
+    Effect.flatMap((found) => listed(found.environment.project, found.environment.id)),
+  );
   switch (command.command) {
     case "sync":
       return yield* at(command.into);
@@ -53,7 +61,7 @@ const landing = Effect.fn("Policy.landing")(function* (organizationId: string, c
       return yield* ofDeployment(command.deployment);
     case "remove":
       if (command.environment !== undefined && command.environment !== null) return yield* at({ project: command.project, environment: command.environment });
-      return yield* storeTry(() => store.read(organizationId, { query: "environments", project: command.project })).pipe(Effect.map((found) => found.environments.map((environment) => environment.id)));
+      return yield* listed(command.project);
     case "admit":
       if (command.admit === "retry") return yield* ofDeployment(command.deployment);
       return yield* at(command.environment ?? NO_REF);
@@ -67,16 +75,20 @@ const SEVERITY = { deny: 2, ask: 1, allow: 0 } as const;
 /**
  * What `who`'s Store `command` gets once the Organization's rules are weighed in every Environment it lands in, with
  * `facts` about where it lands; null for a write that is no change. Where it lands is read only when a rule names the
- * change, and when that can't be read every rule for it holds, wherever it was set.
+ * change. When that can't be read, every deny and ask for it holds wherever it was set, and only an allow for every
+ * Environment does.
  */
-export const changeDecision = Effect.fn("Policy.changeDecision")(function* (organizationId: string, who: Who, command: ConfigCommand, facts: Omit<Place, "rules" | "lands"> = {}) {
+export const changeDecision = Effect.fn("Policy.changeDecision")(function* (organizationId: string, who: Who, command: ConfigCommand, facts: Omit<Place, "rules" | "lands" | "protected"> = {}) {
   const change = storeChange(command);
   if (change === null) return null;
   const rules = yield* organizationRules(organizationId);
   if (!rules.some((rule) => rule.action === change)) return decide(who, change, { ...facts, rules });
   const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
-  if (landed === null) return decide(who, change, { ...facts, rules: rules.map((rule) => ({ ...rule, environment: null })) });
-  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, rules, lands: { environment } }));
+  if (landed === null) {
+    const anywhere = rules.flatMap((rule) => rule.environment === null ? [rule] : rule.effect === "allow" ? [] : [{ ...rule, environment: null }]);
+    return decide(who, change, { ...facts, rules: anywhere });
+  }
+  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, rules, lands: { environment: environment.id }, protected: environment.protected === true }));
   if (first === undefined) return decide(who, change, { ...facts, rules });
   return rest.reduce((worst, each) => SEVERITY[each.effect] > SEVERITY[worst.effect] ? each : worst, first);
 });

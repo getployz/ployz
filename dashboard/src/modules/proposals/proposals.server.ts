@@ -146,6 +146,7 @@ export const createProposal = Effect.fn("Proposals.create")(function* (caller: A
     requestedByUserId: caller.userId,
     credentialKind: caller.credential.kind,
     credentialId: caller.credential.id,
+    via: caller.via,
     callerEnvironments: heldTo(caller),
   }).returning();
   if (row === undefined) return yield* Effect.die("an insert returned no row");
@@ -269,6 +270,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
+      via: caller.via,
       callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",
@@ -468,6 +470,13 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
 });
 
 /**
+ * Why an Organization rule refuses `command` by now to the asker as they asked, through the credential they asked
+ * with, or null: a person's yes answers an ask, never a deny.
+ */
+const ruledNow = (row: ProposalRow, now: { readonly caller: Caller; readonly credential: Credential }, command: ConfigCommand) =>
+  changeDecision(row.organizationId, { ...now.caller, credential: now.credential, via: row.via ?? "agent" }, command).pipe(Effect.map(ruleRefusal));
+
+/**
  * Admit a Deploy step's stored command as the asker, with what they hold now, through the credential they asked with,
  * redeeming the review the person approved as the Store asked it, at every Deploy: a Deploy that would destroy
  * anything else by now, or no longer destroys what was shown, is refused, not run. A
@@ -477,9 +486,7 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { command, review } = step.deploy;
-  // An Organization rule that refuses the Deploy by now refuses it after the yes too: a person answers asks, not denies.
-  const { credential } = now;
-  const ruled = ruleRefusal(yield* changeDecision(row.organizationId, { ...now.caller, credential, via: credential.kind === "oauth" ? "agent" : "cli" }, command));
+  const ruled = yield* ruledNow(row, now, command);
   if (ruled !== null) return { refusal: ruled.message };
   const result = yield* callStore(row.organizationId, asker, { operation: "write", command }, review === undefined ? { ...now.gate, approval: "required" } : { ...now.gate, approval: { approved: review.digest }, asks: "every_deploy" });
   return result.ok ? started : { refusal: result.refusal.message };
@@ -495,6 +502,8 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
+  const ruled = "write" in call ? yield* ruledNow(row, now, call.write) : null;
+  if (ruled !== null) return { refusal: ruled.message };
   const key = stepKey(row, index);
   const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest)
     : "command" in call ? yield* runCommand(now.caller, call.command, call.input, { approved: digest, key })

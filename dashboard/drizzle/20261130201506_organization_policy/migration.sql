@@ -11,6 +11,7 @@ CREATE TABLE "organization_policy" (
 	CONSTRAINT "organization_policy_kind_check" CHECK ("kind" is null or "kind" in ('full', 'agent', 'ci'))
 );
 --> statement-breakpoint
+ALTER TABLE "operation_proposals" ADD COLUMN "via" text;--> statement-breakpoint
 CREATE INDEX "organization_policy_organization_id_idx" ON "organization_policy" ("organization_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "organization_policy_slot_idx" ON "organization_policy" ("organization_id","action",coalesce("environment_id", ''),coalesce("kind", ''));--> statement-breakpoint
 ALTER TABLE "organization_policy" ADD CONSTRAINT "organization_policy_organization_id_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organization"("id") ON DELETE CASCADE;--> statement-breakpoint
