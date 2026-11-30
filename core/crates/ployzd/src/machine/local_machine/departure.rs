@@ -21,7 +21,7 @@ impl LocalMachine {
     /// missing, [`Error::RecordOwner`] or [`Error::Store`] when the removal can't be
     /// recorded, and [`Error::Cluster`] when the replicated delete fails.
     pub async fn forget(&self, request: ForgetRequest) -> Result<Forgotten, Error> {
-        self.finish_mutation(move |local| async move {
+        self.finish_members(move |local| async move {
             let now = local.record().now();
             if now.id == request.machine_id {
                 return Ok(Forgotten::Refused {

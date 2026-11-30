@@ -21,7 +21,7 @@
 //!   with gossip free to land in between. The write (`registration_upsert`,
 //!   corrosion/store.rs) inserts no row over one its replica deleted, and a write that
 //!   left no row refuses and records S removed. A Forget at M1 can't run between the two:
-//!   both take M1's exclusive mutation admission.
+//!   both are membership work, which takes M1's membership lock (`Work::Members`).
 //! - Gossip between replicas, and a crash of any Member.
 //!
 //! A row carries cr-sqlite's causal length: odd while it exists, even once deleted. A
