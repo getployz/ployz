@@ -6005,6 +6005,44 @@ mod ensure_container {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
+    /// A Deploy pulls each Service's image before its create, so a slow pull of one
+    /// image must leave another Service's create free to run.
+    #[tokio::test]
+    async fn a_pull_in_flight_holds_up_no_create() {
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-pull-beside").await;
+        *fake.gated_pulls.lock().unwrap() = Some("example.test/big".to_owned());
+        let held = fake.pull_gate.write().await;
+        let pull = tokio::spawn({
+            let service = service.clone();
+            async move {
+                service
+                    .pull_image(Request::new(
+                        op::PullImage::into_request(ployz_core::PullImageRequest {
+                            image: "example.test/big:1".into(),
+                            policy: ployz_core::PullPolicy::Always,
+                            registry_auth: None,
+                            registry_login: None,
+                        })
+                        .encode()
+                        .unwrap(),
+                    ))
+                    .await
+            }
+        });
+        super::set_volume_copy::requested(&fake, Method::POST, "/images/create").await;
+
+        let created = tokio::time::timeout(
+            Duration::from_secs(5),
+            ensure(&service, run_new("k1", spec("example.test/api:1"))),
+        )
+        .await
+        .expect("the create waited for another image's pull");
+        present(&created);
+        drop(held);
+        pull.await.unwrap().unwrap();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
     /// A Deploy retires its old copies together, so each stop's grace must run beside
     /// the others, not after them.
     #[tokio::test]

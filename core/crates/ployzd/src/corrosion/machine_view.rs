@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ChangeWatch, Debounce, REFRESH_INTERVAL, ReplicatedObservations, ReplicatedStore, Retry, Wake,
+    ChangeWatch, Debounce, REFRESH_INTERVAL, ReplicatedObservations, ReplicatedStore, Wake,
     WatchPolicy,
 };
 
@@ -87,14 +87,14 @@ async fn run(
                 settle_snapshots: false,
             }),
             refresh: REFRESH_INTERVAL,
-            retry: Retry::InPlace(RETRY_INTERVAL),
+            retry: RETRY_INTERVAL,
         },
         shutdown,
     );
     // The first wake, like each one after a reopen, reads what arrived between the read
     // above and Corrosion registering the subscription, which is in the drained initial
     // snapshot and not a change.
-    while let Ok(Wake::Changed | Wake::Tick) = changes.next().await {
+    while let Wake::Changed | Wake::Tick = changes.next().await {
         refresh(replicated, publish).await;
     }
 }

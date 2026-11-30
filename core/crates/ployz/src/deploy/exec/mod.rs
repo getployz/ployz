@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures_util::{FutureExt, StreamExt, future::Either, stream::FuturesUnordered};
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{Either, join_all},
+    stream::FuturesUnordered,
+};
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
@@ -23,6 +27,7 @@ use super::{
 
 use super::cleanup::{self, ACK_WAIT};
 pub(super) use super::progress::Progress;
+use crate::image::ImageHolders;
 
 mod gens;
 mod health;
@@ -282,10 +287,11 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let (progress, client, slots, shared) = (&progress, &client, &slots, &shared);
     let mut inflight = FuturesUnordered::new();
     let auth = plan.registry_logins();
+    let holders = &ImageHolders::default();
     let mut pulling = pulls
         .iter()
         .enumerate()
-        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth).await) })
+        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth, holders).await) })
         .collect::<FuturesUnordered<_>>();
 
     loop {
@@ -582,20 +588,33 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        for group in schedule.failed_groups() {
-            shared
-                .stop_first
-                .restore_unclaimed(client, progress, shared, |task| {
-                    schedule.group_of(task) == group
-                })
-                .await;
-            let service = schedule
-                .group(group)
-                .service()
-                .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-            let record = records.remove(&group).unwrap_or_default();
-            restore_group(client, progress, service.as_ref(), record, shared).await;
-        }
+        // Failed groups restore side by side, each on its own Servers.
+        let failed: Vec<_> = schedule
+            .failed_groups()
+            .into_iter()
+            .map(|group| {
+                let service = schedule
+                    .group(group)
+                    .service()
+                    .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
+                (group, service, records.remove(&group).unwrap_or_default())
+            })
+            .collect();
+        let schedule = &schedule;
+        join_all(
+            failed
+                .into_iter()
+                .map(|(group, service, record)| async move {
+                    shared
+                        .stop_first
+                        .restore_unclaimed(client, progress, shared, |task| {
+                            schedule.group_of(task) == group
+                        })
+                        .await;
+                    restore_group(client, progress, service.as_ref(), record, shared).await;
+                }),
+        )
+        .await;
     }
 
     progress.settle_unexecuted();
@@ -907,9 +926,15 @@ impl Pull<'_> {
         &self,
         client: &C,
         auth: &BTreeMap<ServiceName, SealedLogin>,
+        holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
         client
-            .ensure_image(&self.machine, self.spec, auth.get(&self.spec.name).cloned())
+            .ensure_image(
+                &self.machine,
+                self.spec,
+                auth.get(&self.spec.name).cloned(),
+                holders,
+            )
             .await
             .map_err(|error| machine_error(MachineAction::PullImage, error))
     }
@@ -1057,6 +1082,8 @@ struct PlanFacts<'a> {
     removals: BTreeMap<usize, &'a ServiceName>,
     /// The removals of copies ended runs left Pending, with each copy's Service.
     strays: &'a BTreeMap<usize, ServiceName>,
+    operations: &'a [DeployOperation],
+    facts: &'a super::planning::Facts,
 }
 
 impl<'a> PlanFacts<'a> {
@@ -1090,7 +1117,38 @@ impl<'a> PlanFacts<'a> {
             run,
             removals,
             strays: &plan.facts().strays,
+            operations,
+            facts: plan.facts(),
         }
+    }
+
+    /// The Machines that can hold `service`'s copies a health wait counts: where this run
+    /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
+    fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
+        let started = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+                ) && service.namespace == *self.namespace
+                    && operation
+                        .spec()
+                        .is_some_and(|spec| spec.name == service.name)
+            })
+            .map(DeployOperation::machine_id);
+        started
+            .chain(
+                self.facts
+                    .serving
+                    .get(service)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .chain(self.facts.unobserved_containers.iter().copied())
+            .collect()
     }
 
     fn run(&self) -> &'a DeploymentLogId {
@@ -1162,6 +1220,7 @@ async fn execute_operation<C: MachineOperations>(
             index,
             progress,
             dependency,
+            &shared.plan.holding(dependency),
             shared.plan.run(),
             cancellation,
         )

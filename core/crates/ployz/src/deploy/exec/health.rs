@@ -1,9 +1,11 @@
 use ployz_core::{
     ContainerObservation, CopyRotation, DependencyHealthFailure, DeploymentLogId, ExecutionError,
-    HEALTH_POLL_INTERVAL, HEALTHCHECK_RUNTIME_GRACE, HealthExpectation, HealthPoll, OperationPhase,
-    QualifiedService, Unconfigured, classify_health, health_deadline_for, monitor_deadline,
-    observed_health,
+    HEALTH_POLL_INTERVAL, HEALTHCHECK_RUNTIME_GRACE, HealthExpectation, HealthPoll, MachineId,
+    OperationPhase, QualifiedService, Unconfigured, classify_health, health_deadline_for,
+    monitor_deadline, observed_health,
 };
+use std::collections::BTreeSet;
+
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -15,11 +17,12 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
     index: usize,
     progress: &Progress,
     dependency: &QualifiedService,
+    holding: &BTreeSet<MachineId>,
     run: &DeploymentLogId,
     cancellation: &CancellationToken,
 ) -> Result<(), ExecutionError> {
     let started = Instant::now();
-    let mut reported = std::collections::BTreeSet::new();
+    let mut reported = BTreeSet::new();
     loop {
         if cancellation.is_cancelled() {
             return Err(dependency_health_error(
@@ -29,7 +32,14 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
         }
         // A Machine whose silence is a listing gap is left out, as a Deploy's gen choice
         // leaves it; an answered error or any other silence still fails the check.
-        let listed = client.listed_copies(dependency).await.map_err(|error| {
+        // Where the plan neither starts nor saw a copy, every Server is asked, so one
+        // placed since is still found.
+        let listed = if holding.is_empty() {
+            client.listed_copies(dependency).await
+        } else {
+            client.listed_copies_on(holding, dependency).await
+        }
+        .map_err(|error| {
             dependency_health_error(dependency, DependencyHealthFailure::Observation { error })
         })?;
         for silent in listed.unanswered {

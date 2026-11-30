@@ -149,7 +149,13 @@ pub struct MachineSpecStore {
     path: PathBuf,
     config_operations: Arc<Mutex<()>>,
     floors: Arc<Mutex<()>>,
+    /// Writes queue here, one at a time, rather than in SQLite's busy wait, which gives
+    /// up after its timeout: on a slow disk, a few writes beside each other outlast it.
+    writes: Arc<Mutex<()>>,
     rotations: watch::Sender<()>,
+    /// The materialized config files a create mounts before its spec names them, each
+    /// with how many creates pin it. Config GC holds this across its read and its deletes.
+    pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
     /// How many reads and writes under the floor lock have begun on a blocking thread.
     #[cfg(test)]
     floor_writes: watch::Sender<usize>,
@@ -186,7 +192,9 @@ impl MachineSpecStore {
             path,
             config_operations: Arc::new(Mutex::new(())),
             floors: Arc::new(Mutex::new(())),
+            writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
+            pins: Arc::default(),
             #[cfg(test)]
             floor_writes: watch::Sender::new(0),
             _open: Arc::new(std::sync::Mutex::new(open)),
@@ -200,6 +208,21 @@ impl MachineSpecStore {
     ) -> Result<T, Error> {
         let path = self.path.clone();
         blocking(move || work(&mut connect(&path)?)).await
+    }
+
+    /// [`Self::run`] for work that writes, after the writes queued before it. The turn
+    /// is held until the blocking thread ends, so a caller that stops waiting frees it
+    /// only once the database has the write.
+    async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let turn = Arc::clone(&self.writes).lock_owned().await;
+        self.run(move |connection| {
+            let _turn = turn;
+            work(connection)
+        })
+        .await
     }
 
     /// The JSON column `query` selects for `container_id`, decoded; `None` when the
@@ -325,7 +348,7 @@ impl MachineSpecStore {
             record.volume.name.to_string(),
             stored_created(&record.created),
         );
-        self.run(move |connection| {
+        self.write(move |connection| {
             connection.execute(
                 "DELETE FROM kept_volumes WHERE name = ?1 AND created = ?2",
                 params![name, created],
@@ -556,7 +579,7 @@ impl MachineSpecStore {
     /// Record that this Machine forgot its copy of `name`, which carried `origin`.
     pub async fn forgot(&self, name: &DockerVolumeName, origin: String) -> Result<(), Error> {
         let name = name.to_string();
-        self.run(move |connection| {
+        self.write(move |connection| {
             connection.execute(
                 "INSERT INTO volume_forgotten (name, origin) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET origin = excluded.origin",
                 params![name, origin],
@@ -582,6 +605,66 @@ impl MachineSpecStore {
         .await
     }
 
+    /// Pin the config files `spec` mounts until the returned pin drops, so no config GC
+    /// deletes one a create materialized before its spec, which names them, is written.
+    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<ConfigPin, Error> {
+        let names = spec
+            .config_graph()
+            .mounts()
+            .iter()
+            .map(|mount| Ok(config_identity(spec.config_graph().config_for(mount), mount)?.0))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let mut pins = self.pins.lock().expect("config pins are never poisoned");
+        for name in &names {
+            *pins.entry(name.clone()).or_default() += 1;
+        }
+        Ok(ConfigPin {
+            pins: Arc::clone(&self.pins),
+            names,
+        })
+    }
+
+    /// Record `rotation` for a copy whose rotation still reads `read`, and republish
+    /// observations at once, without a Docker event. The caller holds the copy's Service
+    /// claim, which every other rotation write of the copy takes; only a listing's
+    /// adoption of a copy from before rotation writes beside it, and then this refuses.
+    pub(super) async fn set_rotation_from(
+        &self,
+        container_id: &ContainerId,
+        read: Option<&CopyRotation>,
+        rotation: &CopyRotation,
+    ) -> Result<bool, Error> {
+        let container_id = container_id.to_string();
+        let read = read.map(serde_json::to_string).transpose()?;
+        let rotation = serde_json::to_string(rotation)?;
+        let written = self
+            .write(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let now: Option<String> = transaction
+                    .query_row(
+                        "SELECT rotation FROM rotations WHERE id = ?1",
+                        [&container_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if now != read {
+                    return Ok(false);
+                }
+                transaction.execute(
+                    "INSERT INTO rotations (id, rotation) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET rotation = excluded.rotation",
+                    params![container_id, rotation],
+                )?;
+                transaction.commit()?;
+                Ok(true)
+            })
+            .await?;
+        if written {
+            self.rotations.send_replace(());
+        }
+        Ok(written)
+    }
+
     pub(super) async fn config_operation(&self) -> ConfigOperation<'_> {
         ConfigOperation {
             store: self,
@@ -602,28 +685,6 @@ impl MachineSpecStore {
 }
 
 impl ConfigOperation<'_> {
-    /// Also wakes the observation publisher. The caller checks the edge under this
-    /// same lock, so no removal lands between check and write.
-    pub async fn set_rotation(
-        &mut self,
-        container_id: &ContainerId,
-        rotation: &CopyRotation,
-    ) -> Result<(), Error> {
-        let container_id = container_id.to_string();
-        let rotation = serde_json::to_string(rotation)?;
-        self.store
-            .run(move |connection| {
-            connection.execute(
-                "INSERT INTO rotations (id, rotation) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET rotation = excluded.rotation",
-                params![container_id, rotation],
-            )?;
-            Ok(())
-        })
-        .await?;
-        self.store.rotations.send_replace(());
-        Ok(())
-    }
-
     /// Record In for each listed Container that has a spec and no rotation yet.
     pub(super) async fn adopt_unrotated(
         &mut self,
@@ -631,7 +692,7 @@ impl ConfigOperation<'_> {
     ) -> Result<(), Error> {
         let rotation = serde_json::to_string(&CopyRotation::In)?;
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
             let transaction = connection.transaction()?;
             for container_id in container_ids {
                 transaction.execute(
@@ -652,7 +713,7 @@ impl ConfigOperation<'_> {
         container_ids: Vec<ContainerId>,
     ) -> Result<bool, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction = connection.transaction()?;
                 let mut adopted = false;
                 for container_id in container_ids {
@@ -685,31 +746,7 @@ impl ConfigOperation<'_> {
             .await
     }
 
-    /// Record that this Machine stopped `run` for a `Stopped` want, and republish
-    /// observations as [`Self::set_rotation`] does. Records nothing once the
-    /// Container's spec is gone: a removal that won the race already took its row,
-    /// and the stop must not bring one back.
-    pub async fn set_stopped(
-        &mut self,
-        container_id: &ContainerId,
-        run: &ContainerRun,
-    ) -> Result<(), Error> {
-        let container_id = container_id.to_string();
-        let run = serde_json::to_string(run)?;
-        self.store
-            .run(move |connection| {
-            connection.execute(
-                "INSERT INTO stops (id, run) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?1) ON CONFLICT (id) DO UPDATE SET run = excluded.run",
-                params![container_id, run],
-            )?;
-            Ok(())
-        })
-        .await?;
-        self.store.rotations.send_replace(());
-        Ok(())
-    }
-
-    /// Republish observations as [`Self::set_rotation`] does, for a spec write a
+    /// Republish observations as [`MachineSpecStore::set_rotation_from`] does, for a spec write a
     /// Docker event may have raced.
     pub fn republish(&self) {
         self.store.rotations.send_replace(());
@@ -722,61 +759,58 @@ impl ConfigOperation<'_> {
         spec: &ResolvedServiceSpec,
         admitted_by: Option<&crate::machine::AdmittedBy>,
     ) -> Result<(), Error> {
-        let container_id = container_id.to_string();
-        let slot = slot.cloned();
-        let spec = serde_json::to_string(spec)?;
-        let admitted_by = admitted_by.map(serde_json::to_string).transpose()?;
+        let row = SpecRow::of(container_id, slot, spec, admitted_by)?;
         self.store
-            .run(move |connection| {
-            let transaction = connection.transaction()?;
-            transaction.execute(
-                "INSERT INTO containers (id, service_spec) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET service_spec = excluded.service_spec",
-                params![container_id, spec],
-            )?;
-            if let Some(admitted_by) = admitted_by {
-                transaction.execute(
-                    "INSERT INTO admitted (id, admitted_by) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET admitted_by = excluded.admitted_by",
-                    params![container_id, admitted_by],
-                )?;
-            }
-            if let Some(CreationSlot(slot)) = slot {
-                transaction.execute(
-                    "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id WHERE NOT EXISTS (SELECT 1 FROM containers WHERE containers.id = creations.id)",
-                    params![slot, container_id],
-                )?;
-            }
-            transaction.commit()?;
-            Ok(())
-        })
-        .await
-    }
-
-    /// Record that `container_id` was made to take `replaced`'s place. Records nothing
-    /// when another Container already took it, so each copy has one replacement at most.
-    /// The record goes when `container_id` does.
-    pub(super) async fn record_replacement(
-        &mut self,
-        container_id: &ContainerId,
-        replaced: &ContainerId,
-    ) -> Result<(), Error> {
-        let (container_id, replaced) = (container_id.to_string(), replaced.to_string());
-        self.store
-            .run(move |connection| {
-                connection.execute(
-                    "INSERT INTO replacements (id, replaces) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-                    params![container_id, replaced],
-                )?;
+            .write(move |connection| {
+                let transaction = connection.transaction()?;
+                row.put(&transaction)?;
+                transaction.commit()?;
                 Ok(())
             })
             .await
     }
 
-    /// [`MachineSpecStore::replaced_by`], read under the config lock.
-    pub(super) async fn replacement(
+    /// [`Self::put`] for a Container a create just made, recording in the same write that
+    /// it takes `replaced`'s place when `replaced` is In or Held then: a copy that went Out
+    /// or was removed meanwhile takes no record, and a copy another Container already took
+    /// keeps its one replacement. The record goes when the replaced copy does.
+    pub(super) async fn put_created(
         &mut self,
         container_id: &ContainerId,
-    ) -> Result<Option<ContainerId>, Error> {
-        self.store.replaced_by(container_id).await
+        slot: &CreationSlot,
+        spec: &ResolvedServiceSpec,
+        admitted_by: &crate::machine::AdmittedBy,
+        replaced: Option<&ContainerId>,
+    ) -> Result<(), Error> {
+        let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
+        let replaced = replaced.map(ContainerId::to_string);
+        self.store
+            .write(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                row.put(&transaction)?;
+                if let Some(replaced) = replaced {
+                    let rotation: Option<String> = transaction
+                        .query_row(
+                            "SELECT rotation FROM rotations WHERE id = ?1",
+                            [&replaced],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    let rotation = rotation
+                        .map(|rotation| serde_json::from_str::<CopyRotation>(&rotation))
+                        .transpose()?;
+                    if rotation.as_ref().is_some_and(slotted) {
+                        transaction.execute(
+                            "INSERT INTO replacements (id, replaces) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                            params![row.id, replaced],
+                        )?;
+                    }
+                }
+                transaction.commit()?;
+                Ok(())
+            })
+            .await
     }
 
     /// Point each listed slot with no holder at the listed Container holding its spec.
@@ -788,7 +822,7 @@ impl ConfigOperation<'_> {
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let mut restored = false;
                 reconcile_creations(connection, &listed, |_, _| {
                     restored = true;
@@ -807,7 +841,7 @@ impl ConfigOperation<'_> {
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let mut moved = Vec::new();
                 reconcile_creations(connection, &listed, |transaction, restored| {
                     for table in ID_TABLES {
@@ -829,91 +863,6 @@ impl ConfigOperation<'_> {
                     Ok(())
                 })?;
                 Ok(moved)
-            })
-            .await
-    }
-
-    pub async fn remove(&mut self, container_id: &ContainerId) -> Result<bool, Error> {
-        self.remove_keeping(container_id, Vec::new()).await
-    }
-
-    /// [`Self::remove`], recording in the same write that Docker kept `kept`, the
-    /// Container's anonymous Volumes. A name already recorded takes the newer record.
-    ///
-    /// A Volume any stored spec mounts by name, this Container's included, holds that
-    /// Service's data whatever label Docker gave it, so it is not recorded, and a record
-    /// of it from an earlier removal goes.
-    pub async fn remove_keeping(
-        &mut self,
-        container_id: &ContainerId,
-        kept: Vec<KeptRecord>,
-    ) -> Result<bool, Error> {
-        let path = self.store.path.clone();
-        let container_id = container_id.to_string();
-        self.store
-            .run(move |connection| {
-                let transaction = connection.transaction()?;
-                match named_volumes(&transaction) {
-                    Ok(named) => {
-                        let named: HashSet<DockerVolumeName> =
-                            named.into_iter().flat_map(|(_, names)| names).collect();
-                        for name in &named {
-                            transaction.execute(
-                                "DELETE FROM kept_volumes WHERE name = ?1",
-                                [name.as_str()],
-                            )?;
-                        }
-                        for KeptRecord { volume, created } in
-                            kept.iter().filter(|kept| !named.contains(&kept.volume.name))
-                        {
-                            transaction.execute(
-                                &format!(
-                                    "INSERT OR REPLACE INTO kept_volumes ({KEPT_COLUMNS}) \
-                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
-                                ),
-                                params![
-                                    volume.name.as_str(),
-                                    volume.namespace.as_str(),
-                                    volume.service.as_str(),
-                                    volume.container.as_str(),
-                                    volume.path.as_str(),
-                                    volume.kept_at,
-                                    stored_created(created),
-                                ],
-                            )?;
-                        }
-                    }
-                    // Unreadable specs might name any of them, so none is recorded.
-                    Err(error) => tracing::warn!(
-                        error = %ployz_core::error_chain::inline(&error),
-                        "could not read which volumes this machine's specs mount by name; the removed container's volumes are kept but not recorded"
-                    ),
-                }
-                let mut removed = false;
-                for table in ID_TABLES.iter().rev() {
-                    let rows = transaction.execute(
-                        &format!("DELETE FROM {table} WHERE id = ?1"),
-                        [&container_id],
-                    )?;
-                    removed |= *table == SPEC_TABLE && rows > 0;
-                }
-                transaction.execute("DELETE FROM creations WHERE id = ?1", [&container_id])?;
-                // Nothing replaces a Container that is gone.
-                transaction.execute(
-                    "DELETE FROM replacements WHERE replaces = ?1",
-                    [container_id],
-                )?;
-                transaction.commit()?;
-                if removed
-                    && let Err(error) = referenced_config_names(connection)
-                        .and_then(|retained| garbage_collect_config_files(&path, &retained))
-                {
-                    eprintln!(
-                        "failed to reclaim materialized configs: {error}",
-                        error = ployz_core::error_chain::inline(&error),
-                    );
-                }
-                Ok(removed)
             })
             .await
     }
@@ -968,11 +917,117 @@ impl ConfigOperation<'_> {
     }
 
     pub async fn garbage_collect_configs(&mut self) -> Result<(), Error> {
-        let path = self.store.path.clone();
+        let (path, pins) = (self.store.path.clone(), Arc::clone(&self.store.pins));
         self.store
-            .run(move |connection| {
-                let retained = referenced_config_names(connection)?;
-                garbage_collect_config_files(&path, &retained)
+            .write(move |connection| collect_configs(&path, connection, &pins))
+            .await
+    }
+}
+
+impl MachineSpecStore {
+    /// Record that this Machine stopped `run` for a `Stopped` want, and republish
+    /// observations as [`Self::set_rotation_from`] does. Records nothing once the
+    /// Container's spec is gone: a removal that won the race already took its row,
+    /// and the stop must not bring one back.
+    pub async fn set_stopped(
+        &self,
+        container_id: &ContainerId,
+        run: &ContainerRun,
+    ) -> Result<(), Error> {
+        let container_id = container_id.to_string();
+        let run = serde_json::to_string(run)?;
+        self
+            .write(move |connection| {
+            connection.execute(
+                "INSERT INTO stops (id, run) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?1) ON CONFLICT (id) DO UPDATE SET run = excluded.run",
+                params![container_id, run],
+            )?;
+            Ok(())
+        })
+        .await?;
+        self.rotations.send_replace(());
+        Ok(())
+    }
+
+    /// Remove `container_id`'s records. The caller holds its Service's claim.
+    pub async fn remove(&self, container_id: &ContainerId) -> Result<bool, Error> {
+        self.remove_keeping(container_id, Vec::new()).await
+    }
+
+    /// [`Self::remove`], recording in the same write that Docker kept `kept`, the
+    /// Container's anonymous Volumes. A name already recorded takes the newer record.
+    ///
+    /// A Volume any stored spec mounts by name, this Container's included, holds that
+    /// Service's data whatever label Docker gave it, so it is not recorded, and a record
+    /// of it from an earlier removal goes.
+    pub async fn remove_keeping(
+        &self,
+        container_id: &ContainerId,
+        kept: Vec<KeptRecord>,
+    ) -> Result<bool, Error> {
+        let (path, pins) = (self.path.clone(), Arc::clone(&self.pins));
+        let container_id = container_id.to_string();
+        self
+            .write(move |connection| {
+                let transaction = connection.transaction()?;
+                match named_volumes(&transaction) {
+                    Ok(named) => {
+                        let named: HashSet<DockerVolumeName> =
+                            named.into_iter().flat_map(|(_, names)| names).collect();
+                        for name in &named {
+                            transaction.execute(
+                                "DELETE FROM kept_volumes WHERE name = ?1",
+                                [name.as_str()],
+                            )?;
+                        }
+                        for KeptRecord { volume, created } in
+                            kept.iter().filter(|kept| !named.contains(&kept.volume.name))
+                        {
+                            transaction.execute(
+                                &format!(
+                                    "INSERT OR REPLACE INTO kept_volumes ({KEPT_COLUMNS}) \
+                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                                ),
+                                params![
+                                    volume.name.as_str(),
+                                    volume.namespace.as_str(),
+                                    volume.service.as_str(),
+                                    volume.container.as_str(),
+                                    volume.path.as_str(),
+                                    volume.kept_at,
+                                    stored_created(created),
+                                ],
+                            )?;
+                        }
+                    }
+                    // Unreadable specs might name any of them, so none is recorded.
+                    Err(error) => tracing::warn!(
+                        error = %ployz_core::error_chain::inline(&error),
+                        "could not read which volumes this machine's specs mount by name; the removed container's volumes are kept but not recorded"
+                    ),
+                }
+                let mut removed = false;
+                for table in ID_TABLES.iter().rev() {
+                    let rows = transaction.execute(
+                        &format!("DELETE FROM {table} WHERE id = ?1"),
+                        [&container_id],
+                    )?;
+                    removed |= *table == SPEC_TABLE && rows > 0;
+                }
+                transaction.execute("DELETE FROM creations WHERE id = ?1", [&container_id])?;
+                // Nothing replaces a Container that is gone.
+                transaction.execute(
+                    "DELETE FROM replacements WHERE replaces = ?1",
+                    [container_id],
+                )?;
+                transaction.commit()?;
+                if removed && let Err(error) = collect_configs(&path, connection, &pins) {
+                    eprintln!(
+                        "failed to reclaim materialized configs: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                }
+                Ok(removed)
             })
             .await
     }
@@ -991,7 +1046,7 @@ impl MachineSpecStore {
 }
 
 impl FloorTurn<'_> {
-    /// Runs `work` as [`MachineSpecStore::run`] does, holding the floor lock until it ends.
+    /// Runs `work` as [`MachineSpecStore::write`] does, holding the floor lock until it ends.
     async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
@@ -1000,7 +1055,7 @@ impl FloorTurn<'_> {
         #[cfg(test)]
         let begun = self.store.floor_writes.clone();
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let _held = held;
                 #[cfg(test)]
                 begun.send_modify(|begun| *begun += 1);
@@ -1201,6 +1256,88 @@ fn named_volumes(
         named.push((id, names));
     }
     Ok(named)
+}
+
+/// Whether a copy at `rotation` is what its slot routes.
+pub(super) fn slotted(rotation: &CopyRotation) -> bool {
+    matches!(rotation, CopyRotation::In | CopyRotation::Held(_))
+}
+
+/// A Container's spec as [`ConfigOperation::put`] writes it.
+struct SpecRow {
+    id: String,
+    slot: Option<String>,
+    spec: String,
+    admitted_by: Option<String>,
+}
+
+impl SpecRow {
+    fn of(
+        container_id: &ContainerId,
+        slot: Option<&CreationSlot>,
+        spec: &ResolvedServiceSpec,
+        admitted_by: Option<&crate::machine::AdmittedBy>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            id: container_id.to_string(),
+            slot: slot.map(|CreationSlot(slot)| slot.clone()),
+            spec: serde_json::to_string(spec)?,
+            admitted_by: admitted_by.map(serde_json::to_string).transpose()?,
+        })
+    }
+
+    fn put(&self, transaction: &Transaction<'_>) -> Result<(), Error> {
+        transaction.execute(
+            "INSERT INTO containers (id, service_spec) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET service_spec = excluded.service_spec",
+            params![self.id, self.spec],
+        )?;
+        if let Some(admitted_by) = &self.admitted_by {
+            transaction.execute(
+                "INSERT INTO admitted (id, admitted_by) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET admitted_by = excluded.admitted_by",
+                params![self.id, admitted_by],
+            )?;
+        }
+        if let Some(slot) = &self.slot {
+            transaction.execute(
+                "INSERT INTO creations (slot, id) VALUES (?1, ?2) ON CONFLICT (slot) DO UPDATE SET id = excluded.id WHERE NOT EXISTS (SELECT 1 FROM containers WHERE containers.id = creations.id)",
+                params![slot, self.id],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Config files mounted by the pin of a create whose spec isn't written yet.
+pub(super) struct ConfigPin {
+    pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
+    names: Vec<String>,
+}
+
+impl Drop for ConfigPin {
+    fn drop(&mut self) {
+        let mut pins = self.pins.lock().expect("config pins are never poisoned");
+        for name in &self.names {
+            if let Some(count) = pins.get_mut(name) {
+                *count -= 1;
+                if *count == 0 {
+                    pins.remove(name);
+                }
+            }
+        }
+    }
+}
+
+/// Delete each config file no spec names and no create pins, holding the pins across the
+/// read and the deletes.
+fn collect_configs(
+    database: &Path,
+    connection: &Connection,
+    pins: &std::sync::Mutex<BTreeMap<String, usize>>,
+) -> Result<(), Error> {
+    let pins = pins.lock().expect("config pins are never poisoned");
+    let mut retained = referenced_config_names(connection)?;
+    retained.extend(pins.keys().cloned());
+    garbage_collect_config_files(database, &retained)
 }
 
 fn referenced_config_names(connection: &Connection) -> Result<HashSet<String>, Error> {
@@ -1496,12 +1633,12 @@ mod tests {
         let store = MachineSpecStore::open(&path).await.unwrap();
         let mut operation = store.config_operation().await;
         assert_eq!(store.get(&id).await.unwrap(), Some(spec.clone()));
-        assert!(operation.remove(&id).await.unwrap());
+        assert!(store.remove(&id).await.unwrap());
         assert!(config_path.exists());
         assert_eq!(store.get(&id).await.unwrap(), None);
-        assert!(!operation.remove(&id).await.unwrap());
-        assert!(operation.remove(&incompatible_id).await.unwrap());
-        assert!(operation.remove(&second_id).await.unwrap());
+        assert!(!store.remove(&id).await.unwrap());
+        assert!(store.remove(&incompatible_id).await.unwrap());
+        assert!(store.remove(&second_id).await.unwrap());
         assert!(!config_path.exists());
 
         operation
