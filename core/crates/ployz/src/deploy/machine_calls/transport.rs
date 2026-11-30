@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -11,6 +12,8 @@ use ployz_core::{
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+
+use crate::image::ImageHolders;
 
 use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailure, Session};
 
@@ -141,6 +144,7 @@ restart_policy! {
     CopyLifecycle {
         wait fn service_containers(&self, service: &QualifiedService) -> Result<Vec<ContainerObservation>, RpcError>;
         wait fn listed_copies(&self, service: &QualifiedService) -> Result<Listed, RpcError>;
+        wait fn listed_copies_on(&self, machines: &BTreeSet<MachineId>, service: &QualifiedService) -> Result<Listed, RpcError>;
         wait fn target_copies(&self, machine_id: &MachineId, service: &QualifiedService) -> Result<Vec<ContainerObservation>, RpcError>;
         once("a failed read leaves the gen to the live answers") fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
         wait fn ensure_container(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError>;
@@ -156,7 +160,7 @@ restart_policy! {
         wait fn update_container_limits(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerLimitsUpdated, RpcError>;
         wait fn update_container_placement(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerPlacementUpdated, RpcError>;
         wait fn runs_global(&self, machine_id: &MachineId, slot: &SlotKey, spec: &ResolvedServiceSpec) -> Result<bool, RpcError>;
-        wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>) -> Result<ImagePulled, RpcError>;
+        wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>, holders: &ImageHolders) -> Result<ImagePulled, RpcError>;
     }
     ProxyPlacement {
         wait fn set_ingress_doors(&self, machine_id: &MachineId, request: SetIngressDoorsRequest) -> Result<IngressDoorsSet, RpcError>;

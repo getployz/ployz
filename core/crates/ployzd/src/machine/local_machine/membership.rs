@@ -130,20 +130,23 @@ impl RuntimeWatchTelemetry {
         machines: Vec<Machine>,
         entry_id: &MachineId,
     ) -> Vec<MachineObservation> {
-        let rtt = rtts_by_machine(&machines, &self.rtts);
+        let mut rtts = self.rtts(&machines);
         let mut observations = synthesize_membership(machines, entry_id, &self.states);
         for observation in &mut observations {
             observation.selected_endpoint = self
                 .selected_endpoints
                 .get(&observation.machine.id)
                 .copied();
-            observation.rtt = self
-                .mesh_rtts
-                .get(&observation.machine.id)
-                .or_else(|| rtt.get(&observation.machine.id))
-                .cloned();
+            observation.rtt = rtts.remove(&observation.machine.id);
         }
         observations
+    }
+
+    /// The RTT `overlay` reports per Machine: the mesh echo's, else Corrosion's.
+    pub(crate) fn rtts(&self, machines: &[Machine]) -> BTreeMap<MachineId, RttStatistics> {
+        let mut rtts = rtts_by_machine(machines, &self.rtts);
+        rtts.extend(self.mesh_rtts.iter().map(|(id, rtt)| (*id, rtt.clone())));
+        rtts
     }
 }
 

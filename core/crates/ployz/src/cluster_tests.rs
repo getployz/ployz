@@ -1622,6 +1622,7 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
         sent.lock().unwrap().clear();
         crate::image::pull_cluster_image(
             &client,
+            &crate::image::ImageHolders::default(),
             &dest.machine.id,
             "nginx:1.27",
             ployz_core::PullPolicy::Missing,

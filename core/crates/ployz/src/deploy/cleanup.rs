@@ -16,6 +16,12 @@ use crate::connect::{TARGET_RPC_TIMEOUT, in_rpc_timeout, stop_rpc_timeout};
 use ployz_core::error_chain::{then_sentence, with_reason};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
+/// How long a proxy may stay silent once every other proxy has confirmed a route change
+/// before its Server counts as a gap. A live proxy that missed the change still rereads
+/// the store on its 30 s safety tick, so two ticks covers a slow load; a stopped or
+/// wedged one never acks, and holding the rest of the Deploy for it to [`ACK_WAIT`] helps
+/// nobody. A gap keeps every old copy the silent proxy may still route.
+pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
 
 const DOCKER_STOP_GRACE_SECONDS: u16 = 10;
@@ -128,7 +134,8 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
 pub(crate) enum Waited {
     Done,
     TimedOut(Unconfirmed),
-    /// Every proxy confirmed but those on the wait's gap Servers.
+    /// Every proxy confirmed but those on gap Servers: the wait's own, and any that
+    /// stayed silent for [`STRAGGLER_WAIT`] after the others confirmed.
     Gapped(Unconfirmed),
     Cancelled,
 }
@@ -275,6 +282,7 @@ where
 {
     let deadline = Instant::now() + ACK_WAIT;
     let mut confirmed = BTreeSet::new();
+    let mut progressed = Instant::now();
     loop {
         let read = tokio::select! {
             read = read() => read?,
@@ -284,16 +292,21 @@ where
         for machine in read.routes.keys() {
             if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
                 acked(machine);
+                progressed = Instant::now();
             }
         }
         if read.complete && waiting.machines.is_empty() {
             return Ok(Waited::Done);
         }
+        // Some proxy took the change, so it replicated: the ones still silent past
+        // their bound are stopped or wedged, not slow.
+        let stragglers = !confirmed.is_empty() && progressed.elapsed() >= STRAGGLER_WAIT;
         if read.complete
-            && waiting
-                .machines
-                .iter()
-                .all(|machine| gaps.contains(machine))
+            && (stragglers
+                || waiting
+                    .machines
+                    .iter()
+                    .all(|machine| gaps.contains(machine)))
         {
             // A gap Server is away even when its stale row arrived.
             let away = waiting.machines.clone();
