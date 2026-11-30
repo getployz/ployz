@@ -44,6 +44,7 @@ use crate::{
     management::{self, ManagementConfig},
     network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
     runtime_unit::UnitSupervision,
+    units::Unit,
 };
 
 mod planes;
@@ -88,6 +89,8 @@ pub struct Daemon {
     /// it, so peers hear the close instead of waiting out their idle timeout (#3699).
     endpoint: iroh::Endpoint,
     observe: Option<JoinHandle<()>>,
+    /// systemd runs this daemon, so a restart can ask it for one.
+    supervised: bool,
     _socket_lock: File,
     #[cfg(test)]
     builds_cleaned: watch::Receiver<bool>,
@@ -396,6 +399,23 @@ impl Daemon {
         let socket_path = config.socket.clone();
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
+        // Spawned once the planes are, so a start that fails pulls nothing.
+        let prefetched = crate::images::prefetched(
+            &local_phase,
+            local_machine
+                .as_ref()
+                .is_some_and(|machine| machine.accepts_ingress),
+        );
+        let prefetch = containers
+            .as_ref()
+            .filter(|_| !prefetched.is_empty())
+            .map(|runtime| {
+                crate::images::prefetch(
+                    runtime.local_docker().client().clone(),
+                    prefetched,
+                    shutdown.clone(),
+                )
+            });
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -537,6 +557,9 @@ impl Daemon {
             )
             .map(|_| ())
         });
+        if let Some(prefetch) = prefetch {
+            tokio::spawn(prefetch);
+        }
         tracing::info!(
             phase = local_phase.as_str(),
             version = env!("CARGO_PKG_VERSION"),
@@ -554,6 +577,7 @@ impl Daemon {
             servers,
             endpoint,
             observe: None,
+            supervised: config.units == UnitSupervision::Systemd,
             _socket_lock: socket.lock,
             #[cfg(test)]
             builds_cleaned,
@@ -670,11 +694,39 @@ impl Daemon {
         if let Some(observe) = self.observe {
             let _ = observe.await;
         }
+        if matches!(stop, StopKind::Restart) && self.supervised {
+            request_restart_job().await;
+        }
         if errors.is_empty() {
             Ok(())
         } else {
             Err(io::Error::other(errors.join("; ")).into())
         }
+    }
+}
+
+/// Ask systemd for a restart job, which starts the daemon as soon as this one exits; an exit
+/// alone waits out the unit's RestartSec, which a joiner's enrollment waits on. The job fails
+/// rather than replace an operator's pending stop. Sent once the drain is done, so the stop
+/// the job begins with interrupts nothing; that stop may take systemctl with this daemon's
+/// cgroup, so only a systemctl that never ran or never returned is reported: the job may then
+/// be missing, and RestartSec restarts the daemon instead.
+async fn request_restart_job() {
+    let submit = tokio::process::Command::new("systemctl")
+        .args([
+            "--no-block",
+            "--job-mode=fail",
+            "restart",
+            Unit::Ployz.name(),
+        ])
+        .env_remove("NOTIFY_SOCKET")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    match tokio::time::timeout(crate::runtime_unit::SYSTEMCTL_BOUND, submit).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => eprintln!("systemctl could not ask for a restart: {error}"),
+        Err(_) => eprintln!("systemctl did not confirm the restart request in time"),
     }
 }
 
