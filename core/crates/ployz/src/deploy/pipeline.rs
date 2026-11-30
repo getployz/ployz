@@ -307,20 +307,25 @@ fn capacity_unknown(error: &PlanError) -> bool {
 }
 
 /// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
-/// can place against: name each such Server the Deploy found without capacity.
+/// can place against: name the Servers the Deploy found without capacity when each of
+/// them lacks that count.
 async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
     let capacity = snapshot.capacity.as_ref()?;
+    let unreported = snapshot
+        .machines
+        .iter()
+        .map(|observed| &observed.machine)
+        .filter(|machine| !capacity.contains_key(&machine.id))
+        .collect::<Vec<_>>();
     let names = lacking(
         client,
         ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
-        snapshot
-            .machines
-            .iter()
-            .map(|observed| &observed.machine)
-            .filter(|machine| !capacity.contains_key(&machine.id)),
+        unreported.iter().copied(),
     )
     .await;
-    (!names.is_empty()).then_some(PlanError::AddressPartsUnreported { names })
+    // Only when no Server is missing for another reason does an upgrade answer the refusal.
+    (!names.is_empty() && names.len() == unreported.len())
+        .then_some(PlanError::AddressPartsUnreported { names })
 }
 
 fn observed_destroy_loss(

@@ -2211,10 +2211,10 @@ fn eligible_machines<'snapshot>(
 }
 
 /// The part of the Machine Subnet each of `services` takes its new addresses in, as its
-/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed. A
-/// copy carrying a Free receipt is Free, and so is any other create Cloud's runner makes,
-/// which reaches its Servers at Operator access. A person's own CLI reaches them at Full
-/// access, which is Signed.
+/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed. Any
+/// other create Cloud's runner makes reaches its Servers at Operator access, which is
+/// Free. A person's own CLI reaches them at Full access, which is Signed whatever receipt
+/// the copy carries.
 fn address_parts(
     namespace: &Namespace,
     services: &[RequestedServiceSpec],
@@ -2231,9 +2231,7 @@ fn address_parts(
         services
             .iter()
             .map(|spec| {
-                let free = !options.signs(&spec.name)
-                    && (options.free.contains(&spec.name) || operator_access);
-                let admission = if free {
+                let admission = if operator_access && !options.signs(&spec.name) {
                     ployz_core::Admission::Free
                 } else {
                     ployz_core::Admission::Signed
