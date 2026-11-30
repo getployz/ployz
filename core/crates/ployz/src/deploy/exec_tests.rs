@@ -265,6 +265,8 @@ struct Scripted {
     /// What each Machine reports of each image it pulls; none when absent.
     pull_replies: BTreeMap<MachineId, ImagePulled>,
     pulled: Mutex<BTreeSet<MachineId>>,
+    /// Each Machine's pull ends once the test's own delay ends.
+    pull_delays: BTreeMap<MachineId, fn() -> tokio::time::Sleep>,
     copies: Mutex<BTreeMap<ContainerId, Recorded>>,
     /// A Machine it omits acks promptly.
     acks: BTreeMap<MachineId, Ack>,
@@ -352,6 +354,7 @@ impl Scripted {
             pull_error: None,
             pull_replies: BTreeMap::new(),
             pulled: Mutex::new(BTreeSet::new()),
+            pull_delays: BTreeMap::new(),
             copies: Mutex::new(BTreeMap::new()),
             acks: BTreeMap::new(),
             undialed: BTreeMap::new(),
@@ -1551,6 +1554,9 @@ impl DeployOperations for Scripted {
         _spec: &ResolvedServiceSpec,
         _auth: Option<ployz_core::SealedLogin>,
     ) -> Result<ImagePulled, RpcError> {
+        if let Some(delay) = self.pull_delays.get(machine_id) {
+            delay().await;
+        }
         self.pulled.lock().unwrap().insert(*machine_id);
         self.pull_error.clone().map_or_else(
             || {

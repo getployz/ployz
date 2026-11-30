@@ -127,6 +127,8 @@ pub(super) enum Done {
     Admitted(usize),
     /// The group's publish of its Service ended.
     Publish(usize, ServiceName, Published),
+    /// The pull at this index of the Deploy's pulls ended.
+    Pulled(usize, Result<ployz_core::ImagePulled, ExecutionError>),
 }
 
 pub(super) enum Switch {

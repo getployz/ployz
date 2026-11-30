@@ -558,16 +558,14 @@ async fn a_private_image_is_pulled_with_its_services_credentials_only() {
         host: "registry.example".into(),
         sealed: ployz_core::Ciphertext::from_bytes(vec![7; 48]),
     };
-    super::pull_images(
-        &client,
-        &[
-            run(&machine('1'), private.clone(), false),
-            run(&machine('1'), public.clone(), false),
-        ],
-        &std::collections::BTreeMap::from([(private.name.clone(), auth.clone())]),
-    )
-    .await
-    .unwrap();
+    let operations = [
+        run(&machine('1'), private.clone(), false),
+        run(&machine('1'), public.clone(), false),
+    ];
+    let logins = std::collections::BTreeMap::from([(private.name.clone(), auth.clone())]);
+    for pull in super::pulls(&operations, &[]) {
+        pull.run(&client, &logins).await.unwrap();
+    }
     server.abort();
     let sent = captured
         .lock()
