@@ -149,6 +149,9 @@ pub struct MachineSpecStore {
     path: PathBuf,
     config_operations: Arc<Mutex<()>>,
     floors: Arc<Mutex<()>>,
+    /// Writes queue here, one at a time, rather than in SQLite's busy wait, which gives
+    /// up after its timeout: on a slow disk, a few writes beside each other outlast it.
+    writes: Arc<Mutex<()>>,
     rotations: watch::Sender<()>,
     /// The materialized config files a create mounts before its spec names them, each
     /// with how many creates pin it. Config GC holds this across its read and its deletes.
@@ -189,6 +192,7 @@ impl MachineSpecStore {
             path,
             config_operations: Arc::new(Mutex::new(())),
             floors: Arc::new(Mutex::new(())),
+            writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
             #[cfg(test)]
@@ -204,6 +208,21 @@ impl MachineSpecStore {
     ) -> Result<T, Error> {
         let path = self.path.clone();
         blocking(move || work(&mut connect(&path)?)).await
+    }
+
+    /// [`Self::run`] for work that writes, after the writes queued before it. The turn
+    /// is held until the blocking thread ends, so a caller that stops waiting frees it
+    /// only once the database has the write.
+    async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let turn = Arc::clone(&self.writes).lock_owned().await;
+        self.run(move |connection| {
+            let _turn = turn;
+            work(connection)
+        })
+        .await
     }
 
     /// The JSON column `query` selects for `container_id`, decoded; `None` when the
@@ -329,7 +348,7 @@ impl MachineSpecStore {
             record.volume.name.to_string(),
             stored_created(&record.created),
         );
-        self.run(move |connection| {
+        self.write(move |connection| {
             connection.execute(
                 "DELETE FROM kept_volumes WHERE name = ?1 AND created = ?2",
                 params![name, created],
@@ -560,7 +579,7 @@ impl MachineSpecStore {
     /// Record that this Machine forgot its copy of `name`, which carried `origin`.
     pub async fn forgot(&self, name: &DockerVolumeName, origin: String) -> Result<(), Error> {
         let name = name.to_string();
-        self.run(move |connection| {
+        self.write(move |connection| {
             connection.execute(
                 "INSERT INTO volume_forgotten (name, origin) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET origin = excluded.origin",
                 params![name, origin],
@@ -619,7 +638,7 @@ impl MachineSpecStore {
         let read = read.map(serde_json::to_string).transpose()?;
         let rotation = serde_json::to_string(rotation)?;
         let written = self
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let now: Option<String> = transaction
@@ -673,7 +692,7 @@ impl ConfigOperation<'_> {
     ) -> Result<(), Error> {
         let rotation = serde_json::to_string(&CopyRotation::In)?;
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
             let transaction = connection.transaction()?;
             for container_id in container_ids {
                 transaction.execute(
@@ -694,7 +713,7 @@ impl ConfigOperation<'_> {
         container_ids: Vec<ContainerId>,
     ) -> Result<bool, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction = connection.transaction()?;
                 let mut adopted = false;
                 for container_id in container_ids {
@@ -742,7 +761,7 @@ impl ConfigOperation<'_> {
     ) -> Result<(), Error> {
         let row = SpecRow::of(container_id, slot, spec, admitted_by)?;
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction = connection.transaction()?;
                 row.put(&transaction)?;
                 transaction.commit()?;
@@ -766,7 +785,7 @@ impl ConfigOperation<'_> {
         let row = SpecRow::of(container_id, Some(slot), spec, Some(admitted_by))?;
         let replaced = replaced.map(ContainerId::to_string);
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 row.put(&transaction)?;
@@ -803,7 +822,7 @@ impl ConfigOperation<'_> {
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let mut restored = false;
                 reconcile_creations(connection, &listed, |_, _| {
                     restored = true;
@@ -822,7 +841,7 @@ impl ConfigOperation<'_> {
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let mut moved = Vec::new();
                 reconcile_creations(connection, &listed, |transaction, restored| {
                     for table in ID_TABLES {
@@ -900,7 +919,7 @@ impl ConfigOperation<'_> {
     pub async fn garbage_collect_configs(&mut self) -> Result<(), Error> {
         let (path, pins) = (self.store.path.clone(), Arc::clone(&self.store.pins));
         self.store
-            .run(move |connection| collect_configs(&path, connection, &pins))
+            .write(move |connection| collect_configs(&path, connection, &pins))
             .await
     }
 }
@@ -918,7 +937,7 @@ impl MachineSpecStore {
         let container_id = container_id.to_string();
         let run = serde_json::to_string(run)?;
         self
-            .run(move |connection| {
+            .write(move |connection| {
             connection.execute(
                 "INSERT INTO stops (id, run) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?1) ON CONFLICT (id) DO UPDATE SET run = excluded.run",
                 params![container_id, run],
@@ -949,7 +968,7 @@ impl MachineSpecStore {
         let (path, pins) = (self.path.clone(), Arc::clone(&self.pins));
         let container_id = container_id.to_string();
         self
-            .run(move |connection| {
+            .write(move |connection| {
                 let transaction = connection.transaction()?;
                 match named_volumes(&transaction) {
                     Ok(named) => {
@@ -1027,7 +1046,7 @@ impl MachineSpecStore {
 }
 
 impl FloorTurn<'_> {
-    /// Runs `work` as [`MachineSpecStore::run`] does, holding the floor lock until it ends.
+    /// Runs `work` as [`MachineSpecStore::write`] does, holding the floor lock until it ends.
     async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
@@ -1036,7 +1055,7 @@ impl FloorTurn<'_> {
         #[cfg(test)]
         let begun = self.store.floor_writes.clone();
         self.store
-            .run(move |connection| {
+            .write(move |connection| {
                 let _held = held;
                 #[cfg(test)]
                 begun.send_modify(|begun| *begun += 1);
