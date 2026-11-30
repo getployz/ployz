@@ -4,11 +4,12 @@ use crate::cluster::{Call, Deadline};
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineTarget, RowKind, RpcErrorCode, RpcRequest, RpcRequestBody, RpcResponseBody,
+    RuntimeChange, RuntimeRows, RuntimeView,
 };
 use serde_json::json;
 
 use crate::{
-    cli::{base, positional},
+    cli::{base, positional, switch},
     connect::TARGET_RPC_TIMEOUT,
     handlers::{Error, leaf_matches, with_client},
     ui,
@@ -33,31 +34,69 @@ pub(super) fn local_rpc_command(command: Command) -> Command {
 
 pub(super) fn runtime_rows_command(command: Command) -> Command {
     base(command, "Print the entry's runtime rows as the changes route folds them")
-        .long_about("Open ployz.runtime.changes.v1 on the entry, fold it until its snapshot is ready, and print every row and incomplete key, for parity checks against the entry's replicated tables.")
+        .long_about("Open ployz.runtime.changes.v1 on the entry, fold it until its snapshot is ready, and print every row and incomplete key, for parity checks against the entry's replicated tables. With --follow, keep the stream open and print the folded rows again, one object per line, after each change.")
+        .arg(switch("follow", None).help("Keep folding and print the rows after each change"))
 }
 
 pub(super) fn runtime_rows(root: &ArgMatches) -> Result<(), Error> {
+    let follow = leaf_matches(root).get_flag("follow");
     with_client(root, |client| {
         Box::pin(async move {
-            let view = client.runtime_rows().await?;
-            let incomplete = |kind| view.incomplete(kind).collect::<Vec<_>>();
-            ui::show(&json!({
-                "runtime_rows": {
-                    "entry": view.entry(),
-                    "at": view.at(),
-                    "machines": view.machines().collect::<Vec<_>>(),
-                    "containers": view.containers().collect::<Vec<_>>(),
-                    "volumes": view.volumes().collect::<Vec<_>>(),
-                    "certificates": view.certificates().collect::<Vec<_>>(),
-                    "incomplete": {
-                        "machines": incomplete(RowKind::Machine),
-                        "containers": incomplete(RowKind::Container),
-                        "volumes": incomplete(RowKind::Volume),
-                        "certificates": incomplete(RowKind::Certificate),
-                    },
+            if !follow {
+                return ui::show(&rows_json(&client.runtime_rows().await?));
+            }
+            let mut stream = client.runtime_changes().await?;
+            let mut rows = RuntimeRows::new();
+            loop {
+                let Some(payload) = stream.message().await.map_err(|status| {
+                    Error::from(ployz_core::RpcError::unavailable(
+                        status.message().to_owned(),
+                    ))
+                })?
+                else {
+                    return Err(Error::from(ployz_core::RpcError::unavailable(
+                        "Runtime changes ended",
+                    )));
+                };
+                let change: RuntimeChange = payload.decode_json().map_err(|error| {
+                    Error::caused(
+                        RpcErrorCode::Internal,
+                        "runtime change does not decode",
+                        error,
+                    )
+                })?;
+                rows.apply(change).map_err(|error| {
+                    Error::caused(
+                        RpcErrorCode::Internal,
+                        "runtime changes broke their order",
+                        error,
+                    )
+                })?;
+                if rows.ready() {
+                    ui::emit_line(&rows_json(rows.view()))?;
                 }
-            }))
+            }
         })
+    })
+}
+
+fn rows_json(view: &RuntimeView) -> serde_json::Value {
+    let incomplete = |kind| view.incomplete(kind).collect::<Vec<_>>();
+    json!({
+        "runtime_rows": {
+            "entry": view.entry(),
+            "at": view.at(),
+            "machines": view.machines().collect::<Vec<_>>(),
+            "containers": view.containers().collect::<Vec<_>>(),
+            "volumes": view.volumes().collect::<Vec<_>>(),
+            "certificates": view.certificates().collect::<Vec<_>>(),
+            "incomplete": {
+                "machines": incomplete(RowKind::Machine),
+                "containers": incomplete(RowKind::Container),
+                "volumes": incomplete(RowKind::Volume),
+                "certificates": incomplete(RowKind::Certificate),
+            },
+        }
     })
 }
 
