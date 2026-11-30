@@ -203,10 +203,10 @@ fn by_service_name(view: &DeploymentView, mut warning: DeployWarning) -> DeployW
 }
 
 /// While the run is pulling its images, what it may be doing beside the pull. A
-/// Deploy pulls every image it runs on each Server, then prepares the plan's
-/// Volumes, before any Server starts work on a Service. The Store records neither
-/// step, so a running Deploy whose builds are done and whose every row still waits
-/// is pulling, or preparing Volumes when its plan does.
+/// Deploy starts its pulls and the plan's Volume preparation first, and a Service
+/// starts on a Server once its own image is there. The Store records neither step,
+/// so a running Deploy whose builds are done and whose every row still waits is
+/// pulling, or preparing Volumes when its plan does.
 fn pulling(view: &DeploymentView) -> Option<&'static str> {
     let preview = view.preview.as_ref()?;
     let waiting = view.deployment.status == DeploymentStatus::Running

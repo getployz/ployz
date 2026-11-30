@@ -229,14 +229,14 @@ impl Approved {
         switch_commit: Option<tokio::sync::oneshot::Receiver<crate::deploy::SwitchDecision>>,
     ) -> DeployOutcome<ExecutionError> {
         let run = run.unwrap_or_else(super::cleanup::fresh_run);
-        super::exec::execute_with_switch_commit(
+        Box::pin(super::exec::execute_with_switch_commit(
             preview,
             &run,
             self,
             cancellation,
             progress,
             switch_commit,
-        )
+        ))
         .await
     }
 }

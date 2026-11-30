@@ -53,6 +53,105 @@ async fn a_pull_failure_fails_the_deploy_with_nothing_touched() {
     client.assert_done();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_slow_pull_holds_up_only_the_services_that_run_its_image() {
+    let slow = machine('1');
+    let fast = machine('2');
+    let mut big = spec(None, None, None);
+    big.name = ServiceName::parse("big").unwrap();
+    big.container.image = "registry.example/big:1".into();
+    let mut web = spec(None, None, None);
+    web.name = ServiceName::parse("web").unwrap();
+    let plan = vec![run(&slow, big.clone(), true), run(&fast, web.clone(), true)];
+    let groups = [big.name, web.name]
+        .into_iter()
+        .enumerate()
+        .map(|(index, service)| crate::deploy::schedule::ServiceGroup {
+            role: GroupRole::Service {
+                service,
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![Stage::Serial(index)],
+        })
+        .collect();
+    let client = Scripted {
+        pull_delays: BTreeMap::from([(
+            slow,
+            (|| tokio::time::sleep(Duration::from_secs(60 * 60))) as fn() -> tokio::time::Sleep,
+        )]),
+        ..Scripted::new(vec![
+            created(
+                Call::Run(fast, ContainerKind::ServiceContainer),
+                &container('b'),
+            ),
+            created(
+                Call::Run(slow, ContainerKind::ServiceContainer),
+                &container('a'),
+            ),
+        ])
+    };
+
+    let outcome = execute_groups(&plan, groups, &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_failed_pull_stops_nothing_its_service_would_have_stopped() {
+    let machine = machine('1');
+    let old = container('a');
+    let plan = vec![
+        DeployOperation::StopContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
+        },
+        replacement(&machine, &old, UpdateOrder::StartFirst),
+    ];
+    let groups = vec![crate::deploy::schedule::ServiceGroup {
+        role: GroupRole::Service {
+            service: ServiceName::parse("api").unwrap(),
+            dependencies: Vec::new(),
+            drained: Vec::new(),
+            publish: true,
+        },
+        steps: vec![Stage::Serial(0), Stage::Serial(1)],
+    }];
+    let client = Scripted {
+        pull_error: Some(error("manifest unknown")),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_groups(&plan, groups, &client).await;
+
+    assert!(
+        matches!(
+            &outcome,
+            DeployOutcome::Failed {
+                completed,
+                failed: FailedOperation::Operation {
+                    error: ExecutionError::Machine {
+                        action: MachineAction::PullImage,
+                        ..
+                    },
+                    ..
+                },
+                ..
+            } if completed.is_empty()
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    client.assert_done();
+}
+
 #[tokio::test]
 async fn a_failed_start_removes_every_new_container_of_its_service_and_brings_none_in() {
     let first = machine('1');
