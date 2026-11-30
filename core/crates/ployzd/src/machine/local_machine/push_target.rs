@@ -9,9 +9,9 @@ use url::Host;
 use super::{Error, LocalMachine};
 
 impl LocalMachine {
-    /// Replace or clear the push target under mutation admission, then bring the Collector
-    /// to it before answering, so a caller that sets one before it enrolls this Machine
-    /// finds the Collector taking the enroll's spans.
+    /// Replace or clear the push target under mutation admission. A new target brings the
+    /// Collector to it before answering, so a caller that sets one before it enrolls this
+    /// Machine finds the Collector taking the enroll's spans; a clear waits for the tick.
     ///
     /// # Errors
     /// Returns [`Error::InvalidPushTarget`] for a URL the observe process must not
@@ -22,6 +22,7 @@ impl LocalMachine {
         request: SetPushTargetRequest,
     ) -> Result<PushTargetSet, Error> {
         let url = request.url.map(admit).transpose()?;
+        let starts = url.is_some();
         let set = self
             .finish_mutation(move |local| async move {
                 local
@@ -33,7 +34,7 @@ impl LocalMachine {
                     .await?
             })
             .await?;
-        if let Some(containers) = self.containers() {
+        if starts && let Some(containers) = self.containers() {
             containers.collector().follow_push_target().await;
         }
         Ok(set)

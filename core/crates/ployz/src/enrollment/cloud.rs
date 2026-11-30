@@ -26,6 +26,10 @@ use crate::provisioning::Installation;
 use crate::setup_report::{SetupReport, Step};
 use crate::ui::{self, Fields};
 
+/// How long a joiner's Collector may take to start before its enroll goes ahead without it:
+/// the Collector's own health wait, and a little for Docker to start it.
+const COLLECTOR_START: Duration = Duration::from_secs(15);
+
 /// An enrollment whose final callback succeeded: the Server is enrolled even when what
 /// followed failed.
 #[derive(Debug)]
@@ -310,8 +314,7 @@ where
         let confirmation = if local.is_some() {
             report.step(Step::Join);
             if relays {
-                push_to_cloud(&mut client, self.cloud_url, assigned.id).await;
-                machine::enroll_member(&mut client, member)
+                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
                     .instrument(crate::trace::phase("joiner.enroll"))
                     .await?
                     .1
@@ -327,8 +330,7 @@ where
                 .await
                 .map_err(undoable)?;
             report.step(Step::Join);
-            push_to_cloud(&mut client, self.cloud_url, assigned.id).await;
-            machine::enroll_member(&mut client, member)
+            enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
                 .instrument(crate::trace::phase("joiner.enroll"))
                 .await?
                 .1
@@ -922,20 +924,44 @@ fn founder_result(
     Ok(result)
 }
 
-/// Point a joiner's Collector at Cloud before it enrolls, so the spans of its enroll and of
-/// the join after its restart wait in the Collector's queue until Cloud publishes the
-/// Machine and takes them. Cloud sets the same target once it publishes the Machine, so a
-/// failure here only loses those spans.
-async fn push_to_cloud(client: &mut Client, cloud_url: &str, machine: ployz_core::MachineId) {
-    let Ok(url) = CloudOrigin::new(cloud_url).observe_url(machine).parse() else {
-        return;
-    };
-    let _ = client
+/// Enroll a joiner with its Collector already pointed at Cloud, so the spans of its enroll
+/// and of the join after its restart wait in the Collector's queue until Cloud publishes
+/// the Machine and takes them. Cloud sets the same target once it publishes the Machine, so
+/// a target that fails to set only loses those spans. An Enroll the daemon refused takes
+/// the target back, so a Server that never joined doesn't keep pushing to this Cloud.
+async fn enroll_pushing(
+    client: &mut Client,
+    cloud_url: &str,
+    machine: ployz_core::MachineId,
+    member: EnrollRequest,
+) -> Result<
+    (
+        Machine,
+        Option<ployz_core::authority::join::JoinConfirmation>,
+    ),
+    Error,
+> {
+    let target = CloudOrigin::new(cloud_url)
+        .observe_url(machine)
+        .parse()
+        .ok();
+    let pushing = target.is_some() && set_push_target(client, target).await;
+    let enrolled = machine::enroll_member(client, member).await;
+    if pushing && enrolled.as_ref().is_err_and(Error::daemon_answered) {
+        set_push_target(client, None).await;
+    }
+    enrolled
+}
+
+/// Whether the Server took `url` as its push target within the Collector's start.
+async fn set_push_target(client: &mut Client, url: Option<url::Url>) -> bool {
+    client
         .call::<op::SetPushTarget>(
-            SetPushTargetRequest { url: Some(url) },
-            Call::keyed().waiting(Wait::standard()),
+            SetPushTargetRequest { url },
+            Call::keyed().budget(COLLECTOR_START),
         )
-        .await;
+        .await
+        .is_ok()
 }
 
 /// Take a fresh Management Capability for Cloud's `cloud` Management Client slot.
