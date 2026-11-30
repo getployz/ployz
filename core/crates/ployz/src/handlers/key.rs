@@ -157,7 +157,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(typed);
     }
-    let (made, gaps) = make(root, GrantKind::Ci)?;
+    let (made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
     let partial = !gaps.is_complete();
     ui::finish_fanout("key", &made, &gaps, || {
         ui::rows(&results(&made.servers));
@@ -179,7 +179,13 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
 /// # Errors
 /// Returns why the scope can't be resolved, a declined or unasked question, or why no
 /// Server could be reached; a Server that missed it is in the gaps.
-pub(super) fn make(root: &ArgMatches, kind: GrantKind) -> Result<(Made, Gaps), Error> {
+/// Make a key of `kind` on every Server, once `check` accepts the Members the connection
+/// reached, by ID and name.
+pub(super) fn make(
+    root: &ArgMatches,
+    kind: GrantKind,
+    check: impl FnOnce(&[(MachineId, String)]) -> Result<(), Error>,
+) -> Result<(Made, Gaps), Error> {
     let leaf = leaf_matches(root);
     let typed = Typed::of(leaf)?;
     let signing = own_signing(leaf)?;
@@ -189,6 +195,13 @@ pub(super) fn make(root: &ArgMatches, kind: GrantKind) -> Result<(Made, Gaps), E
     let mut client = runtime.block_on(route::connect_full(leaf, context(leaf)))?;
     let roster = runtime.block_on(Roster::read(&mut client))?;
     roster.require_all()?;
+    check(
+        &roster
+            .members
+            .iter()
+            .map(|member| (member.key.id, member.name.clone()))
+            .collect::<Vec<_>>(),
+    )?;
     let cluster = roster.cluster()?;
     let wanted = wanted::wanted(&store, &typed, places, (roster.trusted()?, cluster))?;
     let seed = device::key::generate();

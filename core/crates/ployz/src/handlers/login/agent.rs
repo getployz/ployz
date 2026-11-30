@@ -1,9 +1,11 @@
 //! `ployz login --agent` and `ployz logout --agent`: this computer's agent login, beside the
 //! full login that makes it. See [`crate::agent_login`].
 
+use std::collections::BTreeMap;
+
 use clap::ArgMatches;
 use ployz_core::authority::GrantKind;
-use ployz_core::{Hint, RpcErrorCode};
+use ployz_core::{Hint, MachineId, RpcErrorCode};
 use serde::Serialize;
 
 use super::super::{Error, config_path, key, leaf_matches, runtime};
@@ -37,7 +39,15 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     let signed_in = runtime()?.block_on(cloud::login::signed_in(&store))?;
     let organization = signed_in.organization.clone();
     let person = Credential::Device(signed_in);
-    let (made, gaps) = key::make(root, GrantKind::Agent)?;
+    let theirs: BTreeMap<MachineId, String> = runtime()?
+        .block_on(cloud::account::check_forget_servers(&person))?
+        .servers
+        .into_iter()
+        .map(|server| (server.id, server.name))
+        .collect();
+    let (made, gaps) = key::make(root, GrantKind::Agent, |reached| {
+        same_cluster(&organization.slug, reached, &theirs)
+    })?;
     let code = made.code;
     let name = made
         .name
@@ -104,6 +114,38 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
+/// Refuse to grant on Servers none of which `organization` lists: the agent's token acts
+/// there, so its key must be trusted on the same Cluster.
+fn same_cluster(
+    organization: &str,
+    reached: &[(MachineId, String)],
+    theirs: &BTreeMap<MachineId, String>,
+) -> Result<(), Error> {
+    if reached.iter().any(|(id, _)| theirs.contains_key(id)) {
+        ui::note(format_args!(
+            "Granting on {organization}'s Cluster: {}.",
+            names(reached.iter().map(|(_, name)| name))
+        ));
+        return Ok(());
+    }
+    let ours = names(reached.iter().map(|(_, name)| name));
+    let message = if theirs.is_empty() {
+        format!(
+            "This computer reaches the Cluster of {ours}, and {organization} has no Servers in Ployz Cloud. Nothing changed."
+        )
+    } else {
+        format!(
+            "This computer reaches the Cluster of {ours}, but {organization}'s Servers are {}. Nothing changed.",
+            names(theirs.values())
+        )
+    };
+    Err(Error::conflict(message).hint(Hint::Next("ployz ctx use CONTEXT".to_owned())))
+}
+
+fn names<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    names.map(String::as_str).collect::<Vec<_>>().join(", ")
+}
+
 /// Revoke the token a login just made, and name the key it leaves trusted.
 fn undo(person: &Credential, token: &str, code: ployz_core::DeviceCode) {
     let revoked =
@@ -158,4 +200,32 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
     })?;
     ui::note("Logged the agent out.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(digit: char) -> MachineId {
+        MachineId::parse(digit.to_string().repeat(32)).unwrap()
+    }
+
+    #[test]
+    fn a_login_whose_connection_reaches_another_cluster_is_refused_naming_both() {
+        let theirs = BTreeMap::from([(id('1'), "prod-1".to_owned())]);
+        let refused = same_cluster("acme", &[(id('2'), "lab-1".to_owned())], &theirs).unwrap_err();
+        let message = refused.report().message.clone();
+        assert!(
+            message.contains("lab-1") && message.contains("prod-1"),
+            "{message}"
+        );
+        assert!(
+            same_cluster(
+                "acme",
+                &[(id('1'), "prod-1".to_owned()), (id('3'), "new".to_owned())],
+                &theirs
+            )
+            .is_ok()
+        );
+    }
 }
