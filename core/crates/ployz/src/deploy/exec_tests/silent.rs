@@ -150,6 +150,7 @@ async fn a_peer_that_cannot_open_ingest_is_named() {
 
     let error = crate::image::ensure_cluster_image(
         &client,
+        &crate::image::ImageHolders::default(),
         &machine('1'),
         image,
         ployz_core::PullPolicy::Missing,
@@ -169,6 +170,7 @@ async fn a_destination_silent_during_a_peer_pull_is_named() {
 
     let error = crate::image::ensure_cluster_image(
         &client,
+        &crate::image::ImageHolders::default(),
         &machine('1'),
         image,
         ployz_core::PullPolicy::Missing,
@@ -187,9 +189,15 @@ async fn a_destination_silent_during_its_registry_pull_is_named() {
     let mut service = spec(None, None, None);
     service.container.pull_policy = ployz_core::PullPolicy::Always;
 
-    let error = DeployOperations::ensure_image(&client, &machine('1'), &service, None)
-        .await
-        .unwrap_err();
+    let error = DeployOperations::ensure_image(
+        &client,
+        &machine('1'),
+        &service,
+        None,
+        &crate::image::ImageHolders::default(),
+    )
+    .await
+    .unwrap_err();
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(error.message, silence(machine('1'), "deadline has elapsed"));
@@ -202,9 +210,15 @@ async fn a_destination_that_answers_unavailable_keeps_its_words() {
     let mut service = spec(None, None, None);
     service.container.pull_policy = ployz_core::PullPolicy::Always;
 
-    let error = DeployOperations::ensure_image(&client, &machine('1'), &service, None)
-        .await
-        .unwrap_err();
+    let error = DeployOperations::ensure_image(
+        &client,
+        &machine('1'),
+        &service,
+        None,
+        &crate::image::ImageHolders::default(),
+    )
+    .await
+    .unwrap_err();
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(error.message, "Cluster is not available");

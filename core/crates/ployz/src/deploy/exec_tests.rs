@@ -938,13 +938,16 @@ impl Scripted {
             let verdict = if stopped {
                 match self.next(Call::Restart(*machine_id, container_id)) {
                     Reply::Ok | Reply::Created(_) => None,
+                    Reply::OkAfter(delay) => {
+                        delay().await;
+                        None
+                    }
                     Reply::Settled(_, verdict) => Some(verdict),
                     Reply::Error(error) => return Err(error),
                     Reply::Pending => std::future::pending().await,
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
-                    | Reply::OkAfter(_)
                     | Reply::Observed(..)
                     | Reply::ObservedDoor(..)
                     | Reply::Refused(..) => {
@@ -1550,6 +1553,7 @@ impl DeployOperations for Scripted {
         machine_id: &MachineId,
         _spec: &ResolvedServiceSpec,
         _auth: Option<ployz_core::SealedLogin>,
+        _holders: &crate::image::ImageHolders,
     ) -> Result<ImagePulled, RpcError> {
         if let Some(delay) = self.pull_delays.get(machine_id) {
             delay().await;

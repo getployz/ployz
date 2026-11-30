@@ -95,69 +95,87 @@ pub(super) async fn restore_group<C: MachineOperations>(
             Withdrawn::Gone | Withdrawn::Held(..) => None,
         })
         .collect();
-    let mut restored = false;
-    let mut may_run = BTreeSet::new();
-    for (spec, old) in &stopped {
-        let why = if blocked.contains(&old.machine_id) {
-            Some("its new copy may be serving".to_owned())
-        } else {
-            let restore = restore_old(client, progress, old, spec, shared, &cleanup).await;
-            if restore.may_run {
-                may_run.insert(old.machine_id);
-            }
-            match restore.attempt {
-                RestoreAttempt::Restored => {
-                    restored = true;
-                    None
-                }
-                RestoreAttempt::NotServing | RestoreAttempt::NewerServing => None,
-                RestoreAttempt::LeftHeld => Some("another Deploy holds it".to_owned()),
-                RestoreAttempt::Failed { error } => Some(error.to_string()),
-            }
-        };
-        if let Some(why) = why {
-            shared.report.leave_running(
-                progress,
-                old,
-                Left::NotRestored(Box::new(Left::DeployFailed), why),
-            );
-        }
-    }
-    for withdrawn in withdrawn {
-        let Withdrawn::Held(spec, copy) = withdrawn else {
-            continue;
-        };
-        if restored {
-            let left = match cleanup::retire(
-                client,
-                &copy,
-                EmptyPolicy::RequireOtherIn,
-                AnonymousVolumes::keep(),
-                &cleanup,
-            )
-            .await
-            {
-                Ok(step) => Option::<Left>::from(step),
-                Err(error) => Some(Left::Failed(error)),
+    // Each old copy comes back on its own Server, so the restores run side by side.
+    let restores = join_all(stopped.iter().map(|(spec, old)| {
+        let cleanup = &cleanup;
+        let blocked = blocked.contains(&old.machine_id);
+        async move {
+            let (attempt, may_run) = if blocked {
+                (None, false)
+            } else {
+                let restore = restore_old(client, progress, old, spec, shared, cleanup).await;
+                (Some(restore.attempt), restore.may_run)
             };
-            if let Some(left) = left {
-                shared.report.leave_running(progress, &copy, left);
+            let why = match &attempt {
+                None => Some("its new copy may be serving".to_owned()),
+                Some(
+                    RestoreAttempt::Restored
+                    | RestoreAttempt::NotServing
+                    | RestoreAttempt::NewerServing,
+                ) => None,
+                Some(RestoreAttempt::LeftHeld) => Some("another Deploy holds it".to_owned()),
+                Some(RestoreAttempt::Failed { error }) => Some(error.to_string()),
+            };
+            if let Some(why) = why {
+                shared.report.leave_running(
+                    progress,
+                    old,
+                    Left::NotRestored(Box::new(Left::DeployFailed), why),
+                );
             }
-        } else if may_run.contains(&copy.machine_id) {
-            // Its old copy may be writing the Volume, so it stays stopped.
-            shared.report.leave_running(
-                progress,
-                &copy,
-                Left::NotRestored(
-                    Box::new(Left::DeployFailed),
-                    "its old copy may be serving".to_owned(),
-                ),
-            );
-        } else {
-            // No old copy came back, so the healthy new copy serves again.
-            leave_unstopped(client, progress, &copy, &spec, shared, Left::DeployFailed).await;
+            (
+                old.machine_id,
+                matches!(attempt, Some(RestoreAttempt::Restored)),
+                may_run,
+            )
         }
-    }
+    }))
+    .await;
+    let restored = restores.iter().any(|(_, restored, _)| *restored);
+    let may_run: BTreeSet<MachineId> = restores
+        .iter()
+        .filter(|(_, _, may_run)| *may_run)
+        .map(|(machine, _, _)| *machine)
+        .collect();
+    join_all(withdrawn.into_iter().filter_map(|withdrawn| {
+        let Withdrawn::Held(spec, copy) = withdrawn else {
+            return None;
+        };
+        let (cleanup, may_run) = (&cleanup, &may_run);
+        Some(async move {
+            if restored {
+                let left = match cleanup::retire(
+                    client,
+                    &copy,
+                    EmptyPolicy::RequireOtherIn,
+                    AnonymousVolumes::keep(),
+                    cleanup,
+                )
+                .await
+                {
+                    Ok(step) => Option::<Left>::from(step),
+                    Err(error) => Some(Left::Failed(error)),
+                };
+                if let Some(left) = left {
+                    shared.report.leave_running(progress, &copy, left);
+                }
+            } else if may_run.contains(&copy.machine_id) {
+                // Its old copy may be writing the Volume, so it stays stopped.
+                shared.report.leave_running(
+                    progress,
+                    &copy,
+                    Left::NotRestored(
+                        Box::new(Left::DeployFailed),
+                        "its old copy may be serving".to_owned(),
+                    ),
+                );
+            } else {
+                // No old copy came back, so the healthy new copy serves again.
+                leave_unstopped(client, progress, &copy, &spec, shared, Left::DeployFailed).await;
+            }
+        })
+    }))
+    .await;
 }
 
 pub(super) enum Withdrawn {

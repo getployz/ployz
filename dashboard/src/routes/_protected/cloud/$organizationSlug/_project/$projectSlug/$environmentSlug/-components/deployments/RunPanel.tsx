@@ -10,7 +10,7 @@ import { buildInterrupted, missingDeployLogs, nodeStatusLabels, outcomeReason, s
 import { buildLogQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { buildLabel, rowLabel, rowLight, rowStopped, rowTiming, type OutcomeRunNode, type RunNode, type RunTiming } from "#/modules/config-store/deployments/run-graph";
-import { BoxIcon, DatabaseIcon, FolderIcon, HammerIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
+import { BoxIcon, DatabaseIcon, FolderIcon, HammerIcon, type LucideIcon } from "lucide-react";
 import { RunningTime } from "#/components/relative-time";
 import { formatDuration } from "#/utils/relative-time";
 
@@ -21,8 +21,15 @@ export const runNodeKinds = {
   build: "Build", service: "Service", volume: "Volume", config: "Config", untargeted: "Not in this environment",
 } satisfies Record<RunNode["type"], string>;
 
+/** A node's status in words: a removed Volume reads Deleted. */
+export function runNodeStatus(node: RunNode) {
+  if (node.type === "build") return buildLabel(node.build);
+  if (node.type === "untargeted") return nodeStatusLabels[node.status];
+  return node.type === "volume" && node.node.outcome === "removed" ? "Deleted" : nodeStatusLabels[shownNodeStatus(node.node)];
+}
+
 /** How long a node ran, counting up while it runs. */
-export function RunTime({ timing }: { timing: RunTiming | undefined }) {
+function RunTime({ timing }: { timing: RunTiming | undefined }) {
   if (!timing) return null;
   return (
     <span className="shrink-0 text-muted-foreground tabular-nums">
@@ -31,48 +38,29 @@ export function RunTime({ timing }: { timing: RunTiming | undefined }) {
   );
 }
 
-/** The picked node: its status, each Server's row as reported, then its logs. */
-export function RunPanel({ deployment, node, warnings }: { deployment: DeploymentView; node: RunNode | undefined; warnings?: readonly string[] }) {
+/** What a node shows under its panel's header: a build's output, or each Server's row and, for a Service, its logs. */
+export function RunNodeBody({ deployment, node }: { deployment: DeploymentView; node: RunNode }) {
+  if (node.type === "build") return <BuildDetail deployment={deployment} build={node.build} />;
+  if (node.type === "untargeted") return <Rows rows={node.rows} className="min-h-0" />;
   return (
-    <aside aria-label="Run node" className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm @max-5xl:min-h-full @max-5xl:shrink-0 @5xl:w-md @5xl:shrink-0">
-      {node ? <RunNodeDetail key={node.id} deployment={deployment} node={node} warnings={warnings} /> : (
-        <LogEmpty title="Nothing in this deployment" />
+    <>
+      {node.node.rows.length ? <Rows rows={node.node.rows} className={node.type === "service" ? "max-h-48 shrink-0" : "min-h-0"} />
+        : node.type === "service" ? null : (
+        <div className="p-4"><LogEmpty title={missingDeployLogs(deployment, node.node) ?? "No servers"} /></div>
       )}
-    </aside>
+      {node.type === "service" ? <div className="flex min-h-0 flex-1 flex-col p-4"><ServiceLogs deployment={deployment} node={node} /></div> : null}
+    </>
   );
 }
 
-/** The picked node's status, the warnings about it, each Server's row, then its logs or build output. */
-export function RunNodeDetail({ deployment, node, warnings = [] }: { deployment: DeploymentView; node: RunNode; warnings?: readonly string[] }) {
-  const Icon = runNodeIcons[node.type];
-  const status = node.type === "build" ? buildLabel(node.build)
-    : node.type === "untargeted" ? nodeStatusLabels[node.status]
-    : nodeStatusLabels[shownNodeStatus(node.node)];
-  const deleted = node.type === "volume" && node.node.outcome === "removed";
-  return (
-    <>
-      <div className="flex shrink-0 flex-col gap-1 border-b p-4">
-        <div className="flex min-w-0 items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
-          <DeploymentStatusIcon status={node.light} />
-          <h2 className="truncate font-medium">{node.name}</h2>
-          <span className={cn("shrink-0 whitespace-nowrap text-sm", deleted ? "text-destructive" : "text-muted-foreground")}>{deleted ? "Deleted" : status}</span>
-          <span className="ml-auto shrink-0 whitespace-nowrap text-sm"><RunTime timing={node.timing} /></span>
-        </div>
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground [&_svg]:size-3.5">
-          <Icon aria-hidden />{runNodeKinds[node.type]}
-          {node.type === "build" && node.build.commit ? ` · ${node.build.commit.slice(0, 7)}` : null}
-        </p>
-        {warnings.map((warning) => (
-          <p key={warning} role="status" className="flex items-start gap-1.5 text-sm text-warning">
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{warning}.</span>
-          </p>
-        ))}
-      </div>
-      {node.type === "build" ? <BuildDetail deployment={deployment} build={node.build} />
-        : node.type === "untargeted" ? <Rows rows={node.rows} className="min-h-0" />
-        : <OutcomeDetail deployment={deployment} node={node} />}
-    </>
-  );
+/** A Service's logs from this Deployment's copies, or why there are none. */
+export function ServiceLogs({ deployment, node }: { deployment: DeploymentView; node: OutcomeRunNode }) {
+  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const missing = missingDeployLogs(deployment, node.node);
+  const waiting = unstartedServices(deployment).find((entry) => entry.service === node.name);
+  if (waiting) return <LogEmpty title="Waiting">{waiting.reason}</LogEmpty>;
+  if (missing) return <LogEmpty title={missing} />;
+  return <ContainerLogs selection={{ organizationSlug, deploymentId: deployment.id, serviceId: node.id, serviceIdentity: `${deployment.namespace}/${deployment.runtime_names[node.name] ?? node.name}` }} />;
 }
 
 function BuildDetail({ deployment, build }: { deployment: DeploymentView; build: DeploymentView["builds"][number] }) {
@@ -117,28 +105,6 @@ function StoreBuildLog({ deploymentId, service }: { deploymentId: string; servic
       </pre>
       {following ? null : <LatestButton onClick={() => setFollowing(true)} />}
     </div>
-  );
-}
-
-function OutcomeDetail({ deployment, node }: { deployment: DeploymentView; node: OutcomeRunNode }) {
-  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const missing = missingDeployLogs(deployment, node.node);
-  const waiting = node.type === "service" ? unstartedServices(deployment).find((entry) => entry.service === node.name) : undefined;
-  return (
-    <>
-      {node.node.rows.length ? <Rows rows={node.node.rows} className={node.type === "service" ? "max-h-48 shrink-0" : "min-h-0"} />
-        : node.type === "service" ? null : (
-        <div className="p-4"><LogEmpty title={missing ?? "No servers"} /></div>
-      )}
-      {node.type === "service" ? (
-        // Stacked, the logs get a fixed height so they scroll and follow new lines themselves.
-        <div className="flex min-h-0 flex-1 flex-col p-4 @max-5xl:h-96 @max-5xl:flex-none">
-          {waiting ? <LogEmpty title="Waiting">{waiting.reason}</LogEmpty>
-            : missing ? <LogEmpty title={missing} />
-            : <ContainerLogs selection={{ organizationSlug, deploymentId: deployment.id, serviceId: node.id, serviceIdentity: `${deployment.namespace}/${deployment.runtime_names[node.name] ?? node.name}` }} />}
-        </div>
-      ) : null}
-    </>
   );
 }
 

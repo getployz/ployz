@@ -78,6 +78,7 @@ pub(super) fn serving_local(
         .with_containers(containers)
         .with_plugin(plugin)
         .with_cluster_context(link.map(|link| link.context.clone()))
+        .with_machine_view(link.map(|link| link.view.clone()))
 }
 
 #[cfg(test)]
