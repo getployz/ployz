@@ -2,7 +2,7 @@
 //! holds the real `schema.sql`, served over Corrosion's HTTP API.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
     hash::{BuildHasher, RandomState},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
@@ -384,6 +384,12 @@ impl FakeCluster {
         self.cluster.lock().unwrap().hold.hold(query, nth)
     }
 
+    /// Run one write against the stand-in's tables, as another Machine's replicated write
+    /// lands, even while the stand-in is stopped.
+    pub(crate) fn write(&self, sql: &str, params: impl rusqlite::Params) {
+        self.cluster.lock().unwrap().write(sql, params);
+    }
+
     /// Write a route row whose containers are not a list of Container IDs.
     pub(crate) fn write_undecodable_route(&self, machine: &str, service: &str) {
         self.cluster.lock().unwrap().write(
@@ -528,22 +534,101 @@ fn query(db: &rusqlite::Connection, request: &Statement) -> Vec<u8> {
     while let Some(row) = rows.next().unwrap() {
         index += 1;
         let values = (0..columns.len())
-            .map(|i| match row.get_ref(i).unwrap() {
-                rusqlite::types::ValueRef::Null => Value::Null,
-                rusqlite::types::ValueRef::Integer(value) => json!(value),
-                rusqlite::types::ValueRef::Text(value) => {
-                    json!(std::str::from_utf8(value).unwrap())
-                }
-                rusqlite::types::ValueRef::Blob(value) => json!(value),
-                value @ rusqlite::types::ValueRef::Real(_) => {
-                    panic!("unsupported test row value: {value:?}")
-                }
-            })
+            .map(|i| cell(row.get_ref(i).unwrap()))
             .collect::<Vec<_>>();
         response.extend(serde_json::to_vec(&json!({"row": [index, values]})).unwrap());
     }
     response.extend(br#"{"eoq":{"time":0.0}}"#);
     response
+}
+
+fn cell(value: rusqlite::types::ValueRef<'_>) -> Value {
+    match value {
+        rusqlite::types::ValueRef::Null => Value::Null,
+        rusqlite::types::ValueRef::Integer(value) => json!(value),
+        rusqlite::types::ValueRef::Text(value) => json!(std::str::from_utf8(value).unwrap()),
+        rusqlite::types::ValueRef::Blob(value) => json!(value),
+        value @ rusqlite::types::ValueRef::Real(_) => {
+            panic!("unsupported test row value: {value:?}")
+        }
+    }
+}
+
+/// A subscribed query's result keyed by its table's rowid, so the fake sends Corrosion's
+/// change events: an insert or update with the row's cells, a delete with its last ones.
+struct Matcher {
+    /// The query with the rowid selected first.
+    keyed: String,
+    rows: BTreeMap<i64, Vec<Value>>,
+    change_id: u64,
+}
+
+impl Matcher {
+    /// `None` for a query that does not read one table's rowid.
+    fn new(db: &rusqlite::Connection, query: &str) -> Option<Self> {
+        let keyed = format!(
+            "SELECT rowid AS __fake_rowid, {}",
+            query.strip_prefix("SELECT ")?
+        );
+        db.prepare(&keyed).ok()?;
+        Some(Self {
+            rows: Self::read(db, &keyed),
+            keyed,
+            change_id: 0,
+        })
+    }
+
+    fn read(db: &rusqlite::Connection, keyed: &str) -> BTreeMap<i64, Vec<Value>> {
+        let mut statement = db.prepare(keyed).unwrap();
+        let width = statement.column_count();
+        let mut rows = statement.query([]).unwrap();
+        let mut read = BTreeMap::new();
+        while let Some(row) = rows.next().unwrap() {
+            read.insert(
+                row.get::<_, i64>(0).unwrap(),
+                (1..width).map(|i| cell(row.get_ref(i).unwrap())).collect(),
+            );
+        }
+        read
+    }
+
+    /// The snapshot events: each row of the current result, then end-of-query.
+    fn snapshot(&self) -> Vec<u8> {
+        let mut events = Vec::new();
+        for (rowid, cells) in &self.rows {
+            events.extend(serde_json::to_vec(&json!({"row": [rowid, cells]})).unwrap());
+            events.push(b'\n');
+        }
+        events
+    }
+
+    /// The change events since the last read, empty when the result did not change.
+    fn changes(&mut self, db: &rusqlite::Connection) -> Vec<u8> {
+        let next = Self::read(db, &self.keyed);
+        let mut events = Vec::new();
+        let mut change = |kind: &str, rowid: i64, cells: &Vec<Value>| {
+            self.change_id += 1;
+            events.extend(
+                serde_json::to_vec(&json!({"change": [kind, rowid, cells, self.change_id]}))
+                    .unwrap(),
+            );
+            events.push(b'\n');
+        };
+        for (rowid, cells) in &self.rows {
+            if !next.contains_key(rowid) {
+                change("delete", *rowid, cells);
+            }
+        }
+        for (rowid, cells) in &next {
+            match self.rows.get(rowid) {
+                None => change("insert", *rowid, cells),
+                Some(previous) if previous != cells => change("update", *rowid, cells),
+                Some(_) => {}
+            }
+        }
+        self.rows = next;
+        events
+    }
 }
 
 /// Runs the statements as one transaction, as Corrosion does: a failed statement
@@ -617,20 +702,32 @@ async fn subscriptions(
         })
         .collect();
     let columns = Bytes::from(query_columns(&cluster.db, &statement.query));
+    let matcher =
+        Matcher::new(&cluster.db, &statement.query).map(|matcher| Arc::new(Mutex::new(matcher)));
     drop(cluster);
     let mut header = columns.to_vec();
+    if let Some(matcher) = &matcher {
+        header.extend(matcher.lock().unwrap().snapshot());
+    }
     header.extend(b"{\"eoq\":{\"time\":0.0}}\n");
     let snapshot = stream::once(async move { Ok::<_, Infallible>(Bytes::from(header)) });
     let changes = stream::select_all(feeds).filter_map(move |()| {
+        let cluster = shared.lock().unwrap();
         let feed = if containers {
-            shared.lock().unwrap().container_feed
+            cluster.container_feed
         } else {
             ContainerFeed::Changes
         };
-        let event = match feed {
-            ContainerFeed::Changes => Some(Bytes::from_static(b"{\"change\":{}}\n")),
-            ContainerFeed::Silent => None,
-            ContainerFeed::StalledSnapshot => Some(columns.clone()),
+        let event = match (feed, &matcher) {
+            (ContainerFeed::Changes, Some(matcher)) => {
+                let events = matcher.lock().unwrap().changes(&cluster.db);
+                (!events.is_empty()).then(|| Bytes::from(events))
+            }
+            (ContainerFeed::Changes, None) => {
+                Some(Bytes::from_static(b"{\"change\":[\"update\",0,[],0]}\n"))
+            }
+            (ContainerFeed::Silent, _) => None,
+            (ContainerFeed::StalledSnapshot, _) => Some(columns.clone()),
         };
         std::future::ready(event.map(Ok::<_, Infallible>))
     });
