@@ -12,6 +12,7 @@ use crate::cli::{Rerun, base, positional, value, volume_acceptance};
 use crate::cloud::account::{Credential, ForgetCheck, ObservedServer, ServersForgotten};
 use crate::cloud::login::CredentialStore;
 use crate::connect::Client;
+use crate::sealing_pin::Pins;
 use ployz_core::Hint;
 
 pub(crate) fn command(command: Command) -> Command {
@@ -68,7 +69,12 @@ fn forget_all(root: &ArgMatches) -> Result<(), Error> {
         };
         Ok::<_, Error>((credential, typed))
     })?;
-    forget_through_cloud(&runtime, &credential, typed)
+    forget_through_cloud(
+        &runtime,
+        &credential,
+        typed,
+        &Pins::beside(&config_path(matches)?),
+    )
 }
 
 /// `server forget <server>` when no Server answers, so no Cluster can take it out: Cloud
@@ -82,19 +88,32 @@ pub(super) fn forget_unanswered(
 ) -> Result<(), Error> {
     let dead = Rerun::again(root).set("confirm", "dead");
     let organization = runtime.block_on(unanswered(root, credential, selector, &dead))?;
-    forget_through_cloud(runtime, credential, &organization)
+    let pins = Pins::beside(&config_path(leaf_matches(root))?);
+    forget_through_cloud(runtime, credential, &organization, &pins)
 }
 
-/// Cloud's forget, which tries every Server again before it forgets them.
+/// Cloud's forget, which tries every Server again before it forgets them. The Cluster
+/// goes with them, so this computer drops its pin of the Cluster's key from `pins`.
 fn forget_through_cloud(
     runtime: &tokio::runtime::Runtime,
     credential: &Credential,
     organization: &str,
+    pins: &Pins,
 ) -> Result<(), Error> {
     if !crate::ui::json() {
         crate::ui::note("Asking Cloud to forget the Servers…");
     }
-    let forgotten = runtime.block_on(cloud::account::forget_servers(credential, organization))?;
+    let (forgotten, acting) = runtime.block_on(async {
+        let acting = cloud::account::acting_in(credential).await?;
+        let forgotten = cloud::account::forget_servers(credential, organization).await?;
+        Ok::<_, Error>((forgotten, acting))
+    })?;
+    if let Err(error) = pins.remove(&acting.id) {
+        crate::ui::warn(format!(
+            "This computer still pins the forgotten Cluster's Sealing Key: {error}. The next \
+             Cluster you found over SSH replaces it."
+        ));
+    }
     finished(&forgotten)
 }
 

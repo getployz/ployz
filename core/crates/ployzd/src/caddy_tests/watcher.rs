@@ -74,7 +74,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         Some([10, 210, 1, 3]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     wait_for_caddyfile(&caddyfile, "10.210.1.3:80").await;
 
     state.replace(observation(
@@ -97,7 +97,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         Some([10, 210, 1, 5]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let caddy = wait_for_caddyfile(&caddyfile, "10.210.1.5:80").await;
     assert!(!caddy.contains("10.210.1.4:80"), "{caddy}");
 
@@ -169,7 +169,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
             .await
@@ -185,7 +185,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         Some([10, 210, 1, 3]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     settle().await;
     advance(WATCH_DEBOUNCE / 3).await;
     state.replace(observation(
@@ -234,7 +234,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         Some([10, 210, 1, 6]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     settle().await;
     advance(WATCH_DEBOUNCE / 3).await;
     state.replace(observation(
@@ -244,7 +244,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         Some([10, 210, 1, 7]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send_certificates(b"{\"change\":{}}\n");
+    state.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
     settle().await;
     advance(WATCH_DEBOUNCE / 3).await;
     state.replace(observation(
@@ -254,7 +254,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         Some([10, 210, 1, 8]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     settle().await;
 
     advance(WATCH_DEBOUNCE - Duration::from_millis(1)).await;
@@ -280,7 +280,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         Some([10, 210, 1, 9]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     settle().await;
     advance(WATCH_DEBOUNCE).await;
     resume();
@@ -323,7 +323,7 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
         .expect("first Caddy process was not loaded")
         .unwrap();
     state.replace_ingress_id(ContainerId::parse("e".repeat(64)).unwrap());
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
     timeout(Duration::from_secs(1), load_rx.recv())
         .await
@@ -370,7 +370,7 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
     let loaded = timeout(Duration::from_secs(1), load_rx.recv())
         .await
@@ -411,10 +411,10 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
         .expect("first load waited for debounce")
         .unwrap();
     state.fail_queries.store(true, Ordering::SeqCst);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     state.wait_for_container_queries(2).await;
     state.fail_queries.store(false, Ordering::SeqCst);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     state.wait_for_container_queries(3).await;
 
     assert!(
@@ -473,7 +473,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
         .unwrap();
     state.containers.lock().unwrap().push(starting.clone());
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     state.wait_for_container_queries(2).await;
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
@@ -513,7 +513,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .unwrap()
         .retain(|container| container.container_id != old);
     let queried = state.container_queries();
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     state.wait_for_container_queries(queried + 1).await;
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
@@ -571,7 +571,7 @@ async fn a_failed_admin_probe_on_a_loaded_input_neither_reloads_nor_holds_back_a
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
     state.wait_for_ack_transactions(2).await;
     assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
@@ -806,7 +806,7 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     down.lock().unwrap().insert(remote);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let caddy = wait_for_caddyfile_without(&caddyfile, "10.210.2.2:80").await;
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
@@ -1026,7 +1026,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
             health: ployz_core::HealthObservation::Stopping,
         };
     });
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let withdrawn = next_load(&mut load_rx).await;
     assert!(withdrawn.contains("error NOT_RUNNING 503"), "{withdrawn}");
     assert!(!withdrawn.contains("10.210.1.2:80"), "{withdrawn}");
@@ -1036,7 +1036,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
             health: ployz_core::HealthObservation::Healthy,
         };
     });
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let running = next_load(&mut load_rx).await;
     assert!(running.contains("10.210.1.2:80"), "{running}");
     assert_eq!(state.ack_transactions(), 1);
@@ -1078,7 +1078,7 @@ async fn removed_service_deletes_its_ack() {
         .lock()
         .unwrap()
         .retain(|container| container.container_id != first.container_id);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     state.wait_for_ack_transactions(2).await;
     let transactions = state.transactions.lock().unwrap().clone();
     let [_, deletes] = transactions.as_slice() else {
@@ -1615,7 +1615,7 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     wait_for_caddyfile(&caddyfile, "10.210.1.7:80").await;
 
     admin_up.store(true, Ordering::SeqCst);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     assert!(next_load(&mut load_rx).await.contains("10.210.1.7:80"));
     timeout(
         Duration::from_secs(5),
@@ -1883,7 +1883,7 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
         .expect("watch fixture has an ingress container")
         .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
         .unwrap();
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1930,7 +1930,7 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
         .expect("watch fixture has a Machine row")
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1979,7 +1979,7 @@ async fn turning_ingress_off_reaches_caddy_on_the_machine_change_alone() {
         .expect("watch fixture has a Machine row")
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
-    state.send_machines(b"{\"change\":{}}\n");
+    state.send_machines(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(2),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -2020,7 +2020,7 @@ async fn a_steady_stream_of_changes_cannot_starve_the_pass() {
     let writing = state.clone();
     let writer = tokio::spawn(async move {
         loop {
-            writing.send(b"{\"change\":{}}\n");
+            writing.send(b"{\"change\":[\"update\",1,[],1]}\n");
             // real-wait: a steady stream of changes is real time against the debounce limit
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -2143,7 +2143,7 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
         .get_mut(1)
         .expect("watch fixture has an ingress container") =
         reserved(observation(10, &machine.id, "ingress", None, Vec::new()));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses.is_none()),
@@ -2480,7 +2480,7 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
             ingress("plain.example.com", 80, HttpProtocol::Http),
         ],
     ));
-    state.send(b"{\"change\":{}}\n");
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
     let written = wait_for_caddyfile(&caddyfile, "10.210.1.6:80").await;
     assert!(written.contains("https://good.example.com {"), "{written}");
@@ -3155,7 +3155,7 @@ impl WatchState {
             .expect("watch fixture has the Container")
             .try_update(|parts| parts.rotation = Some(rotation))
             .unwrap();
-        self.send(b"{\"change\":{}}\n");
+        self.send(b"{\"change\":[\"update\",1,[],1]}\n");
     }
 
     fn set_address(&self, container_id: ContainerId, address: [u8; 4]) {
@@ -3167,12 +3167,12 @@ impl WatchState {
             .expect("watch fixture has the Container")
             .try_update(|parts| parts.address = Some(ContainerAddress(address.into())))
             .unwrap();
-        self.send(b"{\"change\":{}}\n");
+        self.send(b"{\"change\":[\"update\",1,[],1]}\n");
     }
 
     fn write_certificate(&self, hostname: &str, body: &str) {
         *self.certificates.lock().unwrap() = vec![(hostname.to_owned(), body.to_owned())];
-        self.send_certificates(b"{\"change\":{}}\n");
+        self.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
     }
 
     fn container_queries(&self) -> usize {
@@ -3235,7 +3235,7 @@ impl WatchState {
             .iter()
             .map(|(hostname, body)| ((*hostname).to_owned(), body.clone()))
             .collect();
-        self.send_certificates(b"{\"change\":{}}\n");
+        self.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
     }
 
     fn send_machines(&self, event: &'static [u8]) {

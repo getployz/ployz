@@ -51,6 +51,8 @@ mod removal_marks;
 #[cfg(test)]
 mod runner_standing;
 #[cfg(test)]
+mod runtime_rows;
+#[cfg(test)]
 mod service_floor;
 #[cfg(test)]
 mod sign_in_store;

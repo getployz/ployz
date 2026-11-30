@@ -451,7 +451,13 @@ async fn local_deploy_failure_recovery_keeps_explicit_connection_and_context() {
     server.await.ok();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stderr}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = serde_json::from_str(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default(),
+    )
+    .unwrap();
     assert_eq!(result["status"], "failed", "{result}");
     let hints = stderr
         .lines()
@@ -883,7 +889,13 @@ async fn context_config_empty_context_deploy_names_add_servers_before_a_volume_c
         .output()
         .await
         .unwrap();
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let json: Value = serde_json::from_str(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .last()
+            .unwrap_or_default(),
+    )
+    .unwrap();
     assert_eq!(output.status.code(), Some(1), "{json}");
     assert_eq!(
         json["error"]["message"], "Context verify has no Servers.",

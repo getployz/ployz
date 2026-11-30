@@ -19,9 +19,10 @@ use ployz_core::{
     CertificateMaterialPublished, ClusterTeardown, ContractDescription, DataLossConfirmation,
     DeployEvent, DeployOutcome, DescribeContractRequest, EnrollmentAssignment, EnrollmentSnapshot,
     ExecutionError, MachineTarget, Namespace, ObservedDataLoss, OpaquePayload,
-    PublishCertificateMaterialRequest, RUNTIME_WATCH_CAPABILITY, Registered, RemoveVolumesRequest,
-    Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody, RuntimeWatchFrame,
-    RuntimeWatchRequest, ServiceObservation, VolumeRemoval, decode_runtime_watch_frame, op,
+    PublishCertificateMaterialRequest, RUNTIME_CHANGES_CAPABILITY, RUNTIME_WATCH_CAPABILITY,
+    Registered, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody,
+    RuntimeWatchFrame, RuntimeWatchRequest, ServiceObservation, VolumeRemoval,
+    decode_runtime_watch_frame, op,
 };
 
 pub use payloads::generated_files;
@@ -272,6 +273,17 @@ pub struct Watch {
     session: std::sync::Weak<SessionInner>,
     stream: Arc<Mutex<Option<tonic::Streaming<OpaquePayload>>>>,
     /// Ends the Watch with the client that opened it.
+    refused: crate::cluster::Refusal,
+}
+
+/// `ployz.runtime.changes.v1` from the entry Machine: its snapshot, then row changes.
+/// Fold them with [`ployz_core::RuntimeRows`].
+///
+/// Drop or [`cancel`](Self::cancel) ends this stream only. The Client stays usable.
+pub struct RuntimeChanges {
+    cancel: CancellationToken,
+    stream: Mutex<Option<tonic::Streaming<OpaquePayload>>>,
+    /// Ends the stream with the client that opened it.
     refused: crate::cluster::Refusal,
 }
 
@@ -854,6 +866,31 @@ impl Session {
             cancel,
             session: Arc::downgrade(&self.inner),
             stream,
+            refused: client.refusal(),
+        })
+    }
+
+    /// Open the entry's runtime changes: one snapshot, then keyed row changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, the entry does not
+    /// advertise `ployz.runtime.changes.v1`, or the stream cannot be opened.
+    pub async fn runtime_changes(&self) -> Result<RuntimeChanges, RpcError> {
+        let description = self
+            .require(RUNTIME_CHANGES_CAPABILITY, op::RuntimeChanges::PATH)
+            .await?;
+        let client = self.client()?;
+        let entry = MachineTarget::from(&description.machine_id);
+        let stream = tokio::select! {
+            biased;
+            () = self.inner.cancel.cancelled() => return Err(closed()),
+            stream = client.runtime_changes() => stream
+                .map_err(|error| name_refusal(error, op::RuntimeChanges::PATH, &entry))?,
+        };
+        Ok(RuntimeChanges {
+            cancel: self.inner.cancel.child_token(),
+            stream: Mutex::new(Some(stream)),
             refused: client.refusal(),
         })
     }
@@ -1746,6 +1783,55 @@ impl Watch {
     }
 
     /// End this Watch stream. The Client stays usable.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+        if let Ok(mut guard) = self.stream.try_lock() {
+            *guard = None;
+        }
+    }
+}
+
+impl RuntimeChanges {
+    /// The next message, or `None` once this stream was cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the stream fails or ends without
+    /// cancellation, or the client that opened it has ended.
+    pub async fn next(&self) -> Result<Option<ployz_core::RuntimeChange>, RpcError> {
+        let mut guard = self.stream.lock().await;
+        let Some(stream) = guard.as_mut() else {
+            return Ok(None);
+        };
+        let message = tokio::select! {
+            () = self.cancel.cancelled() => None,
+            message = stream.message() => Some(message),
+        };
+        if let Err(refused) = self.refused.check() {
+            *guard = None;
+            return Err(RpcError::from(refused));
+        }
+        let outcome = match message {
+            None => Ok(None),
+            Some(Ok(Some(payload))) => {
+                return payload
+                    .decode_json()
+                    .map(Some)
+                    .map_err(|error| error_chain::rpc_error(RpcErrorCode::Internal, &error));
+            }
+            Some(Ok(None)) => Err(RpcError::unavailable(
+                "Runtime changes ended; reconnect to resume",
+            )),
+            Some(Err(_)) if self.cancel.is_cancelled() => Ok(None),
+            Some(Err(status)) => Err(RpcError::from(ConnectError::Rpc(
+                TransportError::from_stream_status(status),
+            ))),
+        };
+        *guard = None;
+        outcome
+    }
+
+    /// End this stream. The Client stays usable.
     pub fn cancel(&self) {
         self.cancel.cancel();
         if let Ok(mut guard) = self.stream.try_lock() {

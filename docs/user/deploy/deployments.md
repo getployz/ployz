@@ -357,7 +357,9 @@ error: api has a staged change at api.startCommand that no person approved. --ye
 next: ployz deploy api
 ```
 
-Deploy those changes on a device first, answering y, or discard them.
+Deploy those changes on a device first, answering y, discard them, or run the deploy again with
+`--approve link`: it prints a link for a person to approve with their passkey, and waits for them.
+See [Wait for a person's yes](../cli/overview.md#wait-for-a-persons-yes).
 
 A deploy that stops while it signs or uploads, such as one that says `Nothing signed or
 deployed.`, sets back each image it saved over another image. It warns instead when it can't: for

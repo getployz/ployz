@@ -284,9 +284,8 @@ fn serialized_frame_redacts_certificate_material_and_dns_credentials() {
 fn a_row_the_tunnel_serves_reads_as_a_failure_carrying_the_sentence_and_no_backoff() {
     const SENTENCE: &str =
         "Cloudflare serves the certificate while every Server uses the Tunnel Door";
-    let observe = |row: &CertificateRow| {
-        super::redact_certificate(CertificateHost::parse("app.example.com").unwrap(), row)
-    };
+    let observe =
+        |row: &CertificateRow| row.observation(CertificateHost::parse("app.example.com").unwrap());
     let held = observe(&CertificateRow::default().with_error(SENTENCE));
     assert_eq!(held.status, CertificateAvailability::Failure);
     assert_eq!(held.last_error.as_deref(), Some(SENTENCE));

@@ -237,7 +237,7 @@ mod tests {
 
     const REFRESH: Duration = Duration::from_secs(30);
     const RETRY: Duration = Duration::from_secs(1);
-    const CHANGE: &[u8] = b"{\"change\":null}\n";
+    const CHANGE: &[u8] = b"{\"change\":[\"update\",1,[],1]}\n";
 
     fn quiet() -> Subscription {
         Subscription::streaming(stream::pending::<Result<Bytes, io::Error>>())

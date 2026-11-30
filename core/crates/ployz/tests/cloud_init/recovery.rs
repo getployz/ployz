@@ -136,7 +136,8 @@ fn refused_without_a_code(output: &std::process::Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stdout}\n{stderr}");
-    let result: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    let result: serde_json::Value =
+        serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap();
     assert_eq!(result.get("recoveryCode"), None, "{stdout}");
     let error = result
         .get("error")
@@ -208,7 +209,8 @@ async fn founding_without_a_terminal_or_the_opt_in_leaves_the_backup_for_rotate(
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stdout}\n{stderr}");
         if json {
-            let result: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+            let result: serde_json::Value =
+                serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap();
             assert_eq!(result.get("recoveryCode"), None, "{stdout}");
         } else {
             assert!(code_lines(&stdout).is_empty(), "{stdout}");
@@ -231,7 +233,8 @@ async fn json_show_recovery_code_carries_the_code() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");
-    let result: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    let result: serde_json::Value =
+        serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap();
     let code = result
         .get("recoveryCode")
         .and_then(serde_json::Value::as_str)

@@ -146,8 +146,9 @@ copy the install command again, or run sudo ployz key add LINE on this Server
 ```
 
 When `ployz server add` or `ployz device approve --join` reaches your cluster through Ployz
-Cloud, the CLI signs only for a cluster whose key you pinned with `ployz device pin`, and
-otherwise stops before it signs anything:
+Cloud, the CLI signs only for a cluster whose key you pinned with `ployz device pin`, or that
+this computer started with `ployz server add ssh://…`, and otherwise stops before it signs
+anything:
 
 ```text
 Server web-2 would join a Cluster this computer hasn't pinned, and the join was relayed through Ployz Cloud, which can't vouch for it. Pin your Cluster's key from one of its Servers, then add the Server again. Nothing was approved.
@@ -486,9 +487,12 @@ images from ghcr.io.
 
 - **Operating system updates stay with you.** Ployz doesn't install them.
 - **Already running Docker?** Ployz keeps it and its settings, if it's Docker 29.2 or newer
-  with buildx 0.18 or newer, the containerd image store turned on and live-restore on. Otherwise
-  setup stops before changing anything; see
+  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup stops
+  before changing anything; see
   [The install stops while checking Docker](../troubleshooting/servers.md#the-install-stops-while-checking-docker).
+  Ployz turns on Docker's live-restore, adding `"live-restore": true` to
+  `/etc/docker/daemon.json` beside your other settings and reloading Docker, so containers keep
+  running when Docker restarts or crashes. The reload doesn't stop running containers.
   Keep Docker's default iptables firewall. Ployz
   [keeps unsigned containers away from databases](../services/private-networking.md#who-can-reach-a-service-that-holds-a-volume)
   with rules in Docker's `DOCKER-USER` chain, so don't add your own iptables rules that accept

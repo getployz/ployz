@@ -107,6 +107,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 ),
         )
         .arg(crate::cli::reviewed_version().hide(true))
+        .arg(crate::cli::approve())
         .arg(crate::cli::approval())
         .arg(
             value("message", None)
@@ -356,11 +357,19 @@ pub(super) fn upload_and_ship(
     let id = DeploymentId::parse(mint())?;
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
+    let link = crate::cli::approves_by_link(matches);
     // An upload builds an image no Device can name before it exists.
     let device = match &listing {
         Some(_) => None,
-        None => approve::sign(matches, store, (&environment, &services), edits)
-            .map_err(|error| staged.unstage(store, error))?,
+        None => match approve::sign(matches, store, (&environment, &services), edits) {
+            // Unsigned, so Cloud makes a link a person approves and this waits on it.
+            Err(error) if link && wants_a_person(matches, &error) => None,
+            Err(error) if wants_a_person(matches, &error) => {
+                let error = error.hint(Hint::from(store.again().set("approve", "link")));
+                return Err(staged.unstage(store, error));
+            }
+            signed => signed.map_err(|error| staged.unstage(store, error))?,
+        },
     };
     // Under `--forget-older` every version this Device signed is marked to forget.
     let forgets: Vec<_> = if approve::flag(matches, "forget-older") {
@@ -382,11 +391,7 @@ pub(super) fn upload_and_ship(
             .upload(&id, dir, listing)
             .map_err(|error| staged.unstage(store, error))?;
     }
-    let approval = linked::Approval::of(
-        ui::json() || ui::unattended(),
-        detaches(matches),
-        approve::keyed(matches),
-    );
+    let approval = linked::Approval::of(link, ui::json() || ui::unattended(), detaches(matches));
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
@@ -422,6 +427,38 @@ pub(super) fn upload_and_ship(
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
+}
+
+/// Whether signing refused only for want of a person's yes, which a link a person approves
+/// gives instead. `--forget-older` needs this device's own signature, so no link stands in.
+fn wants_a_person(matches: &ArgMatches, error: &Error) -> bool {
+    error.report().code == RpcErrorCode::ConfirmationRequired
+        && !approve::flag(matches, "forget-older")
+}
+
+/// The plan event: the nodes `view`'s Deployment targets, as Cloud admitted it.
+fn stream_plan(view: &DeploymentView) {
+    let nodes: Vec<_> = view.nodes.iter().map(|node| &node.node).collect();
+    ui::event(
+        "plan",
+        serde_json::json!({
+            "deployment": view.deployment.id,
+            "environment": view.environment.to_string(),
+            "nodes": nodes,
+        }),
+    );
+}
+
+/// The event that says this command follows `deployment`.
+fn stream_started(deployment: &DeploymentSummary) {
+    ui::event(
+        "deployment",
+        serde_json::json!({
+            "state": "started",
+            "id": deployment.id,
+            "number": deployment.number,
+        }),
+    );
 }
 
 /// The `--image` edits a deploy staged, the edit that sets back each image it replaced,
@@ -693,6 +730,7 @@ pub(super) fn execute(
     events: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Result<Shipped, Error> {
     let hint = hint_for(matches, admitted);
+    stream_started(admitted);
     let (signal, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let mut runner = match store.local() {
         // Admission can end it at once, with nothing to run.
@@ -1118,6 +1156,7 @@ fn follow(
 ) -> Result<Followed, Error> {
     let wait_runtime = runtime()?;
     let mut last = None;
+    let mut planned = None;
     let mut followed: Option<Followed> = None;
     let mut id = admitted.id.clone();
     let mut tracked = admitted.clone();
@@ -1220,6 +1259,7 @@ fn follow(
             })?;
             match newer {
                 Some(Replacement::Follow(newer)) => {
+                    stream_started(&newer);
                     id = newer.id.clone();
                     tracked = newer;
                     last = None;
@@ -1236,6 +1276,10 @@ fn follow(
         let current = followed
             .as_ref()
             .expect("a successful read installed its view");
+        if planned.as_ref() != Some(&current.view.deployment.id) {
+            stream_plan(&current.view);
+            planned = Some(current.view.deployment.id.clone());
+        }
         tap(&current.view, &mut events, &mut last);
         if current.view.deployment.status != DeploymentStatus::Queued {
             unclaimed = None;

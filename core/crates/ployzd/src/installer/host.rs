@@ -18,6 +18,7 @@ use crate::{
 };
 use ployz_core::{
     DescribeContractRequest, MachineRpcClient, MachineVersion, NETWORK_CONFLICT_EXIT_STATUS, op,
+    probe_document::DockerFacts,
 };
 
 use super::assess::{docker_blocker, read_docker};
@@ -514,7 +515,7 @@ pub(super) fn write_file_atomically(
 pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
     // A retained Docker passed `verify_docker` before the install changed anything.
     if command_exists("dockerd") {
-        return Ok(());
+        return enable_live_restore(paths);
     }
     if os_release::read(&paths.os_release)?.is_amazon_linux() {
         write_file_atomically(
@@ -567,10 +568,82 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
     verify_docker()
 }
 
+/// Turns on live-restore in a retained Docker, keeping the rest of its daemon.json. Without
+/// it, a dockerd that crashes stops every container, and Docker counts that as a stop by hand,
+/// so an `unless-stopped` Service stays down when dockerd comes back. A reload applies it and
+/// keeps running containers up.
+fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
+    if !live_restore_off()? {
+        return Ok(());
+    }
+    let path = &paths.docker_config;
+    let mut config = match fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => serde_json::Map::new(),
+        Ok(text) => serde_json::from_str(&text).map_err(|error| {
+            refuse(
+                STAGE,
+                format!(
+                    "Docker's live-restore is off, and Ployz can't turn it on because {} isn't a JSON object ({error}). Fix the file, or add \"live-restore\": true to it and run sudo systemctl reload docker, then run this again.",
+                    path.display()
+                ),
+            )
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(source) => {
+            return Err(Error::Io {
+                stage: "read Docker configuration",
+                source,
+            });
+        }
+    };
+    config.insert("live-restore".into(), serde_json::Value::Bool(true));
+    let parent = path.parent().ok_or_else(|| {
+        Error::Verification(format!(
+            "Docker config path {} has no parent",
+            path.display()
+        ))
+    })?;
+    fs::create_dir_all(parent).map_err(|source| Error::Io {
+        stage: "create Docker configuration directory",
+        source,
+    })?;
+    write_file_atomically(
+        path,
+        &format!("{:#}\n", serde_json::Value::Object(config)),
+        "write Docker configuration",
+    )?;
+    systemctl("reload Docker", ["reload", "docker.service"])?;
+    if live_restore_off()? {
+        return Err(refuse(
+            STAGE,
+            format!(
+                "Ployz turned on live-restore in {}, but Docker still reports it off after a reload. Check sudo journalctl -u docker for why Docker refused it, fix that and run this again.",
+                path.display()
+            ),
+        ));
+    }
+    println!("Turned on Docker's live-restore");
+    Ok(())
+}
+
+fn live_restore_off() -> Result<bool, Error> {
+    let (docker, unread) = read_docker();
+    if let Some(error) = unread {
+        return Err(error);
+    }
+    Ok(matches!(
+        docker,
+        DockerFacts::Present {
+            live_restore: Some(false),
+            ..
+        }
+    ))
+}
+
 const STAGE: &str = "checking Docker";
 
-/// Refuses a Docker Ployz can't use: too old an Engine API or buildx, no containerd image
-/// store, or live-restore off. A Machine without Docker passes.
+/// Refuses a Docker Ployz can't use: too old an Engine API or buildx, or no containerd image
+/// store. A Machine without Docker passes.
 pub(super) fn verify_docker() -> Result<(), Error> {
     let (docker, unread) = read_docker();
     if let Some(error) = unread {
@@ -1019,11 +1092,12 @@ RestrictNamespaces=true
             buildx: "v0.18.0",
             driver_status: STORE,
             live_restore: false,
-            refusal: Some(super::super::assess::LIVE_RESTORE_OFF),
+            refusal: None,
         },
     ];
 
-    /// A retained Docker meets only the preflight; a fresh one is installed and then checked.
+    /// A retained Docker meets the preflight and gets live-restore turned on, keeping its other
+    /// settings; a fresh one is installed and then checked.
     #[tokio::test]
     async fn docker_contract() {
         use super::super::test_support::{
@@ -1037,7 +1111,10 @@ RestrictNamespaces=true
                 std::path::PathBuf::from(env::var_os("PLOYZ_INSTALLER_CONTRACT_ROOT").unwrap());
             let case = DOCKER_CASES.iter().find(|case| case.name == name).unwrap();
             let result = if case.retained {
-                verify_docker()
+                match verify_docker() {
+                    Ok(()) => install_docker(&InstallPaths::at(&root)).await,
+                    refused => refused,
+                }
             } else {
                 install_docker(&InstallPaths::at(&root)).await
             };
@@ -1067,11 +1144,13 @@ RestrictNamespaces=true
             .unwrap();
             if case.retained {
                 write_script(&commands.join("dockerd"), "exit 0");
+                fs::create_dir_all(root.join("docker")).unwrap();
+                fs::write(root.join("docker/daemon.json"), r#"{"log-level": "warn"}"#).unwrap();
             }
             write_script(
                 &commands.join("docker"),
                 &format!(
-                    "case \"$1\" in\nversion) [ \"$2 $3\" = '--format {{{{.Server.Version}}}} {{{{.Server.APIVersion}}}}' ] || exit 2; [ -n '{0}' ] || exit 1; echo '{0}' ;;\nbuildx) [ -n '{1}' ] || {{ echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; }}; echo 'github.com/docker/buildx {1} 0000000' ;;\ninfo) [ \"$2 $3\" = '-f {{{{.LiveRestoreEnabled}}}} {{{{.DriverStatus}}}}' ] || exit 2; echo '{3} {2}' ;;\nesac",
+                    "case \"$1\" in\nversion) [ \"$2 $3\" = '--format {{{{.Server.Version}}}} {{{{.Server.APIVersion}}}}' ] || exit 2; [ -n '{0}' ] || exit 1; echo '{0}' ;;\nbuildx) [ -n '{1}' ] || {{ echo \"docker: 'buildx' is not a docker command.\" >&2; exit 1; }}; echo 'github.com/docker/buildx {1} 0000000' ;;\ninfo) [ \"$2 $3\" = '-f {{{{.LiveRestoreEnabled}}}} {{{{.DriverStatus}}}}' ] || exit 2; live='{3}'; /bin/grep -q '\"live-restore\": true' \"$PLOYZ_INSTALLER_CONTRACT_ROOT/docker/daemon.json\" 2>/dev/null && live=true; echo \"$live {2}\" ;;\nesac",
                     case.server, case.buildx, case.driver_status, case.live_restore
                 ),
             );
@@ -1100,8 +1179,25 @@ RestrictNamespaces=true
             let daemon_config = fs::read_to_string(root.join("docker/daemon.json"));
             if case.retained {
                 assert_eq!(log("dnf"), "", "{name}");
-                assert_eq!(log("systemctl"), "", "{name}");
-                assert!(repo.is_err() && daemon_config.is_err(), "{name}");
+                assert!(repo.is_err(), "{name}");
+                let daemon_config: serde_json::Value =
+                    serde_json::from_str(&daemon_config.unwrap()).unwrap();
+                assert_eq!(
+                    daemon_config.get("log-level"),
+                    Some(&serde_json::json!("warn")),
+                    "{name}"
+                );
+                if case.live_restore || case.refusal.is_some() {
+                    assert_eq!(log("systemctl"), "", "{name}");
+                    assert_eq!(daemon_config.get("live-restore"), None, "{name}");
+                } else {
+                    assert_eq!(log("systemctl"), "reload docker.service\n", "{name}");
+                    assert_eq!(
+                        daemon_config.get("live-restore"),
+                        Some(&serde_json::Value::Bool(true)),
+                        "{name}"
+                    );
+                }
             } else {
                 // Docker's RHEL 9 repository, whatever Amazon Linux's own release is.
                 assert!(
