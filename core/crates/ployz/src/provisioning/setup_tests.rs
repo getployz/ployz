@@ -70,12 +70,8 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
     let matches = crate::cli::command()
         .try_get_matches_from(["ployz", "server", "add", destination])
         .unwrap();
-    let matches = matches
-        .subcommand_matches("server")
-        .unwrap()
-        .subcommand_matches("add")
-        .unwrap();
-    let mut remote = Remote::from_target(&crate::enrollment::plan::remote_target(matches)).unwrap();
+    let mut remote =
+        Remote::from_target(&crate::enrollment::plan::remote_target(&matches)).unwrap();
     let ssh = root.join("ssh");
     let scp = root.join("scp");
     write_executable(&ssh, ssh_script);
@@ -221,7 +217,7 @@ async fn ssh_setup_transfers_one_bootstrap() {
 printf 'ssh %s\n' "$*" >> '{log}'
 case "$*" in
   *' whoami') echo deploy ;;
-  *' sudo true') ;;
+  *' sudo -n true') ;;
   *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
   *'mkdir -m 700 -- '*) ;;
   *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;

@@ -200,6 +200,11 @@ check port 80 there.**
 - When another server answers the check, the domain points only at the servers that answered, and
   **Domain** says traffic skips the IPv6 ones.
 
+`ployz deploy` also checks each domain on port 80 from your computer. When your computer has no
+IPv6, it warns once for all of them: **100 domains (web-000.acme.ployz.app,
+web-001.acme.ployz.app, web-002.acme.ployz.app and 97 more) did not answer on port 80 from this
+computer, which has no IPv6. Check them from a network with IPv6.**
+
 Ployz can't confirm such a server takes traffic, so check it yourself from a network with IPv6:
 `curl -I http://web.<your domain>`. Open TCP port 80 and TCP and UDP port 443 for IPv6 in every
 firewall, as in [Port 80 is closed](#port-80-is-closed). To reach your apps from an IPv4-only

@@ -890,6 +890,9 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
                 .value_hint(ValueHint::FilePath)
                 .help("SSH private key for DESTINATION"),
         )
+        .arg(switch("accept-new-host-key", None).help(
+            "Trust DESTINATION's SSH host key if this computer has none for it; a changed key is still refused",
+        ))
         .arg(
             value("version", None)
                 .env(env::DAEMON_VERSION)

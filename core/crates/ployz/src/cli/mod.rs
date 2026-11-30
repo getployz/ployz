@@ -75,8 +75,8 @@ fn connection_args() -> [Arg; 4] {
             .global(true),
         value("ssh-timeout", None)
             .value_name("SECONDS")
-            .help("SSH setup timeout in seconds (provisioning: network connection only)")
-            .long_help("SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.")
+            .help("SSH setup timeout in seconds")
+            .long_help("SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.")
             .value_parser(clap::value_parser!(u32).range(1..))
             // A fresh SSH login to a distant Server takes 4–5s on its own (Bali → Sydney measured 4.1–4.7s).
             .default_value(crate::connect::DEFAULT_SSH_TIMEOUT.as_secs().to_string())
