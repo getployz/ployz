@@ -18,9 +18,9 @@ let collector = "";
 /** The Collector config exactly as compose ships it, with compose's `$$` escape resolved. */
 function shippedCollectorConfig() {
   const compose = readFileSync(join(process.cwd(), "self-host/compose.yml"), "utf8");
-  const block = /^ {2}observe-collector:\n {4}content: \|\n((?: {6}.*\n|\n)+)/m.exec(compose)?.[1];
+  const block = /^x-observe-collector-config: &observe-collector-config \|\n((?: {2}.*\n|\n)+)/m.exec(compose)?.[1];
   if (block === undefined) throw new Error("compose.yml has no observe-collector config");
-  return block.replace(/^ {6}/gm, "").replaceAll("$$", "$");
+  return block.replace(/^ {2}/gm, "").replaceAll("$$", "$");
 }
 
 type Row = Record<string, string | number>;
@@ -107,8 +107,8 @@ const forged = (body: string) => JSON.stringify({
   }],
 });
 
-async function post(body: string, headers: Record<string, string>) {
-  const response = await fetch(`${collector}/v1/logs`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+async function post(body: string, headers: Record<string, string>, signal: "logs" | "traces" = "logs") {
+  const response = await fetch(`${collector}/v1/${signal}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
   expect(response.status).toBe(200);
 }
 
@@ -126,6 +126,42 @@ it("files a record under the org Cloud stamped, never the one the sender claimed
   expect(await query("SELECT count() AS n FROM otel.otel_logs WHERE OrgId = 'victim-org'")).toEqual([{ n: 0 }]);
   expect(await query("SELECT count() AS n FROM otel.otel_logs WHERE has(mapValues(ResourceAttributes), 'victim-org') OR has(mapValues(LogAttributes), 'victim-org')")).toEqual([{ n: 0 }]);
   expect(await query("SELECT count() AS n FROM otel.otel_logs WHERE has(mapValues(ResourceAttributes), 'victim-machine') OR has(mapValues(LogAttributes), 'victim-machine')")).toEqual([{ n: 0 }]);
+}, 120_000);
+
+const forgedSpan = (name: string) => JSON.stringify({
+  resourceSpans: [{
+    resource: { attributes: [
+      { key: "service.name", value: { stringValue: "ployzd" } },
+      ...repeated("ployz.org", "victim-org"),
+      ...repeated("ployz.retention_days", "9999"),
+      ...repeated("ployz.machine", "victim-machine"),
+    ] },
+    scopeSpans: [{ spans: [{
+      traceId: "5b8efff798038103d269b633813fc60c",
+      spanId: "eee19b7ec3c1b174",
+      name,
+      kind: 1,
+      startTimeUnixNano: `${Date.now()}000000`,
+      endTimeUnixNano: `${Date.now() + 5}000000`,
+      attributes: [...repeated("ployz.org", "victim-org"), ...repeated("ployz.machine", "victim-machine")],
+    }] }],
+  }],
+});
+
+it("files a span under the org Cloud stamped, never the one the sender claimed", async () => {
+  await post(forgedSpan("unstamped"), {}, "traces");
+  await post(forgedSpan("stamped"), { "x-ployz-org": "real-org", "x-ployz-retention-days": "9999", "x-ployz-machine": "real-machine" }, "traces");
+  const rows = await until(async () => {
+    const found = await query("SELECT SpanName, OrgId, RetentionDays, ResourceAttributes['ployz.machine'] AS Machine FROM otel.otel_traces ORDER BY SpanName");
+    return found.length === 2 ? found : undefined;
+  });
+  expect(rows).toEqual([
+    { SpanName: "stamped", OrgId: "real-org", RetentionDays: 400, Machine: "real-machine" },
+    { SpanName: "unstamped", OrgId: "", RetentionDays: 30, Machine: "" },
+  ]);
+  expect(await query("SELECT count() AS n FROM otel.otel_traces WHERE has(mapValues(ResourceAttributes), 'victim-org') OR has(mapValues(SpanAttributes), 'victim-org')")).toEqual([{ n: 0 }]);
+  expect(await query("SELECT count() AS n FROM otel.otel_traces WHERE has(mapValues(ResourceAttributes), 'victim-machine') OR has(mapValues(SpanAttributes), 'victim-machine')")).toEqual([{ n: 0 }]);
+  expect(await query("SELECT OrgId FROM otel.otel_traces_trace_id_ts WHERE TraceId = '5b8efff798038103d269b633813fc60c' GROUP BY OrgId ORDER BY OrgId")).toEqual([{ OrgId: "" }, { OrgId: "real-org" }]);
 }, 120_000);
 
 it("keeps a batch it answered 200 through a ClickHouse outage and a Collector crash", async () => {

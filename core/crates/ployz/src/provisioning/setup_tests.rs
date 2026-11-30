@@ -33,7 +33,7 @@ fn release_fixture(root: &Path, log: &Path, status: u8) -> PathBuf {
     write_executable(
         &payload.join("ployzd"),
         &format!(
-            "#!/bin/sh\nif [ \"${{1:-}}\" = version ]; then printf '%s\\n' '{VERSION}'; else printf '%s\\n' \"$*\" >> '{}'; exit {status}; fi\n",
+            "#!/bin/sh\nif [ \"${{1:-}}\" = version ]; then printf '%s\\n' '{VERSION}'; else printf '%s%s\\n' \"$*\" \"${{PLOYZ_RELEASE_DIR:+ release-dir=$PLOYZ_RELEASE_DIR}}\" >> '{}'; exit {status}; fi\n",
             log.display()
         ),
     );
@@ -62,7 +62,9 @@ fn release_fixture(root: &Path, log: &Path, status: u8) -> PathBuf {
 }
 
 async fn bootstrap(release: &Path) -> Result<Bootstrap, ProvisionError> {
-    Bootstrap::from_release_dir(release, env::consts::ARCH).await
+    Release::from_release_dir(release, env::consts::ARCH)?
+        .download()
+        .await
 }
 
 /// A remote whose `ssh` runs `ssh_script` and whose `scp` logs and succeeds.
@@ -90,9 +92,9 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
 
 async fn run_remote(remote: &Remote, release: &Path) -> Result<(), ProvisionError> {
     let host = remote.preflight().await?;
-    let bootstrap = Bootstrap::from_release_dir(release, &host.architecture).await?;
+    let release = Release::from_release_dir(release, &host.architecture)?;
     remote
-        .install_bootstrap(&host, &bootstrap, VERSION, &StoragePreparation::None)
+        .install_release(&host, &release, VERSION, &StoragePreparation::None)
         .await
 }
 
@@ -134,10 +136,13 @@ async fn local_setup_runs_the_verified_bootstrap_installer() {
         "{error}"
     );
     let log = fs::read_to_string(log).unwrap();
-    assert_eq!(
-        log.trim(),
-        format!("install --version {VERSION} --storage none")
-    );
+    let release_dir = log
+        .trim()
+        .strip_prefix(&format!(
+            "install --version {VERSION} --storage none release-dir="
+        ))
+        .expect(&log);
+    assert!(!Path::new(release_dir).exists(), "{log}");
 }
 
 #[tokio::test]
@@ -203,8 +208,126 @@ async fn unsigned_bootstrap_is_rejected_before_execution() {
     assert!(!log.exists(), "unsigned bootstrap executed");
 }
 
+/// A fake ssh that runs the stage and fetch commands here for real, as the host would.
+fn fetching_host(log: &Path) -> String {
+    format!(
+        r#"#!/bin/sh
+printf 'ssh %s\n' "$*" >> '{log}'
+for last; do :; done
+case "$*" in
+  *' whoami') echo root ;;
+  *'uname -s; uname -m') printf 'Linux\n{arch}\n' ;;
+  *'mkdir -m 700 -- '*|*'curl '*) exec sh -c "$last" ;;
+  *'chmod 700 '*' version') printf '%s\n' '{VERSION}' ;;
+  *" 'install' "*) ;;
+  *'rm -rf -- '*) ;;
+  *' -O exit '*) ;;
+  *) echo "unexpected ssh invocation: $*" >&2; exit 24 ;;
+esac
+"#,
+        log = log.display(),
+        arch = env::consts::ARCH,
+    )
+}
+
+/// Check that `stage` holds a release the installer can install from without downloading:
+/// signed checksums and the archive they vouch for.
+fn assert_staged_release(stage: &Path) {
+    let release = Release::from_release_dir(stage, env::consts::ARCH).unwrap();
+    let archive = fs::read(stage.join(daemon_archive())).unwrap();
+    assert_eq!(hex::encode(Sha256::digest(archive)), release.sha256());
+}
+
+/// The stage directory the setup made, from its log.
+fn stage_directory(log: &str) -> PathBuf {
+    let start = log.find("/tmp/ployz-bootstrap-").expect(log);
+    PathBuf::from(
+        log[start..]
+            .split(|c: char| c == '\'' || c.is_whitespace())
+            .next()
+            .unwrap(),
+    )
+}
+
 #[tokio::test]
-async fn ssh_setup_transfers_one_bootstrap() {
+async fn the_host_downloads_the_release_itself_and_nothing_is_sent() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+
+    run_remote(&remote, &release).await.unwrap();
+
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(!log.contains("scp "), "{log}");
+    let stage = stage_directory(&log);
+    let staged = stage.join("ployzd").exists();
+    let release = std::panic::catch_unwind(|| assert_staged_release(&stage));
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(staged, "{log}");
+    assert!(release.is_ok(), "{log}");
+    assert!(
+        log.contains(&format!("env 'PLOYZ_RELEASE_DIR={}' ", stage.display())),
+        "{log}"
+    );
+}
+
+/// The stage holds only this CLI's release, so a channel or another version is downloaded by
+/// the installer, as before.
+#[tokio::test]
+async fn another_version_is_installed_from_the_mirrors_not_the_stage() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+    let host = remote.preflight().await.unwrap();
+    let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
+
+    remote
+        .install_release(&host, &verified, "stable", &StoragePreparation::None)
+        .await
+        .unwrap();
+
+    let log = fs::read_to_string(&log).unwrap();
+    let stage = stage_directory(&log);
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(
+        log.contains("'install' '--version' 'stable' '--storage' 'none'\n"),
+        "{log}"
+    );
+    assert!(!log.contains("PLOYZ_RELEASE_DIR"), "{log}");
+}
+
+/// The host runs only an archive whose sha256 is the one the signed checksums give.
+#[tokio::test]
+async fn an_archive_that_does_not_match_the_signed_checksum_never_runs_on_the_host() {
+    let fixture = tempfile::tempdir().unwrap();
+    let log = fixture.path().join("commands.log");
+    let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
+    let remote = remote(fixture.path(), "root@host", &log, &fetching_host(&log));
+    let host = remote.preflight().await.unwrap();
+    let verified = Release::from_release_dir(&release, &host.architecture).unwrap();
+    fs::write(release.join(daemon_archive()), b"swapped").unwrap();
+
+    let error = remote
+        .install_release(&host, &verified, VERSION, &StoragePreparation::None)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::BootstrapVerification(_)),
+        "{error:?}"
+    );
+    let log = fs::read_to_string(&log).unwrap();
+    let stage = stage_directory(&log);
+    let staged = stage.join("ployzd").exists();
+    fs::remove_dir_all(&stage).unwrap();
+    assert!(!staged, "{log}");
+    assert!(!log.contains("'install' '--version'"), "{log}");
+}
+
+#[tokio::test]
+async fn ssh_setup_transfers_one_bootstrap_when_the_host_cannot_download_it() {
     let fixture = tempfile::tempdir().unwrap();
     let log = fixture.path().join("commands.log");
     let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
@@ -243,7 +366,11 @@ esac
         panic!("expected one transfer: {setup_log}");
     };
     assert!(
-        transfer.contains("/ployzd deploy@[2001:db8::1]:/tmp/ployz-bootstrap-"),
+        transfer.contains("/ployzd ")
+            && transfer.contains(&format!(
+                "/{} deploy@[2001:db8::1]:/tmp/ployz-bootstrap-",
+                daemon_archive()
+            )),
         "{setup_log}"
     );
     assert!(!setup_log.contains(" -P 1 "), "{setup_log}");
@@ -252,6 +379,10 @@ esac
             "'install' '--version' '{VERSION}' '--storage' 'none' '--group-user' 'deploy'"
         ))
         .expect(&setup_log);
+    assert!(
+        setup_log.contains("sudo env 'PLOYZ_RELEASE_DIR=/tmp/ployz-bootstrap-"),
+        "{setup_log}"
+    );
     let cleanup = setup_log.find("rm -rf --").expect(&setup_log);
     let close = setup_log
         .find(" -O exit deploy@2001:db8::1")

@@ -32,6 +32,7 @@ import { Route as DotwellKnownOauthProtectedResourceIndexRouteImport } from './r
 import { Route as DotwellKnownOauthProtectedResourceMcpRouteImport } from './routes/[.]well-known/oauth-protected-resource/mcp'
 import { Route as ProtectedCloudIndexRouteImport } from './routes/_protected/cloud/index'
 import { Route as ProtectedCloudOrganizationSlugRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/route'
+import { Route as ProtectedCloudPasskeyRouteImport } from './routes/_protected/cloud/passkey'
 import { Route as ApiAgentSignupRouteImport } from './routes/api/agent/signup'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBuildsCheckInRouteImport } from './routes/api/builds/check-in'
@@ -76,12 +77,14 @@ import { Route as ProtectedCloudOrganizationSlugProjectNewRouteImport } from './
 import { Route as ProtectedCloudOrganizationSlugApproveProposalIdRouteImport } from './routes/_protected/cloud/$organizationSlug/approve.$proposalId'
 import { Route as ApiMachinesOtlpV1LogsRouteImport } from './routes/api/machines/otlp/v1/logs'
 import { Route as ApiMachinesOtlpV1MetricsRouteImport } from './routes/api/machines/otlp/v1/metrics'
+import { Route as ApiMachinesOtlpV1TracesRouteImport } from './routes/api/machines/otlp/v1/traces'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126IndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/index'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126AccountRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/account'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ActivityRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/activity'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126BillingRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/billing'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126IntegrationsRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/integrations'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126SettingsRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/settings'
+import { Route as ProtectedCloudOrganizationSlugOrgChar126SetupRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/setup'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/index'
 import { Route as ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/route'
 import { Route as ProtectedCloudOrganizationSlugOrgChar126ServersIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/~/servers/index'
@@ -223,6 +226,11 @@ const ProtectedCloudOrganizationSlugRouteRoute =
     path: '/$organizationSlug',
     getParentRoute: () => ProtectedCloudRouteRoute,
   } as any)
+const ProtectedCloudPasskeyRoute = ProtectedCloudPasskeyRouteImport.update({
+  id: '/passkey',
+  path: '/passkey',
+  getParentRoute: () => ProtectedCloudRouteRoute,
+} as any)
 const ApiAgentSignupRoute = ApiAgentSignupRouteImport.update({
   id: '/api/agent/signup',
   path: '/api/agent/signup',
@@ -454,6 +462,11 @@ const ApiMachinesOtlpV1MetricsRoute =
     path: '/api/machines/otlp/v1/metrics',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiMachinesOtlpV1TracesRoute = ApiMachinesOtlpV1TracesRouteImport.update({
+  id: '/api/machines/otlp/v1/traces',
+  path: '/api/machines/otlp/v1/traces',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProtectedCloudOrganizationSlugOrgChar126IndexRoute =
   ProtectedCloudOrganizationSlugOrgChar126IndexRouteImport.update({
     id: '/~/',
@@ -488,6 +501,12 @@ const ProtectedCloudOrganizationSlugOrgChar126SettingsRoute =
   ProtectedCloudOrganizationSlugOrgChar126SettingsRouteImport.update({
     id: '/~/settings',
     path: '/~/settings',
+    getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
+  } as any)
+const ProtectedCloudOrganizationSlugOrgChar126SetupRoute =
+  ProtectedCloudOrganizationSlugOrgChar126SetupRouteImport.update({
+    id: '/~/setup',
+    path: '/~/setup',
     getParentRoute: () => ProtectedCloudOrganizationSlugOrgRouteRoute,
   } as any)
 const ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute =
@@ -699,6 +718,7 @@ export interface FileRoutesByFullPath {
   '/invite/$token': typeof InviteTokenRoute
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
+  '/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
@@ -744,12 +764,14 @@ export interface FileRoutesByFullPath {
   '/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
+  '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren
   '/cloud/$organizationSlug/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/cloud/$organizationSlug/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
   '/cloud/$organizationSlug/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
   '/cloud/$organizationSlug/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/cloud/$organizationSlug/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
+  '/cloud/$organizationSlug/~/setup': typeof ProtectedCloudOrganizationSlugOrgChar126SetupRoute
   '/cloud/$organizationSlug/~/': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/cloud/$organizationSlug/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugDeploymentsRouteRouteWithChildren
@@ -789,6 +811,7 @@ export interface FileRoutesByTo {
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
+  '/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
@@ -833,12 +856,14 @@ export interface FileRoutesByTo {
   '/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
+  '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
   '/cloud/$organizationSlug/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasIndexRoute
   '/cloud/$organizationSlug/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/cloud/$organizationSlug/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
   '/cloud/$organizationSlug/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
   '/cloud/$organizationSlug/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/cloud/$organizationSlug/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
+  '/cloud/$organizationSlug/~/setup': typeof ProtectedCloudOrganizationSlugOrgChar126SetupRoute
   '/cloud/$organizationSlug/~': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/cloud/$organizationSlug/$projectSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/cloud/$organizationSlug/~/servers/$serverId': typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
@@ -881,6 +906,7 @@ export interface FileRoutesById {
   '/invite/$token': typeof InviteTokenRoute
   '/_protected/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
+  '/_protected/cloud/passkey': typeof ProtectedCloudPasskeyRoute
   '/api/agent/signup': typeof ApiAgentSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
@@ -928,12 +954,14 @@ export interface FileRoutesById {
   '/_protected/cloud/$organizationSlug/approve/$proposalId': typeof ProtectedCloudOrganizationSlugApproveProposalIdRoute
   '/api/machines/otlp/v1/logs': typeof ApiMachinesOtlpV1LogsRoute
   '/api/machines/otlp/v1/metrics': typeof ApiMachinesOtlpV1MetricsRoute
+  '/api/machines/otlp/v1/traces': typeof ApiMachinesOtlpV1TracesRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugRouteRouteWithChildren
   '/_protected/cloud/$organizationSlug/_org/~/account': typeof ProtectedCloudOrganizationSlugOrgChar126AccountRoute
   '/_protected/cloud/$organizationSlug/_org/~/activity': typeof ProtectedCloudOrganizationSlugOrgChar126ActivityRoute
   '/_protected/cloud/$organizationSlug/_org/~/billing': typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
   '/_protected/cloud/$organizationSlug/_org/~/integrations': typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   '/_protected/cloud/$organizationSlug/_org/~/settings': typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
+  '/_protected/cloud/$organizationSlug/_org/~/setup': typeof ProtectedCloudOrganizationSlugOrgChar126SetupRoute
   '/_protected/cloud/$organizationSlug/_org/~/': typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/': typeof ProtectedCloudOrganizationSlugProjectProjectSlugIndexRoute
   '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas': typeof ProtectedCloudOrganizationSlugProjectProjectSlugEnvironmentSlugCanvasRouteRouteWithChildren
@@ -978,6 +1006,7 @@ export interface FileRouteTypes {
     | '/invite/$token'
     | '/cloud/$organizationSlug'
     | '/.well-known/oauth-protected-resource/mcp'
+    | '/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/builds/check-in'
@@ -1023,12 +1052,14 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
+    | '/api/machines/otlp/v1/traces'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug'
     | '/cloud/$organizationSlug/~/account'
     | '/cloud/$organizationSlug/~/activity'
     | '/cloud/$organizationSlug/~/billing'
     | '/cloud/$organizationSlug/~/integrations'
     | '/cloud/$organizationSlug/~/settings'
+    | '/cloud/$organizationSlug/~/setup'
     | '/cloud/$organizationSlug/~/'
     | '/cloud/$organizationSlug/$projectSlug/'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug/deployments'
@@ -1068,6 +1099,7 @@ export interface FileRouteTypes {
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/.well-known/oauth-protected-resource/mcp'
+    | '/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/builds/check-in'
@@ -1112,12 +1144,14 @@ export interface FileRouteTypes {
     | '/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
+    | '/api/machines/otlp/v1/traces'
     | '/cloud/$organizationSlug/$projectSlug/$environmentSlug'
     | '/cloud/$organizationSlug/~/account'
     | '/cloud/$organizationSlug/~/activity'
     | '/cloud/$organizationSlug/~/billing'
     | '/cloud/$organizationSlug/~/integrations'
     | '/cloud/$organizationSlug/~/settings'
+    | '/cloud/$organizationSlug/~/setup'
     | '/cloud/$organizationSlug/~'
     | '/cloud/$organizationSlug/$projectSlug'
     | '/cloud/$organizationSlug/~/servers/$serverId'
@@ -1159,6 +1193,7 @@ export interface FileRouteTypes {
     | '/invite/$token'
     | '/_protected/cloud/$organizationSlug'
     | '/.well-known/oauth-protected-resource/mcp'
+    | '/_protected/cloud/passkey'
     | '/api/agent/signup'
     | '/api/auth/$'
     | '/api/builds/check-in'
@@ -1206,12 +1241,14 @@ export interface FileRouteTypes {
     | '/_protected/cloud/$organizationSlug/approve/$proposalId'
     | '/api/machines/otlp/v1/logs'
     | '/api/machines/otlp/v1/metrics'
+    | '/api/machines/otlp/v1/traces'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug'
     | '/_protected/cloud/$organizationSlug/_org/~/account'
     | '/_protected/cloud/$organizationSlug/_org/~/activity'
     | '/_protected/cloud/$organizationSlug/_org/~/billing'
     | '/_protected/cloud/$organizationSlug/_org/~/integrations'
     | '/_protected/cloud/$organizationSlug/_org/~/settings'
+    | '/_protected/cloud/$organizationSlug/_org/~/setup'
     | '/_protected/cloud/$organizationSlug/_org/~/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/'
     | '/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas'
@@ -1292,6 +1329,7 @@ export interface RootRouteChildren {
   ApiMachinesMachineAnalyticsSaltsRoute: typeof ApiMachinesMachineAnalyticsSaltsRoute
   ApiMachinesOtlpV1LogsRoute: typeof ApiMachinesOtlpV1LogsRoute
   ApiMachinesOtlpV1MetricsRoute: typeof ApiMachinesOtlpV1MetricsRoute
+  ApiMachinesOtlpV1TracesRoute: typeof ApiMachinesOtlpV1TracesRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1455,6 +1493,13 @@ declare module '@tanstack/react-router' {
       path: '/$organizationSlug'
       fullPath: '/cloud/$organizationSlug'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugRouteRouteImport
+      parentRoute: typeof ProtectedCloudRouteRoute
+    }
+    '/_protected/cloud/passkey': {
+      id: '/_protected/cloud/passkey'
+      path: '/passkey'
+      fullPath: '/cloud/passkey'
+      preLoaderRoute: typeof ProtectedCloudPasskeyRouteImport
       parentRoute: typeof ProtectedCloudRouteRoute
     }
     '/api/agent/signup': {
@@ -1765,6 +1810,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMachinesOtlpV1MetricsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/machines/otlp/v1/traces': {
+      id: '/api/machines/otlp/v1/traces'
+      path: '/api/machines/otlp/v1/traces'
+      fullPath: '/api/machines/otlp/v1/traces'
+      preLoaderRoute: typeof ApiMachinesOtlpV1TracesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_protected/cloud/$organizationSlug/_org/~/': {
       id: '/_protected/cloud/$organizationSlug/_org/~/'
       path: '/~'
@@ -1805,6 +1857,13 @@ declare module '@tanstack/react-router' {
       path: '/~/settings'
       fullPath: '/cloud/$organizationSlug/~/settings'
       preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRouteImport
+      parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
+    }
+    '/_protected/cloud/$organizationSlug/_org/~/setup': {
+      id: '/_protected/cloud/$organizationSlug/_org/~/setup'
+      path: '/~/setup'
+      fullPath: '/cloud/$organizationSlug/~/setup'
+      preLoaderRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SetupRouteImport
       parentRoute: typeof ProtectedCloudOrganizationSlugOrgRouteRoute
     }
     '/_protected/cloud/$organizationSlug/_project/$projectSlug/': {
@@ -1970,6 +2029,7 @@ interface ProtectedCloudOrganizationSlugOrgRouteRouteChildren {
   ProtectedCloudOrganizationSlugOrgChar126BillingRoute: typeof ProtectedCloudOrganizationSlugOrgChar126BillingRoute
   ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute
   ProtectedCloudOrganizationSlugOrgChar126SettingsRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SettingsRoute
+  ProtectedCloudOrganizationSlugOrgChar126SetupRoute: typeof ProtectedCloudOrganizationSlugOrgChar126SetupRoute
   ProtectedCloudOrganizationSlugOrgChar126IndexRoute: typeof ProtectedCloudOrganizationSlugOrgChar126IndexRoute
   ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute
   ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute: typeof ProtectedCloudOrganizationSlugOrgChar126ServersIndexRoute
@@ -1987,6 +2047,8 @@ const ProtectedCloudOrganizationSlugOrgRouteRouteChildren: ProtectedCloudOrganiz
       ProtectedCloudOrganizationSlugOrgChar126IntegrationsRoute,
     ProtectedCloudOrganizationSlugOrgChar126SettingsRoute:
       ProtectedCloudOrganizationSlugOrgChar126SettingsRoute,
+    ProtectedCloudOrganizationSlugOrgChar126SetupRoute:
+      ProtectedCloudOrganizationSlugOrgChar126SetupRoute,
     ProtectedCloudOrganizationSlugOrgChar126IndexRoute:
       ProtectedCloudOrganizationSlugOrgChar126IndexRoute,
     ProtectedCloudOrganizationSlugOrgChar126ServersServerIdRoute:
@@ -2152,6 +2214,7 @@ const ProtectedCloudOrganizationSlugRouteRouteWithChildren =
 
 interface ProtectedCloudRouteRouteChildren {
   ProtectedCloudOrganizationSlugRouteRoute: typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
+  ProtectedCloudPasskeyRoute: typeof ProtectedCloudPasskeyRoute
   ProtectedCloudIndexRoute: typeof ProtectedCloudIndexRoute
   ProtectedCloudAccountIndexRoute: typeof ProtectedCloudAccountIndexRoute
 }
@@ -2159,6 +2222,7 @@ interface ProtectedCloudRouteRouteChildren {
 const ProtectedCloudRouteRouteChildren: ProtectedCloudRouteRouteChildren = {
   ProtectedCloudOrganizationSlugRouteRoute:
     ProtectedCloudOrganizationSlugRouteRouteWithChildren,
+  ProtectedCloudPasskeyRoute: ProtectedCloudPasskeyRoute,
   ProtectedCloudIndexRoute: ProtectedCloudIndexRoute,
   ProtectedCloudAccountIndexRoute: ProtectedCloudAccountIndexRoute,
 }
@@ -2252,6 +2316,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMachinesMachineAnalyticsSaltsRoute: ApiMachinesMachineAnalyticsSaltsRoute,
   ApiMachinesOtlpV1LogsRoute: ApiMachinesOtlpV1LogsRoute,
   ApiMachinesOtlpV1MetricsRoute: ApiMachinesOtlpV1MetricsRoute,
+  ApiMachinesOtlpV1TracesRoute: ApiMachinesOtlpV1TracesRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use super::{
     Error, MachineView, MachinesSnapshot, ReplicatedStore,
@@ -14,6 +15,7 @@ use crate::sealing_key::KeyFile;
 pub struct LiveRuntime {
     running_builds: tokio::sync::watch::Receiver<u32>,
     pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+    storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
 }
 
 impl LiveRuntime {
@@ -21,10 +23,12 @@ impl LiveRuntime {
     pub fn new(
         running_builds: tokio::sync::watch::Receiver<u32>,
         pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+        storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     ) -> Self {
         Self {
             running_builds,
             pool_committable_bytes,
+            storage,
         }
     }
 
@@ -33,6 +37,7 @@ impl LiveRuntime {
         Self::new(
             tokio::sync::watch::channel(0).1,
             tokio::sync::watch::channel(None).1,
+            tokio::sync::watch::channel(None).1,
         )
     }
 
@@ -40,6 +45,7 @@ impl LiveRuntime {
         RuntimeOverlay {
             running_builds: *self.running_builds.borrow_and_update(),
             pool_committable_bytes: *self.pool_committable_bytes.borrow_and_update(),
+            storage: *self.storage.borrow_and_update(),
             sealing,
         }
     }
@@ -48,6 +54,7 @@ impl LiveRuntime {
         RuntimeOverlay {
             running_builds: *self.running_builds.borrow(),
             pool_committable_bytes: *self.pool_committable_bytes.borrow(),
+            storage: *self.storage.borrow(),
             sealing,
         }
     }
@@ -57,6 +64,7 @@ impl LiveRuntime {
         tokio::select! {
             Ok(()) = self.running_builds.changed() => {}
             Ok(()) = self.pool_committable_bytes.changed() => {}
+            Ok(()) = self.storage.changed() => {}
             else => std::future::pending().await,
         }
     }
@@ -118,9 +126,21 @@ pub async fn run_machine_publisher(
             | LocalMachineBody::Participating { .. }
             | LocalMachineBody::Resetting { .. } => None,
         };
+        if target.is_none() {
+            crate::trace::forget_join_trace(local.data_dir());
+        }
         if let Some(target) = target {
+            let join = crate::trace::join(local.data_dir());
+            let step = |name: &'static str| tracing::info_span!(target: crate::trace::TARGET, parent: &join, "join", otel.name = name);
+            let catch_up = tracing::info_span!(
+                target: crate::trace::TARGET,
+                parent: &join,
+                "join",
+                otel.name = "join.catch_up",
+                ployz.bootstrap = local.record().bootstrap().len(),
+            );
             tokio::select! {
-                result = wait_for_catch_up(replicated, &target) => {
+                result = wait_for_catch_up(replicated, &target).instrument(catch_up) => {
                     result.map_err(io::Error::other)?;
                 }
                 () = shutdown.cancelled() => {
@@ -139,7 +159,7 @@ pub async fn run_machine_publisher(
                 )
             });
             tokio::select! {
-                result = restricted => {
+                result = restricted.instrument(step("join.restrictions")) => {
                     if result.is_err() {
                         return Ok(());
                     }
@@ -148,11 +168,18 @@ pub async fn run_machine_publisher(
                     return Ok(());
                 }
             }
-            let publication = replicated.machine_publication().await;
-            let completed = publication
-                .complete_catch_up(&local)
-                .await
-                .map_err(io::Error::other)?;
+            let completed = async {
+                replicated
+                    .machine_publication()
+                    .await
+                    .complete_catch_up(&local)
+                    .await
+            }
+            .instrument(step("join.complete"))
+            .await
+            .map_err(io::Error::other)?;
+            drop(join);
+            crate::trace::forget_join_trace(local.data_dir());
             if completed {
                 // Join already restarted into Joining. The published Participating
                 // record starts DNS/ingress in-process; another process restart

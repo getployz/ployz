@@ -83,6 +83,9 @@ pub(crate) fn request(
     let mut request = client()?
         .request(method, url)
         .bearer_auth(credential.bearer());
+    if let Some(parent) = crate::trace::traceparent() {
+        request = request.header("traceparent", parent);
+    }
     if let Some(body) = body {
         request = request.json(body);
     }

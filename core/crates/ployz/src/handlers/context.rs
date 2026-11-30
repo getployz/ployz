@@ -152,10 +152,12 @@ pub(super) fn select(matches: &ArgMatches) -> Result<(), Error> {
                 "Select a context",
                 &choices,
                 current.unwrap_or(0),
-                || {
-                    Error::usage("Choosing a context needs a terminal; name one instead.")
-                        .hint(Rerun::again(matches).placeholder("context-name", "CONTEXT"))
-                        .hint(Hint::valid(names.iter().map(|name| name.as_str())))
+                |why| {
+                    Error::usage(format!(
+                        "Ployz can't ask which context, as {why}. Name one instead."
+                    ))
+                    .hint(Rerun::again(matches).placeholder("context-name", "CONTEXT"))
+                    .hint(Hint::valid(names.iter().map(|name| name.as_str())))
                 },
                 "Cancelled. The current context is unchanged.",
             )?;

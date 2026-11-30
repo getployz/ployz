@@ -9,9 +9,13 @@ export const MAX_OFFERED_INSTALLATIONS = 300;
 /** The longest signed offer the settings URL and the accept call take. */
 export const OFFER_MAX_LENGTH = 8192;
 
+/** The pages a connect can land back on. */
+export type ConnectReturn = "settings" | "setup";
+
 /** Starts a connect. `existing` links installations the user already has instead of installing the app again. */
-export function githubConnectHref(organizationSlug: string, existing: boolean) {
+export function githubConnectHref(organizationSlug: string, existing: boolean, returnTo: ConnectReturn = "settings") {
   const params = new URLSearchParams({ organization: organizationSlug });
   if (existing) params.set("existing", "1");
+  if (returnTo !== "settings") params.set("return", returnTo);
   return `/api/github/connect?${params.toString()}`;
 }

@@ -6,7 +6,7 @@ use ployz::deploy::{DeployIntent, PlanOptions};
 use ployz_core::{
     CapabilityName, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, DeployOperation,
     DeployOutcome, ExecutionError, FailedOperation, MachineAction, MachineId, Namespace,
-    PROTOCOL_MAJOR, RequestedServiceSpec, RpcError, RpcErrorCode,
+    PROTOCOL_MAJOR, READ_ROUTES_BATCH_CAPABILITY, RequestedServiceSpec, RpcError, RpcErrorCode,
 };
 use tokio::time::timeout;
 
@@ -501,9 +501,9 @@ pub(super) fn advertised_description() -> ContractDescription {
         machine_id: MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
         protocol_major: PROTOCOL_MAJOR,
         daemon_version: "do-not-branch-on-me".into(),
-        capabilities: [CapabilityName::parse(DESCRIBE_CONTRACT_CAPABILITY)
-            .expect("catalogued capability names are valid")]
-        .into(),
+        capabilities: [DESCRIBE_CONTRACT_CAPABILITY, READ_ROUTES_BATCH_CAPABILITY]
+            .map(|name| CapabilityName::parse(name).expect("catalogued capability names are valid"))
+            .into(),
         sealing: None,
     }
 }

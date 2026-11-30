@@ -13,27 +13,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("keeps the setup form through Escape while setup runs, and shows why it failed there", async () => {
-  vi.spyOn(ingress, "useClusterIngress").mockReturnValue(asTestDouble<ReturnType<typeof ingress.useClusterIngress>>()({ setup: null, change: null, foundedClosed: false }));
+it("keeps the Cloudflare dialog through Escape while setup runs on the servers, and shows why it failed there", async () => {
+  vi.spyOn(ingress, "useClusterIngress").mockReturnValue(asTestDouble<ReturnType<typeof ingress.useClusterIngress>>()({ setup: null, change: null, foundedClosed: false, hasFirstServer: true }));
   vi.spyOn(members, "useMemberGate").mockReturnValue({ allowed: true, reason: undefined });
-  let answerZones = (_zones: string[]) => {};
+  vi.spyOn(doors, "listCloudflareZonesServerFn").mockResolvedValue({ zones: ["example.com"] });
   let refuseSetUp = (_error: Error) => {};
-  vi.spyOn(doors, "listCloudflareZonesServerFn").mockImplementation(() => new Promise((resolve) => { answerZones = (zones) => resolve({ zones }); }));
   vi.spyOn(doors, "setUpCloudflareServerFn").mockImplementation(() => new Promise((_, reject) => { refuseSetUp = reject; }));
   render(<QueryClientProvider client={new QueryClient()}><WebTrafficSection organizationSlug="acme" /></QueryClientProvider>);
 
   fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-  fireEvent.change(screen.getByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
-  await act(async () => { fireEvent.submit(screen.getByLabelText("Cloudflare API token").closest("form") as HTMLFormElement); });
-  await act(async () => { answerZones(["example.com"]); });
-  expect(screen.getByLabelText<HTMLInputElement>("Zone").value).toBe("example.com");
+  fireEvent.change(await screen.findByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Find zones" }));
+  expect((await screen.findByLabelText<HTMLInputElement>("Zone")).value).toBe("example.com");
 
-  await act(async () => { fireEvent.submit(screen.getByLabelText("Zone").closest("form") as HTMLFormElement); });
-  // The Zone input keeps focus while setup runs, so Escape reaches the form.
+  fireEvent.click(screen.getByRole("button", { name: "Set up" }));
   fireEvent.keyDown(screen.getByLabelText("Zone"), { key: "Escape" });
   await act(async () => { refuseSetUp(new Error("Cloudflare refused the token.")); });
   expect(screen.getByRole("alert").textContent).toBe("Cloudflare refused the token.");
-
-  fireEvent.keyDown(screen.getByLabelText("Zone"), { key: "Escape" });
-  expect(screen.queryByLabelText("Cloudflare API token")).toBeNull();
+  expect(screen.getByLabelText("Cloudflare API token")).toBeTruthy();
 });

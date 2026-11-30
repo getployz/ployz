@@ -20,17 +20,115 @@ x-app: &app
     OBSERVE_CLICKHOUSE_URL: ${CLICKHOUSE_PASSWORD:+http://clickhouse:8123}
     CLICKHOUSE_USER: otel
     CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-  depends_on:
-    postgres:
-      condition: service_healthy
-    inngest:
-      condition: service_started
+
+
+# Cloud stamps tenancy: the web service sets x-ployz-org and x-ployz-machine from the verified Machine token and
+# x-ployz-retention-days itself. transform/strip removes every ployz.org, ployz.machine and ployz.retention_days
+# the sender put on a record's resource, scope and own attributes (OTLP allows repeated keys, and a
+# single delete removes only one), then the stamp processors set them from the request headers.
+# Span event, link and exemplar attributes keep the sender's values; only OrgId is tenancy. ClickHouse derives OrgId from
+# the ployz.org resource attribute; the tables come from `npm run observe:migrate`, so the
+# exporter never creates them.
+# The 200 a Machine gets means the batch is in the exporter's queue on the observe-collector-queue volume
+# (fsync'd, so it survives a crash); batching happens behind that queue, not before it, and retries never
+# give up, so the queue holds a batch until ClickHouse takes it. A full queue refuses with 503 and the
+# Machine sends again. Keep `batch.min_size` at or below `queue_size`.
+# It reaches the Collector as an environment variable rather than a config file, so a change to it changes the
+# service and `docker compose up -d` recreates the Collector; Compose does not recreate a service when only a config's
+# content changed.
+x-observe-collector-config: &observe-collector-config |
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: 0.0.0.0:4318
+          include_metadata: true
+  processors:
+    transform/strip:
+      log_statements:
+        - context: resource
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: scope
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: log
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+      metric_statements:
+        - context: resource
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: scope
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: datapoint
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+      trace_statements:
+        - context: resource
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: scope
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+        - context: span
+          statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
+    resource/org:
+      attributes:
+        - { key: ployz.org, from_context: metadata.x-ployz-org, action: upsert }
+        - { key: ployz.machine, from_context: metadata.x-ployz-machine, action: upsert }
+        - { key: ployz.retention_days, from_context: metadata.x-ployz-retention-days, action: upsert }
+    attributes/org:
+      actions:
+        - { key: ployz.org, from_context: metadata.x-ployz-org, action: upsert }
+        - { key: ployz.machine, from_context: metadata.x-ployz-machine, action: upsert }
+  extensions:
+    file_storage/queue:
+      directory: /queue
+      fsync: true
+  exporters:
+    clickhouse:
+      endpoint: tcp://clickhouse:9000
+      username: otel
+      password: $${env:CLICKHOUSE_PASSWORD}
+      database: otel
+      create_schema: false
+      sending_queue:
+        enabled: true
+        storage: file_storage/queue
+        sizer: bytes
+        queue_size: 2147483648
+        block_on_overflow: false
+        batch: { flush_timeout: 2s, min_size: 1048576, max_size: 16777216, sizer: bytes }
+      retry_on_failure: { enabled: true, max_elapsed_time: 0 }
+  service:
+    extensions: [file_storage/queue]
+    telemetry:
+      metrics: { level: none }
+    pipelines:
+      logs: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
+      metrics: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
+      traces: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
 
 services:
-  # One-shot: `docker compose run --rm web npm run db:migrate` before every start or upgrade.
+  # One-shot: applies the image's database migrations on every `docker compose up`, before web and worker start.
+  # It skips what is already applied. When it fails, web and worker don't start, and its log names the failure.
+  migrate:
+    <<: *app
+    restart: 'no'
+    command: [npm, run, db:migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # web and worker refuse to start, naming the missing migrations, if the database lacks any this image ships.
   web:
     <<: *app
     command: [npm, start]
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
+      inngest:
+        condition: service_started
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     ports:
       # Loopback for a TLS proxy or tunnel on this host; Docker-published ports skip UFW.
       # For a proxy on another host, set WEB_BIND to a private address only it reaches.
@@ -39,6 +137,7 @@ services:
   worker:
     <<: *app
     command: [npm, run, start:worker]
+    depends_on: *after-migrate
     healthcheck:
       # 200 only while the Inngest Connect connection is active.
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -91,12 +190,12 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD-SHELL, pg_isready -U ployz -d ployz_cloud]
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U ployz -d ployz_cloud]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  # The observe profile keeps the logs and metrics Machines send. Start it with
+  # The observe profile keeps the logs, metrics and traces Machines send. Start it with
   # `docker compose --profile observe up -d`. None of these publish a port: Cloud's web service
   # forwards a verified Machine's OTLP posts to the Collector over the compose network.
   clickhouse:
@@ -150,12 +249,10 @@ services:
     # 0.147.0 or newer: Machines run the same Collector line.
     image: otel/opentelemetry-collector-contrib:0.147.0
     restart: unless-stopped
-    command: [--config=/etc/otelcol/config.yaml]
+    command: [--config=env:OTELCOL_CONFIG]
     environment:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-    configs:
-      - source: observe-collector
-        target: /etc/otelcol/config.yaml
+      OTELCOL_CONFIG: *observe-collector-config
     volumes:
       - observe-collector-queue:/queue
     depends_on:
@@ -167,76 +264,6 @@ services:
 configs:
   inngest-database:
     content: CREATE DATABASE inngest;
-  # Cloud stamps tenancy: the web service sets x-ployz-org and x-ployz-machine from the verified Machine token and
-  # x-ployz-retention-days itself. transform/strip removes every ployz.org, ployz.machine and ployz.retention_days
-  # the sender put on a record's resource, scope and own attributes (OTLP allows repeated keys, and a
-  # single delete removes only one), then the stamp processors set them from the request headers.
-  # Span event, link and exemplar attributes keep the sender's values; only OrgId is tenancy. ClickHouse derives OrgId from
-  # the ployz.org resource attribute; the tables come from `npm run observe:migrate`, so the
-  # exporter never creates them.
-  # The 200 a Machine gets means the batch is in the exporter's queue on the observe-collector-queue volume
-  # (fsync'd, so it survives a crash); batching happens behind that queue, not before it, and retries never
-  # give up, so the queue holds a batch until ClickHouse takes it. A full queue refuses with 503 and the
-  # Machine sends again. Keep `batch.min_size` at or below `queue_size`.
-  observe-collector:
-    content: |
-      receivers:
-        otlp:
-          protocols:
-            http:
-              endpoint: 0.0.0.0:4318
-              include_metadata: true
-      processors:
-        transform/strip:
-          log_statements:
-            - context: resource
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-            - context: scope
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-            - context: log
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-          metric_statements:
-            - context: resource
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-            - context: scope
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-            - context: datapoint
-              statements: ['delete_matching_keys(attributes, "^ployz\\.(org|machine|retention_days)$$")']
-        resource/org:
-          attributes:
-            - { key: ployz.org, from_context: metadata.x-ployz-org, action: upsert }
-            - { key: ployz.machine, from_context: metadata.x-ployz-machine, action: upsert }
-            - { key: ployz.retention_days, from_context: metadata.x-ployz-retention-days, action: upsert }
-        attributes/org:
-          actions:
-            - { key: ployz.org, from_context: metadata.x-ployz-org, action: upsert }
-            - { key: ployz.machine, from_context: metadata.x-ployz-machine, action: upsert }
-      extensions:
-        file_storage/queue:
-          directory: /queue
-          fsync: true
-      exporters:
-        clickhouse:
-          endpoint: tcp://clickhouse:9000
-          username: otel
-          password: $${env:CLICKHOUSE_PASSWORD}
-          database: otel
-          create_schema: false
-          sending_queue:
-            enabled: true
-            storage: file_storage/queue
-            sizer: bytes
-            queue_size: 2147483648
-            block_on_overflow: false
-            batch: { flush_timeout: 2s, min_size: 1048576, max_size: 16777216, sizer: bytes }
-          retry_on_failure: { enabled: true, max_elapsed_time: 0 }
-      service:
-        extensions: [file_storage/queue]
-        telemetry:
-          metrics: { level: none }
-        pipelines:
-          logs: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
-          metrics: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
 
 volumes:
   postgres-data:

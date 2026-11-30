@@ -192,7 +192,9 @@ Removing this computer's own device warns first. To manage your servers from it 
 
 `ployz private-access on`, `ployz ingress use tunnel` and sealed variables seal the secret on
 your computer, to your cluster's key. Before the CLI seals through Ployz Cloud, it checks the key Ployz Cloud sends
-against one it read from a server itself. Read it once per organization, over SSH or on a server:
+against one it read from a server itself. When you start a cluster with
+`ployz server add ssh://…`, the CLI reads the first server's key over that SSH connection and
+pins it for you. Otherwise read it once per organization, over SSH or on a server:
 
 ```sh
 ployz device pin --connect ssh://root@203.0.113.10
@@ -205,9 +207,11 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. If your cluster's key really changed, for example because you started a new cluster,
-run `pin` again. Over `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel`
-read the key from that server and need no pin.
+computer. `ployz server forget --confirm ORG` drops this computer's pin with the cluster, and the
+next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
+example because you started a new cluster from another computer, run `pin` again. Over
+`--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
+that server and need no pin.
 
 ### Add a passkey
 
@@ -216,7 +220,9 @@ a Private Access key, a new server's [join](add-a-server.md#approve-a-join), and
 deleting the entries you pick in one server's [trash](../services/volumes.md#get-deleted-data-back)
 from your browser, and nothing else: it can't deploy, open a connection, run `exec`, or approve a device.
 
-In Ployz Cloud, open **Account** in your Organization and choose **Add passkey**. Your browser
+Ployz Cloud asks you to add a passkey when you sign up, before any organization opens. A passkey
+is yours, not an organization's: you add it once, and it works in every organization you join.
+To add another, open **Account** in any organization and choose **Add passkey**. Your browser
 asks for a fingerprint, face or security key. That files the passkey with Ployz Cloud, which
 approves nothing by itself: a passkey counts on a server only once that server trusts it, and
 **Account** shows which servers do.
@@ -319,7 +325,7 @@ remove those with `ployz device rm`. Each server checks this too, so a server th
 code as a device refuses the removal. If no server that answered holds the key, but some didn't
 answer, it names those servers, removes nothing and exits 3.
 
-If a key leaks, run `ployz key rm <code>`, then deploy from a terminal. Don't rotate a leaked
+If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y. Don't rotate a leaked
 key: a rotation signs again whatever the old key deployed, including anything someone shipped
 with it. After `key rm`, a container the key approved keeps running until it stops, and then its
 server refuses to start it again with
@@ -328,7 +334,7 @@ whose exact spec a person signed, in any version they deployed, not only the one
 built on: it still starts.
 
 Removing the device that approved a version also stops CI and agent deploys built on that
-version, until a person deploys from a terminal again.
+version, until a person deploys on a device again, answering y.
 
 ### What needs an approved device
 

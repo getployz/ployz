@@ -1,41 +1,52 @@
-//! The gen each new copy of a Deploy takes, from the live listings and the entry
-//! Machine's store, and what those reads say about the Machines that did not answer.
+//! The gen every new copy of a Deploy run takes, minted once when the run starts
+//! executing, and what the entry Machine's store says of the Machines the plan did not
+//! observe.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
 
 use ployz_core::{
     ContainerKind, ContainerObservation, ExecutionError, Gen, MachineAction, MachineId,
-    QualifiedService, RpcError,
+    QualifiedService, RpcError, RpcErrorCode,
 };
+use ployz_decide::copy_gen::{self, Unmintable};
 use tokio_util::sync::CancellationToken;
 
 use super::machine_error;
-use super::publish::gaps_still_routing;
 use crate::deploy::cleanup;
+use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::machine_calls::naming_machine;
-use crate::deploy::machine_calls::{MachineOperations, Unanswered};
-use crate::deploy::progress::Progress;
+use crate::deploy::planning::Facts;
 
-/// How long a Deploy waits on the entry Machine's store for its gen floor.
-pub(super) const STORED_GENS_WAIT: Duration = Duration::from_secs(5);
+/// How long a removal waits on the entry Machine's store for the copies on Machines
+/// the plan did not observe.
+pub(super) const STORED_WAIT: Duration = Duration::from_secs(5);
+
+/// When a run starts executing, and its random draw: together they mint its gen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Start {
+    pub(crate) at: SystemTime,
+    pub(crate) draw: u16,
+}
+
+impl Start {
+    pub(crate) fn now() -> Self {
+        let [low, high, ..] = *uuid::Uuid::new_v4().as_bytes();
+        Self {
+            at: SystemTime::now(),
+            draw: u16::from_le_bytes([low, high]),
+        }
+    }
+}
 
 pub(super) struct Gens<'a> {
-    gens: std::sync::Mutex<
-        BTreeMap<QualifiedService, std::sync::Arc<tokio::sync::OnceCell<Numbered>>>,
-    >,
+    /// The run's gen, or why it has none.
+    r#gen: Result<Gen, RpcError>,
     stored: tokio::sync::OnceCell<Result<Vec<ContainerObservation>, RpcError>>,
     /// Machines whose Containers the plan's snapshot did not list.
     unobserved: &'a BTreeSet<MachineId>,
     /// The Services this Deploy takes out wherever they run.
     retiring: &'a BTreeSet<QualifiedService>,
-}
-
-/// A Service's next gen, and the Machines that left its listing unanswered.
-#[derive(Clone)]
-struct Numbered {
-    r#gen: Gen,
-    silent: std::sync::Arc<Vec<Unanswered>>,
 }
 
 /// A removal's copies of its Service on the Machines this Deploy did not observe.
@@ -65,95 +76,50 @@ impl Unreached {
 }
 
 impl<'a> Gens<'a> {
-    pub(super) fn new(
-        unobserved: &'a BTreeSet<MachineId>,
-        retiring: &'a BTreeSet<QualifiedService>,
-    ) -> Self {
-        Self {
-            gens: std::sync::Mutex::new(BTreeMap::new()),
-            stored: tokio::sync::OnceCell::new(),
-            unobserved,
-            retiring,
-        }
-    }
-
-    /// The gen a new copy of `service` on `destination` takes. A Machine that left the
-    /// listing unanswered is a gap the Deploy goes on without, never a destination.
-    pub(super) async fn gen_for<C: MachineOperations>(
-        &self,
-        client: &C,
-        progress: &Progress,
-        service: &QualifiedService,
-        destination: &MachineId,
-        cancellation: &CancellationToken,
-    ) -> Result<Gen, ExecutionError> {
-        let numbered = self
-            .numbered(client, progress, service, cancellation)
-            .await?;
-        match numbered
-            .silent
-            .iter()
-            .find(|silent| silent.failure.machine_id == *destination)
-        {
-            Some(silent) => Err(machine_error(
-                MachineAction::ListContainers,
-                naming_machine(
-                    crate::cluster::unanswered_by(&silent.name, silent.failure.error.clone()),
-                    destination,
+    /// The run's gen, above the newest copy the plan saw and ordered by `start`
+    /// against other runs. A copy's gen orders it only among its Service's copies, so
+    /// every Service of the run shares it, and the run's copies never outrank each other.
+    pub(super) fn new(facts: &'a Facts, start: Start) -> Self {
+        let newest = facts.newest_copy.as_ref();
+        let r#gen = copy_gen::mint(start.at, start.draw, newest.map(|copy| copy.copy_gen()))
+            .map_err(|unmintable| match (unmintable, newest) {
+                (Unmintable::Newest, Some(newest)) => naming_machine(
+                    RpcError::new(
+                        RpcErrorCode::Conflict,
+                        format!(
+                            "copy {} of {} is at gen {}, so no newer copy can be numbered above it",
+                            newest.container_id,
+                            newest.identity(),
+                            newest.copy_gen()
+                        ),
+                    ),
+                    &newest.machine_id,
                 ),
-            )),
-            None => Ok(numbered.r#gen),
+                (Unmintable::Newest | Unmintable::Clock, _) => RpcError::new(
+                    RpcErrorCode::Conflict,
+                    format!(
+                        "this computer's clock reads {:?}, too far ahead to number a new copy",
+                        start.at
+                    ),
+                ),
+            });
+        Self {
+            r#gen,
+            stored: tokio::sync::OnceCell::new(),
+            unobserved: &facts.unobserved_containers,
+            retiring: &facts.retiring,
         }
     }
 
-    async fn numbered<C: MachineOperations>(
-        &self,
-        client: &C,
-        progress: &Progress,
-        service: &QualifiedService,
-        cancellation: &CancellationToken,
-    ) -> Result<Numbered, ExecutionError> {
-        // One cell per Service, so a silent Machine's deadline is paid by each
-        // Service at once rather than one Service after another.
-        let cell = std::sync::Arc::clone(
-            self.gens
-                .lock()
-                .expect("gens lock")
-                .entry(service.clone())
-                .or_default(),
-        );
-        cell.get_or_try_init(|| async {
-            let listed = client
-                .listed_copies(service)
-                .await
-                .map_err(|error| machine_error(MachineAction::ListContainers, error))?;
-            for silent in &listed.unanswered {
-                silent.warn(progress);
-            }
-            // A silent Machine's copies count only through the store's rows, so a new
-            // copy that could not be numbered above them would never replace them.
-            let stored = match (
-                self.stored(client, cancellation).await?,
-                listed.unanswered.first(),
-            ) {
-                (Ok(stored), _) => stored.as_slice(),
-                (Err(_), None) => &[],
-                (Err(unread), Some(silent)) => return Err(unfloored(silent, unread)),
-            };
-            let highest = listed
-                .copies
-                .iter()
-                .filter(|copy| copy.kind == ContainerKind::ServiceContainer)
-                .chain(stored.iter().filter(|copy| copy.identity() == *service))
-                .map(|copy| copy.copy_gen())
-                .max();
-            Ok(Numbered {
-                r#gen: highest.map_or(Gen::FIRST, |highest| Gen::new(highest.get() + 1)),
-                silent: std::sync::Arc::new(listed.unanswered),
-            })
-        })
-        .await
-        .cloned()
+    /// The gen every new copy of this run takes.
+    #[expect(
+        clippy::result_large_err,
+        reason = "ExecutionError is the Deploy's wire failure value; every step returns it unboxed"
+    )]
+    pub(super) fn r#gen(&self) -> Result<Gen, ExecutionError> {
+        self.r#gen
+            .clone()
+            .map_err(|error| machine_error(MachineAction::CreateContainer, error))
     }
 
     /// What a removal knows of `service`'s copies on the Machines this Deploy did
@@ -190,10 +156,9 @@ impl<'a> Gens<'a> {
     }
 
     /// The Service Containers in the entry Machine's store, read once per Deploy,
-    /// or why the read failed or outlasted [`STORED_GENS_WAIT`]. The store keeps the
-    /// rows of a Machine that did not answer, and a new copy at or below one of those
-    /// gens is refused In or never replaces it. Without the read, gens and removals
-    /// follow the live answers.
+    /// or why the read failed or outlasted [`STORED_WAIT`]. The store keeps the
+    /// rows of a Machine that did not answer. Without the read, removals follow the
+    /// live answers.
     async fn stored<C: MachineOperations>(
         &self,
         client: &C,
@@ -204,7 +169,7 @@ impl<'a> Gens<'a> {
                 let read = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return Err(ExecutionError::Cancelled),
-                    read = tokio::time::timeout(STORED_GENS_WAIT, client.replicated_containers()) => read,
+                    read = tokio::time::timeout(STORED_WAIT, client.replicated_containers()) => read,
                 };
                 let containers = match read {
                     Ok(Ok(containers)) => containers,
@@ -212,16 +177,16 @@ impl<'a> Gens<'a> {
                         tracing::warn!(
                             code = error.code.as_str(),
                             error = error.message.as_str(),
-                            "couldn't read the entry Machine's store; new gens follow the live answers only"
+                            "couldn't read the entry Machine's store; removals follow the live answers only"
                         );
                         return Ok(Err(error));
                     }
                     Err(_) => {
                         tracing::warn!(
-                            wait = ?STORED_GENS_WAIT,
-                            "the entry Machine's store didn't answer in time; new gens follow the live answers only"
+                            wait = ?STORED_WAIT,
+                            "the entry Machine's store didn't answer in time; removals follow the live answers only"
                         );
-                        return Ok(Err(RpcError::unavailable(format!("the store didn't answer in {STORED_GENS_WAIT:?}"))));
+                        return Ok(Err(RpcError::unavailable(format!("the store didn't answer in {STORED_WAIT:?}"))));
                     }
                 };
                 Ok(Ok(containers
@@ -231,62 +196,4 @@ impl<'a> Gens<'a> {
             })
             .await
     }
-
-    /// The Machines `service`'s listing left unanswered whose proxy acks nothing, so
-    /// no publish waits on them. A Suspect Machine still turns Down, and one behind a
-    /// path dropping large packets still acks.
-    pub(super) fn gaps(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
-        let cell = self.gens.lock().expect("gens lock").get(service).cloned();
-        cell.and_then(|cell| {
-            cell.get().map(|numbered| {
-                numbered
-                    .silent
-                    .iter()
-                    .filter(|silent| silent.acks_unwritten)
-                    .map(|silent| silent.failure.machine_id)
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
-    }
-
-    /// The gap Servers, as in [`Self::gaps`], whose proxy may still route `copy`, as
-    /// in [`gaps_still_routing`]. None when `copy`'s Service could not be listed, so the
-    /// removal goes on as it would without a gap.
-    pub(super) async fn gaps_routing<C: MachineOperations>(
-        &self,
-        client: &C,
-        progress: &Progress,
-        copy: &cleanup::Copy,
-        cancellation: &CancellationToken,
-    ) -> Option<cleanup::Unconfirmed> {
-        let numbered = self
-            .numbered(client, progress, &copy.service, cancellation)
-            .await
-            .ok()?;
-        let gaps = numbered
-            .silent
-            .iter()
-            .filter(|silent| silent.acks_unwritten)
-            .map(|silent| silent.failure.machine_id);
-        gaps_still_routing(client, copy, gaps).await
-    }
-}
-
-/// A new copy cannot start while `silent` may run copies the store could not number.
-fn unfloored(silent: &Unanswered, unread: &RpcError) -> ExecutionError {
-    let error = RpcError::unavailable(format!(
-        "Machine '{}' did not answer and the entry Machine's store could not be read, \
-             so a new copy might not replace that Machine's copies",
-        silent.name
-    ))
-    .with_causes(
-        std::iter::once(unread.message.clone())
-            .chain(unread.cause.iter().cloned())
-            .collect(),
-    );
-    machine_error(
-        MachineAction::ListContainers,
-        naming_machine(error, &silent.failure.machine_id),
-    )
 }

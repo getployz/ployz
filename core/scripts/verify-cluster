@@ -1081,7 +1081,12 @@ def enroll(run, commands, node, private, roles=None, region=None):
 
 def enrolled(node, result, evidence):
     """The `server add` response; only a committed founder whose follow-up is unavailable may exit nonzero."""
-    response = json.loads(result.stdout) if result.stdout else {}
+    # A CLI that streamed phase events prints its result compactly on the last line; one that
+    # streamed nothing (a release before #4827, or an add with no phase to report) pretty-prints it.
+    try:
+        response = json.loads(result.stdout) if result.stdout.strip() else {}
+    except json.JSONDecodeError:
+        response = json.loads(result.stdout.splitlines()[-1])
     follow_up = response.get("follow_up_error", {})
     if result.returncode and not (result.returncode == 3 and response.get("server") and follow_up.get("code") == "unavailable"):
         raise RuntimeError(f"{node['name']}: enrollment failed: {(result.stdout + result.stderr).decode(errors='replace').strip()}\nEvidence: {evidence}")

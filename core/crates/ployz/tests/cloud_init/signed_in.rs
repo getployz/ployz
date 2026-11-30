@@ -33,7 +33,11 @@ fn minted() -> Value {
 }
 
 fn stdout_json(output: &std::process::Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+    // `server add` streams events first; its result is the last line.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let result = serde_json::from_str(&stdout)
+        .or_else(|_| serde_json::from_str(stdout.lines().last().unwrap_or_default()));
+    result.unwrap_or_else(|error| {
         panic!(
             "{error}\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&output.stdout),

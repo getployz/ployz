@@ -100,6 +100,9 @@ pub(crate) fn command(command: Command) -> Command {
 
 pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
+    let _exporting = crate::trace::export();
+    let traced = crate::trace::phase("server.add");
+    let _in_add = traced.enter();
     if matches.get_flag("standalone") {
         return standalone(root);
     }
@@ -109,7 +112,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     let cloud = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, token, cloud);
+        return enroll(root, token, cloud, None);
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -120,7 +123,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         {
             drop(runtime);
             let remote = matches.get_one::<String>("destination").is_some();
-            return enroll(root, prompted_token(remote)?, cloud);
+            return enroll(root, prompted_token(remote)?, cloud, None);
         }
         credential => credential?,
     };
@@ -158,15 +161,24 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         root,
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
+        Some(&acting.organization.id),
     )
 }
 
-/// Enroll with `token`: over SSH to `DESTINATION`, or on the host this runs on.
-fn enroll(root: &ArgMatches, token: CloudEnrollToken, cloud_url: &str) -> Result<(), Error> {
+/// Enroll with `token`, minted in `organization` when this computer minted it: over SSH
+/// to `DESTINATION`, or on the host this runs on.
+fn enroll(
+    root: &ArgMatches,
+    token: CloudEnrollToken,
+    cloud_url: &str,
+    organization: Option<&str>,
+) -> Result<(), Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
         // A remote host is provisioned up front, in the enrollment's first step.
-        return enroll_as_add(&plan, &token, cloud_url, &|_| async { Ok(()) });
+        return enroll_as_add(&plan, &token, cloud_url, organization, &|_| async {
+            Ok(())
+        });
     }
     if let Some(line) = leaf_matches(root).get_one::<String>("key") {
         crate::first_key_line::arm(
@@ -174,15 +186,22 @@ fn enroll(root: &ArgMatches, token: CloudEnrollToken, cloud_url: &str) -> Result
             &crate::first_key_line::parse(line)?,
         )?;
     }
-    enroll_as_add(&plan, &token, cloud_url, &|installation| async move {
-        match installation {
-            Installation::Host(storage) => {
-                crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage).await?;
+    enroll_as_add(
+        &plan,
+        &token,
+        cloud_url,
+        organization,
+        &|installation| async move {
+            match installation {
+                Installation::Host(storage) => {
+                    crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage)
+                        .await?;
+                }
+                Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
             }
-            Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 /// Run token enrollment, installing this CLI's daemon version with `install`.
@@ -206,7 +225,13 @@ where
         )
     })?;
     let cloud_url = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
-    enroll_as_add(&EnrollPlan::from_matches(root), &token, cloud_url, install)
+    enroll_as_add(
+        &EnrollPlan::from_matches(root),
+        &token,
+        cloud_url,
+        None,
+        install,
+    )
 }
 
 /// Enroll as `server add` does, with the Cloud enrollment's follow-up failure as its own.
@@ -214,20 +239,26 @@ fn enroll_as_add<Install, InstallFuture>(
     plan: &EnrollPlan,
     token: &CloudEnrollToken,
     cloud_url: &str,
+    organization: Option<&str>,
     install: &Install,
 ) -> Result<(), Error>
 where
     Install: Fn(Installation) -> InstallFuture,
     InstallFuture: Future<Output = Result<(), Error>>,
 {
+    let streamed = std::cell::Cell::new(None);
     let enrollment = crate::enrollment::cloud::Enrollment {
         plan,
         token,
         cloud_url,
+        organization,
         install,
         progress: &|stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
+            }
+            if streamed.replace(Some(stage)) != Some(stage) {
+                crate::ui::event("phase", json!({ "phase": stage.as_str() }));
             }
         },
     };
@@ -321,7 +352,7 @@ fn parse_enroll_token(raw: &str, from: &str) -> Result<CloudEnrollToken, Error> 
 fn prompted_token(remote: bool) -> Result<CloudEnrollToken, Error> {
     let token = crate::ui::secret(
         "Enrollment token",
-        || no_terminal_for_token(remote),
+        |why| no_terminal_for_token(remote, why),
         "Cancelled. Nothing was enrolled.",
     )?;
     parse_enroll_token(&token, "What you pasted")
@@ -330,11 +361,11 @@ fn prompted_token(remote: bool) -> Result<CloudEnrollToken, Error> {
 /// Run from a script, nothing can answer the prompt. Adding a remote Server, signing in
 /// here is the way on; on the Server itself, `sudo` drops an exported
 /// `PLOYZ_ENROLL_TOKEN`, so name the form that survives it.
-fn no_terminal_for_token(remote: bool) -> Error {
+fn no_terminal_for_token(remote: bool, why: crate::ui::Unasked) -> Error {
     Error::coded(
         RpcErrorCode::Unauthenticated,
         format!(
-            "No terminal to ask for the enrollment token. Pass it with --token-stdin, --token-file or {}.",
+            "Ployz can't ask for the enrollment token, as {why}. Pass it with --token-stdin, --token-file or {}.",
             env::ENROLL_TOKEN
         ),
     )
@@ -1093,7 +1124,7 @@ mod tests {
 
     #[test]
     fn a_missing_terminal_names_the_scripted_token_sources() {
-        let refusal = no_terminal_for_token(false);
+        let refusal = no_terminal_for_token(false, crate::ui::Unasked::NoTerminal);
         let message = refusal.to_string();
         assert!(!message.contains("Not signed in"), "{message}");
         assert!(message.contains("--token-stdin"), "{message}");
@@ -1105,7 +1136,7 @@ mod tests {
                 .all(|hint| *hint != Hint::Next("ployz login".into()))
         );
         assert!(
-            no_terminal_for_token(true)
+            no_terminal_for_token(true, crate::ui::Unasked::NoTerminal)
                 .hints()
                 .contains(&Hint::Next("ployz login".into()))
         );

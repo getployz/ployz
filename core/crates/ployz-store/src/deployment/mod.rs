@@ -512,6 +512,10 @@ pub struct DeploymentView {
     /// When each step of its Deploy ran, in the order they started.
     #[serde(default)]
     pub steps: Vec<DeploymentStep>,
+    /// The trace its Deploy's calls on the Servers joined, by [`DeploymentId::trace_id`].
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub trace_id: String,
 }
 
 /// What a Deployment did to one of its target nodes.

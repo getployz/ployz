@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, time::SystemTime};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_core::{
-    CertificateFailureKind, CertificateHost, ClusterRoute, IngressHost, IssuanceClock,
-    IssuanceFailure,
+    CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHost,
+    CertificateObservation, ClusterRoute, IngressHost, IssuanceClock, IssuanceFailure,
 };
 use serde::{Deserialize, Serialize};
 
@@ -372,6 +372,32 @@ impl CertificateRow {
                 refusal: Some(refusal),
             },
             published @ Self::Published(_) => published,
+        }
+    }
+
+    /// What a reader outside the Machine may see of this row: its status, error and
+    /// backoff. Certificate Material and HTTP-01 challenge bytes are left out.
+    pub(crate) fn observation(&self, hostname: CertificateHost) -> CertificateObservation {
+        let backoff = self.clock().map(|clock| CertificateBackoff {
+            failure_kind: clock.last_failure().into(),
+            next_attempt_at: encode_attempt(clock.next_attempt_at()),
+            failures: clock.failures(),
+        });
+        let status = if self.material().is_some() {
+            CertificateAvailability::Available
+        } else if self.challenge().is_some() {
+            CertificateAvailability::Pending
+        } else if backoff.is_some() || self.last_error().is_some() {
+            CertificateAvailability::Failure
+        } else {
+            CertificateAvailability::Unknown
+        };
+        CertificateObservation {
+            hostname,
+            status,
+            last_error: self.last_error().map(str::to_owned),
+            backoff,
+            via_proxy: self.route() == Some(ClusterRoute::ViaProxy),
         }
     }
 

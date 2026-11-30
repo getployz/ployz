@@ -185,12 +185,11 @@ missing or malformed variable.
 Leave all `POLAR_*` and `POSTHOG_*` variables unset.
 
 ```sh
-docker compose run --rm web npm run db:migrate   # explicit, once per install/upgrade
-docker compose up -d
+docker compose up -d                             # migrate runs first, then web and worker
 docker compose ps                                # worker turns healthy once Connected
 ```
 
-`db:migrate` applies Cloud's migrations, then opens the Config Store once so its own migrations run there too; a failure in either exits non-zero. The worker's healthcheck is `/ready`:
+The one-shot `migrate` service runs `db:migrate` on every `docker compose up`, before web and worker start. It applies Cloud's migrations, then opens the Config Store once so its own migrations run there too; a failure in either exits non-zero, and web and worker don't start. web and worker also refuse to start, naming the missing migrations, when the database lacks any migration their image ships. The worker's healthcheck is `/ready`:
 200 while its Inngest Connect connection is active, 503 otherwise. It is not a
 database, schema, or GitHub check. Compose gives the worker a 30-minute
 `stop_grace_period` so active steps drain.
@@ -213,6 +212,8 @@ variable on web. The user docs' upgrade snippet refuses a downgrade. Then:
 
 ```sh
 docker compose pull
-docker compose run --rm web npm run db:migrate
 docker compose up -d
 ```
+
+A `compose.yml` from before the `migrate` service applies no migrations on `up`. Replace it, or run
+`docker compose run --rm web npm run db:migrate` before `up -d`.

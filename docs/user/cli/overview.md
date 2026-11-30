@@ -165,7 +165,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (`--json`, `CI`, `TERM=dumb`, `PLOYZ_NO_PROMPT=1`, a coding agent, or stderr not a terminal) refuses with exit code 2
+  can't prompt (no terminal, `CI`, `PLOYZ_NO_PROMPT=1`, or a coding agent) refuses with exit code 2, naming which,
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -311,18 +311,31 @@ On a computer with no device key or `PLOYZ_KEY`, `deploy` and `up` print a link 
 need a passkey to run the deploy:
 
 ```text
-Approve this deploy at https://ployz.dev/cloud/acme/approve/6f1c2b9e-…
-Waiting for approval… approved.
+Waiting until 09:20 for a person to approve this deploy:
+  https://ployz.dev/cloud/acme/approve/6f1c2b9e-…
+Approved.
 ```
 
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, when a coding agent runs it or
-`PLOYZ_NO_PROMPT=1` is set, or on a computer that has a device key or `PLOYZ_KEY`, it returns the
-link at once, and `--json` also gives the `proposal_id`. An upload from `ployz up` is
-kept for a day, so approving it after that deploys nothing. See
-[Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it or
+`PLOYZ_NO_PROMPT=1` is set, it returns the link at once, and `--json` also gives the
+`proposal_id`. An upload from `ployz up` is kept for a day, so approving it after that deploys
+nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+
+### Wait for a person's yes
+
+A deploy that needs a person's yes asks at the terminal. With no terminal to ask in, it refuses
+and names `--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set
+once for a script or agent, it doesn't ask, even at a terminal: it prints a link, waits up to 10
+minutes for a person to approve it with their passkey, then follows the deploy, even with
+`--json`. `--forget-older` still asks, since only this computer's yes can forget. This also works with a device key or
+`PLOYZ_KEY`, for a deploy the key can't sign alone.
+
+```sh
+PLOYZ_APPROVE=link ployz deploy --json
+```
 
 ## Deploy a directory
 
@@ -576,7 +589,26 @@ fails with `Too many failed sign-ins from this address. Try again in 55 minutes.
 and fix what keeps failing first, such as a script that still sends a revoked token.
 
 Add `--json` to any command to get one JSON object instead of text. A stream, such as `ployz logs`,
-prints JSON Lines instead: one object per line. If the command fails before it prints anything,
+prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
+`ployz server add` print events as they happen, one per line, and end with the same result
+object as the last line:
+
+```text
+{"event":"approval","at":"…","state":"waiting","id":"…","url":"https://…","until":"2026-11-30T09:20:00Z"}
+{"event":"approval","at":"…","state":"approved","id":"…"}
+{"event":"deployment","at":"…","state":"started","id":"…","number":42}
+{"event":"plan","at":"…","deployment":"…","environment":"shop/production","nodes":[{"type":"service","id":"…","name":"web"}]}
+{"event":"service","at":"…","service":"web","server":"fra-1","phase":"booting","deployment":"…"}
+{"event":"service","at":"…","service":"web","phase":"switched 2/2","deployment":"…"}
+{"id":"…","number":42,"status":"applied",…}
+```
+
+`plan` comes once for each deployment it follows, and lists what that deployment ships. `approval` comes only while a deploy waits on a link,
+and ends `approved`, `denied` (with the `reason` given), `timed_out` or `stopped`. `service` and
+`node` events use the words the progress lines on stderr use. `server add` sends `phase` events
+instead: `installing`, `enrolling`, `storage`, `joining` and `publishing`. Read the last line for
+the result. Without `--json`, when stderr isn't a terminal, the same progress prints one line at a
+time and nothing is redrawn. If the command fails before it prints anything,
 that object is `{"error": {...}}`. A stream that fails after it printed names the failure on stderr
 and exits with code 3. Its `cause` lists every underlying error, outermost first, and
 `details` holds the next command to run when there is one. When a Ployz Cloud command such as
@@ -655,13 +687,14 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one.
+one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb`, with
+stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
 
 ### When nobody is there to answer
 
 When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
 for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
-command that answers it, a deploy waiting on a passkey and `github connect` print their link
+command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any

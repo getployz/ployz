@@ -514,6 +514,235 @@ async fn a_register_writes_no_row_over_one_corrosion_deleted() {
     running.cleanup().await.unwrap();
 }
 
+/// Rows built from Corrosion's change events match the base reads after random writes,
+/// updates, deletes and partial documents, across a Corrosion restart.
+#[tokio::test]
+#[ignore = "requires Docker and the pinned Corrosion image"]
+async fn runtime_rows_from_change_events_match_the_base_reads() {
+    use futures_util::StreamExt;
+    use ployz_core::{RowKind, RuntimeChange, RuntimeRows};
+    use std::sync::{Arc, Mutex};
+
+    let root = TestRoot::new();
+    let name = format!("ployz-corrosion-rows-{}", MachineId::random());
+    let mut running = CorrosionConfig::new(
+        root.0.join("data"),
+        root.0.join("run"),
+        unused_address(),
+        unused_address(),
+        name.clone(),
+    )
+    .start()
+    .await
+    .unwrap();
+    let store = running.store().clone();
+    let entry = machine("entry", 1);
+    let (mut stream, _view) =
+        crate::runtime_changes::open_fixed(store.clone(), entry.id, vec![entry.clone()])
+            .await
+            .unwrap();
+    let rows = Arc::new(Mutex::new(RuntimeRows::new()));
+    let folded = rows.clone();
+    let reader = tokio::spawn(async move {
+        while let Some(message) = stream.next().await {
+            let change: RuntimeChange = message.unwrap().decode_json().unwrap();
+            folded.lock().unwrap().apply(change).unwrap();
+        }
+    });
+
+    // A small deterministic generator, so a failure replays.
+    let mut seed: u64 = 0x5eed_0fc0_ffee;
+    let mut next = move |bound: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % bound
+    };
+    let round = |next: &mut dyn FnMut(u64) -> u64, version: usize| {
+        let suffix = char::from(b'a' + u8::try_from(next(6)).unwrap()).to_string();
+        let suffix = suffix.as_str();
+        let volume_name = format!("data-{suffix}");
+        let hostname = format!("{suffix}.example.com");
+        let observation = container(&entry.id, suffix);
+        let mut updated = serde_json::to_value(&observation).unwrap();
+        if let Some(fields) = updated.as_object_mut() {
+            fields.insert(
+                "display_name".into(),
+                json!(format!("service-{suffix}-{version}")),
+            );
+        }
+        let mut docker_volume = volume(&entry.id, &volume_name);
+        docker_volume
+            .labels
+            .insert("version".into(), version.to_string());
+        let docker_volume = serde_json::to_value(&docker_volume).unwrap();
+        match next(10) {
+            0 | 1 => Statement::new(
+                "INSERT INTO containers (id, machine_id, container) VALUES (?, ?, ?) \
+                 ON CONFLICT (id) DO UPDATE SET container = excluded.container",
+                [
+                    json!(observation.container_id),
+                    json!(entry.id),
+                    json!(updated.to_string()),
+                ],
+            ),
+            2 => Statement::new(
+                "INSERT INTO containers (id, machine_id, container) VALUES (?, ?, '{}') \
+                 ON CONFLICT (id) DO UPDATE SET container = excluded.container",
+                [json!(observation.container_id), json!(entry.id)],
+            ),
+            3 => Statement::new(
+                "DELETE FROM containers WHERE id = ?",
+                [json!(observation.container_id)],
+            ),
+            4 => Statement::new(
+                "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, ?) \
+                 ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume",
+                [
+                    json!(entry.id),
+                    json!(volume_name),
+                    json!(docker_volume.to_string()),
+                ],
+            ),
+            5 => Statement::new(
+                "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, '{}') \
+                 ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume",
+                [json!(entry.id), json!(volume_name)],
+            ),
+            6 => Statement::new(
+                "DELETE FROM volumes WHERE machine_id = ? AND name = ?",
+                [json!(entry.id), json!(volume_name)],
+            ),
+            7 => Statement::new(
+                "INSERT INTO certificates (hostname, body) VALUES (?, ?) \
+                 ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
+                [
+                    json!(hostname),
+                    json!(json!({ "last_error": format!("refused {version}") }).to_string()),
+                ],
+            ),
+            8 => Statement::new(
+                "INSERT INTO certificates (hostname, body) VALUES (?, ?) \
+                 ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
+                [
+                    json!(hostname),
+                    json!(if next(2) == 0 { "{}" } else { "[1]" }),
+                ],
+            ),
+            _ => Statement::new(
+                "DELETE FROM certificates WHERE hostname = ?",
+                [json!(hostname)],
+            ),
+        }
+    };
+
+    let mut version = 0;
+    for phase in 0..3 {
+        for _ in 0..60 {
+            version += 1;
+            let statement = round(&mut next, version);
+            store.api().execute([statement]).await.unwrap();
+        }
+        let mut last = String::new();
+        let mut matched = false;
+        for _ in 0..100 {
+            let containers = store.containers().await.unwrap();
+            let volumes = store.volumes().await.unwrap();
+            let certificates = store.certificate_rows().await.unwrap();
+            let Some(view) = ({
+                let rows = rows.lock().unwrap();
+                rows.ready().then(|| rows.view().clone())
+            }) else {
+                wall_clock(Duration::from_millis(100)).await;
+                continue;
+            };
+            let decoded = |kind| {
+                let incomplete: Vec<_> = view.incomplete(kind).map(str::to_owned).collect();
+                (incomplete.clone(), move |key: &str| {
+                    !incomplete.contains(&key.to_owned())
+                })
+            };
+            let (incomplete_containers, complete) = decoded(RowKind::Container);
+            let got_containers: Vec<_> = view
+                .containers()
+                .filter(|row| complete(row.container_id.as_str()))
+                .cloned()
+                .collect();
+            let (incomplete_volumes, complete) = decoded(RowKind::Volume);
+            let got_volumes: Vec<_> = view
+                .volumes()
+                .filter(|row| complete(&format!("{}/{}", row.id.machine_id, row.id.name)))
+                .cloned()
+                .collect();
+            let (incomplete_certificates, complete) = decoded(RowKind::Certificate);
+            let got_certificates: Vec<_> = view
+                .certificates()
+                .filter(|row| complete(row.hostname.as_str()))
+                .cloned()
+                .collect();
+            let want = (
+                containers.observations,
+                containers
+                    .incomplete_ids
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+                volumes.observations,
+                volumes
+                    .incomplete_ids
+                    .iter()
+                    .map(|id| format!("{}/{}", id.machine_id, id.name))
+                    .collect::<Vec<_>>(),
+                certificates
+                    .observations
+                    .into_iter()
+                    .map(|(hostname, row)| row.observation(hostname))
+                    .collect::<Vec<_>>(),
+                certificates
+                    .incomplete_ids
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+            );
+            let got = (
+                got_containers,
+                incomplete_containers,
+                got_volumes,
+                incomplete_volumes,
+                got_certificates,
+                incomplete_certificates,
+            );
+            if got == want {
+                matched = true;
+                break;
+            }
+            last = format!("got {got:#?}\nwant {want:#?}");
+            wall_clock(Duration::from_millis(100)).await;
+        }
+        assert!(
+            matched,
+            "phase {phase}: rows diverged from the base reads\n{last}"
+        );
+        if phase == 0 {
+            let restarted = std::process::Command::new("docker")
+                .args(["restart", &name])
+                .status()
+                .unwrap();
+            assert!(restarted.success());
+            // Writes go to the restarted Corrosion once its API answers again.
+            for _ in 0..100 {
+                if store.version().await.is_ok() {
+                    break;
+                }
+                wall_clock(Duration::from_millis(200)).await;
+            }
+        }
+    }
+
+    reader.abort();
+    running.cleanup().await.unwrap();
+}
+
 struct TestRoot(PathBuf);
 
 impl TestRoot {

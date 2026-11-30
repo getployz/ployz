@@ -431,11 +431,11 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
     if !matches.get_flag("yes") {
         ui::confirm(
             &format!("Leave Organization {}?", organization.slug),
-            || {
+            |why| {
                 Error::coded(
                     RpcErrorCode::ConfirmationRequired,
                     format!(
-                        "Leaving Organization {} needs confirmation. Nothing changed.",
+                        "Leaving Organization {} needs your yes, and {why}. Nothing changed.",
                         organization.slug
                     ),
                 )
@@ -516,15 +516,18 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
         .expect("organization is required");
     let retry = Rerun::again(root).set("confirm", slug);
     super::shared::confirm::confirm(matches, slug, "Organization", retry.clone(), || {
-        let refusal = Error::detailed(
-            RpcErrorCode::ConfirmationRequired,
-            format!(
-                "Removing Organization {slug} deletes it with its tokens, Servers' pairing and \
-                 settings; this can't be undone. No changes made."
-            ),
-            serde_json::json!({ "organization": slug }),
-        )
-        .hint(retry.clone());
+        let refusal = |why| {
+            Error::detailed(
+                RpcErrorCode::ConfirmationRequired,
+                format!(
+                    "Removing Organization {slug} deletes it with its tokens, Servers' pairing \
+                     and settings; this can't be undone. It needs its name typed, and {why}. No \
+                     changes made."
+                ),
+                serde_json::json!({ "organization": slug }),
+            )
+            .hint(retry.clone())
+        };
         let loss = ui::Tree::new(
             format!("Removing Organization {slug} deletes, for good:"),
             vec![

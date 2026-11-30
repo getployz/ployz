@@ -220,6 +220,7 @@ fn main() -> ExitCode {
     } else {
         runtime.shutdown_timeout(Duration::from_secs(5));
     }
+    ployzd::trace::flush();
     code
 }
 
@@ -232,6 +233,20 @@ fn runtime() -> io::Result<tokio::runtime::Runtime> {
         .enable_all()
         .thread_stack_size(THREAD_STACK)
         .build()
+}
+
+/// The release `ployz` staged in `directory`, which is always its own and so this daemon's.
+/// Any other request downloads its release.
+fn staged_release(
+    release: &MachineRelease,
+    directory: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    match release {
+        MachineRelease::Exact(version) if version.to_string() == env!("CARGO_PKG_VERSION") => {
+            directory.map(PathBuf::from)
+        }
+        MachineRelease::Stable | MachineRelease::Beta | MachineRelease::Exact(_) => None,
+    }
 }
 
 fn daemon_error_exit_code(error: &Error) -> ExitCode {
@@ -301,9 +316,14 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
             }
             InstallAction::Install(request) => request,
         };
-        let outcome = ployzd::installer::install(request, &args.data_dir, &args.socket)
-            .await
-            .map_err(io::Error::other)?;
+        let release_dir = staged_release(
+            &request.release,
+            std::env::var_os(ployz_core::RELEASE_DIR_ENV),
+        );
+        let outcome =
+            ployzd::installer::install(request, release_dir, &args.data_dir, &args.socket)
+                .await
+                .map_err(io::Error::other)?;
         match outcome.readiness {
             Readiness::InstallationOnly => {
                 println!(
@@ -317,7 +337,12 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    diag::init(args.log_level.as_deref())
+    let spans = if args.command.is_none() {
+        diag::Spans::Traced
+    } else {
+        diag::Spans::JournalOnly
+    };
+    diag::init(args.log_level.as_deref(), spans)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     if matches!(args.command, Some(Command::Observe)) {
         ployzd::observe::run(&args.data_dir).await?;
@@ -441,6 +466,18 @@ mod tests {
 
     fn release(value: &str) -> MachineRelease {
         MachineRelease::parse(value).unwrap()
+    }
+
+    #[test]
+    fn only_this_daemons_own_release_installs_from_a_stage() {
+        let stage = || Some(std::ffi::OsString::from("/tmp/stage"));
+        assert_eq!(
+            staged_release(&release(env!("CARGO_PKG_VERSION")), stage()),
+            Some(PathBuf::from("/tmp/stage"))
+        );
+        for other in ["stable", "beta", "0.0.1"] {
+            assert_eq!(staged_release(&release(other), stage()), None, "{other}");
+        }
     }
 
     async fn bridged(

@@ -358,7 +358,7 @@ fn confirm(
             Typed::name(selected.name.as_str())
         },
         &labels,
-        |retry| {
+        |retry, why| {
             let volumes = if observed.data_loss.is_empty() {
                 String::new()
             } else {
@@ -376,10 +376,10 @@ fn confirm(
             Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 if dead {
-                    format!("{unanswered}, and needs dead typed. No changes made.")
+                    format!("{unanswered}. It needs dead typed, and {why}. No changes made.")
                 } else {
                     format!(
-                        "{} Server {} needs its name typed.{volumes} No changes made.",
+                        "{} Server {} needs its name typed, and {why}.{volumes} No changes made.",
                         removal.doing(),
                         selected.name
                     )

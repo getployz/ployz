@@ -7,11 +7,13 @@ use std::{
 };
 
 use ployz_core::{
-    Machine, MachineId, MachineIdentity, MachineList, MachineObservation, RttObservation,
-    RttStatistics, SelectedEndpoint, synthesize_membership,
+    ListedEnrollment, Machine, MachineId, MachineIdentity, MachineList, MachineObservation,
+    RttObservation, RttStatistics, SelectedEndpoint, synthesize_membership,
 };
 
-use crate::corrosion::{AdminClient, IO_TIMEOUT, MembershipStates, ReplicatedStore};
+use crate::corrosion::{
+    AdminClient, IO_TIMEOUT, MachinesSnapshot, MembershipStates, ReplicatedStore,
+};
 
 use super::{Error, LocalMachine, published_network};
 
@@ -38,7 +40,9 @@ impl LocalMachine {
         })
     }
 
-    /// Membership Observation of Machines visible from this participating Machine.
+    /// Membership Observation of Machines visible from this participating Machine, from
+    /// `viewed`, the daemon's shared Machines view, or from the store before the view's
+    /// first read.
     ///
     /// # Errors
     ///
@@ -48,14 +52,33 @@ impl LocalMachine {
     /// founder publishes the Cluster network, [`Error::ClusterStoreEmpty`] when
     /// this joined Machine's store never held another Machine, and [`Error::Cluster`] when
     /// replicated I/O fails.
-    pub async fn list_machines(&self) -> Result<MachineList, Error> {
+    pub async fn list_machines(
+        &self,
+        viewed: MachinesSnapshot,
+        enrollment: ListedEnrollment,
+    ) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
         let replicated = self.replicated()?;
         let network = published_network(&local, replicated).await?;
-        let machines = replicated.machines().await?.observations;
+        let machines = match viewed {
+            Some(viewed) => viewed.observations.clone(),
+            None => replicated.machines().await?.observations,
+        };
         let states = self.membership_states().await?;
         let entry_id = local.id();
+        let telemetry = RuntimeWatchTelemetry {
+            states,
+            selected_endpoints: local.selected_endpoints.clone(),
+            rtts: Vec::new(),
+            mesh_rtts: BTreeMap::new(),
+        };
+        if enrollment == ListedEnrollment::Omitted {
+            return Ok(MachineList {
+                enrollment: None,
+                machines: telemetry.overlay(machines, &entry_id),
+            });
+        }
         // A listing never fails for the declaration: without it, readers infer the Doors.
         let doors = match replicated.cluster_doors().await {
             Ok(declared) => declared.followed(),
@@ -74,13 +97,7 @@ impl LocalMachine {
                 target_versions: replicated.version().await?,
                 doors,
             }),
-            machines: RuntimeWatchTelemetry {
-                states,
-                selected_endpoints: local.selected_endpoints.clone(),
-                rtts: Vec::new(),
-                mesh_rtts: BTreeMap::new(),
-            }
-            .overlay(machines, &entry_id),
+            machines: telemetry.overlay(machines, &entry_id),
         })
     }
 
@@ -113,20 +130,23 @@ impl RuntimeWatchTelemetry {
         machines: Vec<Machine>,
         entry_id: &MachineId,
     ) -> Vec<MachineObservation> {
-        let rtt = rtts_by_machine(&machines, &self.rtts);
+        let mut rtts = self.rtts(&machines);
         let mut observations = synthesize_membership(machines, entry_id, &self.states);
         for observation in &mut observations {
             observation.selected_endpoint = self
                 .selected_endpoints
                 .get(&observation.machine.id)
                 .copied();
-            observation.rtt = self
-                .mesh_rtts
-                .get(&observation.machine.id)
-                .or_else(|| rtt.get(&observation.machine.id))
-                .cloned();
+            observation.rtt = rtts.remove(&observation.machine.id);
         }
         observations
+    }
+
+    /// The RTT `overlay` reports per Machine: the mesh echo's, else Corrosion's.
+    pub(crate) fn rtts(&self, machines: &[Machine]) -> BTreeMap<MachineId, RttStatistics> {
+        let mut rtts = rtts_by_machine(machines, &self.rtts);
+        rtts.extend(self.mesh_rtts.iter().map(|(id, rtt)| (*id, rtt.clone())));
+        rtts
     }
 }
 

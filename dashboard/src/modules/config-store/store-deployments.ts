@@ -463,6 +463,9 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
         return `${name ?? runtimeName(found.dependent)} started without waiting for ${runtimeName(found.dependency)} to be healthy`;
       case "cleanup_unconfirmed":
         return `Couldn't confirm ${name ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} was removed from ${found.machine} (${found.reason.replace(/\.$/, "")})`;
+      // A Server that didn't answer or is down is skipped, and the Service's copies start on the others.
+      case "moved_off":
+        return `${name ?? runtimeName(found.service)}: ${found.machine} was skipped, so its new copies started on ${found.started_on.join(", ")}. Any copy still on ${found.machine} keeps answering until a deploy reaches it`;
       // Only a Deploy with no_prune keeps it, so this one did.
       case "not_in_store":
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;

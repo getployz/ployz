@@ -31,6 +31,7 @@ pub(super) struct ObservationSink {
     plugin: crate::storage::Plugin,
     rescan_interval: Duration,
     pool_committable_bytes: tokio::sync::watch::Sender<Option<u64>>,
+    storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
 }
 
 impl ContainerRuntime {
@@ -48,6 +49,7 @@ impl ContainerRuntime {
                 plugin,
                 rescan_interval: RESCAN_INTERVAL,
                 pool_committable_bytes: tokio::sync::watch::Sender::new(None),
+                storage: tokio::sync::watch::Sender::new(None),
             });
         })
     }
@@ -58,6 +60,17 @@ impl ContainerRuntime {
         self.settings.sink.as_ref().map_or_else(
             || tokio::sync::watch::channel(None).1,
             |sink| sink.pool_committable_bytes.subscribe(),
+        )
+    }
+
+    /// This Machine's storage as of the last reading that changed it past
+    /// [`ployz_core::StorageReading::republishes`].
+    pub(crate) fn storage_reading(
+        &self,
+    ) -> tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>> {
+        self.settings.sink.as_ref().map_or_else(
+            || tokio::sync::watch::channel(None).1,
+            |sink| sink.storage.subscribe(),
         )
     }
 
@@ -324,6 +337,23 @@ impl ContainerRuntime {
     }
 
     async fn sync_volume_observations(&self, sink: &ObservationSink) -> Result<(), Error> {
+        let read = crate::host_facts::local_storage(
+            std::path::Path::new("zpool"),
+            crate::host_facts::STORAGE_OBSERVATION_TIMEOUT,
+        )
+        .await;
+        sink.storage.send_if_modified(|published| {
+            if published.is_some_and(|published| !published.republishes(read)) {
+                return false;
+            }
+            *published = Some(ployz_core::StorageReading {
+                storage: read,
+                observed_at_unix_seconds: SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_secs()),
+            });
+            true
+        });
         let machine_id = sink.local.record().id();
         let VolumeInventory {
             mut volumes,

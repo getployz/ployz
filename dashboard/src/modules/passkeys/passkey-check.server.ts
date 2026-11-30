@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
-import { passkeyRequest } from "#/modules/passkeys/tables";
+import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 
@@ -64,7 +64,7 @@ export const UNREACHED_PASSKEY = "Couldn't reach your servers to check your pass
 
 /**
  * Why `assertion` isn't `userId`'s answer to `challenge` in the Organization, or null when it is: it must come from a
- * passkey they added here, check out against its key, and be trusted by a Server that answers. An Organization with no
+ * passkey they added, check out against its key, and be trusted by a Server that answers. An Organization with no
  * Server yet takes any passkey they added. `mismatch` is what to say when the answer is to another challenge.
  */
 export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
@@ -75,13 +75,13 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   mismatch: string,
 ) {
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ code: passkeyRequest.code, algorithm: passkeyRequest.algorithm, publicKey: passkeyRequest.publicKey })
-    .from(passkeyRequest)
-    .where(and(eq(passkeyRequest.organizationId, organizationId), eq(passkeyRequest.userId, userId), eq(passkeyRequest.credentialId, assertion.credential_id)))
+  const [row] = yield* drizzle.select({ code: passkey.code, algorithm: passkey.algorithm, publicKey: passkey.publicKey })
+    .from(passkey)
+    .where(and(eq(passkey.userId, userId), eq(passkey.credentialId, assertion.credential_id)))
     .limit(1);
   if (row === undefined) return NOT_YOUR_PASSKEY;
   const rp = relyingPartyOf((yield* AppConfig).app.url);
-  // SAFETY: the passkey_request_algorithm check admits only these two names.
+  // SAFETY: the passkey_algorithm check admits only these two names.
   if (!answers({ algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey }, assertion, challenge, rp)) return mismatch;
   const servers = yield* (yield* PasskeyTrust).trusted(organizationId);
   if (servers === null) return UNREACHED_PASSKEY;

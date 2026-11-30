@@ -9,17 +9,38 @@ import * as doorsFunctions from "#/modules/ingress/doors.functions";
 import * as enrollmentFunctions from "#/modules/machines/enrollment.functions";
 import * as memberFunctions from "#/modules/organization/members.functions";
 import { membersKey, ROLE_CHECKING, ROLE_UNCHECKED } from "#/modules/organization/members.queries";
-import { forgetCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
+import { forgetCloudflare, holdCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
+import type { TrafficPlan } from "#/modules/organization-setup/organization-setup";
+import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
 import { FirstRunCard } from "./first-run-card";
 
 const rename = vi.fn();
-const cluster = asTestDouble<ClusterNameControl>()({ view: { state: "current", name: "ada" }, rename });
+/** The Organization's saved traffic plan, which the install line founds with, and the order it was saved and minted in. */
+const saved = { plan: null as TrafficPlan | null, order: [] as string[] };
+const traffic = {
+  get plan() { return saved.plan; },
+  choose: (plan: TrafficPlan) => {
+    saved.plan = plan;
+    saved.order.push("plan");
+    return Promise.resolve();
+  },
+  /** As the real one does once Cloud checked the token: the plan saved, the token held in this tab. */
+  chooseTunnel: async ({ token, zone }) => {
+    const checked = await doorsFunctions.checkCloudflareServerFn({ data: { organizationSlug: "ada", token, zone } });
+    holdCloudflare("ada", { kind: "waiting", token, zone: checked.zone });
+    saved.plan = { kind: "tunnel", zone: checked.zone };
+    saved.order.push("plan");
+  },
+} satisfies TrafficPlanControl;
+const cluster = { name: asTestDouble<ClusterNameControl>()({ view: { state: "current", name: "ada" }, rename }), traffic };
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   rename.mockReset();
   forgetCloudflare("ada");
+  saved.plan = null;
+  saved.order = [];
 });
 
 const owner = () => {
@@ -28,10 +49,13 @@ const owner = () => {
   return client;
 };
 
-const line = (ingressClosed = false) => ({
-  token: "pmet_first", expiresAt: "2026-10-24T10:00:00Z", ingressClosed, cloudOrigin: "https://ployz.dev", ployzVersion: "1.2.3",
+const line = () => ({
+  token: "pmet_first", expiresAt: "2026-10-24T10:00:00Z", ingressClosed: saved.plan?.kind === "tunnel", cloudOrigin: "https://ployz.dev", ployzVersion: "1.2.3",
 });
-const minted = () => vi.spyOn(enrollmentFunctions, "mintMachineEnrollmentServerFn").mockImplementation(({ data }) => Promise.resolve(line(data.ingressClosed)));
+const minted = () => vi.spyOn(enrollmentFunctions, "mintMachineEnrollmentServerFn").mockImplementation(() => {
+  saved.order.push("mint");
+  return Promise.resolve(line());
+});
 const SHOWN_ONCE = "Shown once. Works for one server, for 24 hours.";
 
 it("offers the install command only once your role allows it", async () => {
@@ -70,7 +94,7 @@ it("makes one Server's token, as ployz server add --command does", async () => {
   render(<QueryClientProvider client={client}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
   await screen.findByText(SHOWN_ONCE);
-  expect(create).toHaveBeenCalledWith({ data: { organizationSlug: "ada", ingressClosed: false } });
+  expect(create).toHaveBeenCalledWith({ data: { organizationSlug: "ada" } });
 });
 
 /** Does to the page what Chrome's translate does: each text node is swapped for `<font><font>translated</font></font>`. */
@@ -99,53 +123,43 @@ it("gets the install command on a page the browser translated", async () => {
   expect(await screen.findByText(SHOWN_ONCE)).toBeTruthy();
 });
 
-it("keeps the Cloudflare choice collapsed under the install command, and a line with it untouched founds with public ports", async () => {
+it("founds with public ports when no plan was chosen, saving it before the line exists", async () => {
   const create = minted();
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  const disclosure = screen.getByRole("button", { name: "Use Cloudflare Tunnel instead of public ports" });
   expect(screen.queryByLabelText("Cluster name")).toBeNull();
-  fireEvent.click(disclosure);
-  expect(screen.getByLabelText<HTMLInputElement>("Cluster name").value).toBe("ada");
-  fireEvent.click(disclosure);
   fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
   await screen.findByText(SHOWN_ONCE);
-  expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ ingressClosed: false }) });
+  expect(create).toHaveBeenCalledOnce();
+  expect([saved.plan, saved.order]).toEqual([{ kind: "public" }, ["plan", "mint"]]);
   expect(rename).not.toHaveBeenCalled();
   expect(readHeldCloudflare("ada")).toBeUndefined();
 });
 
-it("waits on Cloudflare before the install command, and falls back to public ports and says so when it's left half way", async () => {
-  vi.spyOn(doorsFunctions, "listCloudflareZonesServerFn").mockResolvedValue({ zones: ["zenploy.dev"] });
+it("holds the install command for a tunnel plan whose token this tab no longer has", () => {
+  saved.plan = { kind: "tunnel", zone: "zenploy.dev" };
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel instead of public ports" }));
-  fireEvent.click(screen.getByRole("switch", { name: "Cloudflare Tunnel" }));
   expect(screen.getByRole("button", { name: "Get install command" })).toHaveProperty("disabled", true);
-  fireEvent.change(screen.getByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
-  fireEvent.click(screen.getByRole("button", { name: "Find zones" }));
-  await screen.findByLabelText("Zone");
-  fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel instead of public ports" }));
-  expect(screen.getByRole("button", { name: "Get install command" })).toHaveProperty("disabled", false);
-  expect(screen.getByRole("status").textContent).toContain("Without Cloudflare Tunnel, your servers open ports 80 and 443.");
+  expect(screen.getByRole("status").textContent).toContain("Paste your Cloudflare token again");
 });
 
-it("founds closed once Cloudflare checks out, holding the token in the tab only after the line exists, with the edited name saved", async () => {
+it("founds closed once Cloudflare checks out in its dialog, with the token held for the first server and the edited name saved", async () => {
   vi.spyOn(doorsFunctions, "listCloudflareZonesServerFn").mockResolvedValue({ zones: ["zenploy.dev"] });
   const check = vi.spyOn(doorsFunctions, "checkCloudflareServerFn").mockResolvedValue({ zone: "zenploy.dev" });
   const create = minted();
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel instead of public ports" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cluster name and web traffic" }));
   fireEvent.change(screen.getByLabelText("Cluster name"), { target: { value: "acme" } });
-  fireEvent.click(screen.getByRole("switch", { name: "Cloudflare Tunnel" }));
-  fireEvent.change(screen.getByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
+  fireEvent.click(screen.getByRole("button", { name: /Cloudflare Tunnel/u }));
+  fireEvent.change(await screen.findByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Find zones" }));
   await screen.findByLabelText("Zone");
-  fireEvent.click(screen.getByRole("button", { name: "Check" }));
-  await screen.findByText(/Ready for/u);
+  fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel" }));
+  await waitFor(() => expect(saved.plan).toEqual({ kind: "tunnel", zone: "zenploy.dev" }));
   expect(check).toHaveBeenCalledWith({ data: { organizationSlug: "ada", token: "cf-token", zone: "zenploy.dev" } });
-  expect(readHeldCloudflare("ada")).toBeUndefined();
+  expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "cf-token", zone: "zenploy.dev" });
   fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
   await screen.findByText(/Keep this tab open until your server joins/u);
-  expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ ingressClosed: true }) });
+  expect(create).toHaveBeenCalledOnce();
+  expect(saved.order).toEqual(["plan", "mint"]);
   expect(rename).toHaveBeenCalledWith("acme");
-  expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "cf-token", zone: "zenploy.dev" });
 });

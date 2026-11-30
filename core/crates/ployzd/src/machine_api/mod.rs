@@ -19,6 +19,7 @@ use tonic::{
 };
 
 use provenance::Provenance;
+use tracing::Instrument as _;
 
 use crate::{
     docker::ImageIngest,
@@ -124,9 +125,10 @@ impl MachineApiBuilder {
         self
     }
 
-    /// Route calls to other Machines by the daemon's shared Machines view.
+    /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: crate::corrosion::MachineView) -> Self {
+        self.service.machines = Some(machines.clone());
         self.machines = Some(machines);
         self
     }
@@ -190,7 +192,17 @@ impl Service<http::Request<Body>> for MachineApi {
         self.proxy.poll_ready(context)
     }
 
-    fn call(&mut self, mut request: http::Request<Body>) -> Self::Future {
+    fn call(&mut self, request: http::Request<Body>) -> Self::Future {
+        let span = crate::trace::rpc(request.headers(), request.uri().path(), self.machine_id);
+        Box::pin(self.serve(request).instrument(span))
+    }
+}
+
+impl MachineApi {
+    fn serve(
+        &mut self,
+        mut request: http::Request<Body>,
+    ) -> <MachineProxy as Service<http::Request<Body>>>::Future {
         let Some(connection) = request
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()

@@ -278,9 +278,10 @@ fn login_host_for(
     let (host, question) = named_host(service, named)?;
     ui::confirm(
         &question,
-        || {
+        |why| {
             Error::usage(format!(
-                "{path}: name the registry these credentials are for, like --registry ghcr.io."
+                "{path}: name the registry these credentials are for, like --registry ghcr.io. \
+                 Ployz can't ask, as {why}."
             ))
         },
         "Cancelled. Nothing sent.",

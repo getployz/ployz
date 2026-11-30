@@ -19,7 +19,10 @@ mod bootstrap;
 #[cfg(test)]
 mod setup_tests;
 
-use bootstrap::Bootstrap;
+use bootstrap::{Bootstrap, Release};
+
+/// Where the installer puts `ployzd` on a Machine.
+const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
 
 /// Whether this process runs as root.
 pub(crate) fn process_is_root() -> bool {
@@ -259,6 +262,12 @@ enum Preparation<'user> {
     SoftwareOnly,
 }
 
+/// Whether the installer can install `version` from the stage, which holds only this CLI's
+/// release. A channel or another version is still downloaded by the installer.
+fn staged(version: &str) -> bool {
+    version == env!("CARGO_PKG_VERSION")
+}
+
 fn install_arguments(version: &str, preparation: Preparation<'_>) -> Vec<OsString> {
     let mut arguments = vec!["install".into(), "--version".into(), version.into()];
     match preparation {
@@ -291,6 +300,22 @@ struct Remote {
 struct RemoteHost {
     user: String,
     architecture: String,
+}
+
+impl RemoteHost {
+    fn via_sudo(&self) -> bool {
+        self.user != "root"
+    }
+
+    fn install_arguments(&self, version: &str, storage: &StoragePreparation) -> Vec<OsString> {
+        install_arguments(
+            version,
+            Preparation::Host {
+                storage,
+                group_user: self.via_sudo().then_some(self.user.as_str()),
+            },
+        )
+    }
 }
 
 /// Where `provision` installs and how it reaches it, as the command line gave them.
@@ -450,13 +475,62 @@ impl Remote {
             .ok_or_else(|| ProvisionError::PlatformFailed("uname returned no architecture".into()))
     }
 
-    async fn stage(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
+    /// Make the stage and write `release`'s signed checksums into it, for the installer to verify
+    /// the staged archive with.
+    async fn make_stage(&self, release: &Release, directory: &str) -> Result<(), ProvisionError> {
+        let mut command = format!("mkdir -m 700 -- {}", shell::quote(directory));
+        for (name, bytes) in release.signed_checksums() {
+            command.push_str(&format!(
+                " && printf %s {} > {}",
+                shell::quote(&String::from_utf8_lossy(bytes)),
+                shell::quote(&format!("{directory}/{name}"))
+            ));
+        }
         let mut create = self.ssh();
-        create.arg(format!("mkdir -m 700 -- {}", shell::quote(directory)));
-        transfer_status(tokio::process::Command::from(create).status().await)?;
+        create.arg(command);
+        transfer_status(tokio::process::Command::from(create).status().await)
+    }
 
+    /// Have the host download `release`'s archive into `directory` itself and extract its
+    /// daemon, only once the archive's sha256 matches the one this computer verified. Errs with
+    /// why it couldn't, as the host said it.
+    async fn fetch(&self, release: &Release, directory: &str) -> Result<(), String> {
+        let mut command = self.ssh();
+        command
+            .arg(fetch_command(release, directory))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|error| error.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        Err(said
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty() && !line.starts_with("Shared connection"))
+            .map_or_else(
+                || format!("it exited with {}", output.status),
+                str::to_owned,
+            ))
+    }
+
+    async fn upload(
+        &self,
+        bootstrap: &Bootstrap,
+        directory: &str,
+        with_archive: bool,
+    ) -> Result<(), ProvisionError> {
         let mut transfer = self.scp();
         transfer.arg(bootstrap.daemon());
+        if with_archive {
+            transfer.arg(bootstrap.archive());
+        }
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
         transfer_status(tokio::process::Command::from(transfer).status().await)
     }
@@ -480,14 +554,14 @@ impl Remote {
         daemon: &str,
         arguments: &[OsString],
         via_sudo: bool,
+        release_dir: Option<&str>,
     ) -> Result<(), ProvisionError> {
+        let mut environment = ployz_core::release_mirror_overrides();
+        environment.extend(
+            release_dir.map(|directory| (ployz_core::RELEASE_DIR_ENV, directory.to_owned())),
+        );
         let mut command = self.ssh();
-        command.arg(remote_command(
-            daemon,
-            arguments,
-            via_sudo,
-            &ployz_core::release_mirror_overrides(),
-        ));
+        command.arg(remote_command(daemon, arguments, via_sudo, &environment));
         installer_status(tokio::process::Command::from(command).status().await)
     }
 
@@ -603,28 +677,73 @@ impl Remote {
         Ok(RemoteHost { user, architecture })
     }
 
-    /// Stage, verify, and run `bootstrap` on the host, then remove the stage.
-    async fn install_bootstrap(
+    /// Whether the host's installed `ployzd` is this CLI's release, as it is when an earlier
+    /// attempt installed it.
+    async fn installed_is_current(&self) -> bool {
+        let mut command = self.ssh();
+        command.arg(format!("{INSTALLED_DAEMON} version"));
+        bootstrap::verify_command_version("check installed daemon", command, self.version_timeout)
+            .await
+            .is_ok()
+    }
+
+    /// Run the installer with the host's installed `ployzd`, which is this CLI's release, so
+    /// no bootstrap is downloaded or staged.
+    async fn install_installed(
         &self,
         host: &RemoteHost,
-        bootstrap: &Bootstrap,
         version: &str,
         storage: &StoragePreparation,
     ) -> Result<(), ProvisionError> {
-        let via_sudo = host.user != "root";
+        let result = self
+            .install(
+                INSTALLED_DAEMON,
+                &host.install_arguments(version, storage),
+                host.via_sudo(),
+                None,
+            )
+            .await;
+        // Host preparation may add the SSH user to the ployz group. A multiplexed
+        // session authenticated before installation retains its old group list.
+        self.close_control_master().await;
+        result
+    }
+
+    /// Stage `release`'s daemon on the host, verify and run it, then remove the stage. The host
+    /// downloads the archive itself; only when it can't does this computer download and send it.
+    async fn install_release(
+        &self,
+        host: &RemoteHost,
+        release: &Release,
+        version: &str,
+        storage: &StoragePreparation,
+    ) -> Result<(), ProvisionError> {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
-        let arguments = install_arguments(
-            version,
-            Preparation::Host {
-                storage,
-                group_user: via_sudo.then_some(host.user.as_str()),
-            },
-        );
+        let arguments = host.install_arguments(version, storage);
+        let release_dir = staged(version).then_some(remote_directory.as_str());
         let primary = async {
-            self.stage(bootstrap, &remote_directory).await?;
+            self.make_stage(release, &remote_directory).await?;
+            let started = std::time::Instant::now();
+            match self.fetch(release, &remote_directory).await {
+                Ok(()) => crate::ui::note(format!(
+                    "The Server downloaded Ployz {} ({:.1}s)",
+                    env!("CARGO_PKG_VERSION"),
+                    started.elapsed().as_secs_f64()
+                )),
+                Err(reason) => {
+                    crate::ui::note(format!(
+                        "The Server couldn't download Ployz {} itself ({reason}), so this computer is sending it.",
+                        env!("CARGO_PKG_VERSION")
+                    ));
+                    let bootstrap = release.download().await?;
+                    self.upload(&bootstrap, &remote_directory, release_dir.is_some())
+                        .await?;
+                }
+            }
             self.verify(&remote_daemon).await?;
-            self.install(&remote_daemon, &arguments, via_sudo).await
+            self.install(&remote_daemon, &arguments, host.via_sudo(), release_dir)
+                .await
         }
         .await;
         let cleanup = self.cleanup(&remote_directory).await;
@@ -661,8 +780,8 @@ fn ssh_key(key: &str) -> PathBuf {
     )
 }
 
-/// The remote installer downloads the release again, so it gets this CLI's mirror
-/// overrides: neither ssh nor sudo carries them.
+/// The remote installer gets its environment, such as this CLI's mirror overrides, on its
+/// command line: neither ssh nor sudo carries it.
 fn remote_command(
     program: &str,
     arguments: &[OsString],
@@ -686,6 +805,32 @@ fn remote_command(
         command.push_str(&shell::quote(&argument.to_string_lossy()));
     }
     command
+}
+
+/// The shell the host runs to download the archive from each URL in turn, check it against the
+/// verified sha256 and extract the daemon, keeping the archive for the installer. It prints why
+/// it stopped as its last line.
+fn fetch_command(release: &Release, directory: &str) -> String {
+    let archive = shell::quote(release.archive());
+    let urls = release
+        .urls()
+        .iter()
+        .map(|url| shell::quote(url))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "cd {directory} || exit 1; \
+         command -v curl >/dev/null || {{ echo \"curl isn't installed\"; exit 1; }}; \
+         for url in {urls}; do \
+         curl -fsSL --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
+         rm -f {archive}; done; \
+         [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
+         echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
+         tar -xzf {archive} ployzd",
+        directory = shell::quote(directory),
+        name = release.archive(),
+        sum = shell::quote(&format!("{}  {}", release.sha256(), release.archive())),
+    )
 }
 
 fn transfer_status(result: io::Result<std::process::ExitStatus>) -> Result<(), ProvisionError> {
@@ -739,9 +884,12 @@ pub(crate) async fn provision_target(
 ) -> Result<(), ProvisionError> {
     let remote = Remote::from_target(target)?;
     let host = remote.preflight().await?;
-    let bootstrap = Bootstrap::acquire(&host.architecture).await?;
+    if remote.installed_is_current().await {
+        return remote.install_installed(&host, version, storage).await;
+    }
+    let release = Release::verify(&host.architecture).await?;
     remote
-        .install_bootstrap(&host, &bootstrap, version, storage)
+        .install_release(&host, &release, version, storage)
         .await
 }
 
@@ -761,7 +909,7 @@ pub(crate) async fn arm_first_key(
     let sudo = if host.user == "root" { "" } else { "sudo " };
     let mut command = remote.ssh();
     command.arg(format!(
-        "{sudo}/usr/local/bin/ployzd arm-first-key {}",
+        "{sudo}{INSTALLED_DAEMON} arm-first-key {}",
         shell::quote(&line.to_string())
     ));
     let status = tokio::process::Command::from(command)
@@ -818,7 +966,7 @@ async fn provision_local_with(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
-    let bootstrap = Bootstrap::acquire(env::consts::ARCH).await?;
+    let bootstrap = Release::verify(env::consts::ARCH).await?.download().await?;
     install_local(&bootstrap, version, preparation).await
 }
 
@@ -831,6 +979,7 @@ async fn install_local(
     run_installer(bootstrap.daemon(), version, preparation).await
 }
 
+/// Run `daemon`'s installer, on the release staged beside it when that is the one asked for.
 async fn run_installer(
     daemon: &Path,
     version: &str,
@@ -843,7 +992,11 @@ async fn run_installer(
         reason = "the installer writes its progress itself"
     )]
     let progress = crate::ui::child_stderr();
-    let mut child = tokio::process::Command::new(daemon)
+    let mut command = tokio::process::Command::new(daemon);
+    if staged(version) {
+        command.env(ployz_core::RELEASE_DIR_ENV, daemon.with_file_name(""));
+    }
+    let mut child = command
         .args(install_arguments(version, preparation))
         .stdout(progress)
         .stderr(Stdio::piped())

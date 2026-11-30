@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useTrafficPlan } from "#/modules/organization-setup/organization-setup.hooks";
 import { useBlocker } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
@@ -42,5 +43,5 @@ export function AddServerDialog({ organizationSlug, label = "Add server", varian
 }
 
 function FoundingCommand({ organizationSlug, mint }: { organizationSlug: string; mint: ReturnType<typeof useMintInstallLine> }) {
-  return <InstallCommand organizationSlug={organizationSlug} cluster={useClusterName(organizationSlug)} mint={mint} steps={false} />;
+  return <InstallCommand organizationSlug={organizationSlug} cluster={{ name: useClusterName(organizationSlug), traffic: useTrafficPlan(organizationSlug) }} mint={mint} steps={false} />;
 }

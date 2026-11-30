@@ -414,10 +414,10 @@ pub(crate) fn confirm(ask: Option<crate::cli::Rerun>, question: &str) -> Result<
     );
     crate::ui::confirm(
         question,
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
-                "Resetting the Server needs confirmation. No changes made.",
+                format!("Resetting the Server needs your yes, and {why}. No changes made."),
             )
             .hint(yes)
         },

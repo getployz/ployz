@@ -63,16 +63,19 @@ const themes = [
 /**
  * The account menu: Account, switching or creating an organization (Ployz support sees the Organizations that allow it apart), Theme, Home (the public page) and Log out. The organization's
  * pages are places, and so is Account: while it is open, this trigger is marked current. As a `row` (the wide rail)
- * its trigger names you and the organization beside the avatar; otherwise it's the avatar alone.
+ * its trigger names you and the organization beside the avatar; otherwise it's the avatar alone. `minimal`, on Setup,
+ * leaves out Account and Home, which lead past the gate.
  */
 export default function DashboardAccountMenu({
   scope,
   side = "bottom",
   variant = "avatar",
+  minimal = false,
 }: {
   scope: DashboardScope;
   side?: "bottom" | "right";
   variant?: "avatar" | "row";
+  minimal?: boolean;
 }) {
   const auth = useAuth();
   const signOut = useSignOut();
@@ -148,10 +151,12 @@ export default function DashboardAccountMenu({
 
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem render={<Link to="/cloud/$organizationSlug/~/account" params={{ organizationSlug: scope.organizationSlug }} />}>
-            <UserIcon />
-            Account
-          </DropdownMenuItem>
+          {minimal ? null : (
+            <DropdownMenuItem render={<Link to="/cloud/$organizationSlug/~/account" params={{ organizationSlug: scope.organizationSlug }} />}>
+              <UserIcon />
+              Account
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
               <Building2Icon />
@@ -202,10 +207,12 @@ export default function DashboardAccountMenu({
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem render={<Link to="/home" reloadDocument />}>
-          <HouseIcon />
-          Home
-        </DropdownMenuItem>
+        {minimal ? null : (
+          <DropdownMenuItem render={<Link to="/home" reloadDocument />}>
+            <HouseIcon />
+            Home
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           variant="destructive"
           onClick={() => void handleSignOut()}
