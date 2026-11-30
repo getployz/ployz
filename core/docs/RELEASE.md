@@ -52,7 +52,7 @@ Release notes build trust, and readers often hand them to an AI to judge whether
 - Lead with what the release lets people do: benefits and new features first.
 - Keep fixes generic, in one line such as "Reliability and safety improvements across Volumes, enrollment, upgrades and Server removal." Don't describe bugs one by one, and don't link bug issues.
 - Have no Known issues section. Open bugs live in GitHub issues.
-- Keep only what a user must act on to upgrade safely: the upgrade path (for example, first Server over SSH, then the rest through it), real breaking changes, and self-hosted Cloud's Postgres backup and `db:migrate`. State them calmly and briefly.
+- Keep only what a user must act on to upgrade safely: the upgrade path (for example, first Server over SSH, then the rest through it), real breaking changes, and self-hosted Cloud's Postgres backup. State them calmly and briefly.
 - Avoid alarming words such as critical, data loss, brick or freeze.
 - Leave the Stable promise out of release notes. Say in the PR body how a change keeps it.
 - End with the install lines and the Full Changelog link for the new tag.
