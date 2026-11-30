@@ -13,7 +13,8 @@ export const partialView = (view: Pick<RuntimeView, "incomplete">) =>
   view.incomplete.some((row) => row.kind === "machine" || row.kind === "container");
 
 /**
- * The storage a Machine row reports. Unknown, null, for every row until PLOY-87 puts storage on the Machine row: a
- * reader treats an unknown Server as it treats one whose storage it couldn't observe.
+ * The storage a Machine's record publishes. Null when its record carries no reading (a daemon before 0.4, or one that
+ * hasn't read yet) or the reading couldn't tell: a reader treats it as a Server whose storage it couldn't observe.
  */
-export const machineStorage = (_row: MachineRow): "stateless" | "ready" | "pool" | null => null;
+export const machineStorage = (row: Pick<MachineRow, "machine">): "stateless" | "ready" | "pool" | null =>
+  row.machine.runtime.storage?.storage?.state ?? null;

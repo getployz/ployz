@@ -1,6 +1,7 @@
 import type { CertificateObservation, ContainerObservation, DockerVolume, MachineRow, MachineRuntime, RowOp, RuntimeView, Sealing } from "@ployz/sdk";
 import { Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
+import { machineStorage } from "#/modules/runtime/runtime-view";
 import {
   runtimeCertificateRecordSchema,
   runtimeContainerRowSchema,
@@ -40,6 +41,7 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     capabilities: [...(machine.runtime.capabilities ?? [])],
     poolCommittableBytes: machine.runtime.pool_committable_bytes ?? null,
     sealing: runtimeSealing(machine.runtime),
+    storage: machineStorage({ machine }),
     membership,
     heard: heard ?? null,
   }, strict);

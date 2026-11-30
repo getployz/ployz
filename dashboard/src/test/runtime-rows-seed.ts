@@ -10,7 +10,7 @@ import {
 
 /** A Machine record as its row: what the hub sends for it. */
 export function machineRowOf(record: RuntimeMachineRecord): Extract<RuntimeRow, { kind: "machine" }> {
-  const { storage: _storage, unanswered, observedContainerCount: _count, observedAt: _at, ...row } = record;
+  const { unanswered, observedContainerCount: _count, observedAt: _at, ...row } = record;
   return { kind: "machine", key: row.id, incomplete: false, row: { ...row, heard: unanswered ? "unanswered" : row.heard } };
 }
 

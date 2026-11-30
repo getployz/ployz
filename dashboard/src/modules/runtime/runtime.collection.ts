@@ -111,6 +111,8 @@ export const runtimeMachineRowSchema = Schema.Struct({
   poolCommittableBytes: Schema.NullOr(Schema.Number),
   /** Whether the Server holds its Cluster's Sealing Key; null when unobserved or from an older daemon. */
   sealing: Schema.NullOr(runtimeSealingSchema),
+  /** The storage the Server's record publishes; null while unknown, as from an older daemon. */
+  storage: Schema.NullOr(Schema.Literals(["stateless", "ready", "pool"])),
   membership: Schema.String,
   /** Whether the entry heard from this Server's daemon; null before it probed it. */
   heard: Schema.NullOr(Schema.Literals(["answered", "unanswered"])),
@@ -120,8 +122,6 @@ export type RuntimeMachineRow = typeof runtimeMachineRowSchema.Type;
 
 /** A Server as the runtime views show it: its row, with what the other rows say about it. */
 export type RuntimeMachineRecord = RuntimeMachineRow & {
-  /** The storage the Server reports; null while unknown, as until Machine rows carry it. */
-  readonly storage: "stateless" | "ready" | "pool" | null;
   /** The entry probed this Server's daemon and got no answer, though gossip may read it up. */
   readonly unanswered: boolean;
   readonly observedContainerCount: number;
@@ -451,7 +451,6 @@ export function machinesOf(machines: readonly RuntimeMachineRow[], containers: r
   for (const container of containers) counts.set(container.machineId, (counts.get(container.machineId) ?? 0) + 1);
   return machines.map((machine) => ({
     ...machine,
-    storage: null,
     unanswered: machine.heard === "unanswered",
     observedContainerCount: counts.get(machine.id) ?? 0,
     observedAt,
