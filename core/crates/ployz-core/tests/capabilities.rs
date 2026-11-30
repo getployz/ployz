@@ -62,6 +62,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
     ),
     (
+        "ployz.machine.join.peers.v1",
+        "falls back: a Member that predates it ignores the joiner's claim and replays only the approval's bootstrap, so the joiner peers with that bootstrap as before",
+    ),
+    (
         "ployz.machine.join.confirm.v1",
         "gated: the join driver sends it only with restrictions the admitting Server sealed for a joiner that claims join-trust.v1, which is installed with it; without them it refuses and names the admitting Server to upgrade",
     ),
