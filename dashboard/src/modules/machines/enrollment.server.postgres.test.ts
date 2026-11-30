@@ -24,7 +24,6 @@ import {
   completeMachineEnrollment,
   publishMachineEnrollment,
   enrollMachine,
-  JoinSlots,
   reserveEnrollmentAssignment,
   hashEnrollmentToken,
   mintCliMachineEnrollment,
@@ -232,10 +231,7 @@ function enrollmentTestClient(
         return read;
       });
     }))),
-    enroll: (input: Parameters<typeof enrollMachine>[0], joinSlots?: number) =>
-      runtime.runPromise(
-        Effect.result(joinSlots === undefined ? enrollMachine(input) : enrollMachine(input).pipe(Effect.provideService(JoinSlots, joinSlots))),
-      ),
+    enroll: (input: Parameters<typeof enrollMachine>[0]) => runtime.runPromise(Effect.result(enrollMachine(input))),
     completeFounding: (input: Parameters<typeof completeMachineEnrollment>[0]) =>
       runtime.runPromise(
         Effect.result(
@@ -444,7 +440,7 @@ describe("organization enrollment coordinator", () => {
     expect(Result.isFailure(waiter)).toBe(false);
     if (Result.isFailure(resumed) || Result.isFailure(waiter)) return;
     expect(resumed.success).toEqual({ ...first.success, resumed: true });
-    expect(waiter.success).toEqual({ kind: "not_yet", retryAfter: 2, reason: "founder" });
+    expect(waiter.success).toEqual({ kind: "not_yet", retryAfter: 2 });
     expect(fake.observations()).toBe(0);
   });
 
@@ -483,7 +479,7 @@ describe("organization enrollment coordinator", () => {
 
     const waiterTokens = await Promise.all(Array.from({ length: 19 }, () => issueToken()));
     const waiters = await Promise.all(
-      waiterTokens.map((token, index) => coordinator.enroll({ token, identity: identity(index + 1) }, 20)),
+      waiterTokens.map((token, index) => coordinator.enroll({ token, identity: identity(index + 1) })),
     );
     expect(
       waiters.every(
@@ -506,7 +502,7 @@ describe("organization enrollment coordinator", () => {
 
     const calls = fake.registerCalls();
     fake.connection.error = new Error("Candidate unreachable");
-    const indeterminate = await coordinator.enroll({ token: await issueToken(), identity: identity(31) }, 20);
+    const indeterminate = await coordinator.enroll({ token: await issueToken(), identity: identity(31) });
     expect(indeterminate).toMatchObject({ failure: { _tag: "Conflict", message: CLUSTER_UNREACHABLE } });
     expect(fake.registerCalls()).toBe(calls);
     expect((await harness.pool.query("select founder_machine_id from organization_pairing")).rows)
@@ -1792,7 +1788,7 @@ describe("organization enrollment coordinator", () => {
           where datname = current_database() and wait_event_type = 'Lock' and query like '%"machine_enrollment_token"%'`);
         expect(rows).not.toHaveLength(0);
       }, { timeout: 30_000 });
-      // The token lapses inside the wait, and the holder lets go of the row unchanged, as a join slot release can.
+      // The token lapses inside the wait, and the holder lets go of the row unchanged.
       await vi.waitFor(async () => {
         const { rows } = await harness.pool.query("select expires_at <= clock_timestamp() as ended from machine_enrollment_token where token_hash = $1", [hash]);
         expect(rows).toEqual([{ ended: true }]);
@@ -2056,268 +2052,22 @@ describe("organization enrollment coordinator", () => {
     ).rejects.toMatchObject({ code: "23514" });
   });
 
-  describe("join line behind the founder", () => {
-    const enrollIn = (fake: ReturnType<typeof fakeSession>, token: string, index: number) =>
-      fake.coordinator.enroll({ token, identity: identity(index) }, 1);
-    const queued = (ahead: number) => ({ success: { kind: "not_yet", retryAfter: 5, reason: "queued", ahead } });
+  it("answers completion with a retryable 503 while the joining Machine is unreachable, then completes", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const token = await issueToken();
+    expect(await fake.coordinator.enroll({ token, identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
+    const attempt = { token, machineId: identity(1).machineId, pairingCredential: founder.pairingCredential };
+    await fake.coordinator.publish({ ...attempt, capability: keyed(1) });
 
-    it("lets one join at a time and admits the line in order as joins complete", async () => {
-      const fake = fakeSession(harness.database);
-      fake.cluster.joins = true;
-      const founder = await readyFounder(fake);
-      const [first, second, third] = [await issueToken(), await issueToken(), await issueToken()];
+    fake.connection.error = new Error("Candidate unreachable");
+    const unreachable = await fake.coordinator.completeFounding(attempt);
+    if (!Result.isFailure(unreachable)) throw new Error("Completion succeeded without reaching the Machine");
+    expect(statusForPublicError(encodePublicError(unreachable.failure))).toBe(503);
 
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, second, 2)).toEqual(queued(1));
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(2));
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(2));
-      expect(await enrollIn(fake, second, 2)).toEqual(queued(1));
-
-      const attempt = { token: first, machineId: identity(1).machineId, pairingCredential: founder.pairingCredential };
-      await fake.coordinator.publish({ ...attempt, capability: keyed(1) });
-      expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
-
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(1));
-      expect(await enrollIn(fake, second, 2)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(1));
-    });
-
-    it("answers completion with a retryable 503 while the joining Machine is unreachable, then completes", async () => {
-      const fake = fakeSession(harness.database);
-      fake.cluster.joins = true;
-      const founder = await readyFounder(fake);
-      const token = await issueToken();
-      expect(await enrollIn(fake, token, 1)).toMatchObject({ success: { kind: "join" } });
-      const attempt = { token, machineId: identity(1).machineId, pairingCredential: founder.pairingCredential };
-      await fake.coordinator.publish({ ...attempt, capability: keyed(1) });
-
-      fake.connection.error = new Error("Candidate unreachable");
-      const unreachable = await fake.coordinator.completeFounding(attempt);
-      if (!Result.isFailure(unreachable)) throw new Error("Completion succeeded without reaching the Machine");
-      expect(statusForPublicError(encodePublicError(unreachable.failure))).toBe(503);
-
-      fake.connection.error = null;
-      expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
-    });
-
-    it("never gates a Machine resuming its own claim", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      await issueToken(identity(4));
-      const resumed = await issueToken(identity(5));
-      expect(await enrollIn(fake, resumed, 5)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    it("drops a waiter that stopped asking and a claim that never completed", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const [first, second, third] = [await issueToken(), await issueToken(), await issueToken()];
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, second, 2)).toEqual(queued(1));
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(2));
-
-      await harness.pool.query("update machine_enrollment_token set updated_at = now() - interval '1 minute' where token_hash = $1", [hashEnrollmentToken(second)]);
-      expect(await enrollIn(fake, third, 3)).toEqual(queued(1));
-
-      await harness.pool.query("update machine_enrollment_token set claimed_at = now() - interval '11 minutes' where token_hash = $1", [hashEnrollmentToken(first)]);
-      expect(await enrollIn(fake, third, 3)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    it("gives back the slots of joins that failed before they were sent", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      fake.connection.error = new Error("Candidate unreachable");
-      for (let index = 1; index <= 8; index += 1) {
-        expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(index) }))
-          .toMatchObject({ failure: { _tag: "Conflict" } });
-      }
-      fake.connection.error = null;
-      expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(20) }))
-        .toMatchObject({ success: { kind: "join" } });
-    });
-
-    const reportFailure = (token: string, failedStep: "install" | "enroll" | "storage" | "join") =>
-      Effect.runPromise(recordMachineSetupReport({
-        token,
-        report: {
-          outcome: "failed", profile: {}, steps: [], totalSeconds: 1,
-          failedStep, failedStepSeconds: 1, error: "refused",
-        },
-      }).pipe(
-        Effect.provideService(Database, harness.database),
-        Effect.provideService(PostHog, {
-          capture: () => Effect.void,
-          identify: () => Effect.void,
-          identifyOrganization: () => Effect.void,
-        }),
-      ));
-
-    // A plain add of a Server that still participates is Registered, then refused by the CLI
-    // before it tells the Server to join (#3630).
-    it("gives back the slot of an add its CLI refused before telling the Server to join", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const [refused, next] = [await issueToken(), await issueToken()];
-      expect(await enrollIn(fake, refused, 1)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, next, 2)).toEqual(queued(1));
-
-      await reportFailure(refused, "storage");
-      expect(await enrollIn(fake, next, 2)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    it("keeps the slot of an add that failed after telling the Server to join", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const [joining, next] = [await issueToken(), await issueToken()];
-      expect(await enrollIn(fake, joining, 1)).toMatchObject({ success: { kind: "join" } });
-
-      await reportFailure(joining, "join");
-      expect(await enrollIn(fake, next, 2)).toEqual(queued(1));
-    });
-
-    // A report carries no identity: one that failed before Cloud answered its enroll, as another
-    // Server's refused use of a claimed token does, may not be the claimant's.
-    it("keeps the claimant's slot when a report fails before Cloud answered its enroll", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const [claimed, next] = [await issueToken(), await issueToken()];
-      expect(await enrollIn(fake, claimed, 1)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, claimed, 3)).not.toMatchObject({ success: expect.anything() });
-
-      await reportFailure(claimed, "install");
-      await reportFailure(claimed, "enroll");
-      expect(await enrollIn(fake, next, 2)).toEqual(queued(1));
-      expect(await enrollIn(fake, claimed, 1)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    // Accepted for 0.3.11: Cloud keeps no record that a claim was answered before, so a rerun of a
-    // token whose Server is already joining, refused at `storage` (say for a changed policy), frees
-    // that join's slot. The join still completes; the line admits one more than its slots.
-    it("lets one more through when a rerun of a still-joining add fails at storage", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const [joining, next] = [await issueToken(), await issueToken()];
-      expect(await enrollIn(fake, joining, 1)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, joining, 1)).toMatchObject({ success: { kind: "join" } });
-
-      await reportFailure(joining, "storage");
-      expect(await enrollIn(fake, next, 2)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    it("sends a resumed claim whose slot lapsed back into the line", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const first = await issueToken();
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      await harness.pool.query("update machine_enrollment_token set claimed_at = now() - interval '11 minutes' where token_hash = $1", [hashEnrollmentToken(first)]);
-      expect(await enrollIn(fake, await issueToken(), 2)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, first, 1)).toEqual(queued(1));
-    });
-
-    const lineKeepsItsPlace = async (fake: ReturnType<typeof fakeSession>, founder: Awaited<ReturnType<typeof readyFounder>>, first: string) => {
-      const second = await issueToken();
-      expect(await enrollIn(fake, second, 2)).toMatchObject({ success: { kind: "join" } });
-      expect(await enrollIn(fake, first, 1)).toEqual(queued(1));
-      const attempt = { token: second, machineId: identity(2).machineId, pairingCredential: founder.pairingCredential };
-      await fake.coordinator.publish({ ...attempt, capability: keyed(2) });
-      expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
-      expect(await enrollIn(fake, await issueToken(), 3)).toEqual(queued(1));
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-    };
-
-    it("keeps a claimant whose join failed before it was sent ahead of later arrivals", async () => {
-      const fake = fakeSession(harness.database);
-      fake.cluster.joins = true;
-      const founder = await readyFounder(fake);
-      const first = await issueToken();
-      fake.connection.error = new Error("Candidate unreachable");
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ failure: { _tag: "Conflict" } });
-      fake.connection.error = null;
-      await lineKeepsItsPlace(fake, founder, first);
-    });
-
-    it("keeps a claimant whose slot lapsed ahead of later arrivals", async () => {
-      const fake = fakeSession(harness.database);
-      fake.cluster.joins = true;
-      const founder = await readyFounder(fake);
-      const first = await issueToken();
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      await harness.pool.query("update machine_enrollment_token set claimed_at = now() - interval '11 minutes' where token_hash = $1", [hashEnrollmentToken(first)]);
-      await lineKeepsItsPlace(fake, founder, first);
-    });
-
-    it("keeps the slot of a sent join when a later retry fails before sending", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const first = await issueToken();
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      fake.connection.error = new Error("Candidate unreachable");
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ failure: { _tag: "Conflict" } });
-      fake.connection.error = null;
-      expect(await enrollIn(fake, await issueToken(), 2)).toEqual(queued(1));
-    });
-
-    it("keeps the slot of a sent join when an earlier duplicate fails after it", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      const first = await issueToken();
-      let stalled!: () => void;
-      let resume!: () => void;
-      const entered = new Promise<void>((resolve) => { stalled = resolve; });
-      const resumed = new Promise<void>((resolve) => { resume = resolve; });
-      let connects = 0;
-      fake.connection.beforeConnect = async () => {
-        connects += 1;
-        if (connects > 1) return;
-        stalled();
-        await resumed;
-        throw new Error("Candidate unreachable");
-      };
-      const original = enrollIn(fake, first, 1);
-      await entered;
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      resume();
-      expect(await original).toMatchObject({ failure: { _tag: "Conflict" } });
-      expect(await enrollIn(fake, await issueToken(), 2)).toEqual(queued(1));
-    });
-
-    it("keeps the slot of a join that is still publishing past the idle limit", async () => {
-      const fake = fakeSession(harness.database);
-      const founder = await readyFounder(fake);
-      const first = await issueToken();
-      expect(await enrollIn(fake, first, 1)).toMatchObject({ success: { kind: "join" } });
-      const age = (minutes: number) => harness.pool.query(
-        `update machine_enrollment_token set claimed_at = claimed_at - interval '${minutes} minutes' where token_hash = $1`,
-        [hashEnrollmentToken(first)],
-      );
-      await age(9);
-      await fake.coordinator.publish({ token: first, machineId: identity(1).machineId, pairingCredential: founder.pairingCredential, capability: keyed(1) });
-      await age(2);
-      expect(await enrollIn(fake, await issueToken(), 2)).toEqual(queued(1));
-    });
-
-    it("does not count the founder's own token as a join", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      await harness.pool.query("update machine_enrollment_token set joined_machine_id = null where claimed_machine_id = $1", [founderMachineId]);
-      expect(await enrollIn(fake, await issueToken(), 1)).toMatchObject({ success: { kind: "join" } });
-    });
-
-    it("answers a full line without waiting on the Organization's lock", async () => {
-      const fake = fakeSession(harness.database);
-      await readyFounder(fake);
-      await issueToken(identity(4));
-      const waiting = await issueToken();
-      const holder = await harness.pool.connect();
-      try {
-        await holder.query("begin");
-        await holder.query("select 1 from organization_pairing where organization_id = $1 for update", [organizationId]);
-        expect(await enrollIn(fake, waiting, 5)).toEqual(queued(1));
-      } finally {
-        await holder.query("rollback");
-        holder.release();
-      }
-    });
+    fake.connection.error = null;
+    expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
   });
 
   describe("a joiner's connection", () => {

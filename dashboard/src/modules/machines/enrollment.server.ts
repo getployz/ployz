@@ -4,8 +4,8 @@ import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { EncryptedSecretValue } from "#/db/tables";
 import { allocateEnrollment, type EnrollmentAssignment, type EnrollmentSnapshot, type MachineId, type MachineName, type RegisterRequest } from "@ployz/sdk";
-import { and, eq, gt, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
-import { Cause, Context, Effect, Option, Schema } from "effect";
+import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { Cause, Effect, Option, Schema } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import {
   enrollmentAllocation,
@@ -19,7 +19,7 @@ import { Ployz, type PloyzProviderError, type PloyzSdkError, type PloyzSession, 
 import { compareVersions, releaseLine } from "#/modules/server-upgrade/server-upgrade";
 import { ClusterOutOfTime, clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
-import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, waitForJoinSlot, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
+import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import { readOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
@@ -239,7 +239,6 @@ const recordJoined = Effect.fn("MachineEnrollment.recordJoined")(
 
 /**
  * One setup report becomes one event for whoever made the token, as `server_enrolled` is.
- * Enrollment itself is touched only to give back the join slot of an add that failed before it joined.
  */
 export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetupReport")(
   function* (input: { readonly token: string; readonly report: SetupReport }) {
@@ -257,20 +256,6 @@ export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetup
       .limit(1);
     if (row === undefined || !setupReportAccepted(row, input.report.outcome, row.now)) {
       return yield* new NotFound({ message: "Enrollment not found." });
-    }
-    // Every CLI since reports began (0.2.2) moves to `storage` only once Cloud answered its enroll,
-    // which it does only for the identity holding the claim, and to `join` just before it tells the
-    // Server to join. So an add that failed at `storage`, as one refused for a Server that still
-    // participates does, is the claimant's and never joins: it gives its slot back rather than
-    // holding it for the idle limit (#3630). An earlier step names no claim; a report has no identity.
-    if (input.report.outcome === "failed" && input.report.failedStep === "storage") {
-      yield* drizzle.update(schemaMachineEnrollmentToken)
-        .set({ claimedAt: sql`'epoch'::timestamptz`, updatedAt: sql`now()` })
-        .where(and(
-          eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(input.token)),
-          isNotNull(schemaMachineEnrollmentToken.claimedMachineId),
-          isNull(schemaMachineEnrollmentToken.joinedMachineId),
-        ));
     }
     yield* (yield* PostHog).capture({
       userId: row.userId,
@@ -340,19 +325,9 @@ const requireUnspentClaim = Effect.fn("MachineEnrollment.requireUnspentClaim")(
   },
 );
 
-/** Joins one Organization runs at once behind its founder; the rest wait in line. */
-const JOIN_SLOTS = 8;
-export const JoinSlots = Context.Reference<number>("ployz/JoinSlots", { defaultValue: () => JOIN_SLOTS });
-/** Inside the 15 minutes a CLI that predates the line keeps asking. */
-const JOIN_SLOT_IDLE_LIMIT = sql`interval '10 minutes'`;
-/** A queued token keeps its place while it asks again within this long; asking stamps `updatedAt`. */
-const QUEUED_LIVE = sql`interval '15 seconds'`;
-const claimHoldsSlot = sql`${schemaMachineEnrollmentToken.claimedAt} > ${checkedNow()} - ${JOIN_SLOT_IDLE_LIMIT}`;
-
 /**
  * Binds the token to one Machine identity before it hands out the Pairing secret. The same identity
  * may claim again to resume until enrollment completes; a failed enrollment keeps the token spent.
- * Claiming takes a join slot, and renews a claim whose slot lapsed.
  * It locks the token first, so the expiry check follows any wait, even behind a release that locked it and changed nothing.
  */
 const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
@@ -365,7 +340,7 @@ const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
         claimedMachineId: identity.machineId,
         claimedPublicKey: identity.publicKey,
         claimedName: identity.name,
-        claimedAt: sql`case when ${claimHoldsSlot} then ${schemaMachineEnrollmentToken.claimedAt} else now() end`,
+        claimedAt: sql`coalesce(${schemaMachineEnrollmentToken.claimedAt}, now())`,
         updatedAt: sql`now()`,
       })
       .where(and(
@@ -471,94 +446,6 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
-const countWhere = (condition: SQL | undefined) => sql<number>`count(*) filter (where ${condition})`.mapWith(Number);
-
-/**
- * Admits a join while fewer than `slots` other tokens of the Organization hold a claim and have not
- * joined, after every live waiter that queued first. A token whose own claim still holds a slot goes
- * straight on. Under the `organization_pairing` row lock admissions serialize; without it this is the
- * early answer for a line that is clearly full. A token held back takes its place in line.
- */
-const queueForJoinSlot = Effect.fn("MachineEnrollment.queueForJoinSlot")(
-  function* (input: { token: string; organizationId: string; founderMachineId: MachineId }) {
-    const { drizzle } = yield* Database;
-    const joinSlots = yield* JoinSlots;
-    const tokens = schemaMachineEnrollmentToken;
-    const tokenHash = hashEnrollmentToken(input.token);
-    const own = (column: SQL) => sql`(select ${column} from ${tokens} where ${tokens.tokenHash} = ${tokenHash})`;
-    const place = sql`coalesce(${own(sql`${tokens.queuedAt}`)}, ${checkedNow()})`;
-    const [line] = yield* drizzle.select({
-      holding: sql<boolean>`coalesce(${own(claimHoldsSlot)}, false)`,
-      joining: countWhere(and(claimHoldsSlot, ne(tokens.claimedMachineId, input.founderMachineId))),
-      waiting: countWhere(and(
-        sql`not coalesce(${claimHoldsSlot}, false)`,
-        lt(tokens.queuedAt, place),
-        gt(tokens.updatedAt, sql`${checkedNow()} - ${QUEUED_LIVE}`),
-      )),
-    }).from(tokens).where(and(
-      eq(tokens.organizationId, input.organizationId),
-      ne(tokens.tokenHash, tokenHash),
-      isNull(tokens.joinedMachineId),
-      gt(tokens.expiresAt, checkedNow()),
-    ));
-    if (line?.holding) return null;
-    const first = (line?.joining ?? 0) + (line?.waiting ?? 0);
-    if (first < joinSlots) return null;
-    yield* drizzle.update(tokens)
-      .set({ queuedAt: sql`coalesce(${tokens.queuedAt}, clock_timestamp())`, updatedAt: sql`clock_timestamp()` })
-      .where(eq(tokens.tokenHash, tokenHash));
-    return waitForJoinSlot(first - joinSlots + 1);
-  },
-);
-
-const renewJoinSlot = Effect.fn("MachineEnrollment.renewJoinSlot")(function* (token: string) {
-  const { drizzle } = yield* Database;
-  const renewed = yield* drizzle.update(schemaMachineEnrollmentToken)
-    .set({ claimedAt: sql`now()`, updatedAt: sql`now()` })
-    .where(and(eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(token)), claimHoldsSlot))
-    .returning({ tokenHash: schemaMachineEnrollmentToken.tokenHash });
-  return renewed.length > 0;
-});
-
-const holdJoinSlot = Effect.fn("MachineEnrollment.holdJoinSlot")(function* (token: string) {
-  if (!(yield* renewJoinSlot(token))) return yield* new Conflict({ message: "The join slot was given up. Ask again." });
-});
-
-const releaseUnsentJoinSlot = (token: string, machineId: MachineId, organizationId: string, pairing: string) => Effect.gen(function* () {
-  const database = yield* Database;
-  yield* database.transaction(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const scope = eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(token));
-    yield* drizzle.select({ tokenHash: schemaMachineEnrollmentToken.tokenHash })
-      .from(schemaMachineEnrollmentToken).where(scope).for("update");
-    // A new statement after the row lock, so it sees an assignment committed by the request that held it.
-    const [allocation] = yield* drizzle.select({ assignments: enrollmentAllocation.assignments }).from(enrollmentAllocation)
-      .where(and(
-        eq(enrollmentAllocation.organizationId, organizationId),
-        eq(enrollmentAllocation.clusterKey, hashEnrollmentToken(pairing)),
-      ));
-    if (allocation?.assignments.some((saved) => saved.machine.id === machineId)) return;
-    yield* drizzle.update(schemaMachineEnrollmentToken)
-      .set({ claimedAt: sql`'epoch'::timestamptz`, updatedAt: sql`now()` })
-      .where(and(
-        scope,
-        eq(schemaMachineEnrollmentToken.claimedMachineId, machineId),
-        isNull(schemaMachineEnrollmentToken.joinedMachineId),
-      ));
-  }));
-}).pipe(Effect.ignoreCause({ log: true, message: "Join slot not released" }));
-
-/** The early answer for a joiner that would only be queued, read without the Organization's lock. */
-const queueBeforeLocking = Effect.fn("MachineEnrollment.queueBeforeLocking")(
-  function* (input: { token: string; organizationId: string; machineId: MachineId }) {
-    const [pairing] = yield* loadPairingRow(input.organizationId);
-    if (!pairing?.founderMachineId || pairing.removalStartedAt !== null || pairing.founderClaimMachineId === input.machineId) {
-      return null;
-    }
-    return yield* queueForJoinSlot({ ...input, founderMachineId: pairing.founderMachineId });
-  },
-);
-
 const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
   const organizationKey = yield* readOrganizationSealingKey(organizationId);
   // Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key.
@@ -643,8 +530,6 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           };
         }
         if (current.founderMachineId) {
-          const queued = yield* queueForJoinSlot({ ...input, founderMachineId: current.founderMachineId });
-          if (queued) return { kind: "queued" as const, material: queued };
           yield* claimEnrollmentToken(input.token, input);
           return { kind: "ready" as const, pairing };
         }
@@ -682,8 +567,7 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       machineId: input.identity.machineId,
       name: input.identity.name,
     };
-    const early = yield* queueBeforeLocking(claim);
-    const state = early ? { kind: "queued" as const, material: early } : yield* claimOrLoadEnrollment(claim);
+    const state = yield* claimOrLoadEnrollment(claim);
 
     if (state.kind === "initialize") {
       return {
@@ -696,22 +580,20 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
     }
     // Another Server is founding: wait while it may still finish; an old claim may be a founder that was deleted.
     if (state.kind === "pending") return state.fresh ? waitForFounder() : yield* unreachable();
-    if (state.kind === "queued") return state.material;
 
     const { pairing } = state;
-    // Everything up to dispatch: a failure here means the join was never sent.
-    const prepareJoin = Effect.gen(function* () {
+    return yield* Effect.scoped(Effect.gen(function* () {
       const access = yield* loadOrganizationConnections(token.organizationId);
       // A founder whose connection Cloud doesn't hold can't be joined through.
       if (access.kind === "missing" || access.connections.length === 0) return yield* unreachable();
       if (access.generation !== hashEnrollmentToken(pairing.secret)) {
         return yield* new Conflict({ message: "The enrollment attempt is no longer current." });
       }
-      const joined = yield* observeClusterEnrollment(token.organizationId);
+      const observed = yield* observeClusterEnrollment(token.organizationId);
       // The pairing went while connecting: Cloud access was removed.
-      if (joined.kind === "no_connection") return yield* new Conflict({ message: "The enrollment attempt is no longer current." });
-      if (joined.kind === "unreachable") return yield* unreachable();
-      const { session, snapshot } = joined;
+      if (observed.kind === "no_connection") return yield* new Conflict({ message: "The enrollment attempt is no longer current." });
+      if (observed.kind === "unreachable") return yield* unreachable();
+      const { session, snapshot } = observed;
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {
         const { drizzle } = yield* Database;
@@ -720,20 +602,12 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
         if (!current || current.removalStartedAt !== null || !credentialsMatch(yield* decryptPairingSecret(current.encryptedPairingSecret), pairing.secret)) {
           return yield* new Conflict({ message: "The enrollment attempt is no longer current." });
         }
-        // The slot's write takes the token's row lock first, so the claim read after it sees a cancel that expired the token.
-        yield* holdJoinSlot(input.token);
         yield* requireUnspentClaim(input.token, input.identity.machineId);
         return yield* reserveEnrollmentAssignment({
           organizationId: token.organizationId, pairing: pairing.secret,
           identity: request, snapshot,
         });
       }));
-      return { session, snapshot, assignment };
-    });
-    return yield* Effect.scoped(Effect.gen(function* () {
-      const { session, snapshot, assignment } = yield* prepareJoin.pipe(
-        Effect.onError(() => releaseUnsentJoinSlot(input.token, input.identity.machineId, token.organizationId, pairing.secret)),
-      );
       // A row with a daemon version was published by the Machine itself: it joined, and a Register would blank it.
       const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id && machine.runtime.daemon_version !== "");
       // The assignment commits before dispatch; a lost response is never replayed.
@@ -977,7 +851,6 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
         }
         yield* endPublicationTurn(token.organizationId, verified.turn);
       }
-      yield* renewJoinSlot(input.token);
       const scope = and(
         eq(organizationMachine.organizationId, token.organizationId),
         eq(organizationMachine.machineId, input.machineId),
