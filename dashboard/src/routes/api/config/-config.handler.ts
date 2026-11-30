@@ -14,7 +14,8 @@ import { receiveUpload } from "#/modules/config-store/upload.server";
 import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { decide, denied, OWNER_OR_ADMIN, storeChange } from "#/modules/policy/decide";
+import { decide, denied, OWNER_OR_ADMIN } from "#/modules/policy/decide";
+import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
 import { readCappedBody } from "#/server/capped-body";
 import { NotFound, Validation } from "#/server/public-error";
@@ -70,6 +71,9 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (sealing !== undefined && sealing.state !== "ready") return Response.json(sealing, { headers: { "cache-control": "no-store" } });
   // A `ployz` user says yes in their own terminal, so a digest an older one carries counts for nothing here.
   const byAgent = caller.via === "agent";
+  const decision = call.operation === "write" ? yield* changeDecision(caller.organization.id, caller, call.command, { approver: yield* hasApprover(caller.organization.id) }) : null;
+  const ruled = ruleRefusal(decision);
+  if (ruled !== null) return cliRefusalResponse(ruled);
   // A Deploy this caller can't sign, or a member's into a Protected Environment, waits at a link. A CLI that predates links reads the link in the refusal.
   if (call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
     const link = yield* linkDeploy(caller, call.command);
@@ -77,7 +81,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
       return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, url: link.linked.url }));
     }
   }
-  const change = call.operation === "write" ? storeChange(call.command) : null;
   // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
   const unprotect = call.operation === "write"
     ? yield* unprotectAsked(caller.organization.id, call.command).pipe(
@@ -93,7 +96,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     if (!gated.ok) return cliRefusalResponse(gated.refusal);
   }
   // Only an agent's write asks a person; the Store still asks an owner or admin for a member's in a Protected Environment.
-  const asked = byAgent && change !== null && decide(caller, change, { approver: yield* hasApprover(caller.organization.id) }).effect === "ask";
+  const asked = byAgent && decision?.effect === "ask";
   const approval: ConfigTrusted["approval"] = asked ? "required" : "not_required";
   // Every write here is a CLI's: a plain-text secret from one that predates sealing is refused with the update to run.
   const gate = (approval: ConfigTrusted["approval"]) => ({

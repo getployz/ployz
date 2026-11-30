@@ -1,5 +1,5 @@
 import { PERMISSIONS, type Permission, reads } from "#/modules/organization/permissions";
-import { decide, type Decision, type Lands, type StoreChange, type Who } from "#/modules/policy/decide";
+import { decide, type Decision, type Lands, type OrganizationRule, type StoreChange, type Who } from "#/modules/policy/decide";
 
 /**
  * The Config Store changes `ployz permissions` answers for. A Cloud operation is left out: whether it asks depends on
@@ -27,7 +27,12 @@ const STORE_NEEDS = {
 /** The changes that also need `changes:destroy` when they destroy something. */
 const DESTROYING_NEEDS_DESTROY: ReadonlyArray<InspectedChange> = ["save", "deploy", "retry", "shut_down"];
 
-export type Where = { readonly lands: Lands | undefined; readonly protected: boolean; readonly approver: boolean };
+export type Where = {
+  readonly lands: Lands | undefined;
+  readonly protected: boolean;
+  readonly approver: boolean;
+  readonly rules: ReadonlyArray<OrganizationRule>;
+};
 
 type Outcome = {
   readonly effect: Decision["effect"];
@@ -53,7 +58,7 @@ export const effective = (who: Who, action: Inspected, where: Where): Row => {
     const needs: Permission[] = [STORE_NEEDS[action]];
     if (destroys && DESTROYING_NEEDS_DESTROY.includes(action)) needs.push("changes:destroy");
     const lacking = needs.map((permission) => decide(who, permission, { lands: where.lands ?? "store" })).find((decision) => decision.effect === "deny");
-    return outcome(lacking ?? decide(who, action, { lands: where.lands, protected: where.protected, approver: where.approver, destroys }));
+    return outcome(lacking ?? decide(who, action, { lands: where.lands, protected: where.protected, approver: where.approver, destroys, rules: where.rules }));
   };
   const quiet = at(false);
   const destroying = at(true);

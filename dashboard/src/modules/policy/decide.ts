@@ -33,6 +33,39 @@ export type Action = Permission | Change;
  */
 export type Lands = "reads" | "store" | "organization" | { readonly environment: string };
 
+/** Who a caller is, by its credential: you, signed in (`full`), an agent acting for you, or a token a pipeline holds (`ci`). */
+export type Kind = "full" | "agent" | "ci";
+export const KINDS: ReadonlyArray<Kind> = ["full", "agent", "ci"];
+
+/** `who`'s kind: an agent is anyone whose call came through an agent, a token without one is CI, and a session is you. */
+export const kindOf = (who: Pick<Who, "credential" | "via">): Kind =>
+  who.via === "agent" ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
+
+/**
+ * The Cloud operations an Organization rule may name: a stop and a restart, which every surface gates in the
+ * Environment they act in. Other operations keep their built-in rules until every surface gates them alike.
+ */
+export const RULED_OPERATIONS = ["service.stop", "service.restart"] as const satisfies ReadonlyArray<keyof typeof OPERATIONS>;
+
+export const RULE_ACTIONS = [...STORE_CHANGES, ...RULED_OPERATIONS] as const satisfies ReadonlyArray<Change>;
+export type RuleAction = (typeof RULE_ACTIONS)[number];
+export const isRuleAction = (name: string): name is RuleAction => RULE_ACTIONS.some((action) => action === name);
+
+/** The changes an Organization rule may ask about: those Ployz can hold for a person, bound to what they'd change. */
+export const ASKABLE: ReadonlyArray<RuleAction> = ["deploy", ...RULED_OPERATIONS];
+
+/**
+ * A rule an owner or admin set for the Organization: `effect` for `action`, in one Environment (by ID) or all of them, for
+ * one kind of caller or all of them.
+ */
+export type OrganizationRule = {
+  readonly id: string;
+  readonly effect: "allow" | "ask" | "deny";
+  readonly action: RuleAction;
+  readonly environment: string | null;
+  readonly kind: Kind | null;
+};
+
 /** What decide reads about where an action lands. Every fact absent reads as no. */
 export type Place = {
   /** Defaults to `reads` for a read permission and to `organization` for anything else. */
@@ -53,6 +86,8 @@ export type Place = {
    * guarded without it.
    */
   readonly guarded?: boolean | undefined;
+  /** The Organization's own rules, which a change weighs after the built-in ones. Absent where no change is decided. */
+  readonly rules?: ReadonlyArray<OrganizationRule> | undefined;
 };
 
 /** Who may answer an ask: any member who answers approvals, or only someone who can protect the Environment. */
@@ -65,7 +100,7 @@ export type Rule = {
   readonly action: string;
   readonly who: string;
   readonly place: string | null;
-  readonly source: "built-in";
+  readonly source: "built-in" | "organization";
 };
 
 export type Decision =
@@ -319,6 +354,18 @@ export const BUILT_IN: ReadonlyArray<Built> = [
 
 const shown = ({ id, effect, action, who, place, source }: Built): Rule => ({ id, effect, action, who, place, source });
 
+const organizationShown = ({ id, effect, action, environment, kind }: OrganizationRule): Rule =>
+  ({ id, effect, action, who: kind ?? "anyone", place: environment, source: "organization" });
+
+/** The Organization rules that name `action` for `who` where it lands. */
+const organizationRules = (who: Who, action: Action, place: Place) => {
+  const kind = kindOf(who);
+  const environment = inEnvironment(place.lands) ? place.lands.environment : null;
+  return (place.rules ?? []).filter((rule) => rule.action === action
+    && (rule.kind === null || rule.kind === kind)
+    && (rule.environment === null || rule.environment === environment));
+};
+
 /**
  * Whether `who` may take `action` at `place`: allow, ask someone first, or deny with the reason a refusal shows. Every
  * rule that covers the action and holds is weighed; deny beats ask and ask beats allow, whatever their order. A
@@ -331,12 +378,21 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   if (allowed === undefined && isPermission(action)) return { effect: "deny", reason: refusalFor(action), rule: shown(roleRule(action)) };
   const denied = holding.find((rule) => rule.effect === "deny");
   if (denied !== undefined) return { effect: "deny", reason: denied.reason?.(facts) ?? OWNER_OR_ADMIN, rule: shown(denied) };
-  const asked = holding.find((rule) => rule.effect === "ask");
+  const ruled = organizationRules(who, action, place);
+  const refused = ruled.find((rule) => rule.effect === "deny");
+  if (refused !== undefined) return { effect: "deny", reason: `An Organization rule refuses ${action} here.`, rule: organizationShown(refused) };
+  // In the dashboard the person's own click answers an Organization ask; an agent and a token wait for a person.
+  const ruledAsk = who.via === "dashboard" ? undefined : ruled.find((rule) => rule.effect === "ask");
+  const ruledAllow = ruled.find((rule) => rule.effect === "allow");
+  // An Organization allow lifts a built-in ask a person answers, never one only someone who can protect it answers.
+  const asked = holding.find((rule) => rule.effect === "ask" && (ruledAllow === undefined || ruledAsk !== undefined || rule.answers === "protector"));
+  if (asked === undefined && ruledAsk !== undefined) return { effect: "ask", who: "person", rule: organizationShown(ruledAsk) };
   if (asked !== undefined) {
     const answerer = asked.answers === "person" && place.protected === true ? "protector" : asked.answers ?? "person";
     const destroys = asked.destroying === true && place.destroys === undefined;
     return destroys ? { effect: "ask", who: answerer, destroys, rule: shown(asked) } : { effect: "ask", who: answerer, rule: shown(asked) };
   }
+  if (ruledAllow !== undefined) return { effect: "allow", rule: organizationShown(ruledAllow) };
   return { effect: "allow", rule: shown(allowed ?? CHANGE_DEFAULT) };
 };
 

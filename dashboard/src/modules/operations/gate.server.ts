@@ -9,6 +9,7 @@ import type { Caller } from "#/modules/identity/actor";
 import { decide, type Lands, type Operation, OWNER_OR_ADMIN } from "#/modules/policy/decide";
 import { type OperationAsked, operationAsked } from "#/modules/operations/asked";
 import { isOwnedOnlyByAgents } from "#/modules/sandbox/claim-required.server";
+import { organizationRules } from "#/modules/policy/rules.server";
 import type { Database } from "#/server/database.server";
 
 
@@ -105,7 +106,8 @@ export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Cal
   const isProtected = asked.protected !== undefined;
   const destroys = asked.effects.length > 0 || asked.alwaysAsks !== undefined || asked.asksAgents !== undefined;
   const approver = caller.via === "agent" && (isProtected || destroys) && (yield* hasApprover(caller.organization.id));
-  const decision = decide(caller, OPERATION_OF[asked.verb], { lands, protected: isProtected, guarded: true, approver, destroys });
+  const rules = yield* organizationRules(caller.organization.id);
+  const decision = decide(caller, OPERATION_OF[asked.verb], { lands, protected: isProtected, guarded: true, approver, destroys, rules });
   switch (decision.effect) {
     case "allow":
       return { ok: true } satisfies Gated;

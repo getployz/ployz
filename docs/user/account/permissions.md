@@ -53,6 +53,33 @@ See what someone else gets with `--as`:
 - `--as <token ID>` shows a token from `ployz token ls`. Owners and admins can check any token in
   the organization; anyone else can check their own.
 
+## Set your organization's own rules
+
+Owners and admins can add rules on top of Ployz's built-in ones. A rule refuses a change, asks a
+person first, or allows it, for every environment or one, and for everyone or one kind of login:
+`full` (you, signed in), `agent`, or `ci` (a token).
+
+```sh
+ployz permissions ask deploy --env production --for agent
+ployz permissions deny service.stop --env production --for ci
+ployz permissions allow deploy --env staging --for agent
+ployz permissions rm <rule ID>
+```
+
+Or use **Organization → Settings → Permissions** in the dashboard. `ployz permissions` lists every
+rule with who set it and when, and each answer names the rule behind it.
+
+- **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
+  beats allowing.
+- **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy` and
+  for `service.stop` and `service.restart`. In the dashboard, your own click
+  answers it.
+- **allow** lets an agent's change go ahead without asking you first. It never lifts what a
+  Protected environment asks, a refusal, or what your role or a token's grant leaves out.
+
+An agent or a token can't change these rules, and none of them can loosen what asks before keys,
+members or the rules themselves change.
+
 ## Pick a role for each person
 
 Everyone in an organization is an **Owner**, **Admin** or **Member**. Members deploy, stage
