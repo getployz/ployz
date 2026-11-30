@@ -158,7 +158,11 @@ pub(in crate::handlers) async fn trust_this_device(
         unread.failures.into_iter().chain(sent.failures).collect(),
         unread.omitted.into_iter().chain(sent.omitted).collect(),
     ));
-    let status = if gaps.is_complete() { "approved" } else { "partial" };
+    let status = if gaps.is_complete() {
+        "approved"
+    } else {
+        "partial"
+    };
     Ok(step(status, answered(&roster.reach, answers), gaps))
 }
 
