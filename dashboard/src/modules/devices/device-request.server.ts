@@ -58,15 +58,22 @@ export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function
 
 /**
  * Keep a passkey's `approval` of the unexpired request at `code` for the CLI that waits on it, while the request still
- * holds `key`. Cloud only carries it: each Server checks the passkey and the Device it names. False when no such request.
+ * holds `key` and the Cluster and Servers the approval names, which `ployz login` may have read again since the page did.
+ * Cloud only carries it: each Server checks the passkey and the Device it names. False when no such request.
  */
-export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(function* (organizationId: string, code: string, key: string, approval: string) {
+export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(function* (
+  organizationId: string,
+  code: string,
+  key: string,
+  approval: { readonly text: string; readonly terms: DeviceTerms },
+) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.update(deviceRequest)
-    .set({ approval, approvedAt: checkedNow() })
+    .set({ approval: approval.text, approvedAt: checkedNow() })
     .where(and(
       eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, key),
-      gt(deviceRequest.expiresAt, checkedNow()),
+      gt(deviceRequest.expiresAt, checkedNow()), eq(deviceRequest.cluster, approval.terms.cluster),
+      sql`${deviceRequest.members} = ${JSON.stringify(approval.terms.members)}::jsonb`,
     ))
     .returning({ code: deviceRequest.code });
   return rows.length > 0;

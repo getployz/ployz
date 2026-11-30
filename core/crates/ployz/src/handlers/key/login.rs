@@ -50,7 +50,7 @@ impl DeviceStep {
                 "This computer's device {} is approved on your servers.",
                 self.code
             )),
-            "approved" => ui::rows(&results(&self.servers)),
+            "approved" | "partial" => ui::rows(&results(&self.servers)),
             _ => {}
         }
     }
@@ -158,7 +158,8 @@ pub(in crate::handlers) async fn trust_this_device(
         unread.failures.into_iter().chain(sent.failures).collect(),
         unread.omitted.into_iter().chain(sent.omitted).collect(),
     ));
-    Ok(step("approved", answered(&roster.reach, answers), gaps))
+    let status = if gaps.is_complete() { "approved" } else { "partial" };
+    Ok(step(status, answered(&roster.reach, answers), gaps))
 }
 
 async fn file(
