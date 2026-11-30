@@ -40,6 +40,16 @@ impl Store<'_> {
         Error::from(error).hint(hint)
     }
 
+    /// `words`, run with this command line's Ployz config, connection and context, and the
+    /// `--why` an agent must give again.
+    pub(crate) fn then(&self, words: &[&str]) -> Rerun {
+        let then = Rerun::then(self.matches, words);
+        match self.matches.get_one::<String>("why") {
+            Some(_) => then.placeholder("why", "REASON"),
+            None => then,
+        }
+    }
+
     /// This command line again, with what [`Self::retrying`] gives it.
     pub(crate) fn again(&self) -> Rerun {
         self.retry_sets

@@ -5,7 +5,7 @@ use ployz_core::{
 };
 
 pub(super) fn observation(scope: InspectTelemetry) -> Option<TelemetryObservation> {
-    let bridge = BridgeEndpointCapacity::new(1_024, 0);
+    let bridge = BridgeEndpointCapacity::new(1_024, 0, ployz_core::FreeAddresses::each(1_024));
     match scope {
         InspectTelemetry::None => None,
         InspectTelemetry::BridgeCapacity => Some(TelemetryObservation::BridgeCapacity { bridge }),

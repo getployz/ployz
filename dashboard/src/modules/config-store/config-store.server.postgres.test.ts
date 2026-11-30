@@ -14,7 +14,7 @@ import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fix
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { runAsAgent } from "#/test/agent-call";
 import { asRecord } from "#/lib/json";
-import { OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { OWNER_OR_ADMIN } from "#/modules/policy/decide";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";

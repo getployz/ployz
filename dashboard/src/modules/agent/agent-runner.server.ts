@@ -396,7 +396,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
     if (asked !== null) {
       const refused = protectorOnly(caller, place.environmentId);
       if (refused !== null) return done({ ok: false, refusal: refused });
-      const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` });
+      const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` }, { environment: place.environmentId });
       if (!gated.ok && gated.asksPerson !== undefined) return done(refusedOrLinked(yield* proposeUnprotect(caller, asked, command, place)));
       if (!gated.ok) return done({ ok: false, refusal: gated.refusal });
     }

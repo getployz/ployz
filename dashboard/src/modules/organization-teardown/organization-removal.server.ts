@@ -6,7 +6,8 @@ import type { Gate } from "#/modules/operations/gate.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import type { StoreRefusal } from "#/lib/refusal";
-import { lacks, requireAccess } from "#/modules/organization/access.server";
+import { requireAccess } from "#/modules/organization/access.server";
+import { decide, denied } from "#/modules/policy/decide";
 import { moveSessionsOutOf } from "#/modules/organization/membership.server";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { removeOrganizationMachines } from "#/modules/machines/organization-machines.server";
@@ -52,7 +53,7 @@ export const removeOrganization = Effect.fn("Organization.remove")(function* <E 
       details: { next: "ployz org ls" },
     });
   }
-  const lacking = lacks({ ...caller, support: null }, "org:delete");
+  const lacking = denied(decide({ ...caller, support: null }, "org:delete"));
   if (lacking !== null) return refused({ code: "forbidden", message: `${lacking} No changes made.`, details: { permission: "org:delete" } });
   const store = yield* cloudStore;
   // A Project refuses the removal before anyone is asked to approve, here and not at the Store: one removed meanwhile

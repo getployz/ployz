@@ -29,6 +29,7 @@ import {
 import { DEPLOY_MOVED, type ProposalStep } from "#/modules/proposals/proposal";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
+import { proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
 import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId, SavedRule } from "@ployz/sdk";
 import { RpcError } from "#/modules/runtime/ployz.server";
@@ -63,6 +64,7 @@ const MACHINE = "b".repeat(32);
 const production = { project: "shop", environment: "production" };
 const page = { at: "here", ...production } as const;
 
+const LinkRefusal = Schema.Struct({ details: Schema.Struct({ proposal_id: Schema.String }) });
 const Created = Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String }) });
 const idOf = (result: ToolOutcome) =>
   Schema.decodeUnknownOption(Created)(result).pipe(Option.map((created) => created.value.proposal_id), Option.getOrElse(() => expect.fail("no proposal")));
@@ -764,13 +766,28 @@ it.live("an agent token revoked before the tap gets nothing run, though its owne
     expect(yield* provided(deployStep(id))).toMatchObject({ status: "denied" });
   }));
 
+it.live("the CLI follows an agent's redeploy to the Deployment it admits, and stops when it can't start", () =>
+  Effect.gen(function* () {
+    const { provided, agent } = yield* shop();
+    const retry: ConfigCommand = { command: "admit", admit: "retry", id: ASKED, deployment: DEPLOYMENT };
+    const review = { approval: "v1:digest", effects: [], diff: { version: "v1", environment: { id: ENVIRONMENT, project: "shop", name: "production" } } };
+    const linked = yield* provided(proposeStoreWrite(agent, retry, { code: "approval_required", message: "A human must approve this redeploy first.", details: review }));
+    const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
+    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "session", id: BROWSER } };
+    const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
+    expect(yield* read).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
+    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals)
+      .set({ status: "approved", decidedAt: new Date(), halt: { index: 0, reason: "production is Protected now." } }).where(eq(operationProposals.id, id))));
+    expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production is Protected now.", deployment_id: ASKED } });
+  }));
+
 it.live("the CLI follows a Deploy's proposal only through the credential that asked, and reads only its status", () =>
   Effect.gen(function* () {
     const { cluster, provided, agent } = yield* deployable();
     const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "session", id: BROWSER } };
     const id = linkedId(yield* cluster(linkDeploy(asker, admitDeploy(production, ASKED))));
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
-    expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED } });
+    expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
     // The same person's staging token can't read the production proposal its maker's sign-in asked for.
     const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" } } };
     const refused = yield* read(staging);

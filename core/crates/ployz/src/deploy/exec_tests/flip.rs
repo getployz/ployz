@@ -3093,6 +3093,50 @@ async fn a_groups_outs_go_together_and_its_gones_follow_one_unlisting() {
     client.assert_done();
 }
 
+/// The Out to the first Server's old copy goes unanswered. The failure names that
+/// Server's operation, not the Service's last one on another Server.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_out_fails_the_operation_on_the_server_it_went_to() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StartFirst),
+        global_replacement(&second, &two, UpdateOrder::StartFirst),
+    ];
+    let client = Scripted {
+        unanswered_out: BTreeSet::from([one]),
+        ..Scripted::new(vec![
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            ok(Call::Remove(second, two)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    let DeployOutcome::Failed {
+        failed:
+            FailedOperation::Operation {
+                operation,
+                error:
+                    ExecutionError::Machine {
+                        action: MachineAction::StopContainer,
+                        ..
+                    },
+            },
+        ..
+    } = &outcome
+    else {
+        panic!("an unanswered Out fails its stop: {outcome:?}");
+    };
+    assert_eq!(operation.machine_id(), first, "{outcome:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_slow_retirement_does_not_hold_up_another_services_flip() {
     let machine = machine('1');

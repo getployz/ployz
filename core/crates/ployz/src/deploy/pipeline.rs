@@ -260,8 +260,9 @@ async fn require_route_batches(
         .map(super::DeployOperation::machine_id)
         .collect();
     changed.extend(client.entry_machine());
-    let names = unbatched_route_readers(
+    let names = lacking(
         client,
+        READ_ROUTES_BATCH_CAPABILITY,
         machines
             .iter()
             .map(|observed| &observed.machine)
@@ -274,22 +275,20 @@ async fn require_route_batches(
     Err(PlanError::RouteReadsUnbatched { names })
 }
 
-/// Of `machines`, each whose row lacks `ReadRoutesBatch`, or whose row claims nothing
-/// and whose daemon, asked, says it lacks it. One that doesn't answer isn't named: a
-/// read through it fails on its own, as any read of a Server away does.
-pub(crate) async fn unbatched_route_readers(
+/// Of `machines`, each whose row lacks `capability`, or whose row claims nothing and
+/// whose daemon, asked, says it lacks it. One that doesn't answer isn't named: a read
+/// through it fails on its own, as any read of a Server away does.
+pub(crate) async fn lacking(
     client: &Client,
+    capability: &str,
     machines: impl Iterator<Item = &ployz_core::Machine>,
 ) -> Vec<ployz_core::MachineName> {
     let asks = machines.map(|machine| async move {
-        let lacks = match machine.runtime.claim(READ_ROUTES_BATCH_CAPABILITY) {
+        let lacks = match machine.runtime.claim(capability) {
             Claim::Advertises => false,
             Claim::Lacks => true,
             Claim::Unclaimed => client
-                .supports(
-                    Some(&MachineTarget::from(&machine.id)),
-                    READ_ROUTES_BATCH_CAPABILITY,
-                )
+                .supports(Some(&MachineTarget::from(&machine.id)), capability)
                 .await
                 .is_ok_and(|supports| !supports),
         };
@@ -300,6 +299,33 @@ pub(crate) async fn unbatched_route_readers(
         .into_iter()
         .flatten()
         .collect()
+}
+
+fn capacity_unknown(error: &PlanError) -> bool {
+    matches!(error, PlanError::CapacityUnknown)
+        || matches!(error, PlanError::Service { source, .. } if capacity_unknown(source))
+}
+
+/// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
+/// can place against: name the Servers the Deploy found without capacity when each of
+/// them lacks that count.
+async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
+    let capacity = snapshot.capacity.as_ref()?;
+    let unreported = snapshot
+        .machines
+        .iter()
+        .map(|observed| &observed.machine)
+        .filter(|machine| !capacity.contains_key(&machine.id))
+        .collect::<Vec<_>>();
+    let names = lacking(
+        client,
+        ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
+        unreported.iter().copied(),
+    )
+    .await;
+    // Only when no Server is missing for another reason does an upgrade answer the refusal.
+    (!names.is_empty() && names.len() == unreported.len())
+        .then_some(PlanError::AddressPartsUnreported { names })
 }
 
 fn observed_destroy_loss(
@@ -484,7 +510,15 @@ async fn preview_gathered(
     snapshot: DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let mut preview = plan_deploy(intent, &snapshot)?;
+    let mut preview = match plan_deploy(intent, &snapshot) {
+        Err(error) if capacity_unknown(&error) => {
+            return Err(address_parts_unreported(client, &snapshot)
+                .await
+                .unwrap_or(error)
+                .into());
+        }
+        planned => planned?,
+    };
     require_route_batches(client, &snapshot.machines, &preview).await?;
     let warnings = hostname_warnings(&preview, &snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);

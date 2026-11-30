@@ -13,7 +13,7 @@ use std::{
 };
 
 use bollard::models::{ContainerSummary, EndpointIpamConfig, EndpointSettings};
-use ployz_core::{AddressPart, MachineSubnet};
+use ployz_core::{AddressPart, FreeAddresses, MachineSubnet};
 
 use super::DOCKER_NETWORK_NAME;
 
@@ -128,18 +128,41 @@ impl Handed {
     }
 }
 
+/// The addresses in each part that no Container holds or is pinned to. With no subnet
+/// to read, no part has room.
+pub(crate) fn free(subnet: Option<MachineSubnet>, taken: &BTreeSet<Ipv4Addr>) -> FreeAddresses {
+    let Some(subnet) = subnet else {
+        return FreeAddresses::default();
+    };
+    let count = |part| {
+        hosts(subnet, part)
+            .iter()
+            .filter(|address| !taken.contains(address))
+            .count() as u64
+    };
+    FreeAddresses {
+        open: count(AddressPart::Open),
+        preview: count(AddressPart::Preview),
+        signed_data: count(AddressPart::SignedData),
+        free: count(AddressPart::Free),
+    }
+}
+
+fn hosts(subnet: MachineSubnet, part: AddressPart) -> Vec<Ipv4Addr> {
+    // A Machine Subnet is a /24 whose first host is the gateway.
+    let network = u32::from(subnet.gateway().0) - 1;
+    part.hosts()
+        .map(|last| Ipv4Addr::from(network + u32::from(last)))
+        .collect()
+}
+
 fn next(
     subnet: MachineSubnet,
     part: AddressPart,
     taken: &BTreeSet<Ipv4Addr>,
     after: Option<Ipv4Addr>,
 ) -> Option<Ipv4Addr> {
-    // A Machine Subnet is a /24 whose first host is the gateway.
-    let network = u32::from(subnet.gateway().0) - 1;
-    let hosts = part
-        .hosts()
-        .map(|last| Ipv4Addr::from(network + u32::from(last)))
-        .collect::<Vec<_>>();
+    let hosts = hosts(subnet, part);
     let after = after.or_else(|| {
         taken
             .iter()
@@ -216,6 +239,21 @@ mod tests {
             Handed::default().take(subnet(), AddressPart::Open, &full_free),
             Ok(address(2))
         );
+    }
+
+    #[test]
+    fn free_addresses_count_each_part_apart() {
+        let taken = BTreeSet::from([address(1), address(2), address(3), address(160)]);
+        assert_eq!(
+            free(Some(subnet()), &taken),
+            FreeAddresses {
+                open: 124,
+                preview: 32,
+                signed_data: 31,
+                free: 63,
+            }
+        );
+        assert_eq!(free(None, &taken), FreeAddresses::default());
     }
 
     #[test]

@@ -43,7 +43,8 @@ fn readable(body: &str) -> String {
 /// The `--json` code of a Cloud HTTP refusal.
 pub(crate) fn status_code(status: u16) -> RpcErrorCode {
     match status {
-        401 | 403 => RpcErrorCode::Unauthenticated,
+        401 => RpcErrorCode::Unauthenticated,
+        403 => RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
         404 => RpcErrorCode::NotFound,
         409 => RpcErrorCode::Conflict,
         408 | 429 => RpcErrorCode::Unavailable,
@@ -84,7 +85,8 @@ impl PublicCode {
             Self::Conflict => RpcErrorCode::Conflict,
             Self::NotFound => RpcErrorCode::NotFound,
             Self::ValidationFailed => RpcErrorCode::InvalidArgument,
-            Self::Unauthorized | Self::Forbidden => RpcErrorCode::Unauthenticated,
+            Self::Unauthorized => RpcErrorCode::Unauthenticated,
+            Self::Forbidden => RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
             Self::RateLimited | Self::Unavailable => RpcErrorCode::Unavailable,
             Self::Unknown(_) => RpcErrorCode::Internal,
         }

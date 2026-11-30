@@ -14,7 +14,7 @@ import type { StoreResult } from "#/modules/config-store/store.contract";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
-import { OPERATION_MOVED, operationDigest, OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
 import { environmentProtected, findService } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, moved, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
@@ -26,8 +26,9 @@ import { oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
-import { actService, unheld } from "#/modules/operations/operations.server";
-import { type Access, beyondEnvironment, requireAccessById } from "#/modules/organization/access.server";
+import { actService, refusedFor } from "#/modules/operations/operations.server";
+import { type Access, requireAccessById } from "#/modules/organization/access.server";
+import { beyondEnvironment, landsIn, OWNER_OR_ADMIN } from "#/modules/policy/decide";
 import { member } from "#/modules/organization/tables";
 import {
   DEPLOY_MOVED,
@@ -132,7 +133,7 @@ export const createProposal = Effect.fn("Proposals.create")(function* (caller: A
     Effect.catchTag("StoreRefused", (error) => Effect.succeed(error.refusal)),
   );
   if ("code" in view) return { ok: false, refusal: view } satisfies Refused;
-  const held = unheld(caller, OPERATIONS["service.restart"].requires, view.environment.id);
+  const held = refusedFor(caller, OPERATIONS["service.restart"].requires, landsIn(view.environment.id));
   if (held !== null) return held;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(operationProposals).values({
@@ -166,7 +167,7 @@ export const stageStep = Effect.fn("Proposals.stage")(function* (
   const draft = yield* ownDraft(caller, id);
   if (!draft.ok) return draft;
   const { row } = draft;
-  const held = unheld(caller, OPERATIONS[`service.${action.verb}`].requires, row.environmentId);
+  const held = refusedFor(caller, OPERATIONS[`service.${action.verb}`].requires, landsIn(row.environmentId));
   if (held !== null) return held;
   if (row.environmentId !== action.environment) return refused("invalid_argument", `This proposal runs in ${placeOf(row)}. Stage steps for that environment, or create a proposal for this one.`);
   if (row.steps.length >= PROPOSAL_STEP_LIMIT) return refused("invalid_argument", `A proposal holds at most ${PROPOSAL_STEP_LIMIT} steps.`);
@@ -368,7 +369,7 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
 export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps })
+  const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
     .from(operationProposals)
     .where(and(
       eq(operationProposals.id, id),
@@ -377,9 +378,21 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
       eq(operationProposals.credentialKind, caller.credential.kind),
       eq(operationProposals.credentialId, caller.credential.id),
     ));
-  const deploy = row?.steps.find(isDeploy);
-  return row === undefined || deploy === undefined ? undefined : { status: row.status, reason: row.reason, deployment_id: deploy.deploy.command.id };
+  const deployment = row?.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
+  if (row === undefined || deployment === undefined) return undefined;
+  // An approved redeploy that couldn't start never will: the CLI reads it as denied, with why.
+  return row.halt === null
+    ? { status: row.status, reason: row.reason, deployment_id: deployment }
+    : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
 });
+
+/** The Deployment a step admits once approved: a Deploy's, or a redeploy an agent asked for. */
+const shipsDeployment = (step: ProposalStep) => {
+  if (isDeploy(step)) return step.deploy.command.id;
+  if (!isCall(step) || !("write" in step.call)) return undefined;
+  const { write } = step.call;
+  return write.command === "admit" && write.admit === "retry" ? write.id : undefined;
+};
 
 /** Every proposal waiting on a person in the Organization, newest first. */
 export const pendingProposals = Effect.fn("Proposals.pending")(function* (organizationId: string) {

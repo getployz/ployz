@@ -152,7 +152,12 @@ pub(super) enum Published {
     Gapped,
     Unconfirmed(cleanup::Unconfirmed),
     /// The new copies are listed, but an old copy's Out was not seen through.
-    OutUnconfirmed(ExecutionError),
+    OutUnconfirmed {
+        error: ExecutionError,
+        /// The Servers the failure was on: a failed Out's target, or the proxies that
+        /// never confirmed the unlisting. Empty when it names none.
+        on: Vec<MachineId>,
+    },
     Cancelled,
     CopyFailed {
         task: usize,
@@ -201,10 +206,13 @@ pub(super) async fn publish_group<C: MachineOperations>(
         Permission::WithoutCommit if !cancellation.is_cancelled() => {}
         Permission::WithoutCommit | Permission::Refused => return Published::Cancelled,
         Permission::Unavailable => {
-            return Published::OutUnconfirmed(machine_error(
-                MachineAction::ReadRoutes,
-                RpcError::unavailable("The Deployment's switch could not be recorded"),
-            ));
+            return Published::OutUnconfirmed {
+                error: machine_error(
+                    MachineAction::ReadRoutes,
+                    RpcError::unavailable("The Deployment's switch could not be recorded"),
+                ),
+                on: Vec::new(),
+            };
         }
     }
     if new.is_empty() {
@@ -366,7 +374,16 @@ pub(super) async fn publish_group<C: MachineOperations>(
             }
             Err(error) => {
                 unconfirmed.get_or_insert_with(|| {
-                    machine_error(MachineAction::StopContainer, error.clone())
+                    // A call that never left this client says nothing of its target.
+                    let on = if error.never_reached() && !error.reply_lost() {
+                        Vec::new()
+                    } else {
+                        vec![copy.machine_id]
+                    };
+                    (
+                        machine_error(MachineAction::StopContainer, error.clone()),
+                        on,
+                    )
                 });
                 shared.report.unfinished_removal(
                     progress,
@@ -385,12 +402,16 @@ pub(super) async fn publish_group<C: MachineOperations>(
             // A cancelled wait leaves the copies running but is no failure to report.
             Ok(Err(RotationFailure::Cancelled)) => (Some(Left::Interrupted), None),
             Ok(Err(failure)) => {
+                let on = match &failure {
+                    RotationFailure::NotConfirmed(unconfirmed) => unconfirmed.machines.clone(),
+                    RotationFailure::Refused(_) | RotationFailure::Cancelled => Vec::new(),
+                };
                 let (left, error) = shared.report.failed(failure, MachineAction::ReadRoutes);
-                (Some(left), Some(error))
+                (Some(left), Some((error, on)))
             }
             Err(error) => (
                 Some(Left::Unread(error.clone())),
-                Some(machine_error(MachineAction::ReadRoutes, error)),
+                Some((machine_error(MachineAction::ReadRoutes, error), Vec::new())),
             ),
         };
         match left {
@@ -428,7 +449,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
         }
     }));
     match (unconfirmed, gapped) {
-        (Some(error), _) => Published::OutUnconfirmed(error),
+        (Some((error, on)), _) => Published::OutUnconfirmed { error, on },
         (None, Some(_)) => Published::Gapped,
         (None, None) => Published::Listed,
     }

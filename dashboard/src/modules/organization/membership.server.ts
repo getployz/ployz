@@ -6,8 +6,7 @@ import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { serverAccessRetireRequested } from "#/modules/machines/machines.events";
-import { refusalOf } from "#/modules/organization/access.server";
-import { assignableRoles, can, type MemberRole } from "#/modules/organization/permissions";
+import { assignableRoles, can, type MemberRole, refusalFor as roleRefusal } from "#/modules/organization/permissions";
 import { afterDatabaseCommit, Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
 
@@ -42,7 +41,7 @@ export const isLastOwner = (members: ReadonlyArray<{ userId: string; role: Membe
 /** Why `askedBy` may not change a membership from or to the `touched` roles, or null when they may. */
 const refusalFor = (members: ReadonlyArray<{ userId: string; role: MemberRole }>, askedBy: string, touched: ReadonlyArray<MemberRole>) => {
   const role = members.find((row) => row.userId === askedBy)?.role;
-  if (role === undefined || !can(role, "members:manage")) return new Conflict({ message: refusalOf("members:manage"), userFacing: true });
+  if (role === undefined || !can(role, "members:manage")) return new Conflict({ message: roleRefusal("members:manage"), userFacing: true });
   if (!touched.every((one) => assignableRoles(role).includes(one))) return new Conflict({ message: OWN, userFacing: true });
   return null;
 };

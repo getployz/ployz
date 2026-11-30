@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect } from "effect";
 import { refusal } from "#/lib/refusal";
 import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
-import { OWNER_OR_ADMIN } from "#/modules/operations/gate.server";
+import { OWNER_OR_ADMIN } from "#/modules/policy/decide";
 import { dashboardCaller } from "#/modules/identity/caller.server";
 import { callStoreAsMember, writeStoreAsMember } from "./config-store.server";
 import { isProtectedAsk, storeReadInput, storeWriteInput } from "./store.contract";

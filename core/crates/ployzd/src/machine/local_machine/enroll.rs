@@ -37,6 +37,10 @@ impl LocalMachine {
         let first_key = ployz_core::first_key::FirstKeyFile::beside(self.owner.data_dir());
         let held = first_key.lock().map_err(StoreError::from)?;
         let armed = held.read().map_err(StoreError::from)?;
+        let offered = match &request.role {
+            ployz_core::EnrollAs::Member { registration, .. } => registration.visible_peers.clone(),
+            ployz_core::EnrollAs::Founder { .. } => Vec::new(),
+        };
         let plan = self
             .owner
             .mutate(move |store| store.plan_enrollment(request, recovery, armed.as_ref(), now))
@@ -65,7 +69,18 @@ impl LocalMachine {
                 self.owner.request_restart();
                 machine
             }
-            EnrollPlan::Replay(machine) => machine,
+            EnrollPlan::Replay(machine) => {
+                // A joiner that hasn't caught up through the peers it has takes the Members
+                // a resent answer lists now, and restarts to peer with them.
+                if self
+                    .owner
+                    .mutate(move |store| store.learn_peers(offered))
+                    .await??
+                {
+                    self.owner.request_restart();
+                }
+                machine
+            }
             EnrollPlan::Conflict(now) => {
                 return Ok(Enrolled::Refused {
                     error: RpcError::conflict(enroll_conflict(&now.phase)),

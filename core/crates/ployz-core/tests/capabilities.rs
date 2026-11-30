@@ -62,6 +62,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
     ),
     (
+        "ployz.machine.join.peers.v1",
+        "falls back: a Member that predates it ignores the joiner's claim and replays only the approval's bootstrap, so the joiner peers with that bootstrap as before",
+    ),
+    (
         "ployz.machine.join.confirm.v1",
         "gated: the join driver sends it only with restrictions the admitting Server sealed for a joiner that claims join-trust.v1, which is installed with it; without them it refuses and names the admitting Server to upgrade",
     ),
@@ -208,6 +212,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.container.placement.update.v1",
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
+    ),
+    (
+        "ployz.machine.bridge-address-parts.v1",
+        "gated: an older daemon's bridge capacity doesn't decode, and a Deploy whose plan then lacks capacity refuses before any change, naming each such Server as one to upgrade",
     ),
     (
         "ployz.serving.routes.batch.v1",

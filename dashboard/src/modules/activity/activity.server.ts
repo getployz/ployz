@@ -6,7 +6,8 @@ import { refused } from "#/lib/refusal";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
-import { unheld, unpermitted } from "#/modules/operations/operations.server";
+import { refusedFor } from "#/modules/operations/operations.server";
+import { landsIn } from "#/modules/policy/decide";
 import { Database } from "#/server/database.server";
 
 export const ACTIVITY_LIMIT = 200;
@@ -152,7 +153,7 @@ const textOf = ({ kind, detail }: Row) => {
  * and, when it names no Environment and may read Servers Organization-wide, Servers joining and leaving.
  */
 export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller, query: EventsQuery) {
-  const lacking = unpermitted(caller, "metrics:read");
+  const lacking = refusedFor(caller, "metrics:read", "store");
   if (lacking !== null) return lacking;
   if (query.limit < 1 || query.limit > ACTIVITY_LIMIT) return refused("invalid_argument", `Ask for 1 to ${ACTIVITY_LIMIT} rows.`);
   if (query.service !== null && query.namespace === null) return refused("invalid_argument", "Name the Service's Environment too.");
@@ -161,17 +162,17 @@ export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller
   const owned = yield* owners(caller.organization.id);
   const environments = yield* namespaceEnvironments(caller.organization.id);
   if (query.namespace !== null) {
-    const outside = unheld(caller, "metrics:read", environments.get(query.namespace) ?? null);
+    const outside = refusedFor(caller, "metrics:read", landsIn(environments.get(query.namespace) ?? null));
     if (outside !== null) return outside;
   }
   const namespaces = callerEnvironment(caller) === undefined
     ? null
-    : [...environments].filter(([, environment]) => unheld(caller, "metrics:read", environment) === null).map(([namespace]) => namespace);
+    : [...environments].filter(([, environment]) => refusedFor(caller, "metrics:read", landsIn(environment)) === null).map(([namespace]) => namespace);
   const rows = yield* activityRows(caller.organization.id, {
     namespaces,
     namespace: query.namespace,
     service: query.service,
-    servers: query.namespace === null && unheld(caller, "servers:read") === null,
+    servers: query.namespace === null && refusedFor(caller, "servers:read", "organization") === null,
     since: query.since === null ? null : query.since * 1000,
     before,
     limit: query.limit,

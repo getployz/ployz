@@ -63,8 +63,36 @@ pub(crate) async fn server_access(
     credential: &Credential,
     check_holders: bool,
 ) -> Result<ServerAccess, StoreCallError> {
+    ask_server_access(
+        credential,
+        check_holders.then(|| serde_json::json!({ "check_holders": true })),
+    )
+    .await
+}
+
+/// [`server_access`] for a command that acts through one entry, such as a join's
+/// approval: Cloud hands over the first Server that answers it rather than trying each,
+/// so the ask costs one Server's dial however many the Organization has.
+///
+/// # Errors
+///
+/// As [`server_access`].
+pub(crate) async fn entry_access(
+    credential: &Credential,
+    check_holders: bool,
+) -> Result<ServerAccess, StoreCallError> {
+    ask_server_access(
+        credential,
+        Some(serde_json::json!({ "check_holders": check_holders, "entry": true })),
+    )
+    .await
+}
+
+async fn ask_server_access(
+    credential: &Credential,
+    body: Option<serde_json::Value>,
+) -> Result<ServerAccess, StoreCallError> {
     let url = format!("{}/api/cli/server-access", credential.cloud());
-    let body = check_holders.then(|| serde_json::json!({ "check_holders": true }));
     let request = http::request(credential, Method::POST, &url, body.as_ref())?;
     let reply = http::exchange(credential.cloud(), request, Effect::Read).await?;
     if reply.status == StatusCode::FORBIDDEN

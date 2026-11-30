@@ -9,7 +9,7 @@ import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import type { Caller } from "#/modules/identity/actor";
-import { lacks } from "#/modules/organization/access.server";
+import { decide, denied } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
@@ -144,7 +144,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       const decoded = yield* decode(fields).pipe(Effect.result);
       if (decoded._tag === "Failure") return invalidInput(inputSchema(input), issues(decoded.failure.issue).issues);
       // Every published write lands in the Organization (none names an Environment), so a token limited to Environments can't make one.
-      const lacking = lacks(caller, def.requires, kind === "read" ? "reads" : "organization");
+      const lacking = denied(decide(caller, def.requires, { lands: kind === "read" ? "reads" : "organization" }));
       if (lacking !== null) return refused("forbidden", lacking);
       if (gate !== "never") {
         const asked = yield* gate.asked(caller, decoded.success);

@@ -557,7 +557,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
  * come in time reads unreachable; anything else fails as itself.
  */
 export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string) {
-  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId, undefined, { shared: true });
   if (opened.status === "unreachable") return { kind: "unreachable" as const };
   if (opened.status === "no_connection") return { kind: "no_connection" as const };
   return { kind: "joined" as const, session: opened.connected, snapshot: yield* opened.connected.observeEnrollment().pipe(clusterRead) };

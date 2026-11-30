@@ -140,6 +140,10 @@ macro_rules! rpc_catalog {
                 /// capsule, and takes that Machine's restrictions with `ConfirmJoin` before it
                 /// participates. An admitting Machine that advertises it seals them.
                 JOIN_TRUST_CAPABILITY: ("ployz.machine.join-trust.v1", Always),
+                /// A joiner that claims it peers with the Members a Register answer lists beside
+                /// its approval's, so it replays an Enroll whose answer lists others. An admitting
+                /// Machine answers a resent Register for it with the Members it sees then.
+                JOIN_PEERS_CAPABILITY: ("ployz.machine.join.peers.v1", Always),
                 /// `SetVolumeCopy` honours `gen`, takes the `floor` want and refuses `stale`.
                 VOLUME_FLOOR_CAPABILITY: ("ployz.volume.copy.floor.v1", Container),
                 /// `SetVolumeSize` takes `allow_shrink` and lowers a bound down to its floor.
@@ -160,6 +164,8 @@ macro_rules! rpc_catalog {
                 CERTIFICATE_POLICY_CAPABILITY: ("ployz.certificates.policy.v1", Always),
                 /// `Inspect` can report requested current local Machine storage evidence.
                 MACHINE_STORAGE_OBSERVATION_CAPABILITY: ("ployz.machine.storage-observation.v1", Always),
+                /// `Inspect`'s bridge capacity counts the free addresses in each part of the Machine Subnet.
+                BRIDGE_ADDRESS_PARTS_CAPABILITY: ("ployz.machine.bridge-address-parts.v1", Always),
                 /// The daemon refuses each RPC its caller's Management Scope does not reach.
                 MANAGEMENT_SCOPE_CAPABILITY: ("ployz.management.scope.v1", Always),
                 /// `RequestMachineUpgrade` takes an exact version no Release Channel resolves to only from a Full caller.

@@ -48,6 +48,7 @@ pub(super) fn command(command: Command) -> Command {
     .arg(crate::cli::volume_acceptance().hide(true))
     .arg(crate::cli::reviewed_version().hide(true))
     .arg(crate::cli::approve())
+    .arg(crate::cli::no_wait())
     .arg(crate::cli::approval())
 }
 
