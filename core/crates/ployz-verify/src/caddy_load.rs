@@ -222,8 +222,8 @@ impl End {
 /// Where the watcher is in `watch_caddy`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Pc {
-    /// `ingress.rs` `watch_caddy`: `changes.next()` on its `ChangeWatch` (`woke`), which
-    /// debounces a change in the container, certificate or Machine subscription and
+    /// `ingress.rs` `watch_caddy`: `changes.next()` on its `ChangeWatch`, which debounces a
+    /// change in the container, certificate, Machine or signed Service subscription and
     /// reopens a failed one in place, or `wait_before_retry` after a failed pass. Caddy
     /// and the store act here.
     Wait,
