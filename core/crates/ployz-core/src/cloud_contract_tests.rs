@@ -10,6 +10,7 @@ fn every_value_is_frozen_by_release() {
     assert_eq!(REQUEST_KEY_HEADER, "x-ployz-request-key");
     assert_eq!(AGENT_HEADER, "x-ployz-agent");
     assert_eq!(ERROR_CODE_HEADER, "Ployz-Error-Code");
+    assert_eq!(REFUSAL_REASON_HEADER, "Ployz-Refusal-Reason");
     assert_eq!(CLIENT_ID, "ployz-cli");
     assert_eq!(MANIFEST_FORMAT, 1);
     assert_eq!(MIN_MANAGED_VOLUME_BYTES, 100_000_000);

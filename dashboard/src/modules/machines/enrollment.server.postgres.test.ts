@@ -1186,7 +1186,7 @@ describe("organization enrollment coordinator", () => {
     const before = await harness.pool.query("select * from organization_machine");
     const connections = fake.connected.length;
     expect(await fake.coordinator.publish({ ...attempt, capability: keyed(0xcd) })).toMatchObject({
-      failure: { _tag: "Conflict", message: "The Machine's management identity changed. Remove the Server and enroll it again.", userFacing: true },
+      failure: { _tag: "Conflict", reason: "identity_changed", userFacing: true },
     });
     expect((await harness.pool.query("select * from organization_machine")).rows).toEqual(before.rows);
     expect(enrollmentSettings.encryption.decrypt(before.rows[0].encrypted_capability)).toBe(keyed(0xab));

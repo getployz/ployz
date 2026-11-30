@@ -741,6 +741,7 @@ fn login_rows() -> Vec<Row> {
             "enroll/coded-conflict",
             cloud::enroll::Error::CodedConflict {
                 body: String::new(),
+                reason: None,
             },
         ),
         row("enroll/token-refused", cloud::enroll::Error::TokenRefused),

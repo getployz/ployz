@@ -7,6 +7,7 @@ import { RecoveryBackup, SealingPublicKey } from "#/modules/sealing/sealing-key"
 export class JoinApprovalRequired extends Data.TaggedError("JoinApprovalRequired")<{ readonly message: string }> {
   readonly publicErrorCategory = "conflict";
   readonly userFacing = true;
+  readonly reason = "approval_required";
   readonly details = { capability: "ployz.machine.join.device-approval.v1" };
 }
 
