@@ -35,6 +35,7 @@ pub(crate) mod login;
 pub(crate) mod mcp;
 pub(crate) mod metrics;
 pub(crate) mod operator;
+mod permissions;
 pub(crate) mod private_access;
 pub(crate) mod project;
 pub(crate) mod recovery;

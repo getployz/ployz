@@ -493,6 +493,14 @@ hex_id_newtype!(
     random
 );
 hex_id_newtype!(
+    /// One peer pull, as its caller names it, so a second call can ask about it.
+    PeerPullId,
+    "peer pull ID",
+    32,
+    "32 lowercase hexadecimal characters",
+    random
+);
+hex_id_newtype!(
     /// Public handle of one Build Grant: its key's public half. Not secret.
     BuildGrantId,
     "Build Grant ID",

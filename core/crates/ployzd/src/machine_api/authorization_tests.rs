@@ -1358,13 +1358,7 @@ mod revoked {
             .mutate(move |store| {
                 store.approve_device(kept).unwrap();
                 let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud,
-                        device.into(),
-                    )
-                    .unwrap();
+                store.stage_management_client(cloud, device.into()).unwrap();
                 store
                     .activate_management_client(
                         &crate::machine::KeyChangeHeld::for_test(),
@@ -1508,13 +1502,7 @@ mod revoked {
             .mutate(move |store| {
                 store.approve_device(kept).unwrap();
                 let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud,
-                        device.into(),
-                    )
-                    .unwrap();
+                store.stage_management_client(cloud, device.into()).unwrap();
                 store
                     .activate_management_client(
                         &crate::machine::KeyChangeHeld::for_test(),
@@ -2010,11 +1998,7 @@ mod revoked {
             .mutate(move |store| {
                 let cloud = ployz_core::ManagementClientLabel::cloud();
                 store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud.clone(),
-                        retiring,
-                    )
+                    .stage_management_client(cloud.clone(), retiring)
                     .unwrap();
                 store
                     .activate_management_client(
@@ -2022,13 +2006,7 @@ mod revoked {
                         retiring,
                     )
                     .unwrap();
-                store
-                    .stage_management_client(
-                        &crate::machine::KeyChangeHeld::for_test(),
-                        cloud,
-                        next,
-                    )
-                    .unwrap();
+                store.stage_management_client(cloud, next).unwrap();
             })
             .await
             .unwrap();

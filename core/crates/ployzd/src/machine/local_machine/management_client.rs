@@ -13,14 +13,16 @@ use super::{Caller, Error, FullCaller, LocalMachine};
 use crate::machine::LocalMachineRecord;
 
 impl LocalMachine {
-    /// Set or clear one labelled Management Client slot, as a key change.
+    /// Set or clear one labelled Management Client slot.
     ///
     /// `Set` stages a fresh client public key in the slot and returns its Management
     /// Capability. The slot's accepted key remains usable through read-only replacement
     /// verification. Its first operational RPC activates the replacement after the caller
-    /// saves it. `Clear` turns the slot into a Cleared tombstone of its public keys;
-    /// record publication revokes only that slot's live connections. The client secret is
-    /// never persisted.
+    /// saves it. A Set stops trusting no accepted key, so it runs as free work beside a
+    /// Deploy's creates rather than as a key change; a pending key it replaces was never
+    /// accepted, so no work ran for it. `Clear` turns the slot into a Cleared tombstone of
+    /// its public keys, as a key change; record publication revokes only that slot's live
+    /// connections. The client secret is never persisted.
     ///
     /// # Errors
     /// Returns [`Error::DeviceSlot`] for a `device-` label, which only [`Self::set_device`]
@@ -38,35 +40,45 @@ impl LocalMachine {
             return Err(Error::DeviceSlot);
         }
         let caller = self.call.caller();
-        self.finish_key_change(move |local, held| {
-            Box::pin(async move {
-                held.mutate(&local.owner, move |store, held| {
-                    store.record().require_participating()?;
-                    LocalMachine::require_slot_authority(caller, store.record())?;
-                    let capability = match request {
-                        SetManagementClientRequest::Set { label } => {
+        match request {
+            SetManagementClientRequest::Set { label } => {
+                self.finish_shared(move |local| async move {
+                    local
+                        .owner
+                        .mutate(move |store| {
+                            store.record().require_participating()?;
+                            LocalMachine::require_slot_authority(caller, store.record())?;
                             let client = iroh::SecretKey::generate();
                             store.stage_management_client(
-                                held,
                                 label,
                                 ClientKey::from_bytes(*client.public().as_bytes()),
                             )?;
-                            Some(ManagementCapability::new(
-                                store.record().management_secret().public_key(),
-                                client.to_bytes(),
-                            ))
-                        }
-                        SetManagementClientRequest::Clear { label } => {
-                            store.clear_management_client(held, &label)?;
-                            None
-                        }
-                    };
-                    Ok(SetManagementClientResponse { capability })
+                            Ok(SetManagementClientResponse {
+                                capability: Some(ManagementCapability::new(
+                                    store.record().management_secret().public_key(),
+                                    client.to_bytes(),
+                                )),
+                            })
+                        })
+                        .await?
                 })
-                .await?
-            })
-        })
-        .await
+                .await
+            }
+            SetManagementClientRequest::Clear { label } => {
+                self.finish_key_change(move |local, held| {
+                    Box::pin(async move {
+                        held.mutate(&local.owner, move |store, held| {
+                            store.record().require_participating()?;
+                            LocalMachine::require_slot_authority(caller, store.record())?;
+                            store.clear_management_client(held, &label)?;
+                            Ok(SetManagementClientResponse { capability: None })
+                        })
+                        .await?
+                    })
+                })
+                .await
+            }
+        }
     }
 
     /// Approve one Device on this Machine, or remove the key a code names, Device or passkey,
@@ -228,14 +240,27 @@ impl FullCaller {
 impl LocalMachine {
     /// Activate a staged management key for an authenticated operational RPC.
     ///
-    /// It retires the key its slot accepted, as a key change: a Volume step the retiring
-    /// key asked for ends first, so none still runs once the new key is in. Only the first
-    /// call on a staged key waits for it.
+    /// In a slot that accepted no key it only trusts the new one, so it runs as free work
+    /// beside a Deploy's creates. In one that did, it retires that key, as a key change: a
+    /// Volume step the retiring key asked for ends first, so none still runs once the new
+    /// key is in. Only the first call on a staged key waits for it.
     ///
     /// # Errors
     /// Returns mutation admission, record owner or persistence errors.
     pub async fn activate_management_client(&self, remote: ClientKey) -> Result<(), Error> {
         if self.record().pending_label(&remote).is_none() {
+            return Ok(());
+        }
+        let activated = self
+            .finish_shared(move |local| async move {
+                local
+                    .owner
+                    .mutate(move |store| store.activate_unrotated_client(remote))
+                    .await?
+                    .map_err(Error::from)
+            })
+            .await?;
+        if activated {
             return Ok(());
         }
         self.finish_key_change(move |local, held| {
