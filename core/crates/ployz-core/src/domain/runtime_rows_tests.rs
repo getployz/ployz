@@ -94,9 +94,14 @@ fn an_incomplete_row_keeps_its_last_good_row_across_a_reconnect() {
     fold.apply(rows(vec![RowOp::Put(good.clone())])).unwrap();
     fold.apply(RuntimeChange::Ready).unwrap();
 
+    // The entry's snapshot sends the last good row it holds, then the mark.
     fold.apply(RuntimeChange::Snapshot { entry: entry() })
         .unwrap();
-    fold.apply(rows(vec![incomplete("a.example.com")])).unwrap();
+    fold.apply(rows(vec![
+        RowOp::Put(good.clone()),
+        incomplete("a.example.com"),
+    ]))
+    .unwrap();
     assert_eq!(
         fold.apply(RuntimeChange::Ready).unwrap(),
         vec![incomplete("a.example.com")]
@@ -161,9 +166,6 @@ fn the_wire_shape_is_flat() {
     );
 }
 
-/// A table as a source holds it: each key's decoded row, or none while it won't decode.
-type Source = BTreeMap<String, Option<CertificateAvailability>>;
-
 /// What a reader holds when it applies the fold's returned ops to a plain map.
 type Mirror = BTreeMap<String, (Option<Row>, bool)>;
 
@@ -181,16 +183,18 @@ fn mirror_apply(mirror: &mut Mirror, op: &RowOp) {
     }
 }
 
-fn host(key: u64) -> String {
-    format!("h{key}.example.com")
-}
-
-fn source_ops(source: &Source) -> Vec<RowOp> {
-    source
-        .iter()
-        .map(|(key, status)| match status {
-            Some(status) => RowOp::Put(certificate(key, status.clone())),
-            None => incomplete(key),
+fn held(view: &RuntimeView) -> Mirror {
+    view.keys(RowKind::Certificate)
+        .map(|key| {
+            let row = view
+                .certificates()
+                .find(|row| row.hostname.as_str() == key)
+                .cloned()
+                .map(Row::Certificate);
+            let incomplete = view
+                .incomplete(RowKind::Certificate)
+                .any(|marked| marked == key);
+            (key.to_owned(), (row, incomplete))
         })
         .collect()
 }
@@ -207,12 +211,12 @@ impl Walk {
     }
 }
 
-/// Random writes, live streams, cut snapshots and reconnects. After every batch a
-/// reader's mirror of the returned ops equals the fold's view, and after every live
-/// batch and every completed snapshot the view's rows equal the source's decoded rows,
-/// with each undecodable key keeping the last good row the reader saw.
+/// Random table writes reach an entry that is always subscribed; a reader takes live
+/// batches, snapshots cut short and full reconnects. After every message the reader's
+/// mirror of the returned ops equals its view, and whenever it is live its view equals
+/// the entry's.
 #[test]
-fn a_reader_converges_on_the_source_through_any_walk() {
+fn a_reader_converges_on_the_entry_through_any_walk() {
     const STATUSES: [CertificateAvailability; 3] = [
         CertificateAvailability::Available,
         CertificateAvailability::Pending,
@@ -220,70 +224,58 @@ fn a_reader_converges_on_the_source_through_any_walk() {
     ];
     for seed in 1..=400_u64 {
         let mut walk = Walk(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let mut source = Source::new();
-        let mut fold = RuntimeRows::new();
+        let mut entry_rows = RuntimeRows::new();
+        entry_rows
+            .apply(RuntimeChange::Snapshot { entry: entry() })
+            .unwrap();
+        entry_rows.apply(RuntimeChange::Ready).unwrap();
+        let mut reader = RuntimeRows::new();
         let mut mirror = Mirror::new();
-        let mut last_good: BTreeMap<String, Row> = BTreeMap::new();
+        let mut outbox = RuntimeOutbox::default();
         let mut live = false;
         for _ in 0..60 {
             let mut changed = Vec::new();
             for _ in 0..=walk.next(3) {
-                let key = host(walk.next(6));
-                match walk.next(4) {
-                    0 => {
-                        if source.remove(&key).is_some() {
-                            changed.push(del(&key));
-                        }
-                    }
-                    1 => {
-                        source.insert(key.clone(), None);
-                        changed.push(incomplete(&key));
-                    }
+                let key = format!("h{}.example.com", walk.next(6));
+                changed.push(match walk.next(4) {
+                    0 => del(&key),
+                    1 => incomplete(&key),
                     _ => {
                         let status = STATUSES.get(walk.next(3) as usize).unwrap().clone();
-                        source.insert(key.clone(), Some(status.clone()));
-                        changed.push(RowOp::Put(certificate(&key, status)));
+                        RowOp::Put(certificate(&key, status))
                     }
-                }
+                });
             }
-            let emitted = match (live, walk.next(5)) {
-                (true, 0..=3) => {
-                    // The reader sees each op in turn: a put is its new last good row,
-                    // a delete ends it, an incomplete leaves it.
-                    for op in &changed {
-                        match op {
-                            RowOp::Put(row) => {
-                                last_good.insert(row.key(), row.clone());
-                            }
-                            RowOp::Del { key, .. } => {
-                                last_good.remove(key);
-                            }
-                            RowOp::Incomplete { .. } => {}
-                        }
-                    }
-                    fold.apply(rows(changed)).unwrap()
-                }
-                (_, 4) if fold.ready() => {
-                    // A snapshot cut short by a reconnect, then a full one.
-                    fold.apply(RuntimeChange::Snapshot { entry: entry() })
+            outbox.push(entry_rows.apply(rows(changed)).unwrap());
+            let emitted = match (live, walk.next(6)) {
+                (true, 0..=2) => reader.apply(rows(outbox.take())).unwrap(),
+                (true, 3) => Vec::new(),
+                (_, 4) if reader.ready() => {
+                    // A snapshot cut short by a reconnect.
+                    reader
+                        .apply(RuntimeChange::Snapshot { entry: entry() })
                         .unwrap();
-                    let partial: Vec<_> = source_ops(&source).into_iter().take(2).collect();
-                    assert!(fold.apply(rows(partial)).unwrap().is_empty());
+                    let partial: Vec<_> = entry_rows
+                        .view()
+                        .snapshot_ops()
+                        .into_iter()
+                        .take(2)
+                        .collect();
+                    assert!(reader.apply(rows(partial)).unwrap().is_empty());
                     live = false;
                     Vec::new()
                 }
                 _ => {
-                    last_good.retain(|key, _| source.contains_key(key));
-                    for (key, status) in &source {
-                        if let Some(status) = status {
-                            last_good.insert(key.clone(), certificate(key, status.clone()));
-                        }
-                    }
-                    let mut emitted = fold
+                    outbox = RuntimeOutbox::default();
+                    let mut emitted = reader
                         .apply(RuntimeChange::Snapshot { entry: entry() })
                         .unwrap();
-                    emitted.extend(fold.apply(rows(source_ops(&source))).unwrap());
-                    emitted.extend(fold.apply(RuntimeChange::Ready).unwrap());
+                    emitted.extend(
+                        reader
+                            .apply(rows(entry_rows.view().snapshot_ops()))
+                            .unwrap(),
+                    );
+                    emitted.extend(reader.apply(RuntimeChange::Ready).unwrap());
                     live = true;
                     emitted
                 }
@@ -291,51 +283,17 @@ fn a_reader_converges_on_the_source_through_any_walk() {
             for op in &emitted {
                 mirror_apply(&mut mirror, op);
             }
-            let view: Mirror = fold
-                .view()
-                .keys(RowKind::Certificate)
-                .map(|key| {
-                    let row = fold
-                        .view()
-                        .certificates()
-                        .find(|row| row.hostname.as_str() == key)
-                        .cloned()
-                        .map(Row::Certificate);
-                    let incomplete = fold
-                        .view()
-                        .incomplete(RowKind::Certificate)
-                        .any(|marked| marked == key);
-                    (key.to_owned(), (row, incomplete))
-                })
-                .collect();
             assert_eq!(
-                mirror, view,
+                mirror,
+                held(reader.view()),
                 "seed {seed}: the mirror diverged from the view"
             );
-            if !live {
-                continue;
-            }
-            assert_eq!(
-                view.keys().collect::<Vec<_>>(),
-                source.keys().collect::<Vec<_>>(),
-                "seed {seed}: keys diverged from the source"
-            );
-            for (key, status) in &source {
-                let (row, incomplete) = view.get(key).unwrap();
-                match status {
-                    Some(status) => {
-                        let expected = certificate(key, status.clone());
-                        assert_eq!((row, *incomplete), (&Some(expected), false), "seed {seed}");
-                    }
-                    None => {
-                        assert!(*incomplete, "seed {seed}: {key} should read incomplete");
-                        assert_eq!(
-                            row.as_ref(),
-                            last_good.get(key),
-                            "seed {seed}: {key} lost its last good row"
-                        );
-                    }
-                }
+            if live && outbox.is_empty() {
+                assert_eq!(
+                    held(reader.view()),
+                    held(entry_rows.view()),
+                    "seed {seed}: the reader diverged from the entry"
+                );
             }
         }
     }
