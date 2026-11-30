@@ -343,15 +343,18 @@ impl Daemon {
             .as_ref()
             .map(NetworkPlane::paths)
             .unwrap_or_default();
-        let machine_api = MachineApi::builder(local.clone())
+        let mut machine_api = MachineApi::builder(local.clone())
             .with_endpoint_chooser(endpoint_chooser)
             .with_paths(paths)
             .with_build_grants(Arc::clone(&grants))
             .with_builds(builds)
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
-            .with_published_routes(published_routes.clone())
-            .build();
+            .with_published_routes(published_routes.clone());
+        if let Some(link) = &link {
+            machine_api = machine_api.with_machines(link.view.clone());
+        }
+        let machine_api = machine_api.build();
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
