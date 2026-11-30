@@ -214,3 +214,6 @@ variable on web. The user docs' upgrade snippet refuses a downgrade. Then:
 docker compose pull
 docker compose up -d
 ```
+
+A `compose.yml` from before the `migrate` service applies no migrations on `up`. Replace it, or run
+`docker compose run --rm web npm run db:migrate` before `up -d`.
