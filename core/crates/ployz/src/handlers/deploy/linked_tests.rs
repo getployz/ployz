@@ -180,22 +180,57 @@ fn json_or_detach_without_approve_link_gets_cloud_s_answer_without_following_it(
     let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
     let id = DeploymentId::parse(mint()).unwrap();
-    for (unwatched, detach) in [(true, false), (false, true)] {
-        assert_eq!(
-            Approval::of(true, unwatched, detach),
-            Approval::Waits,
-            "--approve link waits whatever the output mode"
-        );
-        let approval = Approval::of(false, unwatched, detach);
-        let Err(StoreCallError::Stopped(failure)) =
-            admitted(&store, link_answer(&cloud), &id, approval)
-        else {
-            panic!("{approval:?} didn't return Cloud's answer");
-        };
-        let details = failure.json().get("details").cloned().unwrap_or_default();
-        assert_eq!(details.get("proposal_id"), Some(&json!(PROPOSAL)));
-    }
+    assert_eq!(
+        Approval::of(true, false, false),
+        Approval::Waits,
+        "--approve link waits whatever the output mode"
+    );
+    let approval = Approval::of(false, false, false);
+    let Err(StoreCallError::Stopped(failure)) =
+        admitted(&store, link_answer(&cloud), &id, approval)
+    else {
+        panic!("{approval:?} didn't return Cloud's answer");
+    };
+    let details = failure.json().get("details").cloned().unwrap_or_default();
+    assert_eq!(details.get("proposal_id"), Some(&json!(PROPOSAL)));
     assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+/// `--no-wait` under `--approve link` stops at the link at once, exiting 4 and naming the
+/// command that follows it later; that command reads the proposal and admits its Deployment.
+#[test]
+fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
+    let (summary, view) = admitted_view();
+    let id = summary.id;
+    let asked = id.as_str().to_owned();
+    let cloud = fake_cloud(move |route, _| match route {
+        route if route == format!("GET /api/cli/proposals/{PROPOSAL}") => (
+            200,
+            json!({ "proposal": {
+                "status": "approved", "reason": null,
+                "deployment_id": asked, "url": format!("https://cloud.test/approve/{PROPOSAL}"),
+            } }),
+        ),
+        "POST /api/config/read" => (200, view.clone()),
+        other => panic!("unexpected {other}"),
+    });
+    let matches = deploy_matches();
+    let store = cloud_store(&cloud, &matches);
+    let approval = Approval::of(true, true, true);
+    assert_eq!(approval, Approval::AtOnce);
+    let Err(StoreCallError::Stopped(failure)) =
+        admitted(&store, link_answer(&cloud), &id, approval)
+    else {
+        panic!("--no-wait followed the link");
+    };
+    assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
+    let json = failure.json();
+    assert_eq!(
+        json.pointer("/details/next").and_then(Value::as_str),
+        Some(format!("ployz approval wait {PROPOSAL}").as_str()),
+        "{json}"
+    );
+    assert_eq!(awaited(&store, PROPOSAL).unwrap().id, id);
 }
 
 fn unavailable() -> StoreCallError {

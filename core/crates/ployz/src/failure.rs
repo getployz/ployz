@@ -832,7 +832,7 @@ mod tests {
             (400, InvalidArgument),
             (401, Unauthenticated),
             (402, InvalidArgument),
-            (403, Unauthenticated),
+            (403, RpcErrorCode::from("forbidden")),
             (404, NotFound),
             (405, InvalidArgument),
             (407, InvalidArgument),

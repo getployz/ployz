@@ -20,11 +20,6 @@ x-app: &app
     OBSERVE_CLICKHOUSE_URL: ${CLICKHOUSE_PASSWORD:+http://clickhouse:8123}
     CLICKHOUSE_USER: otel
     CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-  depends_on:
-    postgres:
-      condition: service_healthy
-    inngest:
-      condition: service_started
 
 
 # Cloud stamps tenancy: the web service sets x-ployz-org and x-ployz-machine from the verified Machine token and
@@ -109,10 +104,31 @@ x-observe-collector-config: &observe-collector-config |
       traces: { receivers: [otlp], processors: [transform/strip, resource/org, attributes/org], exporters: [clickhouse] }
 
 services:
-  # One-shot: `docker compose run --rm web npm run db:migrate` before every start or upgrade.
+  # One-shot: applies the image's database migrations on every `docker compose up`, before web and worker start.
+  # It skips what is already applied. When it fails, web and worker don't start, and its log names the failure.
+  migrate:
+    <<: *app
+    restart: 'no'
+    command: [npm, run, db:migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # web and worker refuse to start, naming the missing migrations, if the database lacks any this image ships.
   web:
     <<: *app
     command: [npm, start]
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
+      inngest:
+        condition: service_started
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     ports:
       # Loopback for a TLS proxy or tunnel on this host; Docker-published ports skip UFW.
       # For a proxy on another host, set WEB_BIND to a private address only it reaches.
@@ -121,6 +137,7 @@ services:
   worker:
     <<: *app
     command: [npm, run, start:worker]
+    depends_on: *after-migrate
     healthcheck:
       # 200 only while the Inngest Connect connection is active.
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -173,7 +190,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD-SHELL, pg_isready -U ployz -d ployz_cloud]
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U ployz -d ployz_cloud]
       interval: 5s
       timeout: 5s
       retries: 10

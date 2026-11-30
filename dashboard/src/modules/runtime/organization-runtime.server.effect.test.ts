@@ -1,6 +1,6 @@
-import type { Client, Connection, MachineId, Row, RuntimeChange, Sealing } from "@ployz/sdk";
+import type { Client, Connection, EnrollmentAssignment, MachineId, Row, RuntimeChange, Sealing } from "@ployz/sdk";
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Queue } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { asTestDouble } from "#/lib/test-double";
 import {
@@ -21,7 +21,7 @@ import {
 import { OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
 import { noPairingChanges } from "#/test/organization-runtime";
 import { type ConnectionAborts, connectionAborts } from "#/test/connection-aborts";
-import { makePloyzLayer, PloyzProviderError } from "#/modules/runtime/ployz.server";
+import { makePloyzLayer, PloyzProviderError, RpcError } from "#/modules/runtime/ployz.server";
 import { containerFixture, machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
 import { changesOf, fakeRuntimeRows } from "#/test/runtime-rows-fake";
@@ -930,5 +930,68 @@ it.effect("a session opened with no Cluster budget waits for its close", () =>
     close();
     yield* Fiber.join(open);
     assert.deepStrictEqual(aborts.aborted(), [true]);
+  }),
+);
+
+it.effect("shares one enrollment session among callers that overlap, and opens another once a call goes unanswered", () =>
+  Effect.gen(function* () {
+    let dials = 0;
+    let closed = 0;
+    let answering = true;
+    let registering = new RpcError({ code: "forbidden", message: "needs approval", details: { capability: "ployz.machine.join.device-approval.v1" } });
+    const ployz = makePloyzLayer({
+      connect: async () => {
+        dials += 1;
+        return asTestDouble<Client>()({
+          close: async () => { closed += 1; },
+          observeEnrollment: async () => {
+            if (answering) return { machines: [], target_versions: [] };
+            throw new RpcError({ code: "internal", message: "transport error", details: null });
+          },
+          register: async () => {
+            throw registering;
+          },
+        });
+      },
+    });
+    const runtime = makeOrganizationRuntimeLayer(() => Effect.succeed({ kind: "ready", generation: "grant-1", connections }), noPairingChanges)
+      .pipe(Layer.provide(ployz));
+    yield* Effect.gen(function* () {
+      const organizationRuntime = yield* OrganizationRuntime;
+      const shared = Effect.flatMap(organizationRuntime.open("org-1", undefined, { shared: true }), (session) =>
+        session.status === "connected" ? Effect.exit(session.connected.observeEnrollment()) : Effect.die("not connected"));
+      const first = yield* Scope.make();
+      yield* shared.pipe(Scope.provide(first));
+      yield* Effect.scoped(shared);
+      assert.strictEqual(dials, 1);
+      answering = false;
+      yield* Effect.scoped(shared);
+      answering = true;
+      yield* Effect.scoped(shared);
+      assert.strictEqual(dials, 2);
+      const register = Effect.flatMap(organizationRuntime.open("org-1", undefined, { shared: true }), (session) =>
+        session.status === "connected" ? Effect.exit(session.connected.register(asTestDouble<EnrollmentAssignment>()({}))) : Effect.die("not connected"));
+      const second = yield* Scope.make();
+      yield* shared.pipe(Scope.provide(second));
+      const dialed = dials;
+      yield* Effect.scoped(register);
+      yield* Effect.scoped(shared);
+      assert.strictEqual(dials, dialed);
+      registering = new RpcError({ code: "internal", message: "observe failed before Register", details: null });
+      yield* Effect.scoped(register);
+      yield* Effect.scoped(shared);
+      assert.strictEqual(dials, dialed + 1);
+      const third = yield* Scope.make();
+      yield* shared.pipe(Scope.provide(third));
+      const held = dials;
+      registering = new RpcError({ code: "unavailable", message: "session closed", details: { reason: "session_closed" } });
+      yield* Effect.scoped(register);
+      yield* Effect.scoped(shared);
+      assert.strictEqual(dials, held + 1);
+      yield* Scope.close(third, Exit.void);
+      yield* Scope.close(second, Exit.void);
+      yield* Scope.close(first, Exit.void);
+      while (closed < dials) yield* Effect.yieldNow;
+    }).pipe(Effect.provide(runtime));
   }),
 );

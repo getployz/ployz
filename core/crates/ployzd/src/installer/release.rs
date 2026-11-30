@@ -28,14 +28,15 @@ use ployz_core::{
 const RELEASE_LINE: &str = concat!("v", env!("CARGO_PKG_VERSION_MAJOR"));
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where releases come from. Production always uses [`ReleaseSource::Published`].
+/// Where releases come from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ReleaseSource {
     /// Ployz's published releases, from the [`ployz_core::release_mirrors`], and its
     /// channel endpoint. The signed checksums decide what installs.
     Published,
-    /// A local release directory for in-process installer tests.
-    #[cfg(test)]
+    /// A release directory: the daemon archive, `checksums.txt` and its signature that `ployz`
+    /// staged beside the daemon it runs this installer from. Signed checksums still decide
+    /// what installs.
     Local(std::path::PathBuf),
 }
 
@@ -50,7 +51,6 @@ impl ReleaseSource {
                 )
                 .await?
             }
-            #[cfg(test)]
             Self::Local(directory) => {
                 fs::read(directory.join(pointer)).map_err(|source| Error::Io {
                     stage: "read local release channel",
@@ -96,7 +96,6 @@ impl ReleaseSource {
                 .await
                 .map_err(|error| download_error(stage, &error))
             }
-            #[cfg(test)]
             Self::Local(directory) => match fs::read(directory.join(file)) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -110,11 +109,11 @@ impl ReleaseSource {
 
     /// The minisign key every release from this source must be signed with.
     fn public_key(&self) -> String {
-        match self {
-            Self::Published => ployz_core::RELEASE_PUBLIC_KEY.to_owned(),
-            #[cfg(test)]
-            Self::Local(_) => ployz_testkit::release_key::release_public_key(),
+        #[cfg(test)]
+        if matches!(self, Self::Local(_)) {
+            return ployz_testkit::release_key::release_public_key();
         }
+        ployz_core::RELEASE_PUBLIC_KEY.to_owned()
     }
 }
 

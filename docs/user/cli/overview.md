@@ -208,7 +208,7 @@ as the `docs` tool from `ployz mcp`.
 Many commands' `--help` ends with the page that shows them: `ployz config put --help` ends
 with `Docs: ployz docs services/configs.md`. A command that needs a role's permission names it
 there too: `ployz deploy --help` ends with `Needs changes:deploy`, and a member of the wrong role
-who runs it gets `Needs changes:deploy` and exit code 1. See
+who runs it gets `Needs changes:deploy` and exit code 5. See
 [Invite people](../account/organizations.md#invite-people) for what each role can do.
 
 ## Commands from Ployz Cloud
@@ -250,7 +250,7 @@ Through Ployz Cloud, commands that talk to your servers directly need an owner o
 `service start`, `service stop`, `service restart`, `service port-forward`,
 `server ls`, `server show`, `server logs`, `server set`, `server drain`, `server upgrade`,
 `server volumes`, `server rm`, `server forget <server>` and `server clean` without `--namespace`. A member gets
-`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 1. A `read` or
+`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5. A `read` or
 `deploy` [token](#make-an-organization-token) can't run them either, even an owner's: it gets
 `This token's grant doesn't include servers:shell.`
 
@@ -320,8 +320,8 @@ Then it follows the deploy as usual. If no one approves within 10 minutes, it st
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
 stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it or
-`PLOYZ_NO_PROMPT=1` is set, it returns the link at once, and `--json` also gives the
-`proposal_id`. An upload from `ployz up` is kept for a day, so approving it after that deploys
+`PLOYZ_NO_PROMPT=1` is set, it returns the link at once and exits 4, and `--json` also gives the
+`proposal_id`. A denied deploy, or one nobody approved in time, exits 4. An upload from `ployz up` is kept for a day, so approving it after that deploys
 nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
@@ -336,6 +336,21 @@ minutes for a person to approve it with their passkey, then follows the deploy, 
 ```sh
 PLOYZ_APPROVE=link ployz deploy --json
 ```
+
+`ployz up` and `ployz deployment redeploy` take `--approve link` too. A redeploy waits on a link
+when Ployz Cloud asks a person to approve it, as it does for an agent's. A rollback's own question
+is still yours: answer it at the terminal or pass `--yes`.
+
+With `--no-wait`, the deploy prints the link and exits 4 at once. Follow it later with the ID it
+printed, from the same sign-in or token:
+
+```sh
+ployz deploy --approve link --no-wait --json
+ployz approval wait 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a
+```
+
+`ployz approval wait` waits up to 10 minutes again, then follows the deployment and exits as the
+deploy would have. A denied link exits 4.
 
 ## Deploy a directory
 
@@ -623,8 +638,10 @@ Scripts can tell failures apart by exit code:
 | --- | --- |
 | 0 | Done. |
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
-| 2 | Fix the command: a bad argument, a flag the command doesn't take, a missing `--confirm`, or a name that matches more than one thing. |
+| 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old container running or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
+| 4 | It needs a yes nobody gave: a question with no terminal to ask in, such as a missing `--confirm` or `--yes`, or an approval link nobody approved yet. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
+| 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
 If `ployz exec -T db -- true` finds no running container on the servers that answered,
@@ -658,9 +675,9 @@ can't be reached at all, the error says `Could not reach Cloud` and nothing chan
 
 A command that deletes something, such as `ployz project rm shop`, shows what goes and asks you
 to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, with
-`--json`, or when nobody is there to answer it never asks: it exits 2 and prints the command to run instead, which passes the name
+`--json`, or when nobody is there to answer it never asks: it exits 4 and prints the command to run instead, which passes the name
 with `--confirm`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
-a name or the storage choice in `ployz server add`, work the same way. A `deploy`, with or without
+a name or the storage choice in `ployz server add`, exit 2 and name the flag or argument that chooses. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
@@ -693,7 +710,7 @@ stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
 ### When nobody is there to answer
 
 When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
-for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
+for a person, even under a terminal: Ployz runs as it does in CI. A yes-or-no question exits 4 with the
 command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
@@ -767,7 +784,8 @@ failed rows keep their recorded outcomes.
 
 `ployz deployment redeploy`, `start` and `cancel` do what the buttons on a deployment's page do.
 Before a rollback, `ployz deployment redeploy 4` asks in a terminal; outside one, or with `--json`,
-it needs `--yes`. A rollback that deletes volume data also needs `--accept-volume-loss <volume>`
+it needs `--yes`. A redeploy Ployz Cloud sends to a person takes `--approve link` and `--no-wait`, as
+[`deploy` does](#wait-for-a-persons-yes). A rollback that deletes volume data also needs `--accept-volume-loss <volume>`
 and the `--expect-version` it prints.
 
 `ployz history` lists the environment's saved versions with when and by whom each was saved, the

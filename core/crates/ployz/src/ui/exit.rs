@@ -17,15 +17,23 @@ const FAILED_EXIT: u8 = 1;
 
 const USAGE_EXIT: u8 = 2;
 
+/// It stopped for a yes nobody gave: a question nobody was there to answer, or a link nobody approved yet.
+const APPROVAL_EXIT: u8 = 4;
+
+/// The caller's access refused it.
+const DENIED_EXIT: u8 = 5;
+
 pub(crate) const CANCELLED_EXIT: u8 = 130;
 
-/// The exit code for an error code: 2 when the command line is wrong, else 1.
+/// The exit code for an error code: 2 when the command line is wrong, 4 when it waits on
+/// a yes, 5 when access refused it, else 1.
 #[must_use]
 pub fn exit_code(code: &RpcErrorCode) -> u8 {
     match code {
-        RpcErrorCode::InvalidArgument
-        | RpcErrorCode::ConfirmationRequired
-        | RpcErrorCode::Ambiguous => USAGE_EXIT,
+        RpcErrorCode::InvalidArgument | RpcErrorCode::Ambiguous => USAGE_EXIT,
+        RpcErrorCode::ConfirmationRequired => APPROVAL_EXIT,
+        RpcErrorCode::Unknown(code) if code == ployz_core::APPROVAL_REQUIRED_CODE => APPROVAL_EXIT,
+        RpcErrorCode::Unknown(code) if code == ployz_core::FORBIDDEN_CODE => DENIED_EXIT,
         RpcErrorCode::Unsupported
         | RpcErrorCode::NotFound
         | RpcErrorCode::Conflict
@@ -240,7 +248,9 @@ mod tests {
     fn every_error_code_has_its_exit_code() {
         for (code, exit) in [
             (RpcErrorCode::InvalidArgument, 2),
-            (RpcErrorCode::ConfirmationRequired, 2),
+            (RpcErrorCode::ConfirmationRequired, 4),
+            (RpcErrorCode::from("approval_required"), 4),
+            (RpcErrorCode::from("forbidden"), 5),
             (RpcErrorCode::Ambiguous, 2),
             (RpcErrorCode::Unsupported, 1),
             (RpcErrorCode::NotFound, 1),

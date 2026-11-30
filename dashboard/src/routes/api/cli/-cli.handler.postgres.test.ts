@@ -1588,6 +1588,50 @@ it.live(
 );
 
 it.live(
+  "an entry ask dials Servers in Cloud's order until one answers, past one that hangs and into one Cloud found silent",
+  () =>
+    Effect.gen(function* () {
+      const fake = fakeServers();
+      const layer = yield* cliLayer(fake.layer);
+      yield* Effect.gen(function* () {
+        const alice = yield* signUp("alice");
+        const servers = ["1281", "1282", "1283"].map((tail) => ids.machineId(tail.padStart(32, "0")));
+        for (const [index, machine] of servers.entries()) {
+          yield* enroll(alice.organization.id, machine, index === 0);
+          fake.servers.set(machine, { online: true, slots: new Map() });
+        }
+        const before = servers.map((machine) => fake.attempts(machine));
+        const entry = (yield* cli("POST", "server-access", alice, { entry: true })).json;
+        assert.strictEqual(entry.connections?.length, 1);
+        assert.strictEqual(servers.reduce((dials, machine, index) => dials + fake.attempts(machine) - (before[index] ?? 0), 0), 1);
+
+        const bob = yield* signUp("bob");
+        const only = ids.machineId("00000000000000000000000000001284");
+        yield* enroll(bob.organization.id, only, true);
+        const server = { online: "hangs" as boolean | "hangs", slots: new Map<string, string>() };
+        fake.servers.set(only, server);
+        assert.deepStrictEqual((yield* cli("POST", "server-access", bob)).json.unreachable, [only]);
+        server.online = true;
+        const entered = (yield* cli("POST", "server-access", bob, { entry: true })).json;
+        assert.deepStrictEqual(entered.connections?.map((row: { machine_id: string }) => row.machine_id), [only]);
+
+        // A dial entry that hangs leaves time to enter by the next Server.
+        const carol = yield* signUp("carol");
+        const hung = ids.machineId("00000000000000000000000000001285");
+        const healthy = ids.machineId("00000000000000000000000000001286");
+        yield* enroll(carol.organization.id, hung, true);
+        yield* enroll(carol.organization.id, healthy, false);
+        fake.servers.set(hung, { online: "hangs", slots: new Map() });
+        fake.servers.set(healthy, { online: true, slots: new Map() });
+        const past = (yield* cli("POST", "server-access", carol, { entry: true })).json;
+        assert.deepStrictEqual(past.connections?.map((row: { machine_id: string }) => row.machine_id), [healthy]);
+        assert.deepStrictEqual(past.unreachable, [hung]);
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
+it.live(
   "a stored holder its Server says was cleared, as a Clear that lands after a later Set leaves it, is replaced with a new one",
   () =>
     Effect.gen(function* () {

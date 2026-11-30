@@ -253,6 +253,8 @@ struct State {
     runs: [Run; 7],
     switch: Option<Actor>,
     creates: Option<Actor>,
+    /// The stop slots, modelled as one: the tightest the daemon could set.
+    stops: Option<Actor>,
     service_a: Rw,
     service_b: Rw,
     gate: Rw,
@@ -323,7 +325,7 @@ impl State {
     }
 
     fn release(&mut self, actor: Actor) {
-        for lock in [&mut self.switch, &mut self.creates] {
+        for lock in [&mut self.switch, &mut self.creates, &mut self.stops] {
             if *lock == Some(actor) {
                 *lock = None;
             }
@@ -341,7 +343,7 @@ impl State {
             Claim::Service(Service::A, _) => Some(&self.service_a),
             Claim::Service(Service::B, _) => Some(&self.service_b),
             Claim::Gate(_) => Some(&self.gate),
-            Claim::Switch | Claim::Creates => None,
+            Claim::Switch | Claim::Creates | Claim::Stops => None,
         }
     }
 }
@@ -537,6 +539,7 @@ impl MachineOrder {
             let lock = match claim {
                 Claim::Switch => state.switch,
                 Claim::Creates => state.creates,
+                Claim::Stops => state.stops,
                 Claim::Service(..) | Claim::Gate(_) => None,
             };
             return lock.into_iter().collect();
@@ -560,7 +563,8 @@ impl MachineOrder {
             Claim::Service(_, Side::Shared)
             | Claim::Gate(Side::Shared)
             | Claim::Switch
-            | Claim::Creates => {}
+            | Claim::Creates
+            | Claim::Stops => {}
         }
         holders
     }
@@ -631,6 +635,7 @@ impl MachineOrder {
         let rw = match claim {
             Claim::Switch => return state.switch = Some(actor),
             Claim::Creates => return state.creates = Some(actor),
+            Claim::Stops => return state.stops = Some(actor),
             Claim::Service(Service::A, _) => &mut state.service_a,
             Claim::Service(Service::B, _) => &mut state.service_b,
             Claim::Gate(_) => &mut state.gate,
@@ -642,7 +647,8 @@ impl MachineOrder {
             Claim::Service(_, Side::Exclusive)
             | Claim::Gate(Side::Exclusive)
             | Claim::Switch
-            | Claim::Creates => rw.writer = Some(actor),
+            | Claim::Creates
+            | Claim::Stops => rw.writer = Some(actor),
         }
     }
 
@@ -664,6 +670,7 @@ impl Model for MachineOrder {
                 runs: [Run::default(); 7],
                 switch: None,
                 creates: None,
+                stops: None,
                 service_a: Rw::default(),
                 service_b: Rw::default(),
                 gate: Rw::default(),

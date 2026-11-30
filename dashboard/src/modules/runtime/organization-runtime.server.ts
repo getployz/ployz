@@ -1,9 +1,10 @@
 import "@tanstack/react-start/server-only";
 import type { Connection, MachineId, RowOp, RuntimeView } from "@ployz/sdk";
-import { Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Schedule, Scope } from "effect";
+import { Cause, Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Result, Schedule, Schema, Scope } from "effect";
 import {
   Ployz,
   PloyzProviderError,
+  RpcError,
   type PloyzSession,
   type Settle,
 } from "#/modules/runtime/ployz.server";
@@ -106,11 +107,30 @@ export type ScopedRuntimeClientSession =
 /** Which paired Servers a session may enter by: only one, or any but one. Without it, any. */
 export type RuntimeEntry = { readonly only: MachineId } | { readonly avoiding: MachineId };
 
+/**
+ * `shared` joins the session other callers of the Organization hold open, rather than dialing a new one; it closes once
+ * the last of them lets go. Its entry is any Server, and a call none of its Servers answers ends it for later callers.
+ * Only its `observeEnrollment` and `register` say so, so only enrollment shares one.
+ */
+export type RuntimeOpen = { readonly shared?: boolean };
+
+/** The Register refusals enrollment names: the entry answered, so its session still works. */
+const isRegisterRefusal = Schema.is(Schema.Struct({
+  details: Schema.Union([
+    Schema.Struct({ reason: Schema.Literals(["join_already_admitted", "member_removed", "identity_conflict"]) }),
+    Schema.Struct({ capability: Schema.Literals(["ployz.machine.join.device-approval.v1", "ployz.cluster.doors.v1"]) }),
+  ]),
+}));
+
+/** A Register the entry refused for a reason enrollment names, as a join awaiting approval is. Anything else may be the transport's. */
+const refusedRegister = (cause: unknown) => cause instanceof RpcError && !cause.unanswered && cause.code !== "unavailable" && isRegisterRefusal(cause);
+
 export interface OrganizationRuntimeService {
   readonly cancel: (organizationId: string, generation: string) => Effect.Effect<void>;
   readonly open: (
     organizationId: string,
     entry?: RuntimeEntry,
+    options?: RuntimeOpen,
   ) => Effect.Effect<ScopedRuntimeClientSession, Error, Scope.Scope>;
   /** Attach a tab to the Organization's runtime hub until the scope closes (see `makeRuntimeHubs`). */
   readonly attach: (organizationId: string, tap: RuntimeTap) => Effect.Effect<void, never, Scope.Scope>;
@@ -267,6 +287,7 @@ export function makeOrganizationRuntimeLayer(
     Effect.gen(function* () {
       const ployz = yield* Ployz;
       const record = yield* makeRuntimeRecorder(records);
+      const layerScope = yield* Effect.scope;
       type Session = {
         scope: Scope.Closeable;
         generation?: string;
@@ -316,7 +337,16 @@ export function makeOrganizationRuntimeLayer(
           )),
         );
       };
-      const openSession = Effect.fn("OrganizationRuntime.open")(function* (organizationId: string, entry?: RuntimeEntry) {
+      type Loaded = { readonly cursor: string; readonly access: Effect.Success<ReturnType<LoadConnections>> };
+      // Taken before loading, so a change committed while loading is still seen. Uninterruptible for the same reason as
+      // the watcher: the cancel race in `openSession` can interrupt it.
+      const load = (organizationId: string) => Effect.gen(function* () {
+        const cursor = yield* Effect.uninterruptible(pairingChanges.current);
+        return { cursor, access: yield* loadConnections(organizationId) } satisfies Loaded;
+      });
+      const openSession = Effect.fn("OrganizationRuntime.open")(function* (
+        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loaded?: Loaded, closeWithin = clusterRead,
+      ) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
           const cancelled = yield* Deferred.make<void>();
@@ -330,14 +360,12 @@ export function makeOrganizationRuntimeLayer(
             if (sessions.get(organizationId) === scopes && scopes.size === 0) {
               sessions.delete(organizationId);
             }
+            yield* closed;
             yield* Deferred.succeed(cancelled, undefined);
           }));
           const noConnection: HubSession = { status: "no_connection" };
           return yield* Effect.gen(function* () {
-            // Taken before loading, so a change committed while loading is still seen.
-            // Uninterruptible for the same reason as the watcher: the cancel race below can interrupt it.
-            const cursor = yield* Effect.uninterruptible(pairingChanges.current);
-            const access = yield* loadConnections(organizationId);
+            const { cursor, access } = loaded ?? (yield* load(organizationId));
             if (session.closed || access.kind === "missing") return noConnection;
             session.generation = access.generation;
             if (session.removed.has(access.generation)) {
@@ -358,7 +386,7 @@ export function makeOrganizationRuntimeLayer(
             // pairing without a recorded key can't be told apart, and connects as before.
             const sealingPublicKey = access.sealingPublicKey ?? null;
             const options = sealingPublicKey === null ? { connections } : { connections, expect: { sealingPublicKey } };
-            return yield* ployz.connect(options, { closeWithin: clusterRead }).pipe(
+            return yield* ployz.connect(options, { closeWithin }).pipe(
               Effect.timeoutOrElse({
                 duration: ORGANIZATION_CONNECT_TIMEOUT,
                 orElse: () => Effect.fail(new PloyzProviderError({
@@ -393,16 +421,85 @@ export function makeOrganizationRuntimeLayer(
             Effect.onError(() => Scope.close(scope, Exit.void)),
           );
       });
-      const hubs = yield* makeRuntimeHubs({ open: (organizationId) => openSession(organizationId), fold: ployz.rows, hook });
+      const toClient = (opened: HubSession): ScopedRuntimeClientSession => {
+        switch (opened.status) {
+          case "connected": return { status: "connected", connected: opened.session };
+          case "unreachable": return { status: "unreachable", error: opened.error };
+          case "no_connection": return opened;
+        }
+      };
+      const hubs = yield* makeRuntimeHubs({ open: (organizationId) => openSession(organizationId, undefined, Effect.void), fold: ployz.rows, hook });
+      type Shared = { users: number; readonly generation: string | null; readonly scope: Scope.Closeable; readonly opened: Deferred.Deferred<ScopedRuntimeClientSession, Error> };
+      const shared = new Map<string, Shared>();
+      const unshare = (organizationId: string, held: Shared) => Effect.sync(() => {
+        if (shared.get(organizationId) === held) shared.delete(organizationId);
+      });
+      // The session is opened outside every caller's scope and Cluster budget, so one caller giving up doesn't end it
+      // for the others; each waits for it within its own budget. A session that didn't connect, closed, or went
+      // unanswered is left to its callers, and the next caller opens another, as it does once the pairing changed.
+      const share = Effect.fn("OrganizationRuntime.share")(function* (organizationId: string) {
+        const loaded = yield* load(organizationId);
+        const generation = loaded.access.kind === "ready" ? loaded.access.generation : null;
+        const opening: Shared = { users: 0, generation, scope: yield* Scope.fork(layerScope), opened: yield* Deferred.make<ScopedRuntimeClientSession, Error>() };
+        // Electing, starting the dial and taking the lease happen without interruption, so no entry is left whose dial
+        // never starts or whose lease is never let go.
+        const using = yield* Effect.uninterruptible(Effect.gen(function* () {
+          let held = shared.get(organizationId);
+          // A session of another pairing is left to its holders; this caller opens one of its own.
+          if (held !== undefined && held.generation !== generation) {
+            shared.delete(organizationId);
+            held = undefined;
+          }
+          if (held === undefined) {
+            shared.set(organizationId, opening);
+            held = opening;
+            held.users += 1;
+            // No caller's budget reaches the shared session's close, so it gets its own; past it the connection is aborted.
+            yield* openSession(organizationId, undefined, unshare(organizationId, opening), loaded, <A, E, R>(close: Effect.Effect<A, E, R>) => clusterRead(close).pipe(withClusterBudget(SESSION_CLOSE_CLUSTER_MS))).pipe(
+              Effect.map(toClient),
+              Effect.provideService(Scope.Scope, opening.scope),
+              Effect.provideService(ClusterBudget, null),
+              Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value.status === "connected" ? Effect.void : unshare(organizationId, opening)),
+              Effect.exit,
+              Effect.flatMap((exit) => Deferred.done(opening.opened, exit)),
+              Effect.forkIn(layerScope),
+            );
+          } else {
+            // Leased in the same step that found it, so a last release meanwhile can't close it under this caller.
+            held.users += 1;
+            yield* Scope.close(opening.scope, Exit.void);
+          }
+          const leased = held;
+          yield* Effect.addFinalizer(() => Effect.suspend(() => {
+            leased.users -= 1;
+            if (leased.users > 0) return Effect.void;
+            if (shared.get(organizationId) === leased) shared.delete(organizationId);
+            return Scope.close(leased.scope, Exit.void);
+          }));
+          return leased;
+        }));
+        const opened = yield* clusterRead(Deferred.await(using.opened));
+        if (opened.status !== "connected") return opened;
+        // A read that didn't come back, or a Register whose reply didn't, ends the session for later callers, a caller's
+        // timeout included; a Register the entry refused, as a join awaiting approval is, doesn't.
+        const ending = <A>(call: Effect.Effect<A, PloyzProviderError>, refused: (error: PloyzProviderError) => boolean) =>
+          call.pipe(Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit)) return Effect.void;
+            const error = Cause.findError(exit.cause);
+            return Result.isSuccess(error) && !Cause.hasInterrupts(exit.cause) && refused(error.success) ? Effect.void : unshare(organizationId, using);
+          }));
+        const { connected } = opened;
+        const answering: PloyzSession = {
+          ...connected,
+          observeEnrollment: () => ending(connected.observeEnrollment(), () => false),
+          register: (assignment) => ending(connected.register(assignment), (error) => refusedRegister(error.cause)),
+        };
+        return { status: "connected" as const, connected: answering };
+      });
       return {
         cancel,
-        open: (organizationId, entry) => openSession(organizationId, entry).pipe(Effect.map((opened): ScopedRuntimeClientSession => {
-          switch (opened.status) {
-            case "connected": return { status: "connected", connected: opened.session };
-            case "unreachable": return { status: "unreachable", error: opened.error };
-            case "no_connection": return opened;
-          }
-        })),
+        open: (organizationId: string, entry?: RuntimeEntry, options?: RuntimeOpen) =>
+          options?.shared === true && entry === undefined ? share(organizationId) : openSession(organizationId, entry, Effect.void).pipe(Effect.map(toClient)),
         attach: hubs.attach,
       } satisfies OrganizationRuntimeService;
     }),

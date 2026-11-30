@@ -524,7 +524,7 @@ mod tests {
         let refused = |result: Result<(), Failure>| {
             let error = result.unwrap_err();
             assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
-            assert_eq!(crate::ui::exit_code(&error.report().code), 2);
+            assert_eq!(crate::ui::exit_code(&error.report().code), 4);
         };
         refused(confirm_name("blog", refusal, "Cancelled."));
         refused(confirm("Reset?", refusal, "Cancelled."));

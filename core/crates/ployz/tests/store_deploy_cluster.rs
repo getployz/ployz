@@ -123,7 +123,7 @@ async fn an_image_service_deploys_through_the_hidden_store() {
     );
     ployz(&["volume", "rm", "data"]);
     let (code, refused) = attempt(address, &store, &["deploy", "--message", "drop data"]);
-    assert_eq!(code, Some(2), "{refused}");
+    assert_eq!(code, Some(4), "{refused}");
     let refused = &refused["error"];
     assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
     assert_eq!(refused["details"]["accept"], json!(["data"]));
@@ -202,7 +202,7 @@ async fn an_image_service_deploys_through_the_hidden_store() {
         &store,
         &["env", "rm", "staging", "--confirm", "shop/staging"],
     );
-    assert_eq!(code, Some(2), "{refused}");
+    assert_eq!(code, Some(4), "{refused}");
     // The typed name confirms it: the retry accepts the lost Volume, no version.
     assert_eq!(
         refused["error"]["details"]["retry"],
