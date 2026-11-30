@@ -1473,9 +1473,9 @@ impl Lifecycle {
     /// Container it relies on, this Machine recorded when it made that Container that it
     /// takes `retiree`'s place (see [`Self::slot_taken`]), and that Container runs, In or
     /// Held, and no stop is taking it out of routing. That Container is a copy of the same
-    /// Service, whose claim the caller holds and every rotation write, removal and stopping
-    /// mark of it takes, so none lands between this read and the removal. A system Container's, whose spec is the
-    /// daemon's own, go when the daemon asks.
+    /// Service, whose claim the caller holds exclusive and every rotation write, removal
+    /// and stopping mark of it takes, so none lands between this read and the removal. A
+    /// system Container's, whose spec is the daemon's own, go when the daemon asks.
     async fn replaced(
         &self,
         retiree: &ContainerId,
@@ -2123,11 +2123,7 @@ mod tests {
             .create_with_admission::<_, _, Error>(&machine, request())
             .await
             .unwrap();
-        runtime
-            .specs
-            .remove(&first.container_id)
-            .await
-            .unwrap();
+        runtime.specs.remove(&first.container_id).await.unwrap();
         for container in containers.lock().unwrap().values_mut() {
             container["State"] = serde_json::json!({ "Status": status });
         }
@@ -2222,11 +2218,7 @@ mod tests {
             )
             .await
             .unwrap();
-        runtime
-            .specs
-            .remove(&created.container_id)
-            .await
-            .unwrap();
+        runtime.specs.remove(&created.container_id).await.unwrap();
         for container in containers.lock().unwrap().values_mut() {
             container["State"] = serde_json::json!({ "Status": status });
             if key.is_none() {

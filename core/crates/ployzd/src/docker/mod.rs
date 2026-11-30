@@ -714,7 +714,8 @@ impl Observation {
         if unrotated.is_empty() {
             return Ok(());
         }
-        // Rotation turns read under this lock, so none decides on Pending meanwhile.
+        // Only rows still absent are written, so a rotation write that read Pending
+        // meanwhile finds this row and refuses.
         Ok(self
             .specs
             .config_operation()

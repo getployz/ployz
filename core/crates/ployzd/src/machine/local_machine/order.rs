@@ -1,17 +1,17 @@
-//! The claim tables behind [`ployz_decide::order`]: the create lock and one lock per
-//! Service, which [`super::turns`] takes with the access gate in the order the decision
+//! The claim tables behind [`ployz_decide::order`]: the create lock and one read-write lock
+//! per Service, which [`super::turns`] takes with the access gate in the order the decision
 //! gives. A Service's lock lives while some work holds or waits for it.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ployz_core::QualifiedService;
-use tokio::sync::{Mutex as Claim, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
 #[derive(Default)]
 pub(crate) struct Claims {
-    creates: Arc<Claim<()>>,
-    services: Mutex<BTreeMap<QualifiedService, Weak<Claim<()>>>>,
+    creates: Arc<Mutex<()>>,
+    services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
 }
 
 impl Claims {
@@ -23,22 +23,20 @@ impl Claims {
         Arc::clone(&self.creates).try_lock_owned().ok()
     }
 
-    pub(super) async fn service(&self, service: &QualifiedService) -> OwnedMutexGuard<()> {
-        let claim = {
-            let mut services = self
-                .services
-                .lock()
-                .expect("the Service claims are never poisoned");
-            services.retain(|_, claim| claim.strong_count() > 0);
-            match services.get(service).and_then(Weak::upgrade) {
-                Some(claim) => claim,
-                None => {
-                    let claim = Arc::new(Claim::new(()));
-                    services.insert(service.clone(), Arc::downgrade(&claim));
-                    claim
-                }
+    /// `service`'s lock, which lives while some work holds or waits for it.
+    pub(super) fn service(&self, service: &QualifiedService) -> Arc<RwLock<()>> {
+        let mut services = self
+            .services
+            .lock()
+            .expect("the Service claims are never poisoned");
+        services.retain(|_, claim| claim.strong_count() > 0);
+        match services.get(service).and_then(Weak::upgrade) {
+            Some(claim) => claim,
+            None => {
+                let claim = Arc::new(RwLock::new(()));
+                services.insert(service.clone(), Arc::downgrade(&claim));
+                claim
             }
-        };
-        claim.lock_owned().await
+        }
     }
 }

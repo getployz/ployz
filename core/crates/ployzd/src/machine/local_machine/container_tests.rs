@@ -3592,12 +3592,7 @@ mod anonymous_volumes {
         let old = machine.run(("api", Copy), "old", None).await;
         let new = machine.run(("api", Copy), "new", Some(old)).await;
         // A stop has marked the replacement and is draining it; it still runs.
-        let _stopping = machine
-            .local
-            .docker()
-            .unwrap()
-            .lifecycle()
-            .withdraw(new);
+        let _stopping = machine.local.docker().unwrap().lifecycle().withdraw(new);
 
         assert!(!machine.remove(old, Some(new)).await);
         machine.finish();

@@ -12,8 +12,15 @@
 pub enum Work<S> {
     /// A Docker create of a copy of the Service, then its start and record.
     Create(S),
-    /// A rotation write, start, stop or removal of one of the Service's copies.
+    /// A rotation write, start or removal of one of the Service's copies.
     Service(S),
+    /// A stop of one of the Service's copies, beside its other stops: a Deploy retires
+    /// its old copies together, and each stop's grace runs beside the others'.
+    Stop(S),
+    /// A copy's withdrawal from routing, which a removal reads before it drops the
+    /// volumes of the copy that copy replaced. It checks no access, so it waits on no
+    /// work that runs alone.
+    Withdraw(S),
     /// An image transfer, an in-place update or a policy edit, beside other work.
     Free,
     /// Work that runs alone: sealing, enrollment, departure, doors, preview close.
@@ -30,8 +37,9 @@ pub enum Claim<S> {
     /// The create lock: creates run one at a time, and work that runs alone waits for
     /// the one under way.
     Creates,
-    /// One Service: its rotation writes, starts, stops, removals and a create's start.
-    Service(S),
+    /// One Service: exclusive for its rotation writes, starts, removals and a create's
+    /// start, shared for its stops and withdrawals.
+    Service(S, Side),
     /// The access gate: an effect holds it shared while it checks its caller and acts,
     /// and a key change or work that runs alone holds it exclusive.
     Gate(Side),
@@ -51,7 +59,7 @@ impl<S: Clone> Work<S> {
         match self {
             Self::Create(_) | Self::Whole => vec![Claim::Creates],
             Self::Keys => vec![Claim::Switch, Claim::Creates],
-            Self::Service(_) | Self::Free => Vec::new(),
+            Self::Service(_) | Self::Stop(_) | Self::Withdraw(_) | Self::Free => Vec::new(),
         }
     }
 
@@ -61,8 +69,16 @@ impl<S: Clone> Work<S> {
     pub fn commit(&self) -> Vec<Claim<S>> {
         match self {
             Self::Create(service) | Self::Service(service) => {
-                vec![Claim::Service(service.clone()), Claim::Gate(Side::Shared)]
+                vec![
+                    Claim::Service(service.clone(), Side::Exclusive),
+                    Claim::Gate(Side::Shared),
+                ]
             }
+            Self::Stop(service) => vec![
+                Claim::Service(service.clone(), Side::Shared),
+                Claim::Gate(Side::Shared),
+            ],
+            Self::Withdraw(service) => vec![Claim::Service(service.clone(), Side::Shared)],
             Self::Free => vec![Claim::Gate(Side::Shared)],
             Self::Whole | Self::Keys => vec![Claim::Gate(Side::Exclusive)],
         }
@@ -78,6 +94,8 @@ mod tests {
         for work in [
             Work::Create(1),
             Work::Service(1),
+            Work::Stop(1),
+            Work::Withdraw(1),
             Work::Free,
             Work::Whole,
             Work::Keys,

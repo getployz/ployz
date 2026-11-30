@@ -36,7 +36,8 @@
 //!   before admission or before the Move's cut (`Action::Swap`).
 //! - **The remover** revokes the caller's management access on a Machine once
 //!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
-//!   its own exclusive turn (`machine/local_machine/management_client.rs`).
+//!   `finish_keys`: the switch, the create lock and the gate exclusive
+//!   (`machine/local_machine/management_client.rs`, `switch.rs`).
 //! - **The executor** sends the request (`Action::Send`), and where the code splits it, takes
 //!   its later steps: Cloud's second Store call before f06d2a6351 (`Action::Resend`), a
 //!   Drain's compare and Inngest's retry of it (`Action::Run`, `Action::Crash`), then its
@@ -75,10 +76,14 @@
 //!   forecast, and the model checks no move against one.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd/src/machine/local_machine.rs`), in `admit_installation`
-//!   (`ployzd/src/machine/local_machine/turns.rs`). `finish_mutation` and `finish_shared`
-//!   take their turn first and check under it; `finish_installed` checks when the call
-//!   arrives and again under each turn its work takes later (`Installed::exclusive_turn`,
-//!   `Installed::shared_turn`, `checked_under`) (`Command::Machine`).
+//!   (`ployzd/src/machine/local_machine/turns.rs`). `finish_mutation`, `finish_shared`,
+//!   `finish_service`, `finish_create` and `finish_keys` take the claims
+//!   `ployz_decide::order` gives first and check under them (`finish_admitted`);
+//!   `finish_installed` checks when the call arrives and again under each turn its work
+//!   takes later (`Installed::service_turn` and `Installed::stop_turn`, the copy's Service
+//!   claim with the gate shared, or `Installed::exclusive_turn`, `checked_under`)
+//!   (`Command::Machine`). The key change holds the gate exclusive, so every check under
+//!   the gate shared sees the keys before it or after it.
 //!
 //! Open paths, which `open_paths` adds and the shipped check leaves out: a Cancel's digest
 //! binds the Deployment and the review version, which stay put when its runner claims it,
@@ -103,7 +108,7 @@
 //! with no approver (Cloud then sends `not_required`), what a yes or its absence lets
 //! through when it is not carried, a Project-wide removal, Cloud's other planned
 //! operations (`cleanNamespace`, `setServer`'s ingress-off), a Container creation's
-//! signed version (`AdmittedSpec::still_holds`, checked under the exclusive turn), and
+//! signed version (`AdmittedSpec::still_holds`, checked under the create lock), and
 //! Device enforcement switching on, which no longer exists: since a03ef88eea every daemon
 //! enforces.
 
@@ -144,13 +149,14 @@ enum Write {
 /// How a Machine runs a management client's change.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Route {
-    /// `finish_mutation` or `finish_shared`: the turn first, then `admit_installation`
-    /// checks the caller's access under it.
+    /// `finish_admitted` (`finish_mutation`, `finish_shared`, `finish_service`,
+    /// `finish_create`): the claims first, then `admit_installation` checks the caller's
+    /// access under them.
     Turned,
     /// `finish_installed`: `admit_installation` checks the caller's access when the call
-    /// arrives, and the work itself takes `Installed::exclusive_turn` after its drain, or
-    /// `Installed::shared_turn` for the stop of a copy out of routing, and each checks the
-    /// caller again under it: `ContainerStep::StopThenRemove` and `ContainerStep::Remove`
+    /// arrives, and the work itself takes `Installed::service_turn` after its drain, or
+    /// `Installed::stop_turn` for the stop of a copy out of routing (each the copy's
+    /// Service claim and the gate shared), and each checks the caller again under it: `ContainerStep::StopThenRemove` and `ContainerStep::Remove`
     /// (`machine/local_machine/container.rs`), `stop_checked`'s stop, and a Volume cut.
     Installed,
 }
@@ -590,8 +596,9 @@ struct Broken {
     /// 273b77fabc: a turn runs what its call's arrival admitted, without checking the
     /// caller again.
     turn_trusts_arrival: bool,
-    /// #4558: the work `finish_installed` admitted takes `exclusive_turn` after its drain
-    /// and runs without checking the caller again under it.
+    /// #4558: the work `finish_installed` admitted takes its turn after its drain (then
+    /// `exclusive_turn`, now `service_turn`) and runs without checking the caller again
+    /// under it.
     installed_trusts_arrival: bool,
     /// A guard f06d2a6351 needed, not a past bug: `Gate::ask` takes a member's own CLI yes
     /// for what a Protected Environment asks of an owner or admin.
@@ -1580,7 +1587,7 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
         }
         Action::Unlisted => "server: it stops answering the Engine's listing".to_owned(),
         Action::Revoke => {
-            "remover: set_device removes the Device and its slot under its own exclusive turn"
+            "remover: set_device removes the Device and its slot under finish_keys, the gate exclusive"
                 .to_owned()
         }
         Action::Crash => {
@@ -1655,16 +1662,16 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
                 cloud_words(broken)
             ),
             Command::Machine(Route::Turned) if broken.turn_trusts_arrival => format!(
-                "Machine: finish_admitted takes the turn and runs what arrival admitted, unchecked (under Broken), {outcome}"
+                "Machine: finish_admitted takes its claims and runs what arrival admitted, unchecked (under Broken), {outcome}"
             ),
             Command::Machine(Route::Turned) => format!(
-                "Machine: finish_admitted takes the turn, then admit_installation checks the caller's access under it, {outcome}"
+                "Machine: finish_admitted takes its claims, then admit_installation checks the caller's access under them, {outcome}"
             ),
             Command::Machine(Route::Installed) if broken.installed_trusts_arrival => format!(
-                "Machine: the work takes exclusive_turn and removes the Container, unchecked (under Broken), {outcome}"
+                "Machine: the work takes service_turn and removes the Container, unchecked (under Broken), {outcome}"
             ),
             Command::Machine(Route::Installed) => format!(
-                "Machine: the work takes exclusive_turn, which checks the caller's access under it, {outcome}"
+                "Machine: the work takes service_turn, which checks the caller's access under it, {outcome}"
             ),
             Command::Store(_) => outcome,
         },

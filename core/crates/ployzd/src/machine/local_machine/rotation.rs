@@ -69,7 +69,7 @@ enum GuardReads {
         BTreeMap<ContainerId, ResolvedServiceSpec>,
     ),
     LastIn(Routed),
-    /// The LastIn guard as decided under exclusive admission, before the turn.
+    /// The LastIn guard as decided before the turn, with the copy marked.
     Decided(LastInDecision),
 }
 

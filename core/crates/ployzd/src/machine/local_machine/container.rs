@@ -136,7 +136,7 @@ impl LocalMachine {
 
     /// Recheck the complete local placement and secure all provisioned Volumes before applications start.
     ///
-    /// Holds the switch lock, as a Forget does, from before the admission turn through
+    /// Holds the switch lock, as a Forget does, from before its claims through
     /// provisioning, so no Forget lands between the read of the forgotten record and
     /// the read of the copy.
     pub(crate) async fn prepare_volumes(
@@ -437,11 +437,12 @@ impl LocalMachine {
         .await
     }
 
-    /// A Writer's start: create its Container when absent, then start it, under one
-    /// exclusive turn. A floor raised above `gen` starts nothing, since the newer lane
-    /// may have started its own holder of the Volume already. A start ordered after
-    /// the check waits for the turn, so it sees this holder running. A Create runs the
-    /// image `placed` before the promote, and pulls nothing.
+    /// A Writer's start: create its Container when absent, then start it, all under the
+    /// create lock, with the start also under its Service's claim. A floor raised above
+    /// `gen` starts nothing, since the newer lane may have started its own holder of the
+    /// Volume already. A cut takes the create lock too, so one ordered after the check
+    /// waits and sees this holder running. A Create runs the image `placed` before the
+    /// promote, and pulls nothing.
     ///
     /// # Errors
     ///
@@ -570,11 +571,11 @@ impl LocalMachine {
 impl Installed {
     /// Take one running managed Container out of ingress, wait `drain`, stop it.
     ///
-    /// The helper takes the exclusive turn for the Docker stop itself, so a caller
-    /// holding a turn deadlocks, and no other stop or start runs beside it.
+    /// The helper takes the claims of work that runs alone for the Docker stop itself, so
+    /// a caller holding a claim deadlocks, and no other stop or start runs beside it.
     ///
     /// The stopping mark is set without a turn so replication tells every proxy and
-    /// Internal DNS during the drain. It is set under the config lock, so a removal
+    /// Internal DNS during the drain. It is set under the Service's claim, so a removal
     /// that took a replaced copy's anonymous volumes on this Container's word finished
     /// before it. An idle copy ends its drain early, though not
     /// before `WITHDRAWAL_PROPAGATION`, so Internal DNS has heard before the stop. A
@@ -609,9 +610,10 @@ impl Installed {
     }
 
     /// The rotation is read before the withdrawal, so a copy In is never taken out of
-    /// routing, and again under a shared turn: an In write that won the exclusive turn
-    /// since the stop was planned keeps the copy running. Stops of other copies run beside
-    /// this one, while an In write or a start waits for the exclusive turn until it ends.
+    /// routing, and again under the Service's claim shared: an In write that took the
+    /// claim since the stop was planned keeps the copy running. Stops of other copies run
+    /// beside this one, while the Service's In writes, starts and removals wait for the
+    /// claim until it ends.
     async fn stop_out_of_rotation(
         &self,
         service: &QualifiedService,
@@ -1261,7 +1263,7 @@ impl LocalMachine {
     ///
     /// A Leave stops and removes every copy itself, and this call answers exactly
     /// what it saw: a want that runs a copy ([`ContainerWant::Running`]) waits for
-    /// the Leave's admission turn and runs as ever, a stop, a remove and a rotation
+    /// the Leave, which runs alone, and runs as ever, a stop, a remove and a rotation
     /// write run as ever, and a copy the Leave took answers as missing. When a
     /// Running want did not deliver a running copy, by an error or by a verdict that
     /// is not Healthy, and a Leave is under way or has committed as it returns, the
@@ -2226,11 +2228,11 @@ enum Made {
     Acted(ContainerId, Option<ContainerRefusal>),
 }
 
-/// What a stop checks around its drain and its admission turn.
+/// What a stop checks around its drain and the claims it stops under.
 trait StopGuard {
     /// Why the stop is refused.
     type Refusal;
-    /// The admission turn the stop runs under.
+    /// The claims the stop runs under.
     type Turn;
     /// What `check` holds through the stop.
     type Held;
@@ -2266,10 +2268,12 @@ impl<'a> StopGuard for Fence<'a> {
         false
     }
 
-    /// Marked under the Service's claim, so a removal that took a replaced copy's
-    /// anonymous volumes on this Container's word finished first.
+    /// Marked under the Service's claim shared, so a removal that took a replaced copy's
+    /// anonymous volumes on this Container's word finished first. The claim checks no
+    /// access, so a cut the floor already refuses returns its holder before queueing
+    /// behind work that runs alone.
     async fn withdraw(&self, local: &Installed) -> Result<Result<Withdrawal, VolumeGen>, Error> {
-        let _turn = local.service_turn(&self.service).await?;
+        let _claim = local.withdrawal_claim(&self.service).await;
         Ok(Ok(self.containers.lifecycle().withdraw(*self.container)))
     }
 
@@ -2317,10 +2321,12 @@ impl<'a> StopGuard for Leaving<'a> {
         *self.target == RotationTarget::Stopped
     }
 
+    /// Marked under the Service's claim shared, as [`Fence`]'s is.
     async fn withdraw(
         &self,
-        _local: &Installed,
+        local: &Installed,
     ) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
+        let _claim = local.withdrawal_claim(self.service).await;
         Ok(leave_rotation(self.containers, self.container, self.target)
             .await?
             .map(|_turn| self.containers.lifecycle().withdraw(*self.container)))
@@ -2331,7 +2337,7 @@ impl<'a> StopGuard for Leaving<'a> {
     }
 
     async fn turn(&self, local: &Installed) -> Result<ServiceTurn, Error> {
-        local.service_turn(self.service).await
+        local.stop_turn(self.service).await
     }
 
     async fn check(&self) -> Result<Result<(), ContainerRefusal>, Error> {

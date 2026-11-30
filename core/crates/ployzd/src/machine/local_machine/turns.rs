@@ -131,11 +131,24 @@ impl Installed {
     /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
     /// caller's key.
     pub(crate) async fn free_turn(&self) -> Result<ServiceTurn, Error> {
-        let claims = self.0.claim(Work::Free.commit()).await;
-        Ok(ServiceTurn {
-            local: self.0.clone().checked_under(&claims)?,
-            _claims: claims,
-        })
+        self.0.commit_turn(&Work::Free).await
+    }
+
+    /// `service`'s claim shared and the gate shared, for a stop of one of its copies:
+    /// other stops of the Service run beside it, and its rotation writes, starts and
+    /// removals wait for it. The caller's access is checked under them.
+    ///
+    /// # Errors
+    /// Returns [`Error::ManagementRevoked`] when this Machine no longer accepts the
+    /// caller's key.
+    pub(crate) async fn stop_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
+        self.0.commit_turn(&Work::Stop(service.clone())).await
+    }
+
+    /// `service`'s claim shared alone, for withdrawing one of its copies from routing, so
+    /// a removal reading the copy's withdrawal finishes before it or reads it.
+    pub(crate) async fn withdrawal_claim(&self, service: &QualifiedService) -> Claimed {
+        self.0.claim(Work::Withdraw(service.clone()).commit()).await
     }
 }
 
@@ -277,7 +290,12 @@ impl LocalMachine {
     }
 
     async fn service_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
-        let claims = self.claim(Work::Service(service.clone()).commit()).await;
+        self.commit_turn(&Work::Service(service.clone())).await
+    }
+
+    /// `work`'s commit claims, with the caller's access checked under them.
+    async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
+        let claims = self.claim(work.commit()).await;
         Ok(ServiceTurn {
             local: self.clone().checked_under(&claims)?,
             _claims: claims,
@@ -299,7 +317,12 @@ impl LocalMachine {
             held.push(match claim {
                 Claim::Switch => Box::new(self.take_switch().await),
                 Claim::Creates => Box::new(self.owner.claims().creates().await),
-                Claim::Service(service) => Box::new(self.owner.claims().service(&service).await),
+                Claim::Service(service, Side::Shared) => {
+                    Box::new(self.owner.claims().service(&service).read_owned().await)
+                }
+                Claim::Service(service, Side::Exclusive) => {
+                    Box::new(self.owner.claims().service(&service).write_owned().await)
+                }
                 Claim::Gate(Side::Shared) => {
                     Box::new(self.owner.admission_lock().read_owned().await)
                 }
