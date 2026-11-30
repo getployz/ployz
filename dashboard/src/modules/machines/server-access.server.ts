@@ -237,7 +237,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
           Effect.catch((error) => Effect.succeed(!Cause.isTimeoutError(error) && managementClientCleared(error))),
         );
       const [checked, cleared] = yield* Effect.all([checkCluster, checkHolder], { concurrency: 2 });
-      if (expect !== null) yield* noteDial(memo, checked.outcome !== "answered" && checked.refused === null);
+      if (expect !== null && !entry) yield* noteDial(memo, checked.outcome !== "answered" && checked.refused === null);
       if (!cleared) {
         return { machine_id: machineId, management: checked.refused === null ? management : null, refused: checked.refused, answered: checked.outcome === "answered" };
       }
@@ -279,7 +279,8 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
         .pipe(Effect.timeout(dialBudget)));
       const dialMs = performance.now() - dialStarted;
       cloudDialOutcome = dialed.outcome;
-      yield* noteDial(memo, dialed.value === null && dialed.refused === null);
+      // An entry try is cut short to leave time for the next Server, so its silence says less than a full dial's.
+      if (!entry) yield* noteDial(memo, dialed.value === null && dialed.refused === null);
       for (const timing of pendingNativeTimings) runLog(logNativeDialTiming(timing, cloudDialOutcome));
       yield* logDialTiming({ stage: "cloud_dial", totalMs: dialMs, outcome: dialed.outcome, sampled, correlation });
       if (dialed.value === null) return { capability: null, refused: dialed.refused, revoked: false };
