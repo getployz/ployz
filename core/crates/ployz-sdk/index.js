@@ -19,6 +19,7 @@ class Client {
     };
     this.runtime = {
       watch: (options = {}) => iterateWatch(() => inner.watch(), options && options.signal),
+      changes: (options = {}) => iterateWatch(() => inner.runtimeChanges(), options && options.signal),
       logs: (options = {}) => runtimeLogs.logs(logTransport, options),
     };
   }
@@ -56,7 +57,7 @@ class Client {
   }
 }
 
-forward(Client, native.Client, ["containerLogs", "watch"]);
+forward(Client, native.Client, ["containerLogs", "watch", "runtimeChanges"]);
 
 function wrapProgress(start, signal, wrap = value => value) {
   signal?.throwIfAborted();
@@ -264,7 +265,7 @@ const agentTools = rpc(native.agentTools);
 const agentStart = rpc(native.agentStart);
 const agentResume = rpc(native.agentResume);
 const agentCloudCall = rpc(native.agentCloudCall);
-const { SealedNames } = native;
+const { SealedNames, RuntimeRows } = native;
 
 function setVolumeCopyRefusal(error) {
   const details = error?.details;
@@ -298,4 +299,5 @@ module.exports = {
   Client,
   RpcError,
   SealedNames,
+  RuntimeRows,
 };

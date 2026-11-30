@@ -132,6 +132,7 @@ fn typescript_declarations() -> String {
     declarations.add::<RpcError>();
     declarations.add::<ployz_core::StorageCapacityError>();
     declarations.add::<RuntimeWatchView>();
+    declarations.add::<ployz_core::RuntimeChange>();
     declarations.add::<super::LiveLogRecord>();
     declarations.add::<VolumeRemoval>();
     declarations.add::<ployz_core::config::ServiceConfig>();
