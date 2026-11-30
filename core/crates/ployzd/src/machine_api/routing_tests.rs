@@ -1,4 +1,6 @@
-use super::{MachineProxy, ProxyRoute, RoutingRequest, TargetResolutionError, resolve_route};
+use super::{
+    MachineProxy, ProxyRoute, RouteTarget, RoutingRequest, TargetResolutionError, resolve_route,
+};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use ployz_core::{
@@ -20,11 +22,11 @@ fn routing_resolves_visible_targets_without_repairing_ambiguity() {
     let visible = vec![local.clone(), first.clone(), second.clone(), collision];
 
     assert_eq!(
-        resolve_route(RoutingRequest::Local, &visible).unwrap(),
+        resolve_route(&RoutingRequest::Local, &visible).unwrap(),
         ProxyRoute::Local
     );
     let resolved = resolve_route(
-        RoutingRequest::Many(vec![
+        &RoutingRequest::Many(vec![
             fanout("local"),
             fanout(first.id.as_str()),
             fanout("local"),
@@ -32,22 +34,25 @@ fn routing_resolves_visible_targets_without_repairing_ambiguity() {
         &visible,
     )
     .unwrap();
-    assert_eq!(resolved, ProxyRoute::Many(vec![local, first.clone()]));
+    assert_eq!(
+        resolved,
+        ProxyRoute::Many(vec![RouteTarget::from(&local), RouteTarget::from(&first)])
+    );
 
     assert_eq!(
-        resolve_route(RoutingRequest::Many(vec![FanoutSelector::All]), &visible).unwrap(),
-        ProxyRoute::Many(visible.clone())
+        resolve_route(&RoutingRequest::Many(vec![FanoutSelector::All]), &visible).unwrap(),
+        ProxyRoute::Many(visible.iter().map(RouteTarget::from).collect())
     );
     assert_eq!(
         resolve_route(
-            RoutingRequest::Many(vec![FanoutSelector::All, fanout("missing")]),
+            &RoutingRequest::Many(vec![FanoutSelector::All, fanout("missing")]),
             &visible,
         ),
         Err(TargetResolutionError::NotFound(vec![target("missing")]))
     );
 
     assert_eq!(
-        resolve_route(RoutingRequest::One(target("duplicate")), &visible),
+        resolve_route(&RoutingRequest::One(target("duplicate")), &visible),
         Err(TargetResolutionError::Ambiguous {
             selector: target("duplicate"),
             matches: vec![first.id, second.id],
@@ -55,18 +60,18 @@ fn routing_resolves_visible_targets_without_repairing_ambiguity() {
     );
 
     let ProxyRoute::One(shared_namespace) =
-        resolve_route(RoutingRequest::One(target(first.id.as_str())), &visible).unwrap()
+        resolve_route(&RoutingRequest::One(target(first.id.as_str())), &visible).unwrap()
     else {
         panic!("expected the exact Machine ID")
     };
-    assert_eq!(*shared_namespace, first);
+    assert_eq!(shared_namespace, RouteTarget::from(&first));
 
     assert_eq!(
-        resolve_route(RoutingRequest::One(target("missing")), &visible),
+        resolve_route(&RoutingRequest::One(target("missing")), &visible),
         Err(TargetResolutionError::NotFound(vec![target("missing")]))
     );
     assert_eq!(
-        resolve_route(RoutingRequest::One(target("all")), &visible),
+        resolve_route(&RoutingRequest::One(target("all")), &visible),
         Err(TargetResolutionError::NotFound(vec![target("all")]))
     );
     assert!(MachineTarget::parse("*").is_err());

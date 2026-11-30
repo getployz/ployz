@@ -469,6 +469,16 @@ async fn dial(
 }
 
 impl Session {
+    /// Every call of this Session from now on joins `deployment`'s trace.
+    pub(crate) fn traced(self, deployment: &ployz_store::DeploymentId) -> Self {
+        if let Ok(mut client) = self.inner.client.lock()
+            && let Some(client) = client.as_mut()
+        {
+            client.trace(deployment);
+        }
+        self
+    }
+
     /// What the first dial confirmed about the entry's Cluster; None when it expected none.
     /// A redial checks the Cluster again but leaves this as the first dial found it.
     #[must_use]
@@ -1702,7 +1712,7 @@ impl Watch {
                             *guard = None;
                             Ok(None)
                         }
-                        _ = client.observe_machine_storage(&mut frame.machines) => {
+                        _ = client.published_machine_storage(&mut frame.machines) => {
                             self.ended(&mut guard)?;
                             Ok(Some(frame))
                         }

@@ -274,6 +274,11 @@ impl Client {
             .or_else(|| self.session.entry().map(|machine| machine.to_string()))
     }
 
+    /// Every call from now on joins `deployment`'s trace: see [`Session::trace`].
+    pub(crate) fn trace(&mut self, deployment: &ployz_store::DeploymentId) {
+        self.session.trace(deployment.trace_id());
+    }
+
     /// The transition a Deploy's shared client makes: see [`Session::redial_shared`].
     ///
     /// # Errors
@@ -838,12 +843,23 @@ impl Client {
     /// call, including unary retries, is capped at 10 seconds and surfaces as
     /// deadline exceeded when that cap elapses.
     pub async fn machines(&mut self) -> Result<Vec<MachineObservation>, ConnectError> {
-        self.machine_list().await.map(|list| list.machines)
+        let request = ListMachinesRequest {
+            enrollment: ployz_core::ListedEnrollment::Omitted,
+        };
+        self.capped_list(request).await.map(|list| list.machines)
     }
 
     /// The entry Machine's listing of the Cluster, with the enrollment snapshot it carries.
     pub async fn machine_list(&mut self) -> Result<ployz_core::MachineList, ConnectError> {
-        match tokio::time::timeout(TARGET_RPC_TIMEOUT, self.machine_list_uncapped()).await {
+        self.capped_list(ListMachinesRequest::default()).await
+    }
+
+    async fn capped_list(
+        &mut self,
+        request: ListMachinesRequest,
+    ) -> Result<ployz_core::MachineList, ConnectError> {
+        let listed = self.call::<op::ListMachines>(request, Call::read());
+        match tokio::time::timeout(TARGET_RPC_TIMEOUT, listed).await {
             Ok(result) => result,
             Err(_) => Err(tonic::Status::deadline_exceeded("target Machine RPC timed out").into()),
         }
@@ -855,7 +871,7 @@ impl Client {
     pub(crate) async fn machine_list_uncapped(
         &mut self,
     ) -> Result<ployz_core::MachineList, ConnectError> {
-        self.call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        self.call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
             .await
     }
 
@@ -881,6 +897,36 @@ impl Client {
             failures: observed.failures,
             omissions: observed.omissions,
         }
+    }
+
+    /// Fill in each Machine's storage from the reading its row publishes, reachable or
+    /// not, and read it live only from Machines whose row carries none: a daemon that
+    /// predates the reading or hasn't taken one, or an older entry that drops it. Returns
+    /// the Machines that live read left without it.
+    pub(crate) async fn published_machine_storage(
+        &self,
+        machines: &mut [MachineObservation],
+    ) -> StorageGaps {
+        let mut unpublished = Vec::new();
+        for machine in machines.iter_mut() {
+            match machine.machine.runtime.storage {
+                Some(reading) => machine.storage = reading.storage,
+                None => unpublished.push(machine.clone()),
+            }
+        }
+        if unpublished.is_empty() {
+            return StorageGaps::default();
+        }
+        let gaps = self.observe_machine_storage(&mut unpublished).await;
+        for observed in unpublished {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.machine.id == observed.machine.id)
+            {
+                machine.storage = observed.storage;
+            }
+        }
+        gaps
     }
 
     /// Read the space under each reachable Machine's Docker root. A Machine that fails or is

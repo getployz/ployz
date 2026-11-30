@@ -203,11 +203,11 @@ async fn run_deployment_in(
             .await;
     }
     let session = match run
-        .connecting(super::dial(
-            connections,
-            Arc::new(SystemConnector::default()),
-            expect,
-        ))
+        .connecting(async {
+            super::dial(connections, Arc::new(SystemConnector::default()), expect)
+                .await
+                .map(|session| session.traced(&run.deployment))
+        })
         .await
     {
         Ok(Some(session)) => session,

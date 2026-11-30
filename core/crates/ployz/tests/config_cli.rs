@@ -7054,6 +7054,16 @@ fn as_a_person(command: &mut Command) {
 
 #[cfg(target_os = "linux")]
 fn at_a_terminal(target: &Target, args: &str, typed: &str) -> (Option<i32>, String) {
+    at_a_terminal_with(target, args, typed, "xterm")
+}
+
+#[cfg(target_os = "linux")]
+fn at_a_terminal_with(
+    target: &Target,
+    args: &str,
+    typed: &str,
+    term: &str,
+) -> (Option<i32>, String) {
     let home = tempfile::tempdir().unwrap();
     let ployz = format!("{} --why=test {args}", env!("CARGO_BIN_EXE_ployz"));
     let mut script = Command::new("script");
@@ -7064,6 +7074,7 @@ fn at_a_terminal(target: &Target, args: &str, typed: &str) -> (Option<i32>, Stri
         };
     }
     as_a_person(&mut script);
+    script.env("TERM", term);
     let mut child = script
         .args(["--quiet", "--return", "--command", &ployz, "/dev/null"])
         .stdin(std::process::Stdio::piped())
@@ -7131,6 +7142,26 @@ fn at_a_terminal_a_yes_to_deleting_data_deploys_once() {
     );
     assert_eq!(accepted["version"], json!(REVIEWED), "{accepted}");
     assert_eq!(seen.carried(), Vec::<String>::new());
+}
+
+/// Catches `--json` or `TERM=dumb` stopping the question a person at a terminal can
+/// answer: it asks on the terminal and deploys on a yes.
+#[cfg(target_os = "linux")]
+#[test]
+fn json_and_a_dumb_terminal_still_ask_at_a_terminal() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal_with(&target, "--json deploy --detach", "y\n", "dumb");
+    assert_eq!(code, Some(0), "{screen}");
+    assert!(screen.contains("Delete the data of data?"), "{screen}");
+    assert_eq!(
+        seen.writes(before).len(),
+        2,
+        "the refusal, then the resend: {screen}"
+    );
 }
 
 /// Catches a yes to deleting data at one version being spent on a plan that moved
