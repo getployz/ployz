@@ -133,7 +133,9 @@ impl Cluster {
         let mut client = self.client(entry).await?;
         let snapshot = response(
             client
-                .list_machines(op::ListMachines::into_request(ListMachinesRequest {}).encode()?)
+                .list_machines(
+                    op::ListMachines::into_request(ListMachinesRequest::default()).encode()?,
+                )
                 .await?
                 .into_inner(),
         )?
@@ -259,7 +261,9 @@ impl Cluster {
         let mut client = self.client(index).await?;
         Ok(response(
             client
-                .list_machines(op::ListMachines::into_request(ListMachinesRequest {}).encode()?)
+                .list_machines(
+                    op::ListMachines::into_request(ListMachinesRequest::default()).encode()?,
+                )
                 .await?
                 .into_inner(),
         )?

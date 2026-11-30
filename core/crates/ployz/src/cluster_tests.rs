@@ -534,13 +534,13 @@ async fn redialed_into_a_refusal(bounded: bool) -> Option<MachineId> {
     let refused = if bounded {
         client
             .call::<op::ListMachines>(
-                ListMachinesRequest {},
+                ListMachinesRequest::default(),
                 Call::target_read(&MachineTarget::parse("machine-a").unwrap()),
             )
             .await
     } else {
         client
-            .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+            .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
             .await
     };
     assert!(refused.is_err(), "{refused:?}");
@@ -981,7 +981,7 @@ async fn a_call_whose_redial_finds_another_cluster_ends_every_clone() {
 
     let refused = client
         .clone()
-        .call::<op::ListMachines>(ListMachinesRequest {}, Call::read())
+        .call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
         .await
         .map(drop);
     assert!(in_another_cluster(&refused), "{refused:?}");
@@ -991,7 +991,7 @@ async fn a_call_whose_redial_finds_another_cluster_ends_every_clone() {
     let read = client
         .clone()
         .call::<op::ListMachines>(
-            ListMachinesRequest {},
+            ListMachinesRequest::default(),
             Call::target_read(&MachineTarget::parse("machine-a").unwrap()),
         )
         .await
@@ -1081,7 +1081,7 @@ async fn a_call_waiting_to_send_when_another_clone_is_refused_sends_nothing() {
         ));
 
     let sent = client.call_shared::<op::ListMachines>(
-        ListMachinesRequest {},
+        ListMachinesRequest::default(),
         Call::once().within(Deadline::MutationReply(LIVE_MUTATION_REPLY_TIMEOUT)),
     );
     let unsent = client.call_shared::<op::Inspect>(

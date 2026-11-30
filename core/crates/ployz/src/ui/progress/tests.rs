@@ -1295,6 +1295,87 @@ fn copies_left_running_take_the_check_mark_off_the_switched_row_and_count_in_the
     );
 }
 
+/// NIC-128: both copies of web started on beta because alpha didn't answer, and the row
+/// read "switched 1/1" as if nothing moved. It names the skipped Server, where the copies
+/// went and that a copy left on alpha still answers, and drops the check mark.
+#[test]
+fn a_service_whose_copies_moved_off_a_skipped_server_says_so_on_its_row() {
+    let moved = DeployWarning::MovedOff {
+        service: QualifiedService::parse("shop/web").unwrap(),
+        machine: MachineName::parse("alpha").unwrap(),
+        started_on: vec![MachineName::parse("beta").unwrap()],
+    };
+    let frame = Frame {
+        run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
+        title: "Deploying shop".into(),
+        rows: vec![
+            service("web", 0, 1, &ployz_store::RowState::Completed),
+            service("api", 0, 2, &ployz_store::RowState::Completed),
+        ],
+        notices: vec![moved.clone()],
+        held_back: ployz_core::RegionWait::default(),
+    };
+    let mut written = Vec::new();
+    finish(
+        &mut written,
+        &frame,
+        &frame,
+        Disposition::LocalInterrupted,
+        Some(200),
+        false,
+        &NoticeHistory::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(written).unwrap();
+    let row = |name: &str| {
+        text.lines()
+            .find(|line| line.contains(&format!(" {name} ")))
+            .unwrap_or_else(|| panic!("{text}"))
+    };
+    assert!(
+        row("web").contains(
+            "switched 1/1; alpha skipped, copies started on beta, any copy on alpha still answers"
+        ),
+        "{text}"
+    );
+    assert!(!row("web").contains('✔'), "{text}");
+    assert!(!row("api").contains("skipped"), "{text}");
+    assert!(
+        !text.contains(&moved.to_string()),
+        "the row says it once: {text}"
+    );
+}
+
+/// The deploy after a skipped Server comes back replaces the copy left there and takes
+/// the second copy off the other Server; the row says so instead of "switched 1/1".
+#[test]
+fn a_service_taken_off_another_server_says_so_on_its_row() {
+    let completed = ployz_store::RowState::Completed;
+    let row = crate::handlers::deploy::progress::rows::service_row(
+        QualifiedService::parse("shop/web").unwrap(),
+        Some(0),
+        None,
+        [true, false].map(|starts| crate::handlers::deploy::progress::rows::Replica {
+            machine: MachineId::random(),
+            state: &completed,
+            timing: Timing::Finished(Duration::from_secs(5)),
+            starts,
+            updates: None,
+        }),
+    );
+    let frame = Frame {
+        run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
+        title: "Deploying shop".into(),
+        rows: vec![row.clone()],
+        notices: Vec::new(),
+        held_back: ployz_core::RegionWait::default(),
+    };
+    assert_eq!(
+        word(&row, &frame),
+        "switched 1/1, removed from 1 other server"
+    );
+}
+
 #[test]
 fn an_interrupted_deploy_counts_its_cancelled_and_interrupted_rows() {
     let mut frame = frame(State::Cancelled);

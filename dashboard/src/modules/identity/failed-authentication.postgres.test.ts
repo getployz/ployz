@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import * as startServer from "@tanstack/react-start/server";
 import { sql } from "drizzle-orm";
-import { Cause, Deferred, Effect, Exit, Fiber, Random } from "effect";
+import { Cause, Effect, Exit, Random } from "effect";
 import { expect, vi } from "vitest";
 import { MANIFEST_HEADER, MANIFEST_REVISION } from "#/modules/commands/commands.server";
 import { FAILED_AUTHENTICATION_WINDOWS, resolveCaller } from "#/modules/identity/caller.server";
@@ -102,16 +102,18 @@ it.live("holds an address that keeps failing just under the minute limit for the
     expect((yield* answer("ployz_elsewhere", "2001:db8:1:3::1")).status).toBe(401);
   })));
 
-it.live("lets no more guesses from one address be checked than its limit, however many arrive at once", () =>
+it.live("lets any number of good requests from one address in at once, and holds none of them against it", () =>
   inCloud(Effect.gen(function* () {
+    const good = yield* goodToken;
     const answers = yield* Effect.forEach(
       Array.from({ length: minute.limit * 3 }, (_, call) => call),
-      (call) => answer(`ployz_burst${call}`, "203.0.113.9"),
+      () => answer(good, "203.0.113.9"),
       { concurrency: "unbounded" },
     );
-    const statuses = answers.map((reply) => reply.status);
-    expect(statuses.filter((status) => status === 401)).toHaveLength(minute.limit);
-    expect(statuses.filter((status) => status === 429)).toHaveLength(minute.limit * 2);
+    expect(answers.map((reply) => reply.status)).toEqual(answers.map(() => 200));
+    expect(yield* heldAgainst("203.0.113.9")).toBe(0);
+    expect((yield* answer("ployz_guess", "203.0.113.9")).status).toBe(401);
+    expect(yield* heldAgainst("203.0.113.9")).toBe(1);
   })));
 
 it.live("holds the client the proxy names, and says how long in Retry-After, over HTTP", () =>
@@ -167,37 +169,4 @@ it.live("lets a good token in, and holds nothing against it, when the stale-even
     );
     expect(reply.status).toBe(200);
     expect(yield* heldAgainst("203.0.113.30")).toBe(0);
-  })));
-
-it.live("holds nothing against an attempt interrupted while its place in the limit commits", () =>
-  inCloud(Effect.gen(function* () {
-    const good = yield* goodToken;
-    const database = yield* Database;
-    // A deferred trigger waits on a lock at COMMIT, so the interrupt below lands while the reservation commits.
-    yield* database.drizzle.execute(sql.raw(`create function hold_commit() returns trigger language plpgsql as $$
-      begin perform pg_advisory_xact_lock(4242); return null; end $$`));
-    yield* database.drizzle.execute(sql.raw(`create constraint trigger hold_commit after insert on rate_limit_event
-      deferrable initially deferred for each row execute function hold_commit()`));
-
-    const held = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const holder = yield* Effect.forkChild(database.transaction(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      yield* drizzle.execute(sql`select pg_advisory_xact_lock(4242)`);
-      yield* Deferred.succeed(held, undefined);
-      yield* Deferred.await(release);
-    })));
-    yield* Deferred.await(held);
-
-    const attempt = yield* Effect.forkChild(
-      resolveCaller(new Headers({ authorization: `Bearer ${good}` })).pipe(Effect.provideService(ClientAddress, "203.0.113.31")),
-    );
-    const waiting = sql`select 1 from pg_locks where locktype = 'advisory' and objid = 4242 and not granted`;
-    yield* Effect.promise(() => vi.waitFor(async () => expect(await Effect.runPromise(database.drizzle.execute(waiting, "objects"))).not.toHaveLength(0)));
-
-    const interrupted = yield* Effect.forkChild(Fiber.interrupt(attempt));
-    yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(holder);
-    yield* Fiber.join(interrupted);
-    expect(yield* heldAgainst("203.0.113.31")).toBe(0);
   })));

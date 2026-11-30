@@ -21,7 +21,9 @@ pub use exit::{PARTIAL_EXIT, exit, exit_code};
 pub(crate) use exit::{after_result, plain};
 pub(crate) use mode::unattended;
 pub use mode::{Mode, Surroundings, mode};
-pub(crate) use prompt::{can_prompt, confirm, confirm_name, input, secret, select};
+pub(crate) use prompt::{
+    Unasked, can_prompt, confirm, confirm_name, input, secret, select, unasked,
+};
 pub use result::json;
 pub(crate) use result::{
     Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, fields, finish,
@@ -154,9 +156,14 @@ fn clicolor_force() -> bool {
     std::env::var_os("CLICOLOR_FORCE").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
-/// Decide this run's mode from `--json` and where stderr goes, then color
-/// from `--color` and that mode.
+/// Decide this run's mode from `--json` and where stderr goes, color from `--color` and
+/// that mode, and whether it can ask.
 pub fn init(json: bool, color: Color) {
+    render(json, color);
+    prompt::settle();
+}
+
+fn render(json: bool, color: Color) {
     let mode = Mode::resolve(Surroundings::of_process(json));
     mode::set(mode);
     color.apply(mode);
@@ -173,13 +180,13 @@ pub(crate) fn test_mode(json: bool) -> impl Drop {
     }
     impl Drop for Turn {
         fn drop(&mut self) {
-            init(false, Color::Never);
+            render(false, Color::Never);
         }
     }
     let held = TURN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    init(json, Color::Never);
+    render(json, Color::Never);
     Turn { _held: held }
 }
 

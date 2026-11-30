@@ -265,7 +265,12 @@ impl<'m> Store<'m> {
                     return Err(StoreCallError::Refused(refused));
                 }
             } else if !crate::yes::said(self.matches) {
-                if !crate::ui::can_prompt() {
+                if let Some(why) = crate::ui::unasked() {
+                    let mut refused = refused;
+                    refused.message = format!(
+                        "{}. Ployz can't ask for your yes, as {why}.",
+                        refused.message.trim_end_matches('.')
+                    );
                     return Err(StoreCallError::Refused(refused));
                 }
                 let listed = names

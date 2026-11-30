@@ -280,6 +280,7 @@ fn a_machine_publishes_only_while_its_record_participates() {
             RuntimeOverlay {
                 running_builds: 2,
                 pool_committable_bytes: Some(7 << 30),
+                storage: None,
                 sealing: None,
             }
         ),
@@ -343,7 +344,11 @@ async fn publisher_republishes_when_pool_committable_bytes_change() {
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
         Some((replicated.clone(), view)),
         owner,
-        crate::corrosion::LiveRuntime::new(tokio::sync::watch::channel(0).1, observed),
+        crate::corrosion::LiveRuntime::new(
+            tokio::sync::watch::channel(0).1,
+            observed,
+            tokio::sync::watch::channel(None).1,
+        ),
         shutdown.clone(),
     ));
     let mut published = async |expected: Option<u64>| {

@@ -45,7 +45,7 @@ const ROUNDS: usize = 3;
 /// Environments.
 const UNSCOPED: &str = "nowhere: it names no environment, so make a new key with --env";
 
-const LEAKED: &str = "If a key leaks, run ployz key rm <code>, then deploy from a terminal. \
+const LEAKED: &str = "If a key leaks, run ployz key rm <code>, then deploy on a Device, answering y. \
                       Don't rotate it: rotating keeps what it deployed running.";
 
 pub(crate) fn group(command: Command) -> Command {
@@ -116,7 +116,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
     )
     .after_help(concat!(
         "It removes only CI and agent keys. Remove a device or passkey with ployz device rm.\n",
-        "If the key leaked, deploy from a terminal afterwards.\n\n",
+        "If the key leaked, deploy on a Device afterwards, answering y.\n\n",
         "Examples:\n",
         "  ployz key rm mmg42klgyq",
     ))
@@ -182,10 +182,10 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     show(kind, public, &wanted, &roster);
     ui::confirm(
         &format!("Make {} key {}?", KeyKind::from(kind), public.code()),
-        || {
+        |unasked| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
-                "Making a key needs you at a terminal. Nothing changed.",
+                format!("Making a key needs your yes, and {unasked}. Nothing changed."),
             )
         },
         "Nothing changed.",
@@ -319,7 +319,7 @@ pub(crate) fn scope(root: &ArgMatches) -> Result<(), Error> {
         if let Consent::Ask(why) = consent(code, &grants, roster.gaps.is_complete(), &after, yes)? {
             ui::confirm(
                 &format!("Change key {code}?"),
-                || why.refusal(code),
+                |unasked| why.refusal(code, Some(unasked)),
                 "Nothing changed.",
             )?;
         }
@@ -535,16 +535,19 @@ enum Ask {
 }
 
 impl Ask {
-    fn refusal(self, code: DeviceCode) -> Error {
+    /// The refusal, naming why nothing asked, or, under `--yes`, that the yes must be typed.
+    fn refusal(self, code: DeviceCode, unasked: Option<crate::ui::Unasked>) -> Error {
+        let yes = match unasked {
+            Some(unasked) => format!("needs your yes, and {unasked}"),
+            None => "needs your yes at the prompt".to_owned(),
+        };
         let why = match self {
             Self::Unanswered => {
-                format!("A server didn't answer, so changing key {code} needs you at a terminal.")
+                format!("A server didn't answer, so changing key {code} {yes}.")
             }
-            Self::Widens => {
-                format!("This change widens key {code}, so it needs you at a terminal.")
-            }
+            Self::Widens => format!("This change widens key {code}, so it {yes}."),
             Self::Drops => format!(
-                "This change drops a volume or the name key {code} holds, so it needs you at a terminal. To keep them, name them again with --volume and --name."
+                "This change drops a volume or the name key {code} holds, so it {yes}. To keep them, name them again with --volume and --name."
             ),
         };
         Error::coded(
@@ -583,7 +586,7 @@ fn consent(
     };
     match (ask, yes) {
         (None, _) => Ok(Consent::Silent),
-        (Some(ask), true) => Err(ask.refusal(code)),
+        (Some(ask), true) => Err(ask.refusal(code, None)),
         (Some(ask), false) => Ok(Consent::Ask(ask)),
     }
 }

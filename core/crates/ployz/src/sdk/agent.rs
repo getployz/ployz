@@ -114,7 +114,7 @@ async fn servers(
             if let Some(only) = only {
                 machines.retain(|machine| &machine.machine.name == only);
             }
-            let gaps = client.observe_machine_storage(&mut machines).await;
+            let gaps = client.published_machine_storage(&mut machines).await;
             let live = client
                 .observe_services(&machines)
                 .await

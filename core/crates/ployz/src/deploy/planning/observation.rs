@@ -111,6 +111,7 @@ pub(super) fn warnings(
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::MovedOff { .. }
             | DeployWarning::NotInStore { .. } => continue,
         };
         let Some(machine) = snapshot.machine(machine_id) else {

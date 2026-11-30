@@ -9,6 +9,7 @@ import { organizationMachine } from "#/modules/machines/tables";
 import { crashEvent } from "#/modules/observe-ingest/tables";
 import { operationOutbox } from "#/modules/inngest/outbox.tables";
 import { organization } from "#/modules/organization/tables";
+import type { OtlpSignal } from "#/modules/observe-ingest/otlp.server";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { handleMachineOtlp } from "#/routes/api/machines/-handlers";
 import { Database } from "#/server/database.server";
@@ -61,7 +62,7 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { OBS
   const post = (
     authorization: string | undefined,
     headers: Record<string, string> = {},
-    signal: "logs" | "metrics" = "logs",
+    signal: OtlpSignal = "logs",
     payload: string | Uint8Array<ArrayBuffer> = body,
   ) => {
     const sent = new Headers({ "content-type": "application/json", ...headers });
@@ -164,12 +165,14 @@ it.live("a Machine the Organization removed, and one held by two Organizations, 
   expect(collector).not.toHaveBeenCalled();
 }), 60_000);
 
-it.live("a Cloud with no Collector, one that is down, and one that refuses the body answer 503, 503 and 400", () => Effect.gen(function* () {
+it.live("a Cloud with no Collector, one that is down, one with no pipeline for the signal, and one that refuses the body answer 503, 503, 503 and 400", () => Effect.gen(function* () {
   const none = yield* setup({});
   expect((yield* none.post(mint())).status).toBe(503);
   const { post, collector } = yield* setup();
   collector.mockRejectedValueOnce(new TypeError("fetch failed"));
   expect((yield* post(mint())).status).toBe(503);
+  collector.mockResolvedValueOnce(new Response("404 page not found", { status: 404 }));
+  expect((yield* post(mint(), {}, "traces")).status).toBe(503);
   collector.mockResolvedValueOnce(new Response("bad", { status: 400 }));
   expect((yield* post(mint())).status).toBe(400);
 }), 60_000);

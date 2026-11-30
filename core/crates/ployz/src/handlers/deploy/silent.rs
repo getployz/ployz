@@ -145,8 +145,8 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches, again: Rerun) -> 
     }
     Err(Error::coded(
         RpcErrorCode::ConfirmationRequired,
-        "--forget-older needs a terminal: --yes and CI or agent keys never forget. Run it \
-         from a terminal. Nothing signed or deployed.",
+        "--forget-older needs a person's yes: --yes and CI or agent keys never forget. Run \
+         it without --yes on a Device, where you can answer y. Nothing signed or deployed.",
     )
     .hint(again.without("yes")))
 }
@@ -542,7 +542,7 @@ fn first_difference(left: &Value, right: &Value) -> Option<String> {
 impl Refused {
     /// The refusal, with `again`, this deploy's command line, to name what it lacks.
     pub(super) fn error(self, matches: &ArgMatches, again: Rerun) -> Error {
-        let from_terminal = |service: &ServiceName| {
+        let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
                 matches,
                 &["deploy", service.as_str()],
@@ -582,8 +582,8 @@ impl Refused {
                     RpcErrorCode::ConfirmationRequired,
                     format!(
                         "{node} has a staged change{at} that no person approved. --yes and CI \
-                         or agent keys ship only the images --image names. Deploy it from a \
-                         terminal. Nothing signed or deployed."
+                         or agent keys ship only the images --image names. Deploy it without \
+                         --yes on a Device, where you can answer y. Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),
                 )
@@ -595,12 +595,12 @@ impl Refused {
             } => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{service} has no approved version yet. Deploy it once from a terminal. \
-                     Nothing signed or deployed."
+                    "{service} has no version a person approved yet. Deploy it once without \
+                     --yes on a Device, where you can answer y. Nothing signed or deployed."
                 ),
                 json!({ "service": service }),
             )
-            .hint(from_terminal(&service)),
+            .hint(on_device(&service)),
             Self::NoParent {
                 service,
                 deployed: true,
@@ -608,8 +608,8 @@ impl Refused {
                 RpcErrorCode::ConfirmationRequired,
                 format!(
                     "{service} runs a version no person approved, such as one built from \
-                     source. Switch it to an image and deploy it once from a terminal. Nothing \
-                     signed or deployed."
+                     source. Switch it to an image and deploy it once without --yes on a \
+                     Device, where you can answer y. Nothing signed or deployed."
                 ),
                 json!({ "service": service }),
             )
@@ -628,12 +628,12 @@ impl Refused {
             Self::Mounts(service) => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "This deploy changes {service}'s volumes or mounts. Deploy it from a \
-                     terminal. Nothing signed or deployed."
+                    "This deploy changes {service}'s volumes or mounts. Deploy it without --yes \
+                     on a Device, where you can answer y. Nothing signed or deployed."
                 ),
                 json!({ "service": service }),
             )
-            .hint(from_terminal(&service)),
+            .hint(on_device(&service)),
             Self::Replaced { service, planned } => Error::detailed(
                 RpcErrorCode::Conflict,
                 format!(
@@ -645,12 +645,12 @@ impl Refused {
             Self::Differs { service, field } => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{service} changes more than its image, at {field}. Deploy it from a \
-                     terminal. Nothing signed or deployed."
+                    "{service} changes more than its image, at {field}. Deploy it without --yes \
+                     on a Device, where you can answer y. Nothing signed or deployed."
                 ),
                 json!({ "service": service, "field": field }),
             )
-            .hint(from_terminal(&service)),
+            .hint(on_device(&service)),
         }
     }
 }

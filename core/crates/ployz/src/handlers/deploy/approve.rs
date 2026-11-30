@@ -36,6 +36,7 @@ use crate::cluster::Call;
 use crate::connect::Client;
 use crate::device::DeviceSigning;
 use crate::image::{PinError, pin_public};
+use crate::ui::Unasked;
 
 /// A signed version of each Service with the image it pinned, the plan version it
 /// approves, and what it approved.
@@ -258,8 +259,8 @@ pub(in crate::handlers) fn sign(
             &approved,
             source.as_ref().map(|drafted| &drafted.summary),
         ),
-        without_terminal(matches, store.again()),
-        |question, refusal, declined| crate::ui::confirm(question, || refusal, declined),
+        unasked_rerun(matches, store.again()),
+        |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )?;
     let versions = approved
         .iter()
@@ -528,10 +529,9 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
-/// What a deploy that can't ask runs as without a terminal: itself with `--yes`, which
-/// ships only the images `--image` names. With `--forget-older` nothing does: `--yes`
-/// never forgets.
-fn without_terminal(matches: &ArgMatches, again: Rerun) -> Option<Rerun> {
+/// What a deploy that can't ask runs as instead: itself with `--yes`, which ships only the
+/// images `--image` names. With `--forget-older` nothing does: `--yes` never forgets.
+fn unasked_rerun(matches: &ArgMatches, again: Rerun) -> Option<Rerun> {
     if flag(matches, "forget-older") {
         return None;
     }
@@ -553,7 +553,7 @@ fn without_terminal(matches: &ArgMatches, again: Rerun) -> Option<Rerun> {
 fn consent(
     (namespace, approved, rule): (&Namespace, &[ApprovedChange], Option<&RuleSummary>),
     silent: Option<Rerun>,
-    mut confirm: impl FnMut(&str, Error, &'static str) -> Result<(), Error>,
+    mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
     // A Deploy whose only signature is the rule asks about the Services it builds.
     let services: Vec<&str> = match (approved, rule) {
@@ -588,24 +588,29 @@ fn consent(
             marked.push(format!("builder {builder}, not Ployz's own release"));
         }
     }
-    let refusal = Error::detailed(
-        RpcErrorCode::ConfirmationRequired,
-        "This deploy uses data that needs your yes, and there's no terminal to ask in. Run it \
-         at a terminal. Nothing deployed.",
-        json!({ "services": services, "confirm": marked }),
-    );
+    let refusal = |why| {
+        Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!("This deploy uses data that needs your yes, and {why}. Nothing deployed."),
+            json!({ "services": services, "confirm": marked }),
+        )
+    };
     ask_data(
         &marked,
-        (refusal, "Cancelled. Nothing signed or deployed."),
+        (&refusal, "Cancelled. Nothing signed or deployed."),
         &mut confirm,
     )?;
-    let refusal = Error::detailed(
-        RpcErrorCode::ConfirmationRequired,
-        "Signing this deploy needs your yes, and there's no terminal to ask in. Run it at a \
-         terminal, or ship only new images. Nothing deployed.",
-        json!({ "services": services }),
-    )
-    .hint(silent.map(Hint::from));
+    let refusal = |why| {
+        Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "Signing this deploy needs your yes, and {why}. Nothing deployed. The command \
+                 below ships only new images, which needs no yes."
+            ),
+            json!({ "services": services }),
+        )
+        .hint(silent.clone().map(Hint::from))
+    };
     let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
         ployz_core::authority::SourceSummary::Github { branch, .. } => {
             format!(", and deploy every push to {branch}")
@@ -619,7 +624,7 @@ fn consent(
             "Approve {} in namespace {namespace}{pushes}?",
             services.join(", ")
         ),
-        refusal,
+        &refusal,
         "Cancelled. Nothing signed or deployed.",
     )?;
     Ok(Timestamp::now())
@@ -629,8 +634,8 @@ fn consent(
 /// asks about them all at once. Nothing is asked when none is marked.
 pub(in crate::handlers) fn ask_data(
     marked: &[String],
-    (refusal, declined): (Error, &'static str),
-    confirm: &mut impl FnMut(&str, Error, &'static str) -> Result<(), Error>,
+    (refusal, declined): (&dyn Fn(Unasked) -> Error, &'static str),
+    confirm: &mut impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if marked.is_empty() {
         return Ok(());

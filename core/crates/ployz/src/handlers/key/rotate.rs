@@ -77,10 +77,10 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
     show(&old.grant, new, &carried, &roster);
     ui::confirm(
         &format!("Rotate key {code} to {}?", new.code()),
-        || {
+        |why| {
             Error::coded(
                 ployz_core::RpcErrorCode::ConfirmationRequired,
-                "Rotating a key needs you at a terminal. Nothing changed.",
+                format!("Rotating a key needs your yes, and {why}. Nothing changed."),
             )
         },
         "Nothing changed.",

@@ -1761,7 +1761,7 @@ impl Watch {
                             *guard = None;
                             Ok(None)
                         }
-                        _ = client.observe_machine_storage(&mut frame.machines) => {
+                        _ = client.published_machine_storage(&mut frame.machines) => {
                             self.ended(&mut guard)?;
                             Ok(Some(frame))
                         }

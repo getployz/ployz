@@ -301,6 +301,51 @@ pub struct MachineRuntime {
     /// when it relays the row.
     #[ts(as = "Option<bool>", optional)]
     pub leaving: bool,
+    /// This Machine's own storage reading, republished only when it changes past
+    /// [`StorageReading::republishes`]. Live, never persisted. Absent before the
+    /// Machine's first reading, from older daemons, and when an older entry relays the
+    /// row, so absence claims nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub storage: Option<StorageReading>,
+}
+
+/// One storage reading a Machine took of itself, and when.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct StorageReading {
+    /// `None` when the Machine could not tell, as an `Inspect` would answer then.
+    pub storage: Option<MachineStorageObservation>,
+    pub observed_at_unix_seconds: u64,
+}
+
+impl StorageReading {
+    /// Pool bytes that move a published reading less than this stay unpublished: each
+    /// Machine row change wakes every Server's Machine view.
+    const POOL_DRIFT_FLOOR_BYTES: u64 = 1 << 30;
+
+    /// Whether `read` differs from this published reading enough to publish: another
+    /// state or Pool size, or Pool usage moved by a twentieth of the Pool, at least 1 GiB.
+    #[must_use]
+    pub fn republishes(&self, read: Option<MachineStorageObservation>) -> bool {
+        match (self.storage, read) {
+            (
+                Some(MachineStorageObservation::Pool {
+                    size_bytes: published_size,
+                    used_bytes: published_used,
+                    ..
+                }),
+                Some(MachineStorageObservation::Pool {
+                    size_bytes,
+                    used_bytes,
+                    ..
+                }),
+            ) if published_size == size_bytes => {
+                published_used.abs_diff(used_bytes)
+                    >= (size_bytes.get() / 20).max(Self::POOL_DRIFT_FLOOR_BYTES)
+            }
+            (published, read) => published != read,
+        }
+    }
 }
 
 /// What a Machine's row says about one capability. An empty list is a row that predates

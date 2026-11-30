@@ -11,9 +11,9 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use http_body_util::{BodyExt, Full, StreamBody};
 use ployz_core::{
-    FanoutFailure, FanoutResponse, FramingError, Machine, MachineId, ManagementAddress,
-    NameMatches, clear_routing_headers, grpc_frame_length, grpc_frames, resolve_machine_selectors,
-    routing_from_metadata,
+    FanoutFailure, FanoutResponse, FramingError, Machine, MachineId, MachineName,
+    ManagementAddress, NameMatches, clear_routing_headers, grpc_frame_length, grpc_frames,
+    resolve_machine_selectors, routing_from_metadata,
 };
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -29,7 +29,7 @@ use tonic::{
 use tracing::Instrument as _;
 
 use super::provenance::Provenance;
-use crate::corrosion::{MachineView, ReplicatedObservations, ReplicatedStore};
+use crate::corrosion::{MachineView, ReplicatedStore};
 
 #[derive(Debug, Error)]
 enum BackendError {
@@ -42,30 +42,49 @@ enum BackendError {
 use ployz_core::MachineSelectorError as TargetResolutionError;
 use ployz_core::{RoutingMetadataError, RoutingRequest};
 
+/// What a forwarded call needs of its target: where to send it, and how to name it in a
+/// fan-out envelope or a silent target's status. The full Machine record stays in the
+/// shared snapshot, so a call in flight pins none of it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RouteTarget {
+    id: MachineId,
+    name: MachineName,
+    address: ManagementAddress,
+}
+
+impl From<&Machine> for RouteTarget {
+    fn from(machine: &Machine) -> Self {
+        Self {
+            id: machine.id,
+            name: machine.name.clone(),
+            address: machine.management_address(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum ProxyRoute {
     Local,
-    One(Box<Machine>),
-    Many(Vec<Machine>),
+    One(RouteTarget),
+    Many(Vec<RouteTarget>),
 }
 
 fn resolve_route(
-    request: RoutingRequest,
+    request: &RoutingRequest,
     visible: &[Machine],
 ) -> Result<ProxyRoute, TargetResolutionError> {
     match request {
         RoutingRequest::Local => Ok(ProxyRoute::Local),
         RoutingRequest::One(target) => match target.resolve(visible) {
-            NameMatches::One(machine) => Ok(ProxyRoute::One(Box::new(machine.clone()))),
-            NameMatches::None => Err(TargetResolutionError::NotFound(vec![target])),
+            NameMatches::One(machine) => Ok(ProxyRoute::One(machine.into())),
+            NameMatches::None => Err(TargetResolutionError::NotFound(vec![target.clone()])),
             matches @ NameMatches::Ambiguous { .. } => Err(TargetResolutionError::Ambiguous {
-                selector: target,
+                selector: target.clone(),
                 matches: matches.iter().map(|machine| machine.id).collect(),
             }),
         },
-        RoutingRequest::Many(selectors) => {
-            resolve_machine_selectors(visible, &selectors).map(ProxyRoute::Many)
-        }
+        RoutingRequest::Many(selectors) => resolve_machine_selectors(visible, selectors)
+            .map(|targets| ProxyRoute::Many(targets.iter().map(RouteTarget::from).collect())),
     }
 }
 
@@ -132,29 +151,31 @@ impl MachineProxy {
         self
     }
 
-    /// The Machines `routing` resolves among: the shared view when it names every target,
-    /// else a fresh read of the store, so a Machine that joined since the view's last
-    /// read is still found.
-    async fn visible(
-        &self,
-        routing: &RoutingRequest,
-    ) -> Result<Arc<ReplicatedObservations<Machine, MachineId>>, Status> {
-        let Some(store) = &self.replicated else {
-            return Ok(Arc::new(ReplicatedObservations {
-                observations: Vec::new(),
-                incomplete_ids: Vec::new(),
-            }));
-        };
-        if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current)
-            && resolve_route(routing.clone(), &viewed.observations).is_ok()
-        {
-            return Ok(viewed);
+    /// Where `routing` goes, resolved among the shared view when it names every target,
+    /// else among a fresh read of the store, so a Machine that joined since the view's
+    /// last read is still found.
+    async fn route(&self, routing: &RoutingRequest) -> Result<ProxyRoute, Status> {
+        if routing == &RoutingRequest::Local {
+            return Ok(ProxyRoute::Local);
         }
-        store
-            .machines()
-            .await
-            .map(Arc::new)
-            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))
+        let visible = match &self.replicated {
+            None => Vec::new(),
+            Some(store) => {
+                if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current)
+                    && let Ok(route) = resolve_route(routing, &viewed.observations)
+                {
+                    return Ok(route);
+                }
+                store
+                    .machines()
+                    .await
+                    .map_err(|error| {
+                        ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error)
+                    })?
+                    .observations
+            }
+        };
+        resolve_route(routing, &visible).map_err(|error| route_status(&error, &visible))
     }
 
     pub(super) fn with_local(mut self, local: Routes) -> Self {
@@ -170,41 +191,35 @@ impl MachineProxy {
         request: http::Request<Body>,
         visible: &[Machine],
     ) -> http::Response<Body> {
-        match routing_of(&request) {
-            Ok(routing) => self.dispatch(request, routing, visible).await,
-            Err(error) => invalid_routing(&error),
+        let routing = match routing_of(&request) {
+            Ok(routing) => routing,
+            Err(error) => return invalid_routing(&error),
+        };
+        if let Some(refused) = refuse_fanout(&request, &routing) {
+            return refused;
+        }
+        match resolve_route(&routing, visible) {
+            Ok(route) => self.dispatch(request, route).await,
+            Err(error) => route_status(&error, visible).into_http(),
         }
     }
 
     async fn dispatch(
         &self,
         request: http::Request<Body>,
-        routing: RoutingRequest,
-        visible: &[Machine],
+        route: ProxyRoute,
     ) -> http::Response<Body> {
-        if matches!(&routing, RoutingRequest::Many(_))
-            && !ployz_core::rpc::supports_fanout(request.uri().path())
-        {
-            return Status::invalid_argument(
-                "this RPC requires one selected Machine; fan-out is unsupported",
-            )
-            .into_http();
-        }
-        let route = match resolve_route(routing, visible) {
-            Ok(route) => route,
-            Err(error) => return route_status(&error, visible).into_http(),
-        };
         match route {
             ProxyRoute::Local => self.call_local(request).await,
             ProxyRoute::One(target) => self.call_target(request, &target).await,
-            ProxyRoute::Many(targets) => self.call_many(request, &targets).await,
+            ProxyRoute::Many(targets) => self.call_many(request, targets).await,
         }
     }
 
     async fn call_target(
         &self,
         mut request: http::Request<Body>,
-        target: &Machine,
+        target: &RouteTarget,
     ) -> http::Response<Body> {
         clear_routing_headers(request.headers_mut());
         clear_router_marks(request.headers_mut());
@@ -218,7 +233,7 @@ impl MachineProxy {
         );
         async {
             crate::trace::inject(request.headers_mut());
-            match self.call_remote(request, target.management_address()).await {
+            match self.call_remote(request, target.address).await {
                 Ok(response) => without_router_marks(response),
                 Err(status) => self.explained(status, target).into_http(),
             }
@@ -231,7 +246,7 @@ impl MachineProxy {
     /// large packets: a reply larger than the path carries never arrives. A failed dial
     /// sends only small packets, and a backend error never reached the path, so both keep
     /// their own cause.
-    fn explained(&self, status: Status, target: &Machine) -> Status {
+    fn explained(&self, status: Status, target: &RouteTarget) -> Status {
         let metadata = status.metadata();
         let unanswered = metadata.contains_key(ployz_core::rpc::TARGET_UNANSWERED_KEY)
             && !metadata.contains_key(ployz_core::rpc::TARGET_UNREACHED_KEY);
@@ -254,7 +269,7 @@ impl MachineProxy {
     async fn call_many(
         &self,
         request: http::Request<Body>,
-        targets: &[Machine],
+        targets: Vec<RouteTarget>,
     ) -> http::Response<Body> {
         let (parts, body) = request.into_parts();
         // ponytail: fan-out requests are bounded control messages; tee the body if a
@@ -270,7 +285,6 @@ impl MachineProxy {
         for target in targets {
             let request = request_from_parts(&parts, request_body.clone());
             let proxy = self.clone();
-            let target = target.clone();
             let sender = sender.clone();
             tokio::spawn(
                 async move {
@@ -377,7 +391,7 @@ fn request_from_parts(parts: &http::request::Parts, body: Bytes) -> http::Reques
 
 async fn stream_target(
     response: http::Response<Body>,
-    target: Machine,
+    target: RouteTarget,
     sender: mpsc::Sender<Bytes>,
 ) {
     let (parts, body) = response.into_parts();
@@ -468,7 +482,7 @@ fn take_grpc_frame(buffered: &mut BytesMut) -> Result<Option<Bytes>, ployz_core:
     Ok(Some(buffered.split_to(length).freeze()))
 }
 
-async fn send_failure(sender: &mpsc::Sender<Bytes>, target: &Machine, status: Status) {
+async fn send_failure(sender: &mpsc::Sender<Bytes>, target: &RouteTarget, status: Status) {
     let _ = sender
         .send(Bytes::from(
             FanoutResponse::failure(&target.id, &target.name, status_failure(status))
@@ -520,16 +534,13 @@ impl Service<http::Request<Body>> for MachineProxy {
                 Ok(routing) => routing,
                 Err(error) => return Ok(invalid_routing(&error)),
             };
-            if routing == RoutingRequest::Local {
-                return Ok(proxy.dispatch(request, routing, &[]).await);
+            if let Some(refused) = refuse_fanout(&request, &routing) {
+                return Ok(refused);
             }
-            let visible = match proxy.visible(&routing).await {
-                Ok(visible) => visible,
-                Err(status) => return Ok(status.into_http()),
-            };
-            Ok(proxy
-                .dispatch(request, routing, &visible.observations)
-                .await)
+            match proxy.route(&routing).await {
+                Ok(route) => Ok(proxy.dispatch(request, route).await),
+                Err(status) => Ok(status.into_http()),
+            }
         })
     }
 }
@@ -543,6 +554,21 @@ pub(super) fn routing_of(
 
 fn invalid_routing(error: &RoutingMetadataError) -> http::Response<Body> {
     ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, error).into_http()
+}
+
+fn refuse_fanout(
+    request: &http::Request<Body>,
+    routing: &RoutingRequest,
+) -> Option<http::Response<Body>> {
+    if !matches!(routing, RoutingRequest::Many(_))
+        || ployz_core::rpc::supports_fanout(request.uri().path())
+    {
+        return None;
+    }
+    Some(
+        Status::invalid_argument("this RPC requires one selected Machine; fan-out is unsupported")
+            .into_http(),
+    )
 }
 
 /// An Operator's call to a route the coverage table says no statement admits, refused before

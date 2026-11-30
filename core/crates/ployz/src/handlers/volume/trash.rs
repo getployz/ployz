@@ -413,10 +413,10 @@ fn unreadable(server: &str, kept: &[UnreadableTrash]) -> Result<(), Error> {
 fn confirm_all(server: &str, retry: Rerun, count: usize) -> Result<(), Error> {
     crate::ui::confirm(
         &format!("Delete {} in {server}'s Trash for good?", entries(count)),
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
-                "Emptying the Trash needs confirmation. Nothing deleted.",
+                format!("Emptying the Trash needs your yes, and {why}. Nothing deleted."),
             )
             .hint(retry)
         },
