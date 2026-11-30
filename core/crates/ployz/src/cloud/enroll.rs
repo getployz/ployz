@@ -99,7 +99,16 @@ impl Coded for Error {
                 reason: Some(reason),
                 ..
             } => Some(serde_json::json!({ "reason": reason })),
-            _ => None,
+            Error::CodedConflict { reason: None, .. }
+            | Error::Timeout(_)
+            | Error::Connect(_)
+            | Error::Http(_)
+            | Error::Json(_)
+            | Error::Status { .. }
+            | Error::TokenRefused
+            | Error::FounderWait
+            | Error::RetrySameCommand { .. }
+            | Error::CloudCantReach => None,
         }
     }
 }
@@ -2167,11 +2176,14 @@ mod tests {
     async fn refusing(refusal: &serde_json::Value) -> (tokio::task::JoinHandle<()>, String) {
         let (listener, url) = listen().await;
         let reason = refusal["reason"].as_str().unwrap().to_owned();
-        let mut body = serde_json::json!({ "error": refusal["error"] });
-        if reason == "approval_required" {
-            body["details"] =
-                serde_json::json!({ "capability": ployz_core::JOIN_APPROVAL_CAPABILITY });
-        }
+        let body = if reason == "approval_required" {
+            serde_json::json!({
+                "error": refusal["error"],
+                "details": { "capability": ployz_core::JOIN_APPROVAL_CAPABILITY },
+            })
+        } else {
+            serde_json::json!({ "error": refusal["error"] })
+        };
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             read_http(&mut stream).await;
@@ -2220,7 +2232,11 @@ mod tests {
                 let report = crate::failure::Failure::from(error).report();
                 assert_eq!(report.code, RpcErrorCode::Conflict, "{reason}");
                 assert_eq!(report.message, said, "{reason}");
-                assert_eq!(report.details["reason"], reason, "{reason}");
+                assert_eq!(
+                    report.details.get("reason").and_then(|r| r.as_str()),
+                    Some(reason),
+                    "{reason}"
+                );
             }
         }
     }
@@ -2240,7 +2256,10 @@ mod tests {
             "{}",
             report.message
         );
-        assert_eq!(report.details["reason"], "attempt_replaced");
+        assert_eq!(
+            report.details.get("reason").and_then(|r| r.as_str()),
+            Some("attempt_replaced")
+        );
     }
 
     #[tokio::test]
