@@ -20,6 +20,23 @@ You'll see `sudo: command not found` or `run this command with sudo`.
 - **`run this command with sudo`**: keep the `sudo` the dashboard command includes, or run it as
   root.
 
+## `server add` stops at the server's SSH host key
+
+You'll see `This computer doesn't know the SSH host key of 203.0.113.7 yet.` From a script, or
+with `--yes`, `ployz server add` never stops to ask ssh's questions, so it can't trust a server
+this computer has never connected to. If it's the server you just created, run the same command
+again with `--accept-new-host-key`, as the `next:` line shows. At a terminal, without `--yes`,
+ssh asks you instead.
+
+You'll see `The SSH host key of 203.0.113.7 changed since this computer last connected.` when the
+server's key isn't the one this computer saved. A reinstalled server gets a new key, but so does
+someone in the way. Check the new key with your host provider. Once you trust it, remove the old
+one with the `next:` line, `ssh-keygen -R 203.0.113.7`, and run the command again.
+`--accept-new-host-key` never trusts a changed key.
+
+You'll see `SSH to 203.0.113.7 didn't log in within 60s.` when ssh, with nobody to answer it,
+didn't finish logging in. Run the `inspect:` line to see where it stops.
+
 ## My server isn't supported
 
 You'll see `Unsupported platform`, `Ployz requires systemd`, `unsupported Machine architecture` or

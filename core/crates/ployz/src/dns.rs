@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     fmt::{self, Display, Formatter},
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
 
@@ -50,20 +50,18 @@ fn warnings_from_targets<'a>(
     verdicts: impl IntoIterator<Item = (&'a IngressHost, bool, HostnameVerdict)>,
     cluster_addresses: &[IpAddr],
     cluster_domain: Option<&IngressHost>,
+    no_ipv6_here: bool,
 ) -> Vec<IngressDnsWarning> {
-    verdicts
+    let mut silent = Vec::new();
+    let mut warnings: Vec<_> = verdicts
         .into_iter()
         .filter_map(|(hostname, mentions_certificates, verdict)| {
             let HostnameVerdict::Refused(refusal) = verdict else {
                 return None;
             };
-            // The probe runs from this computer, not a Server, so its silence may be only this
-            // network's: an IPv4-only network can't reach a Server that has only IPv6.
             if refusal == Refusal::Unreachable {
-                return Some(IngressDnsWarning(format!(
-                    "{hostname} did not answer on port 80 from this computer. \
-                     If other networks can't reach it either, open port 80 to this Cluster."
-                )));
+                silent.push(hostname);
+                return None;
             }
             if cluster_domain.is_some_and(|cluster| is_generated(hostname, cluster)) {
                 return Some(IngressDnsWarning(generated_refusal_reason(
@@ -79,7 +77,54 @@ fn warnings_from_targets<'a>(
                 body
             }))
         })
-        .collect()
+        .collect();
+    warnings.extend(silence_warning(&silent, no_ipv6_here));
+    warnings
+}
+
+/// The hostnames a silence warning names before it counts the rest.
+const SILENT_NAMED: usize = 3;
+
+/// One warning for every hostname that did not answer on port 80. The probe runs from this
+/// computer, not a Server, so the silence may be only this network's: an IPv4-only network
+/// can't reach a Server that has only IPv6. `no_ipv6_here` says this computer has no route to
+/// the IPv6 addresses they resolve to.
+fn silence_warning(silent: &[&IngressHost], no_ipv6_here: bool) -> Option<IngressDnsWarning> {
+    let (subject, them) = match silent {
+        [] => return None,
+        [hostname] => (hostname.to_string(), "it"),
+        _ => {
+            let named: Vec<_> = silent
+                .iter()
+                .take(SILENT_NAMED)
+                .map(ToString::to_string)
+                .collect();
+            let named = match silent.len() - named.len() {
+                0 => named.join(", "),
+                more => format!("{} and {more} more", named.join(", ")),
+            };
+            (format!("{} domains ({named})", silent.len()), "them")
+        }
+    };
+    Some(IngressDnsWarning(if no_ipv6_here {
+        format!(
+            "{subject} did not answer on port 80 from this computer, which has no IPv6. \
+             Check {them} from a network with IPv6."
+        )
+    } else {
+        format!(
+            "{subject} did not answer on port 80 from this computer. \
+             If other networks can't reach {them} either, open port 80 to this Cluster."
+        )
+    }))
+}
+
+/// Whether this computer has no route to `address`, as a UDP connect, which sends nothing,
+/// finds out.
+fn unroutable(address: Ipv6Addr) -> bool {
+    std::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))
+        .and_then(|socket| socket.connect((address, 80)))
+        .is_err()
 }
 
 /// Whether `hostname` is one label under `cluster_domain`, where Ployz Cloud publishes it.
@@ -96,6 +141,7 @@ pub fn ingress_dns_warnings<'a>(
     specs: impl IntoIterator<Item = &'a ployz_core::RequestedServiceSpec>,
     cluster_addresses: &[IpAddr],
     cluster_domain: Option<&IngressHost>,
+    no_ipv6_here: bool,
     mut verdict: impl FnMut(&IngressHost) -> HostnameVerdict,
 ) -> Vec<IngressDnsWarning> {
     warnings_from_targets(
@@ -106,23 +152,20 @@ pub fn ingress_dns_warnings<'a>(
             }),
         cluster_addresses,
         cluster_domain,
+        no_ipv6_here,
     )
 }
 
 async fn probe_ingress_hostname(
     probe: &HostnameProbe,
     hostname: &IngressHost,
-    machine_ids: &[MachineId],
-    cluster_addresses: &[IpAddr],
-    ingress_returning: &[Option<IpAddr>],
-) -> Option<HostnameVerdict> {
+) -> Vec<(IpAddr, VerifyAnswer)> {
     let addresses = resolve_ingress_addresses(hostname, 0).await;
-    let answers = join_all(addresses.into_iter().map(|address| async move {
+    join_all(addresses.into_iter().map(|address| async move {
         let answer = probe.answer(hostname, SocketAddr::new(address, 80)).await;
         (address, answer)
     }))
-    .await;
-    judge_answers(&answers, machine_ids, cluster_addresses, ingress_returning)
+    .await
 }
 
 fn judge_answers(
@@ -164,20 +207,31 @@ pub async fn resolve_ingress_dns_warnings_for_ports<'a>(
         }
     };
     let mut verdicts = Vec::with_capacity(targets.len());
+    // The IPv6 address each silent hostname resolved to, if any.
+    let mut silent_ipv6 = Vec::new();
     for (hostname, mentions_certificates) in targets {
-        let verdict = probe_ingress_hostname(
-            &probe,
-            hostname,
-            machine_ids,
-            cluster_addresses,
-            ingress_returning,
-        )
-        .await;
-        if let Some(verdict) = verdict {
-            verdicts.push((hostname, mentions_certificates, verdict));
+        let answers = probe_ingress_hostname(&probe, hostname).await;
+        let Some(verdict) =
+            judge_answers(&answers, machine_ids, cluster_addresses, ingress_returning)
+        else {
+            continue;
+        };
+        if verdict == HostnameVerdict::Refused(Refusal::Unreachable) {
+            silent_ipv6.push(answers.iter().find_map(|(address, _)| match address {
+                IpAddr::V6(address) => Some(*address),
+                IpAddr::V4(_) => None,
+            }));
         }
+        verdicts.push((hostname, mentions_certificates, verdict));
     }
-    warnings_from_targets(verdicts, cluster_addresses, cluster_domain)
+    // Every silent hostname has an IPv6 address, and this computer can't route to one.
+    let no_ipv6_here = silent_ipv6
+        .iter()
+        .copied()
+        .collect::<Option<Vec<_>>>()
+        .and_then(|addresses| addresses.first().copied())
+        .is_some_and(unroutable);
+    warnings_from_targets(verdicts, cluster_addresses, cluster_domain, no_ipv6_here)
 }
 
 #[cfg(test)]
@@ -231,7 +285,7 @@ mod tests {
             },
         ]);
 
-        let warnings = ingress_dns_warnings([&spec], &cluster, None, |hostname| {
+        let warnings = ingress_dns_warnings([&spec], &cluster, None, false, |hostname| {
             match hostname.as_str() {
                 "app.example.com" => HostnameVerdict::Refused(Refusal::RedirectsToHttps),
                 "plain.example.com" => HostnameVerdict::Refused(Refusal::ReachesElsewhere),
@@ -255,22 +309,61 @@ mod tests {
     fn silence_is_reported_as_seen_from_this_computer_without_blaming_the_server() {
         let cluster = ["2001:db8::1".parse().unwrap()];
         let cluster_domain = explicit("acme.ployz.app");
-        let spec = requested(vec![
-            ingress(explicit("app.example.com"), HttpProtocol::Https),
-            ingress(explicit("web.acme.ployz.app"), HttpProtocol::Https),
-        ]);
+        let spec = requested(vec![ingress(
+            explicit("web.acme.ployz.app"),
+            HttpProtocol::Https,
+        )]);
 
-        let warnings = ingress_dns_warnings([&spec], &cluster, Some(&cluster_domain), |_| {
-            HostnameVerdict::Refused(Refusal::Unreachable)
-        });
+        let warnings =
+            ingress_dns_warnings([&spec], &cluster, Some(&cluster_domain), false, |_| {
+                HostnameVerdict::Refused(Refusal::Unreachable)
+            });
 
         assert_eq!(
             warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             [
-                "app.example.com did not answer on port 80 from this computer. If other networks can't reach it either, open port 80 to this Cluster.",
                 "web.acme.ployz.app did not answer on port 80 from this computer. If other networks can't reach it either, open port 80 to this Cluster.",
             ]
         );
+    }
+
+    #[test]
+    fn many_silent_domains_are_one_warning_that_names_a_missing_ipv6_route() {
+        let cluster = ["2001:db8::1".parse().unwrap()];
+        let hostnames: Vec<_> = (0..100)
+            .map(|index| explicit(&format!("web-{index:03}.acme.ployz.app")))
+            .collect();
+        let spec = requested(
+            hostnames
+                .iter()
+                .map(|hostname| ingress(hostname.clone(), HttpProtocol::Https))
+                .chain([ingress(explicit("app.example.com"), HttpProtocol::Https)])
+                .collect(),
+        );
+        let verdict = |hostname: &IngressHost| match hostname.as_str() {
+            "app.example.com" => HostnameVerdict::Refused(Refusal::RedirectsToHttps),
+            _ => HostnameVerdict::Refused(Refusal::Unreachable),
+        };
+
+        for (no_ipv6_here, silence) in [
+            (
+                true,
+                "100 domains (web-000.acme.ployz.app, web-001.acme.ployz.app, web-002.acme.ployz.app and 97 more) did not answer on port 80 from this computer, which has no IPv6. Check them from a network with IPv6.",
+            ),
+            (
+                false,
+                "100 domains (web-000.acme.ployz.app, web-001.acme.ployz.app, web-002.acme.ployz.app and 97 more) did not answer on port 80 from this computer. If other networks can't reach them either, open port 80 to this Cluster.",
+            ),
+        ] {
+            let warnings = ingress_dns_warnings([&spec], &cluster, None, no_ipv6_here, verdict);
+            assert_eq!(
+                warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                [
+                    "app.example.com redirects HTTP to HTTPS before reaching this Cluster. Exempt /.well-known/acme-challenge/* from HTTPS redirects in your proxy. A certificate cannot be issued until then.",
+                    silence,
+                ]
+            );
+        }
     }
 
     #[test]
@@ -286,6 +379,7 @@ mod tests {
             [&spec],
             &cluster,
             Some(&explicit("acme.ployz.app")),
+            false,
             |hostname| match hostname.as_str() {
                 "web.acme.ployz.app" | "deep.web.acme.ployz.app" => {
                     HostnameVerdict::Refused(Refusal::DoesNotResolve)

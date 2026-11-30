@@ -46,7 +46,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         let entry_answers = entry.answers_for_itself(&entry_id);
         require_a_pin(own_device.is_some() || entry_answers, destination)?;
         if !no_install {
-            super::provision::provision(matches, &storage).await?;
+            super::provision::provision(root, &storage).await?;
         }
         let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
         let mut target_client = if no_install {
