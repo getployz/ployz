@@ -86,7 +86,13 @@ impl LocalMachine {
                     )?;
                 }
                 return self
-                    .replay_join(stored, &request, replicated, &publication)
+                    .replay_join(
+                        stored,
+                        &request,
+                        replicated,
+                        &publication,
+                        snapshot.machines,
+                    )
                     .await;
             }
         };
@@ -170,18 +176,29 @@ impl LocalMachine {
     /// restrictions as they stand now, read after the row went out, so a removal either
     /// lands before them or finds the joiner listed. A stored answer from before
     /// `join-trust.v1` is sealed again with current trust for a joiner that now claims it and
-    /// has not confirmed, so a refused legacy capsule never blocks the join for good.
+    /// has not confirmed, so a refused legacy capsule never blocks the join for good. For a
+    /// joiner that claims `join.peers.v1` the answer lists the Members this Machine sees now,
+    /// `members`, so one that can't catch up through the peers it had learns the ones that
+    /// joined since. An older joiner replays its Enroll only on the answer it first took.
     async fn replay_join(
         &self,
         stored: consumption::JoinResult,
         request: &RegisterRequest,
         replicated: &ReplicatedStore,
         publication: &crate::corrosion::MachinePublicationGuard<'_>,
+        members: Vec<Machine>,
     ) -> Result<Registered, Error> {
         let consumption::JoinReply::Register(registration) = &stored.reply else {
             return Err(Error::JoinConsumed(request.machine_id));
         };
         let mut registration = registration.as_ref().clone();
+        if claims(request, ployz_core::JOIN_PEERS_CAPABILITY) {
+            let joiner = registration.assigned_machine.id;
+            registration.visible_peers = members
+                .into_iter()
+                .filter(|machine| machine.id != joiner)
+                .collect();
+        }
         let Some(confirmation) = &request.join_confirmation else {
             if stored.sealed_trust || !claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
                 return Ok(registration);

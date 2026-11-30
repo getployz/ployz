@@ -580,6 +580,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
 const EXTRAS: &[(&str, &str)] = &[
     ("ployz.machine.join.device-approval.v1", "Always"),
     ("ployz.machine.join-trust.v1", "Always"),
+    ("ployz.machine.join.peers.v1", "Always"),
     ("ployz.volume.copy.floor.v1", "Container"),
     ("ployz.volume.size.shrink.v1", "Container"),
     ("ployz.volume.origin.v1", "Container"),
