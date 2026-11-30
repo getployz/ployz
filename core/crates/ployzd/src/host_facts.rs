@@ -69,6 +69,7 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         device_enforcement: None,
         management_identity: None,
         leaving: false,
+        storage: None,
     }
 }
 

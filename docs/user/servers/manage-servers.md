@@ -319,7 +319,7 @@ remove those with `ployz device rm`. Each server checks this too, so a server th
 code as a device refuses the removal. If no server that answered holds the key, but some didn't
 answer, it names those servers, removes nothing and exits 3.
 
-If a key leaks, run `ployz key rm <code>`, then deploy from a terminal. Don't rotate a leaked
+If a key leaks, run `ployz key rm <code>`, then deploy on a device, answering y. Don't rotate a leaked
 key: a rotation signs again whatever the old key deployed, including anything someone shipped
 with it. After `key rm`, a container the key approved keeps running until it stops, and then its
 server refuses to start it again with
@@ -328,7 +328,7 @@ whose exact spec a person signed, in any version they deployed, not only the one
 built on: it still starts.
 
 Removing the device that approved a version also stops CI and agent deploys built on that
-version, until a person deploys from a terminal again.
+version, until a person deploys on a device again, answering y.
 
 ### What needs an approved device
 

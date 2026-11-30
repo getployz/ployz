@@ -51,6 +51,8 @@ pub struct MachineService {
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
+    /// The daemon's shared Machines view, which ListMachines answers from.
+    pub(crate) machines: Option<crate::corrosion::MachineView>,
     /// GitHub as a test fixes it, in place of `api.github.com` and its issuer.
     #[cfg(test)]
     pub(crate) github: Option<Arc<crate::machine::local_machine::rule_grant::FixedGithub>>,
@@ -107,6 +109,7 @@ impl MachineService {
             grants: Arc::default(),
             endpoint_chooser: None,
             paths: crate::network::PathBook::default(),
+            machines: None,
             #[cfg(test)]
             github: None,
             published_routes: tokio::sync::watch::channel(
@@ -415,17 +418,26 @@ impl MachineRpc for MachineService {
 
     async fn list_machines(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        expect::<op::ListMachines>(request)?;
-        finish(local.list_machines().await.map(|mut list| {
-            for machine in &mut list.machines {
-                machine.path = self.paths.get(&machine.machine.id);
-                machine.wireguard = self.paths.wireguard(&machine.machine.id);
-                if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
-                    machine.rtt = Some(rtt);
-                }
-            }
-            list
-        }))
+        let request = expect::<op::ListMachines>(request)?;
+        let viewed = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current);
+        finish(
+            local
+                .list_machines(viewed, request.enrollment)
+                .await
+                .map(|mut list| {
+                    for machine in &mut list.machines {
+                        machine.path = self.paths.get(&machine.machine.id);
+                        machine.wireguard = self.paths.wireguard(&machine.machine.id);
+                        if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
+                            machine.rtt = Some(rtt);
+                        }
+                    }
+                    list
+                }),
+        )
     }
 
     async fn list_containers(&self, request: Request<OpaquePayload>) -> Answer {

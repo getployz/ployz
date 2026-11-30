@@ -99,10 +99,10 @@ pub(crate) fn volumes(root: &ArgMatches) -> Result<(), Error> {
         }
         ui::confirm(
             &format!("Delete {described} and their data?"),
-            || {
+            |why| {
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,
-                    format!("Deleting {described} needs confirmation. Nothing deleted."),
+                    format!("Deleting {described} needs your yes, and {why}. Nothing deleted."),
                     json!({ "kept_volumes": chosen }),
                 )
                 .hint(Rerun::again(root).switch("yes"))

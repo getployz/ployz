@@ -165,7 +165,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (`--json`, `CI`, `TERM=dumb`, `PLOYZ_NO_PROMPT=1`, a coding agent, or stderr not a terminal) refuses with exit code 2
+  can't prompt (no terminal, `CI`, `PLOYZ_NO_PROMPT=1`, or a coding agent) refuses with exit code 2, naming which,
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -655,13 +655,14 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one.
+one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb`, with
+stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
 
 ### When nobody is there to answer
 
 When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
 for a person, even under a terminal: Ployz runs as it does in CI. A question exits 2 with the
-command that answers it, a deploy waiting on a passkey and `github connect` print their link
+command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any

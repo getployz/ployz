@@ -71,6 +71,43 @@ async fn machine_ls_observes_storage_only_when_the_target_advertises_it() {
     }
 }
 
+/// A Server's row carries the storage reading it took of itself, so `server ls` shows it,
+/// with its time, even when the Server can't be asked for storage now.
+#[tokio::test]
+async fn machine_ls_shows_the_storage_reading_a_server_published() {
+    let mut service = storage_service(false);
+    let published = ployz_core::MachineStorageObservation::Pool {
+        size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
+        used_bytes: 3_865_470_566,
+        free_bytes: 429_496_730,
+    };
+    service
+        .machines
+        .first_mut()
+        .unwrap()
+        .machine
+        .runtime
+        .storage = Some(ployz_core::StorageReading {
+        storage: Some(published),
+        observed_at_unix_seconds: 1_700_000_000,
+    });
+    let (address, server) = serve_discovery(service).await;
+
+    let output = run_ployz(address, &["server", "ls", "--json"]).await;
+
+    assert!(output.status.success(), "{output:?}");
+    let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        observed.pointer("/servers/0/storage"),
+        Some(&serde_json::to_value(published).unwrap())
+    );
+    assert_eq!(
+        observed.pointer("/servers/0/machine/runtime/storage/observed_at_unix_seconds"),
+        Some(&Value::from(1_700_000_000_u64))
+    );
+    server.abort();
+}
+
 #[tokio::test]
 async fn machine_ls_warns_without_failing_when_one_daemon_version_differs() {
     let mut service = storage_service(true);

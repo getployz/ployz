@@ -723,6 +723,7 @@ async fn a_server_that_does_not_answer_is_forgotten_only_when_dead_is_typed() {
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
+                .env("PLOYZ_NO_PROMPT", "1")
                 .args(["--json", "--connect", &connect, "server", "forget", server])
                 .args(extra)
                 .output()
@@ -848,7 +849,7 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
 /// Each forget gives a silent Server one second, not the default ten.
 const TARGET_READ_TIMEOUT: &str = "PLOYZ_TARGET_READ_TIMEOUT_SECONDS";
 
-const DEAD_REFUSAL: &str = "Server two did not answer in 1s, so Ployz can't list the Volumes only it holds, and needs dead typed. No changes made.";
+const DEAD_REFUSAL: &str = "Server two did not answer in 1s, so Ployz can't list the Volumes only it holds. It needs dead typed, and nothing prompts while PLOYZ_NO_PROMPT is set. No changes made.";
 
 #[tokio::test]
 async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed() {
@@ -864,6 +865,7 @@ async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed()
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
+                .env("PLOYZ_NO_PROMPT", "1")
                 .args(["--json", "--connect", &connect, "server", "forget", "two"])
                 .args(extra)
                 .output()

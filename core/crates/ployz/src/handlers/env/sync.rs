@@ -56,10 +56,10 @@ pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
         );
         crate::ui::confirm(
             &question,
-            || {
+            |why| {
                 Error::detailed(
                     ployz_core::RpcErrorCode::ConfirmationRequired,
-                    format!("{question} needs a yes. Nothing changed."),
+                    format!("{question} needs your yes, and {why}. Nothing changed."),
                     serde_json::json!({ "rows": rows }),
                 )
                 .hint(crate::cli::Rerun::again(root).switch("yes"))

@@ -1915,10 +1915,10 @@ fn confirm_rollback(store: &Store, source: &DeploymentId) -> Result<Vec<u64>, Er
     ui::note(format!("Redeploying {number} undoes {undoes}."));
     ui::confirm(
         &format!("Roll back to {number}?"),
-        || {
+        |why| {
             Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
-                format!("Rolling back to {number} needs confirmation. Nothing deployed."),
+                format!("Rolling back to {number} needs your yes, and {why}. Nothing deployed."),
                 serde_json::json!({ "deployment": view.deployment.number, "rolls_back": view.rolls_back }),
             )
             .hint(store.again().switch("yes"))

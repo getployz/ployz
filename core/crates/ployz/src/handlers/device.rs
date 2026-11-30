@@ -240,10 +240,10 @@ fn confirm_device(root: &ArgMatches, code: CheckCode) -> Result<(), Error> {
     }
     ui::confirm(
         &format!("Approve device {code}?"),
-        || {
+        |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
-                format!("Approving device {code} needs confirmation. Nothing changed."),
+                format!("Approving device {code} needs your yes, and {why}. Nothing changed."),
             )
             .hint(super::Rerun::again(root).switch("yes"))
         },
@@ -842,7 +842,7 @@ impl Reach {
             async move {
                 client
                     .call_shared::<op::ListMachines>(
-                        ployz_core::ListMachinesRequest {},
+                        ployz_core::ListMachinesRequest::default(),
                         Call::once()
                             .to(&MachineTarget::from(&machine_id))
                             .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),

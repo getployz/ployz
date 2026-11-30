@@ -124,13 +124,14 @@ nobody has claimed yet: no person could answer there, so nothing asks until some
 
 How you confirm depends on where the change starts:
 
-- **In a terminal**, the command lists what it destroys and asks yes or no, such as
-  `Delete the data of pg-data? [y/N]`. Say yes and it runs. Anything else, or Ctrl-C, changes
+- **In a terminal**, the command lists what it destroys and asks yes or no on the terminal, such as
+  `Delete the data of pg-data? [y/N]`, even with `--json` or `TERM=dumb`. Say yes and it runs. Anything else, or Ctrl-C, changes
   nothing. Commands that delete something by name, such as `ployz project rm shop` or
   `ployz server rm fra-1`, ask you to type that name instead.
-- **Without a terminal**, such as in a script, with `--json` or with `PLOYZ_NO_PROMPT=1`, it never
-  asks. It changes nothing, exits with `confirmation_required`, and names the command to run again
-  with `--yes`, or with `--confirm NAME` for a command that asks for a name. Pass `--yes` up front
+- **Without a terminal**, such as under cloud-init or cron, with `CI` or `PLOYZ_NO_PROMPT=1` set,
+  or under a coding agent, it never asks. It changes nothing, exits with `confirmation_required`,
+  says which of these stopped the question, and names the command to run again with `--yes`, or
+  with `--confirm NAME` for a command that asks for a name. Pass `--yes` up front
   to go ahead without the question.
 - **In the dashboard**, confirming a dialog is your yes.
 - **From an agent**, a change that destroys something waits for you as a link or a
