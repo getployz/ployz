@@ -47,12 +47,27 @@ use crate::{
 pub(crate) struct CatchUpError {
     pub(crate) cause: Failure,
     pub(crate) unresolved: Vec<QualifiedService>,
+    /// Catch-up placed nothing: it could not observe the Cluster well enough to plan.
+    pub(crate) unplanned: bool,
 }
 
 impl CatchUpError {
     /// Record the failure and Globals whose eligibility or running slot is unresolved.
     pub(crate) fn new(cause: Failure, unresolved: Vec<QualifiedService>) -> Self {
-        Self { cause, unresolved }
+        Self {
+            cause,
+            unresolved,
+            unplanned: false,
+        }
+    }
+
+    /// Catch-up stopped before it planned, so it changed nothing on this Machine.
+    fn unplanned(cause: Failure) -> Self {
+        Self {
+            cause,
+            unresolved: Vec::new(),
+            unplanned: true,
+        }
     }
 }
 
@@ -633,7 +648,7 @@ async fn observe_complete<C: CatchUpClient>(
             biased;
             () = cancel.cancelled() => return Err(cancelled()),
             live = client.live_services() => {
-                live.map_err(|error| CatchUpError::new(error, Vec::new()))?
+                live.map_err(CatchUpError::unplanned)?
             }
         };
         // The joiner's own row may still be its Register row; it is arriving now.
@@ -653,13 +668,9 @@ async fn observe_complete<C: CatchUpClient>(
                 |id| live.names.name(id),
                 &dead_links,
             );
-            return Err(CatchUpError::new(
-                Failure::unavailable(format!(
-                    "Global catch-up cannot plan from partial Service observations: {details}; \
-                     {next}"
-                )),
-                Vec::new(),
-            ));
+            return Err(CatchUpError::unplanned(Failure::unavailable(format!(
+                "Global catch-up cannot plan from partial Service observations: {details}; {next}"
+            ))));
         }
         tokio::select! {
             biased;

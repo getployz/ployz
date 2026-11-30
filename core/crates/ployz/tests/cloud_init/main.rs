@@ -1314,7 +1314,7 @@ async fn join_places_observed_ingress_on_this_machine() {
 }
 
 #[tokio::test]
-async fn partial_peer_observation_reports_incomplete_catch_up_before_placement() {
+async fn partial_peer_observation_warns_that_catch_up_did_not_run() {
     let founder = founder_machine();
     let mut unreachable = founder.clone();
     unreachable.id = ployz_core::MachineId::parse("d".repeat(32)).unwrap();
@@ -1351,10 +1351,13 @@ async fn partial_peer_observation_reports_incomplete_catch_up_before_placement()
         .output()
         .await
         .unwrap();
-    assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the join stands: {stderr}");
     assert!(stderr.contains("partial Service observations"), "{stderr}");
-    assert!(stderr.contains("it remains a Cluster member"), "{stderr}");
+    assert!(
+        stderr.contains("Server joiner joined, but Global catch-up didn't run"),
+        "{stderr}"
+    );
     assert!(
         stderr.contains("observations: unreachable: "),
         "the unseen Server reads by name: {stderr}"

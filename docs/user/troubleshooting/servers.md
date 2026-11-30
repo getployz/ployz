@@ -346,13 +346,20 @@ your other servers list it as joined before the wait ran out. Start at step 1.
 
 ```text
 Joined Server MY-SERVER.
-error: Server joined, but Global catch-up is incomplete; it remains a Cluster member.
-  cause: Global catch-up cannot plan from partial Service observations: web-1: Machine RPC payload failed: Could not decode the JSON payload: ...
+! Server MY-SERVER joined, but Global catch-up didn't run: Global catch-up cannot plan from partial Service observations: web-1: Machine RPC payload failed: Could not decode the JSON payload: ...
 ```
 
-The `ployz` that ran the join is older than web-1, and it can't read what web-1 runs. That's the
-`ployz` where you ran `ployz server add`: the new server's own when you ran its install line
-there, or your computer's. Usually web-1 runs a service with a
+The join succeeded and exits 0, but global services and the ingress proxy didn't start on the new
+server, because Ployz couldn't see what every other server runs. Releases before 0.4.0-beta.6
+printed this as `error: Server joined, but Global catch-up is incomplete` and exited 3.
+
+When the line names other servers with `target Machine RPC timed out`, they were busy, often
+because they were joining at the same time. Redeploy once they answer, so global services start
+on the new server.
+
+When it says `Could not decode the JSON payload`, the `ployz` that ran the join is older than
+web-1, and it can't read what web-1 runs. That's the `ployz` where you ran `ployz server add`: the
+new server's own when you ran its install line there, or your computer's. Usually web-1 runs a service with a
 [sealed variable](../services/variables.md#seal-a-secret), and that `ployz` is 0.3.3 or earlier.
 The message ends with `restore peer connectivity and redeploy`, but your network is fine. Releases
 after 0.3.5 say `this ployz can't read web-1's answer, so update ployz on this host` instead.

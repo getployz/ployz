@@ -115,11 +115,14 @@ async fn machine_add_reports_omitted_targets_before_catch_up() {
             &[],
         )
         .await;
-        assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "the join stands: {stderr}");
         assert!(stderr.contains("partial Service observations"), "{stderr}");
         assert!(stderr.contains("no terminal response"), "{stderr}");
-        assert!(stderr.contains("remains a Cluster member"), "{stderr}");
+        assert!(
+            stderr.contains("joined, but Global catch-up didn't run"),
+            "{stderr}"
+        );
         assert_eq!(entry.target_inspect_attempts(), 0);
         assert_eq!(entry.ensure_attempts(), 0);
         target.join_request();

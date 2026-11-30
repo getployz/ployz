@@ -644,7 +644,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-72 A joining server runs Global catch-up
 - **Surface:** daemon
 - **Reach:** deploy a Service set to run on every Server, then `ployz server add` a new Server
-- **Proof:** after the join, `ployz ps <service>` shows a replica on the new Server; joined with an older `ployz` that can't read a peer, it prints `Joined Server …` then `error: Server joined, but Global catch-up is incomplete; it remains a Cluster member.` with `update ployz on this host`, and the Server stays in `ployz server ls`
+- **Proof:** after the join, `ployz ps <service>` shows a replica on the new Server; joined with an older `ployz` that can't read a peer, it prints `Joined Server …` then the warning `Server … joined, but Global catch-up didn't run` with `update ployz on this host`, exits 0, and the Server stays in `ployz server ls`
 - **Needs:** 2–3 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: a joining `ployz` older than its peers can't read their answers (≤0.3.3 vs sealed variables)

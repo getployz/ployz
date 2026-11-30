@@ -205,10 +205,8 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                 .await,
             )
         })?;
-        catch_up.map_err(|error| {
-            crate::enrollment::catch_up::joined_catch_up_error(error, &assigned, |args| {
-                crate::cli::Rerun::then(matches, args).set("context", &context_name)
-            })
+        crate::enrollment::catch_up::joined_catch_up(catch_up, &assigned, |args| {
+            crate::cli::Rerun::then(matches, args).set("context", &context_name)
         })?;
         // The wait above may have printed retries; this line says it ended well.
         crate::ui::stream(format_args!("Server {} is ready.", assigned.name));

@@ -373,11 +373,7 @@ where
                 serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
                 &unarrived,
             ),
-            catch_up.map_err(|error| {
-                super::catch_up::joined_catch_up_error(error, &assigned, |args| {
-                    plan.reach().rerun(args)
-                })
-            }),
+            super::catch_up::joined_catch_up(catch_up, &assigned, |args| plan.reach().rerun(args)),
         );
         Ok(Enrolled {
             follow_up: printed.err(),

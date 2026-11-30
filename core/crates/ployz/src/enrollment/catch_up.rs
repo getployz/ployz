@@ -8,6 +8,27 @@ use crate::failure::Failure;
 use crate::global_catch_up::{CatchUpError, CatchUpFact, catch_up_globals};
 use crate::global_slot::ServerNames;
 
+/// What a committed join's Global catch-up comes to. One that couldn't observe enough to
+/// plan placed nothing, so the join still succeeds with a warning naming the next step.
+pub(crate) fn joined_catch_up(
+    result: Result<(), CatchUpError>,
+    server: &Machine,
+    command: impl Fn(&[&str]) -> crate::cli::Rerun,
+) -> Result<(), Failure> {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    if error.unplanned {
+        crate::ui::warn(format!(
+            "Server {} joined, but Global catch-up didn't run: {}",
+            server.name,
+            ployz_core::error_chain::row(&error.cause)
+        ));
+        return Ok(());
+    }
+    Err(joined_catch_up_error(error, server, command))
+}
+
 pub(crate) fn joined_catch_up_error(
     error: CatchUpError,
     server: &Machine,
