@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{err.status_code} · {ployz_host}</title>
+<title>{http.error.status_code} · {ployz_host}</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -85,7 +85,7 @@ footer a:hover b, footer a:focus-visible b { color: var(--accent); text-decorati
 </head>
 <body data-error="{ployz_error}">
 <main>
-  <div class="code"><span class="dot"></span>{err.status_code} · {ployz_error}</div>
+  <div class="code"><span class="dot"></span>{http.error.status_code} · {ployz_error}</div>
   <div data-for="NO_RESPONSE">
     <h1>This app didn't respond</h1>
     <p class="lede">It may be restarting. Try again in a minute.</p>

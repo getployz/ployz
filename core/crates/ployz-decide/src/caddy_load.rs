@@ -22,11 +22,11 @@ pub trait Input {
     fn caddy(&self) -> Option<&Self::Caddy>;
 }
 
-/// Whether the Caddyfile a restarted Caddy reads holds what its admin loaded.
+/// Whether the config file a restarted Caddy reads holds what its admin loaded.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CaddyFile {
     Current,
-    /// `write_caddyfile` failed, so the file may hold an earlier config.
+    /// `write_config` failed, so the file may hold an earlier config.
     Stale,
 }
 

@@ -1,8 +1,9 @@
-use super::{CONFIG_FILE, CaddyAdmin, Error, render_caddyfile};
+use super::{CONFIG_FILE, CaddyAdmin, Error, config, render};
 use crate::{
     corrosion::{CertificateChallenge, CertificateRow},
     ingress::{
         ApplyError, apply_caddy,
+        error_page::ErrorPage,
         projection::IngressProjection,
         tests::{renderer_projection, test_material},
     },
@@ -13,9 +14,9 @@ use ployz_core::{
     HealthObservation, HostBind, HttpProtocol, INGRESS_VERIFY_PATH, IngressHost, MACHINE_API_PORT,
     Machine, MachineId, MachineName, Namespace, PortPublication, ProxyRoutes, ResolvedServiceSpec,
     ServiceContainer, ServiceId, ServiceName, TransportProtocol, WireGuardPublicKey, proxy_routes,
-    service_containers,
+    service_containers, tunnel_origin_listener,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -25,6 +26,9 @@ use std::sync::Mutex;
 mod trace;
 #[path = "caddy_tests/watcher.rs"]
 mod watcher;
+
+pub(super) const HTTP: &str = ":80";
+pub(super) const HTTPS: &str = ":443";
 
 fn projection(
     local_machine: &MachineId,
@@ -59,17 +63,130 @@ fn derive(
     IngressProjection::derive(machine, containers, certificates, &routes)
 }
 
-fn caddyfile_for(
+fn config_for(
     local_machine: &MachineId,
     machine_name: &str,
     containers: &[ServiceContainer],
-    timestamp: &str,
     certificates: &BTreeMap<CertificateHost, CertificateRow>,
-) -> String {
-    render_caddyfile(
-        &projection(local_machine, machine_name, containers, certificates),
-        timestamp,
-    )
+) -> Value {
+    config(&projection(
+        local_machine,
+        machine_name,
+        containers,
+        certificates,
+    ))
+}
+
+/// The server that listens on `listen`.
+fn server<'a>(config: &'a Value, listen: &str) -> &'a Value {
+    config["apps"]["http"]["servers"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|server| server["listen"][0] == listen)
+        .unwrap_or_else(|| panic!("no server listens on {listen}"))
+}
+
+/// The routes the listener on `listen` runs for `host`, or for any other hostname with
+/// `None`.
+fn site<'a>(config: &'a Value, listen: &str, host: Option<&str>) -> Option<&'a [Value]> {
+    server(config, listen)["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|route| match host {
+            Some(host) => route["match"] == json!([{"host": [host]}]),
+            None => route.get("match").is_none(),
+        })
+        .map(|route| {
+            assert_eq!(route["terminal"], true, "{route}");
+            route["handle"][0]["routes"].as_array().unwrap().as_slice()
+        })
+}
+
+fn site_of<'a>(config: &'a Value, listen: &str, host: Option<&str>) -> &'a [Value] {
+    site(config, listen, host).unwrap_or_else(|| panic!("no site for {host:?} on {listen}"))
+}
+
+/// The same from a rendered config, as JSON text.
+pub(super) fn site_text(config: &str, listen: &str, host: Option<&str>) -> Option<String> {
+    let config: Value = serde_json::from_str(config).unwrap();
+    site(&config, listen, host).map(|routes| Value::from(routes.to_vec()).to_string())
+}
+
+/// What a site answers once nothing before it matched.
+fn answer(site: &[Value]) -> &Value {
+    &site.last().unwrap()["handle"][0]
+}
+
+fn answers_with(site: &[Value], page: ErrorPage) -> bool {
+    *answer(site) == ErrorPage::route(page)["handle"][0]
+}
+
+/// The upstreams a site proxies to, in order.
+fn upstreams(site: &[Value]) -> Vec<&str> {
+    let proxy = answer(site);
+    if proxy["handler"] != "reverse_proxy" {
+        return Vec::new();
+    }
+    proxy["upstreams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|upstream| upstream["dial"].as_str().unwrap())
+        .collect()
+}
+
+/// Each path a `handle` route of the site matches, in the order Caddy tries them.
+fn handle_paths(site: &[Value]) -> Vec<&str> {
+    site.iter()
+        .filter_map(|route| route["match"][0]["path"][0].as_str())
+        .collect()
+}
+
+/// The certificate and key files the HTTPS listener pins for `host`.
+fn pinned(config: &Value, host: &str) -> Option<(String, String)> {
+    let policy = server(config, HTTPS)["tls_connection_policies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|policy| policy["match"]["sni"] == json!([host]))?;
+    let tag = &policy["certificate_selection"]["any_tag"][0];
+    let file = config["apps"]["tls"]["certificates"]["load_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["tags"][0] == *tag)
+        .expect("a policy's tag names a loaded file");
+    Some((
+        file["certificate"].as_str().unwrap().to_owned(),
+        file["key"].as_str().unwrap().to_owned(),
+    ))
+}
+
+/// The file stem of every certificate a rendered config loads.
+pub(super) fn pinned_stems(config: &str) -> BTreeSet<String> {
+    let config: Value = serde_json::from_str(config).unwrap();
+    config["apps"]["tls"]["certificates"]["load_files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|file| {
+                    let path = file["certificate"].as_str()?;
+                    Some(
+                        path.strip_prefix("/config/caddy/certs/")?
+                            .strip_suffix(".crt")?
+                            .to_owned(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap().to_owned()
 }
 
 async fn reconcile<A: CaddyAdmin>(
@@ -88,7 +205,6 @@ async fn reconcile<A: CaddyAdmin>(
         .await
         .map_err(|(ApplyError::BeforeServing(error) | ApplyError::AfterServing(error, _))| error)
 }
-
 #[test]
 fn automatic_sites_render_routes_and_health_endpoint() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
@@ -109,219 +225,248 @@ fn automatic_sites_render_routes_and_health_endpoint() {
             vec![ingress("example.com", 80, HttpProtocol::Http)],
         ),
     ];
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
-    assert!(caddyfile.contains("auto_https off"));
-    assert!(caddyfile.contains("error NOT_DEPLOYED 404"));
-    assert!(caddyfile.contains("lb_retries 3"));
-    assert!(caddyfile.contains("fail_duration 30s"));
-    assert!(caddyfile.contains("max_fails 2"));
-    assert!(caddyfile.contains("log_append upstream {http.reverse_proxy.upstream.hostport}"));
+    for listen in [HTTP, HTTPS] {
+        assert_eq!(
+            server(&config, listen)["automatic_https"],
+            json!({"disable": true})
+        );
+    }
     // An unknown hostname a pinned wildcard covers gets 404 over HTTPS too, not an empty 200.
+    let unknown = site_of(&config, HTTPS, None);
+    assert!(answers_with(unknown, ErrorPage::NotDeployed), "{unknown:?}");
+    let health = site_of(&config, HTTP, None);
+    assert!(answers_with(health, ErrorPage::NotDeployed));
     assert_eq!(
-        automatic_site_block(&caddyfile, "https://"),
-        format!(
-            "import ployz_headers {local} import ployz_client_ip \
-             import ployz_trace {local} \"\" \"\" NOT_DEPLOYED \
-             error NOT_DEPLOYED 404 import error_page {local} import ployz_log"
-        )
+        handle_paths(health),
+        [
+            HOSTNAME_VERIFY_PATH,
+            "/.well-known/ployz/trace",
+            INGRESS_VERIFY_PATH
+        ]
     );
-    let health = automatic_site_block(&caddyfile, "http://");
-    let handler = automatic_site_block(&health, INGRESS_VERIFY_PATH);
-    assert!(handler.contains(&format!("respond \"{local}\" 200")));
-    let site = automatic_site_block(&caddyfile, "http://example.com");
-    assert!(site.contains("reverse_proxy 10.210.1.2:80 10.210.2.2:80 { import common_proxy }"));
+    let site = site_of(&config, HTTP, Some("example.com"));
+    assert_eq!(upstreams(site), ["10.210.1.2:80", "10.210.2.2:80"]);
+    assert!(
+        site[0]["handle"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"handler": "log_append", "key": "upstream", "value": "{http.reverse_proxy.upstream.hostport}"}))
+    );
     // Both the catch-all and a hostname's own site answer the hostname verify probe, ahead of the app.
-    for block in [&health, &site] {
-        let verify = automatic_site_block(block, HOSTNAME_VERIFY_PATH);
-        assert!(verify.contains(&format!("respond \"{local}\" 200")));
+    for routes in [health, site] {
+        let verify = routes
+            .iter()
+            .find(|route| route["match"][0]["path"][0] == HOSTNAME_VERIFY_PATH)
+            .expect("the verify probe");
+        assert!(
+            verify.to_string().contains(&format!(r#""body":"{local}""#)),
+            "{verify}"
+        );
     }
 }
 
 #[test]
 fn every_reverse_proxy_balances_by_load_dials_briefly_and_bounds_the_wait_for_headers() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
+    let config = config(&renderer_projection());
+    let origin = tunnel_origin_listener();
 
-    let common = automatic_site_block(&caddyfile, "(common_proxy)");
-    assert!(common.contains("lb_policy least_conn"), "{common}");
-    assert!(
-        common.contains("transport http { dial_timeout 500ms response_header_timeout 60s }"),
-        "{common}"
-    );
-    let proxies = caddyfile
-        .lines()
-        .zip(caddyfile.lines().skip(1))
-        .filter(|(line, _)| line.trim_start().starts_with("reverse_proxy "))
-        .collect::<Vec<_>>();
-    assert!(proxies.len() >= 2, "{caddyfile}");
-    for (proxy, body) in proxies {
-        assert!(
-            ["import common_proxy", "import tunnel_proxy"].contains(&body.trim()),
-            "{proxy}: {body}"
-        );
+    let mut proxies = 0;
+    for listen in [HTTP, HTTPS, origin.as_str()] {
+        for route in server(&config, listen)["routes"].as_array().unwrap() {
+            let proxy = answer(route["handle"][0]["routes"].as_array().unwrap());
+            if proxy["handler"] != "reverse_proxy" {
+                continue;
+            }
+            proxies += 1;
+            assert_eq!(
+                proxy["load_balancing"],
+                json!({"selection_policy": {"policy": "least_conn"}, "retries": 3})
+            );
+            assert_eq!(
+                proxy["health_checks"],
+                json!({"passive": {"fail_duration": 30_000_000_000_u64, "max_fails": 2}})
+            );
+            assert_eq!(
+                proxy["transport"],
+                json!({"protocol": "http", "dial_timeout": 500_000_000, "response_header_timeout": 60_000_000_000_u64})
+            );
+        }
     }
-    let tunnel = automatic_site_block(&caddyfile, "(tunnel_proxy)");
-    assert!(tunnel.starts_with("import common_proxy "), "{tunnel}");
+    assert!(proxies >= 4, "{config}");
 }
 
 #[test]
 fn every_site_answers_failures_with_the_error_page() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
+    let config = config(&renderer_projection());
+    let origin = tunnel_origin_listener();
 
-    let snippet = automatic_site_block(&caddyfile, "(error_page)");
-    for code in [
-        "NOT_RUNNING",
-        "NOT_DEPLOYED",
-        "NO_RESPONSE",
-        "INTERNAL_ERROR",
-    ] {
-        assert!(snippet.contains(code), "{code}");
-    }
-    // An HTTP/2 authority isn't validated like an HTTP/1 Host, so the page only shows a safe copy.
-    assert_eq!(
-        snippet.matches("{http.request.host}").count(),
-        1,
-        "only the sanitizing map reads the raw host"
-    );
-    assert!(snippet.contains(r#"map {http.request.host} {ployz_host} { ~^([a-zA-Z0-9.:-]+)$ "${1}" default "this domain" }"#));
-    assert!(
-        snippet.find("handle @json").unwrap() < snippet.find("handle @html").unwrap(),
-        "a client that accepts JSON at all gets JSON"
-    );
-    let error_page = format!("import error_page {}", "a".repeat(32));
-    for (address, tail) in [
-        ("http://", " import ployz_log"),
-        ("https://", " import ployz_log"),
-        ("http://empty.example.com", ""),
-        ("http://example.com", ""),
-        ("https://secure.example.com", ""),
-    ] {
-        let site = automatic_site_block(&caddyfile, address);
+    for listen in [HTTP, HTTPS, origin.as_str()] {
+        let errors = &server(&config, listen)["errors"]["routes"];
+        assert_eq!(
+            errors.as_array().unwrap().len(),
+            1,
+            "one error route serves every site"
+        );
+        assert!(errors[0].get("match").is_none(), "{errors}");
+        let text = errors.to_string();
+        for code in [
+            "NOT_RUNNING",
+            "NOT_DEPLOYED",
+            "NO_RESPONSE",
+            "INTERNAL_ERROR",
+        ] {
+            assert!(text.contains(code), "{code}");
+        }
+        // An HTTP/2 authority isn't validated like an HTTP/1 Host, so the page only shows a
+        // safe copy.
+        assert_eq!(
+            text.matches("{http.request.host}").count(),
+            1,
+            "only the sanitizing map reads the raw host"
+        );
         assert!(
-            site.ends_with(&format!("{error_page}{tail}")),
-            "{address}: {site}"
+            text.find("*json*").unwrap() < text.find("*text/html*").unwrap(),
+            "a client that accepts JSON at all gets JSON"
         );
     }
 }
 
 #[test]
 fn only_cloudflare_peers_may_set_the_client_address() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
+    let config = config(&renderer_projection());
 
-    let global = caddyfile
-        .split_once("\n{\n")
-        .and_then(|(_, rest)| rest.split_once("\n}\n"))
-        .expect("global options block")
-        .0;
     let mut expected = ployz_core::CLOUDFLARE_RANGES.to_vec();
     expected.sort_unstable();
-    for address in [":80", ":443"] {
-        let block = automatic_site_block(global, address);
-        let trusted = block
-            .split_once("trusted_proxies static ")
-            .and_then(|(_, rest)| rest.split_once(" client_ip_headers CF-Connecting-IP"))
-            .expect("trusted_proxies line")
-            .0;
-        let mut ranges = trusted.split(' ').collect::<Vec<_>>();
+    for listen in [HTTP, HTTPS] {
+        let server = server(&config, listen);
+        let mut ranges = server["trusted_proxies"]["ranges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|range| range.as_str().unwrap())
+            .collect::<Vec<_>>();
         ranges.sort_unstable();
         assert_eq!(
             ranges, expected,
-            "every Cloudflare range, each once, on {address}"
+            "every Cloudflare range, each once, on {listen}"
         );
+        assert_eq!(server["client_ip_headers"], json!(["CF-Connecting-IP"]));
     }
-    assert_eq!(caddyfile.matches("servers ").count(), 3);
 
-    let proxy = automatic_site_block(&caddyfile, "(common_proxy)");
-    assert!(
-        proxy.contains(
-            "header_up X-Forwarded-For {client_ip} header_up X-Real-IP {client_ip} \
-             header_up X-Forwarded-Host {hostport} header_up X-Forwarded-Proto {scheme}"
-        ),
-        "forwarded headers from a trusted peer never reach the app: {proxy}"
+    let site = site_of(&config, HTTP, Some("example.com"));
+    assert_eq!(
+        answer(site)["headers"]["request"]["set"],
+        json!({
+            "X-Forwarded-For": ["{http.vars.client_ip}"],
+            "X-Real-Ip": ["{http.vars.client_ip}"],
+            "X-Forwarded-Host": ["{http.request.hostport}"],
+            "X-Forwarded-Proto": ["{http.request.scheme}"],
+        }),
+        "forwarded headers from a trusted peer never reach the app"
     );
     assert!(
-        !proxy.contains("CF-Connecting-IP"),
-        "an app behind Ployz may forward its headers to a site behind Cloudflare: {proxy}"
+        !answer(site).to_string().contains("CF-Connecting-IP"),
+        "an app behind Ployz may forward its headers to a site behind Cloudflare"
+    );
+    // A peer Caddy doesn't trust may not pass Cloudflare's header on.
+    assert!(
+        site.contains(&json!({
+            "match": [{"not": [{"vars": {"trusted_proxy": ["true"]}}]}],
+            "handle": [{"handler": "headers", "request": {"delete": ["CF-Connecting-IP"]}}],
+        })),
+        "{site:?}"
     );
 }
 
 #[test]
 fn only_the_request_file_names_the_visitor() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
-    let deletes = |block: &str, fields: &[&str]| {
+    let config = config(&renderer_projection());
+    let logs = &config["logging"]["logs"];
+    let deletes = |logger: &Value, fields: &[&str]| {
+        assert_eq!(logger["encoder"]["format"], "filter", "{logger}");
         for field in fields {
-            assert!(
-                block.contains(&format!("{field} delete")),
-                "{field}: {block}"
+            assert_eq!(
+                logger["encoder"]["fields"][*field],
+                json!({"filter": "delete"}),
+                "{field}: {logger}"
             );
         }
     };
 
-    let global = caddyfile
-        .split_once("\n{\n")
-        .and_then(|(_, rest)| rest.split_once("\n}\n"))
-        .expect("global options block")
-        .0;
-    deletes(global, &super::VISITOR_FIELDS);
-    deletes(global, &super::CONNECTION_FIELDS);
+    deletes(&logs["default"], &super::VISITOR_FIELDS);
+    deletes(&logs["default"], &super::CONNECTION_FIELDS);
+    let excluded = logs["default"]["exclude"].as_array().unwrap();
     assert!(
-        global.contains("\t\texclude http.stdlib events\n"),
-        "handshake errors and TLS events name the client where no filter reaches: {global}"
-    );
-    deletes(
-        &automatic_site_block(&caddyfile, "(ployz_log)"),
-        &super::VISITOR_FIELDS,
+        excluded.contains(&json!("http.stdlib")) && excluded.contains(&json!("events")),
+        "handshake errors and TLS events name the client where no filter reaches: {excluded:?}"
     );
     assert_eq!(
-        automatic_site_block(&caddyfile, "(ployz_requests)"),
-        "log_append namespace {args[0]} log_append service {args[1]} log ployz_requests { \
-         output file /run/ingress/requests/access.log { roll_size 10MiB roll_keep 1 \
-         roll_uncompressed mode 0600 } }"
+        logs["ployz_requests"],
+        json!({
+            "writer": {
+                "output": "file",
+                "filename": "/run/ingress/requests/access.log",
+                "roll_size_mb": 10,
+                "roll_keep": 1,
+                "roll_gzip": false,
+                "mode": "0600",
+            },
+            "include": ["http.log.access.ployz_requests"],
+        })
     );
-    assert_eq!(
-        caddyfile.matches("\tlog\n").count(),
-        0,
-        "every site log is filtered"
-    );
-
-    for (address, published) in [
-        ("http://example.com", true),
-        ("http://empty.example.com", true),
-        ("https://secure.example.com", true),
-        ("http://", false),
-        ("https://", false),
-    ] {
-        let site = automatic_site_block(&caddyfile, address);
-        assert_eq!(
-            site.contains("import ployz_requests app "),
-            published,
-            "{address}: {site}"
+    let origin = tunnel_origin_listener();
+    for listen in [HTTP, HTTPS, origin.as_str()] {
+        let server_logs = &server(&config, listen)["logs"];
+        let default = server_logs["default_logger_name"].as_str().unwrap();
+        deletes(&logs[default], &super::VISITOR_FIELDS);
+        assert!(
+            excluded.contains(&json!(format!("http.log.access.{default}"))),
+            "a request lands in exactly one log: {listen}"
         );
-        assert_eq!(
-            site.contains("import ployz_log"),
-            !published,
-            "a request lands in exactly one log: {address}: {site}"
+        for (host, published) in [
+            ("example.com", listen != HTTPS),
+            ("empty.example.com", listen != HTTPS),
+            ("secure.example.com", true),
+        ] {
+            assert_eq!(
+                server_logs["logger_names"][host] == json!(["ployz_requests"]),
+                published,
+                "{host} on {listen}: {server_logs}"
+            );
+        }
+    }
+    let site = site_of(&config, HTTP, Some("example.com"));
+    for (key, value) in [("namespace", "app"), ("service", "api")] {
+        assert!(
+            site[0]["handle"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"handler": "log_append", "key": key, "value": value})),
+            "{key}"
         );
     }
 }
 
 #[test]
 fn shared_renderer_projection_drives_caddy() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
+    let config = config(&renderer_projection());
 
-    assert!(caddyfile.contains("http://empty.example.com"));
-    assert!(caddyfile.contains("error NOT_RUNNING 503"));
-    assert!(
-        caddyfile.contains("reverse_proxy 10.210.1.2:8080 10.210.2.2:8080"),
-        "{caddyfile}"
+    assert!(answers_with(
+        site_of(&config, HTTP, Some("empty.example.com")),
+        ErrorPage::NotRunning
+    ));
+    assert_eq!(
+        upstreams(site_of(&config, HTTP, Some("example.com"))),
+        ["10.210.1.2:8080", "10.210.2.2:8080"]
     );
-    let pin = pinned_tls_line(&caddyfile, "secure.example.com").expect("https pin");
-    assert!(pin.contains(".crt") && pin.contains(".key"), "{pin}");
+    let (cert, key) = pinned(&config, "secure.example.com").expect("https pin");
+    assert!(cert.ends_with(".crt") && key.ends_with(".key"));
 }
 
 #[test]
@@ -409,7 +554,6 @@ fn unpublished_service_does_not_change_the_ingress_projection() {
         empty
     );
 }
-
 #[test]
 fn contested_custom_hostname_keeps_one_qualified_service_upstream_set() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
@@ -452,32 +596,31 @@ fn contested_custom_hostname_keeps_one_qualified_service_upstream_set() {
     })
     .unwrap();
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(vec![blog, shop_rollout, shop_old]),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
 
-    assert!(
-        caddyfile.contains("reverse_proxy 10.210.1.2:80 10.210.1.3:80"),
-        "{caddyfile}"
-    );
-    assert!(
-        !caddyfile.contains("10.210.2.2"),
-        "loser must not join the winner's upstream pool: {caddyfile}"
-    );
     assert_eq!(
-        caddyfile.matches("http://api.example.com {").count(),
-        1,
-        "{caddyfile}"
+        upstreams(site_of(&config, HTTP, Some("api.example.com"))),
+        ["10.210.1.2:80", "10.210.1.3:80"]
     );
-    assert_eq!(
-        caddyfile.matches("http://api.example.com:8480 {").count(),
-        1,
-        "{caddyfile}"
+    assert!(
+        !config.to_string().contains("10.210.2.2"),
+        "loser must not join the winner's upstream pool: {config}"
     );
+    let origin = tunnel_origin_listener();
+    for listen in [HTTP, origin.as_str()] {
+        let hosts = server(&config, listen)["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|route| route["match"] == json!([{"host": ["api.example.com"]}]))
+            .count();
+        assert_eq!(hosts, 1, "{listen}");
+    }
 }
 
 #[test]
@@ -509,13 +652,12 @@ fn proxy_owner_may_disagree_across_observation_sets_and_converges_when_they_matc
     .unwrap();
 
     let file = |observations: Vec<ContainerObservation>| {
-        caddyfile_for(
+        render(&projection(
             &local,
             "node-a",
             &service_containers(observations),
-            "TIMESTAMP",
             &BTreeMap::new(),
-        )
+        ))
     };
     let shop_only = file(vec![shop.clone()]);
     let blog_only = file(vec![blog.clone()]);
@@ -553,25 +695,27 @@ fn https_site_with_material_pins_tls_paths() {
         ),
     )]);
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &certificates,
     );
 
-    let pin = pinned_tls_line(&caddyfile, "secure.example.com").expect("https pin");
+    let (cert, key) = pinned(&config, "secure.example.com").expect("https pin");
     assert!(
-        pin.contains("tls /config/caddy/certs/") && pin.contains(".crt") && pin.contains(".key"),
-        "{pin}"
+        cert.starts_with("/config/caddy/certs/") && cert.ends_with(".crt") && key.ends_with(".key"),
+        "{cert} {key}"
     );
-    let https = automatic_site_block(&caddyfile, "https://secure.example.com");
-    assert!(https.contains(&pin.split_whitespace().collect::<Vec<_>>().join(" ")));
-    assert!(https.contains("reverse_proxy 10.210.1.2:8443"));
-    let http = automatic_site_block(&caddyfile, "http://example.com");
-    assert!(http.contains("reverse_proxy 10.210.1.2:80"));
-    assert!(!http.contains("tls "));
+    assert_eq!(
+        upstreams(site_of(&config, HTTPS, Some("secure.example.com"))),
+        ["10.210.1.2:8443"]
+    );
+    assert_eq!(
+        upstreams(site_of(&config, HTTP, Some("example.com"))),
+        ["10.210.1.2:80"]
+    );
+    assert!(pinned(&config, "example.com").is_none());
 }
 
 #[test]
@@ -629,12 +773,15 @@ fn published_wildcard_serves_covered_https_sites_over_acme_material() {
             .all(|site| !site.hostname.as_str().starts_with('*'))
     );
 
-    let caddyfile = render_caddyfile(&projection, "TIMESTAMP");
+    let config = config(&projection);
     assert!(
-        pinned_tls_line(&caddyfile, "api.apps.example.com").is_some(),
-        "{caddyfile}"
+        pinned(&config, "api.apps.example.com").is_some(),
+        "{config}"
     );
-    assert!(!caddyfile.contains("*.apps.example.com"), "{caddyfile}");
+    assert!(
+        !config.to_string().contains("*.apps.example.com"),
+        "{config}"
+    );
 }
 
 #[test]
@@ -648,11 +795,10 @@ fn changing_material_changes_the_pin_paths() {
         vec![ingress("secure.example.com", 8443, HttpProtocol::Https)],
     )];
     let containers = service_containers(observations);
-    let first = caddyfile_for(
+    let first = config_for(
         &local,
         "node-a",
         &containers,
-        "TIMESTAMP",
         &BTreeMap::from([(
             CertificateHost::parse("secure.example.com").unwrap(),
             CertificateRow::from_parts(
@@ -661,11 +807,10 @@ fn changing_material_changes_the_pin_paths() {
             ),
         )]),
     );
-    let second = caddyfile_for(
+    let second = config_for(
         &local,
         "node-a",
         &containers,
-        "TIMESTAMP",
         &BTreeMap::from([(
             CertificateHost::parse("secure.example.com").unwrap(),
             CertificateRow::from_parts(
@@ -676,9 +821,66 @@ fn changing_material_changes_the_pin_paths() {
     );
 
     assert_ne!(
-        pinned_tls_line(&first, "secure.example.com"),
-        pinned_tls_line(&second, "secure.example.com")
+        pinned(&first, "secure.example.com"),
+        pinned(&second, "secure.example.com")
     );
+}
+
+/// Caddy keeps a cached certificate's tags across loads, so a tag that moved to another
+/// file would select a different hostname's certificate after a site is removed.
+#[test]
+fn a_hostnames_tag_does_not_move_when_another_site_goes() {
+    let local = MachineId::parse("a".repeat(32)).unwrap();
+    let site = |suffix, host: &str| {
+        observation(
+            suffix,
+            &local,
+            host.split('.').next().unwrap(),
+            Some([10, 210, 1, suffix + 1]),
+            vec![ingress(host, 8443, HttpProtocol::Https)],
+        )
+    };
+    let row = |material| {
+        CertificateRow::from_parts(Some((material, ployz_core::ClusterRoute::Direct)), None)
+    };
+    let a_material = test_material();
+    let certificates = BTreeMap::from([
+        (
+            CertificateHost::parse("a.example.test").unwrap(),
+            row(a_material.clone()),
+        ),
+        (
+            CertificateHost::parse("longer.example.test").unwrap(),
+            row(test_material()),
+        ),
+    ]);
+    let tag = |config: &Value| {
+        server(config, HTTPS)["tls_connection_policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|policy| policy["match"]["sni"] == json!(["a.example.test"]))
+            .map(|policy| policy["certificate_selection"]["any_tag"].clone())
+    };
+
+    let both = config_for(
+        &local,
+        "node-a",
+        &service_containers([site(1, "a.example.test"), site(2, "longer.example.test")]),
+        &certificates,
+    );
+    let alone = config_for(
+        &local,
+        "node-a",
+        &service_containers([site(1, "a.example.test")]),
+        &BTreeMap::from([(
+            CertificateHost::parse("a.example.test").unwrap(),
+            row(a_material),
+        )]),
+    );
+
+    assert_eq!(tag(&both), tag(&alone));
+    assert!(tag(&both).is_some());
 }
 
 #[test]
@@ -692,7 +894,7 @@ fn absent_material_renders_no_https_site() {
         vec![ingress("secure.example.com", 8443, HttpProtocol::Https)],
     )];
     let containers = service_containers(observations);
-    let without = caddyfile_for(&local, "node-a", &containers, "TIMESTAMP", &BTreeMap::new());
+    let without = config_for(&local, "node-a", &containers, &BTreeMap::new());
     let unrelated = BTreeMap::from([(
         CertificateHost::parse("other.example.com").unwrap(),
         CertificateRow::from_parts(
@@ -700,16 +902,23 @@ fn absent_material_renders_no_https_site() {
             None,
         ),
     )]);
-    let with_unrelated = caddyfile_for(&local, "node-a", &containers, "TIMESTAMP", &unrelated);
+    let with_unrelated = config_for(&local, "node-a", &containers, &unrelated);
 
-    assert!(!without.contains("tls "));
-    assert!(!without.contains("https://secure.example.com"));
-    assert!(without.contains("auto_https off"));
-    // Another hostname's material adds its own site and nothing for this one.
-    assert!(!with_unrelated.contains("https://secure.example.com"));
-    assert!(pinned_tls_line(&with_unrelated, "other.example.com").is_some());
+    assert!(without["apps"].get("tls").is_none(), "{without}");
+    assert!(site(&without, HTTPS, Some("secure.example.com")).is_none());
+    // The catch-all policy keeps :443 speaking TLS with nothing pinned.
     assert_eq!(
-        with_unrelated.matches("\ttls ").count(),
+        server(&without, HTTPS)["tls_connection_policies"],
+        json!([{}])
+    );
+    // Another hostname's material adds its own site and nothing for this one.
+    assert!(site(&with_unrelated, HTTPS, Some("secure.example.com")).is_none());
+    assert!(pinned(&with_unrelated, "other.example.com").is_some());
+    assert_eq!(
+        with_unrelated["apps"]["tls"]["certificates"]["load_files"]
+            .as_array()
+            .unwrap()
+            .len(),
         1,
         "{with_unrelated}"
     );
@@ -732,21 +941,17 @@ fn pinned_material_whose_last_route_is_gone_answers_https_like_http() {
         Some([10, 210, 1, 2]),
         vec![ingress("secure.example.com", 8443, HttpProtocol::Https)],
     )];
-    let before = caddyfile_for(
-        &local,
-        "node-a",
-        &service_containers(routed),
-        "TIMESTAMP",
-        &certificates,
-    );
-    let after = caddyfile_for(&local, "node-a", &[], "TIMESTAMP", &certificates);
+    let before = config_for(&local, "node-a", &service_containers(routed), &certificates);
+    let after = config_for(&local, "node-a", &[], &certificates);
 
-    let pin = pinned_tls_line(&after, "secure.example.com").expect("the material stays pinned");
-    assert_eq!(pinned_tls_line(&before, "secure.example.com"), Some(pin));
-    let https = automatic_site_block(&after, "https://secure.example.com");
-    assert!(https.contains("error NOT_DEPLOYED 404"), "{https}");
-    assert!(!https.contains("reverse_proxy"), "{https}");
-    assert!(!after.contains("http://secure.example.com"), "{after}");
+    let pin = pinned(&after, "secure.example.com").expect("the material stays pinned");
+    assert_eq!(pinned(&before, "secure.example.com"), Some(pin));
+    let https = site_of(&after, HTTPS, Some("secure.example.com"));
+    assert!(answers_with(https, ErrorPage::NotDeployed), "{https:?}");
+    assert!(
+        site(&after, HTTP, Some("secure.example.com")).is_none(),
+        "{after}"
+    );
 }
 
 #[test]
@@ -789,12 +994,12 @@ fn a_covering_wildcard_replaces_the_own_material_of_a_hostname_whose_last_route_
         .unwrap();
     assert_eq!(web.pinned(), Some(&wildcard));
 
-    let caddyfile = render_caddyfile(&projection, "TIMESTAMP");
+    let config = config(&projection);
     let stem = crate::ingress::certificates::certificate_file_stem(&web.hostname, &wildcard);
-    let pin = pinned_tls_line(&caddyfile, "web.apps.example.com").expect("web.apps is pinned");
-    assert!(pin.contains(&stem), "{pin}");
-    let https = automatic_site_block(&caddyfile, "https://web.apps.example.com");
-    assert!(https.contains("error NOT_DEPLOYED 404"), "{https}");
+    let (cert, _) = pinned(&config, "web.apps.example.com").expect("web.apps is pinned");
+    assert!(cert.contains(&stem), "{cert}");
+    let https = site_of(&config, HTTPS, Some("web.apps.example.com"));
+    assert!(answers_with(https, ErrorPage::NotDeployed), "{https:?}");
 }
 
 #[test]
@@ -812,21 +1017,19 @@ fn an_http_only_hostname_with_material_keeps_proxying_and_pins_nothing() {
         CertificateRow::issued(test_material(), ployz_core::ClusterRoute::Direct),
     )]);
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &certificates,
     );
 
-    assert!(
-        !caddyfile.contains("https://plain.example.com"),
-        "{caddyfile}"
+    assert!(site(&config, HTTPS, Some("plain.example.com")).is_none());
+    assert!(config["apps"].get("tls").is_none(), "{config}");
+    assert_eq!(
+        upstreams(site_of(&config, HTTP, Some("plain.example.com"))),
+        ["10.210.1.2:80"]
     );
-    assert!(!caddyfile.contains("\ttls "), "{caddyfile}");
-    let http = automatic_site_block(&caddyfile, "http://plain.example.com");
-    assert!(http.contains("reverse_proxy 10.210.1.2:80"), "{http}");
 }
 
 #[test]
@@ -845,17 +1048,18 @@ fn a_challenge_beside_material_with_no_route_is_answered_and_https_answers_not_d
         ),
     )]);
 
-    let caddyfile = caddyfile_for(&local, "node-a", &[], "TIMESTAMP", &certificates);
+    let config = config_for(&local, "node-a", &[], &certificates);
 
-    let http = automatic_site_block(&caddyfile, "http://secure.example.com");
+    let http = site_of(&config, HTTP, Some("secure.example.com"));
     assert!(
-        http.contains("/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0"),
-        "{http}"
+        handle_paths(http)
+            .contains(&"/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0"),
+        "{http:?}"
     );
-    assert!(http.contains("error NOT_DEPLOYED 404"), "{http}");
-    assert!(pinned_tls_line(&caddyfile, "secure.example.com").is_some());
-    let https = automatic_site_block(&caddyfile, "https://secure.example.com");
-    assert!(https.contains("error NOT_DEPLOYED 404"), "{https}");
+    assert!(answers_with(http, ErrorPage::NotDeployed), "{http:?}");
+    assert!(pinned(&config, "secure.example.com").is_some());
+    let https = site_of(&config, HTTPS, Some("secure.example.com"));
+    assert!(answers_with(https, ErrorPage::NotDeployed), "{https:?}");
 }
 
 #[test]
@@ -879,24 +1083,31 @@ fn pending_challenge_is_answered_on_the_http_site() {
         ),
     )]);
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &certificates,
     );
 
-    assert!(caddyfile.contains("auto_https off"));
-    let site = automatic_site_block(&caddyfile, "http://secure.example.com");
-    let challenge = automatic_site_block(
-        &site,
-        "/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0",
+    let http = site_of(&config, HTTP, Some("secure.example.com"));
+    let challenge = http
+        .iter()
+        .find(|route| {
+            route["match"][0]["path"][0]
+                == "/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0"
+        })
+        .expect("the challenge handle");
+    assert_eq!(
+        challenge["handle"][0]["routes"][0]["handle"][0],
+        json!({
+            "handler": "static_response",
+            "status_code": 200,
+            "body": "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        })
     );
-    assert!(challenge.contains("respond \"LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\" 200"));
-    assert!(site.contains("error NOT_DEPLOYED 404"), "{site}");
-    assert!(!site.contains("NOT_RUNNING"), "{site}");
-    assert!(!caddyfile.contains("https://secure.example.com"));
+    assert!(answers_with(http, ErrorPage::NotDeployed), "{http:?}");
+    assert!(site(&config, HTTPS, Some("secure.example.com")).is_none());
 }
 
 #[test]
@@ -931,38 +1142,45 @@ fn https_only_hostname_redirects_http_but_keeps_its_challenge_and_verify_probe()
         ),
     ]);
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &certificates,
     );
 
-    let http = automatic_site_block(&caddyfile, "http://secure.example.com");
-    // Caddy orders a bare `redir` before every handle; inside a matcherless handle it runs last.
-    assert!(
-        http.contains(
-            r#"handle { header cache-control "max-age=300" redir https://{host}{uri} 308 }"#
-        ),
-        "{http}"
+    let http = site_of(&config, HTTP, Some("secure.example.com"));
+    // The redirect runs last, after the challenge and verify handles.
+    assert_eq!(
+        http.last().unwrap()["handle"][0]["routes"][0]["handle"],
+        json!([
+            {"handler": "headers", "response": {"set": {"Cache-Control": ["max-age=300"]}}},
+            {"handler": "static_response", "status_code": 308, "headers": {"Location": ["https://{http.request.host}{http.request.uri}"]}},
+        ]),
+        "{http:?}"
     );
-    assert!(!http.contains("reverse_proxy"), "{http}");
-    assert!(
-        http.contains("/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0")
+    assert!(upstreams(http).is_empty(), "{http:?}");
+    assert_eq!(
+        handle_paths(http)[..2],
+        [
+            "/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0",
+            HOSTNAME_VERIFY_PATH
+        ]
     );
-    assert!(http.contains(HOSTNAME_VERIFY_PATH), "{http}");
-    let https = automatic_site_block(&caddyfile, "https://secure.example.com");
-    assert!(https.contains("reverse_proxy 10.210.1.2:8443"));
-    assert!(!https.contains("redir"));
+    let https = site_of(&config, HTTPS, Some("secure.example.com"));
+    assert_eq!(upstreams(https), ["10.210.1.2:8443"]);
+    assert!(!Value::from(https.to_vec()).to_string().contains("308"));
 
-    let both = automatic_site_block(&caddyfile, "http://both.example.com");
-    assert!(both.contains("reverse_proxy 10.210.1.2:80"), "{both}");
-    assert!(!both.contains("redir"), "{both}");
+    let both = site_of(&config, HTTP, Some("both.example.com"));
+    assert_eq!(upstreams(both), ["10.210.1.2:80"]);
+    assert!(
+        !Value::from(both.to_vec()).to_string().contains("308"),
+        "{both:?}"
+    );
 }
 
 #[test]
-fn last_error_is_a_skipped_certificate_comment() {
+fn a_certificate_error_serves_no_https_site() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let observations = vec![observation(
         1,
@@ -978,58 +1196,16 @@ fn last_error_is_a_skipped_certificate_comment() {
         ),
     )]);
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &certificates,
     );
 
-    for diagnostic in [
-        "Certificates not served",
-        "secure.example.com resolves to 198.51.100.10",
-    ] {
-        assert!(caddyfile.contains(diagnostic));
-        assert!(
-            caddyfile
-                .lines()
-                .filter(|line| line.contains(diagnostic))
-                .all(|line| line.trim_start().starts_with('#'))
-        );
-    }
-    assert!(!caddyfile.contains("https://secure.example.com"));
-}
-
-#[test]
-fn last_error_is_omitted_once_material_exists() {
-    let local = MachineId::parse("a".repeat(32)).unwrap();
-    let observations = vec![observation(
-        1,
-        &local,
-        "api",
-        Some([10, 210, 1, 2]),
-        vec![ingress("secure.example.com", 8443, HttpProtocol::Https)],
-    )];
-    let certificates = BTreeMap::from([(
-        CertificateHost::parse("secure.example.com").unwrap(),
-        CertificateRow::from_parts(
-            Some((test_material(), ployz_core::ClusterRoute::Direct)),
-            None,
-        )
-        .with_error("stale"),
-    )]);
-
-    let caddyfile = caddyfile_for(
-        &local,
-        "node-a",
-        &service_containers(observations),
-        "TIMESTAMP",
-        &certificates,
-    );
-
-    assert!(!caddyfile.contains("Certificates not served"));
-    assert!(!caddyfile.contains("stale"));
+    assert!(site(&config, HTTPS, Some("secure.example.com")).is_none());
+    assert!(config["apps"].get("tls").is_none(), "{config}");
+    assert!(!config.to_string().contains("198.51.100.10"), "{config}");
 }
 
 #[test]
@@ -1057,16 +1233,18 @@ fn automatic_sites_exclude_hook_containers() {
         },
     ];
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
-    assert!(caddyfile.contains("reverse_proxy 10.210.1.2:80"));
-    assert!(!caddyfile.contains("10.210.1.4"));
-    assert!(!caddyfile.contains("hook.example"));
+    assert_eq!(
+        upstreams(site_of(&config, HTTP, Some("api.example"))),
+        ["10.210.1.2:80"]
+    );
+    assert!(!config.to_string().contains("10.210.1.4"));
+    assert!(!config.to_string().contains("hook.example"));
 }
 
 #[test]
@@ -1100,18 +1278,25 @@ fn automatic_sites_keep_unreachable_hosts_and_omit_host_ports() {
         ),
     ];
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
-    assert!(caddyfile.contains(INGRESS_VERIFY_PATH));
-    assert!(caddyfile.contains("http://missing.example"));
-    assert!(caddyfile.contains("error NOT_RUNNING 503"));
-    assert!(caddyfile.contains("http://web.opaque.ployz.example"));
-    assert!(caddyfile.contains("reverse_proxy 10.210.1.9:8080"));
+    assert!(handle_paths(site_of(&config, HTTP, None)).contains(&INGRESS_VERIFY_PATH));
+    assert!(answers_with(
+        site_of(&config, HTTP, Some("missing.example")),
+        ErrorPage::NotRunning
+    ));
+    assert_eq!(
+        upstreams(site_of(&config, HTTP, Some("web.opaque.ployz.example"))),
+        ["10.210.1.9:8080"]
+    );
+    assert!(
+        !config.to_string().contains("10.210.1.8"),
+        "no host port is an upstream"
+    );
     assert!(
         serde_json::from_value::<PortPublication>(json!({
             "mode": "ingress",
@@ -1169,27 +1354,23 @@ fn published_hosts_without_healthy_replicas_answer_not_running() {
         })
         .unwrap();
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers([healthy, stopped, unhealthy]),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
 
-    let healthy = automatic_site_block(&caddyfile, "http://healthy.example");
-    assert!(healthy.contains("reverse_proxy 10.210.1.2:80"));
-    assert!(!healthy.contains("NOT_RUNNING"));
+    let healthy = site_of(&config, HTTP, Some("healthy.example"));
+    assert_eq!(upstreams(healthy), ["10.210.1.2:80"]);
     for hostname in ["stopped.example", "unhealthy.example"] {
-        let site = automatic_site_block(&caddyfile, &format!("http://{hostname}"));
-        assert!(site.contains("error NOT_RUNNING 503"), "{site}");
-        assert!(!site.contains("reverse_proxy"), "{site}");
+        let site = site_of(&config, HTTP, Some(hostname));
+        assert!(answers_with(site, ErrorPage::NotRunning), "{site:?}");
+        assert!(upstreams(site).is_empty(), "{site:?}");
     }
-    assert!(!caddyfile.contains("unknown Host"));
 }
-
 #[tokio::test]
-async fn failed_load_preserves_the_last_caddyfile() {
+async fn failed_load_preserves_the_last_config() {
     let directory =
         std::env::temp_dir().join(format!("ployz-caddy-load-test-{}", std::process::id()));
     let path = directory.join(CONFIG_FILE);
@@ -1224,42 +1405,6 @@ async fn failed_load_preserves_the_last_caddyfile() {
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "last loaded");
     std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn certificate_error_text_cannot_add_caddyfile_lines() {
-    let local = MachineId::parse("a".repeat(32)).unwrap();
-    let observations = vec![observation(
-        1,
-        &local,
-        "api",
-        Some([10, 210, 1, 2]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    )];
-    let certificates = BTreeMap::from([(
-        CertificateHost::parse("example.com").unwrap(),
-        CertificateRow::decode(
-            r#"{"last_error":"refused\r\n}\nhttp://evil.example {\n\trespond pwned"}"#,
-        )
-        .unwrap(),
-    )]);
-
-    let caddyfile = caddyfile_for(
-        &local,
-        "node-a",
-        &service_containers(observations),
-        "TIMESTAMP",
-        &certificates,
-    );
-
-    let injected: Vec<_> = caddyfile
-        .lines()
-        .filter(|line| line.contains("evil.example") || line.contains("pwned"))
-        .collect();
-    assert!(
-        matches!(injected.as_slice(), [line] if line.starts_with("# - example.com: refused")),
-        "{caddyfile}"
-    );
 }
 
 #[tokio::test]
@@ -1319,11 +1464,14 @@ async fn reconcile_writes_routed_and_unrouted_material_and_tolerates_a_stray_dir
     .await
     .unwrap();
 
-    let caddyfile = std::fs::read_to_string(&path).unwrap();
-    let (cert_name, key_name) =
-        pinned_file_names(pinned_tls_line(&caddyfile, "secure.example.com").unwrap());
-    let (removed_cert, removed_key) =
-        pinned_file_names(pinned_tls_line(&caddyfile, "removed.example.com").unwrap());
+    let written_config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let pinned_names = |host| {
+        let (cert, key) = pinned(&written_config, host).unwrap();
+        (file_name(&cert), file_name(&key))
+    };
+    let (cert_name, key_name) = pinned_names("secure.example.com");
+    let (removed_cert, removed_key) = pinned_names("removed.example.com");
     let mut written: Vec<_> = std::fs::read_dir(&certs)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1489,9 +1637,9 @@ async fn reconcile_writes_material_for(hostname: &str) {
         .await
         .unwrap();
 
-    let caddyfile = std::fs::read_to_string(&path).unwrap();
-    let pin = pinned_tls_line(&caddyfile, hostname).expect("https pin");
-    let (cert_name, key_name) = pinned_file_names(pin);
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let (cert_path, key_path) = pinned(&written, hostname).expect("https pin");
+    let (cert_name, key_name) = (file_name(&cert_path), file_name(&key_path));
     assert_eq!((cert_name.len(), key_name.len()), (68, 68), "{cert_name}");
     let cert = certs.join(&cert_name);
     let key = certs.join(&key_name);
@@ -1509,11 +1657,11 @@ async fn reconcile_writes_material_for(hostname: &str) {
     );
     assert!(!stale_cert.exists());
     assert!(!stale_key.exists());
-    let adapted = admin.adapted.lock().unwrap();
-    assert!(
-        adapted
-            .last()
-            .is_some_and(|config| config.contains(&format!("tls /config/caddy/certs/{cert_name}")))
+    let loaded = admin.loaded.lock().unwrap();
+    assert_eq!(
+        loaded.last().map(String::as_str),
+        Some(std::fs::read_to_string(&path).unwrap().as_str()),
+        "Caddy loads exactly the file it restarts from"
     );
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1543,106 +1691,59 @@ fn an_empty_route_answers_the_same_503_as_no_healthy_replicas() {
         ))
     });
 
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers([stopped, out, held]),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
 
     let site = |name: &str| {
-        automatic_site_block(&caddyfile, &format!("http://{name}.example")).replace(name, "NAME")
+        Value::from(site_of(&config, HTTP, Some(&format!("{name}.example"))).to_vec())
+            .to_string()
+            .replace(&format!("\"{name}\""), "\"NAME\"")
     };
     // The trace counts a copy rotated Out as gone; only what the request gets is compared.
     let route = |name: &str| {
-        let block = site(name);
-        let (head, rest) = block.split_once("import ployz_trace").unwrap();
-        let (_, tail) = rest.split_once("import ployz_requests").unwrap();
-        format!("{head}{tail}")
+        let routes = site_of(&config, HTTP, Some(&format!("{name}.example")));
+        Value::from(
+            routes
+                .iter()
+                .filter(|route| {
+                    route["group"] != "handle" || !route.to_string().contains("ployz_trace")
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+        .to_string()
+        .replace(&format!("\"{name}\""), "\"NAME\"")
     };
-    assert!(site("stopped").contains("error NOT_RUNNING 503"));
+    assert!(answers_with(
+        site_of(&config, HTTP, Some("stopped.example")),
+        ErrorPage::NotRunning
+    ));
     assert_eq!(route("out"), route("stopped"));
     assert_eq!(site("held"), site("stopped"));
-    assert!(site("out").contains(" \"\" \"\" NOT_RUNNING"));
-}
-
-// Only for automatic sites: their tokens contain no quoted braces or placeholders.
-// ponytail: use Caddy adaptation if these fixtures grow arbitrary user directives.
-fn automatic_site_block(caddyfile: &str, address: &str) -> String {
-    let content = caddyfile
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut tokens = content
-        .split_whitespace()
-        .skip_while(|token| *token != address);
-    assert_eq!(tokens.next(), Some(address), "missing site {address}");
-    assert_eq!(tokens.next(), Some("{"));
-    let mut depth = 1;
-    let mut body = Vec::new();
-    for token in tokens {
-        match token {
-            "{" => depth += 1,
-            "}" => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return body.join(" ");
-        }
-        body.push(token);
-    }
-    panic!("unclosed site {address}");
-}
-
-fn pinned_tls_line<'a>(caddyfile: &'a str, hostname: &str) -> Option<&'a str> {
-    let header = format!("https://{hostname} {{");
-    caddyfile
-        .lines()
-        .skip_while(|line| *line != header)
-        .take_while(|line| *line != "}")
-        .find(|line| line.starts_with("\ttls /config/caddy/certs/"))
-}
-
-fn pinned_file_names(pin: &str) -> (String, String) {
-    let mut paths = pin.split_whitespace().skip(1);
-    let cert = paths.next().expect("cert path");
-    let key = paths.next().expect("key path");
-    (
-        Path::new(cert)
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned(),
-        Path::new(key)
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned(),
-    )
+    assert!(
+        site("out").contains("replicas=\\nstatus=NOT_RUNNING"),
+        "{}",
+        site("out")
+    );
 }
 
 #[derive(Default)]
 struct FakeAdmin {
-    adapted: Mutex<Vec<String>>,
+    loaded: Mutex<Vec<String>>,
     fail_load: bool,
 }
 
 impl CaddyAdmin for FakeAdmin {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, Error> {
-        self.adapted.lock().unwrap().push(caddyfile.into());
-        Ok("{}".into())
-    }
-
-    async fn load(&self, _json: &str) -> Result<(), Error> {
+    async fn load(&self, config: &str) -> Result<(), Error> {
         if self.fail_load {
-            Err(Error::Admin("load failed".into()))
-        } else {
-            Ok(())
+            return Err(Error::Admin("load failed".into()));
         }
+        self.loaded.lock().unwrap().push(config.into());
+        Ok(())
     }
 
     async fn loaded_certificates(&self) -> Result<std::collections::BTreeSet<String>, Error> {
@@ -1707,110 +1808,103 @@ fn observation(
     })
     .unwrap()
 }
-
 #[test]
 fn only_the_tunnel_door_may_set_the_client_address_on_the_origin_socket() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
-    let global = caddyfile
-        .split_once("\n{\n")
-        .and_then(|(_, rest)| rest.split_once("\n}\n"))
-        .expect("global options block")
-        .0;
-    let origin = automatic_site_block(global, "unix//run/ingress/tunnel/origin.sock|0222");
+    let config = config(&renderer_projection());
+    let origin = server(&config, &tunnel_origin_listener());
+    assert_eq!(origin["trusted_proxies_unix"], true);
     assert_eq!(
-        origin,
-        "trusted_proxies_unix client_ip_headers CF-Connecting-IP X-Forwarded-For"
+        origin["client_ip_headers"],
+        json!(["CF-Connecting-IP", "X-Forwarded-For"])
     );
-    assert!(
-        !global.contains("servers :8480"),
-        "a bare port matches no server bound to a socket: {global}"
-    );
+    for listen in [HTTP, HTTPS] {
+        let public = server(&config, listen);
+        assert!(public.get("trusted_proxies_unix").is_none(), "{public}");
+    }
 }
 
 /// A tunnel's route may set any Host header, so the socket the connector reaches holds
 /// only the sites of hostnames the public listeners route, and no other listener.
 #[test]
 fn the_origin_socket_serves_only_hostnames_the_public_listeners_route() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
-    let sites = caddyfile
-        .lines()
-        .filter(|line| !line.starts_with(['\t', '#', '(', ' ']) && line.ends_with(" {"))
-        .map(|line| line.trim_end_matches(" {"))
-        .collect::<Vec<_>>();
-    let public = sites
-        .iter()
-        .filter_map(|site| {
-            site.strip_prefix("http://")
-                .or_else(|| site.strip_prefix("https://"))
-        })
-        .filter(|host| !host.is_empty() && !host.contains(':'))
-        .collect::<BTreeSet<_>>();
-    let on_socket = sites
-        .iter()
-        .filter_map(|site| site.strip_prefix("http://")?.strip_suffix(":8480"))
-        .filter(|host| !host.is_empty())
-        .collect::<BTreeSet<_>>();
-    assert!(!on_socket.is_empty(), "{caddyfile}");
+    let config = config(&renderer_projection());
+    let hosts = |listen: &str| {
+        server(&config, listen)["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|route| route["match"][0]["host"][0].as_str())
+            .collect::<BTreeSet<_>>()
+    };
+    let public = &hosts(HTTP) | &hosts(HTTPS);
+    let on_socket = hosts(&tunnel_origin_listener());
+    assert!(!on_socket.is_empty(), "{config}");
     assert!(on_socket.is_subset(&public), "{on_socket:?} {public:?}");
-    for site in sites.iter().filter(|site| site.ends_with(":8480")) {
-        assert!(
-            automatic_site_block(&caddyfile, site).starts_with("import tunnel_site "),
-            "{site} is not bound to the origin socket"
-        );
-    }
-    assert!(!caddyfile.contains("bind 127.0.0.1"), "{caddyfile}");
+    let listeners = config["apps"]["http"]["servers"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|server| server["listen"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listeners,
+        [
+            json!([HTTPS]),
+            json!([HTTP]),
+            json!([tunnel_origin_listener()])
+        ]
+    );
 }
 
 #[test]
 fn every_routed_hostname_has_a_tunnel_site_that_keeps_the_visitors_scheme() {
-    let caddyfile = render_caddyfile(&renderer_projection(), "TIMESTAMP");
+    let config = config(&renderer_projection());
+    let origin = tunnel_origin_listener();
+    let tunnel =
+        |config: &Value, host: Option<&str>| site(config, &origin, host).map(<[Value]>::to_vec);
 
-    let site = automatic_site_block(&caddyfile, "(tunnel_site)");
+    let secure = tunnel(&config, Some("secure.example.com")).expect("a tunnel site");
     assert!(
-        site.starts_with("bind unix//run/ingress/tunnel/origin.sock|0222 "),
-        "{site}"
+        secure.contains(&json!({
+            "match": [{"header": {"X-Forwarded-Proto": ["http"]}}],
+            "handle": [{"handler": "static_response", "status_code": 308, "headers": {"Location": ["https://{http.request.host}{http.request.uri}"]}}],
+        })),
+        "{secure:?}"
     );
     assert!(
-        site.contains("@plain header X-Forwarded-Proto http redir @plain https://{host}{uri} 308"),
-        "{site}"
+        secure.contains(&json!({
+            "match": [{"header": {"X-Forwarded-Proto": null}}],
+            "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
+        })),
+        "{secure:?}"
     );
-    assert!(
-        site.contains(
-            "@noproto header !X-Forwarded-Proto request_header @noproto X-Forwarded-Proto https"
-        ),
-        "{site}"
-    );
-    let proxy = automatic_site_block(&caddyfile, "(tunnel_proxy)");
+    assert_eq!(upstreams(&secure), ["10.210.1.3:8443"]);
     assert_eq!(
-        proxy,
-        "import common_proxy header_up X-Forwarded-Proto {header.X-Forwarded-Proto}"
+        answer(&secure)["headers"]["request"]["set"]["X-Forwarded-Proto"],
+        json!(["{http.request.header.X-Forwarded-Proto}"])
     );
-
-    let secure = automatic_site_block(&caddyfile, "http://secure.example.com:8480");
+    assert_eq!(
+        server(&config, &origin)["logs"]["logger_names"]["secure.example.com"],
+        json!(["ployz_requests"])
+    );
+    let plain = tunnel(&config, Some("example.com")).unwrap();
+    assert_eq!(upstreams(&plain), ["10.210.1.2:8080", "10.210.2.2:8080"]);
     assert!(
-        secure.contains("import tunnel_site aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        "{secure}"
+        !handle_paths(&plain)
+            .iter()
+            .any(|path| path.contains("acme-challenge/Loq"))
     );
+    assert!(answers_with(
+        &tunnel(&config, Some("empty.example.com")).unwrap(),
+        ErrorPage::NotRunning
+    ));
+    let unknown = tunnel(&config, None).unwrap();
+    assert!(answers_with(&unknown, ErrorPage::NotDeployed));
     assert!(
-        secure.contains("reverse_proxy 10.210.1.3:8443 { import tunnel_proxy }"),
-        "{secure}"
+        unknown
+            .iter()
+            .any(|route| route["match"] == json!([{"header": {"X-Forwarded-Proto": ["http"]}}]))
     );
-    assert!(secure.contains("import ployz_requests app api"), "{secure}");
-    assert!(
-        !secure.contains("tls "),
-        "the door terminates TLS: {secure}"
-    );
-    let plain = automatic_site_block(&caddyfile, "http://example.com:8480");
-    assert!(
-        plain.contains("reverse_proxy 10.210.1.2:8080 10.210.2.2:8080 { import tunnel_proxy }"),
-        "{plain}"
-    );
-    assert!(!plain.contains("acme-challenge/Loq"), "{plain}");
-    let empty = automatic_site_block(&caddyfile, "http://empty.example.com:8480");
-    assert!(empty.contains("error NOT_RUNNING 503"), "{empty}");
-    let unknown = automatic_site_block(&caddyfile, "http://:8480");
-    assert!(unknown.contains("error NOT_DEPLOYED 404"), "{unknown}");
-    assert!(unknown.contains("import tunnel_site"), "{unknown}");
 
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let observations = vec![observation(
@@ -1820,20 +1914,18 @@ fn every_routed_hostname_has_a_tunnel_site_that_keeps_the_visitors_scheme() {
         Some([10, 210, 1, 2]),
         vec![ingress("new.example.com", 8443, HttpProtocol::Https)],
     )];
-    let caddyfile = caddyfile_for(
+    let config = config_for(
         &local,
         "node-a",
         &service_containers(observations),
-        "TIMESTAMP",
         &BTreeMap::new(),
     );
     assert!(
-        !caddyfile.contains("\nhttps://new.example.com {"),
-        "{caddyfile}"
+        site(&config, HTTPS, Some("new.example.com")).is_none(),
+        "{config}"
     );
-    let tunnel = automatic_site_block(&caddyfile, "http://new.example.com:8480");
-    assert!(
-        tunnel.contains("reverse_proxy 10.210.1.2:8443 { import tunnel_proxy }"),
-        "{tunnel}"
+    assert_eq!(
+        upstreams(&tunnel(&config, Some("new.example.com")).unwrap()),
+        ["10.210.1.2:8443"]
     );
 }

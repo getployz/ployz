@@ -18,10 +18,10 @@ const FAILED_EXIT: u8 = 1;
 const USAGE_EXIT: u8 = 2;
 
 /// It stopped for a yes nobody gave: a question nobody was there to answer, or a link nobody approved yet.
-const APPROVAL_EXIT: u8 = 4;
+pub(crate) const APPROVAL_EXIT: u8 = 4;
 
 /// The caller's access refused it.
-const DENIED_EXIT: u8 = 5;
+pub(crate) const DENIED_EXIT: u8 = 5;
 
 pub(crate) const CANCELLED_EXIT: u8 = 130;
 

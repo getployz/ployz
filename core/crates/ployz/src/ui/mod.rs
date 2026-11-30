@@ -16,6 +16,7 @@ mod userinfo;
 
 pub use error::VALID_SHOWN;
 pub(crate) use error::{WaitNotices, warn_cause};
+pub(crate) use exit::{APPROVAL_EXIT, DENIED_EXIT};
 pub use exit::{PARTIAL_EXIT, exit, exit_code};
 #[cfg(test)]
 pub(crate) use exit::{after_result, plain};
