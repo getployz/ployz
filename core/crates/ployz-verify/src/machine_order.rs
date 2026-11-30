@@ -7,11 +7,11 @@
 //! takes them: `finish_create` holds `Work::Create(s).admit()` for the work's life,
 //! `finish_service`, `finish_keys` and `finish_mutation` hold a work's `admit` then its
 //! `commit`, and `service_turn` holds `Work::Service(s).commit()` for one effect. Each
-//! claim is a table: the switch and the create lock are mutexes, each Service's claim is
+//! claim is a table: the switch is a mutex, the create slots are a read-write lock (a create shared, work that runs alone exclusive), each Service's claim is
 //! an `RwLock` (`order.rs`'s `Claims`), and so is the gate (`admission_lock`). Every rotation
 //! decision calls `CopyRotation::edge`. Each actor takes one step at a time:
 //!
-//! - **Create A** (`create_and_start` in container.rs): the create lock, the caller's
+//! - **Create A** (`create_and_start` in container.rs): a create slot, the caller's
 //!   access, Docker's create (the slow step, 10 to 22 s on a slow disk), then
 //!   `put_created` (spec_store.rs), one transaction that writes the spec and records that
 //!   A1 replaces A0 only if A0 is In or Held then. Then `service_turn`: A's claim and the
@@ -31,9 +31,9 @@
 //!   caller's access, `Leaving::check`'s re-read, and Docker's stop. B2 is an old copy of
 //!   B, Out, that a Deploy retires beside B1's stop.
 //! - **Keys** (`finish_key_change` in switch.rs through `finish_keys`): the switch, the
-//!   create lock and the gate exclusive, then the key write that removes the caller of the
+//!   create slots and the gate exclusive, then the key write that removes the caller of the
 //!   five actors above.
-//! - **Alone** (`finish_mutation`, `Work::Whole`): the create lock and the gate exclusive,
+//! - **Alone** (`finish_mutation`, `Work::Whole`): the create slots and the gate exclusive,
 //!   and one effect, by a caller the key change keeps.
 //!
 //! A0 starts In or Held and running; B1 starts Pending and running. Each `RwLock` is
@@ -214,9 +214,9 @@ enum Broken {
     /// The Machine-wide admission turn this design replaced: every piece of work holds
     /// the claims of work that runs alone, a create across Docker's create and its start.
     OneTurn,
-    /// A key change takes the switch and the gate, not the create lock.
+    /// A key change takes the switch and the gate, not the create slots.
     KeysWithoutCreates,
-    /// A key change takes the gate before the create lock, against [`Claim`]'s order.
+    /// A key change takes the gate before the create slots, against [`Claim`]'s order.
     KeysGateFirst,
     /// The create reads the replaced copy's rotation before Docker's create, as
     /// `slot_taken` did under the config lock, and records the replacement on that read.
@@ -252,7 +252,8 @@ impl Rw {
 struct State {
     runs: [Run; 7],
     switch: Option<Actor>,
-    creates: Option<Actor>,
+    /// The create slots: a create holds one, shared; work that runs alone takes them all.
+    creates: Rw,
     /// The stop slots, modelled as one: the tightest the daemon could set.
     stops: Option<Actor>,
     service_a: Rw,
@@ -325,12 +326,17 @@ impl State {
     }
 
     fn release(&mut self, actor: Actor) {
-        for lock in [&mut self.switch, &mut self.creates, &mut self.stops] {
+        for lock in [&mut self.switch, &mut self.stops] {
             if *lock == Some(actor) {
                 *lock = None;
             }
         }
-        for rw in [&mut self.service_a, &mut self.service_b, &mut self.gate] {
+        for rw in [
+            &mut self.creates,
+            &mut self.service_a,
+            &mut self.service_b,
+            &mut self.gate,
+        ] {
             if rw.writer == Some(actor) {
                 rw.writer = None;
             }
@@ -343,7 +349,8 @@ impl State {
             Claim::Service(Service::A, _) => Some(&self.service_a),
             Claim::Service(Service::B, _) => Some(&self.service_b),
             Claim::Gate(_) => Some(&self.gate),
-            Claim::Switch | Claim::Creates | Claim::Stops => None,
+            Claim::Creates(_) => Some(&self.creates),
+            Claim::Switch | Claim::Stops => None,
         }
     }
 }
@@ -404,7 +411,7 @@ impl MachineOrder {
         }
         let mut claims: Vec<_> = work.admit().into_iter().chain(self.commit(work)).collect();
         if self.has(Broken::KeysWithoutCreates) && *work == Work::Keys {
-            claims.retain(|claim| *claim != Claim::Creates);
+            claims.retain(|claim| !matches!(claim, Claim::Creates(_)));
         }
         if self.has(Broken::KeysGateFirst) && *work == Work::Keys {
             claims.sort_by_key(|claim| *claim != Claim::Gate(Side::Exclusive));
@@ -538,15 +545,16 @@ impl MachineOrder {
         let Some(rw) = state.rw(claim) else {
             let lock = match claim {
                 Claim::Switch => state.switch,
-                Claim::Creates => state.creates,
                 Claim::Stops => state.stops,
-                Claim::Service(..) | Claim::Gate(_) => None,
+                Claim::Creates(_) | Claim::Service(..) | Claim::Gate(_) => None,
             };
             return lock.into_iter().collect();
         };
         let mut holders: Vec<Actor> = rw.writer.into_iter().collect();
         match claim {
-            Claim::Service(_, Side::Exclusive) | Claim::Gate(Side::Exclusive) => holders.extend(
+            Claim::Service(_, Side::Exclusive)
+            | Claim::Gate(Side::Exclusive)
+            | Claim::Creates(Side::Exclusive) => holders.extend(
                 ACTORS
                     .into_iter()
                     .filter(|reader| rw.readers & reader.bit() != 0),
@@ -560,10 +568,15 @@ impl MachineOrder {
             Claim::Gate(Side::Shared) if self.fair_gate && rw.held() => {
                 holders.extend(self.waiting(state, actor, &Claim::Gate(Side::Exclusive)));
             }
+            // tokio's semaphore serves waiters in order, so a create behind work that
+            // runs alone waits for it.
+            Claim::Creates(Side::Shared) if self.fair_gate && rw.held() => {
+                holders.extend(self.waiting(state, actor, &Claim::Creates(Side::Exclusive)));
+            }
             Claim::Service(_, Side::Shared)
             | Claim::Gate(Side::Shared)
+            | Claim::Creates(Side::Shared)
             | Claim::Switch
-            | Claim::Creates
             | Claim::Stops => {}
         }
         holders
@@ -608,8 +621,8 @@ impl MachineOrder {
     }
 
     fn waits_on_create(&self, state: &State, actor: Actor) -> bool {
-        self.at(state, actor, &Op::Acquire(Claim::Creates))
-            && state.creates == Some(Actor::Create)
+        self.at(state, actor, &Op::Acquire(Claim::Creates(Side::Exclusive)))
+            && state.creates.readers & Actor::Create.bit() != 0
             && self.creating(state)
     }
 
@@ -634,20 +647,22 @@ impl MachineOrder {
     fn take(state: &mut State, actor: Actor, claim: &Claim<Service>) {
         let rw = match claim {
             Claim::Switch => return state.switch = Some(actor),
-            Claim::Creates => return state.creates = Some(actor),
             Claim::Stops => return state.stops = Some(actor),
             Claim::Service(Service::A, _) => &mut state.service_a,
             Claim::Service(Service::B, _) => &mut state.service_b,
             Claim::Gate(_) => &mut state.gate,
+            Claim::Creates(_) => &mut state.creates,
         };
         match claim {
-            Claim::Service(_, Side::Shared) | Claim::Gate(Side::Shared) => {
+            Claim::Service(_, Side::Shared)
+            | Claim::Gate(Side::Shared)
+            | Claim::Creates(Side::Shared) => {
                 rw.readers |= actor.bit();
             }
             Claim::Service(_, Side::Exclusive)
             | Claim::Gate(Side::Exclusive)
+            | Claim::Creates(Side::Exclusive)
             | Claim::Switch
-            | Claim::Creates
             | Claim::Stops => rw.writer = Some(actor),
         }
     }
@@ -669,7 +684,7 @@ impl Model for MachineOrder {
             .map(|a0| State {
                 runs: [Run::default(); 7],
                 switch: None,
-                creates: None,
+                creates: Rw::default(),
                 stops: None,
                 service_a: Rw::default(),
                 service_b: Rw::default(),
@@ -1005,7 +1020,7 @@ mod tests {
         }
     }
 
-    /// Under the Machine-wide turn, B's In-write waits on the create lock Create A holds
+    /// Under the Machine-wide turn, B's In-write waits on the create slots Create A holds
     /// across Docker's create: the missed 10 s deadline.
     #[test]
     fn the_machine_wide_turn_queues_an_in_write_behind_another_service_s_create() {
@@ -1015,7 +1030,7 @@ mod tests {
         );
     }
 
-    /// Without the create lock, the key change passes a create admitted before it, which
+    /// Without the create slots, the key change passes a create admitted before it, which
     /// runs Docker's create and writes A1's spec for the removed caller after the change
     /// returned.
     #[test]

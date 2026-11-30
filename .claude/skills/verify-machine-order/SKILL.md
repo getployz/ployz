@@ -1,17 +1,17 @@
 ---
 name: verify-machine-order
-description: Model-check the claims work takes on one Machine (the switch, the create lock, each Service's claim, the access gate, the stop slots) and what they order, a create of one Service, rotation writes, stops and a removal of copies, a key change and work that runs alone, with the Stateright model in core/crates/ployz-verify/src/machine_order.rs, which calls ployz_decide::order. Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, slot_taken or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
+description: Model-check the claims work takes on one Machine (the switch, the create slots, each Service's claim, the access gate, the stop slots) and what they order, a create of one Service, rotation writes, stops and a removal of copies, a key change and work that runs alone, with the Stateright model in core/crates/ployz-verify/src/machine_order.rs, which calls ployz_decide::order. Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, slot_taken or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
 ---
 
 # Verify the Machine's claim order
 
 The model in `core/crates/ployz-verify/src/machine_order.rs` explores every interleaving of seven actors on one Machine, one step at a time:
 
-- **Create A** takes the create lock, checks its caller, runs Docker's create (the slow step), then `put_created` writes A1's spec and records that A1 replaces A0 in the same transaction, only if A0 is In or Held then. It takes A's claim and the gate for the start, checks again, starts A1, and later writes A1 In.
+- **Create A** takes a create slot, checks its caller, runs Docker's create (the slow step), then `put_created` writes A1's spec and records that A1 replaces A0 in the same transaction, only if A0 is In or Held then. It takes A's claim and the gate for the start, checks again, starts A1, and later writes A1 In.
 - **Retire A0** writes A0 Out, then removes it under `service_turn`, dropping A0's anonymous volumes only when the record names a running In or Held A1.
 - **In-write B** writes B's new copy In under `finish_service`, with the compare-and-set.
 - **Stop B1** and **Stop B2** withdraw their copy outside any claim, then take `stop_turn` (B's claim and the gate, both shared), re-read the rotation and stop.
-- **Keys** takes the switch, the create lock and the gate exclusive, and removes the caller of the five actors above.
+- **Keys** takes the switch, every create slot and the gate exclusive, and removes the caller of the five actors above.
 - **Alone** runs `finish_mutation`'s work.
 
 Every claim list comes from `Work::admit` and `Work::commit`, and every rotation decision from `CopyRotation::edge`. The lock tables, the effects and the access checks are hand copies of the code the module doc names, so they drift unless you keep them in step. The `RwLock`s are checked twice: any free side may be taken, and a waiting writer keeps new readers out, as tokio's lock does.
@@ -38,9 +38,9 @@ Green means all six tests pass:
 
 - `each_piece_of_work_waits_only_on_the_work_it_touches` checks the code as it ships, both lock modes, every property and every `sometimes`.
 - Five tests each take one guard away and expect its counterexample:
-  - `the_machine_wide_turn_queues_an_in_write_behind_another_service_s_create`: `Broken::OneTurn`, the Machine-wide turn this design replaced. B's In-write waits on the create lock.
+  - `the_machine_wide_turn_queues_an_in_write_behind_another_service_s_create`: `Broken::OneTurn`, the Machine-wide turn this design replaced. B's In-write waits on the create slots.
   - `a_key_change_waits_out_the_create_under_way`: `Broken::KeysWithoutCreates`. The key change passes a create already admitted, which runs Docker's create for the removed caller.
-  - `every_claim_is_taken_in_order`: `Broken::KeysGateFirst`. The key change holds the gate and waits for the create lock, which work that runs alone holds while it waits for the gate.
+  - `every_claim_is_taken_in_order`: `Broken::KeysGateFirst`. The key change holds the gate and waits for the create slots, which work that runs alone holds while it waits for the gate.
   - `the_replacement_is_recorded_in_the_spec_s_own_write`: `Broken::RecordReadBeforeCreate`, where A0's rotation is read before Docker's create. A0 goes Out during the create and the record is still written.
   - `a_rotation_turn_needs_its_service_s_claim`: `Broken::NoServiceTurn` drops B's claim and the compare-and-set. B1's stop checks Pending, the In-write lands, and the stop stops a copy that is In.
 

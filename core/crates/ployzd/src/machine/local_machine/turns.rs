@@ -1,5 +1,5 @@
 //! Machine admission, taken only here. Each piece of work takes the claims
-//! [`ployz_decide::order::Work`] gives it, in that order: the create lock, then its
+//! [`ployz_decide::order::Work`] gives it, in that order: the create slots, then its
 //! Service's claim, then the access gate (the admission lock), shared for effects and
 //! exclusive for work that runs alone, then the installation guard that keeps an upgrade
 //! or `ployzd install` out. The switch, when work takes it, comes before all of them, as
@@ -7,10 +7,10 @@
 //!
 //! A rotation write, start, stop or removal holds only its own Service's claim and the
 //! gate shared, so it waits on its own Service's work and on work that runs alone, never
-//! on another Service's Docker create. Creates run one at a time under the create lock,
-//! and take their Service's claim and the gate only for the start that follows. Work that
-//! runs alone takes the create lock first, so it waits out the create under way without
-//! holding the gate, and every effect queued behind it still runs.
+//! on another Service's Docker create. Creates run a few at a time, each in one create
+//! slot, and take their Service's claim and the gate only for the start that follows. Work
+//! that runs alone takes every create slot first, so it waits out the creates under way
+//! without holding the gate, and every effect queued behind it still runs.
 //!
 //! Admitted work is detached from its RPC: a caller that stops waiting does not abandon
 //! it halfway, and the task holds its claims until the work ends. Work run through
@@ -20,7 +20,7 @@
 //!
 //! Each piece of admitted work checks the caller's access once its claims are taken,
 //! against the keys as they stand, and acts at the scope that check found: removing a key
-//! takes the switch, the create lock and the gate exclusive, so a caller removed while its
+//! takes the switch, every create slot and the gate exclusive, so a caller removed while its
 //! work waited is refused before any effect, and one that lost only its Device slot acts
 //! as an Operator.
 
@@ -213,7 +213,7 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
-    /// Run a create of a copy of `service` under the create lock, one at a time. The work
+    /// Run a create of a copy of `service` in one create slot, beside a few others. The work
     /// takes `service`'s claim and the gate for its start through
     /// [`Admission::service_turn`].
     pub(super) async fn finish_create<T, F, Fut>(
@@ -316,7 +316,8 @@ impl LocalMachine {
         for claim in claims {
             held.push(match claim {
                 Claim::Switch => Box::new(self.take_switch().await),
-                Claim::Creates => Box::new(self.owner.claims().creates().await),
+                Claim::Creates(Side::Shared) => Box::new(self.owner.claims().create_slot().await),
+                Claim::Creates(Side::Exclusive) => Box::new(self.owner.claims().creates().await),
                 Claim::Service(service, Side::Shared) => {
                     Box::new(self.owner.claims().service(&service).read_owned().await)
                 }

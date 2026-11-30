@@ -1,11 +1,11 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File, OpenOptions},
     io::Write as _,
     os::unix::fs::{self as unix_fs, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
+    sync::{Arc, Weak},
 };
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -135,7 +135,7 @@ impl KeptRow {
 
 /// The namespace, kind and creation key a keyed create reserved. A container-level
 /// restore keeps a Container's labels and so its slot, but mints a new Docker ID.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct CreationSlot(String);
 
 impl CreationSlot {
@@ -156,6 +156,16 @@ pub struct MachineSpecStore {
     /// The materialized config files a create mounts before its spec names them, each
     /// with how many creates pin it. Config GC holds this across its read and its deletes.
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
+    /// The Docker Volumes a create mounts, each with how many creates pin it, from before
+    /// its Volumes are ensured until its spec, which names them, is written.
+    volume_pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
+    /// Each creation slot a create holds, so a second create of the slot and a read of
+    /// it wait for that create to end. A slot's lock lives while someone holds or waits for it.
+    slots: Arc<std::sync::Mutex<BTreeMap<CreationSlot, Weak<Mutex<()>>>>>,
+    /// The slots whose create is between Docker's create and its spec's write, which it
+    /// makes without the config lock. Entered and left only under the config lock, so a
+    /// reader under it never takes such a Container for one a crash left half made.
+    in_docker: Arc<std::sync::Mutex<BTreeSet<CreationSlot>>>,
     /// How many reads and writes under the floor lock have begun on a blocking thread.
     #[cfg(test)]
     floor_writes: watch::Sender<usize>,
@@ -180,6 +190,46 @@ pub struct FloorTurn<'a> {
     held: Arc<OwnedMutexGuard<()>>,
 }
 
+impl ConfigOperation<'_> {
+    /// Mark `slot`'s create as in Docker's create, which it makes after this lock is
+    /// released, until the returned mark drops: drop it only under this lock again.
+    pub(super) fn enter_docker(&mut self, slot: &CreationSlot) -> InDocker {
+        self.store
+            .in_docker
+            .lock()
+            .expect("slots are never poisoned")
+            .insert(slot.clone());
+        InDocker {
+            in_docker: Arc::clone(&self.store.in_docker),
+            slot: slot.clone(),
+        }
+    }
+
+    /// Whether `slot`'s create is between Docker's create and its spec's write.
+    pub(super) fn in_docker(&self, slot: &CreationSlot) -> bool {
+        self.store
+            .in_docker
+            .lock()
+            .expect("slots are never poisoned")
+            .contains(slot)
+    }
+}
+
+/// A slot whose create is in Docker's create, left when this drops.
+pub(super) struct InDocker {
+    in_docker: Arc<std::sync::Mutex<BTreeSet<CreationSlot>>>,
+    slot: CreationSlot,
+}
+
+impl Drop for InDocker {
+    fn drop(&mut self) {
+        self.in_docker
+            .lock()
+            .expect("slots are never poisoned")
+            .remove(&self.slot);
+    }
+}
+
 impl MachineSpecStore {
     /// The store's file name in the daemon's data directory.
     pub const FILE: &str = "machine.db";
@@ -195,6 +245,9 @@ impl MachineSpecStore {
             writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
+            volume_pins: Arc::default(),
+            slots: Arc::default(),
+            in_docker: Arc::default(),
             #[cfg(test)]
             floor_writes: watch::Sender::new(0),
             _open: Arc::new(std::sync::Mutex::new(open)),
@@ -481,6 +534,7 @@ impl MachineSpecStore {
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
+        let listed = self.settled(listed);
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let present = listed
@@ -607,21 +661,67 @@ impl MachineSpecStore {
 
     /// Pin the config files `spec` mounts until the returned pin drops, so no config GC
     /// deletes one a create materialized before its spec, which names them, is written.
-    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<ConfigPin, Error> {
+    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<Pin, Error> {
         let names = spec
             .config_graph()
             .mounts()
             .iter()
             .map(|mount| Ok(config_identity(spec.config_graph().config_for(mount), mount)?.0))
             .collect::<Result<Vec<_>, Error>>()?;
-        let mut pins = self.pins.lock().expect("config pins are never poisoned");
-        for name in &names {
-            *pins.entry(name.clone()).or_default() += 1;
+        Ok(Pin::take(&self.pins, names))
+    }
+
+    /// Pin the Docker Volumes `spec` mounts until the returned pin drops, so no kept-Volume
+    /// removal deletes one a create mounts before its spec, which names them, is written.
+    pub(super) fn pin_volumes(&self, spec: &ResolvedServiceSpec) -> Pin {
+        let names = spec
+            .volume_graph()
+            .volumes()
+            .iter()
+            .filter_map(|volume| volume.source.docker_volume_name())
+            .map(|name| name.as_str().to_owned())
+            .collect();
+        Pin::take(&self.volume_pins, names)
+    }
+
+    /// Whether a create in flight mounts `name`.
+    pub(super) fn volume_pinned(&self, name: &DockerVolumeName) -> bool {
+        self.volume_pins
+            .lock()
+            .expect("pins are never poisoned")
+            .contains_key(name.as_str())
+    }
+
+    /// `slot`'s lock, held by its create from before it reads the slot until its spec is
+    /// written or it gives up.
+    pub(super) async fn claim_slot(&self, slot: &CreationSlot) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut slots = self.slots.lock().expect("slot claims are never poisoned");
+            slots.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = slots.get(slot).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(Mutex::new(()));
+                slots.insert(slot.clone(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        lock.lock_owned().await
+    }
+
+    /// `listed` with no slot for a Container whose create is between Docker's create and
+    /// its spec's write, so its slot's records are neither taken nor moved yet.
+    fn settled(
+        &self,
+        mut listed: Vec<(ContainerId, Option<CreationSlot>)>,
+    ) -> Vec<(ContainerId, Option<CreationSlot>)> {
+        let in_docker = self.in_docker.lock().expect("slots are never poisoned");
+        for (_, slot) in &mut listed {
+            if slot.as_ref().is_some_and(|slot| in_docker.contains(slot)) {
+                *slot = None;
+            }
         }
-        Ok(ConfigPin {
-            pins: Arc::clone(&self.pins),
-            names,
-        })
+        listed
     }
 
     /// Record `rotation` for a copy whose rotation still reads `read`, and republish
@@ -821,6 +921,7 @@ impl ConfigOperation<'_> {
         &mut self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
+        let listed = self.store.settled(listed);
         self.store
             .write(move |connection| {
                 let mut restored = false;
@@ -840,6 +941,7 @@ impl ConfigOperation<'_> {
         &mut self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
+        let listed = self.store.settled(listed);
         self.store
             .write(move |connection| {
                 let mut moved = Vec::new();
@@ -1308,14 +1410,28 @@ impl SpecRow {
 }
 
 /// Config files mounted by the pin of a create whose spec isn't written yet.
-pub(super) struct ConfigPin {
+pub(super) struct Pin {
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
     names: Vec<String>,
 }
 
-impl Drop for ConfigPin {
+impl Pin {
+    fn take(pins: &Arc<std::sync::Mutex<BTreeMap<String, usize>>>, names: Vec<String>) -> Self {
+        let mut held = pins.lock().expect("pins are never poisoned");
+        for name in &names {
+            *held.entry(name.clone()).or_default() += 1;
+        }
+        drop(held);
+        Self {
+            pins: Arc::clone(pins),
+            names,
+        }
+    }
+}
+
+impl Drop for Pin {
     fn drop(&mut self) {
-        let mut pins = self.pins.lock().expect("config pins are never poisoned");
+        let mut pins = self.pins.lock().expect("pins are never poisoned");
         for name in &self.names {
             if let Some(count) = pins.get_mut(name) {
                 *count -= 1;

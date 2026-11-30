@@ -273,14 +273,14 @@ impl RecordOwner {
         Arc::clone(&self.shared.installed_work)
     }
 
-    /// The create lock and the Service claims, which admitted work takes before the
+    /// The create and stop slots and the Service claims, which admitted work takes before the
     /// admission lock.
     #[must_use]
     pub(crate) fn claims(&self) -> &super::local_machine::Claims {
         &self.shared.claims
     }
 
-    /// What a key change holds while it writes the keys: the create lock and the admission
+    /// What a key change holds while it writes the keys: every create slot and the admission
     /// lock exclusive, so work queued behind it checks the keys it leaves.
     #[cfg(test)]
     pub(crate) async fn key_change_for_test(&self) -> impl Sized {
