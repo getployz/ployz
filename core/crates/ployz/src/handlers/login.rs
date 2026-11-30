@@ -24,8 +24,7 @@ pub(super) fn login_command(command: Command) -> Command {
         ))
         .arg(
             crate::cli::cloud_url()
-                .help("Cloud to sign in to [default: the pending or signed-in Cloud, else ployz.dev]")
-                .conflicts_with("agent"),
+                .help("Cloud to sign in to [default: the pending or signed-in Cloud, else ployz.dev]"),
         )
         .arg(
             switch("wait", None)
