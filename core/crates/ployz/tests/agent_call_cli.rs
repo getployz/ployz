@@ -293,7 +293,6 @@ fn no_output_repeats_a_credential_typed_where_it_does_not_parse() {
             vec![
                 ("PLOYZ_PROJECT", "SENTINEL".to_owned()),
                 ("PLOYZ_ENV", "SENTINEL".to_owned()),
-                ("PLOYZ_AUTO_CONFIRM", "SENTINEL".to_owned()),
             ],
         ),
         (

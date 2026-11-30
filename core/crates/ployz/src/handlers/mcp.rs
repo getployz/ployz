@@ -556,7 +556,7 @@ impl Server {
             Via::Agent,
             tool,
             Value::Object(input),
-            key.as_str(),
+            crate::cloud::http::Carried::key(key.as_str()),
         );
         let until = Instant::now() + self.deadline;
         let (ran, revision) = match raced(context, until, run).await? {

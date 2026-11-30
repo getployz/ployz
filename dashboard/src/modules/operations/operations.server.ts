@@ -225,9 +225,9 @@ export const runVolume = (
   Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_OPERATIONS[input.kind].requires, environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
-    // A restore drops the writes since its copy's last sync and asks no one, so an agent's waits for a person.
-    const restore = input.kind === "restore" && caller.via !== "cli" && planned.guard !== null
-      ? { ...planned.guard, asksAgents: true, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
+    // A restore drops the writes since its copy's last sync though it deletes nothing, so it asks a person too.
+    const restore = input.kind === "restore" && planned.guard !== null
+      ? { ...planned.guard, alwaysAsks: true, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
       : null;
     const asked = (yield* guardedVolume(caller, planned)) ?? restore;
     if (asked !== null) {

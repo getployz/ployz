@@ -165,7 +165,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (no terminal, `CI`, `PLOYZ_NO_PROMPT=1`, or a coding agent) refuses with exit code 2, naming which,
+  can't prompt (no terminal, `CI`, or a coding agent) refuses with exit code 2, naming which,
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -319,8 +319,8 @@ Approved.
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it or
-`PLOYZ_NO_PROMPT=1` is set, it returns the link at once and exits 4, and `--json` also gives the
+stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it, it
+returns the link at once and exits 4, and `--json` also gives the
 `proposal_id`. A denied deploy, or one nobody approved in time, exits 4. An upload from `ployz up` is kept for a day, so approving it after that deploys
 nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
@@ -452,7 +452,7 @@ A command prints its result on stdout and everything else on stderr: progress, w
 `next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
-`--json` and `--why`, plus what the retry adds, such as `--confirm` or `--yes`. Flags that
+`--json` and `--why`, plus what the retry adds, such as `--yes`. Flags that
 pick where a command runs, `--context`, `--connect`, `--project` and `--env`, are spelled out
 even when they came from a variable. A retry repeats a value you typed only when it reads as what
 the argument takes, such as a name, a number, a choice, an image, a file on this computer or a
@@ -640,7 +640,7 @@ Scripts can tell failures apart by exit code:
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old container running or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
-| 4 | It needs a yes nobody gave: a question with no terminal to ask in, such as a missing `--confirm` or `--yes`, or an approval link nobody approved yet. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
+| 4 | It needs a yes nobody gave: a question with no terminal to ask in, such as a missing `--yes`, or an approval link nobody approved yet. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
@@ -673,17 +673,17 @@ landed, such as `ployz diff` or, for a deploy, `ployz deployment ls`. Check ther
 run it again. With `--json` the error's `details` says `"writes": "unknown"`. When Cloud
 can't be reached at all, the error says `Could not reach Cloud` and nothing changed.
 
-A command that deletes something, such as `ployz project rm shop`, shows what goes and asks you
-to type its name. Anything else, or Ctrl-C, cancels. Without a terminal, in CI, with
-`--json`, or when nobody is there to answer it never asks: it exits 4 and prints the command to run instead, which passes the name
-with `--confirm`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
+A command that deletes something, such as `ployz project rm shop`, shows what goes and asks
+`Remove Project shop? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
+terminal, in CI, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
+prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
 a name or the storage choice in `ployz server add`, exit 2 and name the flag or argument that chooses. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
 
 Ployz reviews a `ployz env rm` or `ployz project rm` before it runs when it takes a deployed
-service or volume off your servers. The name you confirm with binds that review: the command says
+service or volume off your servers. Your yes binds that review: the command says
 what goes, such as `Removing shop/qa removes Service web.`, and removes it at the version it
 reviewed. To bind a version yourself, pass `--expect-version`: the removal refuses if anything
 changed since, and names the version it reviewed now. The version binds only a removal that Ployz
@@ -709,13 +709,13 @@ stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
 
 ### When nobody is there to answer
 
-When a coding agent runs `ployz`, or `PLOYZ_NO_PROMPT=1` is set, nothing prompts and nothing waits
-for a person, even under a terminal: Ployz runs as it does in CI. A yes-or-no question exits 4 with the
+When a coding agent runs `ployz`, nothing prompts and nothing waits for a person, even under a
+terminal: Ployz runs as it does in CI. A yes-or-no question exits 4 with the
 command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
-`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Set `PLOYZ_NO_PROMPT=1` for any
-other unattended run. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
+`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Any other run without a
+terminal never prompts either. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.
 
@@ -783,10 +783,9 @@ build as failed. If the runner stops reporting, unfinished rows read `unknown`. 
 failed rows keep their recorded outcomes.
 
 `ployz deployment redeploy`, `start` and `cancel` do what the buttons on a deployment's page do.
-Before a rollback, `ployz deployment redeploy 4` asks in a terminal; outside one, or with `--json`,
-it needs `--yes`. A redeploy Ployz Cloud sends to a person takes `--approve link` and `--no-wait`, as
-[`deploy` does](#wait-for-a-persons-yes). A rollback that deletes volume data also needs `--accept-volume-loss <volume>`
-and the `--expect-version` it prints.
+Before a rollback, `ployz deployment redeploy 4` asks in a terminal; outside one, it needs `--yes`. A redeploy Ployz Cloud sends to a person takes `--approve link` and `--no-wait`, as
+[`deploy` does](#wait-for-a-persons-yes). A rollback that deletes volume data lists those volumes
+and asks `Delete the data of postgres-data? [y/N]`; `--yes` answers that too.
 
 `ployz history` lists the environment's saved versions with when and by whom each was saved, the
 settings it changed and its message; the live one says `(live)`.
@@ -796,12 +795,10 @@ would overwrite draft changes refuses, names those fields and gives the same com
 set, and `--json` carries them as `not_set`. The agent's `history` tool does the same by revision
 number; one that would overwrite draft changes refuses and names them first.
 
-When a deploy would delete a volume's data, `ployz deploy` and `ployz deploy --skip-deploy` stop
-and print the command to run instead. It names each volume that loses data, like
-`ployz deploy --skip-deploy --accept-volume-loss postgres-data --expect-version …`. Run it only if
-you mean it. If the environment changed since, the command refuses and prints it again at the new
-version. When the new version deletes only volumes you already accepted, that command names them
-and goes through in one step. Otherwise it leaves them out: run it to see what the new version
-deletes, and accept that from the command it prints then. If Ployz can't check your servers for that data and you passed `--connect`, the
+When a deploy would delete a volume's data, `ployz deploy` and `ployz deploy --skip-deploy` show
+what goes and ask once, like `Delete the data of postgres-data? [y/N]`. Your yes holds for the
+version it showed. If the environment changes before the deploy runs and it would now delete
+something else, it asks again with `What this deletes changed since your yes.` Without a terminal,
+pass `--yes`. If Ployz can't check your servers for that data and you passed `--connect`, the
 refusal names the address you gave when Ployz doesn't know which server that is. With `--json`,
 the error's `cause` lists it.

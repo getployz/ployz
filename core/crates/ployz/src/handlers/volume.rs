@@ -2,7 +2,7 @@
 //! is staged in Working State until a Deploy ships it. Mount one into a Service with
 //! `volume add --mount` or `set SERVICE.mounts.VOLUME=/PATH`; `unset` detaches it and
 //! keeps its data. Only a Deploy of a removed, deployed Volume deletes data, and it
-//! asks for `--accept-volume-loss NAME`.
+//! asks a person first.
 //!
 //! Mirror, Sync and Mirror removal are Volume runs in Ployz Cloud; see [`run`].
 
@@ -53,7 +53,6 @@ pub(super) fn set_command(command: Command) -> Command {
     .arg(positional("volume", true).help("Volume name"))
     .arg(shared_writes_flag())
     .arg(run::wait_flag().conflicts_with_all(["docker", "shared-writes"]))
-    .arg(crate::cli::approval().conflicts_with_all(["docker", "shared-writes"]))
     .group(
         clap::ArgGroup::new("volume-change")
             .args(["size", "docker", "shared-writes"])

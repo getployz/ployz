@@ -732,8 +732,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         );
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr
-                .contains("! down is down. If it's gone: ployz server forget down --confirm dead"),
+            stderr.contains("! down is down. If it's gone: ployz server forget down"),
             "{args:?}: {stderr}"
         );
         assert!(!stderr.contains(&"b".repeat(32)), "{args:?}: {stderr}");

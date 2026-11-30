@@ -23,6 +23,9 @@ pub const REVISION_HEADER: &str = "x-ployz-manifest";
 pub const VIA_HEADER: &str = "x-ployz-via";
 /// The request header that lets Cloud answer a retried call once.
 pub const REQUEST_KEY_HEADER: &str = "x-ployz-request-key";
+/// The request header a person's own `ployz` resends a call with once Cloud asked: the
+/// digest of the plan they said yes to.
+pub const APPROVAL_HEADER: &str = "x-ployz-approval";
 /// The request header that names a detected coding agent, for telemetry only.
 pub const AGENT_HEADER: &str = "x-ployz-agent";
 /// The reply header that carries Cloud's machine-readable code for a refusal.

@@ -175,8 +175,35 @@ pub(super) async fn config_store<T: DeserializeOwned>(
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<T, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body).await?;
+    let reply = config_exchange(credential, via, operation, body, http::Carried::default()).await?;
     stored(credential, reply.status, &reply.body)
+}
+
+/// Apply `command` carrying `approval`, the digest of what a person said yes to when
+/// Cloud asked them.
+///
+/// # Errors
+///
+/// As [`config_store`].
+pub(crate) async fn write_approved<C: Tell>(
+    credential: &Credential,
+    command: &C,
+    approval: Option<&str>,
+) -> Result<C::Written, StoreCallError> {
+    let carried = http::Carried {
+        key: None,
+        approval,
+    };
+    let reply = config_exchange(
+        credential,
+        Via::Cli,
+        Operation::Write,
+        &command.to_command(),
+        carried,
+    )
+    .await?;
+    let written: Written = stored(credential, reply.status, &reply.body)?;
+    C::written(written).map_err(StoreCallError::Refused)
 }
 
 /// [`config_store`] on a route a Cloud may predate: `None` when this Cloud has no
@@ -192,7 +219,7 @@ pub(super) async fn config_store_if_routed<T: DeserializeOwned>(
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<Option<T>, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body).await?;
+    let reply = config_exchange(credential, via, operation, body, http::Carried::default()).await?;
     let unrouted = reply.status == StatusCode::NOT_FOUND
         && refusal(&reply.body).is_none()
         && crate::cloud::reply::public_error(&reply.body)
@@ -210,13 +237,14 @@ async fn config_exchange(
     via: Via,
     operation: Operation,
     body: &impl Serialize,
+    carried: http::Carried<'_>,
 ) -> Result<Reply, StoreCallError> {
     let body = serde_json::to_value(body).map_err(|error| LoginError::Reply(error.to_string()))?;
     if matches!(operation, Operation::Write) {
         refuse_unsealed_logins(&body)?;
     }
     let url = format!("{}/api/config/{}", credential.cloud(), operation.path());
-    let request = http::keyed_request(credential, via, Method::POST, &url, &body, None)?;
+    let request = http::keyed_request(credential, via, Method::POST, &url, &body, carried)?;
     Ok(http::exchange(credential.cloud(), request, operation.effect()).await?)
 }
 

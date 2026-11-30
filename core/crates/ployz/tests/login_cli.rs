@@ -531,10 +531,7 @@ fn org_rm_removes_the_acting_organization_by_its_id_then_moves_the_device() {
     let (_dir, config) = signed_in(routes.clone());
     routes.lock().unwrap().clear();
 
-    let removed = ployz(
-        &config,
-        &["org", "rm", "acme", "--confirm", "acme", "--json"],
-    );
+    let removed = ployz(&config, &["org", "rm", "acme", "--yes", "--json"]);
 
     assert!(
         removed.status.success(),
@@ -564,15 +561,12 @@ fn org_rm_of_another_organization_refuses_before_cloud_removes_anything() {
     let routes = Arc::new(Mutex::new(Vec::new()));
     let (_dir, config) = signed_in(routes.clone());
 
-    let refused = ployz(&config, &["org", "rm", "dev", "--confirm", "dev", "--json"]);
+    let refused = ployz(&config, &["org", "rm", "dev", "--yes", "--json"]);
 
     assert_eq!(refused.status.code(), Some(2));
     let refused = json_of(&refused);
     assert_eq!(refused.pointer("/error/code").unwrap(), "invalid_argument");
-    let unknown = json_of(&ployz(
-        &config,
-        &["org", "rm", "nosuch", "--confirm", "nosuch", "--json"],
-    ));
+    let unknown = json_of(&ployz(&config, &["org", "rm", "nosuch", "--yes", "--json"]));
     assert_eq!(
         unknown.pointer("/error/message").unwrap(),
         "no Organization nosuch of yours"

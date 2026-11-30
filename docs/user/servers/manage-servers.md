@@ -207,7 +207,7 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. `ployz server forget --confirm ORG` drops this computer's pin with the cluster, and the
+computer. `ployz server forget` with no server named drops this computer's pin with the cluster, and the
 next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
 example because you started a new cluster from another computer, run `pin` again. Over
 `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
@@ -371,7 +371,7 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
 These need no signature, from the dashboard or the CLI: restarting, stopping and starting a
 service that already runs, deleting a service, a volume or an environment, removing or
 forgetting a server, upgrading along a Release Channel, and mirroring, syncing, restoring or
-resizing a volume. Each still asks what it asked before: a typed name, a yes, or, in a
+resizing a volume. Each still asks what it asked before: a yes, or, in a
 [Protected Environment](../environments/environments.md), an owner or admin.
 
 `ployz volume move` needs no signature either, unless the volume's service runs in a region and
@@ -1029,7 +1029,7 @@ run there, **Remove server** says how many, next to a **Drain** button. If only 
 drain left for their data on the server are left, it names them. It also names services
 no project owns, which draining leaves. `ployz server rm`
 warns about services a drain could still move off it and, while it still asks you to confirm,
-prints the drain command. With `--confirm` it doesn't ask, so it keeps the warning but leaves out
+prints the drain command. With `--yes` it doesn't ask, so it keeps the warning but leaves out
 the drain command. The warning leaves out what a drain won't move: services with a volume or bind
 mount on the server, global services, and Ployz's own web server. On your last server it skips that
 warning. After the removal it warns which replicated services now run no replicas, because all of
@@ -1049,10 +1049,9 @@ server answered and none showed a replica of it. If a server didn't answer, the 
 only as `under_replicated`. `ployz status` keeps naming a service with no replicas until a deploy
 starts one; see
 [Status says a service runs no copies](../troubleshooting/deployments.md#status-says-a-service-runs-no-copies).
-Without a terminal, the first `ployz server rm` refusal names the Volumes requiring loss
-acceptance before it gives the command to confirm. If the Server has none (builder-cache Volumes
-don't count), drop `--accept-volume-loss`; supplying it still exits 2. An empty Server name also exits 2 and asks you
-to name a Server.
+`ployz server rm` lists the volumes only that server holds (builder-cache volumes don't count),
+then asks `Remove Server web-2? [y/N]`. Without a terminal, pass `--yes`; otherwise it changes
+nothing and exits 4. An empty server name exits 2 and asks you to name a server.
 
 Ployz's build cache isn't one of the volumes you confirm losing.
 Your next deploy replaces the replicas that ran on that server on your other servers, except for
@@ -1087,7 +1086,7 @@ you remove it.
 
 There is one way to take a server out while others remain: another server forgets it, so it's
 never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
-(see [What needs an approved device](#what-needs-an-approved-device)), and confirming with `--confirm` is your yes. The
+(see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud, and confirming the
 dialog is your yes. Either way it takes seconds. If none of the other servers answers Ployz Cloud,
 the dashboard's removal fails, names them and changes nothing: bring one back online, or forget the
@@ -1107,8 +1106,7 @@ While Ployz Cloud removes a last server, Ctrl-C stops following the removal but 
 it keeps running in Ployz Cloud. If it fails, `ployz server rm` and the **Remove** dialog show the
 failure. Check `ployz server ls`: if the server is still listed, remove it again. `ployz server rm`
 and `ployz server forget` say why after 30 seconds, then print a line each minute. They stop
-following after 20 minutes, or after one minute when a coding agent runs them or
-`PLOYZ_NO_PROMPT=1` is set, and say the removal keeps running in Ployz Cloud.
+following after 20 minutes, or after one minute when a coding agent runs them, and say the removal keeps running in Ployz Cloud.
 
 Ployz stays installed on a removed server, and its containers keep running. To stop them and remove
 Ployz itself, run `sudo ployz-uninstall` on the server. Docker, your images and your volume data
@@ -1125,22 +1123,21 @@ When the server is offline, its page shows **Forget web-2** under **Danger**. Cl
 server**, type its name, then click **Forget**.
 
 The dashboard offers **Forget server** only while the server shows as offline. When it still
-shows as up but doesn't answer within 10 seconds, forget it from the CLI and type `dead` to
-confirm:
+shows as up but doesn't answer within 10 seconds, forget it from the CLI and say yes:
 
 ```sh
-ployz server forget web-2 --confirm dead
+ployz server forget web-2
 ```
 
 What Ployz Cloud shows before you say yes names the server and each volume whose only copy is on
 it, as those are lost with it. A volume with a mirror or a writer on another server isn't listed.
-Without Ployz Cloud, `--accept-volume-loss` names those volumes, as with `ployz server rm`.
+Without Ployz Cloud, `ployz` lists them itself, as `ployz server rm` does.
 
 Once you say yes, forgetting a server that doesn't answer takes seconds, whether it shows as
 offline or still up. `ployz server forget` says `Forgot Server web-2.` once it's done.
 
-`ployz server rm` on a server that doesn't answer stops before it changes anything and asks you to
-type `dead`. When Ployz Cloud itself doesn't answer, it says to run `ployz server rm` again instead.
+`ployz server rm` on a server that doesn't answer says it can't list the volumes only that server
+holds, then asks yes or no. When Ployz Cloud itself doesn't answer, it says to run `ployz server rm` again instead.
 
 When it is your only server, Ployz Cloud forgets it as it [forgets servers you
 deleted](#forget-servers-you-deleted). When none of several servers answers, forget them all that
@@ -1160,8 +1157,7 @@ of a volume.
 
 Before Ployz 0.3.11, that refused plain `ployz server add` still put the forgotten server back on
 your list, under its old id, and a second add leaves two servers with the same name. To clear it,
-forget the old one by its id, `ployz server forget <old id>`, with the `--confirm` value the command
-asks for: `dead` once the server is down, or its name while it still runs. From 0.3.11 the refused
+forget the old one by its id, `ployz server forget <old id>`. From 0.3.11 the refused
 add changes nothing, as long as every server you have left runs 0.3.11 or later.
 
 The server you add back must run Ployz 0.3.10 or later. Update `ployz` on your computer first, then
@@ -1191,7 +1187,7 @@ sudo systemctl stop ployz.socket ployz
 Then, from your computer:
 
 ```sh
-ployz server forget web-2 --confirm dead
+ployz server forget web-2
 ```
 
 The forget can take about 10 minutes and still end with
@@ -1212,7 +1208,7 @@ type its name and confirm. That deletes its containers and its volumes, data inc
 server.
 
 From the CLI, `ployz server clean` lists the same, and
-`ployz server clean --namespace my-app-staging --confirm my-app-staging` removes one. It asks yes
+`ployz server clean --namespace my-app-staging` removes one. It asks yes
 or no before it stops services or deletes volume data (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)), and
 works only when you're signed in, without `--context` or `--connect`, because only Ployz Cloud

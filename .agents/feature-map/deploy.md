@@ -148,7 +148,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-17 Ship a new image without a terminal
 - **Surface:** CLI
-- **Reach:** `ployz deploy web --image web=ghcr.io/acme/web:1.5 --yes` (or `PLOYZ_AUTO_CONFIRM=1`); repeat with another staged change such as `api.startCommand`
+- **Reach:** `ployz deploy web --image web=ghcr.io/acme/web:1.5 --yes`; repeat with another staged change such as `api.startCommand`
 - **Proof:** prints what it signs, deploys, and `ployz get web.image` shows the new image; with the extra change it stops with `error: api has a staged change at api.startCommand that no person approved. … Nothing signed or deployed.` and `next: ployz deploy api`
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server --cloud
@@ -355,8 +355,8 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-40 Roll back to an older deployment
 - **Surface:** dashboard
-- **Reach:** **Redeploy** on #4 when #5 and #6 ran → **Roll back to #4**; CLI `ployz deployment redeploy 4 --yes` (plus `--accept-volume-loss <vol> --expect-version <v>` when it deletes data)
-- **Proof:** the dialog names **Undoes #5 and #6**; services added after #4 stop and come back as staged changes; the CLI refuses outside a terminal without `--yes` (`confirmation_required`) and prints the accept command for data loss; a rule-built service rolls back while the rule's approval stands
+- **Reach:** **Redeploy** on #4 when #5 and #6 ran → **Roll back to #4**; CLI `ployz deployment redeploy 4` (answer y, or `--yes`, also when it deletes data)
+- **Proof:** the dialog names **Undoes #5 and #6**; services added after #4 stop and come back as staged changes; the CLI refuses outside a terminal without `--yes` (`confirmation_required`) and asks `Delete the data of <vol>? [y/N]` for data loss; a rule-built service rolls back while the rule's approval stands
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-server --cloud
 - **Compat:** Cloud→Server: a pre-signing deployment's rollback runs the images Cloud kept and signs only versions a device signed since
@@ -382,8 +382,8 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-43 Confirm a deploy that deletes data
 - **Surface:** dashboard
-- **Reach:** delete a volume, **Deploy** → **Deletes data** → type `shop/production`; also **Save only** (**Next deploy deletes data**); CLI `ployz deploy` then the printed `ployz deploy --accept-volume-loss pgdata --expect-version …`
-- **Proof:** the dialog lists the volume; after confirming the dataset is gone (`zfs list`); a confirmed Save lets the next deploy, or a push, delete without asking; the CLI refuses and prints the exact command; a powered-off holder makes it refuse naming the Server and delete nothing
+- **Reach:** delete a volume, **Deploy** → **Deletes data** → type `shop/production`; also **Save only** (**Next deploy deletes data**); CLI `ployz deploy` (answer y at `Delete the data of pgdata? [y/N]`); again without a terminal, then with `--yes`
+- **Proof:** the dialog lists the volume; after confirming the dataset is gone (`zfs list`); a confirmed Save lets the next deploy, or a push, delete without asking; the CLI without a terminal exits 4 naming the command with `--yes`; a powered-off holder makes it refuse naming the Server and delete nothing
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2; verify-removal-marks
 - **Compat:** none

@@ -35,13 +35,13 @@ pub(crate) use org::{
     use_organization,
 };
 pub(crate) use reply::{SIGN_IN_PAST_TOKEN, StoreCallError, refusal, refusal_of};
-#[cfg(test)]
-pub(crate) use servers::Reach;
 pub(crate) use servers::{
     ForgetCheck, ObservedServer, Release, ServerAccess, ServersForgotten, check_forget_servers,
     entry_access, follow_removal, forget_servers, server_access, start_forget, start_removal,
 };
-pub(crate) use store::{LOCAL_ORGANIZATION, StoreClient, local_mode, sealing, upload};
+pub(crate) use store::{
+    LOCAL_ORGANIZATION, StoreClient, local_mode, sealing, upload, write_approved,
+};
 #[cfg(test)]
 use store::{Operation, config_store, config_store_if_routed};
 pub(crate) use token::{

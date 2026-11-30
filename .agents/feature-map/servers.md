@@ -185,7 +185,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-21 See every server and its status
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~/servers`; CLI `ployz server ls [--json]`
-- **Proof:** a row per Server with services (three names then **+N**, or **No services**), region (**Default** until set) and a status word (**Online**, **Building**, **Offline**, **Unknown**, **Upgrading**, **Upgrade failed**, **Docker only**); CPU and memory meters only with metrics on (External: ClickHouse); **Fleet** counts online/building/offline/unknown and upgrades due; `server ls` shows REGION and status `up`/`down`; a Server that never joined reads down with no version and names `ployz server forget <id> --confirm dead`
+- **Proof:** a row per Server with services (three names then **+N**, or **No services**), region (**Default** until set) and a status word (**Online**, **Building**, **Offline**, **Unknown**, **Upgrading**, **Upgrade failed**, **Docker only**); CPU and memory meters only with metrics on (External: ClickHouse); **Fleet** counts online/building/offline/unknown and upgrades due; `server ls` shows REGION and status `up`/`down`; a Server that never joined reads down with no version and names `ployz server forget <id>`
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud (CLI also Standalone)
 - **Drive:** verify-dashboard SERVERS=2
 - **Compat:** Cloud→Server: 0.3 Servers show no metric history in main Cloud (PLOY-12)
@@ -490,8 +490,8 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-55 Remove a server from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz server rm web-2 [--confirm web-2] [--accept-volume-loss <name>] [--json]`; MCP `server_remove` is SRV-76
-- **Proof:** warns which Services a drain could still move and prints the drain command; after removal warns of Services with no replicas and prints `ployz deploy`; the Server is never reached and keeps running its containers, and for the last Server `still_running` is true; `--json` lists `under_replicated`, `no_copies`, `cloud_kept`; outside a terminal without `--confirm` fails `confirmation_required` naming the volumes only that Server holds; a Server that doesn't answer needs `--confirm dead`; only from an approved device or over SSH; through Cloud it asks yes/no first; `ployz ps` meanwhile warns `machine-2 was removed while this ran; its rows are missing.` and exits 3
+- **Reach:** `ployz server rm web-2 [--yes] [--json]`; MCP `server_remove` is SRV-76
+- **Proof:** warns which Services a drain could still move and prints the drain command; after removal warns of Services with no replicas and prints `ployz deploy`; the Server is never reached and keeps running its containers, and for the last Server `still_running` is true; `--json` lists `under_replicated`, `no_copies`, `cloud_kept`; it lists the volumes only that Server holds and asks `Remove Server web-2? [y/N]`; outside a terminal without `--yes` it fails `confirmation_required` (exit 4); with `--yes` it skips the drain command; a Server that doesn't answer says it can't list its volumes and asks the same; only from an approved device or over SSH; through Cloud it asks yes/no first; `ployz ps` meanwhile warns `machine-2 was removed while this ran; its rows are missing.` and exits 3
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone) and local Cloud
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** CLI→daemon, CLI→Cloud: removal through a Server older than 0.3.4 names the Server's ID instead
@@ -508,8 +508,8 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-57 Forget a dead server from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz server forget web-2 --confirm dead [--json]`; also MCP `server_forget`
-- **Proof:** prints `Forgot Server web-2.`; offline or up-but-silent takes seconds; a Server that answers is forgotten too, its sole-copy Volumes confirmed with `--accept-volume-loss`; `--confirm not-this` on a silent Server asks for `dead`
+- **Reach:** `ployz server forget web-2 [--yes] [--json]`; also MCP `server_forget`
+- **Proof:** prints `Forgot Server web-2.`; offline or up-but-silent takes seconds; a Server that answers is forgotten too, after listing its sole-copy Volumes and asking yes or no; without a terminal or `--yes` it exits 4
 - **Needs:** 2 Machines (one powered off, or management ports dropped per verify-server "Running but unreachable to forget") · Volumes: Managed (ZFS) · Cloud: local Cloud and Standalone
 - **Drive:** verify-server; verify-member-removal
 - **Compat:** CLI→Cloud, Server↔Server: a forgotten Server on 0.3.9 or earlier can put itself back on the list
@@ -535,7 +535,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-60 Forget every server after deleting them at the provider
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/settings` → **Danger** → **Forget servers** → type the slug (or **Forget them and start over.** on the Servers page); CLI `ployz server forget --confirm <slug>`
+- **Reach:** `/cloud/ada/~/settings` → **Danger** → **Forget servers** → type the slug (or **Forget them and start over.** on the Servers page); CLI `ployz server forget` (answer y, or `--yes`)
 - **Proof:** lists Servers and Volumes; refuses while any Server answers; afterwards the Servers page shows the first-run card, earlier `ployz server add` lines stop working (tokens deleted), projects and history stay; the next Server added gets Environments deployed to it; disabled for members
 - **Needs:** 1–2 Machines (stopped with `systemctl stop ployz.socket ployz` or powered off) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 plus verify-server
@@ -562,7 +562,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-63 Clean up leftovers of a deleted environment
 - **Surface:** dashboard
-- **Reach:** server page → **Running here** → **Namespaces no Project owns** → **Remove** → type name; CLI `ployz server clean` then `ployz server clean --namespace my-app-staging --confirm my-app-staging`; also MCP `server_clean`
+- **Reach:** server page → **Running here** → **Namespaces no Project owns** → **Remove** → type name; CLI `ployz server clean` then `ployz server clean --namespace my-app-staging` (answer y, or `--yes`); also MCP `server_clean`
 - **Proof:** the leftover shows **Not in any Project**; after Remove its containers and volumes are gone from every Server (`docker ps -a`, `zfs list`); the CLI asks yes/no and refuses with `--context` or `--connect`
 - **Needs:** 1–2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
@@ -662,7 +662,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-74 Retry a failed add, and see servers that never joined
 - **Surface:** CLI
 - **Reach:** interrupt `ployz server add root@HOST` after Cloud took the Server (e.g. kill during daemon install), rerun with other `--storage`; or use a token on a host that never joins, then `ployz server add` another
-- **Proof:** the retry finishes the same Server with the same address; the next add finishes without waiting on web-3, which `ployz server ls` shows down with no version, and `ployz server forget <id> --confirm dead` removes it; after `server forget` the retry is refused naming `--reset` and a new token
+- **Proof:** the retry finishes the same Server with the same address; the next add finishes without waiting on web-3, which `ployz server ls` shows down with no version, and `ployz server forget <id>` removes it; after `server forget` the retry is refused naming `--reset` and a new token
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud

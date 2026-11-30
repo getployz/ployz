@@ -7,18 +7,17 @@ use serde_json::json;
 use super::super::deploy;
 use super::super::store::{self, named_environment, project, store};
 use super::super::{Error, leaf_matches};
-use crate::handlers::shared::accepted::{accepted, take_off, unfinished};
+use crate::handlers::shared::accepted::{take_off, unfinished};
 
 /// Take an Environment off the Servers and keep everything else of it.
 pub(crate) fn shutdown(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let (name, at) = named_environment(matches, "name")?;
     let store = store(root)?;
-    let accept = accepted(matches)?;
     let again = store.again();
     let events = deploy::open_events(matches)?;
     let version = matches.get_one::<String>("expect-version").cloned();
-    let (view, ran) = take_off(matches, &store, &at, (&accept, version), events)?;
+    let (view, ran) = take_off(matches, &store, &at, version, events)?;
     if view.deployment.status != DeploymentStatus::Applied {
         return unfinished(matches, &view, ran, &again);
     }

@@ -10,28 +10,28 @@ use super::{
     credential::Credential,
     reply::{StoreCallError, answer, refusal, store_answer, stored},
 };
-use crate::cloud::http::{self, CALL_DEADLINE, Effect, Via};
+use crate::cloud::http::{self, CALL_DEADLINE, Carried, Effect, Via};
 use crate::cloud::login::LoginError;
 use crate::cloud::reply::{EndedCode, RunState};
 
-/// Start a durable Cloud run at `/api/cli/<path>` and return the run's id. One
-/// `request_key` for every send of one command starts at most one run.
+/// Start a durable Cloud run at `/api/cli/<path>` and return the run's id. One request
+/// key for every send of one command starts at most one run.
 ///
 /// # Errors
 ///
-/// Returns Cloud's refusal, or a Cloud failure.
+/// Returns Cloud's refusal, `approval_required` among them, or a Cloud failure.
 pub(crate) async fn start_run(
     credential: &Credential,
     method: Method,
     path: &str,
     body: &serde_json::Value,
-    request_key: Option<&str>,
+    carried: Carried<'_>,
 ) -> Result<String, StoreCallError> {
     #[derive(Deserialize)]
     struct Queued {
         id: String,
     }
-    let queued: Queued = keyed_answer(credential, method, path, body, request_key).await?;
+    let queued: Queued = keyed_answer(credential, method, path, body, carried).await?;
     Ok(queued.id)
 }
 
@@ -57,25 +57,29 @@ pub(crate) async fn agent_call<T: DeserializeOwned>(
         CloudCall::Act(_) => "agent/act",
     };
     let body = serde_json::to_value(call).expect("a Cloud call is JSON");
-    cli_answer(credential, Method::POST, path, &body).await
+    cli_answer(credential, Method::POST, path, &body, None).await
 }
 
-/// Cloud's answer to `/api/cli/<path>`.
+/// Cloud's answer to `/api/cli/<path>`, carrying `approval` once Cloud asked for one.
 ///
 /// # Errors
 ///
-/// Returns Cloud's refusal, or a Cloud failure.
+/// Returns Cloud's refusal, `approval_required` among them, or a Cloud failure.
 pub(crate) async fn cli_answer<T: DeserializeOwned>(
     credential: &Credential,
     method: Method,
     path: &str,
     body: &serde_json::Value,
+    approval: Option<&str>,
 ) -> Result<T, StoreCallError> {
-    keyed_answer(credential, method, path, body, None).await
+    let carried = Carried {
+        key: None,
+        approval,
+    };
+    keyed_answer(credential, method, path, body, carried).await
 }
 
-/// [`cli_answer`] with `x-ployz-request-key`, so a retried call of a Cloud
-/// command runs once.
+/// [`cli_answer`] with what it `carried`.
 ///
 /// # Errors
 ///
@@ -85,9 +89,9 @@ pub(crate) async fn keyed_answer<T: DeserializeOwned>(
     method: Method,
     path: &str,
     body: &serde_json::Value,
-    request_key: Option<&str>,
+    carried: Carried<'_>,
 ) -> Result<T, StoreCallError> {
-    keyed_reply(credential, Via::Cli, method, path, body, request_key)
+    keyed_reply(credential, Via::Cli, method, path, body, carried)
         .await
         .0
 }
@@ -100,11 +104,11 @@ pub(crate) async fn keyed_reply<T: DeserializeOwned>(
     method: Method,
     path: &str,
     body: &serde_json::Value,
-    request_key: Option<&str>,
+    carried: Carried<'_>,
 ) -> (Result<T, StoreCallError>, Option<String>) {
     let url = format!("{}/api/cli/{path}", credential.cloud());
     let sent = async {
-        let request = http::keyed_request(credential, via, method, &url, body, request_key)?;
+        let request = http::keyed_request(credential, via, method, &url, body, carried)?;
         http::dispatch(credential.cloud(), request, Effect::Read).await
     };
     let response = match sent.await {
@@ -125,8 +129,15 @@ pub(crate) async fn read_answer<T: DeserializeOwned>(
     body: &serde_json::Value,
 ) -> Result<T, StoreCallError> {
     let url = format!("{}/api/{path}", credential.cloud());
-    let response = http::keyed_request(credential, Via::Cli, Method::POST, &url, body, None)
-        .map_err(StoreCallError::from)?;
+    let response = http::keyed_request(
+        credential,
+        Via::Cli,
+        Method::POST,
+        &url,
+        body,
+        Carried::default(),
+    )
+    .map_err(StoreCallError::from)?;
     let response = http::dispatch(credential.cloud(), response, Effect::Read).await?;
     store_answer(credential, response, Effect::Read).await
 }

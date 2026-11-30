@@ -13,7 +13,7 @@ use super::{
     credential::Credential,
     reply::{StoreCallError, answer, refusal},
 };
-use crate::cloud::http::{self, Effect};
+use crate::cloud::http::{self, Carried, Effect};
 
 /// This credential's own Management Capability on each Server Cloud could reach.
 #[derive(Debug, Deserialize)]
@@ -164,9 +164,10 @@ pub(crate) async fn check_forget_servers(
 pub(crate) async fn forget_servers(
     credential: &Credential,
     organization: &str,
+    approval: Option<&str>,
 ) -> Result<ServersForgotten, StoreCallError> {
     let body = serde_json::json!({ "organization": organization });
-    cli_answer(credential, Method::POST, "forget-servers", &body).await
+    cli_answer(credential, Method::POST, "forget-servers", &body, approval).await
 }
 
 /// What Cloud's removal of a Server did.
@@ -198,7 +199,7 @@ enum RemovalRun {
 /// doesn't answer before it goes ahead.
 const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// How long they wait when nobody is there to watch (an agent or `PLOYZ_NO_PROMPT`): long
+/// How long they wait when nobody is there to watch (a coding agent): long
 /// enough for a Server that answers, then the removal goes on in Cloud without them.
 const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -215,14 +216,14 @@ pub(crate) async fn start_removal(
     credential: &Credential,
     machine: &ployz_core::Machine,
     confirmation: &ployz_core::DataLossConfirmation,
-    request_key: &str,
+    carried: Carried<'_>,
 ) -> Result<String, StoreCallError> {
     start_run(
         credential,
         Method::DELETE,
         &format!("servers/{}", machine.id),
         &serde_json::json!({ "confirm_data_loss": confirmation, "server_name": machine.name }),
-        Some(request_key),
+        carried,
     )
     .await
 }
@@ -239,14 +240,14 @@ pub(crate) async fn start_removal(
 pub(crate) async fn start_forget(
     credential: &Credential,
     machine: &ployz_core::Machine,
-    request_key: &str,
+    carried: Carried<'_>,
 ) -> Result<String, StoreCallError> {
     start_run(
         credential,
         Method::POST,
         &format!("servers/{}/forget", machine.id),
         &serde_json::json!({ "server_name": machine.name }),
-        Some(request_key),
+        carried,
     )
     .await
 }

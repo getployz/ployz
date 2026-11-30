@@ -751,7 +751,7 @@ mod tests {
             never_joined(&never),
             format!(
                 "Server web-3 hasn't joined and may still be joining. Once that Server is deleted \
-                 or won't join, take it out with `ployz server forget {} --confirm dead`.",
+                 or won't join, take it out with `ployz server forget {}`.",
                 id.as_str()
             )
         );

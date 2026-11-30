@@ -52,114 +52,44 @@ impl Store<'_> {
 
     /// This command line again, with what [`Self::retrying`] gives it.
     pub(crate) fn again(&self) -> Rerun {
-        self.retry_sets
-            .iter()
-            .fold(Rerun::again(self.root), |again, (id, value)| {
-                again.set(id, value)
-            })
+        Rerun::again(self.root)
     }
 
-    /// This command's failure for a Store error; a refusal to delete Volume data
-    /// names this command again accepting each Volume it lists, at the version it
-    /// reviewed.
+    /// This command's failure for a Store error; a refusal to delete Volume data names
+    /// this command again with `--yes`, which says yes to exactly what the Store lists
+    /// then.
     pub(crate) fn accepting(&self, error: impl Into<Refusal>) -> Error {
         let refusal = match error.into() {
             Refusal {
                 error: StoreCallError::Refused(error),
                 ..
-            } if error.code == RpcErrorCode::ConfirmationRequired => {
-                let carried = self.carried();
-                let confirmation = Confirmation::of(&error.details);
-                let mut accept: Vec<String> = Vec::new();
-                for name in accepted_names(&confirmation) {
-                    if !accept.contains(&name) {
-                        accept.push(name);
-                    }
-                }
-                let version = confirmation.version;
-                let retry = self.retry(Carried {
-                    accept,
-                    version: version.or(carried.version),
-                });
-                Refusal {
-                    error: StoreCallError::Refused(error),
-                    hint: Some(retry.into()),
-                }
-            }
+            } if error.code == RpcErrorCode::ConfirmationRequired => Refusal {
+                error: StoreCallError::Refused(error),
+                hint: Some(self.again().switch("yes").into()),
+            },
             refusal => refusal,
         };
         self.fail(refusal)
     }
 
     /// A deploy's refusal about the review it named. A conflict handing back the
-    /// fresh review (`details.diff`) names this command again at its version,
-    /// without the Volume losses accepted at the stale one: what the fresh review
-    /// deletes is for its own refusal to name. When the fresh review's loss
-    /// (`details.volume_loss`) is only of Volumes this command already accepts, it
-    /// names them again at the version binding that loss, so the line goes
-    /// through in one step. Any other conflict names `read`, as
-    /// [`with_refresh_hint`] does. A refusal to delete data that this command
-    /// already accepts each Volume of is about its version, and says so; a deploy's
-    /// loss refusal says nothing but what it deletes, which the retry line names.
+    /// fresh review (`details.diff`) names this command again at its version; any
+    /// other conflict names `read`, as [`with_refresh_hint`] does.
     pub(crate) fn at_review(&self, error: impl Into<Refusal>, read: &str) -> Refusal {
-        let mut refusal = error.into();
-        if let StoreCallError::Refused(error) = &mut refusal.error
-            && error.code == RpcErrorCode::ConfirmationRequired
-        {
-            let carried = self.carried();
-            let asked = Confirmation::of(&error.details);
-            let accept = accepted_names(&asked);
-            if let (Some(typed), Some(bound)) = (&carried.version, &asked.version)
-                && typed != bound
-                && !accept.is_empty()
-                && accept.iter().all(|name| carried.accept.contains(name))
-            {
-                error.message = format!(
-                    "{} {typed} doesn't cover the data this deletes. Retry with the version \
-                     below",
-                    self.version_flag().1
-                );
-            }
-        }
-        let carried = self.carried();
-        let next = match &refusal.error {
+        let refusal = error.into();
+        let fresh = match &refusal.error {
             StoreCallError::Refused(error) if error.code == RpcErrorCode::Conflict => {
-                let stale = Stale::of(&error.details);
-                let accept = accepted_names(&stale.loss);
-                match stale.loss.version {
-                    Some(bound)
-                        if !accept.is_empty()
-                            && accept.iter().all(|name| carried.accept.contains(name)) =>
-                    {
-                        Some((bound, accept))
-                    }
-                    Some(_) | None => stale.version.map(|version| (version, Vec::new())),
-                }
+                Stale::of(&error.details).version
             }
             StoreCallError::Refused(_) | StoreCallError::Cloud(_) | StoreCallError::Stopped(_) => {
                 None
             }
         };
-        if let (Some((_, accept)), StoreCallError::Refused(error)) = (&next, &mut refusal.error)
-            && !accept.is_empty()
-        {
-            error.message = format!(
-                "{}. The command below still accepts deleting the data of {}.",
-                error.message.trim_end_matches('.'),
-                accept.join(", ")
-            );
-        }
-        match next {
-            Some((version, accept)) => with_next(
+        match fresh {
+            Some(version) => with_next(
                 refusal,
                 |_| true,
-                || {
-                    self.retry(Carried {
-                        accept,
-                        version: Some(version),
-                    })
-                    .line()
-                },
+                || self.again().set(self.version_flag(), &version).line(),
             ),
             None => with_refresh_hint(refusal, self.matches, read),
         }
@@ -168,37 +98,13 @@ impl Store<'_> {
     /// The flag this command passes a reviewed version with: `discard`'s and
     /// `history`'s `--version`, or `--expect-version` elsewhere. Read from the
     /// command tree: `ArgMatches` refuses unknown ids only in debug builds.
-    fn version_flag(&self) -> (&'static str, &'static str) {
+    fn version_flag(&self) -> &'static str {
         let path = super::super::command_path(self.root);
-        let takes_version = super::super::takes_value(path.split(' '), "version");
-        if takes_version {
-            ("version", "--version")
+        if super::super::takes_value(path.split(' '), "version") {
+            "version"
         } else {
-            ("expect-version", "--expect-version")
+            "expect-version"
         }
-    }
-
-    fn carried(&self) -> Carried {
-        let one = |id| {
-            self.matches
-                .try_get_one::<String>(id)
-                .ok()
-                .flatten()
-                .cloned()
-        };
-        Carried {
-            accept: super::super::string_values(self.matches, "accept-volume-loss"),
-            version: one(self.version_flag().0),
-        }
-    }
-
-    fn retry(&self, carried: Carried) -> Rerun {
-        self.again()
-            .set_all(
-                "accept-volume-loss",
-                carried.accept.iter().map(String::as_str),
-            )
-            .set_all(self.version_flag().0, carried.version.as_deref())
     }
 }
 
@@ -219,11 +125,6 @@ pub(super) fn accepted_names(confirmation: &Confirmation) -> Vec<String> {
         Some(list) => names(list),
         None => Vec::new(),
     }
-}
-
-struct Carried {
-    accept: Vec<String>,
-    version: Option<String>,
 }
 
 /// A Store error and the hint this command adds to it.
@@ -325,176 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_volume_loss_names_the_exact_retry_keeping_the_approval() {
-        let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "deploy", "--env", "staging", "--approval", "apr_1"])
-            .unwrap();
-        let key = SealingKey::new(&[7; 32]).unwrap();
-        let local = ConfigStore::open("sqlite::memory:", key).unwrap();
-        let store = Store::for_test(
-            Backend::Local(
-                std::sync::Arc::new(local),
-                Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-            ),
-            &root,
-        );
-        let refused =
-            ployz_core::RpcError::confirmation_required("This Deploy deletes the data of data")
-                .with_details(json!({ "version": "3:1:0.1", "accept": ["data"] }));
-        let error = store.accepting(StoreCallError::Refused(refused));
-        let retry = "ployz deploy --env staging --approval apr_1 --accept-volume-loss data --expect-version 3:1:0.1";
-        assert_eq!(error.hints(), [crate::cli::retry_hint(retry)]);
-        let error = error.report();
-        assert_eq!(error.details.get("retry"), Some(&json!(retry)));
-        assert_eq!(error.message, "This Deploy deletes the data of data");
-    }
-
-    #[test]
-    fn a_skip_deploy_retry_keeps_its_flag_scope_names_and_approval() {
-        let typed = [
-            "ployz",
-            "deploy",
-            "--skip-deploy",
-            "--project",
-            "shop",
-            "--env",
-            "production",
-            "--expect-version",
-            "3:1:0.1",
-            "--approval",
-            "apr_1",
-        ];
-        let root = crate::cli::command().try_get_matches_from(typed).unwrap();
-        let key = SealingKey::new(&[7; 32]).unwrap();
-        let store = Store::for_test(
-            Backend::Local(
-                std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-            ),
-            &root,
-        );
-        let refused = ployz_core::RpcError::confirmation_required(
-            "Next deploy deletes the data of pg-data, logs. Accept each by name",
-        )
-        .with_details(json!({ "version": "3:1:0.1:9f2c", "accept": ["pg-data", "logs"] }));
-        let loss = "ployz deploy --skip-deploy --project shop --env production --expect-version 3:1:0.1:9f2c \
-                    --approval apr_1 --accept-volume-loss pg-data --accept-volume-loss logs";
-        assert_eq!(
-            store.accepting(StoreCallError::Refused(refused)).hints(),
-            [crate::cli::retry_hint(loss)]
-        );
-        let reparsed = |retry: &str| {
-            let root = crate::cli::command()
-                .try_get_matches_from(shell_words::split(retry).unwrap())
-                .unwrap();
-            let leaf = leaf_matches(&root);
-            let mut words: Vec<String> = root
-                .subcommand_name()
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            words.push(leaf.get_flag("skip-deploy").to_string());
-            for id in ["project", "env", "expect-version", "approval"] {
-                words.extend(leaf.get_one::<String>(id).cloned());
-            }
-            words.extend(crate::handlers::string_values(leaf, "accept-volume-loss"));
-            words
-        };
-        assert_eq!(
-            reparsed(loss),
-            [
-                "deploy",
-                "true",
-                "shop",
-                "production",
-                "3:1:0.1:9f2c",
-                "apr_1",
-                "pg-data",
-                "logs"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_volume_loss_retry_passes_the_version_with_the_flag_its_command_takes() {
-        for words in [
-            &["deploy"][..],
-            &["project", "rm", "shop", "--confirm", "shop"],
-            &["env", "rm", "br", "--confirm", "shop/br"],
-        ] {
-            let root = crate::cli::command()
-                .try_get_matches_from(std::iter::once("ployz").chain(words.iter().copied()))
-                .unwrap();
-            let key = SealingKey::new(&[7; 32]).unwrap();
-            let store = Store::for_test(
-                Backend::Local(
-                    std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                    Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-                ),
-                &root,
-            );
-            let refused =
-                ployz_core::RpcError::confirmation_required("This deletes the data of data")
-                    .with_details(json!({ "version": "3:1:0.1", "accept": ["data"] }));
-            let hints = store.accepting(StoreCallError::Refused(refused)).hints();
-            let [Hint::Retry(retry)] = &hints[..] else {
-                panic!("{words:?} names no retry");
-            };
-            let reparsed = crate::cli::command()
-                .try_get_matches_from(shell_words::split(retry.command()).unwrap())
-                .unwrap_or_else(|error| panic!("{retry}: {error}"));
-            assert_eq!(
-                leaf_matches(&reparsed)
-                    .get_one::<String>("expect-version")
-                    .map(String::as_str),
-                Some("3:1:0.1"),
-                "{retry}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_copy_loss_retry_runs_and_carries_clouds_version_back_verbatim() {
-        let typed = [
-            "ployz",
-            "deploy",
-            "--project",
-            "mirrors",
-            "--env",
-            "production",
-        ];
-        let root = crate::cli::command().try_get_matches_from(typed).unwrap();
-        let key = SealingKey::new(&[7; 32]).unwrap();
-        let store = Store::for_test(
-            Backend::Local(
-                std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-            ),
-            &root,
-        );
-        let refused = ployz_core::RpcError::confirmation_required(
-            "Deploying loses data of data. Accept each by name",
-        )
-        .with_details(json!({ "version": "5:1:0.1#loss-fzfjky", "accept": ["data"] }));
-        let hints = store.accepting(StoreCallError::Refused(refused)).hints();
-        let retry = "ployz deploy --project mirrors --env production --accept-volume-loss data \
-                     --expect-version '5:1:0.1#loss-fzfjky'";
-        assert_eq!(hints, [crate::cli::retry_hint(retry)]);
-        let reparsed = crate::cli::command()
-            .try_get_matches_from(shell_words::split(retry).unwrap())
-            .unwrap_or_else(|error| panic!("{retry}: {error}"));
-        let leaf = leaf_matches(&reparsed);
-        assert_eq!(
-            leaf.get_one::<String>("expect-version").map(String::as_str),
-            Some("5:1:0.1#loss-fzfjky")
-        );
-        assert_eq!(
-            crate::handlers::string_values(leaf, "accept-volume-loss"),
-            ["data"]
-        );
-    }
-
-    #[test]
     fn publish_is_not_a_command() {
         assert!(
             crate::cli::command()
@@ -538,192 +269,6 @@ mod tests {
         assert_eq!(
             next_of(json!({})),
             [Hint::Next("ployz diff --env staging".into())]
-        );
-    }
-
-    /// A stale version's conflict that hands back the fresh review's loss names it at
-    /// the version binding it, when this command already accepts each of its
-    /// Volumes; one it doesn't accept leaves the losses behind, as before.
-    #[test]
-    fn a_stale_version_carries_a_fresh_loss_it_already_accepts() {
-        let typed = [
-            "ployz",
-            "deploy",
-            "--accept-volume-loss",
-            "big1",
-            "--accept-volume-loss",
-            "big2",
-            "--expect-version",
-            "1:1:0.1:deadbeef",
-            "--env",
-            "staging",
-        ];
-        let root = crate::cli::command().try_get_matches_from(typed).unwrap();
-        let key = SealingKey::new(&[7; 32]).unwrap();
-        let store = Store::for_test(
-            Backend::Local(
-                std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-            ),
-            &root,
-        );
-        let next = |accept: serde_json::Value| {
-            let refusal = store.at_review(
-                StoreCallError::Refused(
-                    ployz_core::RpcError::conflict(String::from(
-                        "The Environment changed after this review. Review the latest \
-                              changes and try again",
-                    ))
-                    .with_details(json!({
-                        "diff": { "version": "33:4:0.4" },
-                        "volume_loss": { "version": "33:4:0.4:cafe", "accept": accept },
-                    })),
-                ),
-                "diff",
-            );
-            let message = match &refusal.error {
-                StoreCallError::Refused(error) => error.message.clone(),
-                StoreCallError::Cloud(_) | StoreCallError::Stopped(_) => String::new(),
-            };
-            (
-                message,
-                Error::from(refusal.error).hint(refusal.hint).hints(),
-            )
-        };
-        let (message, hints) = next(json!(["big1"]));
-        assert_eq!(
-            message,
-            "The Environment changed after this review. Review the latest changes and try \
-             again. The command below still accepts deleting the data of big1."
-        );
-        assert_eq!(
-            hints,
-            [Hint::Next(
-                "ployz deploy --accept-volume-loss big1 --expect-version 33:4:0.4:cafe --env staging"
-                    .into()
-            )]
-        );
-        assert_eq!(
-            next(json!(["big1", "big3"])).1,
-            [Hint::Next(
-                "ployz deploy --expect-version 33:4:0.4 --env staging".into()
-            )]
-        );
-    }
-
-    /// A stale version's next line drops the Volume losses accepted at it, so running
-    /// it shows what the fresh review deletes, and its retry line binds that.
-    #[test]
-    fn a_stale_version_leaves_its_accepted_volume_loss_behind() {
-        let typed = [
-            "ployz",
-            "deploy",
-            "--accept-volume-loss",
-            "big1",
-            "--expect-version",
-            "1:1:0.1:deadbeef",
-            "--env",
-            "staging",
-        ];
-        let root = crate::cli::command().try_get_matches_from(typed).unwrap();
-        let key = SealingKey::new(&[7; 32]).unwrap();
-        let store = Store::for_test(
-            Backend::Local(
-                std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-            ),
-            &root,
-        );
-        let refusal = store.at_review(
-            StoreCallError::Refused(
-                ployz_core::RpcError::conflict(String::from(
-                    "The Environment changed after this review. Review the latest changes \
-                          and try again",
-                ))
-                .with_details(json!({ "diff": { "version": "33:4:0.4" } })),
-            ),
-            "diff",
-        );
-        assert_eq!(
-            Error::from(refusal.error).hint(refusal.hint).hints(),
-            [Hint::Next(
-                "ployz deploy --expect-version 33:4:0.4 --env staging".into()
-            )]
-        );
-    }
-
-    /// Accepting every Volume a refusal lists, at a version that doesn't bind their
-    /// loss, is refused for the version: naming them again would change nothing.
-    #[test]
-    fn a_version_short_of_the_loss_is_refused_for_the_version() {
-        let accepting = |typed: &[&str], deploy: bool| {
-            let root = crate::cli::command().try_get_matches_from(typed).unwrap();
-            let key = SealingKey::new(&[7; 32]).unwrap();
-            let store = Store::for_test(
-                Backend::Local(
-                    std::sync::Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap()),
-                    Actor::system(OrganizationId::parse(LOCAL_ORGANIZATION).unwrap()),
-                ),
-                &root,
-            );
-            let refused = StoreCallError::Refused(
-                ployz_core::RpcError::confirmation_required(String::from(
-                    "This deletes the data of big1, big2. Accept each by name",
-                ))
-                .with_details(json!({
-                    "version": "33:4:0.4:481da69fb1927724",
-                    "accept": ["big1", "big2"],
-                })),
-            );
-            let error = if deploy {
-                store.accepting(store.at_review(refused, "diff"))
-            } else {
-                store.accepting(refused)
-            };
-            (error.hints(), error.report().message)
-        };
-        let retry = "ployz deploy --accept-volume-loss big1 --accept-volume-loss big2 \
-                     --expect-version 33:4:0.4:481da69fb1927724";
-        let all = [
-            "ployz",
-            "deploy",
-            "--accept-volume-loss",
-            "big2",
-            "--accept-volume-loss",
-            "big1",
-            "--expect-version",
-            "33:4:0.4",
-        ];
-        let (hints, message) = accepting(&all, true);
-        assert_eq!(hints, [crate::cli::retry_hint(retry)]);
-        assert_eq!(
-            message,
-            "--expect-version 33:4:0.4 doesn't cover the data this deletes. Retry with the \
-             version below"
-        );
-        // A removal's refusal lists more than Volumes; it keeps its message.
-        let (hints, message) = accepting(&all, false);
-        assert_eq!(hints, [crate::cli::retry_hint(retry)]);
-        assert_eq!(
-            message,
-            "This deletes the data of big1, big2. Accept each by name"
-        );
-        // Naming only some of them is still answered by naming each.
-        let (hints, message) = accepting(
-            &[
-                "ployz",
-                "deploy",
-                "--accept-volume-loss",
-                "big1",
-                "--expect-version",
-                "33:4:0.4",
-            ],
-            true,
-        );
-        assert_eq!(hints, [crate::cli::retry_hint(retry)]);
-        assert_eq!(
-            message,
-            "This deletes the data of big1, big2. Accept each by name"
         );
     }
 

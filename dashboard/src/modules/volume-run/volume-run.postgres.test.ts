@@ -26,7 +26,7 @@ import type {
 } from "@ployz/sdk";
 import { RpcError } from "@ployz/sdk";
 import { InngestTestEngine, mockCtx } from "@inngest/test";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Option, Schema } from "effect";
 import { Inngest, NonRetriableError } from "inngest";
 import { Client, type PoolClient, type QueryResult } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +74,18 @@ const leftoverCaller: Caller = { userId, organization: { id: organizationId, slu
 /** A dashboard confirm, which is its own yes. */
 const dashboard = (operation: OperationAsked) => gateOperation({ ...leftoverCaller, via: "dashboard" }, null, operation);
 const volumeId = "vol1";
+
+type Gated = { readonly ok: boolean; readonly refusal?: unknown };
+const YourAsk = Schema.Struct({
+  code: Schema.Literal("approval_required"),
+  details: Schema.Struct({ who: Schema.Literal("you"), approval: Schema.String }),
+});
+/** `send` from a person's own `ployz`: when Cloud asks them, they say yes, and it goes again with the digest Cloud named. */
+const saidYes = async <R extends Gated>(send: (approved: string | null) => Promise<R>): Promise<R> => {
+  const first = await send(null);
+  const asked = Schema.decodeUnknownOption(YourAsk)(first.refusal);
+  return Option.isSome(asked) ? send(asked.value.details.approval) : first;
+};
 const dockerVolume = `shop-production_vol-${volumeId}`;
 const environment = { project: "shop", environment: "production" };
 
@@ -3736,7 +3748,7 @@ describe("volume runs", () => {
       ];
       containers = [];
       const restore = (via: Caller["via"]) =>
-        runEffect(runVolume({ ...caller, via }, { volumeId, environment, kind: "restore", args: { from: "fsn-2" } }, { key: null, approved: null }));
+        saidYes((approved) => runEffect(runVolume({ ...caller, via }, { volumeId, environment, kind: "restore", args: { from: "fsn-2" } }, { key: null, approved })));
 
       expect(await restore("agent")).toEqual({ ok: false, refusal: {
         code: "forbidden", message: "This restore of data from fsn-2 needs a person. Do it in Ployz Cloud (or run `ployz volume restore data --from fsn-2`).", details: null,
@@ -3950,8 +3962,8 @@ describe("volume runs", () => {
   });
 
   const caller: Caller = { userId, organization: { id: organizationId, slug: "acme" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "cli" };
-  /** A run as the CLI asks for it, planned on the Cluster before any row. */
-  const admit = (input: VolumeRunInput) => runEffect(runVolume(caller, { volumeId, environment, ...input }, { key: null, approved: null }));
+  /** A run as the CLI asks for it, planned on the Cluster before any row, with the person's yes when Cloud asks for one. */
+  const admit = (input: VolumeRunInput) => saidYes((approved) => runEffect(runVolume(caller, { volumeId, environment, ...input }, { key: null, approved })));
 
   describe("resize", () => {
     const serves = [requirements.volumeFloor.capability, requirements.volumeSize.capability, requirements.volumeShrink.capability];
@@ -4628,7 +4640,7 @@ describe("volume runs", () => {
         containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false }];
       };
       const release = (by: Caller = caller) =>
-        runEffect(runVolume(by, { volumeId, environment, kind: "release", args: {} }, { key: null, approved: null }));
+        saidYes((approved) => runEffect(runVolume(by, { volumeId, environment, kind: "release", args: {} }, { key: null, approved })));
       const admittedId = (admitted: Awaited<ReturnType<typeof release>>) => {
         if (!admitted.ok) throw new Error(admitted.refusal.message);
         return admitted.id;
@@ -4815,10 +4827,10 @@ describe("volume runs", () => {
     // Catches an agent deleting a kept copy with no person, or ployz deleting a copy other than the one its confirm names.
     it("deletes a kept copy for an agent only with a person's yes, and for ployz only with the confirm of this copy", async () => {
       machines = [{ name: "fsn-1", pool: true, copy: null }, { name: "fsn-2", pool: true, copy: writtenSlot(base) }];
-      const deleted = (via: Caller["via"]) => runEffect(deleteLeftover(
+      const deleted = (via: Caller["via"]) => saidYes((approved) => runEffect(deleteLeftover(
         { userId, organizationId }, { dockerVolume: "gone-production_vol-a", server: "fsn-2", confirm: "1-10-written" },
-        (operation) => gateOperation({ ...leftoverCaller, via }, null, operation),
-      ));
+        (operation) => gateOperation({ ...leftoverCaller, via }, approved, operation),
+      )));
 
       expect(await deleted("agent")).toEqual({ ok: false, refusal: {
         code: "forbidden",
@@ -5438,7 +5450,7 @@ describe("volume runs", () => {
         machines = machines.filter((fake) => fake.name !== "fsn-2");
 
         await expect(fence(placed[0])).rejects.toThrow(
-          "data finishes on fsn-2, which did not answer. Bring fsn-2 back or forget it with ployz server forget fsn-2 --confirm dead. Restore from fsn-1's copy: ployz volume restore data --from fsn-1");
+          "data finishes on fsn-2, which did not answer. Bring fsn-2 back or forget it with ployz server forget fsn-2. Restore from fsn-1's copy: ployz volume restore data --from fsn-1");
       });
 
       it("a copyless B fails the follow with what to do", async () => {

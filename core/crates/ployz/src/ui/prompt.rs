@@ -23,7 +23,6 @@ pub(crate) enum Unasked {
     /// `/dev/tty` didn't open, or this run is a background job on it.
     NoTerminal,
     Ci,
-    NoPrompt,
     /// A coding agent drives this run, by the name it was detected by.
     Agent(&'static str),
 }
@@ -31,15 +30,8 @@ pub(crate) enum Unasked {
 impl Unasked {
     /// Why a run asks nobody, or `None` when it can ask. `terminal` is read only when
     /// nothing else stops the question. TERM and `--json` play no part.
-    fn of(
-        no_prompt: bool,
-        ci: bool,
-        agent: Option<&'static str>,
-        terminal: impl FnOnce() -> bool,
-    ) -> Option<Self> {
-        if no_prompt {
-            Some(Self::NoPrompt)
-        } else if ci {
+    fn of(ci: bool, agent: Option<&'static str>, terminal: impl FnOnce() -> bool) -> Option<Self> {
+        if ci {
             Some(Self::Ci)
         } else if let Some(agent) = agent {
             Some(Self::Agent(agent))
@@ -56,7 +48,6 @@ impl fmt::Display for Unasked {
         match self {
             Self::NoTerminal => f.write_str("there's no terminal to ask in"),
             Self::Ci => f.write_str("nothing prompts while CI is set"),
-            Self::NoPrompt => f.write_str("nothing prompts while PLOYZ_NO_PROMPT is set"),
             Self::Agent(agent) => write!(f, "nothing prompts under a coding agent ({agent})"),
         }
     }
@@ -68,7 +59,6 @@ static UNASKED: OnceLock<Option<Unasked>> = OnceLock::new();
 /// Decide once, before dispatch, whether this run can ask.
 pub(super) fn settle() {
     let _ = UNASKED.set(Unasked::of(
-        super::mode::no_prompt(),
         std::env::var_os("CI").is_some(),
         crate::agent_call::agent_name(),
         || tty().is_ok(),
@@ -111,28 +101,6 @@ fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
 /// from `/dev/tty` otherwise.
 fn terminal(tty: File) -> io::Result<Term> {
     Ok(Term::read_write_pair(tty.try_clone()?, tty))
-}
-
-/// Ask for `name` to be typed. Anything else, an empty answer or Ctrl-C
-/// declines, printing `declined`.
-pub(crate) fn confirm_name(
-    name: &str,
-    refusal: impl FnOnce(Unasked) -> Failure,
-    declined: &str,
-) -> Result<(), Failure> {
-    let term = terminal(asking(refusal)?)?;
-    let answer = ask(&term, |term| {
-        Input::<String>::new()
-            .with_prompt(mask(&format!("Type {name} to continue")))
-            .allow_empty(true)
-            .interact_text_on(term)
-            .map(Some)
-    })?;
-    if answer.as_deref().map(str::trim) == Some(name) {
-        Ok(())
-    } else {
-        Err(decline(declined))
-    }
 }
 
 /// Ask a yes/no question that defaults to no.
@@ -526,7 +494,6 @@ mod tests {
             assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
             assert_eq!(crate::ui::exit_code(&error.report().code), 4);
         };
-        refused(confirm_name("blog", refusal, "Cancelled."));
         refused(confirm("Reset?", refusal, "Cancelled."));
         refused(select("Pick", &["a", "b"], 0, refusal, "Cancelled.").map(drop));
         refused(secret("Token", refusal, "Cancelled.").map(drop));
@@ -537,18 +504,17 @@ mod tests {
     #[test]
     fn a_question_stops_for_an_unattended_run_first_then_for_no_terminal() {
         let opens = || true;
-        assert_eq!(Unasked::of(false, false, None, opens), None);
+        assert_eq!(Unasked::of(false, None, opens), None);
         assert_eq!(
-            Unasked::of(false, false, None, || false),
+            Unasked::of(false, None, || false),
             Some(Unasked::NoTerminal)
         );
-        assert_eq!(Unasked::of(false, true, None, opens), Some(Unasked::Ci));
         assert_eq!(
-            Unasked::of(true, true, Some("claude-code"), opens),
-            Some(Unasked::NoPrompt)
+            Unasked::of(true, Some("claude-code"), opens),
+            Some(Unasked::Ci)
         );
         assert_eq!(
-            Unasked::of(false, false, Some("codex"), || false),
+            Unasked::of(false, Some("codex"), || false),
             Some(Unasked::Agent("codex"))
         );
     }

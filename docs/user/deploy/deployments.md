@@ -216,7 +216,7 @@ already exists, and a new volume that takes a path where other data was. The lin
 service uses the data now, or that no server lists a container using it. A server that doesn't
 answer is named, since it may hold other data. Try again when it answers, or remove it with
 `ployz server rm`. Answer no and nothing is signed. When Ployz can't ask, the deploy stops before
-it signs and says why: no terminal, `CI` or `PLOYZ_NO_PROMPT` set, or a coding agent running it.
+it signs and says why: no terminal, `CI` set, or a coding agent running it.
 
 A volume from before this version passes only when the version you approved mounts it, or a
 server lists a container that uses it. Otherwise the deploy stops and names the service and
@@ -342,8 +342,7 @@ ployz deploy web --image web=ghcr.io/acme/web:1.5 --yes
 
 `--yes` signs a new version only of each service `--image` names: the last version a person
 approved of it, with only its image changed. It saves the image to the service's settings, prints
-the same lines it would ask about, and signs without asking. `PLOYZ_AUTO_CONFIRM=1` works the same
-as `--yes`, and `--json` needs `--yes` too. Anything else changed in a service you name, such as a
+the same lines it would ask about, and signs without asking. `--json` needs `--yes` too. Anything else changed in a service you name, such as a
 variable or a volume, stops the deploy and names what changed. Deploy that change without `--yes`
 on a device, where you can answer y, then CI can ship images on top of it again. `--forget-older`
 always needs that yes.

@@ -108,7 +108,7 @@ pub(in crate::handlers) fn pinned(
 }
 
 /// Whether this deploy signs with no person to ask: a key in `PLOYZ_KEY`, or `--yes`,
-/// which `PLOYZ_AUTO_CONFIRM` also answers, at a terminal or not.
+/// at a terminal or not.
 pub(in crate::handlers) fn silent(matches: &ArgMatches) -> bool {
     std::env::var_os(crate::env::KEY).is_some() || super::approve::flag(matches, "yes")
 }

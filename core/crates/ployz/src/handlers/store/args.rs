@@ -73,19 +73,6 @@ pub(crate) fn service_names(
     )
 }
 
-/// Every value of argument `arg`, Volume names.
-pub(crate) fn volume_names(
-    matches: &ArgMatches,
-    arg: &str,
-) -> Result<Vec<ployz_store::VolumeName>, Error> {
-    names(
-        matches,
-        arg,
-        |name| ployz_store::VolumeName::parse(name).ok(),
-        "Volume",
-    )
-}
-
 /// A rejected value is never echoed.
 fn names<T>(
     matches: &ArgMatches,

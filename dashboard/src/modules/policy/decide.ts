@@ -55,8 +55,27 @@ export type Place = {
   readonly guarded?: boolean | undefined;
 };
 
-/** Who may answer an ask: any member who answers approvals, or only someone who can protect the Environment. */
-export type Answerer = "person" | "protector";
+/**
+ * Who may answer an ask: any member who answers approvals, only someone who can protect the Environment, or `you`, the
+ * caller at their own `ployz`, with y at the terminal or `--yes`.
+ */
+export type Answerer = "person" | "protector" | "you";
+
+/** Which login a caller acts through: an agent, a token (a CI key), or anything else, a person's own full login. */
+export type LoginKind = "full" | "agent" | "ci";
+
+/** The login `who` acts through, from its credential and surface alone. */
+export const kindOf = (who: Pick<Who, "credential" | "via">): LoginKind =>
+  who.via === "agent" ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
+
+/** The operations a person's own `ployz` never asks them about, even when they interrupt something. */
+const NEVER_ASKS_YOU: ReadonlyArray<Action> = [
+  "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
+  "service.start", "service.stop", "service.restart",
+];
+
+/** The operations that ask a person's own `ployz` first when they destroy something: every other one. */
+const asksYou = (action: Action) => isOperation(action) && !NEVER_ASKS_YOU.includes(action);
 
 /** What `ployz permissions` shows of a rule, beside its effect. Built-in rules restate how Ployz behaved before rules. */
 export type Rule = {
@@ -279,6 +298,28 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     source: "built-in",
     covers: guardedChange,
     holds: (facts) => agent(facts) && approver(facts) && guards(facts),
+  },
+  {
+    id: "ci:destroys",
+    effect: "deny",
+    action: "Store writes, and operations that ployz asks a person about, that destroy something",
+    who: "a token",
+    place: null,
+    source: "built-in",
+    covers: (action) => isStore(action) || asksYou(action),
+    holds: ({ who, place }) => kindOf(who) === "ci" && place.destroys === true,
+    reason: () => "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.",
+  },
+  {
+    id: "you:operation",
+    effect: "ask",
+    answers: "you",
+    action: "operations that destroy something, except a drain, an upgrade, a Volume move or resize, and a Service's start, stop or restart",
+    who: "you, from ployz",
+    place: null,
+    source: "built-in",
+    covers: asksYou,
+    holds: ({ who, place }) => who.via === "cli" && kindOf(who) === "full" && place.destroys === true,
   },
   {
     id: "agent:deploy",

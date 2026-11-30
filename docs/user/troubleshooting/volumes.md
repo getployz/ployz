@@ -164,7 +164,7 @@ If the server stays silent, the release fails and your service stays down:
 
 Bring the server back and run `ployz volume release data` again. If the server is gone for good,
 [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone) with **Forget server** on
-its page, or from the CLI with `ployz server forget web-1 --confirm dead`.
+its page, or from the CLI with `ployz server forget web-1`.
 
 Once you forget `web-1`, the release fails with "data has no stopped Service container", or "data
 changed since this release was planned; release it again" if you started it yourself. Either way,
@@ -195,7 +195,7 @@ moves of the volume are open again.
 ## A deploy says the volume finishes on a server that did not answer
 
 ```
-data finishes on web-2, which did not answer. Bring web-2 back or forget it with ployz server forget web-2 --confirm dead. Restore from web-1's copy: ployz volume restore data --from web-1
+data finishes on web-2, which did not answer. Bring web-2 back or forget it with ployz server forget web-2. Restore from web-1's copy: ployz volume restore data --from web-1
 ```
 
 `web-2` still owes the move its finish, but it is silent. Bring `web-2` back and deploy again. If

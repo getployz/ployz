@@ -69,7 +69,6 @@ pub(super) fn protect_command(command: Command) -> Command {
         .arg(switch("off", None).help("Unprotect it, so it can be removed and anyone who can stage can change its repository or deploy branch"))
         .arg(project_arg())
         .arg(crate::cli::yes("Unprotect without asking").requires("off"))
-        .arg(crate::cli::approval().requires("off"))
 }
 
 pub(super) fn region_command(command: Command) -> Command {
@@ -95,22 +94,14 @@ pub(super) fn rm_command(command: Command) -> Command {
         )
         .long_about(
             "Remove an Environment. If anything of it ran, a removal Deployment \
-                         takes it off the Servers first, deleting its deployed Volumes once \
-                         each is accepted by name; then its configuration and history go. \
-                         Type PROJECT/ENV with --confirm, or in a terminal when it asks; \
-                         elsewhere it fails with confirmation_required, naming what goes and \
-                         the exact retry.",
+                         takes it off the Servers first, deleting its deployed Volumes; then \
+                         its configuration and history go. It lists what goes and asks \
+                         first; without a terminal, pass --yes.",
         )
         .arg(positional("name", true).help("The Environment to remove"))
         .arg(project_arg())
-        .arg(
-            value("confirm", None)
-                .value_name("PROJECT/ENV")
-                .help("PROJECT/ENV, typed to confirm the Environment's removal"),
-        )
-        .arg(crate::cli::volume_acceptance())
-        .arg(crate::cli::reviewed_version())
-        .arg(crate::cli::approval()),
+        .arg(crate::cli::yes("Remove without asking"))
+        .arg(crate::cli::reviewed_version()),
     )
 }
 
@@ -151,7 +142,6 @@ pub(super) fn sync_command(command: Command) -> Command {
             .conflicts_with("plan")
             .help("Sync without asking"),
     )
-    .arg(crate::cli::approval())
 }
 
 pub(super) fn shutdown_command(command: Command) -> Command {
@@ -168,9 +158,7 @@ pub(super) fn shutdown_command(command: Command) -> Command {
         )
         .arg(positional("name", true).help("The Environment to take off the Servers"))
         .arg(project_arg())
-        .arg(crate::cli::volume_acceptance())
-        .arg(crate::cli::reviewed_version())
-        .arg(crate::cli::approval()),
+        .arg(crate::cli::reviewed_version()),
     )
 }
 
@@ -193,7 +181,6 @@ pub(super) fn pr_command(command: Command) -> Command {
                 .value_name("ENV")
                 .help("The Environment its previews copy"),
         )
-        .arg(crate::cli::approval())
 }
 
 pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
@@ -271,23 +258,26 @@ pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let (name, environment) = named_environment(matches, "name")?;
     let protected = !matches.get_flag("off");
-    if !protected {
-        crate::yes::ask(
-            matches,
-            &[format!(
-                "Anyone who can stage can then remove {name} or change its repository or deploy branch."
-            )],
-            &format!("Unprotect {name}?"),
-            "Nothing changed.",
-            crate::cli::Rerun::again(root),
-        )?;
-    }
     let set = SetEnvironmentProtected {
         environment,
         protected,
         seen: None,
     };
-    let listed = store(root)?.write(&set)?;
+    let store = store(root)?;
+    let listed = match protected {
+        true => store.write(&set)?,
+        false => store.write_answered(&set, || {
+            crate::yes::ask(
+                matches,
+                &[format!(
+                    "Anyone who can stage can then remove {name} or change its repository or deploy branch."
+                )],
+                &format!("Unprotect {name}?"),
+                "Nothing changed.",
+                crate::cli::Rerun::again(root),
+            )
+        })?,
+    };
     let sentence = if protected {
         format!("{name} is Protected")
     } else {
@@ -388,24 +378,14 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
     let (name, at) = named_environment(matches, "name")?;
     let store = store(root)?;
     let inventory = inventory(&store, &at)?;
-    // Typed where it is: PROJECT/ENV.
     let typed = format!("{}/{name}", inventory.environment.project);
-    // Not removed yet (queued, failed, cancelled, or its outcome unknown): this same
-    // command finishes it once the removal applied, or queues it again.
-    let store = store.retrying("confirm", typed.as_str());
     let environment = inventory.environment.clone();
     let target = (&environment.project, Some(&name));
     let mut shown = None;
-    confirm(
-        matches,
-        typed.as_str(),
-        "Environment",
-        store.again(),
-        || {
-            shown = Some(teardown::Shown::of([&inventory]));
-            Ok(unconfirmed(inventory, store.again()))
-        },
-    )?;
+    confirm(matches, &format!("Remove Environment {typed}?"), || {
+        shown = Some(teardown::Shown::of([&inventory]));
+        Ok(unconfirmed(inventory, store.again()))
+    })?;
     let events = deploy::open_events(matches)?;
     let Some(removed) = teardown::remove(matches, &store, target, shown.as_ref(), events)? else {
         return Ok(());
@@ -438,8 +418,8 @@ fn unconfirmed(
             RpcErrorCode::ConfirmationRequired,
             format!(
                 "Removing Environment {} deletes its configuration, history and every Service \
-                 and Volume in it; this can't be undone. It needs its name typed, and {why}. \
-                 No changes made.",
+                 and Volume in it, for good. It needs your yes, and {why}. Nothing was \
+                 removed.",
                 inventory.environment.name
             ),
             json!({
@@ -448,7 +428,7 @@ fn unconfirmed(
                 "volumes": inventory.volumes,
             }),
         )
-        .hint(retry)
+        .hint(retry.switch("yes"))
     };
     (refusal, loss)
 }
