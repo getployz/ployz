@@ -24,6 +24,8 @@ pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) struct Release {
     archive: &'static str,
     sha256: String,
+    checksums: Vec<u8>,
+    signature: Vec<u8>,
     mirrors: Mirrors,
 }
 
@@ -104,12 +106,23 @@ impl Release {
         signature: Option<&[u8]>,
         mirrors: Mirrors,
     ) -> Result<Self, ProvisionError> {
-        verify_signature(public_key, checksums, signature)?;
+        let signature = verify_signature(public_key, checksums, signature)?;
         Ok(Self {
             archive,
             sha256: checksum_for(checksums, archive)?,
+            checksums: checksums.to_vec(),
+            signature: signature.as_bytes().to_vec(),
             mirrors,
         })
+    }
+
+    /// The verified `checksums.txt` and its signature, by name. Staged beside the archive, they
+    /// let the installer verify the archive itself without downloading anything.
+    pub(super) fn signed_checksums(&self) -> [(&'static str, &[u8]); 2] {
+        [
+            ("checksums.txt", &self.checksums),
+            (RELEASE_SIGNATURE_ASSET, &self.signature),
+        ]
     }
 
     pub(super) fn archive(&self) -> &'static str {
@@ -178,10 +191,12 @@ fn download_client() -> Result<reqwest::Client, ProvisionError> {
         })
 }
 
-/// A verified copy of this CLI release's daemon, owned by a private directory.
+/// A verified copy of this CLI release's daemon, owned by a private directory that also holds
+/// the release's archive and signed checksums, for the installer to install from.
 pub(super) struct Bootstrap {
     /// Removes the extracted daemon on drop.
     _directory: TempDir,
+    archive: PathBuf,
     daemon: PathBuf,
 }
 
@@ -206,6 +221,14 @@ impl Bootstrap {
             stage: "stage bootstrap daemon archive",
             source,
         })?;
+        for (name, bytes) in release.signed_checksums() {
+            fs::write(directory.path().join(name), bytes).map_err(|source| {
+                ProvisionError::BootstrapIo {
+                    stage: "stage bootstrap release checksums",
+                    source,
+                }
+            })?;
+        }
         let daemon = directory.path().join("ployzd");
         let mut extract = Command::new("tar");
         extract
@@ -224,8 +247,13 @@ impl Bootstrap {
 
         Ok(Self {
             _directory: directory,
+            archive: archive_path,
             daemon,
         })
+    }
+
+    pub(super) fn archive(&self) -> &Path {
+        &self.archive
     }
 
     pub(super) fn daemon(&self) -> &Path {
@@ -281,11 +309,12 @@ async fn download_if_present(
     Ok(Some(response.error_for_status()?.bytes().await?.to_vec()))
 }
 
-fn verify_signature(
+/// The signature as text, once it checks against `public_key`.
+fn verify_signature<'signature>(
     public_key: &str,
     checksums: &[u8],
-    signature: Option<&[u8]>,
-) -> Result<(), ProvisionError> {
+    signature: Option<&'signature [u8]>,
+) -> Result<&'signature str, ProvisionError> {
     let version = MachineVersion::parse(env!("CARGO_PKG_VERSION"))
         .map_err(|error| ProvisionError::BootstrapVerification(error.to_string()))?;
     let signature = signature.ok_or_else(|| ProvisionError::BootstrapUnsigned(version.clone()))?;
@@ -295,7 +324,8 @@ fn verify_signature(
         ))
     })?;
     verify_release_checksums(public_key, checksums, signature, &version)
-        .map_err(ProvisionError::BootstrapSignature)
+        .map_err(ProvisionError::BootstrapSignature)?;
+    Ok(signature)
 }
 
 fn checksum_for(checksums: &[u8], archive_name: &str) -> Result<String, ProvisionError> {

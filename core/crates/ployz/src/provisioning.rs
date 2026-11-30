@@ -469,9 +469,19 @@ impl Remote {
             .ok_or_else(|| ProvisionError::PlatformFailed("uname returned no architecture".into()))
     }
 
-    async fn make_stage(&self, directory: &str) -> Result<(), ProvisionError> {
+    /// Make the stage and write `release`'s signed checksums into it, for the installer to verify
+    /// the staged archive with.
+    async fn make_stage(&self, release: &Release, directory: &str) -> Result<(), ProvisionError> {
+        let mut command = format!("mkdir -m 700 -- {}", shell::quote(directory));
+        for (name, bytes) in release.signed_checksums() {
+            command.push_str(&format!(
+                " && printf %s {} > {}",
+                shell::quote(&String::from_utf8_lossy(bytes)),
+                shell::quote(&format!("{directory}/{name}"))
+            ));
+        }
         let mut create = self.ssh();
-        create.arg(format!("mkdir -m 700 -- {}", shell::quote(directory)));
+        create.arg(command);
         transfer_status(tokio::process::Command::from(create).status().await)
     }
 
@@ -506,7 +516,7 @@ impl Remote {
 
     async fn upload(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
         let mut transfer = self.scp();
-        transfer.arg(bootstrap.daemon());
+        transfer.arg(bootstrap.daemon()).arg(bootstrap.archive());
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
         transfer_status(tokio::process::Command::from(transfer).status().await)
     }
@@ -695,9 +705,10 @@ impl Remote {
     ) -> Result<(), ProvisionError> {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
-        let arguments = host.install_arguments(version, storage);
+        let mut arguments = host.install_arguments(version, storage);
+        arguments.extend(["--release-dir".into(), remote_directory.clone().into()]);
         let primary = async {
-            self.make_stage(&remote_directory).await?;
+            self.make_stage(release, &remote_directory).await?;
             let started = std::time::Instant::now();
             match self.fetch(release, &remote_directory).await {
                 Ok(()) => crate::ui::note(format!(
@@ -753,8 +764,7 @@ fn ssh_key(key: &str) -> PathBuf {
     )
 }
 
-/// The remote installer downloads the release again, so it gets this CLI's mirror
-/// overrides: neither ssh nor sudo carries them.
+/// The remote installer gets this CLI's mirror overrides, which neither ssh nor sudo carries.
 fn remote_command(
     program: &str,
     arguments: &[OsString],
@@ -781,7 +791,8 @@ fn remote_command(
 }
 
 /// The shell the host runs to download the archive from each URL in turn, check it against the
-/// verified sha256 and extract the daemon. It prints why it stopped as its last line.
+/// verified sha256 and extract the daemon, keeping the archive for the installer. It prints why
+/// it stopped as its last line.
 fn fetch_command(release: &Release, directory: &str) -> String {
     let archive = shell::quote(release.archive());
     let urls = release
@@ -798,7 +809,7 @@ fn fetch_command(release: &Release, directory: &str) -> String {
          rm -f {archive}; done; \
          [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
          echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
-         tar -xzf {archive} ployzd && rm -f {archive}",
+         tar -xzf {archive} ployzd",
         directory = shell::quote(directory),
         name = release.archive(),
         sum = shell::quote(&format!("{}  {}", release.sha256(), release.archive())),
@@ -951,6 +962,7 @@ async fn install_local(
     run_installer(bootstrap.daemon(), version, preparation).await
 }
 
+/// Run `daemon`'s installer on the release staged beside it, so nothing is downloaded again.
 async fn run_installer(
     daemon: &Path,
     version: &str,
@@ -965,6 +977,8 @@ async fn run_installer(
     let progress = crate::ui::child_stderr();
     let mut child = tokio::process::Command::new(daemon)
         .args(install_arguments(version, preparation))
+        .arg("--release-dir")
+        .arg(daemon.with_file_name(""))
         .stdout(progress)
         .stderr(Stdio::piped())
         .spawn()

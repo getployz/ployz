@@ -136,10 +136,13 @@ async fn local_setup_runs_the_verified_bootstrap_installer() {
         "{error}"
     );
     let log = fs::read_to_string(log).unwrap();
-    assert_eq!(
-        log.trim(),
-        format!("install --version {VERSION} --storage none")
-    );
+    let release_dir = log
+        .trim()
+        .strip_prefix(&format!(
+            "install --version {VERSION} --storage none --release-dir "
+        ))
+        .expect(&log);
+    assert!(!Path::new(release_dir).exists(), "{log}");
 }
 
 #[tokio::test]
@@ -227,6 +230,14 @@ esac
     )
 }
 
+/// Check that `stage` holds a release the installer can install from without downloading:
+/// signed checksums and the archive they vouch for.
+fn assert_staged_release(stage: &Path) {
+    let release = Release::from_release_dir(stage, env::consts::ARCH).unwrap();
+    let archive = fs::read(stage.join(daemon_archive())).unwrap();
+    assert_eq!(hex::encode(Sha256::digest(archive)), release.sha256());
+}
+
 /// The stage directory the setup made, from its log.
 fn stage_directory(log: &str) -> PathBuf {
     let start = log.find("/tmp/ployz-bootstrap-").expect(log);
@@ -251,9 +262,14 @@ async fn the_host_downloads_the_release_itself_and_nothing_is_sent() {
     assert!(!log.contains("scp "), "{log}");
     let stage = stage_directory(&log);
     let staged = stage.join("ployzd").exists();
+    let release = std::panic::catch_unwind(|| assert_staged_release(&stage));
     fs::remove_dir_all(&stage).unwrap();
     assert!(staged, "{log}");
-    assert!(log.contains("'install' '--version'"), "{log}");
+    assert!(release.is_ok(), "{log}");
+    assert!(
+        log.contains(&format!("'--release-dir' '{}'", stage.display())),
+        "{log}"
+    );
 }
 
 /// The host runs only an archive whose sha256 is the one the signed checksums give.
@@ -324,13 +340,17 @@ esac
         panic!("expected one transfer: {setup_log}");
     };
     assert!(
-        transfer.contains("/ployzd deploy@[2001:db8::1]:/tmp/ployz-bootstrap-"),
+        transfer.contains("/ployzd ")
+            && transfer.contains(&format!(
+                "/{} deploy@[2001:db8::1]:/tmp/ployz-bootstrap-",
+                daemon_archive()
+            )),
         "{setup_log}"
     );
     assert!(!setup_log.contains(" -P 1 "), "{setup_log}");
     let install = setup_log
         .find(&format!(
-            "'install' '--version' '{VERSION}' '--storage' 'none' '--group-user' 'deploy'"
+            "'install' '--version' '{VERSION}' '--storage' 'none' '--group-user' 'deploy' '--release-dir' '/tmp/ployz-bootstrap-"
         ))
         .expect(&setup_log);
     let cleanup = setup_log.find("rm -rf --").expect(&setup_log);

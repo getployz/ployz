@@ -122,20 +122,24 @@ struct InstallArgs {
     /// Add this existing operator to the Ployz service group during host preparation.
     #[arg(long, value_name = "USER")]
     group_user: Option<String>,
+    /// Install from the release `ployz` staged here (the daemon archive, `checksums.txt` and
+    /// its signature) instead of downloading it. Other releases' `ployz` pass it.
+    #[arg(long, hide = true, value_name = "DIR")]
+    release_dir: Option<PathBuf>,
     /// Print what this host is and what blocks Ployz on it, without changing anything.
-    #[arg(long, requires = "json", conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version"])]
+    #[arg(long, requires = "json", conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "release_dir"])]
     probe: bool,
     /// Print the probe as JSON.
     #[arg(long, requires = "probe")]
     json: bool,
     /// Install Docker and build ZFS ahead of enroll, without starting Ployz or creating a pool.
-    #[arg(long, conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "probe"])]
+    #[arg(long, conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "release_dir", "probe"])]
     prepare: bool,
     /// Build no ZFS during `--prepare`.
     #[arg(long, requires = "prepare")]
     skip_zfs: bool,
     /// Remove what `--prepare` built for ZFS.
-    #[arg(long, hide = true, conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "probe", "prepare"])]
+    #[arg(long, hide = true, conflicts_with_all = ["software_only", "install_only", "group_user", "storage", "version", "release_dir", "probe", "prepare"])]
     discard_zfs_build: bool,
 }
 
@@ -284,6 +288,7 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(Command::Install(install)) = args.command {
+        let release_dir = install.release_dir.clone();
         let request = match install.action()? {
             InstallAction::Prepare { skip_zfs } => {
                 ployzd::installer::prepare(skip_zfs)
@@ -301,9 +306,10 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
             }
             InstallAction::Install(request) => request,
         };
-        let outcome = ployzd::installer::install(request, &args.data_dir, &args.socket)
-            .await
-            .map_err(io::Error::other)?;
+        let outcome =
+            ployzd::installer::install(request, release_dir, &args.data_dir, &args.socket)
+                .await
+                .map_err(io::Error::other)?;
         match outcome.readiness {
             Readiness::InstallationOnly => {
                 println!(
@@ -635,6 +641,7 @@ mod tests {
             software_only,
             install_only,
             group_user: group_user.map(str::to_owned),
+            release_dir: None,
             probe: false,
             json: false,
             prepare: false,
