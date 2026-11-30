@@ -8,8 +8,9 @@ enable_metrics = false
 accept_conn_limit = 100
 accept_conn_burst = 200
 
-# Token bucket for bytes received from each client. Management RPC is small;
-# raise these if legitimate replies (log streams, large manifests) get throttled.
+# Token bucket for bytes received from each client: 16 MiB/s sustained, 64 MiB burst.
+# Sized for deploy bursts across many Machines (log streams, manifests, image metadata)
+# so legitimate traffic never waits on the bucket; abuse control is the per-client cap.
 [limits.client.rx]
-bytes_per_second = 1048576
-max_burst_bytes = 4194304
+bytes_per_second = 16777216
+max_burst_bytes = 67108864
