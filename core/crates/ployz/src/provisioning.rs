@@ -262,6 +262,12 @@ enum Preparation<'user> {
     SoftwareOnly,
 }
 
+/// Whether the installer can install `version` from the stage, which holds only this CLI's
+/// release. A channel or another version is still downloaded by the installer.
+fn staged(version: &str) -> bool {
+    version == env!("CARGO_PKG_VERSION")
+}
+
 fn install_arguments(version: &str, preparation: Preparation<'_>) -> Vec<OsString> {
     let mut arguments = vec!["install".into(), "--version".into(), version.into()];
     match preparation {
@@ -469,9 +475,19 @@ impl Remote {
             .ok_or_else(|| ProvisionError::PlatformFailed("uname returned no architecture".into()))
     }
 
-    async fn make_stage(&self, directory: &str) -> Result<(), ProvisionError> {
+    /// Make the stage and write `release`'s signed checksums into it, for the installer to verify
+    /// the staged archive with.
+    async fn make_stage(&self, release: &Release, directory: &str) -> Result<(), ProvisionError> {
+        let mut command = format!("mkdir -m 700 -- {}", shell::quote(directory));
+        for (name, bytes) in release.signed_checksums() {
+            command.push_str(&format!(
+                " && printf %s {} > {}",
+                shell::quote(&String::from_utf8_lossy(bytes)),
+                shell::quote(&format!("{directory}/{name}"))
+            ));
+        }
         let mut create = self.ssh();
-        create.arg(format!("mkdir -m 700 -- {}", shell::quote(directory)));
+        create.arg(command);
         transfer_status(tokio::process::Command::from(create).status().await)
     }
 
@@ -504,9 +520,17 @@ impl Remote {
             ))
     }
 
-    async fn upload(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
+    async fn upload(
+        &self,
+        bootstrap: &Bootstrap,
+        directory: &str,
+        with_archive: bool,
+    ) -> Result<(), ProvisionError> {
         let mut transfer = self.scp();
         transfer.arg(bootstrap.daemon());
+        if with_archive {
+            transfer.arg(bootstrap.archive());
+        }
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
         transfer_status(tokio::process::Command::from(transfer).status().await)
     }
@@ -530,14 +554,14 @@ impl Remote {
         daemon: &str,
         arguments: &[OsString],
         via_sudo: bool,
+        release_dir: Option<&str>,
     ) -> Result<(), ProvisionError> {
+        let mut environment = ployz_core::release_mirror_overrides();
+        environment.extend(
+            release_dir.map(|directory| (ployz_core::RELEASE_DIR_ENV, directory.to_owned())),
+        );
         let mut command = self.ssh();
-        command.arg(remote_command(
-            daemon,
-            arguments,
-            via_sudo,
-            &ployz_core::release_mirror_overrides(),
-        ));
+        command.arg(remote_command(daemon, arguments, via_sudo, &environment));
         installer_status(tokio::process::Command::from(command).status().await)
     }
 
@@ -676,6 +700,7 @@ impl Remote {
                 INSTALLED_DAEMON,
                 &host.install_arguments(version, storage),
                 host.via_sudo(),
+                None,
             )
             .await;
         // Host preparation may add the SSH user to the ployz group. A multiplexed
@@ -696,8 +721,9 @@ impl Remote {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
         let arguments = host.install_arguments(version, storage);
+        let release_dir = staged(version).then_some(remote_directory.as_str());
         let primary = async {
-            self.make_stage(&remote_directory).await?;
+            self.make_stage(release, &remote_directory).await?;
             let started = std::time::Instant::now();
             match self.fetch(release, &remote_directory).await {
                 Ok(()) => crate::ui::note(format!(
@@ -711,11 +737,12 @@ impl Remote {
                         env!("CARGO_PKG_VERSION")
                     ));
                     let bootstrap = release.download().await?;
-                    self.upload(&bootstrap, &remote_directory).await?;
+                    self.upload(&bootstrap, &remote_directory, release_dir.is_some())
+                        .await?;
                 }
             }
             self.verify(&remote_daemon).await?;
-            self.install(&remote_daemon, &arguments, host.via_sudo())
+            self.install(&remote_daemon, &arguments, host.via_sudo(), release_dir)
                 .await
         }
         .await;
@@ -753,8 +780,8 @@ fn ssh_key(key: &str) -> PathBuf {
     )
 }
 
-/// The remote installer downloads the release again, so it gets this CLI's mirror
-/// overrides: neither ssh nor sudo carries them.
+/// The remote installer gets its environment, such as this CLI's mirror overrides, on its
+/// command line: neither ssh nor sudo carries it.
 fn remote_command(
     program: &str,
     arguments: &[OsString],
@@ -781,7 +808,8 @@ fn remote_command(
 }
 
 /// The shell the host runs to download the archive from each URL in turn, check it against the
-/// verified sha256 and extract the daemon. It prints why it stopped as its last line.
+/// verified sha256 and extract the daemon, keeping the archive for the installer. It prints why
+/// it stopped as its last line.
 fn fetch_command(release: &Release, directory: &str) -> String {
     let archive = shell::quote(release.archive());
     let urls = release
@@ -798,7 +826,7 @@ fn fetch_command(release: &Release, directory: &str) -> String {
          rm -f {archive}; done; \
          [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
          echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
-         tar -xzf {archive} ployzd && rm -f {archive}",
+         tar -xzf {archive} ployzd",
         directory = shell::quote(directory),
         name = release.archive(),
         sum = shell::quote(&format!("{}  {}", release.sha256(), release.archive())),
@@ -951,6 +979,7 @@ async fn install_local(
     run_installer(bootstrap.daemon(), version, preparation).await
 }
 
+/// Run `daemon`'s installer, on the release staged beside it when that is the one asked for.
 async fn run_installer(
     daemon: &Path,
     version: &str,
@@ -963,7 +992,11 @@ async fn run_installer(
         reason = "the installer writes its progress itself"
     )]
     let progress = crate::ui::child_stderr();
-    let mut child = tokio::process::Command::new(daemon)
+    let mut command = tokio::process::Command::new(daemon);
+    if staged(version) {
+        command.env(ployz_core::RELEASE_DIR_ENV, daemon.with_file_name(""));
+    }
+    let mut child = command
         .args(install_arguments(version, preparation))
         .stdout(progress)
         .stderr(Stdio::piped())
