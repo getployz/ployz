@@ -257,6 +257,14 @@ pub(crate) fn service_row<'a>(
             in_place_ready,
             in_place_change,
             draining,
+            retired: if removal {
+                0
+            } else {
+                replicas
+                    .iter()
+                    .filter(|replica| !replica.starts && *replica.state == RowState::Completed)
+                    .count()
+            },
             work: if removal {
                 Work::Remove
             } else if old_wait_for_routes || running.is_some_and(|(step, _)| step == Phase::Retire)
