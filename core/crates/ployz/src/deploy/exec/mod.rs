@@ -27,6 +27,7 @@ use super::{
 
 use super::cleanup::{self, ACK_WAIT};
 pub(super) use super::progress::Progress;
+use crate::image::ImageHolders;
 
 mod gens;
 mod health;
@@ -286,10 +287,11 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let (progress, client, slots, shared) = (&progress, &client, &slots, &shared);
     let mut inflight = FuturesUnordered::new();
     let auth = plan.registry_logins();
+    let holders = &ImageHolders::default();
     let mut pulling = pulls
         .iter()
         .enumerate()
-        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth).await) })
+        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth, holders).await) })
         .collect::<FuturesUnordered<_>>();
 
     loop {
@@ -924,9 +926,15 @@ impl Pull<'_> {
         &self,
         client: &C,
         auth: &BTreeMap<ServiceName, SealedLogin>,
+        holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
         client
-            .ensure_image(&self.machine, self.spec, auth.get(&self.spec.name).cloned())
+            .ensure_image(
+                &self.machine,
+                self.spec,
+                auth.get(&self.spec.name).cloned(),
+                holders,
+            )
             .await
             .map_err(|error| machine_error(MachineAction::PullImage, error))
     }
