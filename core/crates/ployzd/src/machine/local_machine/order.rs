@@ -39,6 +39,11 @@ impl Claims {
         Arc::clone(&self.creates).lock_owned().await
     }
 
+    #[cfg(test)]
+    pub(crate) async fn creates_for_test(&self) -> OwnedMutexGuard<()> {
+        self.creates().await
+    }
+
     pub(super) fn try_creates(&self) -> Option<OwnedMutexGuard<()>> {
         Arc::clone(&self.creates).try_lock_owned().ok()
     }

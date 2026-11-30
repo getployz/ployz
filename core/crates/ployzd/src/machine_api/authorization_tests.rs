@@ -1546,7 +1546,7 @@ mod revoked {
         device: DeviceKey,
         call: impl std::future::Future<Output = Result<tonic::Response<OpaquePayload>, Status>>,
     ) -> Answer {
-        let turn = machine.store.admission_lock().write_owned().await;
+        let turn = machine.store.key_change_for_test().await;
         removed_while(machine, device, turn, call).await
     }
 

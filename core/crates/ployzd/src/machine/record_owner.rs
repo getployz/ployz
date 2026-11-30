@@ -280,6 +280,14 @@ impl RecordOwner {
         &self.shared.claims
     }
 
+    /// What a key change holds while it writes the keys: the create lock and the admission
+    /// lock exclusive, so work queued behind it checks the keys it leaves.
+    #[cfg(test)]
+    pub(crate) async fn key_change_for_test(&self) -> impl Sized {
+        let creates = self.shared.claims.creates_for_test().await;
+        (creates, self.admission_lock().write_owned().await)
+    }
+
     #[must_use]
     pub(crate) fn mutation_gate(&self) -> &MutationGate {
         &self.shared.mutation_gate
