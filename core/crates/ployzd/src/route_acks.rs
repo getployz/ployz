@@ -67,7 +67,7 @@ pub(crate) struct Membership {
 /// Machines whose ingress must ack: every one not reported Down, or every one
 /// when membership cannot be sampled.
 pub(crate) async fn sample_ackers(
-    machines: ReplicatedObservations<Machine, MachineId>,
+    machines: &ReplicatedObservations<Machine, MachineId>,
     local: &MachineId,
     admin: &AdminClient,
 ) -> Membership {
@@ -107,24 +107,24 @@ pub(crate) async fn load_down(
 }
 
 pub(crate) fn required_ackers(
-    machines: ReplicatedObservations<Machine, MachineId>,
+    machines: &ReplicatedObservations<Machine, MachineId>,
     local: &MachineId,
     states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
 ) -> Membership {
-    let (down, up): (Vec<Machine>, Vec<Machine>) = machines
+    let (down, up): (Vec<&Machine>, Vec<&Machine>) = machines
         .observations
-        .into_iter()
+        .iter()
         .partition(|machine| reported_down(machine, local, states));
     let named = up
         .into_iter()
-        .map(|machine| (machine.id, machine.name))
+        .map(|machine| (machine.id, machine.name.clone()))
         .collect();
     let ackers = if machines.incomplete_ids.is_empty() {
         Ackers::Known(named)
     } else {
         Ackers::Incomplete {
             named,
-            unnamed: machines.incomplete_ids,
+            unnamed: machines.incomplete_ids.clone(),
         }
     };
     Membership {

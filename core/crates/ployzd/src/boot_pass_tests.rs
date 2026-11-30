@@ -112,7 +112,7 @@ fn observed(
         .map(|machine| (machine.management_address(), MembershipEvidence::Down))
         .collect::<BTreeMap<_, _>>();
     let membership = required_ackers(
-        ReplicatedObservations {
+        &ReplicatedObservations {
             observations: machines.iter().map(|machine| (*machine).clone()).collect(),
             incomplete_ids: Vec::new(),
         },
