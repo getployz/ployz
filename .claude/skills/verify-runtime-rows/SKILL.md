@@ -14,7 +14,7 @@ The model in `core/crates/ployz-verify/src/runtime_rows.rs` explores every inter
 
 Properties, judged on every state:
 
-- `CONVERGED`: **once everything drains, the reader's view is the table.** Drained means the subscription is live with no change waiting and the reader is connected and ready with nothing waiting. Then each decodable row is shown, no absent key is held, and each undecodable key is marked incomplete holding the last good row the reader saw (the entry's whenever the entry has one).
+- `CONVERGED`: **once everything drains, the reader's view is the table.** Drained means the subscription is live with no change waiting and the reader is connected and ready with nothing waiting. Then the reader's view equals the entry's, and the entry's is the table: each decodable row is shown, no absent key is held, and each undecodable key is marked incomplete holding the entry's last good row (the last put its fold took for that key since its last snapshot or delete, or none). The model tracks that row itself from the ops it feeds the entry, so the check does not read it back from the reducer.
 - `MIRRORED`: the mirror equals the reader's view, so the ops `apply` returns are enough to stay equal.
 - `NO_EMPTY_FLASH`: a ready, non-empty reader view never turns empty unless the table emptied since the reader last drained holding rows. A lagging reader may replay an empty table it missed; no reconnect shows an empty Cluster.
 - `NO_WRONG_DELETE`: no fold returns a delete for a key the table holds and has never deleted, so an undecodable row is never delivered as a delete.
@@ -27,13 +27,12 @@ Properties, judged on every state:
 cd core && cargo test -p ployz-verify runtime_rows -- --nocapture --test-threads=1
 ```
 
-About 25 s for the two full checks on a warm build (1,260,931 states for two keys, 691,436 for three keys); the whole module about 165 s, since the guard and edge tests walk the state space on one thread to print the shortest path. One test thread keeps each story under its test's name. CI runs it in the workspace nextest, so a red model blocks the PR.
+About 50 s for the whole module on a warm build (1,260,359 states for two keys, 691,271 for three keys); the guard tests walk the state space on one thread to print the shortest path. One test thread keeps each story under its test's name. CI runs it in the workspace nextest, so a red model blocks the PR.
 
-The run is green when all six tests pass. Read them as three groups:
+The run is green when all five tests pass. Read them as two groups:
 
 - **Where the design holds.** `the_reader_converges_through_resnapshots_and_reconnects` (two keys, three writes, one subscription drop, one reader drop) and `the_reader_converges_over_three_keys_and_two_reconnects` (three keys, two writes, two reader drops) check every property and every `sometimes`: the subscription drops mid-snapshot, a sweep deletes a key lost while it was down, a change makes a row undecodable, the reader drops mid-snapshot, a reconnecting reader shows its rows while the new snapshot streams, a lagging reader takes a coalesced outbox, the reader drains holding an undecodable key's last good row, and the table empties with the reader's view. A `sometimes` never reached fails here, so a property passing beside it proves nothing.
 - **The guards.** Each sets one `Broken` flag and expects a property to fail, printing the path. `the_sweep_must_list_undecodable_keys` lists only decoded keys in the sweep and breaks `NO_WRONG_DELETE`. `a_resnapshot_needs_its_sweep` skips the sweep and breaks `CONVERGED`. `the_reader_keeps_its_fold_across_reconnects` starts a fresh fold on connect and breaks `NO_EMPTY_FLASH`. One going green means the guard no longer earns its keep, or the model lost the path that shows it.
-- **The documented edge.** `a_reader_keeps_a_row_from_before_a_delete_when_the_key_returns_undecodable` prints the path below under "What the design accepts".
 
 ## Read a counterexample
 
@@ -53,10 +52,6 @@ A counterexample is a lead. Confirm each step against the code it names before c
 - If a step does something the code cannot, fix the model and say so. The usual suspects: the reader reading the entry's view and registering its outbox in two steps (the route must do both under one lock), the producer sending `Snapshot` again on a re-snapshot (the design re-reads one table into `Rows` and sweeps), and `listed` missing keys the snapshot delivered.
 - If every step matches the code, it is a finding in `runtime_rows.rs` or the producer. Fix the reducer minimally, add a regression case to `runtime_rows_tests.rs`, and keep the property as it is.
 
-## What the design accepts
-
-A key the table deletes and then writes undecodable while the reader is away reaches the entry as a delete and then an incomplete mark with no row. The reader's new snapshot carries only the mark, and `Ready` fills the row from the reader's current rows, so the reconnected reader keeps the row from before the delete, marked incomplete, while the entry and any reader that stayed connected hold the mark with no row. The snapshot cannot tell a key the entry never decoded from one it lost. `CONVERGED` holds the reader to the last good row it saw, so this passes; if two readers must agree on it, `Ready` would need the entry to say which incomplete keys it holds a row for.
-
 ## Keep the model in step
 
 When a change alters the producer, the route or the hub's fold:
@@ -75,4 +70,4 @@ Bounds: one row kind (certificates), two or three keys, two decodable values, tw
 - `core/crates/ployz-core/src/domain/runtime_rows.rs`: called, not copied.
 - The producer and the route as PLOY-96 designs them; when ployzd's producer and the Cloud hub land, reread them against `step` and add their files here.
 
-Sync commit: `4c45011f14`, the `runtime_rows.rs` this model was checked against.
+Sync commit: `0921effc6f`, the `runtime_rows.rs` this model was checked against.

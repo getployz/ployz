@@ -34,10 +34,10 @@
 //! The properties, judged on every state:
 //!
 //! - [`CONVERGED`]: once the subscription is live with no change waiting and the
-//!   reader is connected and ready with nothing waiting, the reader's view is the
-//!   table: each decodable row, no absent key, and each undecodable key marked
-//!   incomplete, holding the last good row the reader saw, which is the entry's
-//!   whenever the entry has one;
+//!   reader is connected and ready with nothing waiting, the reader's view equals the
+//!   entry's, and the entry's is the table: each decodable row, no absent key, and
+//!   each undecodable key marked incomplete, holding the entry's last good row (the
+//!   last put the entry took for it since its last snapshot or delete, or none);
 //! - [`MIRRORED`]: the mirror equals the reader's view, so the ops `apply` returns are
 //!   enough to stay equal;
 //! - [`NO_EMPTY_FLASH`]: a ready, non-empty reader view never turns empty unless the
@@ -275,6 +275,9 @@ enum Action {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     table: Vec<Cell>,
+    /// The entry's last good row per key: the last put its fold took, cleared by a
+    /// delete or a new snapshot.
+    good: Vec<Option<Value>>,
     /// Each key the table has deleted at least once.
     deleted: Vec<bool>,
     writes: u8,
@@ -362,6 +365,22 @@ impl State {
 
     /// The entry's fold takes `change`; what it returns goes to the subscriber.
     fn entry_applies(&mut self, change: RuntimeChange) {
+        match &change {
+            RuntimeChange::Snapshot { .. } => self.good.iter_mut().for_each(|good| *good = None),
+            RuntimeChange::Rows { ops, .. } => {
+                for op in ops {
+                    let (key, good) = match Op::of(op) {
+                        Op::Put(key, value) => (key, Some(value)),
+                        Op::Del(key) => (key, None),
+                        Op::Incomplete(_) => continue,
+                    };
+                    if let Some(slot) = self.good.get_mut(usize::from(key)) {
+                        *slot = good;
+                    }
+                }
+            }
+            RuntimeChange::Ready => {}
+        }
         match self.entry.0.apply(change) {
             Ok(ops) => self.publish(ops),
             Err(_) => self.refused = true,
@@ -447,26 +466,25 @@ impl RuntimeChanges {
         actions.is_empty()
     }
 
-    /// The reader's view is the table, with each undecodable key marked incomplete and
-    /// holding the last good row the reader saw, the entry's whenever it has one.
+    /// The reader's view is the entry's, and the entry's is the table, with each
+    /// undecodable key marked incomplete and holding the entry's last good row.
     fn converged(state: &State) -> bool {
-        let reader = held(&state.reader.0);
         let entry = held(&state.entry.0);
-        state.table.iter().enumerate().all(|(index, cell)| {
-            let key = u8::try_from(index).expect("a model key");
-            let shown = reader.get(&key).copied();
-            match cell {
-                Cell::Absent => shown.is_none(),
-                Cell::Row(value) => shown == Some((Some(*value), false)),
-                Cell::Undecodable => {
-                    let entry_row = entry.get(&key).and_then(|(row, _)| *row);
-                    let saw = state.mirror.get(&key).and_then(|(row, _)| *row);
-                    shown.is_some_and(|(row, incomplete)| {
-                        incomplete && row == saw && (entry_row.is_none() || row == entry_row)
-                    })
-                }
-            }
-        })
+        held(&state.reader.0) == entry
+            && state
+                .table
+                .iter()
+                .zip(&state.good)
+                .enumerate()
+                .all(|(index, (cell, good))| {
+                    let key = u8::try_from(index).expect("a model key");
+                    let shown = entry.get(&key).copied();
+                    match cell {
+                        Cell::Absent => shown.is_none(),
+                        Cell::Row(value) => shown == Some((Some(*value), false)),
+                        Cell::Undecodable => shown == Some((*good, true)),
+                    }
+                })
     }
 
     fn step(&self, state: &mut State, action: Action) {
@@ -628,6 +646,7 @@ impl Model for RuntimeChanges {
                     .collect();
                 State {
                     table,
+                    good: vec![None; keys],
                     deleted: vec![false; keys],
                     writes: self.writes,
                     subscription: Subscription::Down,
@@ -940,7 +959,7 @@ mod tests {
     use stateright::Checker;
 
     use super::*;
-    use crate::harness::{Narrated, breaks, check, first_path, last};
+    use crate::harness::{Narrated, breaks, check, last};
 
     impl Narrated for RuntimeChanges {
         fn story(&self, path: &[(State, Option<Action>)]) -> String {
@@ -1038,43 +1057,5 @@ mod tests {
         let last = last(&path);
         assert!(last.table.iter().any(|cell| *cell != Cell::Absent));
         assert_eq!(last.last, Some(Action::Connect));
-    }
-
-    /// What "the last good row the reader saw" means across a reconnect. A key the
-    /// table deletes and writes again undecodable while the reader is away reaches the
-    /// entry as a delete and then an incomplete mark with no row. The reader's new
-    /// snapshot carries only the mark, and `Ready` fills the row from the reader's
-    /// current rows, so the reader keeps the row from before the delete while the
-    /// entry holds none. The design accepts this: the snapshot cannot tell a key the
-    /// entry never decoded from one it lost, and `CONVERGED` holds the reader to the
-    /// last good row it saw.
-    #[test]
-    fn a_reader_keeps_a_row_from_before_a_delete_when_the_key_returns_undecodable() {
-        fn kept(_: &RuntimeChanges, state: &State) -> bool {
-            state.drained()
-                && state.table.iter().enumerate().any(|(index, cell)| {
-                    let key = u8::try_from(index).expect("a model key");
-                    *cell == Cell::Undecodable
-                        && held(&state.reader.0)
-                            .get(&key)
-                            .is_some_and(|(row, _)| row.is_some())
-                        && held(&state.entry.0)
-                            .get(&key)
-                            .is_some_and(|(row, _)| row.is_none())
-                })
-        }
-        let path = first_path(
-            RuntimeChanges::BOUNDS,
-            "a reader keeps a row the entry no longer holds",
-            kept,
-            true,
-            |_| true,
-            None,
-        )
-        .expect("a path");
-        assert!(
-            path.iter()
-                .any(|(_, taken)| matches!(taken, Some(Action::DropReader { .. })))
-        );
     }
 }
