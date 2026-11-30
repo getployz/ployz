@@ -10,7 +10,7 @@ import { Database } from "#/server/database.server";
 import { machineRefusal, Unauthorized, Unavailable } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
 
-export const OTLP_SIGNALS = ["logs", "metrics"] as const;
+export const OTLP_SIGNALS = ["logs", "metrics", "traces"] as const;
 export type OtlpSignal = (typeof OTLP_SIGNALS)[number];
 
 export type OtlpSender = { readonly organizationId: string; readonly machineId: MachineId };

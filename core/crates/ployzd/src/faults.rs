@@ -15,7 +15,7 @@ use ployz_core::{
 #[cfg(all(feature = "verify-faults", test))]
 pub(crate) use enabled::PATH_ENV;
 #[cfg(feature = "verify-faults")]
-pub(crate) use enabled::{apply, check, kill_inside, leak_memory};
+pub(crate) use enabled::{apply, check, kill_inside, leak_memory, slow};
 
 /// Where a fault fires: a verb by the name a fault file gives it, or one `SetVolumeCopy`
 /// transition, named `SetVolumeCopy.<transition>`.
@@ -98,6 +98,17 @@ impl<'a> Identity<'a> {
     }
 }
 
+/// What a slow-disk or slow-Docker Server is slow at: every Config Store write's commit,
+/// as a disk slow to fsync makes it, or every Docker Engine call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Slow {
+    Fsync,
+    Docker,
+}
+
+#[cfg(not(feature = "verify-faults"))]
+pub(crate) async fn slow(_slow: Slow) {}
+
 #[cfg(not(feature = "verify-faults"))]
 pub(crate) async fn apply(_point: Point, _identity: Option<Identity<'_>>) {}
 
@@ -124,7 +135,7 @@ mod enabled {
     use ployz_core::MachineLayout;
     use tokio::time::Instant;
 
-    use super::{Identity, Point, Want};
+    use super::{Identity, Point, Slow, Want};
 
     #[derive(Clone, Copy, Debug)]
     enum Act {
@@ -201,11 +212,16 @@ mod enabled {
         LeakMemory {
             mib_per_sec: usize,
         },
+        /// Holds every `slow` call for `ms` milliseconds.
+        Slow {
+            slow: Slow,
+            ms: u64,
+        },
     }
 
     #[derive(Debug, thiserror::Error)]
     #[error(
-        "{0:?} is not a fault point (delay-rpc:<verb>:<secs>, kill-daemon:<verb>, unanswered, leak-memory:<mib-per-sec>)"
+        "{0:?} is not a fault point (delay-rpc:<verb>:<secs>, kill-daemon:<verb>, unanswered, leak-memory:<mib-per-sec>, slow-fsync:<ms>, slow-docker:<ms>)"
     )]
     pub(crate) struct FaultParseError(String);
 
@@ -228,6 +244,16 @@ mod enabled {
                     }
                 }
                 (Some("unanswered"), None, None, None) => FaultPoint::Unanswered,
+                (Some(kind @ ("slow-fsync" | "slow-docker")), Some(ms), None, None) => {
+                    FaultPoint::Slow {
+                        slow: if kind == "slow-fsync" {
+                            Slow::Fsync
+                        } else {
+                            Slow::Docker
+                        },
+                        ms: ms.parse().ok().filter(|ms| *ms > 0).ok_or_else(malformed)?,
+                    }
+                }
                 (Some("leak-memory"), Some(mib), None, None) => FaultPoint::LeakMemory {
                     mib_per_sec: mib
                         .parse()
@@ -293,7 +319,8 @@ mod enabled {
             }
             FaultPoint::DelayRpc { .. }
             | FaultPoint::KillDaemon { .. }
-            | FaultPoint::LeakMemory { .. } => {}
+            | FaultPoint::LeakMemory { .. }
+            | FaultPoint::Slow { .. } => {}
         }
     }
 
@@ -310,6 +337,22 @@ mod enabled {
             if read(path).ok().flatten().as_ref() != Some(fault) {
                 return Release::Disarm;
             }
+        }
+    }
+
+    /// Holds a Config Store commit or a Docker call while `slow-fsync:<ms>` or
+    /// `slow-docker:<ms>` names it, as a slow disk or a busy Docker Engine would. A bench arms
+    /// the file on its chosen share of Servers.
+    pub(crate) async fn slow(slow: Slow) {
+        slow_at(&path(), slow).await;
+    }
+
+    async fn slow_at(path: &Path, slow: Slow) {
+        if let Some(FaultPoint::Slow { slow: armed, ms }) = read(path).ok().flatten()
+            && armed == slow
+        {
+            tracing::debug!(?slow, ms, "fault: slowing");
+            tokio::time::sleep(Duration::from_millis(ms)).await;
         }
     }
 
@@ -360,6 +403,20 @@ mod enabled {
                 ),
                 ("unanswered", FaultPoint::Unanswered),
                 ("leak-memory:16", FaultPoint::LeakMemory { mib_per_sec: 16 }),
+                (
+                    "slow-fsync:80",
+                    FaultPoint::Slow {
+                        slow: Slow::Fsync,
+                        ms: 80,
+                    },
+                ),
+                (
+                    "slow-docker:500",
+                    FaultPoint::Slow {
+                        slow: Slow::Docker,
+                        ms: 500,
+                    },
+                ),
             ] {
                 assert_eq!(value.parse::<FaultPoint>().unwrap(), fault, "{value}");
             }
@@ -378,6 +435,10 @@ mod enabled {
                 "leak-memory",
                 "leak-memory:0",
                 "leak-memory:lots",
+                "slow-fsync",
+                "slow-fsync:0",
+                "slow-disk:80",
+                "slow-docker:80:extra",
                 "explode",
             ] {
                 assert!(value.parse::<FaultPoint>().is_err(), "{value:?}");
@@ -400,6 +461,18 @@ mod enabled {
             std::fs::write(&path, "explode").unwrap();
             let error = read(&path).unwrap_err().to_string();
             assert!(error.contains(&path.display().to_string()), "{error}");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_slow_fault_holds_only_what_it_names() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fault");
+            std::fs::write(&path, "slow-fsync:80").unwrap();
+            let started = Instant::now();
+            slow_at(&path, Slow::Docker).await;
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            slow_at(&path, Slow::Fsync).await;
+            assert_eq!(started.elapsed(), Duration::from_millis(80));
         }
 
         #[tokio::test(start_paused = true)]
