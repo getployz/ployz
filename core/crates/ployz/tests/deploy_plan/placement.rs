@@ -2721,8 +2721,8 @@ fn ample_capacity_preserves_the_existing_shuffle_order() {
 }
 
 #[test]
-fn ample_capacity_preserves_plan_wide_occupancy() {
-    let specs = [replicated("alpha", 1), replicated("bravo", 1)];
+fn ample_capacity_preserves_each_services_spread() {
+    let specs = [replicated("alpha", 2), replicated("bravo", 2)];
     let machines = cluster(['1', '2']);
     let options = PlanOptions {
         placement_seed: 0,
@@ -2752,23 +2752,23 @@ fn ample_capacity_preserves_plan_wide_occupancy() {
         run_machine_ids(&with_capacity),
         run_machine_ids(&without_capacity)
     );
-    assert_eq!(
-        run_machine_ids(&with_capacity)
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .len(),
-        2
-    );
+    for machines in started_on(&with_capacity).values() {
+        assert_eq!(
+            machines.iter().collect::<BTreeSet<_>>().len(),
+            2,
+            "{machines:?}"
+        );
+    }
 }
 
 #[test]
-fn later_replicated_service_prefers_machines_unused_by_earlier_services() {
-    let alpha = replicated("alpha", 1);
-    let bravo = replicated("bravo", 1);
+fn each_replicated_service_gives_every_server_a_replica_before_any_a_second() {
+    let alpha = replicated("alpha", 2);
+    let bravo = replicated("bravo", 4);
     let plan = plan_deploy(
         [&alpha, &bravo],
         &DeploySnapshot {
-            machines: cluster(['1', '2']),
+            machines: cluster(['1', '2', '3']),
             ..Default::default()
         },
         PlanOptions {
@@ -2778,12 +2778,21 @@ fn later_replicated_service_prefers_machines_unused_by_earlier_services() {
     )
     .unwrap();
 
-    let machines = run_machine_ids(&plan).into_iter().collect::<BTreeSet<_>>();
-    assert_eq!(machines.len(), 2);
+    let started = started_on(&plan);
+    let distinct = |name: &str| {
+        started
+            .get(&ServiceName::parse(name).unwrap())
+            .unwrap()
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    assert_eq!(distinct("alpha"), 2);
+    assert_eq!(distinct("bravo"), 3);
 }
 
 #[test]
-fn first_deploy_spreads_replicated_services_past_max_replicas() {
+fn first_deploy_puts_each_services_replicas_on_distinct_servers() {
     let specs = [
         replicated("alpha", 2),
         replicated("bravo", 3),
@@ -2804,12 +2813,13 @@ fn first_deploy_spreads_replicated_services_past_max_replicas() {
     )
     .unwrap();
 
-    let used = run_machine_ids(&plan).into_iter().collect::<BTreeSet<_>>();
-    assert!(
-        used.len() > 3,
-        "expected more than max(replicas)=3 machines, used {}",
-        used.len()
-    );
+    for (service, machines) in started_on(&plan) {
+        assert_eq!(
+            machines.iter().collect::<BTreeSet<_>>().len(),
+            machines.len(),
+            "{service}: {machines:?}"
+        );
+    }
     assert_eq!(run_machine_ids(&plan).len(), 12);
 }
 
@@ -3945,4 +3955,210 @@ fn born_volume_lands_only_on_a_server_that_checks_origins() {
     );
     plan_deploy([&legacy], &only_old, PlanOptions::default())
         .expect("a Legacy Volume lands on any Server");
+}
+
+/// The Machine each Service's started copies land on, by Service.
+fn started_on(plan: &DeployPreview) -> BTreeMap<ServiceName, Vec<MachineId>> {
+    let mut started = BTreeMap::<ServiceName, Vec<MachineId>>::new();
+    for operation in operations(plan) {
+        let (machine_id, name) = match &operation {
+            DeployOperation::RunContainer {
+                machine_id, spec, ..
+            } => (*machine_id, spec.name.clone()),
+            DeployOperation::ReplaceContainer(replacement) => {
+                (replacement.machine_id, replacement.spec.name.clone())
+            }
+            DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::RemoveVolume { .. } => continue,
+        };
+        started.entry(name).or_default().push(machine_id);
+    }
+    started
+}
+
+fn recreating() -> PlanOptions {
+    PlanOptions {
+        force_recreate: true,
+        ..PlanOptions::default()
+    }
+}
+
+#[test]
+fn a_recreate_spreads_a_founders_one_replica_services_over_every_server() {
+    let ids = "0123456789abcdef";
+    let specs = ids
+        .chars()
+        .map(|hex| replicated(&format!("svc{hex}"), 1))
+        .collect::<Vec<_>>();
+    let snapshot = DeploySnapshot {
+        machines: cluster(['1', '2', '3', '4']),
+        containers: specs
+            .iter()
+            .zip(ids.chars())
+            .map(|(spec, hex)| container(hex, '1', spec, &service_id(hex)))
+            .collect(),
+        ..Default::default()
+    };
+
+    let plan = plan_deploy(specs.iter(), &snapshot, recreating()).unwrap();
+
+    let started = started_on(&plan);
+    assert_eq!(started.len(), specs.len());
+    let mut per_server = BTreeMap::<MachineId, usize>::new();
+    for machines in started.values() {
+        let [machine] = machines.as_slice() else {
+            panic!("{started:?}")
+        };
+        *per_server.entry(*machine).or_default() += 1;
+    }
+    assert_eq!(per_server.len(), 4, "{per_server:?}");
+    let stayed = per_server.get(&machine_id('1')).copied().unwrap_or(0);
+    assert!(stayed < specs.len() / 2, "{per_server:?}");
+    let moved = specs.len() - stayed;
+    assert_eq!(plan.moves.len(), moved, "{:?}", plan.moves);
+    for copy in &plan.moves {
+        assert_eq!(copy.from, machine_id('1'));
+        assert_eq!(started.get(&copy.service), Some(&vec![copy.to]));
+    }
+    assert_eq!(removed_from(&plan, '1').len(), moved);
+}
+
+#[test]
+fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
+    let web = replicated("web", 1);
+    let machines = cluster(['1', '2', '3', '4']);
+    let first = plan_deploy(
+        [&web],
+        &DeploySnapshot {
+            machines: machines.clone(),
+            ..Default::default()
+        },
+        PlanOptions::default(),
+    )
+    .unwrap();
+    let [seeded] = run_machine_ids(&first)[..] else {
+        panic!("{:?}", operations(&first))
+    };
+    let hex = |id: MachineId| {
+        ['1', '2', '3', '4']
+            .into_iter()
+            .find(|hex| machine_id(*hex) == id)
+            .unwrap()
+    };
+    let elsewhere = ['1', '2', '3', '4']
+        .into_iter()
+        .find(|other| machine_id(*other) != seeded)
+        .unwrap();
+    let running_on = |machine| DeploySnapshot {
+        machines: machines.clone(),
+        containers: vec![container('c', machine, &web, &service_id('a'))],
+        ..Default::default()
+    };
+
+    let moved = plan_deploy([&web], &running_on(elsewhere), recreating()).unwrap();
+    assert_eq!(run_machine_ids(&moved), [seeded]);
+    assert_eq!(removed_from(&moved, elsewhere), [container_id('c')]);
+    let [copy] = moved.moves.as_slice() else {
+        panic!("{:?}", moved.moves)
+    };
+    assert_eq!((copy.from, copy.to), (machine_id(elsewhere), seeded));
+
+    for _ in 0..2 {
+        let again = plan_deploy([&web], &running_on(hex(seeded)), recreating()).unwrap();
+        assert!(
+            matches!(
+                operations(&again).as_slice(),
+                [DeployOperation::ReplaceContainer(replacement), ..]
+                    if replacement.machine_id == seeded
+            ),
+            "{:?}",
+            operations(&again)
+        );
+        assert!(again.moves.is_empty(), "{:?}", again.moves);
+    }
+}
+
+fn add_bind_mount(requested: &mut RequestedServiceSpec) {
+    let reference = ServiceVolumeReference::parse("data").unwrap();
+    let mut volumes = requested.volume_graph().volumes().to_vec();
+    let mut mounts = requested.volume_graph().mounts().to_vec();
+    volumes.push(ServiceVolume {
+        reference: reference.clone(),
+        source: ployz_core::RawVolumeSource::Bind {
+            machine_path: MachinePath::parse("/srv/data").unwrap(),
+            create_machine_path: false,
+            propagation: None,
+            recursive: None,
+        }
+        .admit()
+        .expect("valid volume declaration"),
+    });
+    mounts.push(ServiceMount {
+        volume: reference,
+        target: ContainerPath::parse("/data").unwrap(),
+        read_only: false,
+        no_copy: false,
+        subpath: None,
+    });
+    requested
+        .set_volume_graph(ployz_core::ServiceVolumeGraph::parse(volumes, mounts).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_replaced_copy_bound_to_its_server_stays_there() {
+    let mut machines = cluster(['1', '2', '3', '4']);
+    for machine in &mut machines {
+        machine
+            .machine
+            .labels
+            .insert("role".parse().unwrap(), "web".parse().unwrap());
+    }
+    let mut bind = replicated("web", 1);
+    add_bind_mount(&mut bind);
+    let mut port = replicated("web", 1);
+    port.ports.push(host_port(8080));
+    let mut pinned = replicated("web", 1);
+    pinned.placement.constraints =
+        [PlacementConstraint::parse("node.labels.role == web").unwrap()].into();
+
+    for web in [bind, port, pinned] {
+        let first = plan_deploy(
+            [&web],
+            &DeploySnapshot {
+                machines: machines.clone(),
+                ..Default::default()
+            },
+            PlanOptions::default(),
+        )
+        .unwrap();
+        let [seeded] = run_machine_ids(&first)[..] else {
+            panic!("{:?}", operations(&first))
+        };
+        let elsewhere = ['1', '2', '3', '4']
+            .into_iter()
+            .find(|other| machine_id(*other) != seeded)
+            .unwrap();
+        let snapshot = DeploySnapshot {
+            machines: machines.clone(),
+            containers: vec![container('c', elsewhere, &web, &service_id('a'))],
+            ..Default::default()
+        };
+
+        let plan = plan_deploy([&web], &snapshot, recreating()).unwrap();
+
+        assert_eq!(
+            started_on(&plan).get(&web.name),
+            Some(&vec![machine_id(elsewhere)]),
+            "{:?}",
+            operations(&plan)
+        );
+        assert!(plan.moves.is_empty(), "{:?}", plan.moves);
+    }
 }

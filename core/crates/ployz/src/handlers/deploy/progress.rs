@@ -10,8 +10,8 @@ use crate::ui::progress::{Frame, Row, Run, State, Subject, Timing, Work};
 use ployz_core::config::{RuntimeFailureKind, RuntimeOutcomeSummary};
 use ployz_core::error_chain;
 use ployz_core::{
-    DeployOperation, DeployWarning, Hint, PullPolicy, QualifiedService, RpcError, RpcErrorCode,
-    ServiceName, config::MEM_LIMIT_MAX,
+    DeployOperation, DeployPreview, DeployWarning, Hint, MachineId, PullPolicy, QualifiedService,
+    RpcError, RpcErrorCode, ServiceName, config::MEM_LIMIT_MAX,
 };
 use ployz_store::{
     BuildStatus, DeployedNode, DeploymentStatus, DeploymentSummary, DeploymentView,
@@ -72,6 +72,16 @@ pub(super) fn frame(view: &DeploymentView) -> Frame {
                     .map(|entry| crate::ui::escaped(&entry.error.message))
             });
             row.detail = blocked.or_else(|| build.map(build_word));
+        }
+        if let Some(moves) = view
+            .preview
+            .as_ref()
+            .and_then(|preview| moves(preview, runtime, row.state == State::Completed))
+        {
+            row.detail = Some(match row.detail.take() {
+                Some(detail) => format!("{detail}; {moves}"),
+                None => moves,
+            });
         }
         if let Some(waiting) = view
             .preview
@@ -273,6 +283,27 @@ fn runtime_row(
             },
         }),
     )
+}
+
+/// Each copy of `runtime` the plan moves to another Server, by the Servers' names:
+/// `moving copy from s001 to s017`.
+fn moves(preview: &DeployPreview, runtime: &ServiceName, done: bool) -> Option<String> {
+    let name = |machine: MachineId| {
+        preview
+            .operations
+            .iter()
+            .find(|row| row.machine_id == machine)
+            .and_then(|row| row.machine_name.as_ref())
+            .map_or_else(|| machine.to_string(), ToString::to_string)
+    };
+    let verb = if done { "moved" } else { "moving" };
+    let moves = preview
+        .moves
+        .iter()
+        .filter(|copy| copy.service == *runtime)
+        .map(|copy| format!("{verb} copy from {} to {}", name(copy.from), name(copy.to)))
+        .collect::<Vec<_>>();
+    (!moves.is_empty()).then(|| moves.join("; "))
 }
 
 /// What a Service's waiting regions hold back, with why: the replicas that do not run,
@@ -1307,6 +1338,50 @@ mod tests {
         );
         assert!(
             text.ends_with("1 replica waiting · 1 replica on the old version · across 1 server\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_service_whose_copy_moves_names_both_servers() {
+        let mut view = view();
+        view.runtime_names.clear();
+        view.nodes = serde_json::from_value(json!([
+            {"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "deployed", "rows": [
+                {"machine_id": "a".repeat(32), "server": "s017", "state": "completed", "started_at": 1, "finished_at": 2}
+            ]}
+        ]))
+        .unwrap();
+        let mut started = planned_run(0, "web", "nginx", "missing");
+        started.machine_name = Some("s017".parse().unwrap());
+        let old: ployz_core::MachineId = "b".repeat(32).parse().unwrap();
+        let removed = ployz_core::OperationRow {
+            index: 1,
+            machine_id: old,
+            machine_name: Some("s001".parse().unwrap()),
+            service_name: Some("web".parse().unwrap()),
+            display_name: None,
+            operation: ployz_core::DeployOperation::RemoveContainer {
+                machine_id: old,
+                container_id: "c".repeat(64).parse().unwrap(),
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+            },
+            status: ployz_core::OperationStatus::Pending,
+        };
+        let mut preview =
+            DeployPreview::new(vec![started, removed], Vec::new(), "app".parse().unwrap());
+        preview.moves = vec![ployz_core::CopyMove {
+            service: "web".parse().unwrap(),
+            from: old,
+            to: "a".repeat(32).parse().unwrap(),
+        }];
+        view.preview = Some(preview);
+
+        let text = crate::ui::progress::settled_text(&frame(&view));
+
+        assert!(
+            text.contains("web: switched 1/1 (moved copy from s001 to s017)"),
             "{text}"
         );
     }
