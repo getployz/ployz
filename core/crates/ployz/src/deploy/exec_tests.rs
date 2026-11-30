@@ -280,6 +280,9 @@ struct Scripted {
     unhealthy_in: BTreeMap<ContainerId, HealthVerdict>,
     /// An In ask on this copy lands, but its reply never arrives.
     unanswered_in: BTreeSet<ContainerId>,
+    /// An Out ask on this copy lands, but no reply to it, or to a resend, ever
+    /// arrives.
+    unanswered_out: BTreeSet<ContainerId>,
     /// An In ask on this copy lands and the copy runs, but the Machine answers
     /// with an error, as when its inspect after the write fails.
     answered_error_after_in: BTreeSet<ContainerId>,
@@ -362,6 +365,7 @@ impl Scripted {
             down: BTreeSet::new(),
             unhealthy_in: BTreeMap::new(),
             unanswered_in: BTreeSet::new(),
+            unanswered_out: BTreeSet::new(),
             answered_error_after_in: BTreeSet::new(),
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
@@ -899,7 +903,9 @@ impl Scripted {
         ) {
             Decision::Met
                 if matches!(target, RotationTarget::Held(_))
-                    && self.unanswered_held.contains(&container_id) =>
+                    && self.unanswered_held.contains(&container_id)
+                    || matches!(target, RotationTarget::Out)
+                        && self.unanswered_out.contains(&container_id) =>
             {
                 return Err(RpcError::unanswered_target(
                     RpcErrorCode::Unavailable,
@@ -922,6 +928,7 @@ impl Scripted {
             Decision::Write(to) => to,
         };
         let routing = to == CopyRotation::In;
+        let withdrawing = to == CopyRotation::Out;
         let holding = matches!(to, CopyRotation::Held(_));
         if routing && self.unrouted_in.contains(&container_id) {
             return Err(no_server_named(machine_id));
@@ -987,6 +994,7 @@ impl Scripted {
         }
         if routing && self.unanswered_in.contains(&container_id)
             || holding && self.unanswered_held.contains(&container_id)
+            || withdrawing && self.unanswered_out.contains(&container_id)
         {
             return Err(RpcError::unanswered_target(
                 RpcErrorCode::Unavailable,

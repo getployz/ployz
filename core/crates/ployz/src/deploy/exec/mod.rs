@@ -511,7 +511,18 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             }
             Some(Done::Admitted(index)) => schedule.apply(Event::Completed(index)),
             Some(Done::Publish(group, service, published)) => {
-                let last = schedule.publish_failure_task(group);
+                let on: &[MachineId] = match &published {
+                    Published::Unconfirmed(unconfirmed) => &unconfirmed.machines,
+                    Published::OutUnconfirmed { on, .. } => on,
+                    Published::Listed
+                    | Published::Gapped
+                    | Published::Cancelled
+                    | Published::CopyFailed { .. }
+                    | Published::Failed(_) => &[],
+                };
+                let row = schedule.publish_failure_task(group, |task| {
+                    on.contains(&operation_at(operations, task).machine_id())
+                });
                 let record = records.entry(group).or_default();
                 let mut ledger = Ledger::new(progress, &mut stop, &mut schedule);
                 match published {
@@ -538,18 +549,18 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             MachineAction::ReadRoutes,
                             RpcError::unavailable(shared.report.not_confirmed(&machines)),
                         );
-                        ledger.fail(group, last, error, None, Event::PublishUnconfirmed(group));
+                        ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }
                     // The new copies serve and the old ones went Out: none
                     // is removed or brought back.
-                    Published::OutUnconfirmed(error) => {
+                    Published::OutUnconfirmed { error, .. } => {
                         record.unread = true;
                         record.forget_stopped();
-                        ledger.fail(group, last, error, None, Event::PublishUnconfirmed(group));
+                        ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }
                     Published::Cancelled => ledger.fail(
                         group,
-                        last,
+                        row,
                         ExecutionError::Cancelled,
                         None,
                         Event::PublishFailed(group),
@@ -558,7 +569,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         ledger.fail(group, task, error, None, Event::PublishFailed(group));
                     }
                     Published::Failed(error) => {
-                        ledger.fail(group, last, error, None, Event::PublishFailed(group));
+                        ledger.fail(group, row, error, None, Event::PublishFailed(group));
                     }
                 }
             }
