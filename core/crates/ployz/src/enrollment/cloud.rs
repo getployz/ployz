@@ -927,8 +927,8 @@ fn founder_result(
 /// Enroll a joiner with its Collector already pointed at Cloud, so the spans of its enroll
 /// and of the join after its restart wait in the Collector's queue until Cloud publishes
 /// the Machine and takes them. Cloud sets the same target once it publishes the Machine, so
-/// a target that fails to set only loses those spans. An Enroll the daemon refused takes
-/// the target back, so a Server that never joined doesn't keep pushing to this Cloud.
+/// a target that fails to set only loses those spans. A failed Enroll that left the Server
+/// uninitialized takes the target back, so it doesn't keep pushing to this Cloud.
 async fn enroll_pushing(
     client: &mut Client,
     cloud_url: &str,
@@ -945,23 +945,37 @@ async fn enroll_pushing(
         .observe_url(machine)
         .parse()
         .ok();
-    let pushing = target.is_some() && set_push_target(client, target).await;
+    let sent = target.is_some();
+    if sent {
+        set_push_target(client, target).await;
+    }
     let enrolled = machine::enroll_member(client, member).await;
-    if pushing && enrolled.as_ref().is_err_and(Error::daemon_answered) {
+    if sent && enrolled.is_err() && never_enrolled(client).await {
         set_push_target(client, None).await;
     }
     enrolled
 }
 
-/// Whether the Server took `url` as its push target within the Collector's start.
-async fn set_push_target(client: &mut Client, url: Option<url::Url>) -> bool {
-    client
+/// Set the Server's push target, waiting no longer than its Collector takes to start. The
+/// Server may have taken it even when no answer came.
+async fn set_push_target(client: &mut Client, url: Option<url::Url>) {
+    let _ = client
         .call::<op::SetPushTarget>(
             SetPushTargetRequest { url },
             Call::keyed().budget(COLLECTOR_START),
         )
+        .await;
+}
+
+/// Whether the Server reads as never enrolled, after an Enroll that failed.
+async fn never_enrolled(client: &mut Client) -> bool {
+    client
+        .call::<op::Inspect>(
+            InspectRequest::default(),
+            Call::read().budget(COLLECTOR_START),
+        )
         .await
-        .is_ok()
+        .is_ok_and(|details| details.phase == LocalMachinePhase::Uninitialized)
 }
 
 /// Take a fresh Management Capability for Cloud's `cloud` Management Client slot.
