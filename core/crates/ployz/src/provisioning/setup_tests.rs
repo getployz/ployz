@@ -33,7 +33,7 @@ fn release_fixture(root: &Path, log: &Path, status: u8) -> PathBuf {
     write_executable(
         &payload.join("ployzd"),
         &format!(
-            "#!/bin/sh\nif [ \"${{1:-}}\" = version ]; then printf '%s\\n' '{VERSION}'; else printf '%s\\n' \"$*\" >> '{}'; exit {status}; fi\n",
+            "#!/bin/sh\nif [ \"${{1:-}}\" = version ]; then printf '%s\\n' '{VERSION}'; else printf '%s%s\\n' \"$*\" \"${{PLOYZ_RELEASE_DIR:+ release-dir=$PLOYZ_RELEASE_DIR}}\" >> '{}'; exit {status}; fi\n",
             log.display()
         ),
     );
@@ -139,7 +139,7 @@ async fn local_setup_runs_the_verified_bootstrap_installer() {
     let release_dir = log
         .trim()
         .strip_prefix(&format!(
-            "install --version {VERSION} --storage none --release-dir "
+            "install --version {VERSION} --storage none release-dir="
         ))
         .expect(&log);
     assert!(!Path::new(release_dir).exists(), "{log}");
@@ -267,7 +267,7 @@ async fn the_host_downloads_the_release_itself_and_nothing_is_sent() {
     assert!(staged, "{log}");
     assert!(release.is_ok(), "{log}");
     assert!(
-        log.contains(&format!("'--release-dir' '{}'", stage.display())),
+        log.contains(&format!("env 'PLOYZ_RELEASE_DIR={}' ", stage.display())),
         "{log}"
     );
 }
@@ -295,7 +295,7 @@ async fn another_version_is_installed_from_the_mirrors_not_the_stage() {
         log.contains("'install' '--version' 'stable' '--storage' 'none'\n"),
         "{log}"
     );
-    assert!(!log.contains("--release-dir"), "{log}");
+    assert!(!log.contains("PLOYZ_RELEASE_DIR"), "{log}");
 }
 
 /// The host runs only an archive whose sha256 is the one the signed checksums give.
@@ -376,9 +376,13 @@ esac
     assert!(!setup_log.contains(" -P 1 "), "{setup_log}");
     let install = setup_log
         .find(&format!(
-            "'install' '--version' '{VERSION}' '--storage' 'none' '--group-user' 'deploy' '--release-dir' '/tmp/ployz-bootstrap-"
+            "'install' '--version' '{VERSION}' '--storage' 'none' '--group-user' 'deploy'"
         ))
         .expect(&setup_log);
+    assert!(
+        setup_log.contains("sudo env 'PLOYZ_RELEASE_DIR=/tmp/ployz-bootstrap-"),
+        "{setup_log}"
+    );
     let cleanup = setup_log.find("rm -rf --").expect(&setup_log);
     let close = setup_log
         .find(" -O exit deploy@2001:db8::1")

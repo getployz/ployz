@@ -262,14 +262,10 @@ enum Preparation<'user> {
     SoftwareOnly,
 }
 
-/// `--release-dir` for the stage, which holds only this CLI's release: a channel or another
-/// version is still downloaded by the installer.
-fn staged_release(version: &str, directory: &str) -> Vec<OsString> {
-    if version == env!("CARGO_PKG_VERSION") {
-        vec!["--release-dir".into(), directory.into()]
-    } else {
-        Vec::new()
-    }
+/// Whether the installer can install `version` from the stage, which holds only this CLI's
+/// release. A channel or another version is still downloaded by the installer.
+fn staged(version: &str) -> bool {
+    version == env!("CARGO_PKG_VERSION")
 }
 
 fn install_arguments(version: &str, preparation: Preparation<'_>) -> Vec<OsString> {
@@ -524,9 +520,17 @@ impl Remote {
             ))
     }
 
-    async fn upload(&self, bootstrap: &Bootstrap, directory: &str) -> Result<(), ProvisionError> {
+    async fn upload(
+        &self,
+        bootstrap: &Bootstrap,
+        directory: &str,
+        with_archive: bool,
+    ) -> Result<(), ProvisionError> {
         let mut transfer = self.scp();
-        transfer.arg(bootstrap.daemon()).arg(bootstrap.archive());
+        transfer.arg(bootstrap.daemon());
+        if with_archive {
+            transfer.arg(bootstrap.archive());
+        }
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
         transfer_status(tokio::process::Command::from(transfer).status().await)
     }
@@ -550,14 +554,14 @@ impl Remote {
         daemon: &str,
         arguments: &[OsString],
         via_sudo: bool,
+        release_dir: Option<&str>,
     ) -> Result<(), ProvisionError> {
+        let mut environment = ployz_core::release_mirror_overrides();
+        environment.extend(
+            release_dir.map(|directory| (ployz_core::RELEASE_DIR_ENV, directory.to_owned())),
+        );
         let mut command = self.ssh();
-        command.arg(remote_command(
-            daemon,
-            arguments,
-            via_sudo,
-            &ployz_core::release_mirror_overrides(),
-        ));
+        command.arg(remote_command(daemon, arguments, via_sudo, &environment));
         installer_status(tokio::process::Command::from(command).status().await)
     }
 
@@ -696,6 +700,7 @@ impl Remote {
                 INSTALLED_DAEMON,
                 &host.install_arguments(version, storage),
                 host.via_sudo(),
+                None,
             )
             .await;
         // Host preparation may add the SSH user to the ployz group. A multiplexed
@@ -715,8 +720,8 @@ impl Remote {
     ) -> Result<(), ProvisionError> {
         let remote_directory = format!("/tmp/ployz-bootstrap-{}", Uuid::new_v4());
         let remote_daemon = format!("{remote_directory}/ployzd");
-        let mut arguments = host.install_arguments(version, storage);
-        arguments.extend(staged_release(version, &remote_directory));
+        let arguments = host.install_arguments(version, storage);
+        let release_dir = staged(version).then_some(remote_directory.as_str());
         let primary = async {
             self.make_stage(release, &remote_directory).await?;
             let started = std::time::Instant::now();
@@ -732,11 +737,12 @@ impl Remote {
                         env!("CARGO_PKG_VERSION")
                     ));
                     let bootstrap = release.download().await?;
-                    self.upload(&bootstrap, &remote_directory).await?;
+                    self.upload(&bootstrap, &remote_directory, release_dir.is_some())
+                        .await?;
                 }
             }
             self.verify(&remote_daemon).await?;
-            self.install(&remote_daemon, &arguments, host.via_sudo())
+            self.install(&remote_daemon, &arguments, host.via_sudo(), release_dir)
                 .await
         }
         .await;
@@ -774,7 +780,8 @@ fn ssh_key(key: &str) -> PathBuf {
     )
 }
 
-/// The remote installer gets this CLI's mirror overrides, which neither ssh nor sudo carries.
+/// The remote installer gets its environment, such as this CLI's mirror overrides, on its
+/// command line: neither ssh nor sudo carries it.
 fn remote_command(
     program: &str,
     arguments: &[OsString],
@@ -985,12 +992,12 @@ async fn run_installer(
         reason = "the installer writes its progress itself"
     )]
     let progress = crate::ui::child_stderr();
-    let mut child = tokio::process::Command::new(daemon)
+    let mut command = tokio::process::Command::new(daemon);
+    if staged(version) {
+        command.env(ployz_core::RELEASE_DIR_ENV, daemon.with_file_name(""));
+    }
+    let mut child = command
         .args(install_arguments(version, preparation))
-        .args(staged_release(
-            version,
-            &daemon.with_file_name("").to_string_lossy(),
-        ))
         .stdout(progress)
         .stderr(Stdio::piped())
         .spawn()
