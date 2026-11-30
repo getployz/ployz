@@ -3800,6 +3800,57 @@ async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
     client.assert_done();
 }
 
+#[tokio::test(start_paused = true)]
+async fn old_copies_on_lagging_servers_wait_for_their_listing_side_by_side() {
+    let (first, second, third) = (machine('1'), machine('2'), machine('3'));
+    let (one, two, three) = (container('a'), container('b'), container('c'));
+    let (new_one, new_two, new_three) = (container('d'), container('e'), container('f'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StartFirst),
+        global_replacement(&second, &two, UpdateOrder::StartFirst),
+        global_replacement(&third, &three, UpdateOrder::StartFirst),
+    ];
+    // Each lagging view takes about 100 s of 200 ms reads to list the new copies.
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(second, 500), (third, 500)])),
+        ..Scripted::new(vec![
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            created(Call::Run(third, ContainerKind::ServiceContainer), &new_three),
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            observed(Call::Inspect(third, three), running()),
+            ok(Call::Remove(first, one)),
+            ok(Call::Remove(second, two)),
+            ok(Call::Remove(third, three)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In)
+    .with_copy(&third, &three, CopyRotation::In);
+    let started = tokio::time::Instant::now();
+
+    let (outcome, warnings) = execute_reported(
+        &plan,
+        &[first, second, third],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(200),
+        "two lagging Servers wait at once: {:?}",
+        started.elapsed()
+    );
+    client.assert_done();
+}
+
 /// The old copy's restore lands and it runs In, but the Machine answers with an
 /// error. It may be writing the Volume, so the new copy must stay stopped.
 #[tokio::test(start_paused = true)]
