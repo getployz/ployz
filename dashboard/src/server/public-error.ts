@@ -1,3 +1,4 @@
+import { ERROR_CODE_HEADER, REFUSAL_REASON_HEADER } from "@ployz/sdk/cloud-contract";
 import { Cause, Data, Effect, Option, Schema } from "effect";
 import {
   PUBLIC_ERROR_CODES,
@@ -21,8 +22,10 @@ export class NotFound extends Data.TaggedError("NotFound")<{
  */
 type UserFacing = { readonly userFacing?: true };
 
+/** `reason`, on a refusal written for users, names it in a stable word a client can branch on. */
 export class Conflict extends Data.TaggedError("Conflict")<{
   readonly message: string;
+  readonly reason?: string;
 } & UserFacing> {
   readonly publicErrorCategory = "conflict" as const;
 }
@@ -244,11 +247,12 @@ export function machineRefusal(status: number, error: string, headers: Record<st
 }
 
 const isUserFacing = Schema.is(Schema.Struct({ userFacing: Schema.Literal(true), message: Schema.String }));
+const decodeReason = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }));
 
 /**
  * `cause` as a Machine's own API answers it: `{ error }` in the public error's status. `report` makes it a public
  * boundary that logs defects through it. `codeHeader` also names the code in `Ployz-Error-Code` for an error written
- * for users, and `details` goes in the body beside `error`.
+ * for users, and its `reason`, if any, in `Ployz-Refusal-Reason`. `details` goes in the body beside `error`.
  */
 export function machineErrorResponse(
   cause: unknown,
@@ -260,7 +264,11 @@ export function machineErrorResponse(
 ) {
   const error = init.report === undefined ? encodePublicError(cause) : encodePublicBoundaryError(cause, { report: init.report });
   const headers = new Headers(noStore);
-  if (init.codeHeader === true && isUserFacing(cause) && error.code !== "INTERNAL") headers.set("Ployz-Error-Code", error.code);
+  if (init.codeHeader === true && isUserFacing(cause) && error.code !== "INTERNAL") {
+    headers.set(ERROR_CODE_HEADER, error.code);
+    const reason = decodeReason(cause);
+    if (Option.isSome(reason)) headers.set(REFUSAL_REASON_HEADER, reason.value.reason);
+  }
   return Response.json(
     init.details === undefined ? { error: error.message } : { error: error.message, details: init.details },
     { status: statusForPublicError(error), headers },

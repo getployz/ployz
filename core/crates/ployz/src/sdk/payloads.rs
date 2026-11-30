@@ -267,6 +267,10 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
         ("REQUEST_KEY_HEADER", Text(contract::REQUEST_KEY_HEADER)),
         ("AGENT_HEADER", Text(contract::AGENT_HEADER)),
         ("ERROR_CODE_HEADER", Text(contract::ERROR_CODE_HEADER)),
+        (
+            "REFUSAL_REASON_HEADER",
+            Text(contract::REFUSAL_REASON_HEADER),
+        ),
         ("CLIENT_ID", Text(contract::CLIENT_ID)),
         ("MANIFEST_FORMAT", Number(contract::MANIFEST_FORMAT.into())),
         ("INGRESS_VERIFY_PATH", Text(contract::INGRESS_VERIFY_PATH)),
