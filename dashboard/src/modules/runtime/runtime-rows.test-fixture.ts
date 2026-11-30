@@ -5,16 +5,19 @@ import type {
   DockerVolume,
   Machine,
   MachineId,
-  MachineObservation,
+  MachineRow,
   ResolvedServiceSpec,
-  RuntimeWatchView,
+  RuntimeView,
   ServiceId,
 } from "@ployz/sdk";
 
-export function runtimeWatchFrameFixture(
-  overrides: Partial<RuntimeWatchView> = {},
-): RuntimeWatchView {
+/** A fold's view. Its `services` are what the test gives: a real fold derives them from the Containers. */
+export function runtimeViewFixture(
+  overrides: Partial<RuntimeView> = {},
+): RuntimeView {
   return {
+    entry: null,
+    at: "2026-08-18T00:00:00.000Z",
     machines: [],
     effective_build_concurrency: {},
     joined_at: {},
@@ -22,19 +25,12 @@ export function runtimeWatchFrameFixture(
     services: [],
     volumes: [],
     certificates: [],
-    incomplete_ids: {
-      machines: [],
-      containers: [],
-      volumes: [],
-      certificates: [],
-    },
-    unanswered: [],
-    observed_at: "2026-08-18T00:00:00.000Z",
+    incomplete: [],
     ...overrides,
   };
 }
 
-export function runtimeWatchMachineFixture(
+export function machineFixture(
   id: string,
   name: string,
   extra: Partial<Machine> = {},
@@ -65,19 +61,17 @@ export function runtimeWatchMachineFixture(
   };
 }
 
-export function runtimeWatchMachineObservationFixture(
-  extra: Partial<MachineObservation> & { machine: Machine },
-): MachineObservation {
+export function machineRowFixture(
+  extra: Partial<MachineRow> & { machine: Machine },
+): MachineRow {
   return {
-    storage: null,
-    rtt: null,
     membership: "up",
-    selected_endpoint: null,
+    heard: "answered",
     ...extra,
   };
 }
 
-export function runtimeWatchContainerFixture(
+export function containerFixture(
   machineId: string,
   containerId: string,
 ): ContainerObservation {
@@ -96,7 +90,7 @@ export function runtimeWatchContainerFixture(
   };
 }
 
-export function runtimeWatchVolumeFixture(
+export function volumeFixture(
   machineId: string,
   name: string,
   extra: Partial<DockerVolume> = {},
@@ -110,7 +104,7 @@ export function runtimeWatchVolumeFixture(
   };
 }
 
-export function runtimeWatchCertificateFixture(
+export function certificateFixture(
   hostname: string,
   extra: Partial<CertificateObservation> = {},
 ): CertificateObservation {

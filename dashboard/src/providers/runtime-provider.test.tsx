@@ -4,17 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { getDbClient } from "#/collections/scope";
-import type { ContainerId } from "@ployz/sdk";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  runtimeWatchContainerFixture,
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
-import { runtimeWatchFrameForTransport } from "#/modules/runtime/runtime-watch-frame";
+import { containerRow, containerRowOf, machineRowOf } from "#/test/runtime-rows-seed";
 import {
   RuntimeProvider,
   useClusterReleased,
@@ -112,32 +106,25 @@ async function renderProvider(organizationSlug: string) {
   return latestEventSource();
 }
 
-function watchFrame() {
-  const container = runtimeWatchContainerFixture("machine-a", "container-a");
-  return runtimeWatchFrameForTransport(
-    runtimeWatchFrameFixture({
-      machines: [
-        runtimeWatchMachineObservationFixture({
-          machine: runtimeWatchMachineFixture("machine-a", "edge-a"),
-        }),
-      ],
-      containers: [container],
-      services: [
-        {
-          identity: "production/api",
-          service_id: container.resolved_spec.service_id,
-          containers: [container],
-          hook_containers: [],
-        },
-      ],
-      incomplete_ids: {
-        machines: [],
-        containers: ["container-missing" as ContainerId],
-        volumes: [],
-        certificates: [],
-      },
-    }),
-  );
+const machine: RuntimeMachineRecord = {
+  id: "machine-a", name: "edge-a", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [],
+  acceptsBuilds: true, acceptsServices: true, storage: null, buildConcurrency: null, region: null, effectiveBuildConcurrency: 1,
+  runningBuilds: 0, daemonVersion: "0.4.0", capabilities: [], poolCommittableBytes: null, sealing: null, membership: "up",
+  heard: "answered", unanswered: false, observedContainerCount: 1, observedAt: "2026-11-30T00:00:00.000Z",
+};
+
+/** The hub going live with edge-a running one production/api container, and one container it couldn't read. */
+function goLive(eventSource: FakeEventSource) {
+  eventSource.emit("runtime.status", JSON.stringify({ status: "live" }));
+  eventSource.emit("runtime.snapshot", JSON.stringify({
+    rows: [
+      machineRowOf(machine),
+      containerRowOf(containerRow("container-a", "machine-a", "production/api")),
+      { kind: "container", key: "container-missing", incomplete: true, row: null },
+    ],
+    at: "2026-11-30T00:00:00.000Z",
+  }));
+  eventSource.emit("runtime.ready", "{}");
 }
 
 describe("RuntimeProvider", () => {
@@ -145,7 +132,7 @@ describe("RuntimeProvider", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     try {
       const eventSource = await renderProvider("runtime-provider-silent");
-      act(() => { eventSource.emit("runtime.watch", JSON.stringify(watchFrame())); });
+      act(() => { goLive(eventSource); });
       await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("observed"));
 
       // Pings keep it live.
@@ -158,7 +145,7 @@ describe("RuntimeProvider", () => {
       await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("unavailable"));
       expect(eventSources).toHaveLength(2);
 
-      act(() => { latestEventSource().emit("runtime.watch", JSON.stringify(watchFrame())); });
+      act(() => { goLive(latestEventSource()); });
       await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("observed"));
       act(() => { window.dispatchEvent(new Event("offline")); });
       await vi.waitFor(() => expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe("unavailable"));
@@ -167,11 +154,11 @@ describe("RuntimeProvider", () => {
     }
   });
 
-  it("decodes a direct Runtime Watch event and clears it for an unreachable status", async () => {
+  it("shows the hub's rows once it is ready, and clears them for an unreachable status", async () => {
     const eventSource = await renderProvider("runtime-provider-observed");
 
     act(() => {
-      eventSource.emit("runtime.watch", JSON.stringify(watchFrame()));
+      goLive(eventSource);
     });
 
     await waitFor(() => {
@@ -196,11 +183,11 @@ describe("RuntimeProvider", () => {
     });
   });
 
-  it.each(["runtime.watch", "error"])("retains the last observation when %s fails", async (eventType) => {
+  it.each(["runtime.rows", "error"])("retains the last rows when %s fails", async (eventType) => {
     const eventSource = await renderProvider(`runtime-provider-failure-${eventType}`);
 
     act(() => {
-      eventSource.emit("runtime.watch", JSON.stringify(watchFrame()));
+      goLive(eventSource);
     });
     await waitFor(() => {
       expect(screen.getByTestId("runtime").getAttribute("data-status")).toBe(
@@ -252,7 +239,7 @@ describe("RuntimeProvider", () => {
     );
     const { rerender } = await renderRuntime(view("runtime-switch-a"));
     const firstSource = latestEventSource();
-    act(() => firstSource.emit("runtime.watch", JSON.stringify(watchFrame())));
+    act(() => goLive(firstSource));
     await waitFor(() => {
       expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("1");
     });
@@ -284,7 +271,7 @@ describe("RuntimeProvider", () => {
       </RuntimeProvider>
     );
     const { rerender } = await renderRuntime(view("production/api"));
-    act(() => latestEventSource().emit("runtime.watch", JSON.stringify(watchFrame())));
+    act(() => goLive(latestEventSource()));
     await waitFor(() => {
       expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("1");
     });

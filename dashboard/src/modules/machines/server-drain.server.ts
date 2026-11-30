@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { DrainReport, DrainScope, MachineId, MachineName, QualifiedService, RuntimeWatchView } from "@ployz/sdk";
+import type { DrainReport, DrainScope, MachineId, MachineName, QualifiedService, RuntimeView } from "@ployz/sdk";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Clock, Data, Effect, Option } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
@@ -25,7 +25,7 @@ import { lackingEnsure } from "#/modules/runtime/daemon-compat.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { deployDialOf } from "#/modules/config-store/store-sdk.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
-import { clusterRead, OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { clusterRead, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
 
@@ -291,7 +291,7 @@ const reachCluster = Effect.fn("ServerDrain.reachCluster")(function* (organizati
   if (session.status !== "connected") {
     return yield* new ServerDrainUnreachable({ operation: "open organization runtime", cause: session.status });
   }
-  const frame = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS, drainSettle(machineId)).pipe(
+  const frame = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS, drainSettle(machineId)).pipe(
     clusterRead,
     Effect.mapError((cause) => new ServerDrainUnreachable({ operation: "read the cluster", cause })),
   );
@@ -312,7 +312,7 @@ function refusalMessage(cause: Error) {
  */
 const stillCovered = Effect.fn("ServerDrain.stillCovered")(function* (
   request: DrainRequest,
-  frame: RuntimeWatchView,
+  frame: RuntimeView,
   admitted: { readonly planDigest: string | null; readonly approved: boolean },
 ) {
   const plan = drainPlan(frame, new Set(yield* ownedNamespaces(request.organizationId)), request.machineId);

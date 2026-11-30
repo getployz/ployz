@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Resolver } from "node:dns/promises";
-import type { ClusterDomainStatus as StoreClusterDomainStatus, ConfigDomainEvidence, ConfigView, DnsLookup, RuntimeWatchView, TunnelAnswer, TunnelEvidence, TunnelReach } from "@ployz/sdk";
+import type { ClusterDomainStatus as StoreClusterDomainStatus, ConfigDomainEvidence, ConfigView, DnsLookup, RuntimeView, TunnelAnswer, TunnelEvidence, TunnelReach } from "@ployz/sdk";
 import { Array as Arr, Clock, Context, Deferred, Effect, Option, Schema } from "effect";
 import { activeCloudflare } from "#/modules/ingress/cloudflare.source.server";
 import { reachesCluster } from "#/modules/ingress/cloudflare.tunnel-reach.server";
@@ -9,11 +9,12 @@ import { loadClusterDomain, reserveClusterDomain } from "#/modules/cluster-domai
 import type { OrganizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { requestClusterDomainSync } from "#/modules/cluster-domain/sync-request.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
-import { firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { publishedOf } from "#/modules/runtime/published-hostnames";
 import { EnvironmentRef, environmentOf, type StoreCall, type StoreRead } from "./store.contract";
 import { storeTry } from "#/modules/config-store/store-sdk.server";
 import { CLUSTER_QUERIES } from "./cluster-queries";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 const DNS_TIMEOUT_MS = 3_000;
 /** How long one observation answers `domains` reads: an open drawer rereads them on every edit and every poll. */
@@ -67,12 +68,12 @@ const clusterDomainOf = Effect.fn("ConfigStore.clusterDomainOf")(function* (orga
  * What one Runtime Watch frame says of the domains: the Cluster's certificates and those it couldn't read, how many
  * Servers take ingress when it could read every Machine and their public addresses, and the hostnames its Services publish.
  */
-export function observedOf(frame: RuntimeWatchView) {
+export function observedOf(frame: RuntimeView) {
   const ingress = frame.machines.filter(({ machine }) => machine.accepts_ingress);
   return {
     certificates: frame.certificates,
-    incomplete_certificates: frame.incomplete_ids.certificates,
-    ingress_servers: frame.incomplete_ids.machines.length === 0 ? ingress.length : undefined,
+    incomplete_certificates: incompleteKeys(frame, "certificate"),
+    ingress_servers: incompleteKeys(frame, "machine").length === 0 ? ingress.length : undefined,
     ingress_addresses: ingress.flatMap(({ machine }) => machine.public_ip !== null ? [machine.public_ip] : []),
     published: publishedOf(frame),
   };
@@ -83,7 +84,7 @@ export type Observed = { readonly seen: ReturnType<typeof observedOf>; readonly 
 
 /** The Cluster's {@link observedOf}; nothing when no Cluster answers, so the Store reads its certificates as unobserved. */
 const observeCluster = Effect.fn("ConfigStore.observeCluster")(function* (organizationId: string) {
-  const frame = yield* firstRuntimeFrame(organizationId);
+  const frame = yield* firstRuntimeRows(organizationId);
   return frame === null ? null : { seen: observedOf(frame), machineIds: new Set(frame.machines.map(({ machine }) => String(machine.id))) } satisfies Observed;
 }, Effect.catch((error) =>
   Effect.logWarning("No runtime frame for domain statuses; they read as unobserved.", error).pipe(Effect.as(null))));

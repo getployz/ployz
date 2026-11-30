@@ -2,7 +2,7 @@ import type { MachineUpdate } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { RegionSchema } from "#/modules/machines/server-regions";
-import { REGION_LABEL } from "#/modules/runtime/runtime-watch-frame";
+import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 
 /** Builds a Server runs at once, as the Engine's `BuildConcurrency` bounds it. */
 export const BuildConcurrencySchema = Schema.Int.check(

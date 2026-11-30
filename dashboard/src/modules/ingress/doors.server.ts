@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { PublishedHostname, RuntimeWatchView } from "@ployz/sdk";
+import type { PublishedHostname, RuntimeView } from "@ployz/sdk";
 import { Effect, Schedule } from "effect";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
@@ -43,12 +43,13 @@ import { observeClusterEnrollment } from "#/modules/machines/enrollment.server";
 import { offlineServers } from "#/modules/machines/server-status";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
-import { firstRuntimeFrame, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { ServerLacks } from "#/modules/runtime/daemon-compat";
 import { PloyzProviderError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 type AttemptRow = typeof ingressDoorsAttempt.$inferSelect;
 type DoorsRequest = IngressDoorsRequestedEventData;
@@ -118,19 +119,19 @@ export const readClusterIngress = Effect.fn("IngressDoors.read")(function* (orga
  * reported them, so what it serves now is unknown.
  */
 export const observeClusterIngress = Effect.fn("IngressDoors.observe")(function* (organizationId: string) {
-  const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
   return frame === null ? null : observationOf(frame);
 });
 
-function observationOf(frame: RuntimeWatchView): ClusterIngressObservation {
+function observationOf(frame: RuntimeView): ClusterIngressObservation {
   const open = doorsOpenOn(frame);
-  const offline = offlineServers(frame.machines.map(({ machine, membership }) =>
-    ({ id: machine.id, membership, runningBuilds: machine.runtime.running_builds, unanswered: frame.unanswered.includes(machine.id) })));
+  const offline = offlineServers(frame.machines.map(({ machine, membership, heard }) =>
+    ({ id: machine.id, membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" })));
   return {
     servers: frame.machines.filter(({ machine }) => machine.accepts_ingress)
       .map(({ machine }) => ({ id: machine.id, name: machine.name, doors: [...(open.get(machine.id) ?? [])].sort() })),
     hostnames: publishedOf(frame),
-    partial: frame.incomplete_ids.machines.length > 0 || frame.incomplete_ids.containers.length > 0 || offline.size > 0,
+    partial: incompleteKeys(frame, "machine").length > 0 || incompleteKeys(frame, "container").length > 0 || offline.size > 0,
   };
 }
 
@@ -153,7 +154,7 @@ export const closedFounding = Effect.fn("IngressDoors.closedFounding")(function*
   const declared = yield* declaredDoors(organizationId);
   if (declared?.includes("public")) return { kind: "open" } as const;
   if (declared === null && !(yield* foundedClosed(organizationId))) return { kind: "open" } as const;
-  const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
   if (frame === null) return { kind: "unknown" } as const;
   const seen = observationOf(frame);
   if (seen.partial) return { kind: "unknown" } as const;

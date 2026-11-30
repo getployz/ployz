@@ -4,7 +4,7 @@ import { Data, Effect } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { type PrivateAccessChanged, privateAccessObservation, routerProblem } from "#/modules/private-access/private-access";
-import { firstRuntimeFrame, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Validation } from "#/server/public-error";
 
@@ -19,7 +19,7 @@ const waitedOut = <E>(error: E) =>
   Effect.fail(error instanceof StillConnecting ? refuse("Your servers didn't finish in time. Check again in a minute.") : error);
 
 export const observePrivateAccess = Effect.fn("PrivateAccess.observe")(function* (organizationId: string) {
-  const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
   return frame === null ? null : privateAccessObservation(frame);
 });
 

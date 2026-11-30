@@ -40,7 +40,7 @@ const inngest = asTestDouble<Inngest>()({
 /** A Cluster whose first report never arrives. */
 const silentCluster = asTestDouble<OrganizationRuntimeService>()({
   cancel: () => Effect.void,
-  open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ watchFirstFrame: () => Effect.succeed(null) }) }),
+  open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ runtimeRows: () => Effect.succeed(null) }) }),
 });
 
 /** A Cluster Cloud holds no connection to. */

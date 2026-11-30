@@ -55,6 +55,7 @@ export function serverListState(status: RuntimeLensStatus, serverCount: number, 
     case "connecting":
       return "loading";
     case "unreachable":
+    case "needs_upgrade":
       return "unreachable";
     case "unavailable":
       return uncertain;

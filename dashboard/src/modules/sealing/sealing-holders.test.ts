@@ -1,11 +1,11 @@
-import type { RuntimeWatchView, Sealing } from "@ployz/sdk";
+import type { RuntimeView, Sealing } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 
 import { sealingHolders } from "./sealing-holders";
 
@@ -17,11 +17,11 @@ const SEALING = {
   unknown: null,
 } as const satisfies Record<string, Sealing | null>;
 
-const frame = (servers: Record<string, keyof typeof SEALING>): RuntimeWatchView =>
-  runtimeWatchFrameFixture({
+const frame = (servers: Record<string, keyof typeof SEALING>): RuntimeView =>
+  runtimeViewFixture({
     machines: Object.entries(servers).map(([id, sealing]) => {
-      const machine = runtimeWatchMachineFixture(id, id);
-      return runtimeWatchMachineObservationFixture({
+      const machine = machineFixture(id, id);
+      return machineRowFixture({
         machine: { ...machine, runtime: { ...machine.runtime, sealing: SEALING[sealing] } },
       });
     }),

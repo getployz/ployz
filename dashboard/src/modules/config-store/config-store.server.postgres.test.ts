@@ -1002,11 +1002,11 @@ it.live(
         const forgotten: string[] = [];
         // No Server answers the runtime watch, so their capabilities are unknown and every removal still goes out.
         const connected = asTestDouble<PloyzSession>()({
-          watchFirstFrame: () => Effect.fail(new RuntimeConnectionFailure({ cause: "timed out" })),
+          runtimeRows: () => Effect.fail(new RuntimeConnectionFailure({ cause: "timed out" })),
           removeMachineMembership: (machine: string) => Effect.sync(() => { forgotten.push(machine); }),
         });
         const runtime = {
-          cancel: () => Effect.void,
+          cancel: () => Effect.void, attach: () => Effect.void,
           open: () => Effect.succeed({ status: "connected" as const, connected }),
         };
         const userId = (yield* resolveCaller(signedIn(alice))).userId;
@@ -1101,7 +1101,7 @@ const removeDialEntry = Effect.fn(function* (otherAnswers: boolean, frameAnswers
     Effect.fail(new PloyzProviderError({ operation: "remove machine membership", cause: "reply lost" })),
   ];
   const through = (entry: MachineId) => asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => frameAnswers ? Effect.succeed(frame) : Effect.fail(new RuntimeConnectionFailure({ cause: "timed out" })),
+    runtimeRows: () => frameAnswers ? Effect.succeed(frame) : Effect.fail(new RuntimeConnectionFailure({ cause: "timed out" })),
     removeMachineMembership: (target: string) => Effect.suspend(() => {
       sent.push(`${target} through ${entry}`);
       return target === entry
@@ -1113,7 +1113,7 @@ const removeDialEntry = Effect.fn(function* (otherAnswers: boolean, frameAnswers
     }),
   });
   const runtime = {
-    cancel: () => Effect.void,
+    cancel: () => Effect.void, attach: () => Effect.void,
     open: (_organizationId: string, entry?: { readonly only: MachineId } | { readonly avoiding: MachineId }) =>
       Effect.succeed(entry !== undefined && "avoiding" in entry && entry.avoiding === machineId
         ? otherAnswers

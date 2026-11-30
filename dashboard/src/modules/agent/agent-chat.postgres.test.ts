@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { ConfigCommand, ConfigStore, RuntimeWatchView } from "@ployz/sdk";
+import type { ConfigCommand, ConfigStore, RuntimeView } from "@ployz/sdk";
 import { reconstructChat } from "@tanstack/ai-persistence";
 import { type AnyTextAdapter, chat, defineChatMiddleware, EventType, type TokenUsage, type ModelMessage, type RunAgentResumeItem, type StreamChunk, toolDefinition } from "@tanstack/ai";
 import { withPersistence } from "@tanstack/ai-persistence";
@@ -292,13 +292,13 @@ it.live("a turn that posts the client's whole transcript back stores each tool r
 
 /** Shop's one Server, fra-1, runs the only copy of web, a Global, which refuses a drain of it. */
 const lastGlobalCopy = Effect.provideService(OrganizationRuntime, {
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
     agentAsk: () => Effect.succeed({
       servers: [{ machine: "0".repeat(32), name: "fra-1", state: "online", release: null, upgrade: null, draining: false, disk: null, namespaces: ["shop-production"] }],
       seen: { seen_by: null, observed_at: 1, read_at: 1, age_seconds: 0, from: "server", unanswered: [] },
     }),
-    watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
+    runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
       machines: [{ machine: { id: "0".repeat(32), name: "fra-1", accepts_services: true, runtime: { capabilities: [] } } }],
       services: [{
         identity: "shop-production/web",

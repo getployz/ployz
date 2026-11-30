@@ -583,6 +583,9 @@ joins.
    doesn't hold your cluster's key yet. It's used once a key holder is back online. Keep it running,
    and don't forget it. If the page stays this way while a server that holds the key is online,
    check the daemon logs on the server that answers: `sudo journalctl -u ployz -n 200`.
+7. If the page reads **Server needs upgrade**, a server runs a Ployz too old to show live status.
+   Your services keep running. Upgrade it over SSH with the command the page shows, then the rest
+   from Cloud.
 
 ## The CLI says a server runs 0.2 or 0.3.0-beta.6 and earlier
 
