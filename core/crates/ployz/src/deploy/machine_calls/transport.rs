@@ -12,6 +12,8 @@ use ployz_core::{
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::image::ImageHolders;
+
 use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailure, Session};
 
 pub(in crate::deploy) const RESTART_WAIT: Duration = Duration::from_secs(60);
@@ -156,7 +158,7 @@ restart_policy! {
         wait fn update_container_limits(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerLimitsUpdated, RpcError>;
         wait fn update_container_placement(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerPlacementUpdated, RpcError>;
         wait fn runs_global(&self, machine_id: &MachineId, slot: &SlotKey, spec: &ResolvedServiceSpec) -> Result<bool, RpcError>;
-        wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>) -> Result<ImagePulled, RpcError>;
+        wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>, holders: &ImageHolders) -> Result<ImagePulled, RpcError>;
     }
     ProxyPlacement {
         wait fn set_ingress_doors(&self, machine_id: &MachineId, request: SetIngressDoorsRequest) -> Result<IngressDoorsSet, RpcError>;
