@@ -301,6 +301,11 @@ pub(crate) async fn lacking(
         .collect()
 }
 
+fn capacity_unknown(error: &PlanError) -> bool {
+    matches!(error, PlanError::CapacityUnknown)
+        || matches!(error, PlanError::Service { source, .. } if capacity_unknown(source))
+}
+
 /// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
 /// can place against: name each such Server the Deploy found without capacity.
 async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
@@ -501,10 +506,10 @@ async fn preview_gathered(
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
     let mut preview = match plan_deploy(intent, &snapshot) {
-        Err(PlanError::CapacityUnknown) => {
+        Err(error) if capacity_unknown(&error) => {
             return Err(address_parts_unreported(client, &snapshot)
                 .await
-                .unwrap_or(PlanError::CapacityUnknown)
+                .unwrap_or(error)
                 .into());
         }
         planned => planned?,

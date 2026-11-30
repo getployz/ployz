@@ -2211,27 +2211,35 @@ fn eligible_machines<'snapshot>(
 }
 
 /// The part of the Machine Subnet each of `services` takes its new addresses in, as its
-/// Servers will admit it: a Free receipt's create as Free, any other as Signed.
+/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed, and
+/// so is a person's own Deploy, which their Servers admit at Full access. A runner's
+/// unsigned create, which only an Operator can make, is Free.
 fn address_parts(
     namespace: &Namespace,
     services: &[RequestedServiceSpec],
     options: &PlanOptions,
 ) -> capacity::Parts {
+    let runner = matches!(options.mode(), ployz_core::PlanMode::Runner { .. });
     std::sync::Arc::new(
         services
             .iter()
             .map(|spec| {
-                let admission = if options.free.contains(&spec.name) {
+                let admission = if runner && !options.signs(&spec.name) {
                     ployz_core::Admission::Free
                 } else {
                     ployz_core::Admission::Signed
                 };
-                let part = ployz_core::part_of(
-                    &ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
-                    Some(admission),
-                    spec.volume_graph(),
-                );
-                (spec.name.clone(), part)
+                let service =
+                    ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone());
+                let part = ployz_core::part_of(&service, Some(admission), spec.volume_graph());
+                (
+                    spec.name.clone(),
+                    capacity::Admitted {
+                        service,
+                        admission,
+                        part,
+                    },
+                )
             })
             .collect(),
     )

@@ -104,7 +104,17 @@ fn a_server_recreating_many_copies_needs_a_free_address_for_each() {
             .zip(['b', 'c', 'd'])
             .map(|(spec, id)| container(id, '1', spec, &service_id(id)))
             .collect(),
-        capacity: capacity([('1', free)]),
+        capacity: Some(BTreeMap::from([(
+            machine_id('1'),
+            BridgeEndpointCapacity::new(
+                253,
+                3,
+                ployz_core::FreeAddresses {
+                    open: free,
+                    ..ployz_core::FreeAddresses::each(32)
+                },
+            ),
+        )])),
         ..Default::default()
     };
     let recreate = || PlanOptions {

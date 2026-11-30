@@ -1004,9 +1004,9 @@ pub enum PlanError {
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,
-    /// Every eligible Server's addresses in the Service's part are taken.
+    /// The eligible Servers lack free addresses in the Service's part for its new copies.
     #[error(
-        "Every Server this Service can run on has its {part} addresses taken. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for the new copy as well. Add a Server, or run fewer copies. Nothing changed."
+        "Not enough free {part} addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
     )]
     InsufficientCapacity { part: ployz_core::AddressPart },
     #[error("no machines available that satisfy all constraints: {constraints}")]

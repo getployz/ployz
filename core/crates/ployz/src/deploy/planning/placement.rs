@@ -1478,6 +1478,12 @@ fn reserve_replicated_service_demand(
                 observed
                     .into_iter()
                     .flat_map(|service| &service.hook_containers)
+                    .filter(|hook| {
+                        capacity.frees_for(
+                            &requested.name,
+                            hook.as_observation().resolved_spec.volume_graph(),
+                        )
+                    })
                     .map(|hook| hook.as_observation().machine_id),
             );
             for machine_id in &credited_hooks {
@@ -1530,7 +1536,10 @@ fn release_hooks<'a>(
     hooks: impl IntoIterator<Item = &'a HookContainer>,
 ) {
     for hook in hooks {
-        capacity.release(&hook.as_observation().machine_id, service);
+        let hook = hook.as_observation();
+        if capacity.frees_for(service, hook.resolved_spec.volume_graph()) {
+            capacity.release(&hook.machine_id, service);
+        }
     }
 }
 
