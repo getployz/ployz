@@ -39,6 +39,50 @@ pub(crate) const COLLECTOR: PinnedImage = PinnedImage::new(
     "ghcr.io/getployz/ployz-collector:0.147.0@sha256:aab30d697a4cc2c9ef2cbb320851beacab90e9b0327cb0367ab0f426add46408",
 );
 
+/// Pull the pinned images a Machine on its way into a Cluster is about to need, one after
+/// another, so the start or Ingress Proxy that needs one finds it here instead of pulling it
+/// while a join waits: on an uninitialized Machine, Corrosion and the Ingress Proxy's holder
+/// and Caddy, during the enrollment handshake; on a joining one that takes ingress, the holder
+/// and Caddy, while it catches up. Ends once Docker has answered each pull or the daemon
+/// stops; a pull that fails is left to the start that needs the image, which pulls it again
+/// and reports.
+pub(crate) async fn prefetch(
+    docker: bollard::Docker,
+    images: &[&'static str],
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    for image in images {
+        let pulled = tokio::select! {
+            () = shutdown.cancelled() => return,
+            pulled = crate::docker_image::prepare_image(
+                &docker,
+                image,
+                ployz_core::PullPolicy::Missing,
+                None,
+            ) => pulled,
+        };
+        if let Err(error) = pulled {
+            tracing::debug!(image, error = %ployz_core::error_chain::inline(&error), "prefetch left the image to its start");
+        }
+    }
+}
+
+/// What [`prefetch`] pulls on a Machine in `phase` that `takes_ingress`, which an
+/// uninitialized Machine can't know yet.
+pub(crate) fn prefetched(
+    phase: &ployz_core::LocalMachinePhase,
+    takes_ingress: bool,
+) -> &'static [&'static str] {
+    match phase {
+        ployz_core::LocalMachinePhase::Uninitialized => &[crate::corrosion::IMAGE, PAUSE, CADDY],
+        ployz_core::LocalMachinePhase::Joining if takes_ingress => &[PAUSE, CADDY],
+        ployz_core::LocalMachinePhase::Joining
+        | ployz_core::LocalMachinePhase::Participating
+        | ployz_core::LocalMachinePhase::Resetting
+        | ployz_core::LocalMachinePhase::Unrecognized(_) => &[],
+    }
+}
+
 /// The reserved Ingress door specs this daemon builds for one set of Doors: the
 /// holder, the Caddy that joins it, and the Tunnel Door's pair when it is open.
 #[derive(Clone, Debug, PartialEq)]

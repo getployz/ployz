@@ -580,6 +580,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
 const EXTRAS: &[(&str, &str)] = &[
     ("ployz.machine.join.device-approval.v1", "Always"),
     ("ployz.machine.join-trust.v1", "Always"),
+    ("ployz.machine.join.peers.v1", "Always"),
     ("ployz.volume.copy.floor.v1", "Container"),
     ("ployz.volume.size.shrink.v1", "Container"),
     ("ployz.volume.origin.v1", "Container"),
@@ -590,6 +591,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.volume.keep-written.v1", "Container"),
     ("ployz.certificates.policy.v1", "Always"),
     ("ployz.machine.storage-observation.v1", "Always"),
+    ("ployz.machine.bridge-address-parts.v1", "Always"),
     ("ployz.management.scope.v1", "Always"),
     ("ployz.machine.upgrade.exact.v1", "Always"),
     ("ployz.env.sealed.v1", "Always"),
