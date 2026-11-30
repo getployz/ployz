@@ -76,7 +76,7 @@ struct PendingReport<'a> {
 
 pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
-    own_login("login")?;
+    own_login("login", matches.get_flag("agent"))?;
     if matches.get_flag("agent") {
         return agent::login(root);
     }
@@ -135,18 +135,24 @@ fn report(signed_in: &SignedIn) -> Result<(), Error> {
     })
 }
 
-/// Refuse to sign in or out from the agent login: only your own login changes either.
-fn own_login(verb: &str) -> Result<(), Error> {
+/// Refuse to sign in or out from the agent login, or with `PLOYZ_TOKEN` for the agent
+/// login's key and token: only your own login changes either.
+fn own_login(verb: &str, agent: bool) -> Result<(), Error> {
     if crate::agent_login::acting() {
         return Err(Error::usage(format!(
             "ployz {verb} runs on your own login. Unset PLOYZ_LOGIN and run it again."
+        )));
+    }
+    if agent && cloud::account::env_token().is_some() {
+        return Err(Error::usage(format!(
+            "ployz {verb} --agent runs on your own login. Unset PLOYZ_TOKEN and run it again."
         )));
     }
     Ok(())
 }
 
 pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
-    own_login("logout")?;
+    own_login("logout", leaf_matches(root).get_flag("agent"))?;
     if leaf_matches(root).get_flag("agent") {
         return agent::logout(root);
     }

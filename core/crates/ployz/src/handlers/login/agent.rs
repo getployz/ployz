@@ -57,13 +57,15 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             ));
             Error::from(error)
         })?;
-    if token.kind != TokenKind::Agent {
+    if token.kind != TokenKind::Agent || token.organization != organization.slug {
         undo(&person, &token.id, code);
         return Err(Error::coded(
             RpcErrorCode::Internal,
             format!(
-                "Ployz Cloud made a {} token where an agent login needs an agent token. Nothing was saved.",
-                token.kind.as_str()
+                "Ployz Cloud made a {} token in {} where an agent login needs an agent token in {}. Nothing was saved.",
+                token.kind.as_str(),
+                token.organization,
+                organization.slug
             ),
         ));
     }
