@@ -19,8 +19,17 @@ const noStore = { "cache-control": "no-store" };
 
 const errorResponse = (cause: unknown) => machineErrorResponse(cause, { codeHeader: true });
 
-/** A failure of the enrollment step itself. The answer names no internal failure, so the log does, with its route. */
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }));
+
+/**
+ * A failure of the enrollment step itself. The answer names no internal failure, so the log does, with its route. A
+ * named refusal logs its reason, so a wave of failed joins shows which refusal fired.
+ */
 function failureResponse(cause: unknown, route: "join" | "completion" | "setup report") {
+  const refusal = decodeRefusal(cause);
+  if (Option.isSome(refusal)) {
+    Effect.runFork(Effect.logWarning("Enrollment refused.").pipe(Effect.annotateLogs({ route, reason: refusal.value.reason })));
+  }
   return machineErrorResponse(cause, {
     codeHeader: true,
     details: cause instanceof JoinApprovalRequired ? cause.details : undefined,
