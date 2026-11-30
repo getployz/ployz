@@ -143,8 +143,7 @@ impl ApiClient {
             store.statements = statements.len(),
             store.commit_ms = tracing::field::Empty,
         );
-        self.execute_in(statements)
-            .instrument(span.clone())
+        Box::pin(self.execute_in(statements).instrument(span.clone()))
             .await
             .inspect(|(_, commit)| {
                 span.record("store.commit_ms", commit * 1000.0);

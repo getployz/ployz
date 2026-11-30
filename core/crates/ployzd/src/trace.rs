@@ -109,7 +109,8 @@ pub(crate) fn rpc(headers: &http::HeaderMap, path: &str, server: ployz_core::Mac
     span
 }
 
-/// One Docker Engine call, timed under the current span.
+/// One Docker Engine call, timed under the current span. Boxed, so the deep futures of a
+/// container change don't grow by each call they wrap.
 pub(crate) async fn docker<T>(operation: &'static str, call: impl Future<Output = T>) -> T {
     let span = tracing::info_span!(
         target: TARGET,
@@ -117,10 +118,12 @@ pub(crate) async fn docker<T>(operation: &'static str, call: impl Future<Output 
         otel.name = format!("docker.{operation}"),
         docker.operation = operation,
     );
-    async {
-        crate::faults::slow(crate::faults::Slow::Docker).await;
-        call.await
-    }
-    .instrument(span)
+    Box::pin(
+        async {
+            crate::faults::slow(crate::faults::Slow::Docker).await;
+            call.await
+        }
+        .instrument(span),
+    )
     .await
 }
