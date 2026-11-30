@@ -44,6 +44,7 @@ pub struct MachineApi {
 /// Configure this Machine's Machine API before it becomes servable.
 pub struct MachineApiBuilder {
     service: local::MachineService,
+    machines: Option<crate::corrosion::MachineView>,
 }
 
 impl MachineApi {
@@ -53,6 +54,7 @@ impl MachineApi {
     pub fn builder(owner: RecordOwner) -> MachineApiBuilder {
         MachineApiBuilder {
             service: local::MachineService::over(LocalMachine::new(owner)),
+            machines: None,
         }
     }
 
@@ -122,6 +124,13 @@ impl MachineApiBuilder {
         self
     }
 
+    /// Route calls to other Machines by the daemon's shared Machines view.
+    #[must_use]
+    pub(crate) fn with_machines(mut self, machines: crate::corrosion::MachineView) -> Self {
+        self.machines = Some(machines);
+        self
+    }
+
     #[must_use]
     pub(crate) fn with_image_ingest(mut self, ingest: Arc<ImageIngest>) -> Self {
         self.service = self.service.with_image_ingest(ingest);
@@ -131,7 +140,11 @@ impl MachineApiBuilder {
     /// Apply routing and return a servable Machine API.
     #[must_use]
     pub fn build(self) -> MachineApi {
-        wrap(self.service)
+        let mut api = wrap(self.service);
+        if let Some(machines) = self.machines {
+            api.proxy = api.proxy.with_machines(machines);
+        }
+        api
     }
 }
 
