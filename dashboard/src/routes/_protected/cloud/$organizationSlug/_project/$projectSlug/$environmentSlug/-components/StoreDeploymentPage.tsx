@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
-import type { DeploymentView, DeploymentWarning } from "@ployz/sdk";
-import { ArrowLeftIcon, LockIcon, MoreVerticalIcon, TriangleAlertIcon } from "lucide-react";
+import type { DeploymentView } from "@ployz/sdk";
+import { ArrowLeftIcon, CircleSlashIcon, CircleXIcon, MoreVerticalIcon } from "lucide-react";
 import { toast } from "sonner";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
-import { Badge } from "#/components/ui/badge";
+import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
 import {
@@ -16,8 +16,8 @@ import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { Button } from "#/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import {
-  admission, deploymentActions, deploymentWarningText, deployWarningNotices, deploymentByline, deploymentLabel, deploymentLight, deploymentStatusLabel, freshRollback, nodeApplied,
-  outcomeReason, rollbackConfirm, showCancelling, shownNodeStatus, unstartedServices, type DeploymentAction,
+  admission, deploymentActions, deploymentByline, deploymentLabel, deploymentLight, deploymentStatusLabel, freshRollback, nodeApplied,
+  rollbackConfirm, showCancelling, type DeploymentAction,
 } from "#/modules/config-store/store-deployments";
 import { deploymentQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreCancelling } from "#/modules/config-store/store-pending";
@@ -27,66 +27,66 @@ import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store
 import { useCopiesWait, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
 import { formatDuration } from "#/utils/relative-time";
 import { makeRunGraph, selectRunNode, type RunGraph, type RunNode } from "#/modules/config-store/deployments/run-graph";
-import { RunCanvas } from "./deployments/RunCanvas";
-import { RunPanel } from "./deployments/RunPanel";
+import { RunWaterfall } from "./deployments/RunWaterfall";
+import { failedAt, terminalMessage, working } from "#/modules/config-store/deployments/run-waterfall";
+import { useMediaQuery } from "#/hooks/use-media-query";
 import { deploymentDestination, nodeDestination, type RunSearch } from "#/modules/config-store/deployments/run-search";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, VERSIONS_ROUTE_TO } from "#/lib/environment-routes";
 
 /**
- * One Config Store Deployment's Run, the CLI's or this dashboard's: its builds and nodes on a canvas under a header, and
- * the picked node (its `job`) in a panel beside them.
+ * One Config Store Deployment's Run, the CLI's or this dashboard's: a short status, a message only when it ended
+ * without doing all it planned, then its nodes as a waterfall with each warning on the row it is about. The picked
+ * node (its `job`) opens beside it on a wide screen, and in a sheet on a phone.
  */
 export function StoreDeploymentPage({ deploymentId, search }: { deploymentId: string; search: RunSearch }) {
-  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const result = useStoreView(organizationSlug, deploymentQuery(deploymentId));
-  const writer = useStoreWriter(organizationSlug);
-  const cancelling = useStoreCancelling(organizationSlug, deploymentId);
+  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const navigate = useNavigate();
+  const result = useStoreView(params.organizationSlug, deploymentQuery(deploymentId));
+  const writer = useStoreWriter(params.organizationSlug);
+  const cancelling = useStoreCancelling(params.organizationSlug, deploymentId);
+  const wide = useMediaQuery("(min-width: 1024px)");
   if (!result.ok) return <Empty variant="placeholder" className="m-4"><EmptyDescription>Deployment not found</EmptyDescription></Empty>;
   const deployment = showCancelling(result.value, cancelling);
   const cancel = () => void writer.commit({ command: "cancel", deployment: deployment.id });
   const graph = makeRunGraph(deployment);
-  const selected = selectRunNode(graph, search);
+  // A phone opens a node's sheet only when one is picked; a wide screen always shows one.
+  const picked = graph.nodes.find((node) => node.id === search.job);
+  const selected = wide ? selectRunNode(graph, search) : picked;
+  const pick = (node: RunNode | undefined) =>
+    void navigate({ ...deploymentDestination(params, deploymentId, { ...search, job: node?.id }), replace: true });
   return (
-    // Stacked when the page is narrow, on a phone or beside the Agent, it scrolls. The canvas keeps its height and the panel gets a screen of its own.
-    <div className="flex min-h-0 flex-1 gap-2 p-2 @max-5xl:flex-col @max-5xl:overflow-y-auto">
-      <div className="relative min-h-80 flex-1 overflow-hidden rounded-xl border @max-5xl:h-3/5 @max-5xl:min-h-96 @max-5xl:flex-none">
-        <RunCanvas graph={graph} selectedId={selected?.id}
-          header={<RunHeader deployment={deployment} graph={graph} selected={selected} search={search} onCancel={cancel} />} />
-      </div>
-      <RunPanel deployment={deployment} node={selected} />
-    </div>
+    <RunWaterfall deployment={deployment} graph={graph} selected={selected} wide={wide} onSelect={pick}
+      header={<RunHeader deployment={deployment} graph={graph} search={search} onCancel={cancel} />} />
   );
 }
 
 /**
- * The Run's header: back to the node it was opened from, its title, status, duration and how many nodes are done, over
- * who started it, the version it ships and when; then why it failed with the fix, and what it shipped despite.
+ * The Run's header: back to the node it was opened from, its title and one status line over who started it, the
+ * version it ships and when. A Deployment that ended without doing all it planned says why and what to do next.
  */
-function RunHeader({ deployment, graph, selected, search, onCancel }: {
-  deployment: DeploymentView; graph: RunGraph; selected: RunNode | undefined; search: RunSearch; onCancel: () => void;
+function RunHeader({ deployment, graph, search, onCancel }: {
+  deployment: DeploymentView; graph: RunGraph; search: RunSearch; onCancel: () => void;
 }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   // With no Server, nothing can run it: the way on is adding one.
   const { noServers } = useRuntimeLens(params.organizationSlug);
   const storage = useStorageSteps(params.organizationSlug)(deployment.id);
-  const warnings = deployment.warnings ?? [];
-  const ingressWarnings = warnings.filter((warning) => "ingress" in warning);
-  const uncheckedIngress = warnings.filter((warning) => "cause" in warning);
-  const deployNotices = deployWarningNotices(deployment);
-  const variableWarnings = warnings.filter((warning) => !("ingress" in warning) && !("cause" in warning) && !("warning" in warning));
   const services = deployment.nodes.filter((node) => node.type === "service");
-  const service = selected?.type === "build" ? services.find((node) => node.name === selected.name)
-    : selected && "node" in selected && selected.node.type === "service" ? selected.node
-    : services.find((node) => shownNodeStatus(node) === "failed") ?? services.find((node) => !nodeApplied(node.outcome));
-  const reason = outcomeReason(deployment.outcome);
-  // A Service that started in part is in the notices, with its replicas counted.
-  const waiting = unstartedServices(deployment);
+  const failing = failedAt(graph);
+  const service = services.find((node) => node.name === failing) ?? services.find((node) => !nodeApplied(node.outcome));
+  const terminal = terminalMessage(deployment, graph);
   const needsSource = deployment.outcome?.type === "not_executed" ? deployment.outcome.needs_upload : [];
   const { at, started, ended } = admission(deployment);
   const byline = deploymentByline(deployment, service?.name);
+  const status = deployment.status === "failed" && failing ? `Failed at ${failing}` : deploymentStatusLabel(deployment);
+  const segments = [
+    { color: "bg-success", count: graph.done },
+    { color: "bg-destructive", count: graph.nodes.filter((node) => node.light === "failed").length },
+    { color: "bg-info", count: deployment.in_flight ? graph.nodes.filter(working).length : 0 },
+  ];
 
   return (
-    <div className="flex w-xl max-w-full flex-col gap-2 rounded-xl border bg-card p-3 text-card-foreground shadow-sm">
+    <div className="flex flex-col gap-3">
       <div className="flex items-start gap-2">
         <Link {...nodeDestination(params.organizationSlug, params, search.origin)}
           className={buttonVariants({ variant: "ghost", size: "icon-sm" })} aria-label="Back to Architecture" title="Back to Architecture">
@@ -99,17 +99,18 @@ function RunHeader({ deployment, graph, selected, search, onCancel }: {
               {deployment.message ? `${deploymentLabel(deployment)} · ${deployment.message}` : `Deployment ${deploymentLabel(deployment)}`}
             </h1>
           </span>
-          <p className="truncate text-xs text-muted-foreground">
-            {deploymentStatusLabel(deployment)}
+          <p role="status" className="truncate text-sm">
+            {status}
+            {deployment.in_flight && graph.total ? <span className="tabular-nums">{` · ${graph.done} of ${graph.total}`}</span> : null}
             {/* One that ended as it started has no duration to show. */}
             {started && ended?.getTime() !== started.getTime() ? (
-              <>{" · "}<span className="tabular-nums">
-                {ended ? formatDuration((ended.getTime() - started.getTime()) / 1000) : <RunningTime from={started} />}
-              </span></>
+              <span className="text-muted-foreground tabular-nums">
+                {" · "}{ended ? formatDuration((ended.getTime() - started.getTime()) / 1000) : <RunningTime from={started} />}
+              </span>
             ) : null}
-            {graph.total ? ` · ${graph.done} of ${graph.total}` : null}
+            {storage ? <span className="text-muted-foreground">{` · ${storage}`}</span> : null}
           </p>
-          <p className="break-words text-xs text-muted-foreground">
+          <p className="truncate text-xs text-muted-foreground">
             {byline}{byline ? " · " : null}
             <Link to={VERSIONS_ROUTE_TO} params={params} search={{ revision: deployment.saved }}
               className="underline-offset-4 hover:underline">Version #{deployment.saved}</Link>
@@ -120,70 +121,32 @@ function RunHeader({ deployment, graph, selected, search, onCancel }: {
           <StoreDeploymentActions deployment={deployment} storage={storage} noServers={noServers} search={search} onCancel={onCancel} />
         </div>
       </div>
-      {reason || needsSource.length ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          {reason ? <p className="min-w-0 break-words text-destructive">{reason}</p> : null}
-          {/* A Service with nothing to run: the way on is giving it an image, in its drawer. */}
-          {needsSource.flatMap((name) => services.filter((node) => node.name === name)).map((node) => (
-            <Button key={node.id} size="sm" variant="outline" nativeButton={false}
-              render={<Link to={ENVIRONMENT_SERVICE_ROUTE_TO} params={{ ...params, serviceId: node.id }} />}>
-              Add an image to {node.name}
-            </Button>
-          ))}
+      {graph.total ? (
+        <div aria-hidden className="flex h-1 overflow-hidden rounded-full bg-muted">
+          {segments.map(({ color, count }) => count ? <span key={color} className={color} style={{ width: `${(count / graph.total) * 100}%` }} /> : null)}
         </div>
       ) : null}
-      {waiting.map(({ service, reason }) => (
-        <p key={service} role="status" className="break-words text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{service}</span> is waiting: {reason}
-        </p>
-      ))}
-      {storage ? <p role="status" className="text-sm">{storage}</p> : null}
-
-      <VariableWarnings warnings={variableWarnings} />
-      {ingressWarnings.map((warning) => (
-        <p key={warning.server} role="status" className="flex flex-wrap items-center gap-1.5 text-sm text-warning">
-          <TriangleAlertIcon className="size-4" />{deploymentWarningText(warning)}.
-          <Link to="/cloud/$organizationSlug/~/settings" params={{ organizationSlug: params.organizationSlug }}
-            className="underline underline-offset-4">Organization › General › Domain</Link>
-        </p>
-      ))}
-      {uncheckedIngress.map((warning) => (
-        <p key={warning.cause} role="status" className="flex flex-wrap items-center gap-1.5 text-sm text-warning">
-          <TriangleAlertIcon className="size-4" />{deploymentWarningText(warning)}.
-        </p>
-      ))}
-      {deployNotices.map(({ node, text, port }) => (
-        // A long line wraps beside its icon rather than under it.
-        <p key={text} role="status" className="flex items-start gap-1.5 text-sm text-warning">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0">
-            {text}.{port ? " Set the domain port or PORT. " : null}
-            {node && port ? (
-              <Link to={ENVIRONMENT_SERVICE_ROUTE_TO} params={{ ...params, serviceId: node.id }} search={{}}
-                className="underline underline-offset-4">Service settings</Link>
+      {terminal ? (
+        <Alert variant={deployment.status === "failed" ? "destructive" : "default"}>
+          {deployment.status === "failed" ? <CircleXIcon /> : <CircleSlashIcon />}
+          <AlertTitle className="break-words">{terminal.title}</AlertTitle>
+          <AlertDescription>
+            {terminal.next}
+            {needsSource.length ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {/* A Service with nothing to run: the way on is giving it an image, in its drawer. */}
+                {needsSource.flatMap((name) => services.filter((node) => node.name === name)).map((node) => (
+                  <Button key={node.id} size="sm" variant="outline" nativeButton={false}
+                    render={<Link to={ENVIRONMENT_SERVICE_ROUTE_TO} params={{ ...params, serviceId: node.id }} />}>
+                    Add an image to {node.name}
+                  </Button>
+                ))}
+              </div>
             ) : null}
-          </span>
-        </p>
-      ))}
+          </AlertDescription>
+        </Alert>
+      ) : null}
     </div>
-  );
-}
-
-/** What a Deployment shipped despite: a secret or broken reference left out, or a Config file reference left empty. */
-export function VariableWarnings({ warnings }: { warnings: readonly DeploymentWarning[] }) {
-  if (!warnings.length) return null;
-  return (
-    <ul aria-label="Warnings" className="flex flex-wrap gap-1.5">
-      {warnings.map((warning) => (
-        <li key={deploymentWarningText(warning)}>
-          {/* Wraps: a sealed reference's hint runs past the card, and its ways out are at the end. */}
-          <Badge variant="warning" className="h-auto items-start whitespace-normal text-left [&>svg]:mt-0.5 [&>svg]:shrink-0">
-            {"broken" in warning && warning.broken ? <TriangleAlertIcon /> : <LockIcon />}
-            {deploymentWarningText(warning)}
-          </Badge>
-        </li>
-      ))}
-    </ul>
   );
 }
 

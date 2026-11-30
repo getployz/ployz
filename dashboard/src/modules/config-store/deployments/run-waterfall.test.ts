@@ -1,0 +1,67 @@
+import type { ContainerId, DeploymentView, MachineId, NodeOutcome, ServerRow } from "@ployz/sdk";
+import { describe, expect, it } from "vitest";
+import { asTestDouble } from "#/lib/test-double";
+import { machineId } from "#/test/ids";
+import { makeRunGraph } from "./run-graph";
+import { makeRunWaterfall, terminalMessage } from "./run-waterfall";
+
+const at = { machine_id: machineId("1"), server: "s001", started_at: 100, finished_at: 120, history: null };
+const done: ServerRow = { ...at, state: "completed" };
+const service = (name: string, rows: ServerRow[], outcome: NodeOutcome["outcome"] = "deployed"): NodeOutcome =>
+  ({ type: "service", id: `${name}-id`, name, outcome, rows });
+const deployment = (fields: Partial<DeploymentView>) => asTestDouble<DeploymentView>()({
+  id: "d1", status: "applied", in_flight: false, started_at: 100, admitted_at: 99, ended_at: 200, builds: [], nodes: [],
+  runtime_names: {}, preview: null, warnings: [], steps: [], outcome: null, ...fields,
+});
+const waterfall = (view: DeploymentView) => makeRunWaterfall(view, makeRunGraph(view), 300);
+
+describe("run waterfall", () => {
+  it("puts each warning on the row it is about and nowhere else", () => {
+    const view = deployment({
+      nodes: [service("w093", [done]), service("w011", [done])],
+      preview: asTestDouble<NonNullable<DeploymentView["preview"]>>()({
+        depths: {}, dependencies: [],
+        warnings: [{
+          type: "observation_failed", gap: { machine_name: "s007", reason: "failed" }, kind: "container",
+          machine_id: asTestDouble<MachineId>()("m7"), message: "target Machine RPC timed out",
+        }],
+      }),
+      steps: [{ name: "planning", started_at: 101_000, ended_at: 113_000 }],
+      warnings: [{
+        warning: {
+          type: "left_running", service: "shop/w093", container_id: asTestDouble<ContainerId>()("8aa502c40fb7d1e3"),
+          machine: "s002", reason: "s002 did not answer",
+        },
+      }],
+    });
+    const rows = waterfall(view).rows;
+    expect(rows.map(({ name, group, warnings }) => ({ name, group, warnings }))).toEqual([
+      { name: "s007", group: "problems", warnings: ["Didn't answer, so this deployment put nothing new on it: target Machine RPC timed out"] },
+      { name: "w093", group: "problems", warnings: ["w093 copy 8aa502c40fb7 left running on s002 (s002 did not answer). The next full deploy cleans it up"] },
+      { name: "w011", group: "done", warnings: [] },
+    ]);
+    // Skipped from the end of planning to the end of the run.
+    expect(rows[0]?.bar).toEqual({ start: 13, end: 100, open: false, light: "gap" });
+  });
+
+  it("queues a pending node until a Server runs it, while the Deployment runs", () => {
+    const view = deployment({
+      status: "running", in_flight: true, ended_at: null,
+      nodes: [service("a", [{ ...at, finished_at: null, state: "running", phase: "starting", serving: false }], "pending"), service("b", [{ ...at, started_at: null, finished_at: null, state: "pending" }], "pending")],
+    });
+    expect(waterfall(view).rows.map(({ name, group }) => [name, group])).toEqual([["a", "running"], ["b", "queued"]]);
+  });
+
+  it("says nothing retries a failed Deployment, and waits for the Server that stopped answering", () => {
+    const view = deployment({
+      status: "failed",
+      outcome: { type: "executed", summary: {}, reason: "Server s009 did not answer during create Container", cause: [], services: [] },
+      nodes: [service("w047", [{ ...at, server: "s009", state: "failed", reason: "Server s009 did not answer during create Container", cause: [], step: "create", log: null, unanswered: true }], "failed")],
+    });
+    expect(terminalMessage(view, makeRunGraph(view))).toEqual({
+      title: "Server s009 did not answer during create Container",
+      next: "Nothing retries it. Redeploy once s009 answers.",
+    });
+    expect(terminalMessage({ ...view, status: "applied" }, makeRunGraph(view))).toBeNull();
+  });
+});
