@@ -274,8 +274,7 @@ impl RuntimeView {
         Some(op)
     }
 
-    /// The ops that turn `self` into `next`, given that `next` already carries over the
-    /// last good row of each key it holds only as incomplete.
+    /// The ops that turn `self` into `next`.
     fn diff(&self, next: &Self) -> Vec<RowOp> {
         let mut ops = Vec::new();
         for (kind, key) in self.slots.keys() {
@@ -327,7 +326,10 @@ impl RuntimeView {
 ///
 /// Feed every message of every stream to one fold. A `Snapshot` opens a staging set
 /// while the current rows stay visible; `Ready` swaps it in and returns only what
-/// differs, so a reconnect costs readers just the rows that changed.
+/// differs, so a reconnect costs readers just the rows that changed. A snapshot is the
+/// entry's whole view: an incomplete key keeps the last good row the entry holds, which
+/// the snapshot sends before the mark, so every reader that finished one agrees with
+/// the entry.
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeRows {
     current: RuntimeView,
@@ -378,15 +380,6 @@ impl RuntimeRows {
             }
             RuntimeChange::Ready => {
                 let mut next = self.staging.take().ok_or(RowsError::ReadyWithoutSnapshot)?;
-                for (key, slot) in &mut next.slots {
-                    if slot.row.is_none() {
-                        slot.row = self
-                            .current
-                            .slots
-                            .get(key)
-                            .and_then(|current| current.row.clone());
-                    }
-                }
                 if next.at.is_none() {
                     next.at = self.current.at.clone();
                 }
