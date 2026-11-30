@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, inArray, isNotNull, isNull, not, sql, type SQLWrapper } from "drizzle-orm";
 import { Cause, Clock, Effect, Schema } from "effect";
-import type { DialTiming, MachineId } from "@ployz/sdk";
+import type { Connection, DialTiming, MachineId } from "@ployz/sdk";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { Caller } from "#/modules/identity/actor";
 import { organizationToken, session } from "#/modules/identity/tables";
@@ -127,6 +127,32 @@ function refusal(error: PloyzSdkError | Cause.TimeoutError) {
   return rpcErrorMessage(error) ?? sdkFailureMessage(error);
 }
 
+type Provided = { readonly machine_id: string; readonly management: string | null; readonly refused: string | null; readonly answered: boolean };
+
+/**
+ * Enough of the Organization's Servers to enter its Cluster by, for a command that acts through one entry, as a join's
+ * approval does: Servers are tried one at a time, in the order Cloud's own sessions dial them, until one that answered
+ * gives a holder or `deadline` passes. A join's proposal waits on the Server that took Cloud's Register, which Cloud's
+ * session reached the same way, so the CLI approves where it waits. Each try but the last is bounded by `attempt`, so one
+ * silent Server leaves time for the next. Holders handed over whose Server didn't answer come after the one that did,
+ * for the CLI to race. So a call dials as many Servers as it takes to reach one, not every Server.
+ */
+export const entryAccess = Effect.fnUntraced(function* <E, R>(
+  connections: readonly Connection[],
+  provide: (connection: Connection, deadline: number) => Effect.Effect<Provided, E, R>,
+  { deadline, attempt }: { readonly deadline: number; readonly attempt: number },
+) {
+  const tried: Provided[] = [];
+  for (const [index, connection] of connections.entries()) {
+    const now = yield* Clock.currentTimeMillis;
+    if (tried.length > 0 && now >= deadline) break;
+    const result = yield* provide(connection, index === connections.length - 1 ? deadline : Math.min(deadline, now + attempt));
+    tried.push(result);
+    if (result.management !== null && result.answered) break;
+  }
+  return [...tried].sort((a, b) => Number(b.answered && b.management !== null) - Number(a.answered && a.management !== null));
+});
+
 /** Only `ployz` credentials hold a Server slot; a remote agent reaches Servers through Cloud. */
 type ServerAccessCaller = Caller & { readonly credential: { readonly kind: "session" | "token" } };
 
@@ -136,10 +162,11 @@ type ServerAccessCaller = Caller & { readonly credential: { readonly kind: "sess
  * {@link UNANSWERED_FOR_MS}, is listed as unreachable, and one that refused, with what it said.
  * Only an owner or admin gets one: a holder is full control of the Server.
  * A stored holder's key isn't tried unless `checkHolders`, which the CLI asks for once a Server says the key was cleared.
+ * With `entry`, only enough Servers to enter the Cluster by: see {@link entryAccess}.
  */
 export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
   caller: ServerAccessCaller,
-  { checkHolders }: { readonly checkHolders: boolean },
+  { checkHolders, entry = false }: { readonly checkHolders: boolean; readonly entry?: boolean },
 ) {
   const lacking = denied(decide({ ...caller, support: null }, "servers:shell"));
   if (lacking !== null) {
@@ -165,49 +192,56 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
   ))).map((row) => [row.machineId, row.encryptedCapability]));
   const label = serverAccessLabel(caller.credential.id);
   const expect = clusterExpectation(loaded);
-  // Every Server at once, so the Cluster time is one dial and Set plus one close (12 s) inside the CLI's 15 s request.
-  // One waiting for another's Set waits until its own deadline at most.
-  const results = yield* Effect.forEach(loaded.connections, (cloud) => Effect.gen(function* () {
+  /**
+   * The Caller's holder on one Server, by `deadline`, so a stored holder's check and the new holder it provisions after a
+   * Clear fit the dial and Set's time together. `answered` says the Server answered this call. Unless `entry`, one Cloud
+   * remembers as silent is handed its stored holder untried, and is unreachable without one.
+   */
+  const provide = (cloud: Connection, deadline: number) => Effect.gen(function* () {
     const machineId = cloud.machine_id;
     if (machineId === undefined) return yield* Effect.die("an Organization connection names its Machine");
-    // One deadline for this Server, so a stored holder's check and the new holder it provisions after a Clear fit the
-    // dial and Set's time together.
-    const deadline = (yield* Clock.currentTimeMillis) + SERVER_TIMEOUT_MS;
     const holder = and(
       eq(serverAccess.organizationId, caller.organization.id),
       eq(serverAccess.credentialId, caller.credential.id),
       eq(serverAccess.machineId, machineId),
     );
     const memo = unansweredKey(caller.organization.id, machineId);
-    const silent = yield* recentlyUnanswered(memo);
+    const silent = !entry && (yield* recentlyUnanswered(memo));
     const stored = held.get(machineId);
     // A Server that didn't answer a moment ago keeps its holder, as one that doesn't answer the check below does, and
     // one without a holder is unreachable, as its dial would say.
-    if (silent) return { machine_id: machineId, management: stored == null ? null : yield* decryptPairingSecret(stored), refused: null };
+    yield* Effect.annotateCurrentSpan({ "ployz.recently_unanswered": silent, "ployz.held": held.has(machineId) });
+    if (silent) {
+      return { machine_id: machineId, management: stored == null ? null : yield* decryptPairingSecret(stored), refused: null, answered: false };
+    }
     if (stored != null) {
       const management = yield* decryptPairingSecret(stored);
       const ployz = yield* Ployz;
+      const checkMs = Math.max(1, Math.min(STORED_CHECK_TIMEOUT_MS, deadline - (yield* Clock.currentTimeMillis)));
       // The Cluster check dials on Cloud's own connection, with an expectation that refuses only a Server holding
       // another Cluster's key. Any refusal the Server answers withholds the holder; a Server that doesn't answer keeps
       // it, as before.
       const checkCluster = expect === null
         ? Effect.succeed({ refused: null, outcome: "answered" as const })
-        : answered(Effect.scoped(ployz.connect({ connections: [cloud], timeoutMs: STORED_CHECK_TIMEOUT_MS, expect: { ...expect, allowUnverified: true } }, { closeWithin: clusterRead }))
-          .pipe(Effect.timeout(STORED_CHECK_TIMEOUT_MS), withClusterBudget(SESSION_CLOSE_CLUSTER_MS)));
+        : answered(Effect.scoped(ployz.connect({ connections: [cloud], timeoutMs: checkMs, expect: { ...expect, allowUnverified: true } }, { closeWithin: clusterRead }))
+          .pipe(Effect.timeout(checkMs), withClusterBudget(SESSION_CLOSE_CLUSTER_MS)));
       // The stored key itself, only when the CLI asks, dialed with no expectation so the dial only negotiates and leaves
       // a pending key pending. A Server that says this key was cleared, as a Clear that landed after a later Set leaves
       // it, holds nothing for the row, so the row goes and this call provisions a new holder. Any other answer, or none,
       // keeps the row.
-      const checkHolder = !checkHolders ? Effect.succeed(false) : Effect.scoped(ployz.connect({ connections: [{ machine_id: machineId, management }], timeoutMs: STORED_CHECK_TIMEOUT_MS, expect: null }, { closeWithin: clusterRead }))
+      const checkHolder = !checkHolders ? Effect.succeed(false) : Effect.scoped(ployz.connect({ connections: [{ machine_id: machineId, management }], timeoutMs: checkMs, expect: null }, { closeWithin: clusterRead }))
         .pipe(
-          Effect.timeout(STORED_CHECK_TIMEOUT_MS),
+          Effect.timeout(checkMs),
           withClusterBudget(SESSION_CLOSE_CLUSTER_MS),
           Effect.as(false),
           Effect.catch((error) => Effect.succeed(!Cause.isTimeoutError(error) && managementClientCleared(error))),
         );
       const [checked, cleared] = yield* Effect.all([checkCluster, checkHolder], { concurrency: 2 });
-      if (expect !== null) yield* noteDial(memo, checked.outcome !== "answered" && checked.refused === null);
-      if (!cleared) return { machine_id: machineId, management: checked.refused === null ? management : null, refused: checked.refused };
+      const quiet = checked.outcome !== "answered" && checked.refused === null;
+      if (expect !== null && !(entry && quiet)) yield* noteDial(memo, quiet);
+      if (!cleared) {
+        return { machine_id: machineId, management: checked.refused === null ? management : null, refused: checked.refused, answered: checked.outcome === "answered" };
+      }
       // Only the row that still stores this key, unrevoked and unheld: a newer key, a revocation or a claim is another
       // request's, and a revoked row owes its Server a Clear, never a Set. Not interrupted: a cancelled statement would
       // cancel the connection's next.
@@ -217,7 +251,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
         isNull(serverAccess.revokedAt),
         unheld,
       )).pipe(Effect.uninterruptible);
-      if (checked.refused !== null) return { machine_id: machineId, management: null, refused: checked.refused };
+      if (checked.refused !== null) return { machine_id: machineId, management: null, refused: checked.refused, answered: true };
     }
     // Dial, claim, Set, then in one short transaction store the key and check the credential. A first use that
     // found the row claimed waits for the key the claimant stores, so a second Set never replaces the first's key on
@@ -246,7 +280,9 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
         .pipe(Effect.timeout(dialBudget)));
       const dialMs = performance.now() - dialStarted;
       cloudDialOutcome = dialed.outcome;
-      yield* noteDial(memo, dialed.value === null && dialed.refused === null);
+      // An entry try is cut short to leave time for the next Server, so only its answer is remembered, never its silence.
+      const quiet = dialed.value === null && dialed.refused === null;
+      if (!(entry && quiet)) yield* noteDial(memo, quiet);
       for (const timing of pendingNativeTimings) runLog(logNativeDialTiming(timing, cloudDialOutcome));
       yield* logDialTiming({ stage: "cloud_dial", totalMs: dialMs, outcome: dialed.outcome, sampled, correlation });
       if (dialed.value === null) return { capability: null, refused: dialed.refused, revoked: false };
@@ -353,8 +389,20 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       yield* retireServerAccess(caller.credential.id);
       return yield* new Unauthorized();
     }
-    return { machine_id: machineId, management: provisioned.capability, refused: provisioned.refused };
-  }), { concurrency: "unbounded" });
+    return { machine_id: machineId, management: provisioned.capability, refused: provisioned.refused, answered: provisioned.capability !== null };
+  }).pipe(
+    Effect.tap(({ management, refused }) => Effect.annotateCurrentSpan(
+      "ployz.outcome", management !== null ? "held" : refused !== null ? "refused" : "unreachable",
+    )),
+    Effect.withSpan("ServerAccess.server", { attributes: { "ployz.machine_id": cloud.machine_id } }),
+  );
+  const started = yield* Clock.currentTimeMillis;
+  // Every Server at once, so the Cluster time is one dial and Set plus one close (12 s) inside the CLI's 15 s request.
+  // One waiting for another's Set waits until its own deadline at most. An entry walks Servers one at a time within
+  // that one deadline instead.
+  const results = entry
+    ? yield* entryAccess(loaded.connections, provide, { deadline: started + SERVER_TIMEOUT_MS, attempt: STORED_CHECK_TIMEOUT_MS })
+    : yield* Effect.forEach(loaded.connections, (cloud) => provide(cloud, started + SERVER_TIMEOUT_MS), { concurrency: "unbounded" });
   const [allocation] = yield* drizzle.select({ assignments: enrollmentAllocation.assignments }).from(enrollmentAllocation)
     .where(and(eq(enrollmentAllocation.organizationId, caller.organization.id), eq(enrollmentAllocation.clusterKey, loaded.generation)));
   return { ok: true as const, value: {

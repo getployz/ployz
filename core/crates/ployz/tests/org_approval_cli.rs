@@ -241,7 +241,7 @@ fn forgetting_every_server_says_it_is_asking_cloud_except_under_json() {
     let cloud = fake_cloud(Arc::default(), true);
 
     let asked = ployz(&cloud, &["server", "forget"]);
-    assert_eq!(asked.status.code(), Some(2), "{asked:?}");
+    assert_eq!(asked.status.code(), Some(4), "{asked:?}");
     let stderr = String::from_utf8_lossy(&asked.stderr);
     assert!(
         stderr.starts_with("Asking Cloud which Servers to forget…\n"),
@@ -263,7 +263,7 @@ fn forgetting_a_lone_server_that_does_not_answer_says_it_is_asking_cloud() {
     let cloud = fake_cloud(Arc::default(), true);
 
     let asked = ployz(&cloud, &["server", "forget", "web-1"]);
-    assert_eq!(asked.status.code(), Some(2), "{asked:?}");
+    assert_eq!(asked.status.code(), Some(4), "{asked:?}");
     let stderr = String::from_utf8_lossy(&asked.stderr);
     assert_eq!(
         stderr

@@ -2776,7 +2776,10 @@ fn a_blocked_service_keeps_the_endpoint_its_old_hook_was_credited_for() {
     old_api.container.image = "ghcr.io/getployz/api:0".into();
     let mut old_hook = container('8', '1', &old_api, &service_id('a'));
     old_hook
-        .try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
+        .try_update(|parts| {
+            parts.kind = ContainerKind::PreDeployHook;
+            parts.address = Some(free_address(200));
+        })
         .unwrap();
     // On first, 2 endpoints are free. api's reservation first credits its old hook, takes
     // one for a new hook and none for the Container it replaces, and worker takes one.
@@ -2823,7 +2826,7 @@ fn a_blocked_service_keeps_the_endpoint_its_old_hook_was_credited_for() {
                 matches!(
                     preview,
                     Err(PlanError::Service { ref service, ref source })
-                        if service == "web" && matches!(**source, PlanError::InsufficientCapacity)
+                        if service == "web" && matches!(**source, PlanError::InsufficientCapacity { .. })
                 ),
                 "{replicas} replicas: {preview:?}"
             );
@@ -2861,7 +2864,10 @@ fn a_blocked_service_taking_back_its_credited_hook_keeps_the_machine_in_debt() {
     old_api.container.image = "ghcr.io/getployz/api:0".into();
     let mut old_hook = container('8', '2', &old_api, &service_id('a'));
     old_hook
-        .try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
+        .try_update(|parts| {
+            parts.kind = ContainerKind::PreDeployHook;
+            parts.address = Some(free_address(200));
+        })
         .unwrap();
     // second has one free endpoint. api's reservation credits its old hook there, and c and
     // d spend both. Blocked, api takes its credit back, which leaves second one endpoint in
@@ -2891,7 +2897,7 @@ fn a_blocked_service_taking_back_its_credited_hook_keeps_the_machine_in_debt() {
         matches!(
             preview,
             Err(PlanError::Service { ref service, ref source })
-                if service == "web" && matches!(**source, PlanError::InsufficientCapacity)
+                if service == "web" && matches!(**source, PlanError::InsufficientCapacity { .. })
         ),
         "{preview:?}"
     );

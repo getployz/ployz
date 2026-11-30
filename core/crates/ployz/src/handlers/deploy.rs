@@ -108,6 +108,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
         )
         .arg(crate::cli::reviewed_version().hide(true))
         .arg(crate::cli::approve())
+        .arg(crate::cli::no_wait())
         .arg(crate::cli::approval())
         .arg(
             value("message", None)
@@ -165,6 +166,33 @@ pub(super) fn deployment_group(command: Command) -> Command {
     command.about("Read, redeploy, start and cancel Deployments")
 }
 
+pub(super) fn approval_group(command: Command) -> Command {
+    command.about("Follow a deploy waiting for a person's approval")
+}
+
+pub(super) fn approval_wait_command(command: Command) -> Command {
+    command
+        .about("Wait for a person to approve a deploy, then follow it")
+        .long_about(
+            "Wait for a person to approve a deploy that stopped at its link, such as one run \
+             with --no-wait, then follow it as deploy does. Only the sign-in or token that \
+             asked can wait on it.",
+        )
+        .arg(
+            positional("id", true).help("The approval's ID, from the deploy that printed its link"),
+        )
+}
+
+/// `approval wait ID`: follow a deploy that printed its approval link, to the end deploy
+/// itself would have reached.
+pub(super) fn approval_wait(root: &ArgMatches) -> Result<(), Error> {
+    let matches = leaf_matches(root);
+    let store = store(root)?;
+    let proposal = required(matches, "id")?;
+    let admitted = linked::awaited(&store, &proposal).map_err(|error| store.fail(error))?;
+    ship(matches, &store, &admitted, None)
+}
+
 pub(super) fn ls_command(command: Command) -> Command {
     scoped(command.about("List Deployments, newest first"))
         .arg(
@@ -186,12 +214,15 @@ pub(super) fn redeploy_command(command: Command) -> Command {
          one older than a Deployment that ran rolls that back until the next deploy, so it \
          asks first. On Servers that enforce Device approval it also asks you to approve each \
          commit. A rollback that deletes Volume data asks too. --yes skips every ask. \
-         Outside a terminal without --yes it fails with confirmation_required.",
+         Outside a terminal without --yes it fails with confirmation_required. When Ployz \
+         Cloud asks a person to approve it, --approve link waits for their yes.",
     )))
     .arg(id())
     .arg(crate::cli::yes(
         "Roll back, approve the commits and delete Volume data without asking",
     ))
+    .arg(crate::cli::approve())
+    .arg(crate::cli::no_wait())
     .arg(crate::cli::volume_acceptance().hide(true))
     .arg(crate::cli::reviewed_version().hide(true))
     .arg(crate::cli::approval())
@@ -391,7 +422,7 @@ pub(super) fn upload_and_ship(
             .upload(&id, dir, listing)
             .map_err(|error| staged.unstage(store, error))?;
     }
-    let approval = linked::Approval::of(link, ui::json() || ui::unattended(), detaches(matches));
+    let approval = approval(matches);
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
@@ -427,6 +458,15 @@ pub(super) fn upload_and_ship(
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
+}
+
+/// Whether a deploy Cloud answers with a link waits for it.
+fn approval(matches: &ArgMatches) -> linked::Approval {
+    linked::Approval::of(
+        crate::cli::approves_by_link(matches),
+        crate::cli::stops_at_link(matches),
+        !(ui::json() || ui::unattended() || detaches(matches)),
+    )
 }
 
 /// Whether signing refused only for want of a person's yes, which a link a person approves
@@ -714,11 +754,16 @@ impl Shipped {
 /// What a Deploy that failed names to run again: `deploy` as typed, without the yes it
 /// carried, which Cloud weighs against the plan as it stands now; another command that
 /// deployed names `deploy` of the Services it named.
-fn again<'a>(store: &Store, named: &'a [&'a str]) -> progress::Again<'a> {
-    if store.command_path() == "deploy" {
-        progress::Again::Typed(Box::new(store.again().without("approval")))
-    } else {
-        progress::Again::Services(named)
+fn again<'a>(store: &Store, named: &'a [&'a str], id: &DeploymentId) -> progress::Again<'a> {
+    match store.command_path().as_str() {
+        "deploy" => progress::Again::Typed(Box::new(store.again().without("approval"))),
+        // It names no Environment of its own, so `deploy` would ship whichever this directory links.
+        "approval wait" => progress::Again::Typed(Box::new(store.then(&[
+            "deployment",
+            "redeploy",
+            id.as_str(),
+        ]))),
+        _ => progress::Again::Services(named),
     }
 }
 
@@ -870,9 +915,12 @@ pub(super) fn execute(
             .flatten()
             .map(String::as_str)
             .collect();
-        progress::completion(&view, successor.as_ref(), again(store, &named), |args| {
-            Rerun::then(matches, args)
-        })
+        progress::completion(
+            &view,
+            successor.as_ref(),
+            again(store, &named, &view.deployment.id),
+            |args| Rerun::then(matches, args),
+        )
     };
     // A run that found no upload or usable image for its Services says to upload.
     let needs_upload = matches!(
@@ -1884,7 +1932,10 @@ fn refused<'a>(
                 store
                     .read(&ployz_store::DeploymentQuery { id: id.clone() })
                     .ok()
-                    .map_or_else(|| id_hint(id), |view| hint_for(matches, &view.deployment))
+                    .map_or_else(
+                        || id_hint(matches, id),
+                        |view| hint_for(matches, &view.deployment),
+                    )
             },
         ))
     }
@@ -1895,16 +1946,18 @@ pub(super) fn show_hint(matches: &ArgMatches, number: u64) -> String {
     next(matches, &["deployment", "show", &number.to_string()])
 }
 
-/// `ployz deployment show` for `deployment`: by number once it queued, by ID while it waits for CI.
+/// `ployz deployment show` for `deployment`: by number once it queued, by ID while it waits for CI
+/// or when this command names no Environment, as `approval wait`, so a number would read another's.
 pub(super) fn hint_for(matches: &ArgMatches, deployment: &DeploymentSummary) -> String {
-    deployment.number.map_or_else(
-        || id_hint(&deployment.id),
-        |number| show_hint(matches, number),
-    )
+    let scoped = matches.try_get_one::<String>("env").is_ok();
+    match deployment.number {
+        Some(number) if scoped => show_hint(matches, number),
+        _ => id_hint(matches, &deployment.id),
+    }
 }
 
-fn id_hint(id: &DeploymentId) -> String {
-    shell_words::join(["ployz", "deployment", "show", id.as_str()])
+fn id_hint(matches: &ArgMatches, id: &DeploymentId) -> String {
+    Rerun::then(matches, &["deployment", "show", id.as_str()]).line()
 }
 
 pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
@@ -1924,17 +1977,20 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
         matches.get_one::<String>("expect-version").cloned(),
     );
     let id = DeploymentId::parse(mint())?;
+    let approval = approval(matches);
     let admitted = store
         .confirming(accepted, |accept_volume_loss, version| {
-            store.admit(&Admit::Retry(ployz_store::Retry {
-                id: id.clone(),
-                deployment: source.clone(),
-                rolls_back: rolls_back.clone(),
-                version,
-                accept_volume_loss,
-                versions: Vec::new(),
-                copies: Vec::new(),
-            }))
+            store
+                .admit(&Admit::Retry(ployz_store::Retry {
+                    id: id.clone(),
+                    deployment: source.clone(),
+                    rolls_back: rolls_back.clone(),
+                    version,
+                    accept_volume_loss,
+                    versions: Vec::new(),
+                    copies: Vec::new(),
+                }))
+                .or_else(|refused| linked::admitted(&store, refused, &id, approval))
         })
         .map_err(|error| {
             let asks = matches!(&error, StoreCallError::Refused(refusal)

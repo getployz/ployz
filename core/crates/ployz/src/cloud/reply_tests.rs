@@ -61,7 +61,7 @@ fn a_route_s_public_error_reads_as_the_code_it_stands_for() {
         ("NOT_FOUND", "not_found"),
         ("VALIDATION_FAILED", "invalid_argument"),
         ("UNAUTHORIZED", "unauthenticated"),
-        ("FORBIDDEN", "unauthenticated"),
+        ("FORBIDDEN", "forbidden"),
         ("RATE_LIMITED", "unavailable"),
         ("INTERNAL", "internal"),
         ("", "internal"),

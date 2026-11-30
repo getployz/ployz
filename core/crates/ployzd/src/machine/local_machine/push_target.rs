@@ -9,7 +9,9 @@ use url::Host;
 use super::{Error, LocalMachine};
 
 impl LocalMachine {
-    /// Replace or clear the push target under mutation admission.
+    /// Replace or clear the push target under mutation admission. A target set before this
+    /// Machine enrolls brings the Collector to it before answering, so the enroll's spans
+    /// find it running; any other change waits for the Collector's tick.
     ///
     /// # Errors
     /// Returns [`Error::InvalidPushTarget`] for a URL the observe process must not
@@ -20,16 +22,23 @@ impl LocalMachine {
         request: SetPushTargetRequest,
     ) -> Result<PushTargetSet, Error> {
         let url = request.url.map(admit).transpose()?;
-        self.finish_mutation(move |local| async move {
-            local
-                .owner
-                .mutate(move |store| {
-                    store.set_push_target(url.clone())?;
-                    Ok(PushTargetSet { url })
-                })
-                .await?
-        })
-        .await
+        let enrolling =
+            url.is_some() && self.record().phase() == ployz_core::LocalMachinePhase::Uninitialized;
+        let set = self
+            .finish_mutation(move |local| async move {
+                local
+                    .owner
+                    .mutate(move |store| {
+                        store.set_push_target(url.clone())?;
+                        Ok(PushTargetSet { url })
+                    })
+                    .await?
+            })
+            .await?;
+        if enrolling && let Some(containers) = self.containers() {
+            containers.collector().follow_push_target().await;
+        }
+        Ok(set)
     }
 }
 

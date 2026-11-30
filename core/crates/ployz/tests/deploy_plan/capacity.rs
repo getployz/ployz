@@ -76,7 +76,9 @@ fn unknown_machine_excluded_by_volume_does_not_make_capacity_unknown() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::SignedData
+        })
     );
 }
 
@@ -124,7 +126,9 @@ fn capacity_distinguishes_sufficient_known_unknown_and_insufficient() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }
 
@@ -146,12 +150,16 @@ fn apply_one_run_and_scale_path_rejects_full_capacity() {
 
     assert_eq!(
         preview_deploy(&intent, &snapshot),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }
 
+/// A scale-down's copy is removed only after the Deploy's traffic switch, which waits for
+/// every new copy, so its address is no room for a later Service of the same Deploy.
 #[test]
-fn scale_down_releases_capacity_before_a_later_service_creates() {
+fn a_scale_down_frees_no_address_for_a_later_service_of_the_same_deploy() {
     let scaled = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),
     });
@@ -160,21 +168,23 @@ fn scale_down_releases_capacity_before_a_later_service_creates() {
     });
     later.name = ServiceName::parse("later").unwrap();
     let scaled_id = service_id('a');
-    let plan = plan_deploy(
-        [&scaled, &later],
-        &DeploySnapshot {
-            machines: vec![machine('1', "full")],
-            containers: vec![
-                container('b', '1', &scaled, &scaled_id),
-                container('c', '1', &scaled, &scaled_id),
-            ],
-            capacity: capacity([('1', 0)]),
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .expect("the scale-down removal frees one endpoint for the later Service");
+    let snapshot = |free| DeploySnapshot {
+        machines: vec![machine('1', "full")],
+        containers: vec![
+            container('b', '1', &scaled, &scaled_id),
+            container('c', '1', &scaled, &scaled_id),
+        ],
+        capacity: capacity([('1', free)]),
+        ..Default::default()
+    };
 
+    assert!(matches!(
+        plan_deploy([&scaled, &later], &snapshot(0), PlanOptions::default()),
+        Err(PlanError::Service { ref service, ref source })
+            if service == "later" && matches!(**source, PlanError::InsufficientCapacity { .. })
+    ));
+    let plan = plan_deploy([&scaled, &later], &snapshot(1), PlanOptions::default())
+        .expect("one free address holds the later Service's copy");
     assert!(matches!(
         operations(&plan).as_slice(),
         [DeployOperation::RemoveContainer { machine_id: removed_from, .. },
@@ -227,7 +237,9 @@ fn global_missing_slot_distinguishes_unknown_and_full_capacity() {
             &snapshot(capacity([('1', 0), ('2', 0)])),
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }
 
@@ -249,7 +261,9 @@ fn unchanged_unknown_global_is_irrelevant_to_a_full_missing_slot() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }
 
@@ -268,7 +282,9 @@ fn huge_replica_request_is_rejected_before_planning_operations() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }
 
@@ -316,6 +332,8 @@ fn huge_replica_request_preflights_the_persistent_hook_endpoint() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity)
+        Err(PlanError::InsufficientCapacity {
+            part: ployz_core::AddressPart::Open
+        })
     );
 }

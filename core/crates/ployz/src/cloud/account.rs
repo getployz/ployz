@@ -39,7 +39,7 @@ pub(crate) use reply::{SIGN_IN_PAST_TOKEN, StoreCallError, refusal, refusal_of};
 pub(crate) use servers::Reach;
 pub(crate) use servers::{
     ForgetCheck, ObservedServer, Release, ServerAccess, ServersForgotten, check_forget_servers,
-    follow_removal, forget_servers, server_access, start_forget, start_removal,
+    entry_access, follow_removal, forget_servers, server_access, start_forget, start_removal,
 };
 pub(crate) use store::{LOCAL_ORGANIZATION, StoreClient, local_mode, sealing, upload};
 #[cfg(test)]

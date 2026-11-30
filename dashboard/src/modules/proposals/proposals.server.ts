@@ -369,7 +369,7 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
 export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps })
+  const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
     .from(operationProposals)
     .where(and(
       eq(operationProposals.id, id),
@@ -378,9 +378,21 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
       eq(operationProposals.credentialKind, caller.credential.kind),
       eq(operationProposals.credentialId, caller.credential.id),
     ));
-  const deploy = row?.steps.find(isDeploy);
-  return row === undefined || deploy === undefined ? undefined : { status: row.status, reason: row.reason, deployment_id: deploy.deploy.command.id };
+  const deployment = row?.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
+  if (row === undefined || deployment === undefined) return undefined;
+  // An approved redeploy that couldn't start never will: the CLI reads it as denied, with why.
+  return row.halt === null
+    ? { status: row.status, reason: row.reason, deployment_id: deployment }
+    : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
 });
+
+/** The Deployment a step admits once approved: a Deploy's, or a redeploy an agent asked for. */
+const shipsDeployment = (step: ProposalStep) => {
+  if (isDeploy(step)) return step.deploy.command.id;
+  if (!isCall(step) || !("write" in step.call)) return undefined;
+  const { write } = step.call;
+  return write.command === "admit" && write.admit === "retry" ? write.id : undefined;
+};
 
 /** Every proposal waiting on a person in the Organization, newest first. */
 export const pendingProposals = Effect.fn("Proposals.pending")(function* (organizationId: string) {

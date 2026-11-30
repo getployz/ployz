@@ -6,15 +6,35 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use ployz_core::QualifiedService;
-use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
-#[derive(Default)]
+/// How many Docker stops of copies run at once on one Machine.
+const STOPS_AT_ONCE: usize = 4;
+
 pub(crate) struct Claims {
     creates: Arc<Mutex<()>>,
+    stops: Arc<Semaphore>,
     services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
 }
 
+impl Default for Claims {
+    fn default() -> Self {
+        Self {
+            creates: Arc::default(),
+            stops: Arc::new(Semaphore::new(STOPS_AT_ONCE)),
+            services: std::sync::Mutex::default(),
+        }
+    }
+}
+
 impl Claims {
+    pub(super) async fn stop_slot(&self) -> OwnedSemaphorePermit {
+        Arc::clone(&self.stops)
+            .acquire_owned()
+            .await
+            .expect("the stop slots are never closed")
+    }
+
     pub(super) async fn creates(&self) -> OwnedMutexGuard<()> {
         Arc::clone(&self.creates).lock_owned().await
     }

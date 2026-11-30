@@ -1056,7 +1056,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
         containers: state.lock().unwrap().clone(),
         capacity: Some(BTreeMap::from([(
             target.id,
-            BridgeEndpointCapacity::new(2, used),
+            BridgeEndpointCapacity::new(2, used, ployz_core::FreeAddresses::each(2)),
         )])),
         ..Default::default()
     };

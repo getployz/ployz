@@ -2,8 +2,8 @@
 //! admitting Server sealed, and participates only once that Server's restrictions arrive.
 
 use ployz_core::{
-    DeviceKey, Enrolled, JoinRestrictionSet, LocalMachinePhase, MachineId, ManagementScope,
-    Registered,
+    DeviceKey, EnrollAs, Enrolled, JoinRestrictionSet, LocalMachinePhase, MachineId,
+    ManagementScope, Registered,
     authority::{AuthorityRefusal, KeyRef, Purpose, Signed},
     first_key::{FirstKey, FirstKeyFile, LineKey},
 };
@@ -489,4 +489,73 @@ fn a_cloud_founding_trusts_its_first_key_and_refuses_without_one() {
         .unwrap();
     store.enroll(founding()).unwrap();
     assert!(store.record().devices().any(|trusted| trusted == device));
+}
+
+/// A Member that joined after `cluster`'s admitting Machine, as its row carries its own
+/// approval.
+fn later_member(cluster: &ApprovingCluster) -> ployz_core::Machine {
+    let (_dir, other) = fresh();
+    ployz_core::Machine {
+        join_approval: Some(
+            Signed::sign(&cluster.approval(other.record()), &cluster.signer).unwrap(),
+        ),
+        ..cluster.assigned(other.record())
+    }
+}
+
+#[test]
+fn a_joiner_peers_with_members_admitted_by_their_own_approval_and_pins_only_its_approvals() {
+    let cluster = ApprovingCluster::new(3);
+    let (_dir, mut joiner) = fresh();
+    let member_row = later_member(&cluster);
+    let mut unsigned = member_row.clone();
+    unsigned.id = MachineId::random();
+    unsigned.public_key = ployz_core::WireGuardPublicKey([8; 32]);
+    let mut registration = cluster.registration(joiner.record());
+    registration
+        .visible_peers
+        .extend([member_row.clone(), unsigned.clone()]);
+
+    assert_eq!(
+        joiner
+            .enroll(member(registration.clone(), Some(cluster.pin())))
+            .unwrap(),
+        EnrollPlan::Fresh(())
+    );
+
+    let ids = |store: &LocalMachineStore| {
+        store
+            .record()
+            .bootstrap()
+            .iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&joiner), [cluster.admitting.id, member_row.id]);
+    assert!(joiner.record().trusts_member(&cluster.admitting));
+    assert!(!joiner.record().trusts_member(&member_row));
+    assert!(!joiner.record().accepts_machine(&unsigned));
+
+    // A resend whose answer lists a Member that joined since replays the enrollment and
+    // takes the new Member as a peer, once.
+    let newer = later_member(&cluster);
+    registration.visible_peers.push(newer.clone());
+    let resent = member(registration, Some(cluster.pin()));
+    assert!(matches!(
+        joiner.enroll(resent.clone()).unwrap(),
+        EnrollPlan::Replay(_)
+    ));
+    let EnrollAs::Member { registration, .. } = resent.role else {
+        unreachable!()
+    };
+    assert!(
+        joiner
+            .learn_peers(registration.visible_peers.clone())
+            .unwrap()
+    );
+    assert!(!joiner.learn_peers(registration.visible_peers).unwrap());
+    assert_eq!(
+        ids(&joiner),
+        [cluster.admitting.id, member_row.id, newer.id]
+    );
 }

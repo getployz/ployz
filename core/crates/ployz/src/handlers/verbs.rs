@@ -163,6 +163,13 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
+pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
+    "approval wait",
+    Never,
+    deploy::approval_wait_command,
+    deploy::approval_wait,
+)
+.docs("cli/overview.md");
 pub(crate) const BUILD: Verb =
     Verb::internal("build", Never, build::command, build::build).refuses_json();
 pub(crate) const CLOUD_RESET: Verb =
@@ -864,6 +871,7 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPROVAL_WAIT,
     BUILD,
     CLOUD_RESET,
     CLUSTER_NAME,
@@ -1014,6 +1022,10 @@ pub(crate) const VERBS: &[Verb] = &[
 ];
 
 const GROUPS: &[Group] = &[
+    Group {
+        path: "approval",
+        command: deploy::approval_group,
+    },
     Group {
         path: "cloud",
         command: cloud::group,

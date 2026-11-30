@@ -3,12 +3,13 @@
 use crate::cloud;
 use crate::cluster::{Call, Deadline, Wait};
 use std::{future::Future, time::Duration};
+use tracing::Instrument as _;
 
 use ployz_core::{
     CloudEnrollToken, DescribeContractRequest, EnrollAs, EnrollRequest, Hint, InspectRequest,
     LocalMachinePhase, Machine, MachineDetails, MachineName, MachineToken, ManagementCapability,
     ManagementClientLabel, PinnedAddresses, RecoveryCode, SetManagementClientRequest,
-    StorageChoice, op,
+    SetPushTargetRequest, StorageChoice, op,
 };
 
 use super::recovery::{KEEP_THE_CODE, RECOVERY_CODE_NOT_SAVED, wrap_sealing_key};
@@ -24,6 +25,10 @@ use crate::failure::Failure as Error;
 use crate::provisioning::Installation;
 use crate::setup_report::{SetupReport, Step};
 use crate::ui::{self, Fields};
+
+/// How long a joiner's Collector may take to start before its enroll goes ahead without it:
+/// the Collector's own health wait, and a little for Docker to start it.
+const COLLECTOR_START: Duration = Duration::from_secs(15);
 
 /// An enrollment whose final callback succeeded: the Server is enrolled even when what
 /// followed failed.
@@ -100,10 +105,15 @@ where
                 &plan.shaping().version(),
                 &requested_storage,
             )
+            .instrument(crate::trace::phase("install"))
             .await?;
         }
-        let mut client = connect_machine(plan, self.install).await?;
-        client = synchronize_daemon(plan, client, self.install).await?;
+        let mut client = async {
+            let client = connect_machine(plan, self.install).await?;
+            synchronize_daemon(plan, client, self.install).await
+        }
+        .instrument(crate::trace::phase("joiner.connect"))
+        .await?;
         if let Some(remote) = plan.remote_target() {
             // A Cluster this founds trusts this computer's Device from the start. A Server
             // whose disk already holds a key keeps it. After the dial, which already
@@ -142,6 +152,7 @@ where
             Outcome::Initialize(initialize) => {
                 report.enrolled(initialize.storage.choice(), true);
                 self.found(client, identified, pinned, initialize, report)
+                    .instrument(crate::trace::phase("found"))
                     .await
             }
         }
@@ -157,10 +168,13 @@ where
     ) -> Result<(Identified, Outcome), Error> {
         let (plan, token, progress) = (self.plan, self.token, self.progress);
         let url = CloudOrigin::new(self.cloud_url).enroll_url();
-        let (details, machine_token) = machine::inspect_token(client, token_request).await?;
+        let (details, machine_token) = machine::inspect_token(client, token_request)
+            .instrument(crate::trace::phase("joiner.inspect"))
+            .await?;
         let initial_policy =
             asked.settle(existing(&details), |args| plan.reach().rerun(args).line())?;
         let name = machine::machine_name(requested_name, &machine_token);
+        tracing::Span::current().record("ployz.server", name.as_str());
         let identity = EnrollIdentity::from_machine_token(
             name.clone(),
             &machine_token,
@@ -168,13 +182,15 @@ where
             initial_policy.clone(),
         );
         progress(EnrollStage::Enrolling);
-        let outcome = match cloud::enroll::enroll(&url, token, &identity).await {
+        let outcome = match cloud::enroll::enroll(&url, token, &identity)
+            .instrument(crate::trace::phase("cloud.enroll"))
+            .await
+        {
             Err(error)
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
                 let config = plan.reach().config();
                 if device::key::load(&device::key::path(&config))?.is_some() {
-                    let mut entry = plan.reach().entry().await?;
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
                         join_confirmation: None,
@@ -190,16 +206,53 @@ where
                         capabilities: Vec::new(),
                         first_key: None,
                     };
-                    // This join's pin is this computer's Device alone, whatever the route.
-                    let from = if crate::sealing_pin::SealTo::direct(&entry) {
-                        JoinEntry::Chosen {
-                            pins_its_devices: false,
+                    // The join waits on the Server Cloud's Register reached. The one entry Cloud
+                    // hands over is usually it; when it holds no such join, every Server is asked.
+                    let mut signed = false;
+                    for every in [false, true] {
+                        let mut entry = if every {
+                            plan.reach()
+                                .any_entry()
+                                .instrument(crate::trace::phase("entry.connect"))
+                                .await?
+                        } else {
+                            match plan
+                                .reach()
+                                .entry()
+                                .instrument(crate::trace::phase("entry.connect"))
+                                .await
+                            {
+                                Ok(entry) => entry,
+                                // An entry Cloud handed over that doesn't answer leaves the others.
+                                Err(error)
+                                    if error.connect_error().is_some()
+                                        || error.connect_failure().is_some() =>
+                                {
+                                    continue;
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        };
+                        // This join's pin is this computer's Device alone, whatever the route.
+                        let from = if crate::sealing_pin::SealTo::direct(&entry) {
+                            JoinEntry::Chosen {
+                                pins_its_devices: false,
+                            }
+                        } else {
+                            JoinEntry::relayed(&config).await?
+                        };
+                        if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                            .instrument(crate::trace::phase("approve"))
+                            .await?
+                        {
+                            signed = true;
+                            break;
                         }
-                    } else {
-                        JoinEntry::relayed(&config).await?
-                    };
-                    if device::sign_waiting_join(&mut entry, &config, &expected, from).await? {
-                        cloud::enroll::enroll(&url, token, &identity).await?
+                    }
+                    if signed {
+                        cloud::enroll::enroll(&url, token, &identity)
+                            .instrument(crate::trace::phase("cloud.enroll"))
+                            .await?
                     } else {
                         return Err(error.into());
                     }
@@ -288,7 +341,10 @@ where
         let confirmation = if local.is_some() {
             report.step(Step::Join);
             if relays {
-                machine::enroll_member(&mut client, member).await?.1
+                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
+                    .instrument(crate::trace::phase("joiner.enroll"))
+                    .await?
+                    .1
             } else {
                 None
             }
@@ -297,15 +353,20 @@ where
             client = ensure_uninitialized(plan, client).await.map_err(undoable)?;
             progress(EnrollStage::Storage);
             client = provision_storage(plan, client, &join.storage, self.install)
+                .instrument(crate::trace::phase("joiner.storage"))
                 .await
                 .map_err(undoable)?;
             report.step(Step::Join);
-            machine::enroll_member(&mut client, member).await?.1
+            enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
+                .instrument(crate::trace::phase("joiner.enroll"))
+                .await?
+                .1
         };
         if relays {
             let confirmation = confirmation.ok_or_else(machine::confirmation_missing)?;
             let answered =
                 cloud::enroll::enroll(&enroll_url, token, &identity.confirming(confirmation))
+                    .instrument(crate::trace::phase("cloud.confirm"))
                     .await?;
             let claimed = identity.claims(ployz_core::JOIN_TRUST_CAPABILITY);
             match answered {
@@ -319,6 +380,7 @@ where
                         claimed,
                         &join.registration,
                     )
+                    .instrument(crate::trace::phase("joiner.confirm"))
                     .await?;
                 }
                 Outcome::Initialize(_) if claimed => {
@@ -338,30 +400,39 @@ where
             },
             "the joined Server did not become ready",
         )
+        .instrument(crate::trace::phase("joiner.participating"))
         .await?;
         let sealing = sealing(&mut ready).await?;
         progress(EnrollStage::Publishing);
         // Mint a fresh capability; Cloud verifies replacements when enrollment resumes.
-        let capability = set_cloud_management_client(plan, &mut ready).await?;
-        let catch_up = super::catch_up::follow_globals(&mut ready, &assigned).await;
+        let capability = set_cloud_management_client(plan, &mut ready)
+            .instrument(crate::trace::phase("joiner.management_client"))
+            .await?;
+        let catch_up = super::catch_up::follow_globals(&mut ready, &assigned)
+            .instrument(crate::trace::phase("globals"))
+            .await;
         // Cloud may use the replacement after publication, revoking this key.
         // A committed join remains enrolled even when Global catch-up needs a separate retry.
-        cloud::enroll::publish(
-            &callback_url,
-            token,
-            assigned.id,
-            &pairing.secret,
-            &capability,
-        )
-        .await?;
-        cloud::enroll::callback(
-            &callback_url,
-            token,
-            assigned.id,
-            &pairing.secret,
-            sealing,
-            None,
-        )
+        async {
+            cloud::enroll::publish(
+                &callback_url,
+                token,
+                assigned.id,
+                &pairing.secret,
+                &capability,
+            )
+            .await?;
+            cloud::enroll::callback(
+                &callback_url,
+                token,
+                assigned.id,
+                &pairing.secret,
+                sealing,
+                None,
+            )
+            .await
+        }
+        .instrument(crate::trace::phase("cloud.publish"))
         .await?;
         ui::stream(format_args!("Joined Server {}.", assigned.name));
         // The join is committed; a catch-up failure makes it partial.
@@ -878,6 +949,60 @@ fn founder_result(
         ui::hint(&Hint::Inspect(next.to_owned()));
     }
     Ok(result)
+}
+
+/// Enroll a joiner with its Collector already pointed at Cloud, so the spans of its enroll
+/// and of the join after its restart wait in the Collector's queue until Cloud publishes
+/// the Machine and takes them. Cloud sets the same target once it publishes the Machine, so
+/// a target that fails to set only loses those spans. A failed Enroll that left the Server
+/// uninitialized takes the target back, so it doesn't keep pushing to this Cloud.
+async fn enroll_pushing(
+    client: &mut Client,
+    cloud_url: &str,
+    machine: ployz_core::MachineId,
+    member: EnrollRequest,
+) -> Result<
+    (
+        Machine,
+        Option<ployz_core::authority::join::JoinConfirmation>,
+    ),
+    Error,
+> {
+    let target = CloudOrigin::new(cloud_url)
+        .observe_url(machine)
+        .parse()
+        .ok();
+    let sent = target.is_some();
+    if sent {
+        set_push_target(client, target).await;
+    }
+    let enrolled = machine::enroll_member(client, member).await;
+    if sent && enrolled.is_err() && never_enrolled(client).await {
+        set_push_target(client, None).await;
+    }
+    enrolled
+}
+
+/// Set the Server's push target, waiting no longer than its Collector takes to start. The
+/// Server may have taken it even when no answer came.
+async fn set_push_target(client: &mut Client, url: Option<url::Url>) {
+    let _ = client
+        .call::<op::SetPushTarget>(
+            SetPushTargetRequest { url },
+            Call::keyed().budget(COLLECTOR_START),
+        )
+        .await;
+}
+
+/// Whether the Server reads as never enrolled, after an Enroll that failed.
+async fn never_enrolled(client: &mut Client) -> bool {
+    client
+        .call::<op::Inspect>(
+            InspectRequest::default(),
+            Call::read().budget(COLLECTOR_START),
+        )
+        .await
+        .is_ok_and(|details| details.phase == LocalMachinePhase::Uninitialized)
 }
 
 /// Take a fresh Management Capability for Cloud's `cloud` Management Client slot.

@@ -29,7 +29,8 @@ pub(crate) use link::{ClusterContext, ClusterLink};
 pub use machine_view::{MachineView, MachinesSnapshot};
 pub use publisher::{LiveRuntime, run_machine_publisher, wait_for_catch_up};
 pub use service::{
-    CorrosionConfig, CorrosionPaths, DEFAULT_CONTAINER_NAME, RunningCorrosion, remove_retained,
+    CorrosionConfig, CorrosionPaths, DEFAULT_CONTAINER_NAME, IMAGE, RunningCorrosion,
+    remove_retained,
 };
 pub(crate) use store::{
     AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange, IngressRouteRow,

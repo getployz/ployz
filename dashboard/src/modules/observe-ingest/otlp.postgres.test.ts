@@ -5,7 +5,8 @@ import { asc, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { afterEach, expect, vi } from "vitest";
-import { organizationMachine } from "#/modules/machines/tables";
+import { machineEnrollmentToken, organizationMachine } from "#/modules/machines/tables";
+import { user } from "#/modules/identity/tables";
 import { crashEvent } from "#/modules/observe-ingest/tables";
 import { operationOutbox } from "#/modules/inngest/outbox.tables";
 import { organization } from "#/modules/organization/tables";
@@ -86,6 +87,15 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { OBS
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.machineId, MACHINE));
   }).pipe(Effect.provide(services), Effect.orDie);
+  const claimToken = (claim: { readonly joined: boolean; readonly expiresInMs: number }) => Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    const [owner] = yield* drizzle.select({ id: user.id }).from(user).limit(1);
+    yield* drizzle.delete(machineEnrollmentToken);
+    yield* drizzle.insert(machineEnrollmentToken).values({
+      organizationId: ORGANIZATION, tokenHash: "c".repeat(64), createdByUserId: owner?.id ?? "", expiresAt: new Date(Date.now() + claim.expiresInMs),
+      claimedMachineId: MACHINE, claimedPublicKey: "joiner-key", claimedAt: new Date(), joinedMachineId: claim.joined ? MACHINE : null,
+    });
+  }).pipe(Effect.provide(services), Effect.orDie);
   const ledger = () => Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return {
@@ -103,7 +113,7 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { OBS
     const [row] = yield* drizzle.select({ seenAt: organizationMachine.observeSeenAt }).from(organizationMachine).where(eq(organizationMachine.machineId, MACHINE));
     return row?.seenAt ?? null;
   }).pipe(Effect.provide(services), Effect.orDie);
-  return { post, collector, enrollElsewhere, removeMachine, seenAt, ledger, breakLedger };
+  return { post, collector, enrollElsewhere, removeMachine, claimToken, seenAt, ledger, breakLedger };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -161,6 +171,18 @@ it.live("a Machine the Organization removed, and one held by two Organizations, 
   yield* enrollElsewhere;
   expect((yield* post(mint())).status).toBe(401);
   yield* removeMachine;
+  expect((yield* post(mint())).status).toBe(401);
+  expect(collector).not.toHaveBeenCalled();
+}), 60_000);
+
+it.live("a Machine still enrolling under a live token it claimed gets 503 until it is published; once the token is spent or expired, 401", () => Effect.gen(function* () {
+  const { post, collector, removeMachine, claimToken } = yield* setup();
+  yield* removeMachine;
+  yield* claimToken({ joined: false, expiresInMs: 60_000 });
+  expect((yield* post(mint())).status).toBe(503);
+  yield* claimToken({ joined: true, expiresInMs: 60_000 });
+  expect((yield* post(mint())).status).toBe(401);
+  yield* claimToken({ joined: false, expiresInMs: -60_000 });
   expect((yield* post(mint())).status).toBe(401);
   expect(collector).not.toHaveBeenCalled();
 }), 60_000);
