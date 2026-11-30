@@ -1,13 +1,11 @@
 use crate::cluster::Call;
-use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::Arc;
 
 use ployz_core::{
     FanoutSelector, ImageIngestReason, ImagePulled, Machine, MachineFailure, MachineId,
-    MachineImages, MachineObservation, MachineSuccess, MachineTarget, PULL_IMAGE_CAPABILITY,
-    PartialResult, PeerImagePull, PullFreeImageRequest, PullImageRequest, PullPolicy, RpcError,
-    RpcErrorCode, SealedLogin, op, resolve_machine_selectors,
+    MachineImages, MachineSuccess, MachineTarget, PULL_IMAGE_CAPABILITY, PartialResult,
+    PeerImagePull, PullFreeImageRequest, PullImageRequest, PullPolicy, RpcError, RpcErrorCode,
+    SealedLogin, op, resolve_machine_selectors,
 };
 use thiserror::Error;
 
@@ -19,6 +17,7 @@ use crate::{
 
 mod built;
 mod cleanup;
+mod holders;
 mod peer;
 mod pin;
 #[cfg(test)]
@@ -28,6 +27,7 @@ pub(crate) use built::{
 };
 pub use cleanup::prune_images;
 pub(crate) use cleanup::prune_targets;
+pub(crate) use holders::ImageHolders;
 use peer::PeerSource;
 pub use pin::{PinError, pin_public};
 
@@ -152,21 +152,6 @@ fn select_targets(
     Ok(resolve_machine_selectors(&machines, &selectors)?)
 }
 
-/// Each answering Machine's image store, listed once for one image.
-type Stores = tokio::sync::OnceCell<Vec<(MachineId, MachineImages)>>;
-
-/// Which Servers hold each image, as one Deploy's pulls see them: the Machines are
-/// listed once and each image's stores once, however many Servers pull it. A failed
-/// Machines listing is not kept, so the next pull lists again; a Server whose store
-/// didn't answer is no holder for the rest of the Deploy.
-#[derive(Default)]
-pub(crate) struct ImageHolders {
-    machines: tokio::sync::OnceCell<Vec<MachineObservation>>,
-    stores: std::sync::Mutex<BTreeMap<String, Arc<Stores>>>,
-    /// Turns through the holders, so the pulls of one image don't all read one peer.
-    next: std::sync::atomic::AtomicUsize,
-}
-
 /// Pull a missing image from a cluster peer that demonstrably holds it.
 ///
 /// `Always` leaves the registry pull to the destination Machine. `Missing` and
@@ -175,8 +160,9 @@ pub(crate) struct ImageHolders {
 /// a peer leaves the registry pull to the destination. `Never` without one
 /// leaves the destination to fail if the image is absent. The destination is asked
 /// first, so an image it holds costs one listing; the rest of the Cluster is listed
-/// only when it doesn't, once per image in `holders`, and those pulls take turns
-/// among the peers that hold it.
+/// only when it doesn't, once per image in `holders`. Each holder serves a few pulls
+/// at a time and the rest wait for the next free one; a destination that pulled joins
+/// the holders, so one Deploy's pulls spread as a tree rather than all reading one peer.
 ///
 /// # Errors
 ///
@@ -221,13 +207,7 @@ pub(crate) async fn ensure_cluster_image(
     {
         return Ok(());
     }
-    let stores = holders
-        .stores
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(image.to_owned())
-        .or_default()
-        .clone();
+    let stores = holders.stores(image);
     let stores = stores
         .get_or_init(|| async {
             let targets = machines
@@ -244,23 +224,21 @@ pub(crate) async fn ensure_cluster_image(
                 .collect()
         })
         .await;
-    let peers = stores
-        .iter()
-        .filter(|(machine_id, _)| machine_id != dest)
-        .filter_map(|(machine_id, store)| {
-            available_variant(store, image, architecture).map(|platform| (*machine_id, platform))
-        })
-        .collect::<Vec<_>>();
-    let turn = holders
-        .next
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let Some((peer, platform)) = peers.get(turn.checked_rem(peers.len()).unwrap_or_default())
-    else {
+    let sources = holders.sources(image, architecture, || {
+        stores
+            .iter()
+            .filter_map(|(machine_id, store)| {
+                available_variant(store, image, architecture)
+                    .map(|platform| (*machine_id, platform.to_owned()))
+            })
+            .collect()
+    });
+    let Some(lent) = sources.lend(dest).await else {
         return Ok(());
     };
-    let source = PeerSource::open(&mut listing_client, *peer)
+    let source = PeerSource::open(&mut listing_client, lent.machine)
         .await
-        .map_err(|error| answered_by(peer, error))?;
+        .map_err(|error| answered_by(&lent.machine, error))?;
     source
         .pull_into(
             &mut listing_client,
@@ -268,10 +246,12 @@ pub(crate) async fn ensure_cluster_image(
             PeerImagePull::Reference {
                 image: image.to_owned(),
             },
-            platform,
+            &lent.platform,
         )
         .await
-        .map_err(|error| answered_by(dest, error))
+        .map_err(|error| answered_by(dest, error))?;
+    lent.served();
+    Ok(())
 }
 
 /// Make `image` present on `dest` as `policy` asks before a Deploy changes any

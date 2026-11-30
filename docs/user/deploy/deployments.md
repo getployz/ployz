@@ -357,7 +357,9 @@ error: api has a staged change at api.startCommand that no person approved. --ye
 next: ployz deploy api
 ```
 
-Deploy those changes on a device first, answering y, or discard them.
+Deploy those changes on a device first, answering y, discard them, or run the deploy again with
+`--approve link`: it prints a link for a person to approve with their passkey, and waits for them.
+See [Wait for a person's yes](../cli/overview.md#wait-for-a-persons-yes).
 
 A deploy that stops while it signs or uploads, such as one that says `Nothing signed or
 deployed.`, sets back each image it saved over another image. It warns instead when it can't: for
@@ -433,12 +435,13 @@ error: Upgrade web-1 first: it runs an older ployz that can't check this device'
 next: ployz server upgrade beta web-1
 ```
 
-When a server doesn't say whether it checks signed versions, and doesn't answer when asked, the
-deploy signs nothing:
+When a server doesn't say whether it checks signed versions and doesn't answer, because it's
+stopped, cut off or still joining, the deploy names it and goes on to your other servers. Each
+server checks the signature itself, so a copy placed on one that can't check fails there and
+nothing else:
 
 ```text
-error: Couldn't confirm web-2 can check this device's signature: it didn't answer. Nothing signed or deployed.
-inspect: ployz status
+! web-2 didn't answer, so this device couldn't confirm it can check its signature. A copy placed on it may fail there.
 ```
 
 When no server answers at all, the deploy signs nothing and says so:
@@ -446,6 +449,15 @@ When no server answers at all, the deploy signs nothing and says so:
 ```text
 error: Couldn't reach your servers, so this device can't sign the deploy. Nothing deployed.
 inspect: ployz status
+```
+
+A deploy also confirms its routes with one read per server that covers every service it waits
+on, which a server advertises as `ployz.serving.routes.batch.v1`. Before it changes anything, a
+deploy or `ployz server drain` checks each server it changes and the server it connects through.
+When one runs an older `ployz`, it changes nothing and names the server to upgrade:
+
+```text
+error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
 ```
 
 ### After a server upgrade, deploy each service once

@@ -26,7 +26,7 @@ pub(crate) use prompt::{
 };
 pub use result::json;
 pub(crate) use result::{
-    Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, fields, finish,
+    Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, event, fields, finish,
     finish_fanout, hint, interactive, list, note, note_inline, printed, record, record_warning,
     rows, show, stream, unanswered, warn, write_fields,
 };
@@ -166,6 +166,7 @@ pub fn init(json: bool, color: Color) {
 fn render(json: bool, color: Color) {
     let mode = Mode::resolve(Surroundings::of_process(json));
     mode::set(mode);
+    result::reset_stream();
     color.apply(mode);
 }
 

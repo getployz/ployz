@@ -1,0 +1,217 @@
+//! Which Servers hold each image as one Deploy's peer pulls see them, and which of them
+//! serves the next pull.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ployz_core::{MachineId, MachineImages, MachineObservation};
+use tokio::sync::{Notify, OnceCell};
+
+/// How many peer pulls one holder serves at once. A Deploy's pulls start together, so
+/// with one early holder the first wave takes its slots and the rest wait for the next
+/// free holder, which includes each destination that finished: the holders grow
+/// 1, 3, 9, 27, 81 rather than every destination reading the first one.
+const PULLS_PER_HOLDER: usize = 2;
+
+/// Each answering Machine's image store, listed once for one image.
+pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
+
+/// Which Servers hold each image, as one Deploy's pulls see them: the Machines are
+/// listed once and each image's stores once, however many Servers pull it, and a
+/// destination joins the holders once its peer pull succeeds. A failed Machines listing
+/// is not kept, so the next pull lists again; a Server whose store didn't answer is no
+/// holder for the rest of the Deploy unless it pulls the image here.
+#[derive(Default)]
+pub(crate) struct ImageHolders {
+    pub(super) machines: OnceCell<Vec<MachineObservation>>,
+    stores: Mutex<BTreeMap<String, Arc<Stores>>>,
+    /// Keyed by image and destination architecture, since a holder serves the variant it holds.
+    sources: Mutex<BTreeMap<(String, String), Arc<Sources>>>,
+}
+
+impl ImageHolders {
+    pub(super) fn stores(&self, image: &str) -> Arc<Stores> {
+        self.stores
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(image.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// The holders that serve `image` to destinations of `architecture`, starting from
+    /// `listed` the first time this Deploy asks.
+    pub(super) fn sources(
+        &self,
+        image: &str,
+        architecture: &str,
+        listed: impl FnOnce() -> Vec<(MachineId, String)>,
+    ) -> Arc<Sources> {
+        self.sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((image.to_owned(), architecture.to_owned()))
+            .or_insert_with(|| Arc::new(Sources::new(listed())))
+            .clone()
+    }
+}
+
+struct Holder {
+    machine: MachineId,
+    /// The variant it serves.
+    platform: String,
+    serving: usize,
+}
+
+/// The holders of one image variant and the pulls each is serving.
+pub(super) struct Sources {
+    holders: Mutex<Vec<Holder>>,
+    /// Signalled when a holder frees a slot or a new holder joins.
+    changed: Notify,
+}
+
+impl Sources {
+    fn new(listed: Vec<(MachineId, String)>) -> Self {
+        Self {
+            holders: Mutex::new(
+                listed
+                    .into_iter()
+                    .map(|(machine, platform)| Holder {
+                        machine,
+                        platform,
+                        serving: 0,
+                    })
+                    .collect(),
+            ),
+            changed: Notify::new(),
+        }
+    }
+
+    /// A slot on the least busy holder other than `dest`, preferring the one that joined
+    /// last, so the Servers that were holders before the Deploy aren't read first. Waits
+    /// while every such holder is serving its limit. `None` when there is no such holder,
+    /// so the destination's own pull policy decides.
+    pub(super) async fn lend(&self, dest: &MachineId) -> Option<Lent<'_>> {
+        loop {
+            let changed = self.changed.notified();
+            let mut changed = std::pin::pin!(changed);
+            // Registered before the look, so a slot freed after it still wakes this pull.
+            changed.as_mut().enable();
+            {
+                let mut holders = self.holders.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut others = holders
+                    .iter_mut()
+                    .filter(|holder| holder.machine != *dest)
+                    .peekable();
+                others.peek()?;
+                if let Some(holder) = others
+                    .filter(|holder| holder.serving < PULLS_PER_HOLDER)
+                    .rev()
+                    .min_by_key(|holder| holder.serving)
+                {
+                    holder.serving += 1;
+                    return Some(Lent {
+                        sources: self,
+                        machine: holder.machine,
+                        platform: holder.platform.clone(),
+                        dest: *dest,
+                    });
+                }
+            }
+            changed.await;
+        }
+    }
+}
+
+/// One slot on a holder, given back when dropped.
+pub(super) struct Lent<'sources> {
+    sources: &'sources Sources,
+    pub(super) machine: MachineId,
+    pub(super) platform: String,
+    dest: MachineId,
+}
+
+impl Lent<'_> {
+    /// The destination pulled the image, so it serves the same variant from now on.
+    pub(super) fn served(self) {
+        let mut holders = self
+            .sources
+            .holders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A destination whose own listing failed can already be listed as a holder.
+        if holders.iter().all(|holder| holder.machine != self.dest) {
+            holders.push(Holder {
+                machine: self.dest,
+                platform: self.platform.clone(),
+                serving: 0,
+            });
+        }
+    }
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        if let Some(holder) = self
+            .sources
+            .holders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+            .find(|holder| holder.machine == self.machine)
+        {
+            holder.serving -= 1;
+        }
+        self.sources.changed.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(seed: u8) -> MachineId {
+        MachineId::parse(format!("{seed:032x}")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_busy_holder_makes_pulls_wait_for_the_next_free_holder() {
+        let founder = id(1);
+        let sources = Sources::new(vec![(founder, "linux/amd64".to_owned())]);
+        let first = sources.lend(&id(2)).await.unwrap();
+        let second = sources.lend(&id(3)).await.unwrap();
+        assert_eq!((first.machine, second.machine), (founder, founder));
+
+        let (dest3, dest4) = (id(4), id(5));
+        let mut third = std::pin::pin!(sources.lend(&dest3));
+        let mut fourth = std::pin::pin!(sources.lend(&dest4));
+        assert!(futures_util::poll!(third.as_mut()).is_pending());
+        assert!(futures_util::poll!(fourth.as_mut()).is_pending());
+
+        // A failed pull gives its slot back without making its destination a holder.
+        drop(second);
+        let std::task::Poll::Ready(Some(third)) = futures_util::poll!(third) else {
+            panic!("a freed slot wakes a waiting pull");
+        };
+        assert_eq!(third.machine, founder);
+        assert!(futures_util::poll!(fourth.as_mut()).is_pending());
+
+        first.served();
+        let std::task::Poll::Ready(Some(fourth)) = futures_util::poll!(fourth) else {
+            panic!("a destination that pulled serves a waiting pull");
+        };
+        assert_eq!(
+            fourth.machine,
+            id(2),
+            "the new holder serves before the busy founder"
+        );
+        assert_eq!(fourth.platform, "linux/amd64");
+    }
+
+    #[tokio::test]
+    async fn a_pull_with_no_other_holder_is_left_to_the_destination() {
+        assert!(Sources::new(Vec::new()).lend(&id(2)).await.is_none());
+        let only = Sources::new(vec![(id(2), "linux/amd64".to_owned())]);
+        assert!(only.lend(&id(2)).await.is_none());
+    }
+}

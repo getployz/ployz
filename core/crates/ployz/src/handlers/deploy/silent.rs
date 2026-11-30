@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::super::store::Store;
 use super::super::{Error, route};
-use super::approve::DeviceApproval;
+use super::approve::{Behind, DeviceApproval};
 use crate::cli::Rerun;
 use crate::device::DeviceSigning;
 use crate::image::pin_public;
@@ -153,11 +153,12 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches, again: Rerun) -> 
 
 /// Check every Server can admit a CI or agent key's edit, as Cloud's list of them says.
 /// Cloud can only make this refuse: a Server it says can, and can't, refuses the edit
-/// itself.
+/// itself. One Cloud saw without capabilities is named and signed past, as
+/// [`admit`](super::approve::admit) says.
 ///
 /// # Errors
-/// Refuses naming the Servers that lack a capability, or that Cloud saw without any;
-/// returns Cloud's error when it can't list them.
+/// Refuses naming the Servers that lack a capability; returns Cloud's error when it can't
+/// list them.
 pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Error> {
     let runtime = super::super::runtime()?;
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
@@ -168,29 +169,21 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
         ));
     };
     let answer = super::super::cloud_read::servers(&credential)?;
-    let mut outdated = Vec::new();
-    let mut unverified = Vec::new();
+    let mut behind = Behind::default();
     for server in &answer.servers {
         let name = server.name.to_string();
         match &server.capabilities {
-            None => unverified.push(name),
+            None => behind.unverified.push(name),
             Some(held)
                 if !held.contains(SCOPED_KEYS_CAPABILITY)
                     || !held.contains(PARENT_VERSIONS_CAPABILITY) =>
             {
-                outdated.push(name);
+                behind.outdated.push(name);
             }
             Some(_) => {}
         }
     }
-    let capability = PARENT_VERSIONS_CAPABILITY;
-    if !outdated.is_empty() {
-        return Err(super::approve::outdated(matches, &outdated, capability));
-    }
-    if !unverified.is_empty() {
-        return Err(super::approve::unverified(matches, &unverified, capability));
-    }
-    Ok(())
+    super::approve::admit(matches, &behind, PARENT_VERSIONS_CAPABILITY)
 }
 
 /// Sign each Service `edits` names as an edit of the last version a person approved, with

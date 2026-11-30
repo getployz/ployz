@@ -203,7 +203,7 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
 ) -> Result<Waited, RpcError> {
     wait_listed_beside(
         client,
-        machine_id,
+        Some(machine_id),
         service,
         copies,
         &BTreeSet::new(),
@@ -213,12 +213,13 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
     .await
 }
 
-/// [`wait_listed`] that ends at [`Waited::Gapped`] once only `gaps`' proxies are
-/// unconfirmed. A gap Server is one this Deploy already reports unobserved, such as
-/// an Up one whose daemon the entry couldn't dial: nothing there writes its ack.
+/// [`wait_listed`] as `observer` reads the acks, the entry when `None`, that ends at
+/// [`Waited::Gapped`] once only `gaps`' proxies are unconfirmed. A gap Server is one this
+/// Deploy already reports unobserved, such as an Up one whose daemon the entry couldn't
+/// dial: nothing there writes its ack.
 pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     client: &C,
-    machine_id: &MachineId,
+    observer: Option<&MachineId>,
     service: &QualifiedService,
     copies: &BTreeSet<ContainerId>,
     gaps: &BTreeSet<MachineId>,
@@ -226,7 +227,7 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     acked: impl FnMut(&MachineId),
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_routes(machine_id, service),
+        || client.read_routes(observer, service),
         |routed| copies.is_subset(routed),
         gaps,
         cancellation,
@@ -244,7 +245,7 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_entry_routes(service),
+        || client.read_routes(None, service),
         |routed| routed.is_disjoint(copies),
         &BTreeSet::new(),
         cancellation,
@@ -261,7 +262,7 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_routes(machine_id, service),
+        || client.read_routes(Some(machine_id), service),
         |routed| !routed.contains(container_id),
         &BTreeSet::new(),
         cancellation,
@@ -284,6 +285,7 @@ where
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     loop {
+        let asked = Instant::now();
         let read = tokio::select! {
             read = read() => read?,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
@@ -318,8 +320,10 @@ where
         if Instant::now() >= deadline {
             return Ok(Waited::TimedOut(waiting));
         }
+        // From when this read was asked, so waiters on one shared round ask for the
+        // next together.
         tokio::select! {
-            () = tokio::time::sleep(ACK_POLL) => {}
+            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         }
     }

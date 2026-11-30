@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use ployz_core::{
-    DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation, Namespace,
-    ObservedDataLoss, PortPublication, RpcError, UnconfirmedDataLoss,
+    Claim, DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation,
+    MachineTarget, Namespace, ObservedDataLoss, PortPublication, READ_ROUTES_BATCH_CAPABILITY,
+    RpcError, UnconfirmedDataLoss,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -54,7 +55,7 @@ impl Client {
     pub async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
         let machines = self.machines().await?;
         let snapshot = gather_deploy_snapshot(self, machines, &intent).await?;
-        preview_gathered(snapshot, &intent).await
+        preview_gathered(self, snapshot, &intent).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server. See
@@ -102,9 +103,9 @@ impl Client {
         crate::namespace::refuse_reserved(namespace)?;
         let machines = self.machines().await?;
         let snapshot = self.deploy_snapshot(machines).await?;
-        Ok(planning::prepare_namespace_removal(
-            namespace, &snapshot, volumes,
-        )?)
+        let plan = planning::prepare_namespace_removal(namespace, &snapshot, volumes)?;
+        require_route_batches(self, &snapshot.machines, &plan).await?;
+        Ok(plan)
     }
 
     /// Live Observation of Data Loss that destroying `namespace` would cause.
@@ -240,6 +241,65 @@ impl Approved {
         ))
         .await
     }
+}
+
+/// Refuse, before anything changes, a plan that waits on route acks through a Server
+/// whose daemon can't read them for several Services at once: each Server it changes,
+/// whose copy owners read their own view, and the entry, which reads the shared one.
+async fn require_route_batches(
+    client: &Client,
+    machines: &[MachineObservation],
+    plan: &DeployPlan,
+) -> Result<(), PlanError> {
+    if plan.operations().is_empty() {
+        return Ok(());
+    }
+    let mut changed: BTreeSet<MachineId> = plan
+        .operations()
+        .iter()
+        .map(super::DeployOperation::machine_id)
+        .collect();
+    changed.extend(client.entry_machine());
+    let names = unbatched_route_readers(
+        client,
+        machines
+            .iter()
+            .map(|observed| &observed.machine)
+            .filter(|machine| changed.contains(&machine.id)),
+    )
+    .await;
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(PlanError::RouteReadsUnbatched { names })
+}
+
+/// Of `machines`, each whose row lacks `ReadRoutesBatch`, or whose row claims nothing
+/// and whose daemon, asked, says it lacks it. One that doesn't answer isn't named: a
+/// read through it fails on its own, as any read of a Server away does.
+pub(crate) async fn unbatched_route_readers(
+    client: &Client,
+    machines: impl Iterator<Item = &ployz_core::Machine>,
+) -> Vec<ployz_core::MachineName> {
+    let asks = machines.map(|machine| async move {
+        let lacks = match machine.runtime.claim(READ_ROUTES_BATCH_CAPABILITY) {
+            Claim::Advertises => false,
+            Claim::Lacks => true,
+            Claim::Unclaimed => client
+                .supports(
+                    Some(&MachineTarget::from(&machine.id)),
+                    READ_ROUTES_BATCH_CAPABILITY,
+                )
+                .await
+                .is_ok_and(|supports| !supports),
+        };
+        lacks.then(|| machine.name.clone())
+    });
+    futures_util::future::join_all(asks)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn observed_destroy_loss(
@@ -416,14 +476,16 @@ pub(crate) async fn plan_namespace(
     machines: Vec<MachineObservation>,
 ) -> Result<DeployPlan, DeployError> {
     let snapshot = gather_deploy_snapshot(client, machines, intent).await?;
-    preview_gathered(snapshot, intent).await
+    preview_gathered(client, snapshot, intent).await
 }
 
 async fn preview_gathered(
+    client: &Client,
     snapshot: DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
     let mut preview = plan_deploy(intent, &snapshot)?;
+    require_route_batches(client, &snapshot.machines, &preview).await?;
     let warnings = hostname_warnings(&preview, &snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);
     Ok(preview)

@@ -14,8 +14,9 @@ use ployz_core::{
     ClusterDoorsDeclared, ClusterNamed, ContainerId, ContainerList, ContainerObservation,
     ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate, GateReason,
     LiveLogTarget, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService, MachineRpc,
-    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutesRead, Rpc, RpcError, RpcErrorCode,
-    RpcRequestBody, RpcResponse, SelectEndpointRequest, metrics::MetricsLiveReply, op,
+    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutesBatch, RoutesRead, Rpc, RpcError,
+    RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest, ServiceRoutes,
+    metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
 
@@ -959,6 +960,41 @@ impl MachineRpc for MachineService {
             .collect();
         respond(RoutesRead {
             routes,
+            complete: matches!(membership.ackers, Ackers::Known(_)),
+            down: membership.down,
+        })
+    }
+
+    async fn read_routes_batch(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::ReadRoutesBatch>(request)?;
+        let replicated = match self.ready_replicated() {
+            Ok(replicated) => replicated,
+            Err(error) => return respond(error),
+        };
+        let mut rows = Vec::with_capacity(request.services.len());
+        for service in request.services {
+            match replicated.service_ingress_routes(&service).await {
+                Ok(read) => rows.push((service, read)),
+                Err(error) => return respond(cluster_store_error(error)),
+            }
+        }
+        // As in `read_routes`, the rows come before the membership sample they are judged by.
+        let membership = match self.local.viewed_route_membership().await {
+            Ok(membership) => membership,
+            Err(error) => return local_error(error),
+        };
+        let services = rows
+            .into_iter()
+            .map(|(service, rows)| {
+                let mut routed = routed(rows, &service);
+                let routes = listed(&membership.ackers)
+                    .map(|machine| (machine, routed.remove(&machine)))
+                    .collect();
+                ServiceRoutes { service, routes }
+            })
+            .collect();
+        respond(RoutesBatch {
+            services,
             complete: matches!(membership.ackers, Ackers::Known(_)),
             down: membership.down,
         })

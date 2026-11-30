@@ -128,15 +128,22 @@ fix Docker and run the command again. Or uninstall Docker, and Ployz installs a 
   `sudo systemctl restart docker`. Images you pulled before switching don't carry over, so pull
   them again.
 
-- `Docker's live-restore is off, so your Services stay stopped if Docker crashes. Add "live-restore": true to /etc/docker/daemon.json and run sudo systemctl reload docker (containers keep running), then run this again. If this Server runs Docker swarm mode, leave swarm first: Docker won't start with both on. Or uninstall Docker and run this again.`
+- `Docker's live-restore is off, and Ployz can't turn it on because /etc/docker/daemon.json isn't a JSON object (...)`
 
-  Add `"live-restore": true` to `/etc/docker/daemon.json` and run `sudo systemctl reload docker`.
-  A reload keeps running containers up. Check it took with
-  `docker info -f '{{.LiveRestoreEnabled}}'`, which prints `true`. Older Docker refuses
-  live-restore while swarm mode is on, so leave swarm first.
+  Ployz adds `"live-restore": true` to `/etc/docker/daemon.json` itself, but only to a file it
+  can read. Fix the file, or add the setting yourself and run `sudo systemctl reload docker`,
+  then run the command again.
 
-  A server that joined before this check can have live-restore off too. Run the same
-  `docker info` command on it, and turn live-restore on the same way if it prints `false`.
+- `Ployz turned on live-restore in /etc/docker/daemon.json, but Docker still reports it off after a reload...`
+
+  Docker refused the setting. `sudo journalctl -u docker` says why: for example, the same
+  setting also given as a `--live-restore` flag in Docker's systemd unit. Fix that, check
+  `docker info -f '{{.LiveRestoreEnabled}}'` prints `true`, and run the command again.
+
+  A server that joined before Ployz turned live-restore on can still have it off. Run the same
+  `docker info` command on it, and if it prints `false`, add `"live-restore": true` to
+  `/etc/docker/daemon.json` and run `sudo systemctl reload docker`. A reload keeps running
+  containers up.
 
 ## See what Ployz reads from a server
 

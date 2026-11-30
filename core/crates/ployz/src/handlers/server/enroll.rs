@@ -109,7 +109,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     let cloud = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, token, cloud);
+        return enroll(root, token, cloud, None);
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -120,7 +120,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         {
             drop(runtime);
             let remote = matches.get_one::<String>("destination").is_some();
-            return enroll(root, prompted_token(remote)?, cloud);
+            return enroll(root, prompted_token(remote)?, cloud, None);
         }
         credential => credential?,
     };
@@ -158,15 +158,24 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         root,
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
+        Some(&acting.organization.id),
     )
 }
 
-/// Enroll with `token`: over SSH to `DESTINATION`, or on the host this runs on.
-fn enroll(root: &ArgMatches, token: CloudEnrollToken, cloud_url: &str) -> Result<(), Error> {
+/// Enroll with `token`, minted in `organization` when this computer minted it: over SSH
+/// to `DESTINATION`, or on the host this runs on.
+fn enroll(
+    root: &ArgMatches,
+    token: CloudEnrollToken,
+    cloud_url: &str,
+    organization: Option<&str>,
+) -> Result<(), Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
         // A remote host is provisioned up front, in the enrollment's first step.
-        return enroll_as_add(&plan, &token, cloud_url, &|_| async { Ok(()) });
+        return enroll_as_add(&plan, &token, cloud_url, organization, &|_| async {
+            Ok(())
+        });
     }
     if let Some(line) = leaf_matches(root).get_one::<String>("key") {
         crate::first_key_line::arm(
@@ -174,15 +183,22 @@ fn enroll(root: &ArgMatches, token: CloudEnrollToken, cloud_url: &str) -> Result
             &crate::first_key_line::parse(line)?,
         )?;
     }
-    enroll_as_add(&plan, &token, cloud_url, &|installation| async move {
-        match installation {
-            Installation::Host(storage) => {
-                crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage).await?;
+    enroll_as_add(
+        &plan,
+        &token,
+        cloud_url,
+        organization,
+        &|installation| async move {
+            match installation {
+                Installation::Host(storage) => {
+                    crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage)
+                        .await?;
+                }
+                Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
             }
-            Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 /// Run token enrollment, installing this CLI's daemon version with `install`.
@@ -206,7 +222,13 @@ where
         )
     })?;
     let cloud_url = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
-    enroll_as_add(&EnrollPlan::from_matches(root), &token, cloud_url, install)
+    enroll_as_add(
+        &EnrollPlan::from_matches(root),
+        &token,
+        cloud_url,
+        None,
+        install,
+    )
 }
 
 /// Enroll as `server add` does, with the Cloud enrollment's follow-up failure as its own.
@@ -214,20 +236,26 @@ fn enroll_as_add<Install, InstallFuture>(
     plan: &EnrollPlan,
     token: &CloudEnrollToken,
     cloud_url: &str,
+    organization: Option<&str>,
     install: &Install,
 ) -> Result<(), Error>
 where
     Install: Fn(Installation) -> InstallFuture,
     InstallFuture: Future<Output = Result<(), Error>>,
 {
+    let streamed = std::cell::Cell::new(None);
     let enrollment = crate::enrollment::cloud::Enrollment {
         plan,
         token,
         cloud_url,
+        organization,
         install,
         progress: &|stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
+            }
+            if streamed.replace(Some(stage)) != Some(stage) {
+                crate::ui::event("phase", json!({ "phase": stage.as_str() }));
             }
         },
     };

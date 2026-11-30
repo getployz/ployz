@@ -39,6 +39,9 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) plan: &'a EnrollPlan,
     pub(crate) token: &'a CloudEnrollToken,
     pub(crate) cloud_url: &'a str,
+    /// The Organization this computer minted `token` in, when it did. A Cluster this
+    /// founds over a connection the person chose is pinned for it.
+    pub(crate) organization: Option<&'a str>,
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(EnrollStage),
 }
@@ -589,6 +592,17 @@ where
             && reply.recovery_backup_digest != Some(backup.digest())
         {
             return Err(Error::unavailable(RECOVERY_CODE_NOT_SAVED));
+        }
+        if let Some(organization) = self.organization {
+            let pins = crate::sealing_pin::Pins::beside(&plan.reach().config());
+            if let Err(error) =
+                crate::sealing_pin::pin_founded(&mut ready, &pins, organization).await
+            {
+                ui::warn(format!(
+                    "This computer didn't pin the new Cluster's Sealing Key: {error}. Pin it with {}.",
+                    crate::sealing_pin::PIN_COMMAND
+                ));
+            }
         }
         let printed = founder_result(&machine, founding, code)
             .and_then(|result| ui::emit_committed(result, partial.map_or(Ok(()), Err)));

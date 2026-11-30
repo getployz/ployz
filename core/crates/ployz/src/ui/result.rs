@@ -2,7 +2,8 @@
 //!
 //! stdout carries the result: a list, a record, a done-sentence, streamed
 //! lines, or under `--json` exactly one JSON object (one per line for a
-//! streaming command). stderr carries everything else: progress, notes,
+//! streaming command, and after the events of a command that follows work, such as a
+//! deploy, as the last line). stderr carries everything else: progress, notes,
 //! warnings, hints and prompts. `--json` never prompts.
 
 use std::{
@@ -29,6 +30,14 @@ thread_local! {
     static CAPTURED: RefCell<Option<Option<serde_json::Value>>> = const { RefCell::new(None) };
     /// Warnings said so far; the next JSON result carries them as `warnings`.
     static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether this process streamed an [`event`]. Process-wide, since a progress worker streams
+/// from its own thread; [`super::init`] clears it.
+static STREAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn reset_stream() {
+    STREAMED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[must_use]
@@ -217,7 +226,9 @@ pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
         CAPTURED.set(Some(Some(value)));
         return Ok(());
     }
-    super::Json::stdout().write(&value, true)?;
+    // After events, the result is the stream's last line.
+    let pretty = !STREAMED.load(std::sync::atomic::Ordering::Relaxed);
+    super::Json::stdout().write(&value, pretty)?;
     EMITTED.set(true);
     Ok(())
 }
@@ -264,6 +275,28 @@ pub(crate) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure>
     }
     EMITTED.set(true);
     Ok(())
+}
+
+/// Under `--json`, one event on its own stdout line as it happens: `{"event": name, "at": now}`
+/// with `fields`. The command's result still follows, as the stream's last line. A no-op
+/// without `--json`, and from any thread, so a progress worker streams too.
+pub(crate) fn event(name: &str, fields: serde_json::Value) {
+    if !json() {
+        return;
+    }
+    let mut event = serde_json::Map::new();
+    event.insert("event".into(), name.into());
+    event.insert(
+        "at".into(),
+        chrono::Utc::now()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            .into(),
+    );
+    if let serde_json::Value::Object(fields) = fields {
+        event.extend(fields);
+    }
+    STREAMED.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = super::Json::stdout().write(&event, false);
 }
 
 /// Note that a human stream printed part of the result, so a later failure is partial.

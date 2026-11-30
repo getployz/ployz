@@ -18,6 +18,7 @@ pub mod github_build;
 pub mod issuance;
 pub mod order;
 pub mod rotation;
+pub mod route_rounds;
 pub mod service_floor;
 pub mod standing;
 pub mod volume_floor;

@@ -514,6 +514,7 @@ fn drive(
     let interval = if interactive { REDRAW } else { HEARTBEAT };
     let mut deadline = inbox.now() + interval;
     let mut notices_printed = NoticeHistory::default();
+    stream_phases(None, &frame);
     if !interactive && changes(writer, None, &frame, color, false, &notices_printed).is_ok() {
         record_named_details(&frame, &mut notices_printed);
     }
@@ -549,6 +550,7 @@ fn drive(
                             record_named_details(&next, &mut notices_printed);
                         }
                     }
+                    stream_phases(Some(&frame), &next);
                     if !same_run {
                         backend.clear();
                     }
@@ -570,6 +572,7 @@ fn drive(
                     Backend::Plain => None,
                 };
                 drop(backend);
+                stream_phases(Some(&frame), &final_frame);
                 let same_run = frame.run == final_frame.run;
                 let _ = flush_deferred(
                     writer,
@@ -1116,6 +1119,73 @@ fn changes(
         }
     }
     writer.flush()
+}
+
+/// The `--json` events for each row whose phase or detail changed since `previous`, in the
+/// words the line-by-line progress uses: a `service` event for a Service, on a Server when
+/// the row is one, and a `node` event for a Volume or Config.
+fn phases(previous: Option<&Frame>, frame: &Frame) -> Vec<(&'static str, serde_json::Value)> {
+    let previous = previous.filter(|previous| previous.run == frame.run);
+    let deployment = match &frame.run {
+        Run::Stored(id) => Some(id),
+        Run::CatchUp(_) => None,
+    };
+    let mut events = Vec::new();
+    for row in &frame.rows {
+        let phase = word(row, frame);
+        let unchanged = previous.is_some_and(|previous| {
+            previous.rows.iter().any(|old| {
+                old.subject.same_identity(&row.subject)
+                    && old.detail == row.detail
+                    && word(old, previous) == phase
+            })
+        });
+        if unchanged {
+            continue;
+        }
+        let mut fields = serde_json::Map::new();
+        let name = match &row.subject {
+            Subject::ServiceOnServer {
+                service, server, ..
+            } => {
+                fields.insert("service".into(), service_label(service, frame).into());
+                fields.insert("server".into(), server.as_str().into());
+                "service"
+            }
+            Subject::Service(graph) => {
+                fields.insert(
+                    "service".into(),
+                    service_label(&graph.service, frame).into(),
+                );
+                "service"
+            }
+            Subject::Unlocated(service) => {
+                fields.insert("service".into(), service_label(service, frame).into());
+                "service"
+            }
+            Subject::Node { name, .. } => {
+                fields.insert("node".into(), name.as_str().into());
+                "node"
+            }
+        };
+        fields.insert("phase".into(), phase.into());
+        if let Some(detail) = &row.detail {
+            fields.insert("detail".into(), detail.as_str().into());
+        }
+        if let Some(deployment) = deployment {
+            fields.insert("deployment".into(), deployment.to_string().into());
+        }
+        events.push((name, serde_json::Value::Object(fields)));
+    }
+    events
+}
+
+fn stream_phases(previous: Option<&Frame>, frame: &Frame) {
+    if super::json() {
+        for (name, fields) in phases(previous, frame) {
+            super::event(name, fields);
+        }
+    }
 }
 
 fn unqualified_machine(warning: &DeployWarning) -> Option<MachineId> {
