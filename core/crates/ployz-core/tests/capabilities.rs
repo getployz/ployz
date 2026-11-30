@@ -210,6 +210,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
     ),
     (
+        "ployz.machine.bridge-address-parts.v1",
+        "gated: an older daemon's bridge capacity doesn't decode, and a Deploy whose plan then lacks capacity refuses before any change, naming each such Server as one to upgrade",
+    ),
+    (
         "ployz.serving.routes.batch.v1",
         "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
     ),

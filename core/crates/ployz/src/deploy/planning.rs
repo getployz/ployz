@@ -2275,9 +2275,9 @@ pub(crate) fn place_one(
 }
 
 /// The Machines that could take one more Container of a running replicated Service:
-/// eligible, with a free address and its host ports. Never empty. A drain doesn't know
-/// whether its Servers will admit the copy Signed or Free, since that rests on who drives
-/// it, so a Machine with room in either part counts.
+/// eligible, with a free bridge endpoint and its host ports. Never empty. A drain can't
+/// tell whether its Servers admit the copy Signed or Free, which rests on who drives it,
+/// so it counts the whole bridge rather than one part of it.
 pub(crate) fn destinations<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -2285,14 +2285,14 @@ pub(crate) fn destinations<'snapshot>(
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let machines = eligible_machines(requested, namespace, snapshot, options)?;
-    let budgets = [ployz_core::Admission::Signed, ployz_core::Admission::Free].map(|admission| {
-        capacity::CapacityBudget::from_snapshot(snapshot, parts_as(namespace, requested, admission))
-    });
-    let fits = |id: &MachineId| {
-        budgets
-            .iter()
-            .any(|budget| budget.fits(id, &requested.name, 1))
+    let free = |id: &MachineId| {
+        snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
+            capacity
+                .get(id)
+                .map(ployz_core::BridgeEndpointCapacity::free_endpoints)
+        })
     };
+    let fits = |id: &MachineId| free(id).is_some_and(|free| free > 0);
     let fitting = machines
         .iter()
         .copied()
@@ -2304,29 +2304,22 @@ pub(crate) fn destinations<'snapshot>(
     if !fitting.is_empty() {
         return Ok(fitting);
     }
-    let ids = machines.iter().map(|machine| &machine.machine.id);
-    if ids.clone().any(fits) {
+    if machines.iter().any(|machine| fits(&machine.machine.id)) {
         Err(PlanError::HostPortConflict {
             service: requested.name.clone(),
         })
+    } else if machines
+        .iter()
+        .any(|machine| free(&machine.machine.id).is_none())
+    {
+        Err(PlanError::CapacityUnknown)
     } else {
-        let [signed, _] = &budgets;
-        Err(signed.error_for(ids, &requested.name))
+        Err(PlanError::InsufficientCapacity {
+            part: *address_parts(namespace, std::slice::from_ref(requested), options)
+                .get(&requested.name)
+                .expect("the parts name every Service they're asked for"),
+        })
     }
-}
-
-/// `requested`'s part when its Servers admit it as `admission`.
-fn parts_as(
-    namespace: &Namespace,
-    requested: &RequestedServiceSpec,
-    admission: ployz_core::Admission,
-) -> capacity::Parts {
-    let part = ployz_core::part_of(
-        &ployz_core::QualifiedService::new(namespace.clone(), requested.name.clone()),
-        Some(admission),
-        requested.volume_graph(),
-    );
-    std::sync::Arc::new(BTreeMap::from([(requested.name.clone(), part)]))
 }
 
 /// Whether `region` waits for a Server: none there can run `requested` now, so a Deploy
