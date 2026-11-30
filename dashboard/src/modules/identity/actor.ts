@@ -49,13 +49,6 @@ const heldBy = (caller: Holder): Permission[] => {
   return caller.credential?.kind === "token" ? granted(held, caller.credential.grant) : held;
 };
 
-export const callerCan = (caller: Omit<Holder, "support">, permission: Permission) =>
-  caller.role !== null && heldBy({ ...caller, support: null }).includes(permission);
-
-/** `callerCan`, but support with support access holds what the support role does: for the sites that let support act. */
-export const callerOrSupportCan = (caller: Holder, permission: Permission) =>
-  heldBy(caller).includes(permission);
-
 export const callerPermissions = (caller: Holder): Permission[] => heldBy(caller);
 
 /** The one Environment a token may write, by ID; undefined for a caller held to none. */

@@ -15,7 +15,7 @@ import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "
 import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
-import { beyondEnvironment, lacksPermission } from "#/modules/organization/access.server";
+import { decide, type Lands, landsIn } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { environmentIdOf, environmentProtected } from "#/modules/config-store/store-lookup.server";
@@ -76,22 +76,16 @@ const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place:
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
 /**
- * Why `caller` may not run an operation that `requires` a permission in the Environment `environment` (an ID), or null
- * when they may. A token holds only what its grant leaves of its maker's role, and writes only the one Environment it
- * was made for: never a Server-wide operation, which has no `environment`.
+ * Why `caller` may not use `requires` where it `lands`, as an operation's refusal, or null when they may. A token holds
+ * only what its grant leaves of its maker's role, and writes only the one Environment it was made for: never a
+ * Server-wide operation, which lands in the Organization.
  */
-export const unheld = (caller: Caller, requires: Permission, environment?: string | null) => {
-  const lacking = unpermitted(caller, requires);
-  if (lacking !== null) return lacking;
-  const held = callerEnvironment(caller);
-  const beyond = beyondEnvironment(held, environment === undefined || environment === null ? "organization" : { environment });
-  return beyond === null ? null : refused({ code: "forbidden", message: beyond, details: { environment: held ?? null } });
-};
-
-/** `unheld` for the permission alone: what an operation checks before it looks up where it lands. */
-export const unpermitted = (caller: Caller, requires: Permission) => {
-  const lacking = lacksPermission(caller, requires);
-  return lacking === null ? null : refused({ code: "forbidden", message: lacking, details: { permission: requires } });
+export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) => {
+  const decision = decide(caller, requires, { lands });
+  if (decision.effect !== "deny") return null;
+  return decision.rule.id === "token:environment"
+    ? refused({ code: "forbidden", message: decision.reason, details: { environment: callerEnvironment(caller) ?? null } })
+    : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
 /**
@@ -100,7 +94,7 @@ export const unpermitted = (caller: Caller, requires: Permission) => {
  */
 const holding = <A, E, R>(caller: Caller, requires: Permission, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const refusal = unheld(caller, requires, environment);
+    const refusal = refusedFor(caller, requires, landsIn(environment));
     return refusal ?? (yield* run);
   });
 
@@ -164,7 +158,7 @@ export const forgetServer = (caller: Caller, machineId: MachineId, call: Operati
 /** The dashboard's Forget of Server `machineId`: only a Caller who may remove Servers; answers the removal's id. */
 export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, key: string) =>
   Effect.gen(function* () {
-    const refusal = unheld(caller, OPERATIONS["server.forget"].requires);
+    const refusal = refusedFor(caller, OPERATIONS["server.forget"].requires, "organization");
     if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
     const admission = yield* forgetServer(caller, machineId, { key, approved: null });
     if (admission === null) return yield* new NotFound({ message: "The server was not found." });
@@ -280,26 +274,20 @@ const interrupts = (input: {
   };
 };
 
-/** Whether this stop or restart waits for someone who can protect its Protected Environment, rather than running. */
-export const asksProtector = Effect.fn("Operations.asksProtector")(function* (
-  caller: Caller,
-  input: { readonly environmentId: string; readonly project: string; readonly environment: string; readonly verb: ServiceVerb },
-) {
-  if (input.verb === "start" || protectorOnly(caller, input.environmentId) === null) return false;
-  return yield* environmentProtected(caller.organization.id, input.project, input.environmentId);
-});
-
 /**
  * Whether a stop or restart becomes a proposal a person decides rather than running: an agent's, unless only agents
- * own the Organization, and a member's in a Protected Environment they can't protect. A step of an approved proposal runs.
+ * own the Organization, and anyone's in a Protected Environment they can't protect. A step of an approved proposal runs.
  */
 const proposes = Effect.fn("Operations.proposes")(function* (
   caller: Caller,
   input: { readonly environmentId: string; readonly project: string; readonly environment: string; readonly verb: ServiceVerb; readonly proposal?: unknown },
 ) {
   if (input.verb === "start" || input.proposal !== undefined) return false;
-  if (yield* asksProtector(caller, input)) return true;
-  return caller.via === "agent" && (yield* hasApprover(caller.organization.id));
+  const lands = { environment: input.environmentId };
+  const isProtected = decide(caller, "environments:protect", { lands }).effect === "deny"
+    && (yield* environmentProtected(caller.organization.id, input.project, input.environmentId));
+  const approver = caller.via === "agent" && !isProtected && (yield* hasApprover(caller.organization.id));
+  return decide(caller, `service.${input.verb}`, { lands, protected: isProtected, guarded: true, approver, destroys: true }).effect === "ask";
 });
 
 export const actService = (

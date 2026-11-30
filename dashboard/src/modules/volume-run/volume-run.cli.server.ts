@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import { Uuid } from "#/lib/schema";
 import { NewVolumeRun, volumeRunInput } from "#/modules/operations/cli-wire";
 import { OPERATIONS } from "#/modules/operations/operations";
-import { runVolume, unheld } from "#/modules/operations/operations.server";
+import { runVolume, refusedFor } from "#/modules/operations/operations.server";
 import { deleteLeftover, listLeftovers } from "#/modules/volume-run/volume-run.leftovers.server";
 import { getVolumeRun, listVolumeRuns } from "#/modules/volume-run/volume-run.rows.server";
 import { decodeBody, gated, keyedCall, missingRefusal, refusedMissing, type CliRoutes } from "#/modules/commands/cli-call.server";
@@ -17,7 +17,7 @@ export const volumeRunCliRoutes = {
   "POST volume-leftovers/:id/rm": ({ caller, request, id }) =>
     Effect.gen(function* () {
       // A deleted Volume has no Environment left to scope a token to, so only a full grant deletes its copies.
-      const lacking = unheld(caller, OPERATIONS["volume.remove_mirror"].requires, null);
+      const lacking = refusedFor(caller, OPERATIONS["volume.remove_mirror"].requires, "organization");
       if (lacking !== null) return cliRefusalResponse(lacking.refusal);
       const body = yield* decodeBody(LeftoverRm, request, "Deleting a leftover copy takes its Server.");
       const input = { dockerVolume: decodeURIComponent(id ?? ""), server: body.server, confirm: body.confirm ?? null };
