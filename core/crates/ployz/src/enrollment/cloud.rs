@@ -165,7 +165,7 @@ where
             initial_policy.clone(),
         );
         progress(EnrollStage::Enrolling);
-        let outcome = match cloud::enroll::enroll(&url, token, &identity, progress).await {
+        let outcome = match cloud::enroll::enroll(&url, token, &identity).await {
             Err(error)
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
@@ -196,7 +196,7 @@ where
                         JoinEntry::relayed(&config).await?
                     };
                     if device::sign_waiting_join(&mut entry, &config, &expected, from).await? {
-                        cloud::enroll::enroll(&url, token, &identity, progress).await?
+                        cloud::enroll::enroll(&url, token, &identity).await?
                     } else {
                         return Err(error.into());
                     }
@@ -301,13 +301,9 @@ where
         };
         if relays {
             let confirmation = confirmation.ok_or_else(machine::confirmation_missing)?;
-            let answered = cloud::enroll::enroll(
-                &enroll_url,
-                token,
-                &identity.confirming(confirmation),
-                progress,
-            )
-            .await?;
+            let answered =
+                cloud::enroll::enroll(&enroll_url, token, &identity.confirming(confirmation))
+                    .await?;
             let claimed = identity.claims(ployz_core::JOIN_TRUST_CAPABILITY);
             match answered {
                 Outcome::Join(join) => {
