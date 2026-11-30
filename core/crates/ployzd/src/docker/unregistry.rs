@@ -117,9 +117,9 @@ impl ImageIngest {
 
     /// Pull the helper's pinned image when Docker lacks it, so the first `open` on this
     /// Machine, on a Deploy's critical path, starts the helper without fetching it.
-    /// Nothing waits for this: a pull that fails leaves `open` to pull it as before.
-    /// Holding the reconciliation lock makes an `open` that arrives meanwhile wait for
-    /// this pull rather than start a second one.
+    /// Nothing waits for this: a pull that fails leaves `open` to pull it as before. It
+    /// takes no lock, so an `open` meanwhile never waits on it; Docker joins two pulls of
+    /// one image into one.
     ///
     /// # Errors
     ///
@@ -136,7 +136,6 @@ impl ImageIngest {
         ) {
             return Ok(());
         }
-        let _reconciliation = self.reconciliation.lock().await;
         crate::docker_image::prepare_image(
             docker.client(),
             IMAGE.as_str(),

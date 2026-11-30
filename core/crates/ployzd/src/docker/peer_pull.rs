@@ -757,9 +757,13 @@ struct Layers {
 }
 
 impl Layers {
-    /// `None` for a manifest with no layers, or a layer not named by a sha256 digest.
+    /// `None` for a manifest with no layers, a layer not named by a sha256 digest, or two
+    /// layers Docker's output would name alike.
     fn new<'a>(digests: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let digests = digests.collect::<BTreeSet<_>>();
+        let count = digests.len();
         let waiting = digests
+            .into_iter()
             .map(|digest| {
                 ployz_core::ImageDigest::parse(digest)
                     .ok()
@@ -771,7 +775,7 @@ impl Layers {
                     })
             })
             .collect::<Option<BTreeSet<_>>>()?;
-        (!waiting.is_empty()).then_some(Self { waiting })
+        (!waiting.is_empty() && waiting.len() == count).then_some(Self { waiting })
     }
 
     /// Read one line of `docker pull` output. True for the line that reports the last

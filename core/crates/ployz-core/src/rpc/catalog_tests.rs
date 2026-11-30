@@ -694,7 +694,11 @@ fn the_path_scope_capability_and_fanout_of_every_route_read_from_its_row() {
             Some((*scope).to_owned()),
             "{route}"
         );
-        assert_eq!(supports_fanout(&path), *shape != "BidiStreaming", "{route}");
+        assert_eq!(
+            supports_fanout(&path),
+            *shape != "BidiStreaming" && *route != "AwaitPeerPullSent",
+            "{route}"
+        );
     }
     for path in [
         "/ployz.rpc.v1.MachineRpc/Nope",
