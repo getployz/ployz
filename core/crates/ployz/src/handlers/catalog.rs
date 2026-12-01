@@ -81,6 +81,9 @@ pub(crate) struct CommandEntry {
     pub origin: Origin,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keeps_running: bool,
+    /// The kind of output it has: `result`, `events`, `lines` or `raw`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<crate::ui::Output>,
     pub args: Vec<ArgEntry>,
 }
 
@@ -182,6 +185,7 @@ fn walk(
                 surface,
                 origin,
                 keeps_running: verb.is_some_and(|verb| verb.keeps_running == KeepsRunning::Always),
+                output: verb.and_then(Verb::output),
                 args: args(verb, child, shared),
                 command: path.clone(),
             });

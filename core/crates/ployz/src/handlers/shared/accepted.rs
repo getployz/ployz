@@ -36,8 +36,14 @@ pub(in crate::handlers) fn take_off(
             }))
         })
         .map_err(|error| store.accepting(error))?;
-    let deploy::Shipped { view, ran, .. } =
-        deploy::execute(matches, store, &admitted, None, events)?;
+    let deploy::Shipped { view, ran, .. } = deploy::execute(
+        matches,
+        store,
+        &admitted,
+        None,
+        events,
+        crate::ui::Follow::unmigrated(),
+    )?;
     Ok((view, ran))
 }
 

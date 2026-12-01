@@ -834,12 +834,21 @@ fn redeploy(
             rule: None,
         }))
         .map_err(|error| store.fail(error))?;
-    let shipped = deploy::execute(leaf, store, &admitted, None, events)?;
+    let shipped = deploy::execute(
+        leaf,
+        store,
+        &admitted,
+        None,
+        events,
+        crate::ui::Follow::unmigrated(),
+    )?;
     if shipped.ran.is_ok() {
         return Ok(shipped.view.deployment.number);
     }
     ui::note(
         "The old key still works. Once a redeploy applies on every server, run ployz key rotate again.",
     );
-    shipped.finish().and(Err(Error::partial()))
+    shipped
+        .finish(ui::Answer::unmigrated())
+        .and(Err(Error::partial()))
 }

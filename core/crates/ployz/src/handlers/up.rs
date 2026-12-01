@@ -104,6 +104,7 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
             no_prune: matches.get_flag("no-prune"),
         },
         events,
+        crate::ui::Follow::unmigrated(),
     )?;
     let view = &shipped.view;
     // ponytail: the Deployment already ran, so a failed read only leaves the URLs out.
@@ -188,7 +189,7 @@ fn add_server(
     let add = crate::cli::command()
         .try_get_matches_from(args)
         .map_err(|error| super::clap_usage(&error))?;
-    let (added, server) = crate::ui::captured(|| (super::verbs::SERVER_ADD.run)(&add));
+    let (added, server) = crate::ui::captured(|| super::verbs::SERVER_ADD.call(&add));
     added?;
     Ok(server)
 }

@@ -19,7 +19,7 @@ use crate::{
     ui::{self, Cell, Fields, Gaps, Table, Tone, printable},
 };
 
-pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
@@ -128,7 +128,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
                 )),
             ]);
         }
-        crate::ui::finish_fanout("servers", &listed, &gaps, || ui::rows(&table))
+        out.fanout("servers", &listed, &gaps, || ui::rows(&table))
     })
 }
 
