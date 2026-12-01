@@ -731,7 +731,7 @@ mod tests {
             frames
                 .iter()
                 .filter(|(at, _)| {
-                    *at > start + crate::progress::PROBE_WITHIN && *at < start + quiet
+                    *at > start + std::time::Duration::from_secs(2) && *at < start + quiet
                 })
                 .cloned()
                 .collect()
