@@ -24,6 +24,16 @@ impl<'a> Landing<'a> {
         }
     }
 
+    /// Applied State of `head` and the region each node was deployed in, before any
+    /// Deployment in flight lands.
+    pub(crate) fn deployed(head: &'a Head) -> Self {
+        Self {
+            applied: &head.applied,
+            regions: Some(&head.regions),
+            in_flight: &[],
+        }
+    }
+
     /// Applied State alone, for a Deployment that ships every Service whatever
     /// region each runs in.
     pub(crate) fn applied(applied: &'a SavedEnvironmentIntent) -> Self {

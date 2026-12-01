@@ -47,6 +47,7 @@ mod storage;
 mod teardown;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod trace;
 mod trusted;
 mod typed_address;
 mod variables;

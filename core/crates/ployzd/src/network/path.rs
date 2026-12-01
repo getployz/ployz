@@ -126,16 +126,6 @@ impl PathBook {
         self.rtt_at(machine_id, std::time::Instant::now())
     }
 
-    /// [`Self::rtt`] for every peer that has one.
-    #[must_use]
-    pub(crate) fn rtts(&self) -> BTreeMap<MachineId, RttStatistics> {
-        let now = std::time::Instant::now();
-        self.paths()
-            .iter()
-            .filter_map(|(machine_id, peer)| Some((*machine_id, peer.rtt_at(now)?)))
-            .collect()
-    }
-
     fn rtt_at(&self, machine_id: &MachineId, now: std::time::Instant) -> Option<RttStatistics> {
         self.paths().get(machine_id)?.rtt_at(now)
     }

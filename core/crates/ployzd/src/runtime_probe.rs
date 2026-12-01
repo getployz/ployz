@@ -1,7 +1,7 @@
-//! Which peers' daemons answer, for the Runtime Watch.
+//! Which peers' daemons answer, for runtime changes.
 //!
 //! Corrosion runs in its own container, so a stopped daemon leaves gossip Up and its
-//! rows as they last were. While a watch is open, the entry asks each peer it would call
+//! rows as they last were. While a runtime changes stream is open, the entry asks each peer it would call
 //! a cheap read; a peer that misses `MISSES` probes in a row, an interval apart, is named
 //! unanswered until it answers again, and one that answered is named answered until then.
 //! A peer not yet probed is neither. One prober serves every open stream, since they share
@@ -105,7 +105,7 @@ pub(crate) async fn probe_peers<P, F>(
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        // A new peer list is probed at once, so a watch's first answer needn't wait a tick.
+        // A new peer list is probed at once, so a stream's first answer needn't wait a tick.
         let at = tokio::select! {
             at = ticks.tick() => at,
             Ok(()) = peers.changed() => {
@@ -173,7 +173,7 @@ impl Dialer {
                 // transport failures (refused, reset, unreachable) do.
                 Err(status) if std::error::Error::source(&status).is_none() => true,
                 Err(status) => {
-                    tracing::debug!(address = %address.0, %status, "runtime watch probe missed");
+                    tracing::debug!(address = %address.0, %status, "runtime probe missed");
                     false
                 }
             }
@@ -181,7 +181,7 @@ impl Dialer {
         let answered = tokio::time::timeout(self.timeout, call)
             .await
             .unwrap_or_else(|_| {
-                tracing::debug!(address = %address.0, "runtime watch probe timed out");
+                tracing::debug!(address = %address.0, "runtime probe timed out");
                 false
             });
         if !answered {
@@ -212,5 +212,5 @@ impl Dialer {
 }
 
 #[cfg(test)]
-#[path = "runtime_watch_probe_tests.rs"]
+#[path = "runtime_probe_tests.rs"]
 mod tests;

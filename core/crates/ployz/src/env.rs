@@ -2,7 +2,6 @@
 
 /// `deploy --approve`: `link` waits on a link a person approves when the deploy needs their yes.
 pub const APPROVE: &str = "PLOYZ_APPROVE";
-pub const AUTO_CONFIRM: &str = "PLOYZ_AUTO_CONFIRM";
 pub const BUILD_GRANT: &str = "PLOYZ_BUILD_GRANT";
 pub const CLOUD_URL: &str = "PLOYZ_CLOUD_URL";
 /// Set by the shell hook `ployz completion SHELL` prints, to ask for completions.
@@ -44,7 +43,6 @@ mod tests {
     fn variable_names_are_the_ones_users_set() {
         assert_eq!(
             [
-                AUTO_CONFIRM,
                 BUILD_GRANT,
                 CLOUD_URL,
                 COMPLETE,
@@ -61,7 +59,6 @@ mod tests {
                 TOKEN,
             ],
             [
-                "PLOYZ_AUTO_CONFIRM",
                 "PLOYZ_BUILD_GRANT",
                 "PLOYZ_CLOUD_URL",
                 "PLOYZ_COMPLETE",

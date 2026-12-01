@@ -28,7 +28,7 @@ use ployz_store::{
     Admit, Cancel, Change, CiVerdict, ConfigStore, Deploy, DeployedNode, DeploymentId,
     DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, Edit, EnvironmentQuery,
     EnvironmentRef, EnvironmentSummary, NodeStatus, PlanQuery, Publish, RunnerId, SettingPath,
-    Start, Unresolved, UploadBase, UploadedSource, VolumeName,
+    Start, Unresolved, UploadBase, UploadedSource,
 };
 
 use super::store::{Store, environment, mint, next, scoped, store};
@@ -108,7 +108,6 @@ pub(super) fn deploy_command(command: Command) -> Command {
         .arg(crate::cli::reviewed_version().hide(true))
         .arg(crate::cli::approve())
         .arg(crate::cli::no_wait())
-        .arg(crate::cli::approval())
         .arg(
             value("message", None)
                 .value_name("TEXT")
@@ -123,7 +122,6 @@ pub(super) fn deploy_command(command: Command) -> Command {
             .hide(true)
             .help("Build Services without a source of their own from DIR"),
     )
-    .arg(crate::cli::volume_acceptance().hide(true))
 }
 
 /// `--events` and `--detach`, for every command that queues a Deployment and follows it.
@@ -222,9 +220,7 @@ pub(super) fn redeploy_command(command: Command) -> Command {
     ))
     .arg(crate::cli::approve())
     .arg(crate::cli::no_wait())
-    .arg(crate::cli::volume_acceptance().hide(true))
     .arg(crate::cli::reviewed_version().hide(true))
-    .arg(crate::cli::approval())
 }
 
 pub(super) fn start_command(command: Command) -> Command {
@@ -238,7 +234,6 @@ pub(super) fn start_command(command: Command) -> Command {
 pub(super) fn cancel_command(command: Command) -> Command {
     scoped(command.about("Cancel a Deployment: a queued one never runs, a running one stops"))
         .arg(id())
-        .arg(crate::cli::approval())
 }
 
 fn id() -> clap::Arg {
@@ -267,7 +262,6 @@ pub(super) fn deploy(root: &ArgMatches) -> Result<(), Error> {
         services,
         version: matches.get_one::<String>("expect-version").cloned(),
         source,
-        accept: super::shared::accepted::accepted(matches)?,
         message: matches.get_one::<String>("message").cloned(),
         no_prune,
     };
@@ -305,21 +299,20 @@ fn recreates(
 fn save(matches: &ArgMatches, store: &Store) -> Result<(), Error> {
     let environment = environment(matches)?;
     let message = matches.get_one::<String>("message").cloned();
-    let accepted = (
-        super::shared::accepted::accepted(matches)?,
-        matches.get_one::<String>("expect-version").cloned(),
-    );
     let saved = store
-        .confirming(accepted, |accept_volume_loss, version| {
-            store.publish(&Publish {
-                id: None,
-                environment: environment.clone(),
-                version,
-                message: message.clone(),
-                accept_volume_loss,
-                rule: None,
-            })
-        })
+        .confirming(
+            matches.get_one::<String>("expect-version").cloned(),
+            |accept_volume_loss, version| {
+                store.publish(&Publish {
+                    id: None,
+                    environment: environment.clone(),
+                    version,
+                    message: message.clone(),
+                    accept_volume_loss,
+                    rule: None,
+                })
+            },
+        )
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let where_ = saved.environment.to_string();
     let Some(version) = saved.saved else {
@@ -349,7 +342,6 @@ pub(super) struct Request {
     pub(super) services: Vec<ServiceName>,
     pub(super) version: Option<String>,
     pub(super) source: Option<PathBuf>,
-    pub(super) accept: Vec<VolumeName>,
     pub(super) message: Option<String>,
     /// Keep every Service running in the Environment that this Store never held.
     pub(super) no_prune: bool,
@@ -367,7 +359,6 @@ pub(super) fn upload_and_ship(
         services,
         version,
         source,
-        accept,
         message,
         no_prune,
     } = request;
@@ -425,7 +416,7 @@ pub(super) fn upload_and_ship(
     let recreate = recreates(matches, store, (&environment, &services))
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
-        .confirming((accept, version), |accept_volume_loss, version| {
+        .confirming(version, |accept_volume_loss, version| {
             store
                 .admit(&Admit::Deploy(Deploy {
                     copies: Vec::new(),
@@ -750,12 +741,11 @@ impl Shipped {
     }
 }
 
-/// What a Deploy that failed names to run again: `deploy` as typed, without the yes it
-/// carried, which Cloud weighs against the plan as it stands now; another command that
-/// deployed names `deploy` of the Services it named.
+/// What a Deploy that failed names to run again: `deploy` as typed; another command
+/// that deployed names `deploy` of the Services it named.
 fn again<'a>(store: &Store, named: &'a [&'a str], id: &DeploymentId) -> progress::Again<'a> {
     match store.command_path().as_str() {
-        "deploy" => progress::Again::Typed(Box::new(store.again().without("approval"))),
+        "deploy" => progress::Again::Typed(Box::new(store.again())),
         // It names no Environment of its own, so `deploy` would ship whichever this directory links.
         "approval wait" => progress::Again::Typed(Box::new(store.then(&[
             "deployment",
@@ -1971,26 +1961,25 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
         false => Some(confirm_rollback(&store, &source)?),
     };
     let events = open_events(matches)?;
-    let accepted = (
-        super::shared::accepted::accepted(matches)?,
-        matches.get_one::<String>("expect-version").cloned(),
-    );
     let id = DeploymentId::parse(mint())?;
     let approval = approval(matches);
     let admitted = store
-        .confirming(accepted, |accept_volume_loss, version| {
-            store
-                .admit(&Admit::Retry(ployz_store::Retry {
-                    id: id.clone(),
-                    deployment: source.clone(),
-                    rolls_back: rolls_back.clone(),
-                    version,
-                    accept_volume_loss,
-                    versions: Vec::new(),
-                    copies: Vec::new(),
-                }))
-                .or_else(|refused| linked::admitted(&store, refused, &id, approval))
-        })
+        .confirming(
+            matches.get_one::<String>("expect-version").cloned(),
+            |accept_volume_loss, version| {
+                store
+                    .admit(&Admit::Retry(ployz_store::Retry {
+                        id: id.clone(),
+                        deployment: source.clone(),
+                        rolls_back: rolls_back.clone(),
+                        version,
+                        accept_volume_loss,
+                        versions: Vec::new(),
+                        copies: Vec::new(),
+                    }))
+                    .or_else(|refused| linked::admitted(&store, refused, &id, approval))
+            },
+        )
         .map_err(|error| {
             let asks = matches!(&error, StoreCallError::Refused(refusal)
                 if refusal.code == RpcErrorCode::ConfirmationRequired);

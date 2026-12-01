@@ -3,7 +3,7 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import type { Caller } from "#/modules/identity/actor";
 import type { resolveCaller } from "#/modules/identity/caller.server";
 import { decide, denied } from "#/modules/policy/decide";
-import { type Gate, gateOperation } from "#/modules/operations/gate.server";
+import { approvalOf, type Gate, gateOperation } from "#/modules/operations/gate.server";
 import { type Admission, REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
 import type { OperationCall } from "#/modules/operations/operations.server";
 import { decodeJsonBody } from "#/server/api-route";
@@ -61,15 +61,15 @@ export const shellPersonOnly = (caller: Caller, message: string) => {
   return lacking === null ? null : cliRefusalResponse({ code: "forbidden", message: lacking, details: null });
 };
 
-/** Gates the operation for `caller`. A `ployz` user said yes in their own terminal, so a digest the request carries counts for nothing. */
-export const gated = (caller: Caller): Gate => (asked) => gateOperation(caller, null, asked);
+/** Gates the operation for `caller`, who carries in `request` the digest they said yes to, once Cloud asked. */
+export const gated = (caller: Caller, request: Request): Gate => (asked) => gateOperation(caller, approvalOf(request), asked);
 
 export const accepted = (id: string) => Response.json({ id }, { status: 202 });
 
-/** Runs `run` with the request key an operation call carries, or answers the refusal for a malformed key. */
+/** Runs `run` with the request key and the yes an operation call carries, or answers the refusal for a malformed key. */
 export const keyedCall = <A, E, R>(request: Request, run: (call: OperationCall) => Effect.Effect<A, E, R>) => {
   const key = requestKeyOf(request.headers.get(REQUEST_KEY_HEADER));
-  return key.ok ? run({ key: key.key, approved: null }) : Effect.succeed(cliRefusalResponse(key.refusal));
+  return key.ok ? run({ key: key.key, approved: approvalOf(request) }) : Effect.succeed(cliRefusalResponse(key.refusal));
 };
 
 /** An operation's admission as the CLI reads it: `reply` for the attempt, the refusal, or no such Server when nothing was found. */

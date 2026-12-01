@@ -19,7 +19,7 @@ use tonic::{
 
 /// Serves `S`, ending its open-ended streams with UNAVAILABLE once `shutdown` fires.
 ///
-/// Exec, RuntimeWatch, RuntimeChanges and a following TailLogs end only when their
+/// Exec, RuntimeChanges and a following TailLogs end only when their
 /// caller leaves. The daemon's server drain would otherwise wait them out until it gives
 /// up and aborts every server, dropping the management endpoint unclosed (#3699). Their callers
 /// already reconnect on UNAVAILABLE, the status a stopped daemon gives too. Every
@@ -77,9 +77,7 @@ where
                 }
             });
         }
-        let open_ended = path == op::Exec::PATH
-            || path == op::RuntimeWatch::PATH
-            || path == op::RuntimeChanges::PATH;
+        let open_ended = path == op::Exec::PATH || path == op::RuntimeChanges::PATH;
         let response = self.inner.call(request);
         if open_ended {
             Box::pin(until_shutdown(response, shutdown))

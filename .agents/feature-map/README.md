@@ -34,7 +34,7 @@ grep -h -B7 'Docs:\*\*.*undocumented' .agents/feature-map/*.md | grep '^###'   #
 ```markdown
 ### VOL-16 Deleted data waits in the Server's trash for 7 days
 - **Surface:** daemon
-- **Reach:** `ployz volume rm data`, then `ployz deploy --accept-volume-loss data --expect-version <v>` (the refusal names `<v>`); restart `ployzd`; power the Server off for a while; advance past 7 days of uptime
+- **Reach:** `ployz volume rm data`, then `ployz deploy` and answer y at `Delete the data of data? [y/N]` (or `--yes`); restart `ployzd`; power the Server off for a while; advance past 7 days of uptime
 - **Proof:** `zfs list` shows the dataset moved from `ployz/ployz/<project>-<env>_vol-<id>` to `ployz/ployz-trash/<entry id>`; `sudo ployz volume trash ls` lists the entry with DELETED and EXPIRES 7 days later, which moves only while the Server runs; `zfs list` still counts its space; after 7 days of uptime the entry and dataset are gone
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -55,7 +55,7 @@ grep -h -B7 'Docs:\*\*.*undocumented' .agents/feature-map/*.md | grep '^###'   #
 What the three proof runs that shipped with this map (CLI SVC-46, daemon VOL-16 to VOL-18, dashboard SRV-37) taught:
 
 - A checkout or 0.4 CLI run by an agent needs `--why "<goal>"` before the subcommand. A 0.3.19 CLI rejects `--why`, so leave it off on release-only runs.
-- A Deploy that ships a staged change signs it on this device and asks a person's yes at a terminal; `--yes` only ships `--image` changes. `verify-cluster cli` gives the CLI no TTY, so run that CLI under `script` with `TERM=xterm` (an agent's shell often sets `TERM=dumb`, which turns prompts off) and the run's environment from `cli_environment` in `core/scripts/verify-cluster`: `PLOYZ_CONFIG=<run>/private/config.yaml`, `PLOYZ_CONTEXT=verify` and `PLOYZ_STORE=sqlite:<run>/private/store.sqlite` on a Standalone run, from `<run>/workspace`. Type `y` at **Approve … ?**; a Deploy that deletes Volume data also needs `--accept-volume-loss <name> --expect-version <v>`, which its refusal names.
+- A Deploy that ships a staged change signs it on this device and asks a person's yes at a terminal; `--yes` only ships `--image` changes. `verify-cluster cli` gives the CLI no TTY, so run that CLI under `script` with `TERM=xterm` (an agent's shell often sets `TERM=dumb`, which turns prompts off) and the run's environment from `cli_environment` in `core/scripts/verify-cluster`: `PLOYZ_CONFIG=<run>/private/config.yaml`, `PLOYZ_CONTEXT=verify` and `PLOYZ_STORE=sqlite:<run>/private/store.sqlite` on a Standalone run, from `<run>/workspace`. Type `y` at **Approve … ?**; a Deploy that deletes Volume data also asks `Delete the data of <name>? [y/N]`; type `y` there too.
 - On a Standalone run, `ployz exec` works without approving a device; on a `--cloud` run use `cli --device`.
 
 ## Keep it current

@@ -1,7 +1,7 @@
-//! `org rm`, `server forget` of every Server and `cluster name` against a fake Cloud. The
-//! person says yes in their own terminal, by typing the name or with `--yes`, and Cloud
-//! asks them nothing: each runs with one request that carries no yes of Cloud's. An
-//! `org rm` a Server leaves partial names the command that finishes it.
+//! `org rm`, `server forget` of every Server and `cluster name` against a fake Cloud that
+//! asks the person first, as Cloud asks a full login: the CLI asks in the terminal, or
+//! takes `--yes`, and sends the call again with the digest Cloud named. An `org rm` a
+//! Server leaves partial names the command that finishes it.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -12,11 +12,15 @@ use std::{
 
 use serde_json::{Value, json};
 
-/// Each destructive request's route, with any yes of Cloud's it carried.
+/// Each destructive request's route, with the digest it carried.
 type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-/// Cloud that removes Organization acme, forgets its Servers or renames its Cluster,
-/// recording each such request in `seen`. Unless `confirms`, a Server
+/// The digest the fake Cloud asks a person's yes to.
+const DIGEST: &str = "d1";
+
+/// Cloud that removes Organization acme, forgets its Servers or renames its Cluster once
+/// the request carries [`DIGEST`], asking the person first otherwise, and records each
+/// such request in `seen`. Unless `confirms`, a Server
 /// never confirms unpairing, so the removal stays partial.
 fn fake_cloud(seen: Seen, confirms: bool) -> String {
     fake_cloud_planning(seen, confirms, false)
@@ -51,7 +55,19 @@ fn fake_cloud_planning(seen: Seen, confirms: bool, refuses_logout: bool) -> Stri
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let route = line.rsplit_once(' ').unwrap().0.to_owned();
+            let destroys = route.starts_with("DELETE /api/cli/organizations/")
+                || route == "POST /api/cli/forget-servers"
+                || route == "POST /api/cli/run/cluster_rename";
             let (status, reply) = match route.as_str() {
+                _ if destroys && approval.as_deref() != Some(DIGEST) => (
+                    "403 Forbidden",
+                    json!({ "error": {
+                        "code": "approval_required",
+                        "message": "This needs your yes. Nothing ran.",
+                        "details": { "who": "you", "approval": DIGEST, "asked": "this change", "effects": [] },
+                    } })
+                    .to_string(),
+                ),
                 "DELETE /api/cli/organizations/o1" => (
                     "200 OK",
                     json!({
@@ -118,10 +134,7 @@ fn fake_cloud_planning(seen: Seen, confirms: bool, refuses_logout: bool) -> Stri
                 ),
                 _ => ("404 Not Found", "{}".to_owned()),
             };
-            if route.starts_with("DELETE /api/cli/organizations/")
-                || route == "POST /api/cli/forget-servers"
-                || route == "POST /api/cli/run/cluster_rename"
-            {
+            if destroys {
                 seen.lock().unwrap().push((route, approval));
             }
             write!(
@@ -185,19 +198,19 @@ fn json_of(output: &Output) -> Value {
     })
 }
 
-/// Catches Cloud asking a person again for what they already said yes to in their terminal:
-/// each command runs with its one request, carrying no yes of Cloud's.
+/// Catches a yes that Cloud never sees: with `--yes`, each command is sent again carrying
+/// the digest Cloud asked about.
 #[test]
-fn org_rm_forgetting_every_server_and_a_cluster_rename_run_on_the_persons_own_yes() {
+fn org_rm_forgetting_every_server_and_a_cluster_rename_resend_the_digest_cloud_asked() {
     let seen = Arc::default();
     let cloud = fake_cloud(Arc::clone(&seen), true);
     let cases: [(&[&str], &str); 3] = [
         (
-            &["org", "rm", "acme", "--confirm", "acme"],
+            &["org", "rm", "acme", "--yes"],
             "DELETE /api/cli/organizations/o1",
         ),
         (
-            &["server", "forget", "--confirm", "acme"],
+            &["server", "forget", "--yes"],
             "POST /api/cli/forget-servers",
         ),
         (
@@ -210,13 +223,16 @@ fn org_rm_forgetting_every_server_and_a_cluster_rename_run_on_the_persons_own_ye
         assert!(ran.status.success(), "{}", json_of(&ran));
         assert_eq!(
             seen.lock().unwrap().drain(..).collect::<Vec<_>>(),
-            [(route.to_owned(), None)],
+            [
+                (route.to_owned(), None),
+                (route.to_owned(), Some(DIGEST.to_owned()))
+            ],
         );
     }
 }
 
 /// Catches a rename running on no one's yes: without a terminal and without `--yes`, it
-/// renames nothing and names the command with `--yes`.
+/// never sends Cloud's digest and names the command with `--yes`.
 #[test]
 fn a_cluster_rename_without_a_terminal_names_the_retry_with_yes() {
     let seen: Seen = Arc::default();
@@ -233,7 +249,11 @@ fn a_cluster_rename_without_a_terminal_names_the_retry_with_yes() {
         .and_then(Value::as_str)
         .unwrap_or_default();
     assert!(retry.ends_with("cluster name beta --yes"), "{retry}");
-    assert!(seen.lock().unwrap().is_empty(), "nothing renamed");
+    assert_eq!(
+        seen.lock().unwrap().drain(..).collect::<Vec<_>>(),
+        [("POST /api/cli/run/cluster_rename".to_owned(), None)],
+        "nothing renamed"
+    );
 }
 
 #[test]
@@ -247,7 +267,7 @@ fn forgetting_every_server_says_it_is_asking_cloud_except_under_json() {
         stderr.starts_with("Asking Cloud which Servers to forget…\n"),
         "{stderr}"
     );
-    assert!(stderr.contains("Organization acme (web-1)"), "{stderr}");
+    assert!(stderr.contains("needs your yes"), "{stderr}");
 
     let json = ployz(&cloud, &["--json", "server", "forget"]);
     assert_eq!(
@@ -272,9 +292,9 @@ fn forgetting_a_lone_server_that_does_not_answer_says_it_is_asking_cloud() {
         1,
         "{stderr}"
     );
-    assert!(stderr.contains("It needs dead typed"), "{stderr}");
+    assert!(stderr.contains("needs your yes"), "{stderr}");
 
-    let forgot = ployz(&cloud, &["server", "forget", "web-1", "--confirm", "dead"]);
+    let forgot = ployz(&cloud, &["server", "forget", "web-1", "--yes"]);
     assert!(forgot.status.success(), "{forgot:?}");
     let stderr = String::from_utf8_lossy(&forgot.stderr);
     assert_eq!(
@@ -295,14 +315,14 @@ fn forgetting_a_lone_server_that_does_not_answer_says_it_is_asking_cloud() {
     assert!(!stderr.contains("! "), "{stderr}");
 }
 
-/// Typing the Organization's name is the yes: without a terminal the forget runs at once,
-/// with one request.
+/// `--yes` is the yes: without a terminal the forget runs at once, on the digest Cloud
+/// asked about.
 #[test]
-fn forgetting_every_server_with_its_name_typed_runs_once_without_a_terminal() {
+fn forgetting_every_server_with_yes_runs_without_a_terminal() {
     let seen = Arc::default();
     let cloud = fake_cloud(Arc::clone(&seen), true);
 
-    let forgot = ployz(&cloud, &["server", "forget", "--confirm", "acme"]);
+    let forgot = ployz(&cloud, &["server", "forget", "--yes"]);
     assert!(forgot.status.success(), "{forgot:?}");
     let stderr = String::from_utf8_lossy(&forgot.stderr);
     assert_eq!(
@@ -312,14 +332,14 @@ fn forgetting_every_server_with_its_name_typed_runs_once_without_a_terminal() {
         1,
         "{stderr}"
     );
-    assert_eq!(seen.lock().unwrap().drain(..).count(), 1);
+    assert_eq!(seen.lock().unwrap().drain(..).count(), 2);
 }
 
 #[test]
 fn a_partial_org_rm_names_the_command_that_finishes_it() {
     let seen = Arc::default();
     let cloud = fake_cloud(Arc::clone(&seen), false);
-    let args = ["org", "rm", "acme", "--confirm", "acme"];
+    let args = ["org", "rm", "acme", "--yes"];
 
     let passed = ployz(&cloud, &[&["--json"], &args[..]].concat());
     assert_eq!(passed.status.code(), Some(3), "{}", json_of(&passed));
@@ -328,10 +348,16 @@ fn a_partial_org_rm_names_the_command_that_finishes_it() {
         .pointer("/next")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    assert!(next.ends_with("org rm acme --confirm acme"), "{next}");
+    assert!(next.ends_with("org rm acme --yes"), "{next}");
     assert_eq!(
         seen.lock().unwrap().drain(..).collect::<Vec<_>>(),
-        [("DELETE /api/cli/organizations/o1".to_owned(), None)],
+        [
+            ("DELETE /api/cli/organizations/o1".to_owned(), None),
+            (
+                "DELETE /api/cli/organizations/o1".to_owned(),
+                Some(DIGEST.to_owned())
+            )
+        ],
     );
 }
 
@@ -350,7 +376,7 @@ fn logging_out_works_though_cloud_refuses_a_sign_in_that_left_its_organization()
     assert!(!dir.path().join("cloud.json").exists());
 
     let config = dir.path().join("config.yaml");
-    let again = run(&config, &["org", "rm", "acme", "--confirm", "acme"])
+    let again = run(&config, &["org", "rm", "acme", "--yes"])
         .output()
         .unwrap();
     assert_eq!(again.status.code(), Some(1), "{again:?}");

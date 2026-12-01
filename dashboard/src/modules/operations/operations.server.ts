@@ -115,7 +115,7 @@ export const drainServer = (caller: Caller, machineId: MachineId, call: Operatio
       const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server drain ${plan.name}` });
       if (!gated.ok) return refused(gated.refusal);
       return (attemptId: string) => requestCliServerDrain(actor(caller), {
-        attemptId, machineId, targets: plan.targets, planDigest: operationDigest(plan), approved: call.approved !== null, serverName: serverName || plan.name,
+        attemptId, machineId, targets: plan.targets, planDigest: operationDigest(plan), approved: call.approved === operationDigest(plan), serverName: serverName || plan.name,
       })
         .pipe(Effect.map((id) => ({ ok: true, id }) as const));
     }));
@@ -225,11 +225,16 @@ export const runVolume = (
   Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_OPERATIONS[input.kind].requires, environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
-    // A restore drops the writes since its copy's last sync and asks no one, so an agent's waits for a person.
-    const restore = input.kind === "restore" && caller.via !== "cli" && planned.guard !== null
-      ? { ...planned.guard, asksAgents: true, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
+    // A restore drops the writes since its copy's last sync, and a release or a mirror removal can discard a copy's own
+    // writes, though none may delete a copy outright, so each asks a person.
+    const guarded = yield* guardedVolume(caller, planned);
+    const restore = input.kind === "restore" && planned.guard !== null
+      ? { ...planned.guard, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
       : null;
-    const asked = (yield* guardedVolume(caller, planned)) ?? restore;
+    const chosen = guarded ?? restore;
+    const asked = chosen !== null && (input.kind === "restore" || input.kind === "release" || input.kind === "delete_mirror")
+      ? { ...chosen, alwaysAsks: true } satisfies OperationAsked
+      : chosen;
     if (asked !== null) {
       const place = { environmentId: planned.volume.environmentId, project: planned.environment.project, environment: planned.environment.name, namespace: null };
       const gated = yield* gate(caller, call, asked, place);

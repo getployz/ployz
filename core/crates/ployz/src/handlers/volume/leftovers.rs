@@ -10,7 +10,7 @@ use super::super::shared::disk::size;
 use super::super::store;
 use super::super::{Error, leaf_matches};
 use super::run::{self, OneRun, Pacing};
-use crate::cli::{approval as approval_arg, positional, value};
+use crate::cli::{positional, value};
 use crate::ui::{Cell, Table, Tone};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -46,7 +46,7 @@ pub(crate) fn list_command(command: Command) -> Command {
 
 pub(crate) fn remove_command(command: Command) -> Command {
     command
-        .about("Delete a copy a deleted Volume left on a Server (Ployz Cloud); without --confirm it only shows the copy")
+        .about("Delete a copy a deleted Volume left on a Server (Ployz Cloud)")
         .arg(
             positional("volume", true)
                 .value_name("DOCKER-VOLUME")
@@ -58,11 +58,12 @@ pub(crate) fn remove_command(command: Command) -> Command {
                 .required(true)
                 .help("The Server that holds the copy"),
         )
-        .arg(value("confirm", None).value_name("COPY").help(
-            "The CONFIRM value `ployz volume leftovers` shows for the copy",
-        ))
+        .arg(
+            value("confirm", None)
+                .value_name("COPY")
+                .help("The CONFIRM value `ployz volume leftovers` shows for the copy"),
+        )
         .arg(crate::cli::yes("Delete without asking"))
-        .arg(approval_arg())
         .arg(run::wait_flag())
 }
 
@@ -129,21 +130,15 @@ pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
         None => serde_json::json!({ "server": server }),
     };
     let path = format!("volume-leftovers/{volume}/rm");
-    if confirm.is_none() {
-        crate::yes::ask(
-            matches,
-            &[format!("Its data on {server} will be lost.")],
-            &format!("Delete {volume}'s copy on {server}?"),
-            "Nothing deleted.",
-            crate::cli::Rerun::again(root),
-        )?;
-    }
-    let asked = runtime.block_on(crate::cloud::account::cli_answer::<OneRun>(
-        credential,
-        Method::POST,
-        &path,
-        &body,
-    ));
+    let asked = crate::yes::answered(matches, &crate::cli::Rerun::again(root), |approval| {
+        runtime.block_on(crate::cloud::account::cli_answer::<OneRun>(
+            credential,
+            Method::POST,
+            &path,
+            &body,
+            approval,
+        ))
+    });
     let run = asked.map_err(|error| store.fail(error))?.run;
     let started = format!("delete of {volume}'s copy on {server}");
     let follow = store::next(matches, &["volume", "leftovers"]);

@@ -261,7 +261,7 @@ fn through_cloud(
             Method::POST,
             &format!("servers/{id}/upgrade"),
             &json!({ "channel": channel, "server_name": name }),
-            None,
+            cloud::http::Carried::default(),
         ));
         let run = match started {
             Ok(run) => run,

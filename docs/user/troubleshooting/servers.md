@@ -294,17 +294,17 @@ The reset can leave the server listed, as down, in the other Cluster:
 
 - If the server couldn't remove itself from its own copy of the Cluster's records, the add warns
   `Server NAME (ID) reset, but couldn't confirm that its old Cluster removed it`, then gives the
-  reason and the `ployz server forget ID --confirm dead` line for the other Cluster.
+  reason and the `ployz server forget ID` line for the other Cluster.
 - If the server was cut off from the other Cluster while it reset, the add shows no warning, and
   the other Cluster keeps listing it.
 
 Either way, whoever manages the other Cluster removes it there with
-`ployz server forget <id> --confirm dead`. In that Cluster, `ployz server ls --json` shows each
+`ployz server forget <id>`. In that Cluster, `ployz server ls --json` shows each
 server's id as `machine.id`.
 
 The server may stay listed as down in the Organization you tried to add it to.
 `ployz server ls --json` shows its id as `machine.id`; forget it by that id,
-`ployz server forget <id> --confirm dead`, since a server you add again can share its name.
+`ployz server forget <id>`, since a server you add again can share its name.
 
 ## A forgotten server is refused when you add it again
 
@@ -544,7 +544,7 @@ No other server can join until the first one finishes.
    old Machine has been stopped or erased.** and click **Reset enrollment**. Tokens you made for
    other servers keep working. If the reset says to use Forget Servers, go to **Organization** and,
    under **Danger**, click **Forget servers**, or run
-   `ployz server forget --confirm <your organization's slug>` where you're signed in. Forget
+   `ployz server forget` where you're signed in and say yes. Forget
    deletes every enrollment token of your organization, so make a new one for each server, with
    `ployz server add --command` or **Add server**.
 3. Add a server again.
@@ -627,6 +627,15 @@ error: Server web-1 needs an upgrade: it doesn't serve ployz.runtime.changes.v1.
 through, and that server runs a Ployz too old to send it. Upgrade that server, or connect through
 one that's already upgraded.
 
+## The CLI says a server no longer serves ployz.runtime.watch.v1
+
+```text
+error: this Server no longer serves ployz.runtime.watch.v1: upgrade your Ployz CLI
+```
+
+Your `ployz` is older than the server it connects through. Upgrade the CLI, then run the command
+again.
+
 ## A server's cluster store was lost
 
 ```text
@@ -670,7 +679,7 @@ server: it keeps its place among your servers until it reboots or you remove it.
 ## A command says a server is down
 
 `ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
-`! web-2 is down. If it's gone: ployz server forget web-2 --confirm dead` for a server the
+`! web-2 is down. If it's gone: ployz server forget web-2` for a server the
 others have stopped hearing from. They leave its rows out and exit 3, because the answer is
 incomplete. With `--json`, the server is listed under `omitted` with `"reason": "down"`. A server
 that is up but didn't answer in time reads `did not answer` and has `"reason": "unanswered"`.
@@ -786,7 +795,7 @@ as a warning of its own and still exits 0, so check its warnings, not only its e
 
 A server that is powered off gets the same line and the same advice to allow UDP 51820, because
 its WireGuard stops answering too. If `web-3` is meant to be off, power it on again, or remove it for
-good with `ployz server forget web-3 --confirm dead`. A server whose `ployz` daemon alone has stopped
+good with `ployz server forget web-3`. A server whose `ployz` daemon alone has stopped
 keeps its WireGuard handshake, so it doesn't get this line.
 
 With a third server, `web-3` can still read `up`: the servers' shared state travels through the

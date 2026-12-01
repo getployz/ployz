@@ -166,7 +166,7 @@ async fn machine_rm_warns_when_replicated_services_are_left_under_replicated() {
             "{stderr}"
         );
 
-        let removed = server(&["--confirm", "machine-2", "machine-2"]);
+        let removed = server(&["--yes", "machine-2"]);
         assert!(
             removed.status.success(),
             "stdout={} stderr={}",

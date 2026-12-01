@@ -78,7 +78,7 @@ export function StatusLine({ status, issues, onIssues, className }: {
 /** A node's chip: anything about Deploys. A Deploy in flight, or what the next Deploy does. */
 export function DeployChip({ chip }: { chip: DeployChipState | null }) {
   if (!chip) return null;
-  if (chip.kind === "deploying") return <Badge variant="info">Deploying <RunningTime from={new Date(chip.since * 1000)} /></Badge>;
+  if (chip.kind === "deploying") return <Badge variant="info">Deploying{chip.since === null ? null : <> <RunningTime from={new Date(chip.since * 1000)} /></>}</Badge>;
   if (chip.kind === "queued") return <Badge variant="secondary">Queued</Badge>;
   return <Badge variant={chip.variant}>{chip.label}</Badge>;
 }

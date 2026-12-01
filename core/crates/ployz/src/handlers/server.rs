@@ -4,10 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use clap::{Arg, ArgAction, ArgMatches, Command, ValueHint};
 
-use crate::cli::{
-    Rerun, base, log_flags, machine_policy_flags, many, positional, switch, value,
-    volume_acceptance,
-};
+use crate::cli::{Rerun, base, log_flags, machine_policy_flags, many, positional, switch, value};
 use crate::env;
 use ployz_core::{
     BuildConcurrencyUpdate, EnvironmentValues, Hint, IngressDoors, InspectRequest,
@@ -786,7 +783,6 @@ pub(super) fn drain_command(command: Command) -> Command {
     base(command, "Stop placing Services on a Server and move its Services' Containers off it")
                 .long_about("Turn off the Server's services role, then move each replicated Service's Containers off it one at a time: a new Container starts on another Server from the same image and serves before the old one stops. No hooks run and no Deployment is recorded. Rerun to act on what remains. Turning the services role back on does not move anything back. Signed in to Cloud without --context or --connect, Cloud runs the drain.")
                 .arg(positional("server", true).help("Server name or ID"))
-                .arg(crate::cli::approval())
 }
 
 pub(super) fn show_command(command: Command) -> Command {
@@ -812,13 +808,9 @@ pub(super) fn list_command(command: Command) -> Command {
 
 pub(super) fn remove_command(command: Command) -> Command {
     base(command, "Remove a Server")
-                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. Type the Server's name with --confirm, or dead for a Server that does not answer within ten seconds, and name each Volume only that Server holds with --accept-volume-loss; a terminal asks instead. Elsewhere it fails with confirmation_required, naming what goes and the exact command to retry. When Cloud manages the Server, Cloud removes it even with --context or --connect.")
-                .arg(value("confirm", None).value_name("SERVER").help("The Server's name, or dead for one that does not answer"))
+                .long_about("Remove a Server: take it out of the Cluster and revoke its keys. Nothing is sent to the Server, so it keeps whatever is on its disk and runs its containers until you stop them. Removing the last Server lets go of the Cluster. It lists the Volumes only that Server holds and asks yes or no; --yes answers it. Without a terminal or --yes it fails with exit 4, naming what goes. When Cloud manages the Server, Cloud removes it even with --context or --connect.")
                 .arg(positional("server", true).help("Server name or ID"))
-                .arg(crate::cli::approval())
-                .arg(
-                    volume_acceptance().help("Accept losing a Volume only this Server holds: repeat once per exact volume name"),
-                )
+                .arg(crate::cli::yes("Remove without asking"))
 }
 
 pub(super) fn set_command(command: Command) -> Command {

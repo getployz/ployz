@@ -127,6 +127,14 @@ impl Ran {
     /// per write: each row's Run is large, and a full Deployment asks after every
     /// Service it ships.
     fn history(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Vec<Self>, RpcError> {
+        let span = crate::trace::under_current(|| {
+            tracing::info_span!(
+                target: crate::trace::TARGET,
+                "history",
+                ployz.rows = tracing::field::Empty,
+            )
+        });
+        let _entered = span.enter();
         let rows = tx.query(
             &format!(
                 "SELECT nodes, run, status FROM config_deployment \
@@ -136,6 +144,7 @@ impl Ran {
             ),
             &[environment.as_str().into()],
         )?;
+        span.record("ployz.rows", rows.len());
         rows.iter()
             .map(|row| {
                 Ok(Self {

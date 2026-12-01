@@ -77,15 +77,8 @@ fn leaf(name: &str, command: &PublishedCommand) -> Command {
     let mut leaf = Command::new(name.to_owned())
         .about(command.about.clone())
         .args(command.args.iter().map(arg));
-    if command.asks() {
-        for (name, arg) in [
-            ("yes", crate::cli::yes("Go ahead without asking")),
-            ("approval", crate::cli::approval()),
-        ] {
-            if !command.args.iter().any(|given| given.name == name) {
-                leaf = leaf.arg(arg);
-            }
-        }
+    if command.asks() && !command.args.iter().any(|given| given.name == "yes") {
+        leaf = leaf.arg(crate::cli::yes("Go ahead without asking"));
     }
     let mut help = Vec::new();
     if !command.examples.is_empty() {
@@ -170,9 +163,7 @@ mod tests {
             let own: Vec<&Arg> = leaf
                 .get_arguments()
                 .filter(|arg| !arg.is_global_set() && arg.get_long() != Some("help"))
-                .filter(|arg| {
-                    !(command.asks() && ["yes", "approval"].contains(&arg.get_id().as_str()))
-                })
+                .filter(|arg| !(command.asks() && arg.get_id() == "yes"))
                 .collect();
             let properties = command
                 .input
