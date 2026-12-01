@@ -1020,6 +1020,50 @@ async fn a_2025_client_s_inline_accept_approves_nothing() {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
+async fn cancelling_a_call_mid_prompt_cancels_the_prompt() {
+    let Held {
+        fake,
+        server,
+        deploy,
+        _home,
+    } = held(1, &["approved"]);
+    let mut client = Client::initialized_at(
+        server,
+        "2025-11-25",
+        json!({ "elicitation": { "url": {} } }),
+    )
+    .await;
+    client
+        .send(&request(
+            2,
+            "tools/call",
+            json!({ "name": "deploy", "arguments": deploy.input }),
+        ))
+        .await;
+    let asked = at_once(client.reply()).await;
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+    client
+        .send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 2 },
+        }))
+        .await;
+    let withdrawn = at_once(async {
+        loop {
+            let frame = client.reply().await;
+            if frame["method"] == "notifications/cancelled" {
+                return frame;
+            }
+        }
+    })
+    .await;
+    assert_eq!(withdrawn["params"]["requestId"], asked["id"], "{withdrawn}");
+    assert_eq!(standing_reads(&fake.requests()), 0);
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
 async fn a_client_that_can_t_open_a_page_gets_today_s_answer() {
     let legacy = held(1, &[]);
     let mut client = Client::initialized(legacy.server, json!({ "elicitation": {} })).await;
@@ -1036,14 +1080,17 @@ async fn a_client_that_can_t_open_a_page_gets_today_s_answer() {
         ))
         .await;
     let form_only = at_once(client.reply()).await;
+    let older = held(1, &[]);
+    let mut client =
+        Client::initialized(older.server, json!({ "elicitation": { "url": {} } })).await;
+    let before_url_mode = at_once(client.call(2, "deploy", older.deploy.input.clone())).await;
     assert_eq!(today["result"]["isError"], true, "{today}");
-    for field in ["isError", "structuredContent", "content"] {
-        assert_eq!(
-            form_only["result"][field], today["result"][field],
-            "{form_only}"
-        );
+    for answer in [&form_only, &before_url_mode] {
+        for field in ["isError", "structuredContent", "content"] {
+            assert_eq!(answer["result"][field], today["result"][field], "{answer}");
+        }
     }
-    for fake in [&legacy.fake, &modern_held.fake] {
+    for fake in [&legacy.fake, &modern_held.fake, &older.fake] {
         let seen = fake.requests();
         wrote_once(&seen);
         assert_eq!(standing_reads(&seen), 0, "{seen:?}");

@@ -16,13 +16,16 @@ use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
 use reqwest::Method;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
-    ElicitRequestParams, ElicitResult, ElicitationAction, Icon, Implementation,
-    InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses,
-    JsonObject, ListToolsResult, PaginatedRequestParams, ProtocolVersion, RequestId,
-    RequestStateCodec, SealOptions, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelledNotification,
+    CancelledNotificationParam, ContentBlock, ElicitRequest, ElicitRequestParams, ElicitResult,
+    ElicitationAction, Icon, Implementation, InitializeRequestParams, InitializeResult,
+    InputRequest, InputRequiredResult, InputResponses, JsonObject, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, RequestId, RequestStateCodec, SealOptions,
+    ServerCapabilities, ServerConfig, ServerRequest, Tool, ToolAnnotations,
 };
-use rmcp::service::{ElicitationMode, RequestContext, RxJsonRpcMessage, TxJsonRpcMessage};
+use rmcp::service::{
+    ElicitationMode, PeerRequestOptions, RequestContext, RxJsonRpcMessage, TxJsonRpcMessage,
+};
 use rmcp::transport::Transport;
 use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
@@ -818,20 +821,39 @@ impl Server {
             Opens::Never => Ok(rendered(result).into()),
             Opens::OnRetry => Ok(self.ask(&waiting, &cloud.credential, tool, &input, result)),
             Opens::Inline => {
-                let asked = context.peer.elicit_url_with_timeout(
-                    approve(tool),
-                    page,
-                    proposal_id.clone(),
-                    Some(until.saturating_duration_since(Instant::now())),
+                let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
+                    meta: None,
+                    message: approve(tool),
+                    url: page.into(),
+                    elicitation_id: proposal_id.clone(),
+                });
+                let options = PeerRequestOptions::with_timeout(
+                    until.saturating_duration_since(Instant::now()),
                 );
-                let _ = raced(context, until, asked).await?;
-                Ok(match standing(&cloud.credential, proposal_id).await {
-                    Some(standing) => {
-                        rendered(ToolResult::held_at(proposal_id, url, Some(&standing)))
+                let sent = context
+                    .peer
+                    .send_cancellable_request(ServerRequest::ElicitRequest(page), options)
+                    .await;
+                if let Ok(handle) = sent {
+                    let (id, peer) = (handle.id.clone(), handle.peer.clone());
+                    tokio::select! {
+                        biased;
+                        _ = handle.await_response() => {}
+                        () = context.ct.cancelled() => {
+                            let _ = peer.send_notification(cancelled(id).into()).await;
+                            return Err(McpError::internal_error("the call was cancelled", None));
+                        }
                     }
-                    None => rendered(result),
                 }
-                .into())
+                Ok(
+                    match raced(context, until, standing(&cloud.credential, proposal_id)).await? {
+                        Raced::Ran(Some(standing)) => {
+                            rendered(ToolResult::held_at(proposal_id, url, Some(&standing)))
+                        }
+                        Raced::Ran(None) | Raced::Overdue => rendered(result),
+                    }
+                    .into(),
+                )
             }
         }
     }
@@ -903,10 +925,11 @@ impl Opens {
         if retries {
             return if url { Self::OnRetry } else { Self::Never };
         }
-        if context
-            .peer
-            .supported_elicitation_modes()
-            .contains(&ElicitationMode::Url)
+        if context.protocol_version() == Some(ProtocolVersion::V_2025_11_25)
+            && context
+                .peer
+                .supported_elicitation_modes()
+                .contains(&ElicitationMode::Url)
         {
             Self::Inline
         } else {
@@ -939,6 +962,13 @@ fn declined(responses: Option<&InputResponses>) -> bool {
         .and_then(|responses| responses.get(APPROVE))
         .and_then(|response| serde_json::from_value::<ElicitResult>(response.clone()).ok())
         .is_some_and(|answer| answer.action != ElicitationAction::Accept)
+}
+
+fn cancelled(id: RequestId) -> CancelledNotification {
+    CancelledNotification::new(CancelledNotificationParam::new(
+        Some(id),
+        Some("the call was cancelled".to_owned()),
+    ))
 }
 
 fn approve(tool: &str) -> String {
