@@ -25,7 +25,7 @@ use crate::network::{
     ChoiceRefused, EndpointChoice, MeshPeer, NetworkError, WIREGUARD_INTERFACE_NAME,
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
     checked_command, choose_endpoint,
-    endpoint_memory::EndpointMemory,
+    endpoint_memory::{self, EndpointMemory},
     path::{MIN_MTU, PathReport, ProbedPeer},
     peers_for, port_held_elsewhere,
 };
@@ -347,18 +347,30 @@ pub(super) fn wireguard_peer(config: &MeshPeer, endpoint: Option<SelectedEndpoin
     peer
 }
 
-pub(super) fn installed_selections_to_persist(
-    peers: &[MeshPeer],
+pub(super) fn rebuild_selections(
+    planned: Vec<MeshPeer>,
+    mut previous: Vec<MeshPeer>,
+    installed: &HashMap<Key, Peer>,
     persisted: &BTreeMap<MachineId, SelectedEndpoint>,
-    untried: &[(MachineId, SelectedEndpoint)],
-) -> Vec<(MachineId, SelectedEndpoint)> {
-    peers
+    now: SystemTime,
+) -> (Vec<MeshPeer>, Vec<(MachineId, SelectedEndpoint)>) {
+    let carried = previous
         .iter()
-        .filter_map(|peer| Some((peer.machine_id, peer.selected()?)))
-        .filter(|selection| {
-            persisted.get(&selection.0) != Some(&selection.1) && !untried.contains(selection)
+        .map(|peer| peer.machine_id)
+        .collect::<BTreeSet<_>>();
+    seed_retained_selections(&planned, &mut previous, installed, now);
+    let (peers, _) = attach_peer_selections(planned, previous, persisted, now);
+    let roamed_while_away = peers
+        .iter()
+        .filter(|peer| !carried.contains(&peer.machine_id))
+        .filter_map(|peer| {
+            let endpoint = SelectedEndpoint(installed.get(&Key::new(peer.public_key.0))?.endpoint?);
+            (peer.selected() == Some(endpoint)
+                && persisted.get(&peer.machine_id) != Some(&endpoint))
+            .then_some((peer.machine_id, endpoint))
         })
-        .collect()
+        .collect();
+    (peers, roamed_while_away)
 }
 
 /// Route `route` over WireGuard. `mtu` caps the packets sent on it below the device MTU;
@@ -602,14 +614,12 @@ impl NetworkPlane {
         };
         let selected = &record.selected_endpoints;
         let now = SystemTime::now();
-        let mut previous = std::mem::take(&mut self.endpoint_peers);
-        seed_retained_selections(&planned, &mut previous, &host.peers, now);
-        let (planned, untried) = attach_peer_selections(planned, previous, selected, now);
+        let previous = std::mem::take(&mut self.endpoint_peers);
+        let (planned, roamed_while_away) =
+            rebuild_selections(planned, previous, &host.peers, selected, now);
         let settled = self.apply_peers(&planned, &set, &record)?;
         self.endpoint_peers = planned;
-        for (peer, endpoint) in
-            installed_selections_to_persist(&self.endpoint_peers, selected, &untried)
-        {
+        for (peer, endpoint) in roamed_while_away {
             memory.remember(peer, endpoint);
         }
         Ok(settled)
@@ -731,6 +741,7 @@ impl NetworkPlane {
         for peer in &mut self.endpoint_peers {
             let key = Key::new(peer.public_key.0);
             let device = host.peers.get(&key);
+            let before = peer.selected();
             let Some(endpoint) = peer.poll(
                 &self.paths,
                 now,
@@ -749,7 +760,9 @@ impl NetworkPlane {
                 );
                 continue;
             }
-            memory.remember(peer.machine_id, endpoint);
+            if before != Some(endpoint) {
+                memory.remember(peer.machine_id, endpoint);
+            }
         }
     }
 
@@ -773,9 +786,13 @@ impl NetworkPlane {
                     }),
                 Err(refused) => Err(refused),
             };
-        if outcome.is_ok() {
-            memory.commit(peer, endpoint).await;
-        }
+        let outcome = match outcome {
+            Ok(()) => memory.commit(peer, endpoint).await.map_err(|error| {
+                endpoint_memory::log(&error);
+                ChoiceRefused::NotSaved
+            }),
+            refused => refused,
+        };
         let _ = applied.send(outcome);
     }
 }

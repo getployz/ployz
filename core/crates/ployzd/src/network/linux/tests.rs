@@ -389,27 +389,66 @@ fn endpoint_at(seed: u8) -> SelectedEndpoint {
     SelectedEndpoint(SocketAddr::from(([198, 51, 100, seed], WIREGUARD_PORT)))
 }
 
+fn device_holding(peers: &[MeshPeer]) -> HashMap<Key, Peer> {
+    peers
+        .iter()
+        .map(|peer| {
+            let installed = wireguard_peer(peer, peer.selected());
+            (installed.public_key.clone(), installed)
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn a_rebuild_adding_new_peers_writes_the_record_zero_times() {
+async fn join_snapshots_before_any_handshake_write_the_record_zero_times() {
     let memory = Memory::new();
     let observer = machine(100, WireGuardPublicKey([100; 32]));
     let joined = (1..=20)
         .map(|seed| machine(seed, WireGuardPublicKey([seed; 32])))
         .collect::<Vec<_>>();
     let persisted = memory.local.record().selected_endpoints.clone();
-    let (peers, untried) = attach_peer_selections(
-        peers_for(&observer.id, &joined),
+    let now = SystemTime::UNIX_EPOCH;
+
+    let (first, roamed) = rebuild_selections(
+        peers_for(&observer.id, joined.get(..10).unwrap()),
         Vec::new(),
+        &HashMap::new(),
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    let device = device_holding(&first);
+    let (second, roamed) = rebuild_selections(
+        peers_for(&observer.id, &joined),
+        first,
+        &device,
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    assert!(second.iter().all(|peer| peer.selected().is_some()));
+
+    assert_eq!(memory.settled_writes().await, 0);
+}
+
+#[test]
+fn a_restart_keeps_an_endpoint_the_device_roamed_to_while_away() {
+    let observer = machine(100, WireGuardPublicKey([100; 32]));
+    let peer = machine(1, WireGuardPublicKey([1; 32]));
+    let planned = peers_for(&observer.id, std::slice::from_ref(&peer));
+    let mut roamed = installed_peer(1);
+    roamed.endpoint = Some(endpoint_at(9).0);
+    let persisted = std::collections::BTreeMap::from([(peer.id, endpoint_at(2))]);
+
+    let (_, kept) = rebuild_selections(
+        planned,
+        Vec::new(),
+        &HashMap::from([(roamed.public_key.clone(), roamed)]),
         &persisted,
         SystemTime::UNIX_EPOCH,
     );
-    assert!(peers.iter().all(|peer| peer.selected().is_some()));
 
-    for (peer, endpoint) in installed_selections_to_persist(&peers, &persisted, &untried) {
-        memory.memory.remember(peer, endpoint);
-    }
-
-    assert_eq!(memory.settled_writes().await, 0);
+    assert_eq!(kept, vec![(peer.id, endpoint_at(9))]);
 }
 
 #[tokio::test]
@@ -424,7 +463,7 @@ async fn a_rotation_writes_once() {
 }
 
 #[tokio::test]
-async fn rapid_picks_during_a_write_end_in_one_more_write_carrying_the_last() {
+async fn picks_during_a_stalled_write_wait_and_end_in_one_write_carrying_the_last() {
     let memory = Memory::new();
     let peer = MachineId::random();
     let release = memory.stall();
@@ -433,6 +472,7 @@ async fn rapid_picks_during_a_write_end_in_one_more_write_carrying_the_last() {
     for seed in 2..12 {
         memory.memory.remember(peer, endpoint_at(seed));
     }
+    assert_eq!(memory.on_disk(peer), None);
     drop(release);
 
     assert_eq!(memory.settled_writes().await, 1);
@@ -443,7 +483,7 @@ async fn rapid_picks_during_a_write_end_in_one_more_write_carrying_the_last() {
 async fn an_unchanged_pick_writes_nothing() {
     let memory = Memory::new();
     let peer = MachineId::random();
-    memory.memory.commit(peer, endpoint_at(2)).await;
+    memory.memory.commit(peer, endpoint_at(2)).await.unwrap();
     memory.writes.take();
 
     memory.memory.remember(peer, endpoint_at(2));
@@ -452,32 +492,34 @@ async fn an_unchanged_pick_writes_nothing() {
 }
 
 #[tokio::test]
-async fn an_operator_choice_is_on_disk_once_commit_returns() {
+async fn an_operator_choice_is_on_disk_once_commit_returns_and_beats_an_older_pick() {
     let memory = Memory::new();
     let peer = MachineId::random();
     let release = memory.stall();
+    memory.memory.remember(peer, endpoint_at(3));
 
-    tokio::join!(memory.memory.commit(peer, endpoint_at(2)), async {
+    let (committed, ()) = tokio::join!(memory.memory.commit(peer, endpoint_at(2)), async {
         drop(release)
     });
+    committed.unwrap();
 
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+    memory.settled_writes().await;
     assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
 }
 
 #[tokio::test]
-async fn a_stalled_record_owner_holds_up_no_pick() {
+async fn an_operator_choice_the_record_cannot_take_is_an_error() {
     let memory = Memory::new();
-    let peer = MachineId::random();
-    let release = memory.stall();
+    memory.local.close().await.unwrap();
 
-    for seed in 2..12 {
-        memory.memory.remember(peer, endpoint_at(seed));
-    }
-    assert_eq!(memory.on_disk(peer), None);
-
-    drop(release);
-    memory.settled_writes().await;
-    assert_eq!(memory.on_disk(peer), Some(endpoint_at(11)));
+    assert!(
+        memory
+            .memory
+            .commit(MachineId::random(), endpoint_at(2))
+            .await
+            .is_err()
+    );
 }
 
 #[test]

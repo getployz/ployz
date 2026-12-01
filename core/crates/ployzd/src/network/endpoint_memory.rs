@@ -41,41 +41,36 @@ impl EndpointMemory {
             .is_ok();
     }
 
-    pub(crate) async fn commit(&self, peer: MachineId, endpoint: SelectedEndpoint) {
+    pub(crate) async fn commit(
+        &self,
+        peer: MachineId,
+        endpoint: SelectedEndpoint,
+    ) -> io::Result<()> {
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .picks
             .remove(&peer);
-        let result = self
-            .local
+        self.local
             .mutate(move |store| store.persist_selected_endpoints([(peer, endpoint)]))
             .await
+            .map_err(io::Error::other)?
             .map_err(io::Error::other)
-            .and_then(|persisted| persisted.map_err(io::Error::other));
-        if let Err(error) = result {
-            log(&error);
-        }
     }
 }
 
 fn write_pending(store: &mut LocalMachineStore, pending: &Mutex<Pending>) {
-    loop {
-        let picks = {
-            let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
-            if pending.picks.is_empty() {
-                pending.queued = false;
-                return;
-            }
-            std::mem::take(&mut pending.picks)
-        };
-        if let Err(error) = store.persist_selected_endpoints(picks) {
-            log(&error);
-        }
+    let picks = {
+        let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.queued = false;
+        std::mem::take(&mut pending.picks)
+    };
+    if let Err(error) = store.persist_selected_endpoints(picks) {
+        log(&error);
     }
 }
 
-fn log(error: &(dyn std::error::Error + 'static)) {
+pub(crate) fn log(error: &(dyn std::error::Error + 'static)) {
     eprintln!(
         "failed to persist observer-local Selected Endpoint: {error}",
         error = ployz_core::error_chain::inline(error),

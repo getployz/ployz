@@ -187,6 +187,8 @@ pub enum ChoiceRefused {
     UnknownPeer(MachineId),
     #[error("WireGuard did not take the endpoint")]
     WireGuard,
+    #[error("this Server could not save the endpoint")]
+    NotSaved,
 }
 
 pub type EndpointChooser = mpsc::Sender<EndpointChoice>;

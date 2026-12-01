@@ -234,7 +234,7 @@ impl MachineService {
             Ok(Err(refused @ ChoiceRefused::UnknownPeer(_))) => {
                 Err(RpcError::caused(RpcErrorCode::NotFound, &refused))
             }
-            Ok(Err(refused @ ChoiceRefused::WireGuard)) => {
+            Ok(Err(refused @ (ChoiceRefused::WireGuard | ChoiceRefused::NotSaved))) => {
                 Err(RpcError::caused(RpcErrorCode::Internal, &refused))
             }
             Err(_) => Err(RpcError::unavailable(
