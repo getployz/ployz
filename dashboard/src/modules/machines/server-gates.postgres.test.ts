@@ -136,6 +136,12 @@ describe("Server management and copy deletion", () => {
     expect([outcome, sent]).toEqual([JSON.stringify({ ok: true, output: { channel: "stable", automatic: false } }), []]);
   });
 
+  it("refuses an owner's agent login Server access, so its reads go through Cloud", async () => {
+    const agent: Caller = { ...caller(ids.admin), role: "owner", credential: { kind: "token", id: "t" }, via: "agent" };
+    const access = await outcomeOf(() => provideServerAccess(agent as never, { checkHolders: false }) as never, ids.admin);
+    expect(JSON.parse(access).refusal.code).toEqual("forbidden");
+  });
+
   it("refuses support Server access and member management, as trunk did", async () => {
     const support: Caller = { ...caller(ids.admin), role: null, support: { variables: true, configs: true, logs: true } };
     const access = await outcomeOf(() => provideServerAccess(support as never, { checkHolders: false }) as never, ids.admin);
