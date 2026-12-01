@@ -222,7 +222,7 @@ where
             return Err(still_lost(error, lost.as_ref().or(silent.as_ref())));
         }
         if error.timed_out() {
-            return Err(lost.map_or(error, RpcError::timed_out_call));
+            return Err(lost.map_or(error.clone(), |lost| still_lost(error, Some(&lost))));
         }
         let closed = crate::connect::on_closed_session(&error);
         // A send that never reached the Machine, or met a closed session, says nothing of
