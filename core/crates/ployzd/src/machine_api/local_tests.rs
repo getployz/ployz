@@ -8,7 +8,7 @@ use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, ForgetRequest,
     MachineId, MachineRelease, MachineRpc, MachineUpgradeAttemptId, MachineVersion, Namespace,
     RequestMachineUpgradeRequest, ResolvedServiceSpec, RpcErrorCode, RpcResponseBody,
-    RuntimeWatchRequest, ServiceId, op,
+    RuntimeChangesRequest, ServiceId, op,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -241,23 +241,64 @@ async fn create_service_container(
 }
 
 #[tokio::test]
-async fn runtime_watch_without_a_cluster_store_is_unavailable() {
+async fn runtime_changes_without_a_cluster_store_is_unavailable() {
     let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-runtime-watch-{}",
+        "ployzd-runtime-changes-{}",
         ployz_core::MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
     let service = MachineService::with_cluster(store, None);
     let error = service
-        .runtime_watch(Request::new(
-            op::RuntimeWatch::into_request(RuntimeWatchRequest {})
+        .runtime_changes(Request::new(
+            op::RuntimeChanges::into_request(RuntimeChangesRequest {})
                 .encode()
                 .unwrap(),
         ))
         .await
         .err()
-        .expect("Watch without a Cluster store must fail");
+        .expect("runtime changes without a Cluster store must fail");
     assert_eq!(error.code(), Code::Unavailable);
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
+/// 0.4 withdrew `ployz.runtime.watch.v1`. The daemon neither advertises it nor serves its
+/// path, so an older caller gets the gRPC status any route a daemon lacks gets, and names
+/// the capability from its own catalog.
+#[tokio::test]
+async fn the_withdrawn_runtime_watch_is_unadvertised_and_refused_as_unimplemented() {
+    use tower::ServiceExt;
+    const WITHDRAWN_PATH: &str = "/ployz.rpc.v1.MachineRpc/RuntimeWatch";
+    const WITHDRAWN: &str = "ployz.runtime.watch.v1";
+    assert!(!ployz_core::served_capabilities().contains(WITHDRAWN));
+    assert_eq!(ployz_core::capability_of(WITHDRAWN_PATH), None);
+
+    let data_dir = std::env::temp_dir().join(format!(
+        "ployzd-withdrawn-watch-{}",
+        ployz_core::MachineId::random()
+    ));
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
+    let socket = crate::machine_api::test_socket::socket_in(&data_dir);
+    let (_client, server) = crate::machine_api::test_socket::served(
+        crate::machine_api::MachineApi::from_local(MachineService::with_cluster(store, None)),
+        &socket,
+    )
+    .await;
+    let request = tonic::codegen::http::Request::builder()
+        .method("POST")
+        .uri(format!("http://machine.invalid{WITHDRAWN_PATH}"))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(tonic::body::Body::empty())
+        .unwrap();
+    let response = crate::machine_api::test_socket::channel_to(&socket)
+        .await
+        .oneshot(request)
+        .await
+        .unwrap();
+    let status = tonic::Status::from_header_map(response.headers()).expect("a gRPC status");
+    assert_eq!(status.code(), Code::Unimplemented);
+    server.abort();
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
@@ -6303,7 +6344,7 @@ mod ensure_container {
         .await;
 
         let reply = client
-            .max_decoding_message_size(ployz_core::RUNTIME_WATCH_MESSAGE_SIZE_LIMIT)
+            .max_decoding_message_size(ployz_core::MACHINE_RPC_MESSAGE_SIZE_LIMIT)
             .ensure_container(Request::new(request))
             .await
             .unwrap()

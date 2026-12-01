@@ -39,7 +39,7 @@ const STREAMS: &[&str] = &[
     op::Build::PATH,
     op::Exec::PATH,
     op::TailLogs::PATH,
-    op::RuntimeWatch::PATH,
+    op::RuntimeChanges::PATH,
 ];
 
 fn machine_id(hex: char) -> MachineId {
@@ -358,9 +358,9 @@ async fn a_stream_opens_where_its_route_goes() {
         .unwrap();
     assert_eq!(pinned.seen(), [at('a', "stream", named('b').as_deref())]);
 
-    // A Runtime Watch is the entry's own, with no target.
+    // Runtime changes are the entry's own, with no target.
     client
-        .open_stream::<op::RuntimeWatch>(None, tokio_stream::once(nothing()))
+        .open_stream::<op::RuntimeChanges>(None, tokio_stream::once(nothing()))
         .await
         .unwrap();
     assert_eq!(pinned.seen(), [at('a', "stream", None)]);

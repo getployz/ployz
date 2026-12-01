@@ -93,8 +93,8 @@ pub use transport::{
     machine_rpc_server::MachineRpcServer,
 };
 
-/// Maximum encoded Runtime Watch message size accepted by Cloud and sent by the daemon.
-pub const RUNTIME_WATCH_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
+/// The largest encoded Machine RPC message a daemon sends and a client accepts.
+pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// The HTTP/2 window each Machine RPC call advertises, at both ends. A keepalive ping
 /// or its answer waits behind a call's unread bytes on a slow link, so one call survives

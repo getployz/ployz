@@ -400,7 +400,7 @@ async fn a_reply_finished_as_shutdown_drains_reaches_the_caller() {
     server.await.unwrap();
 }
 
-/// An open RuntimeWatch never ends on its own, and the drain once waited it out until
+/// An open RuntimeChanges stream never ends on its own, and the drain once waited it out until
 /// the daemon aborted the endpoint unclosed (#3699). Shutdown ends it at once, while a
 /// unary reply standing in for Leave's and a Build stream still finish and drain.
 #[tokio::test(flavor = "multi_thread")]
@@ -457,7 +457,7 @@ async fn shutdown_ends_open_streams_while_replies_and_builds_drain() {
     activate(channel.clone()).await;
     let mut client = MachineRpcClient::new(channel.clone());
     let mut watch = client
-        .runtime_watch(OpaquePayload {
+        .runtime_changes(OpaquePayload {
             json: b"{}".to_vec(),
         })
         .await
@@ -2048,7 +2048,7 @@ impl Service<http::Request<Body>> for ObservedApi {
     }
 }
 
-/// Answers RuntimeWatch with a stream that never ends and Build with one that ends after
+/// Answers RuntimeChanges with a stream that never ends and Build with one that ends after
 /// `build_release`; everything else goes to `api`.
 #[derive(Clone)]
 struct StreamingApi {
@@ -2068,7 +2068,7 @@ impl Service<http::Request<Body>> for StreamingApi {
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
         use futures_util::StreamExt;
         let path = request.uri().path();
-        if path == op::RuntimeWatch::PATH {
+        if path == op::RuntimeChanges::PATH {
             let frames = futures_util::stream::once(async { grpc_message(b"watching") })
                 .chain(futures_util::stream::pending());
             return Box::pin(async move { Ok(grpc_response(frames)) });

@@ -21,18 +21,18 @@ impl LocalMachine {
     /// Entry-local membership and Corrosion's RTT from the admin socket, with the mesh
     /// echo's RTT from `paths`.
     ///
-    /// Returns `None` when the admin socket cannot be read so Watch can keep
-    /// replicated rows.
-    pub(crate) async fn runtime_watch_telemetry(
+    /// Returns `None` when the admin socket cannot be read, so runtime changes keep
+    /// the replicated rows.
+    pub(crate) async fn runtime_telemetry(
         &self,
         paths: &crate::network::PathBook,
-    ) -> Option<RuntimeWatchTelemetry> {
+    ) -> Option<RuntimeTelemetry> {
         let Some(cluster) = &self.cluster else {
             return None;
         };
         let local = self.record();
         let (states, rtts) = read_admin(&cluster.admin).await?;
-        Some(RuntimeWatchTelemetry {
+        Some(RuntimeTelemetry {
             states,
             rtts,
             mesh_rtts: paths.rtts(),
@@ -67,7 +67,7 @@ impl LocalMachine {
         };
         let states = self.membership_states().await?;
         let entry_id = local.id();
-        let telemetry = RuntimeWatchTelemetry {
+        let telemetry = RuntimeTelemetry {
             states,
             selected_endpoints: local.selected_endpoints.clone(),
             rtts: Vec::new(),
@@ -114,7 +114,7 @@ impl LocalMachine {
 /// Projected onto the current replicated Machine snapshot at assemble time.
 /// Missing telemetry is not a delete of the replicated Machine.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct RuntimeWatchTelemetry {
+pub(crate) struct RuntimeTelemetry {
     pub states: MembershipStates,
     pub selected_endpoints: BTreeMap<MachineId, SelectedEndpoint>,
     /// Corrosion's RTT, used for a Machine with no mesh echo RTT.
@@ -123,7 +123,7 @@ pub(crate) struct RuntimeWatchTelemetry {
     pub mesh_rtts: BTreeMap<MachineId, RttStatistics>,
 }
 
-impl RuntimeWatchTelemetry {
+impl RuntimeTelemetry {
     /// Membership, selected endpoints, and RTT for the current replicated Machines.
     pub(crate) fn overlay(
         &self,
@@ -177,7 +177,7 @@ pub(super) async fn machine_rtts(
 
 /// Read membership and RTT from the local admin socket.
 ///
-/// Both reads must succeed; otherwise Watch keeps replicated rows.
+/// Both reads must succeed; otherwise runtime changes keep the replicated rows.
 async fn read_admin(admin: &AdminClient) -> Option<(MembershipStates, Vec<RttObservation>)> {
     let Ok((states, rtts)) = tokio::try_join!(admin.membership(IO_TIMEOUT), admin.member_rtts())
     else {
@@ -260,7 +260,7 @@ mod tests {
             median_ns: 1_500_000,
             population_stddev_ns: 250_000,
         };
-        let observations = RuntimeWatchTelemetry {
+        let observations = RuntimeTelemetry {
             states: BTreeMap::from([(peer.management_address(), MembershipEvidence::Suspect)]),
             selected_endpoints: BTreeMap::from([(entry.id, endpoint)]),
             rtts: vec![RttObservation {
@@ -311,10 +311,10 @@ mod tests {
             median_ns: 1_200_000,
             population_stddev_ns: 100_000,
         };
-        let observations = RuntimeWatchTelemetry {
+        let observations = RuntimeTelemetry {
             rtts: vec![corrosion(&echoed, 0), corrosion(&silent, 7_000_000)],
             mesh_rtts: BTreeMap::from([(echoed.id, mesh.clone())]),
-            ..RuntimeWatchTelemetry::default()
+            ..RuntimeTelemetry::default()
         }
         .overlay(vec![entry.clone(), echoed, silent], &entry.id);
 
@@ -333,7 +333,7 @@ mod tests {
         let entry = machine("edge", ENTRY_ID, 1);
         let peer = machine("peer", PEER_ID, 2);
         let observations =
-            RuntimeWatchTelemetry::default().overlay(vec![entry.clone(), peer], &entry.id);
+            RuntimeTelemetry::default().overlay(vec![entry.clone(), peer], &entry.id);
 
         let [entry_row, peer_row] = observations.as_slice() else {
             panic!("expected entry and peer observations");

@@ -40,13 +40,18 @@ route's capability. It is not a precedent.
 and needs every Service redeployed to log the new way. It withdraws no route,
 and it is not a precedent: the Observe Store stays outside the promise.
 
+**The 0.4 Runtime Watch exception.** 0.4 removes `ployz.runtime.watch.v1`,
+replaced by `ployz.runtime.changes.v1`. A 0.4 daemon no longer advertises it,
+so a client older than the new route gets an unknown-capability refusal naming
+`ployz.runtime.watch.v1`. It is not a precedent.
+
 **The 0.4 sealing floor.** 0.4 drops the mixed-version handling Sealed values
 needed while 0.3.0 to 0.3.4 Machines ran beside newer ones: the CLI's capability
 checks before it sends or builds with one, ployzd's wait for an old Log Store,
 and the recovery probe at founding. Every release from 0.3.5 has what those
 checks looked for. A Machine on 0.3.4 or earlier takes 0.3.5 or later before
-0.4, rather than upgrading straight to it. With the authority exception, it is
-all 0.x withdraws. The next withdrawal waits for a major.
+0.4, rather than upgrading straight to it. With the authority and Runtime Watch
+exceptions, it is all 0.x withdraws. The next withdrawal waits for a major.
 
 **Rules.** Frozen formats only gain optional fields with defaults. Nothing is
 renamed or repurposed, and readers ignore unknown fields. Replicated bodies

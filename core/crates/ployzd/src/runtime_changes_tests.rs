@@ -1,7 +1,7 @@
 //! Tests for the runtime changes producer against the Corrosion stand-in.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -10,9 +10,9 @@ use futures_util::StreamExt;
 use ployz_core::{
     AdvertisedEndpoint, ContainerId, ContainerKind, ContainerObservation,
     ContainerRuntimeObservation, HealthObservation, Heard, Machine, MachineId, MachineName,
-    MachineRuntime, MembershipEvidence, MembershipObservation, Namespace, OpaquePayload,
-    ResolvedServiceSpec, RowKind, RowOp, RuntimeChange, RuntimeRows, ServiceId, ServiceName,
-    WireGuardPublicKey,
+    MachineRuntime, ManagementAddress, MembershipEvidence, MembershipObservation, Namespace,
+    OpaquePayload, ResolvedServiceSpec, RowKind, RowOp, RuntimeChange, RuntimeRows, ServiceId,
+    ServiceName, WireGuardPublicKey,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -23,7 +23,7 @@ use tonic::Status;
 use super::{Producer, RuntimeChangesStream, Sources, serve};
 use crate::{
     corrosion::{MachinesSnapshot, ReplicatedObservations, fake_cluster::FakeCluster},
-    machine::RuntimeWatchTelemetry,
+    machine::RuntimeTelemetry,
 };
 
 const ENTRY_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -110,13 +110,25 @@ fn delete_container(cluster: &FakeCluster, id: &str) {
 /// The sources a test drives: the Machine view, the telemetry sample and its ticks.
 struct Lab {
     machines: watch::Sender<MachinesSnapshot>,
-    sample: Arc<Mutex<Option<RuntimeWatchTelemetry>>>,
+    sample: Arc<Mutex<Option<RuntimeTelemetry>>>,
     ticks: mpsc::UnboundedSender<()>,
+    /// Peers whose daemon misses every probe.
+    silent: Arc<Mutex<BTreeSet<ManagementAddress>>>,
+    /// Every address probed, in order.
+    probed: Arc<Mutex<Vec<ManagementAddress>>>,
     producer: Arc<Producer>,
 }
 
 impl Lab {
     async fn start(cluster: &FakeCluster, machines: Vec<Machine>) -> Self {
+        Self::probing_every(cluster, machines, Duration::from_secs(3600)).await
+    }
+
+    async fn probing_every(
+        cluster: &FakeCluster,
+        machines: Vec<Machine>,
+        probe_interval: Duration,
+    ) -> Self {
         let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ReplicatedObservations {
             observations: machines,
             incomplete_ids: Vec::new(),
@@ -124,6 +136,9 @@ impl Lab {
         let sample = Arc::new(Mutex::new(None));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
+        let silent: Arc<Mutex<BTreeSet<ManagementAddress>>> = Arc::default();
+        let probed: Arc<Mutex<Vec<ManagementAddress>>> = Arc::default();
+        let (silenced, probes) = (silent.clone(), probed.clone());
         let producer = Producer::start(
             Sources {
                 entry: MachineId::parse(ENTRY_ID).unwrap(),
@@ -134,8 +149,12 @@ impl Lab {
                     async move { sampled }
                 },
                 ticks: UnboundedReceiverStream::new(ticks_rx),
-                probe_interval: Duration::from_secs(3600),
-                answers: |_| async { true },
+                probe_interval,
+                answers: move |address| {
+                    probes.lock().unwrap().push(address);
+                    let answers = !silenced.lock().unwrap().contains(&address);
+                    async move { answers }
+                },
             },
             CancellationToken::new(),
         )
@@ -145,7 +164,18 @@ impl Lab {
             machines: machines_tx,
             sample,
             ticks,
+            silent,
+            probed,
             producer,
+        }
+    }
+
+    fn silence(&self, machine: &Machine, silent: bool) {
+        let mut set = self.silent.lock().unwrap();
+        if silent {
+            set.insert(machine.management_address());
+        } else {
+            set.remove(&machine.management_address());
         }
     }
 
@@ -157,7 +187,7 @@ impl Lab {
         }
     }
 
-    fn set_sample(&self, telemetry: RuntimeWatchTelemetry) {
+    fn set_sample(&self, telemetry: RuntimeTelemetry) {
         *self.sample.lock().unwrap() = Some(telemetry);
         self.ticks.send(()).unwrap();
     }
@@ -316,12 +346,12 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
     let peer = machine("peer", PEER_ID, 2);
     let other = machine("other", "abcdefabcdefabcdefabcdefabcdefab", 3);
     let lab = Lab::start(&cluster, vec![entry, peer.clone(), other.clone()]).await;
-    let states = |peer_state, other_state| RuntimeWatchTelemetry {
+    let states = |peer_state, other_state| RuntimeTelemetry {
         states: BTreeMap::from([
             (peer.management_address(), peer_state),
             (other.management_address(), other_state),
         ]),
-        ..RuntimeWatchTelemetry::default()
+        ..RuntimeTelemetry::default()
     };
     lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up));
     let mut reader = lab.open();
@@ -408,6 +438,115 @@ async fn an_incomplete_row_is_never_a_delete() {
     let mut late = lab.open();
     late.snapshot().await;
     assert_eq!(late.rows.view(), reader.rows.view());
+}
+
+fn heard(rows: &RuntimeRows, id: MachineId) -> Option<Heard> {
+    rows.view()
+        .machines()
+        .find(|row| row.machine.id == id)
+        .and_then(|row| row.heard)
+}
+
+fn membership_of(peers: &[(&Machine, MembershipEvidence)]) -> RuntimeTelemetry {
+    RuntimeTelemetry {
+        states: peers
+            .iter()
+            .map(|(machine, evidence)| (machine.management_address(), evidence.clone()))
+            .collect(),
+        ..RuntimeTelemetry::default()
+    }
+}
+
+#[tokio::test]
+async fn without_an_admin_sample_the_entry_is_up_and_every_peer_unknown() {
+    let cluster = FakeCluster::start();
+    let entry = machine("edge", ENTRY_ID, 1);
+    let peer = machine("peer", PEER_ID, 2);
+    let lab = Lab::start(&cluster, vec![entry.clone(), peer.clone()]).await;
+    let mut reader = lab.open();
+    reader.snapshot().await;
+    let membership = |id| {
+        reader
+            .rows
+            .view()
+            .machines()
+            .find(|row| row.machine.id == id)
+            .map(|row| row.membership.clone())
+    };
+    assert_eq!(membership(entry.id), Some(MembershipObservation::Up));
+    assert_eq!(membership(peer.id), Some(MembershipObservation::Unknown));
+    assert_eq!(heard(&reader.rows, entry.id), Some(Heard::Answered));
+    assert_eq!(heard(&reader.rows, peer.id), None, "never probed");
+}
+
+#[tokio::test]
+async fn a_peer_whose_daemon_stops_answering_is_heard_unanswered_until_it_answers() {
+    let cluster = FakeCluster::start();
+    let entry = machine("edge", ENTRY_ID, 1);
+    let peer = machine("peer", PEER_ID, 2);
+    let lab = Lab::probing_every(
+        &cluster,
+        vec![entry.clone(), peer.clone()],
+        Duration::from_millis(20),
+    )
+    .await;
+    lab.set_sample(membership_of(&[(&peer, MembershipEvidence::Up)]));
+    let mut reader = lab.open();
+    reader.snapshot().await;
+    reader
+        .until(|rows| heard(rows, peer.id) == Some(Heard::Answered))
+        .await;
+
+    lab.silence(&peer, true);
+    reader
+        .until(|rows| heard(rows, peer.id) == Some(Heard::Unanswered))
+        .await;
+    assert!(
+        reader.rows.view().machines().any(|row| {
+            row.machine.id == peer.id && row.membership == MembershipObservation::Up
+        }),
+        "membership stays as gossip reports it"
+    );
+    assert_eq!(heard(&reader.rows, entry.id), Some(Heard::Answered));
+
+    lab.silence(&peer, false);
+    reader
+        .until(|rows| heard(rows, peer.id) == Some(Heard::Answered))
+        .await;
+}
+
+#[tokio::test]
+async fn a_peer_whose_membership_reads_down_is_never_probed() {
+    let cluster = FakeCluster::start();
+    let entry = machine("edge", ENTRY_ID, 1);
+    let up = machine("peer", PEER_ID, 2);
+    let down = machine("other", "abcdefabcdefabcdefabcdefabcdefab", 3);
+    let lab = Lab::probing_every(
+        &cluster,
+        vec![entry, up.clone(), down.clone()],
+        Duration::from_millis(20),
+    )
+    .await;
+    lab.silence(&up, true);
+    lab.silence(&down, true);
+    lab.set_sample(membership_of(&[
+        (&up, MembershipEvidence::Up),
+        (&down, MembershipEvidence::Down),
+    ]));
+    let mut reader = lab.open();
+    reader.snapshot().await;
+    // Two missed probes in a row name the peer that invites RPC.
+    reader
+        .until(|rows| heard(rows, up.id) == Some(Heard::Unanswered))
+        .await;
+    assert_eq!(heard(&reader.rows, down.id), None);
+    assert!(
+        !lab.probed
+            .lock()
+            .unwrap()
+            .contains(&down.management_address()),
+        "a Machine that doesn't invite RPC is never probed"
+    );
 }
 
 #[tokio::test]
