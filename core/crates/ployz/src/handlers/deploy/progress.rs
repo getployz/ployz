@@ -2979,6 +2979,35 @@ mod tests {
     }
 
     #[test]
+    fn a_running_service_names_the_server_it_waits_on() {
+        let mut view = pulling_view("running", "pending", "missing");
+        view.nodes = serde_json::from_value(json!([
+            {"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "pending", "rows": [
+                {"machine_id": "a".repeat(32), "server": "edge", "state": "running", "phase": "creating_container", "serving": false,
+                 "wait": {"step": "creating", "slow_disk": true}}
+            ]}
+        ]))
+        .unwrap();
+        let waiting = frame(&view).rows.into_iter().find_map(|row| {
+            if let Subject::Service(graph) = row.subject {
+                graph.waiting
+            } else {
+                None
+            }
+        });
+        assert_eq!(
+            waiting,
+            Some((
+                "edge".to_owned(),
+                ployz_core::deploy_progress::RowWait {
+                    step: ployz_core::ServerStep::Creating,
+                    slow_disk: true,
+                }
+            ))
+        );
+    }
+
+    #[test]
     fn a_service_whose_servers_pull_its_image_says_so() {
         assert_eq!(
             details(&pulling_view("pending", "pending", "missing")),

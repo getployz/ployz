@@ -503,8 +503,8 @@ impl Row<'_> {
         self.progress.set_running(self.index, phase);
     }
 
-    pub(super) async fn showing<T>(self, call: impl Future<Output = T>) -> T {
-        self.progress.showing(&[self.index], call).await
+    pub(super) fn showing<T>(self, call: impl Future<Output = T>) -> impl Future<Output = T> {
+        self.progress.showing(vec![self.index], call)
     }
 }
 

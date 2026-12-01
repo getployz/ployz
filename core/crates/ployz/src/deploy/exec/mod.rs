@@ -1036,7 +1036,7 @@ impl Pull<'_> {
         }
         let pulled = progress
             .showing(
-                &rows,
+                rows.clone(),
                 client.ensure_image(
                     &self.machine,
                     self.spec,

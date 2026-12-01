@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use ployz_core::{
     ContainerId, DeployWarning, InPlaceChange, MachineId, MachineName, ObservationKind,
-    QualifiedService,
+    QualifiedService, ServerStep,
 };
 use ployz_store::{DeploymentId, RowPhase};
 use unicode_segmentation::UnicodeSegmentation;
@@ -128,6 +128,9 @@ impl GraphService {
     fn word(&self, state: &State) -> String {
         let word = self.counted(state);
         match (&self.waiting, state) {
+            (Some((server, wait)), State::Running(_)) if wait.step == ServerStep::Queued => {
+                format!("{word} · queued on {server}")
+            }
             (Some((server, wait)), State::Running(_)) => {
                 let disk = if wait.slow_disk { " (slow disk)" } else { "" };
                 format!("{word} · waiting on {server}{disk} · {}", wait.step.doing())

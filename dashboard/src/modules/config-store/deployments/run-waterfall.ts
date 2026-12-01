@@ -2,7 +2,7 @@ import type { DeploymentView, DeployWarning, ServerRow } from "@ployz/sdk";
 import {
   deploymentWarningText, heldBack, nodeApplied, nodeStatusLabels, outcomeReason, runtimeName, shownNodeStatus, waitingServices, warnedService,
 } from "#/modules/config-store/store-deployments";
-import { rowLabel, waitLabel, type RunGraph, type RunNode } from "./run-graph";
+import { rowLabel, type RunGraph, type RunNode } from "./run-graph";
 
 /** Where a row sorts: what needs a look first, then what runs, waits, finished, and what never ran. */
 export type RunGroup = "problems" | "running" | "queued" | "done" | "other";
@@ -162,8 +162,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     const status = node.type === "build" ? undefined : node.type === "untargeted" ? node.status : shownNodeStatus(node.node);
     const running = nodeRows(node).find((row) => row.state === "running");
     const done = nodeRows(node);
-    const label = running?.state === "running" && running.wait && live ? waitLabel(running.wait, running.server)
-      : running && live ? `${rowLabel(running)} on ${running.server}`
+    const label = running && live ? `${rowLabel(running)} on ${running.server}`
       : live && finishing(node) ? `Done on ${done.length === 1 ? done[0]?.server : `${done.length} Servers`}, finishing up`
       : node.light === "failed" ? (failure(node) ?? "Failed")
       : status && nodeApplied(status) ? (timing?.finished != null ? `Done in ${formatRunSpan(timing.finished - timing.started)}` : nodeStatusLabels[status])

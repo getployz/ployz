@@ -136,6 +136,11 @@ async fn an_update_row_is_updating_from_its_first_frame() {
         [
             OperationStatus::Pending,
             OperationStatus::Running {
+                phase: OperationPhase::PullingImage,
+                work: None,
+            },
+            OperationStatus::Pending,
+            OperationStatus::Running {
                 phase: OperationPhase::UpdatingContainer,
                 work: None,
             },

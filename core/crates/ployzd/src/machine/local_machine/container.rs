@@ -1642,7 +1642,7 @@ impl LocalMachine {
                 if !oom_killed {
                     return Err(ployz_core::RpcError::new(
                         ployz_core::RpcErrorCode::Unavailable,
-                        "Docker stopped answering while health was read",
+                        "Docker stopped answering health checks",
                     )
                     .stalled_call(Some(ployz_core::ServerStep::Settling))
                     .into());

@@ -55,10 +55,8 @@ const serverStepLabels = {
   preparing_volumes: "preparing volumes", unrecognized: "working",
 } satisfies Record<ServerStep, string>;
 
-export function waitLabel(wait: RowWait, server?: string): string {
-  const on = server ? ` on ${server}` : "";
-  return `Waiting${on}${wait.slow_disk ? " (slow disk)" : ""} · ${serverStepLabels[wait.step]}`;
-}
+const waitLabel = (wait: RowWait) =>
+  wait.step === "queued" ? "Queued" : `Waiting${wait.slow_disk ? " (slow disk)" : ""} · ${serverStepLabels[wait.step]}`;
 
 export const failedAtLabels = {
   build: "build", pull: "pull", create: "create", start: "start", health: "health check", hook: "hook", stop: "stop", remove: "remove",
