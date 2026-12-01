@@ -400,8 +400,20 @@ pub(super) async fn remove_container<C: MachineOperations>(
                     return Err(machine_error(MachineAction::RemoveContainer, error).into());
                 }
             }
+            match cleanup::send_out_listed(client, &copy, cancellation).await {
+                Ok(None) => {
+                    let out = cleanup::Copy {
+                        rotation: CopyRotation::Out,
+                        ..copy.clone()
+                    };
+                    cleanup::retire(client, &out, empty, anonymous_volumes, cancellation).await
+                }
+                Ok(Some(refusal)) => Ok(cleanup::Rotated::Refused(refusal)),
+                Err(error) => Err(error),
+            }
+        } else {
+            cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
         }
-        cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
     };
     match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => {

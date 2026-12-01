@@ -474,6 +474,37 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
     Ok(None)
 }
 
+/// [`send_out`] after the owner was seen to read every proxy listing the new copies. Its
+/// LastIn check also needs each new copy's own In row, which reaches the owner's store
+/// apart from the acks, so a LastIn refusal is asked again every [`ACK_POLL`] within
+/// [`ACK_WAIT`].
+pub(crate) async fn send_out_listed<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    cancellation: &CancellationToken,
+) -> Result<Option<ContainerRefusal>, RpcError> {
+    let deadline = Instant::now() + ACK_WAIT;
+    loop {
+        let asked = Instant::now();
+        let refusal = send_out(client, copy, EmptyPolicy::RequireOtherIn).await?;
+        let Some(refusal) = refusal else {
+            return Ok(None);
+        };
+        if refusal.reason != ContainerRefusalReason::LastIn
+            || Instant::now().max(asked + ACK_POLL) >= deadline
+        {
+            return Ok(Some(refusal));
+        }
+        tokio::select! {
+            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+            () = cancellation.cancelled() => return Ok(Some(refusal)),
+        }
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            return Ok(Some(refusal));
+        }
+    }
+}
+
 pub(crate) async fn retire<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,

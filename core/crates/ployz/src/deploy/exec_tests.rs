@@ -312,6 +312,9 @@ struct Scripted {
     /// This Machine's view of every ack row shows the routes from before the
     /// run for this many of its reads; its owner checks LastIn on that view.
     lagging: Mutex<BTreeMap<MachineId, usize>>,
+    /// This Machine's store lists the new copies' acks but not yet their In rows, so
+    /// its owner refuses this many Outs (LastIn) after its route reads show them acked.
+    rowless: Mutex<BTreeMap<MachineId, usize>>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
     /// Once this move is applied, every route read fails.
@@ -378,6 +381,7 @@ impl Scripted {
             withheld: BTreeMap::new(),
             lingering: Mutex::new(BTreeMap::new()),
             lagging: Mutex::new(BTreeMap::new()),
+            rowless: Mutex::new(BTreeMap::new()),
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
@@ -872,7 +876,15 @@ impl Scripted {
                     .values()
                     .all(|route| route.as_ref().is_some_and(|route| route.contains(sibling)))
             });
-            if !acked {
+            let rowless = self
+                .rowless
+                .lock()
+                .unwrap()
+                .get_mut(machine_id)
+                .filter(|outs| **outs > 0)
+                .map(|outs| *outs -= 1)
+                .is_some();
+            if !acked || rowless {
                 return Decision::Refused(refusal(
                     ContainerRefusalReason::LastIn,
                     "no other In copy is acked by every live proxy",
