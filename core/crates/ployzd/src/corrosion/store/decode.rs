@@ -46,10 +46,13 @@ pub(super) fn decode_container(
     machine_id: &str,
     encoded: &str,
 ) -> Result<Option<ContainerObservation>, Error> {
-    if machine_id.is_empty() {
+    let observation: Option<ContainerObservation> = decode_json_document(encoded)?;
+    if let Some(observation) = &observation
+        && observation.container_id == *id
+        && machine_id.is_empty()
+    {
         return Ok(None);
     }
-    let observation: Option<ContainerObservation> = decode_json_document(encoded)?;
     if let Some(observation) = &observation
         && (observation.container_id != *id || observation.machine_id.as_str() != machine_id)
     {

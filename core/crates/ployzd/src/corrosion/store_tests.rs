@@ -1661,6 +1661,7 @@ async fn container_reads_reject_row_identity_and_owner_mismatches() {
     for (id, owner) in [
         ("b".repeat(64), machine.to_string()),
         (container.container_id.to_string(), "b".repeat(32)),
+        ("b".repeat(64), String::new()),
     ] {
         let db = corrosion_db();
         db.execute(
