@@ -67,14 +67,24 @@ pub(super) fn attention(
                             observe(&client, machines.clone(), namespace, rolling_out),
                             client.observe_docker_disks(&machines),
                         );
-                        Ok(Some((observed?, disks)))
+                        Ok(Some(Some((observed?, disks))))
                     }
-                    Some(Reach::Ask(_)) | None => Ok(None),
+                    Some(Reach::Ask(_)) => Ok(Some(None)),
+                    None => Ok(None),
                 }
             })
         });
     match observed {
-        Ok(Some((observed, disks))) => {
+        Ok(Some(None)) => {
+            crate::ui::warn(
+                "This login reads through Ployz Cloud, so ployz status didn't check your servers.",
+            );
+            ServerCheck {
+                attention: Vec::new(),
+                partial: true,
+            }
+        }
+        Ok(Some(Some((observed, disks)))) => {
             let full = disk_attention(&observed.machines, &disks);
             let check = judge(
                 observed,

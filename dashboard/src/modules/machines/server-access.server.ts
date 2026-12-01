@@ -435,6 +435,7 @@ const authorizedBy = (userId: SQLWrapper | string, organizationId: SQLWrapper | 
     or (${credentialKind}::text = 'token' and exists (select 1 from ${organizationToken}
       where ${organizationToken.id} = ${credentialId}
         and ${organizationToken.organizationId} = ${organizationId}
+        and ${organizationToken.kind} <> 'agent'
         and ${organizationToken.expiresAt} > ${now}))))`;
 const stillAuthorized = authorizedBy(serverAccess.userId, serverAccess.organizationId, serverAccess.credentialKind, serverAccess.credentialId);
 

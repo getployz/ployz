@@ -119,8 +119,17 @@ pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), 
             .named
             .iter()
             .map(|named| {
-                let name = ServiceName::parse(named.as_str())
-                    .map_err(|refused| Error::usage(refused.to_string()))?;
+                let name = match QualifiedService::parse(named.as_str()) {
+                    Ok(qualified) if qualified.namespace == scoped.namespace => qualified.name,
+                    Ok(qualified) => {
+                        return Err(Error::usage(format!(
+                            "{named} is in {}, and Cloud reads {} only. Add --project and --env for it.",
+                            qualified.namespace, scoped.namespace
+                        )));
+                    }
+                    Err(_) => ServiceName::parse(named.as_str())
+                        .map_err(|refused| Error::usage(refused.to_string()))?,
+                };
                 let runtime = scoped.services.get(&name).cloned().unwrap_or(name.clone());
                 Ok((name, runtime))
             })
