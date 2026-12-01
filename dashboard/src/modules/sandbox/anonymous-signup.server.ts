@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { BASE32 } from "#/lib/base32";
 import { claimSecretFor, claimUrlForSecret, hashClaimSecret } from "#/modules/sandbox/claim-required.server";
-import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
+import { mintKeyUnchecked } from "#/modules/identity/organization-token.server";
 import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { Database } from "#/server/database.server";
@@ -45,7 +45,7 @@ export const signUpAnonymous = Effect.fn("Identity.signUpAnonymous")(function* (
       exhausted: new Conflict({ message: "Could not allocate an anonymous organization slug." }),
     });
     yield* drizzle.insert(member).values({ userId: created.id, organizationId: sandbox.id, role: "owner" });
-    const token = yield* mintOrganizationTokenUnchecked({
+    const minted = yield* mintKeyUnchecked({
       organizationId: sandbox.id,
       userId: created.id,
       name: ANONYMOUS_ORGANIZATION_NAME,
@@ -55,8 +55,8 @@ export const signUpAnonymous = Effect.fn("Identity.signUpAnonymous")(function* (
     return {
       userId: created.id,
       organization: sandbox,
-      token: token.secret,
-      expiresAt: token.expiresAt,
+      key: minted.key,
+      expiresAt: minted.expiresAt,
       claimUrl: yield* claimUrlForSecret(claimSecret),
     };
   }));

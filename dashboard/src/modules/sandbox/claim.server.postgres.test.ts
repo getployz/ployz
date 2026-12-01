@@ -10,6 +10,7 @@ import { readStore } from "#/modules/config-store/config-store.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { githubInstallation, organizationGithubInstallation } from "#/modules/github/tables";
 import { signUpAnonymous } from "#/modules/sandbox/anonymous-signup.server";
+import { keyToken } from "#/modules/identity/organization-token.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { type ClaimedAction, claimUrlFor, hashClaimSecret, isAnonymousOrganization, requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { bindClaimSignInOrganization } from "#/modules/sandbox/claim-sign-in.server";
@@ -36,7 +37,7 @@ const inCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* 
 const sandbox = Effect.fn(function* () {
   const signup = yield* signUpAnonymous();
   const secret = new URL(signup.claimUrl).pathname.split("/").at(-1) ?? "";
-  return { ...signup, secret };
+  return { ...signup, secret, token: keyToken(Buffer.from(signup.key, "hex")) };
 });
 
 /** A person who just signed in with GitHub: a user, the Organization sign-in made for them, and a session in it. */

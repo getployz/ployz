@@ -20,7 +20,7 @@ import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/conf
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { type Access, requireAccess, SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
-import type { Caller } from "#/modules/identity/actor";
+import { type Caller, READ_GRANT, type TokenGrant } from "#/modules/identity/actor";
 import { organizationSupportAccess } from "#/modules/support-access/tables";
 import { permissionsOf } from "#/modules/organization/permissions";
 import * as ids from "#/test/ids";
@@ -30,8 +30,7 @@ import { runStoreDeployment } from "#/modules/config-store/store-deployment.serv
 import { uploadChunk } from "#/modules/config-store/tables";
 import { extractUpload, receiveUpload, releaseUploads, UPLOAD_LIMIT, uploadOwner } from "#/modules/config-store/upload.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { createOrganizationToken, knownEnvironment, mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
-import type { TokenGrant } from "#/modules/identity/token-grant";
+import { ciEnvironment, createOrganizationToken, hashOrganizationTokenSecret, mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { githubInstallation, githubRepositoryCache, organizationGithubInstallation } from "#/modules/github/tables";
 import { session as sessionTable, user } from "#/modules/identity/tables";
@@ -426,21 +425,20 @@ it.live(
 );
 
 it.live(
-  "only an owner or admin makes a Deploy token for a Protected Environment",
+  "only an owner or admin makes a CI key for a Protected Environment",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
         const { session, bob, organizationId, slug, role } = yield* protectedShop();
         yield* activeIn(bob.userId, organizationId, slug);
-        const production = { preset: "deploy", environment: "production" } as const;
         const minted = (session: string) => Effect.gen(function* () {
-          const exit = yield* Effect.exit(knownEnvironment(yield* resolveCaller(signedIn(session)), production));
+          const exit = yield* Effect.exit(ciEnvironment(yield* resolveCaller(signedIn(session)), ENVIRONMENT));
           return Exit.isSuccess(exit) ? "minted" : Cause.squash(exit.cause);
         });
 
         assert.deepInclude(yield* minted(bob.session), {
-          _tag: "Validation", message: "shop/production is Protected; only an owner or admin can make a Deploy token for it.",
+          _tag: "Validation", message: "shop/production is Protected; only an owner or admin can make a CI key for it.",
         });
         assert.strictEqual(yield* minted(session), "minted");
         yield* role("admin");
@@ -1716,8 +1714,9 @@ it.live(
         const alice = yield* signUp("alice");
         yield* enrollStoreServer((yield* resolveCaller(signedIn(alice))).organization.id);
         yield* request("write", alice, shop);
-        const { secret } = yield* createOrganizationToken(yield* resolveCaller(signedIn(alice)), {
-          name: "reader", expiresInDays: 1, preset: { preset: "read" },
+        const reader = yield* resolveCaller(signedIn(alice));
+        const { secret } = yield* mintOrganizationTokenUnchecked({
+          organizationId: reader.organization.id, userId: reader.userId, name: "reader", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000), grant: READ_GRANT,
         });
         const deploymentId = "00000000-0000-4000-8000-000000000204";
         const refused = yield* upload(deploymentId, secret, yield* sourceArchive);
@@ -1780,11 +1779,10 @@ it.live(
           assert.strictEqual((yield* request("write", alice, { command: "create_service", id: crypto.randomUUID(), environment, name: "web", image: "nginx:1" })).status, 200);
         }
         const caller = yield* resolveCaller(signedIn(alice));
-        const ambiguous = yield* Effect.flip(knownEnvironment(caller, { preset: "deploy", environment: "staging" }));
-        expect(ambiguous.message).toBe("Several Projects have an Environment named staging; pass `--project` to pick one.");
-        const { preset, place } = yield* knownEnvironment(caller, { preset: "deploy", environment: "staging", project: "shop" });
-        assert.deepStrictEqual(preset, { preset: "deploy", environmentId: "00000000-0000-4000-8000-000000000004" });
-        const { secret, scope } = yield* createOrganizationToken(caller, { name: "ci", expiresInDays: 1, preset, place });
+        const environment = yield* ciEnvironment(caller, "00000000-0000-4000-8000-000000000004");
+        assert.deepStrictEqual(environment, { id: "00000000-0000-4000-8000-000000000004", place: "shop/staging" });
+        const secret = `ployz_${crypto.randomUUID()}`;
+        const { scope } = yield* createOrganizationToken(caller, { name: "ci", expiresInDays: 1, kind: "cli", secretHash: hashOrganizationTokenSecret(secret), environment });
         assert.strictEqual(scope, "Deploy shop/staging");
         const blogBefore = (yield* request("read", alice, { query: "environment", environment: blogStaging, path: "web.replicas", all: false })).json;
         const elsewhere = yield* request("write", secret, { command: "edit", environment: blogStaging, expect: null, changes: [{ op: "set", path: "web.replicas", value: "3" }] });

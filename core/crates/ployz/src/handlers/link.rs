@@ -147,7 +147,7 @@ pub(super) fn record_unless_linked(
 /// Who commands act as.
 #[derive(Serialize)]
 pub(super) struct Identity {
-    /// `device` (a signed-in device), `token` (`PLOYZ_TOKEN`), or `local` (hidden test mode).
+    /// `device` (a signed-in device), `token` (`PLOYZ_KEY`), or `local` (hidden test mode).
     pub(super) credential: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cloud: Option<String>,

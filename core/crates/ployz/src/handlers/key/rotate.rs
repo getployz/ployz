@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
 use ployz_core::authority::{
-    Approver, KeyChange, KeyKind, KeyMember, PayloadDigest, Prior, ServiceVersion, Signed,
-    SignerKey, SigningPublicKey, Timestamp, TrustedGrant, TrustedKeys,
+    Approver, GrantKind, KeyChange, KeyKind, KeyMember, KeyPlaces, PayloadDigest, Prior,
+    ServiceVersion, Signed, SignerKey, SigningPublicKey, Timestamp, TrustedGrant, TrustedKeys,
 };
 use ployz_core::{DeviceCode, DeviceKey, MachineId, Namespace, Retired, ServiceName};
 use ployz_store::{
@@ -136,6 +136,13 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
             });
         }
     }
+    if old.grant.grant.kind == GrantKind::Ci {
+        let places = match &old.grant.grant.scope.places {
+            KeyPlaces::Only(places) => places.iter().map(|place| place.environment).collect(),
+            KeyPlaces::Unscoped => Vec::new(),
+        };
+        super::register(leaf, &seed, old.grant.grant.name.as_ref(), &places)?;
+    }
     ui::stream(format_args!("PLOYZ_KEY={}", hex::encode(seed)));
     ui::note("Replace the old PLOYZ_KEY with this one where the key deploys from.");
     let resigner = DeviceSigning::from_seed(&seed);
@@ -222,8 +229,10 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
         deployments,
         removed: super::answered(&now.reach, removed),
     };
+    let mut revoked = Some(Vec::new());
     if gaps.is_complete() {
         forget_pending(&pending)?;
+        revoked = runtime.block_on(super::revoke_ci_tokens(leaf, code));
     }
     ui::finish_fanout("rotated", &rotated, &gaps, || {
         ui::stream(format_args!("Rotated key {code} to {}.", rotated.new));
@@ -237,7 +246,8 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
                 "The old key still works on those servers. Run ployz key rm {code} once they answer."
             ));
         }
-    })
+    })?;
+    revoked.map(drop).ok_or_else(Error::partial)
 }
 
 /// A rotation that left the old key trusted, since a deploy under it kept landing.

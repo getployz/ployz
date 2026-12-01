@@ -80,7 +80,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
 ///
-/// A CI or agent key in `PLOYZ_KEY` always signs, with no person to ask, only an edit of
+/// An Agent sandbox's key in `PLOYZ_KEY`, which Cloud hears as an agent, signs nothing: no
+/// Server trusts it, and Cloud takes its Deploy as any keyless caller's. Any other CI or
+/// agent key always signs, with no person to ask, only an edit of
 /// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
 /// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
 /// `--yes`, which is their yes given up front.
@@ -108,6 +110,9 @@ pub(in crate::handlers) fn sign(
         deployment: None,
     };
     if let Some(key) = silent::key(matches)? {
+        if !crate::agent_login::acting() && store.heard_as_agent()? {
+            return Ok(None);
+        }
         silent::refuse_forget(matches)?;
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;

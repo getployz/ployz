@@ -18,7 +18,7 @@ async fn a_server_whose_daemon_predates_kept_volumes_says_it_needs_an_upgrade() 
         async move {
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
-                .env_remove("PLOYZ_TOKEN")
+                .env_remove("PLOYZ_KEY")
                 .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
                 .args(["--ployz-config", config.to_str().unwrap(), "--json"])
                 .args(args)
@@ -67,7 +67,7 @@ async fn a_prune_age_that_is_empty_zero_or_past_the_calendar_deletes_nothing() {
     ] {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
             .arg("--why=test")
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
             .args(["--ployz-config", config.to_str().unwrap(), "--json"])
             .args(["server", "volumes", "two", "prune", age, "--yes"])

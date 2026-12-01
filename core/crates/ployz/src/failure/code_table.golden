@@ -140,15 +140,15 @@ login/expired | unauthenticated | {"next":"ployz login"}
 login/denied | unauthenticated | {"next":"ployz login"}
 login/ended | unauthenticated | {"next":"ployz login"}
 login/awaiting-approval | unauthenticated | {"next":"ployz login --wait"}
-login/token-refused | unauthenticated | {"next":"unset PLOYZ_TOKEN && ployz login"}
+login/token-refused | unauthenticated | {"next":"unset PLOYZ_KEY && ployz login"}
 login/agent-token-refused | unauthenticated | null
 login/no-agent-login | unauthenticated | null
 login/token-malformed | unauthenticated | null
+login/legacy-token | unauthenticated | null
 login/not-member | unauthenticated | {"next":"ployz logout"}
 login/token-bound | invalid_argument | null
 login/unknown-organization | not_found | {"next":"ployz org ls"}
-login/unknown-credential | not_found | {"next":"ployz token ls"}
-login/ambiguous-credential | ambiguous | {"next":"ployz token ls"}
+login/unknown-credential | not_found | null
 enroll/json | internal | null
 enroll/status-403 | forbidden | null
 enroll/status-500 | unavailable | null

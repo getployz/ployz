@@ -723,8 +723,8 @@ you free space.`, and `ployz server ls` warns `Server machine-3's disk is nearly
 `/var/lib/docker`. They don't measure `/var/lib/containerd` when it is on a different disk. In
 `ployz status --json` the row has reason `disk_full`, the server in `machine`, and the free space in
 `free_bytes`. It doesn't change status's exit code. A server that is down, can't reach Docker, or
-doesn't answer within 3 seconds isn't checked, and nothing says so. Signed in with a Read only or
-Deploy token, status asks Cloud instead of your servers, and checks no disk.
+doesn't answer within 3 seconds isn't checked, and nothing says so. With a CI key or a Read only
+token, status asks Cloud instead of your servers, and checks no disk.
 
 ## Deploy says a service has nothing to run
 

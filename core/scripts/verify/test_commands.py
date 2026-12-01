@@ -174,22 +174,21 @@ class Add(unittest.TestCase):
 
 
 class CloudCredentials(unittest.TestCase):
-    """On a --cloud run, `cli` holds the Organization Token, and --device the seeded owner's approved device."""
+    """On a --cloud run, `cli` is the seeded owner's signed-in device and holds no token."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "private").mkdir()
-        (root / "private" / "cloud-token").write_text("token")
         self.run_ = dict(manifest=str(root / "cluster.json"), cloud=dict(url="http://localhost:1", organization="ada"))
 
-    def test_the_device_cli_holds_no_token_and_its_own_config(self):
-        _, environment, _ = cluster.cli_environment(self.run_, device=True)
-        self.assertNotIn("PLOYZ_TOKEN", environment)
+    def test_the_cli_is_the_device_and_holds_no_token(self):
+        with unittest.mock.patch.dict(os.environ, PLOYZ_KEY="ambient"):
+            _, environment, _ = cluster.cli_environment(self.run_)
+        self.assertNotIn("PLOYZ_KEY", environment)
         self.assertEqual(environment["PLOYZ_CONFIG"], str(cluster.device_config(self.run_)))
-        _, environment, _ = cluster.cli_environment(self.run_)
-        self.assertEqual(environment["PLOYZ_TOKEN"], "token")
+        self.assertEqual(environment["PLOYZ_CLOUD_URL"], "http://localhost:1")
 
 
 class RunState(unittest.TestCase):

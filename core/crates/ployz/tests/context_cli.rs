@@ -641,7 +641,7 @@ fn ployz_with(
             .args(args)
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home)
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env_remove("PLOYZ_CLOUD_URL")
             .env_remove("PLOYZ_CONTEXT")
             .env_remove("PLOYZ_CONNECT")
@@ -651,7 +651,10 @@ fn ployz_with(
 }
 
 const SIGNED_IN: [(&str, &str); 2] = [
-    ("PLOYZ_TOKEN", "token"),
+    (
+        "PLOYZ_KEY",
+        "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    ),
     ("PLOYZ_CLOUD_URL", "http://127.0.0.1:9"),
 ];
 

@@ -10,6 +10,7 @@ mod agent_login;
 mod atomic_file;
 pub mod build;
 mod cancellation;
+mod ci_key;
 pub mod cli;
 mod cloud;
 mod cluster;

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import type { Caller } from "#/modules/identity/actor";
-import { FULL_GRANT, presetGrant, type TokenGrant } from "#/modules/identity/token-grant";
+import { type Caller, FULL_GRANT, READ_GRANT, ciGrant, type TokenGrant } from "#/modules/identity/actor";
 import { type MemberRole, PERMISSIONS, type Permission, refusalFor } from "#/modules/organization/permissions";
 import { SUPPORT_SHOWS_NONE } from "#/modules/support-access/support-access";
 import { beyondEnvironment, decide, denied, type Lands, type OrganizationRule, OWNER_OR_ADMIN, type Who } from "./decide";
@@ -52,14 +51,14 @@ describe("decide on a permission", () => {
   });
 
   it("holds what a token's grant leaves of the role, and refuses the rest by the grant", () => {
-    const read = presetGrant({ preset: "read" });
+    const read = READ_GRANT;
     expect(refusal(member("owner", read), "changes:deploy")).toBe("This token's grant doesn't include changes:deploy.");
     expect(refusal(member("member", read), "servers:shell")).toBe(refusalFor("servers:shell"));
     expect(refusal(member("owner", read), "logs:read")).toBeNull();
   });
 
   it("lets a Deploy token's Store write through, which the Store holds to its Environment", () => {
-    expect(refusal(member("owner", presetGrant({ preset: "deploy", environmentId: SHOP_STAGING })), "changes:deploy", "store")).toBeNull();
+    expect(refusal(member("owner", ciGrant(SHOP_STAGING)), "changes:deploy", "store")).toBeNull();
   });
 
   it("refuses a token held to an Environment a write that lands in the Organization or another Environment", () => {
@@ -69,7 +68,7 @@ describe("decide on a permission", () => {
     expect(refusal(scoped, "changes:deploy", { environment: BLOG_STAGING })).toBe(OUTSIDE);
     expect(refusal(scoped, "changes:deploy", { environment: SHOP_STAGING })).toBeNull();
     expect(refusal(scoped, "logs:read")).toBeNull();
-    expect(refusal(member("owner", presetGrant({ preset: "full" })), "servers:operate")).toBeNull();
+    expect(refusal(member("owner", FULL_GRANT), "servers:operate")).toBeNull();
   });
 
   it("lets anything without an Environment land anywhere", () => {

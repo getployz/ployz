@@ -1,6 +1,42 @@
 import { Schema } from "effect";
-import { type MemberRole, type Permission, permissionsOf, type SupportShows } from "#/modules/organization/permissions";
-import { granted, type TokenGrant } from "#/modules/identity/token-grant";
+import { type MemberRole, PERMISSIONS, type Permission, permissionsOf, reads, type SupportShows } from "#/modules/organization/permissions";
+
+/** What a token may do: the permissions it keeps of its maker's, all when null, and the one Environment it may write, by ID. */
+export type TokenGrant = {
+  readonly permissions: ReadonlyArray<Permission> | null;
+  readonly environment: string | null;
+};
+
+/** An agent login's token: everything its maker holds, which the policy narrows by its kind. */
+export const FULL_GRANT: TokenGrant = { permissions: null, environment: null };
+
+const READ_PERMISSIONS = PERMISSIONS.filter(reads);
+/** A read-only Organization Token, as one made before CI keys still is. */
+export const READ_GRANT: TokenGrant = { permissions: READ_PERMISSIONS, environment: null };
+const DEPLOY_PERMISSIONS = PERMISSIONS.filter((permission) => reads(permission) || permission === "changes:stage" || permission === "changes:deploy");
+
+/** A CI key's token: it reads, stages and deploys, in its one Environment when the key names one. */
+export const ciGrant = (environment: string | null): TokenGrant => ({ permissions: DEPLOY_PERMISSIONS, environment });
+
+const same = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && left.every((value) => right.includes(value));
+
+/**
+ * `as` names who a full token acts as: "you" for the viewer's own, its owner for a teammate's. `place` is a Deploy
+ * token's Environment as PROJECT/ENV, absent once that Environment is gone.
+ */
+export const grantLabel = (grant: TokenGrant, as = "you", place?: string): string => {
+  if (grant.permissions === null) return `Full as ${as}`;
+  if (same(grant.permissions, READ_PERMISSIONS)) return "Read only";
+  if (same(grant.permissions, DEPLOY_PERMISSIONS)) return place === undefined ? "Deploy" : `Deploy ${place}`;
+  return "Custom";
+};
+
+/** A token's refusal to write outside its Environment, worded as the Store words it. */
+export const OUTSIDE_ENVIRONMENT = "This token can deploy only to the Environment it was made for.";
+
+const granted = (held: ReadonlyArray<Permission>, grant: TokenGrant): Permission[] =>
+  grant.permissions === null ? [...held] : held.filter((permission) => grant.permissions?.includes(permission));
 
 export const Actor = Schema.Struct({
   userId: Schema.String,

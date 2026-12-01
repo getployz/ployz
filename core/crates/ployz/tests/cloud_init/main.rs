@@ -1,6 +1,9 @@
 //! `ployz server add` join and initialize paths against fake enroll HTTP.
 
 mod catch_up;
+#[expect(dead_code, reason = "Each test file uses only some of these.")]
+#[path = "../support/ci_key.rs"]
+mod ci_key;
 mod daemon_sync;
 mod founder_resumption;
 mod harness;
@@ -1696,7 +1699,7 @@ async fn a_token_of_another_kind_is_refused_before_any_request() {
             Some(ORGANIZATION),
             ORGANIZATION,
             None,
-            ["PLOYZ_ENROLL_TOKEN", "PLOYZ_TOKEN"],
+            ["PLOYZ_ENROLL_TOKEN", "PLOYZ_KEY"],
         ),
         (
             None,
@@ -1787,7 +1790,7 @@ async fn context_config_standalone_refills_the_selected_empty_context_signed_out
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path())
             .env("PLOYZ_CONFIG", &path)
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env_remove("PLOYZ_ENROLL_TOKEN")
             .env_remove("PLOYZ_CONTEXT")
             .env_remove("PLOYZ_CONNECT")

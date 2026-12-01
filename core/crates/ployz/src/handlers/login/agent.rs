@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::super::{Error, config_path, key, leaf_matches, runtime};
 use crate::agent_login::AgentLogin;
 use crate::cloud;
-use crate::cloud::account::{Credential, TokenKind, TokenPreset};
+use crate::cloud::account::{Credential, TokenKind};
 use crate::cloud::login::{CredentialStore, LoginError, Secret};
 use crate::ui;
 
@@ -57,8 +57,8 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             &person,
             &name,
             TokenKind::Agent,
-            &TokenPreset::Full,
             LIFETIME_DAYS,
+            None,
         ))
         .map_err(|error| {
             ui::warn(format!(
@@ -66,7 +66,11 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             ));
             Error::from(error)
         })?;
-    if token.kind != TokenKind::Agent || token.organization != organization.slug {
+    let Some(secret) = token
+        .secret
+        .clone()
+        .filter(|_| token.kind == TokenKind::Agent && token.organization == organization.slug)
+    else {
         undo(&person, &token.id, code);
         return Err(Error::coded(
             RpcErrorCode::Internal,
@@ -77,12 +81,12 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
                 organization.slug
             ),
         ));
-    }
+    };
     let login = AgentLogin {
         cloud: person.cloud().to_owned(),
         organization,
         token_id: token.id.clone(),
-        token: Secret::new(token.secret),
+        token: Secret::new(secret),
         key: Secret::new(made.ployz_key.clone()),
     };
     if let Err(error) = login.create(&config) {
@@ -151,7 +155,7 @@ fn undo(person: &Credential, token: &str, code: ployz_core::DeviceCode) {
         runtime().map(|runtime| runtime.block_on(cloud::account::remove_token(person, token)));
     if !matches!(revoked, Ok(Ok(_))) {
         ui::warn(format!(
-            "Couldn't revoke the agent token {token}. Run ployz token rm {token}."
+            "Couldn't revoke the agent token {token}. Revoke it in Ployz Cloud under Organization → Tokens."
         ));
     }
     ui::warn(format!(

@@ -44,13 +44,13 @@ fn ctx_with(
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
         .env_remove("PLOYZ_STORE")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9");
     if json {
         command.arg("--json");
     }
     if let Some(token) = token {
-        command.env("PLOYZ_TOKEN", token);
+        command.env("PLOYZ_KEY", token);
     }
     command.envs(environment.iter().copied());
     command.args(args);
@@ -96,7 +96,10 @@ fn signed_out_ctx_names_no_sign_in_and_login() {
 
 #[test]
 fn token_ctx_keeps_the_unknown_organization_and_cloud_route() {
-    let human = ctx(false, Some("ployz_example"));
+    let human = ctx(
+        false,
+        Some("5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"),
+    );
     let stdout = String::from_utf8(human.stdout).unwrap();
     let stderr = String::from_utf8(human.stderr).unwrap();
     assert!(
@@ -105,8 +108,14 @@ fn token_ctx_keeps_the_unknown_organization_and_cloud_route() {
     );
     assert!(stdout.contains("servers = via cloud\n"), "{stdout}");
     assert_eq!(stderr, "next: ployz link --project PROJECT\n");
-    let json: serde_json::Value =
-        serde_json::from_slice(&ctx(true, Some("ployz_example")).stdout).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(
+        &ctx(
+            true,
+            Some("5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"),
+        )
+        .stdout,
+    )
+    .unwrap();
     assert_eq!(
         json.pointer("/organization"),
         Some(&serde_json::Value::Null)

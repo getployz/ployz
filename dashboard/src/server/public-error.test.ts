@@ -10,6 +10,8 @@ import {
   NotFound,
   publicErrorResponse,
   RateLimited,
+  Unauthorized,
+  UnknownToken,
   Validation,
 } from "#/server/public-error";
 
@@ -304,4 +306,9 @@ describe("encodePublicError", () => {
       message: "The request could not be completed.",
     });
   });
+});
+
+it("tells a client sending an unknown Cloud token how to make a key, and any other unauthenticated one nothing more", () => {
+  expect(encodePublicError(new UnknownToken()).message).toContain("ployz key add --ci");
+  expect(encodePublicError(new Unauthorized()).message).toBe("Authentication is required.");
 });

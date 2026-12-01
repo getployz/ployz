@@ -13,7 +13,7 @@ import { Auth } from "#/modules/identity/auth.server";
 import { grantUsable } from "#/modules/identity/session-agents.server";
 import { bearerToken } from "#/server/bearer";
 import { Database } from "#/server/database.server";
-import { Forbidden, RateLimited, Unauthorized } from "#/server/public-error";
+import { Forbidden, RateLimited, Unauthorized, UnknownToken } from "#/server/public-error";
 import { rateLimitAddress, rateLimitWait, recordRateEvent, type RateWindow } from "#/server/rate-limit.server";
 import { ClientAddress } from "#/server/client-ip";
 import { checkedNow } from "#/db/tables";
@@ -121,8 +121,8 @@ const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string)
     ))
     .limit(1);
   const row = rows[0];
-  // Unknown, revoked, expired, or its maker left the Organization: all read the same.
-  if (row === undefined) return yield* new Unauthorized();
+  // Unknown, revoked, expired, an Organization Token from before CI keys, or its maker left the Organization: all read the same.
+  if (row === undefined) return yield* new UnknownToken();
   return {
     userId: row.userId,
     organization: { id: row.organizationId, slug: row.slug },

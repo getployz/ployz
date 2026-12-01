@@ -1,6 +1,6 @@
 //! What a Cloud call acts with: the agent login's token when this process acts as the
-//! agent, else `PLOYZ_TOKEN` when set, else this device's approved sign-in; and the Cloud
-//! and Organization it acts in.
+//! agent, else the token `PLOYZ_KEY` holds or derives when set, else this device's
+//! approved sign-in; and the Cloud and Organization it acts in.
 
 use super::org::listed;
 use crate::cloud;
@@ -11,7 +11,8 @@ use crate::cloud::origin::CloudOrigin;
 pub(crate) enum Credential {
     /// This device's approved sign-in; its Organization can be switched.
     Device(SignedIn),
-    /// An Organization Token, bound to its Organization.
+    /// A Cloud token, bound to its Organization: a CI key's, an agent login's, or an Agent
+    /// sandbox's.
     Token {
         cloud: String,
         token: Secret,
@@ -22,7 +23,7 @@ pub(crate) enum Credential {
 /// Where an Organization Token came from, so a refusal names what to fix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TokenFrom {
-    /// `PLOYZ_TOKEN`.
+    /// `PLOYZ_KEY`.
     Env,
     /// This computer's agent login.
     AgentLogin,
@@ -55,7 +56,7 @@ impl Credential {
     }
 }
 
-/// `PLOYZ_TOKEN` (at [`named_cloud`], else the default) wins over the stored sign-in.
+/// `PLOYZ_KEY`'s token (at [`named_cloud`], else the default) wins over the stored sign-in.
 /// Never waits for a browser.
 ///
 /// # Errors
@@ -69,7 +70,7 @@ pub(crate) async fn credential(
     let Some(token) = pasted(token) else {
         return cloud::login::signed_in(store).await.map(Credential::Device);
     };
-    if reqwest::header::HeaderValue::from_str(&token).is_err() {
+    if !token.starts_with("ployz_") || reqwest::header::HeaderValue::from_str(&token).is_err() {
         return Err(LoginError::TokenMalformed);
     }
     Ok(Credential::Token {
@@ -80,10 +81,13 @@ pub(crate) async fn credential(
     })
 }
 
-/// `PLOYZ_TOKEN` as set, without the whitespace a paste into a CI secret or
-/// `.env` file leaves around it; a token never holds any.
-pub(crate) fn env_token() -> Option<String> {
-    pasted(std::env::var(crate::env::TOKEN).ok())
+/// The Cloud token the key in `PLOYZ_KEY` derives, or why it holds no key.
+pub(crate) fn env_token() -> Option<Result<String, LoginError>> {
+    crate::ci_key::from_env().map(|key| match key {
+        crate::ci_key::EnvKey::Key(seed) => Ok(crate::ci_key::cloud_token(&seed)),
+        crate::ci_key::EnvKey::Legacy => Err(LoginError::LegacyToken),
+        crate::ci_key::EnvKey::Malformed => Err(LoginError::TokenMalformed),
+    })
 }
 
 fn pasted(token: Option<String>) -> Option<String> {
@@ -120,7 +124,7 @@ pub(crate) fn named_cloud(
 }
 
 /// The agent login's token when this process acts as the agent, else [`credential`] from
-/// `PLOYZ_TOKEN` and `PLOYZ_CLOUD_URL`: the one way commands pick what they act with.
+/// `PLOYZ_KEY` and `PLOYZ_CLOUD_URL`: the one way commands pick what they act with.
 ///
 /// # Errors
 ///
@@ -130,11 +134,11 @@ pub(crate) async fn from_env(store: &CredentialStore) -> Result<Credential, Logi
     if crate::agent_login::acting() {
         return agent(store).await;
     }
-    credential(store, env_token(), CloudOrigin::named_by_env()).await
+    credential(store, env_token().transpose()?, CloudOrigin::named_by_env()).await
 }
 
 /// What an agent acts with: this computer's agent login, else, for `ployz mcp` without
-/// `PLOYZ_LOGIN`, `PLOYZ_TOKEN`, as an Agent sandbox's token is; never the sign-in.
+/// `PLOYZ_LOGIN`, the key in `PLOYZ_KEY`, as an Agent sandbox's is; never the sign-in.
 ///
 /// # Errors
 ///
@@ -144,13 +148,13 @@ pub(crate) async fn agent(store: &CredentialStore) -> Result<Credential, LoginEr
         return Ok(login.credential());
     }
     match env_token().filter(|_| !crate::agent_login::named()) {
-        Some(token) => credential(store, Some(token), CloudOrigin::named_by_env()).await,
+        Some(token) => credential(store, Some(token?), CloudOrigin::named_by_env()).await,
         None => Err(LoginError::NoAgentLogin),
     }
 }
 
 /// Whether commands act with a token bound to one Organization, never this device's
-/// sign-in: the agent login's, or `PLOYZ_TOKEN`.
+/// sign-in: the agent login's, or `PLOYZ_KEY`'s.
 pub(crate) fn acts_with_token() -> bool {
     crate::agent_login::acting() || env_token().is_some()
 }

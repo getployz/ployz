@@ -194,7 +194,7 @@ async fn this_device_is_refused_on_the_servers_own_socket() {
             "--connect",
             &socket,
         ])
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .output()
         .await
         .unwrap();

@@ -56,9 +56,9 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Compat:** none
 - **Docs:** deploy/deployments.md#deploy-your-changes
 
-### DEP-07 A Deploy token can't prune, and an agent's prune asks first
+### DEP-07 A CI key can't prune, and an agent's prune asks first
 - **Surface:** CLI
-- **Reach:** with a Deploy-role Organization token in `PLOYZ_TOKEN`, run `ployz deploy` while an extra service runs; then an agent `deploy` (MCP) with the same extra service
+- **Reach:** with a staging CI key in `PLOYZ_KEY` (`ployz key add --ci --env staging`, run as Ada via `scripts/verify/cli-as.sh ada`), run `ployz deploy` while an extra service runs; then an agent `deploy` (MCP) with the same extra service
 - **Proof:** refused with `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`; redeploying a pruning deployment says `Have an owner or admin redeploy #16.`; the agent's review lists **Removes service extra2**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
@@ -114,7 +114,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Surface:** CLI
 - **Reach:** on an approved device, `ployz deploy` for a service with a sealed variable and a Managed volume; answer `n`, then again `y`
 - **Proof:** prints `Approved web: nginx:1.29-alpine → @sha256:…` with the signed lines, then `Approve web in namespace shop-production? [y/N]`; `n` exits 130 and `ployz deployment ls` has no new row; `y` deploys; outside a terminal it refuses before signing
-- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud (`verify-cluster cli --device`) or Standalone
+- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud (`verify-cluster cli`) or Standalone
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** Cloud→Server: an all-0.3.19 Cluster reads as "off", so nothing is signed and Cloud deploys unsigned
 - **Docs:** deploy/deployments.md#deploy-from-an-approved-device
@@ -139,7 +139,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-16 Each Server admits only signed versions of services that reach data
 - **Surface:** daemon
-- **Reach:** deploy a volume-mounting service from an approved device; then deploy it with an Organization token only (or `ployz up`); then deploy from a device whose clock runs 11 minutes ahead
+- **Reach:** deploy a volume-mounting service from an approved device; then deploy it with an Agent sandbox's key only (or `ployz up`); then deploy from a device whose clock runs 11 minutes ahead
 - **Proof:** `journalctl -u ployz` logs `web admitted by signed version from [Device(…)] digest=…`; the unsigned deploy fails with `This service mounts a volume, so this server runs it only from a deploy an approved device signed.` and the old container keeps running; the future-clock signature is refused
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server --cloud; verify-approval-binding; verify-service-floor
@@ -157,7 +157,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-18 Deploy from CI with a CI key
 - **Surface:** CLI
-- **Reach:** `ployz key add --ci` on an approved device, then `PLOYZ_TOKEN=… PLOYZ_KEY=… ployz deploy web --image web=<image>` from a machine with no device key
+- **Reach:** `ployz key add --ci` on an approved device, then `PLOYZ_KEY=… ployz deploy web --image web=<image>` from a machine with no device key
 - **Proof:** deploys with no `--yes`; a change outside `--image` or outside the key's scope is refused; removing the approving device makes the next CI deploy fail
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server --cloud; verify-approval-binding
@@ -229,7 +229,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-26 Ship a new version of an image from CI
 - **Surface:** CLI
-- **Reach:** `PLOYZ_TOKEN=… ployz set 'web.image=ghcr.io/acme/web:1.5.0' --project shop --env production && ployz deploy web --project shop --env production`
+- **Reach:** `PLOYZ_KEY=… ployz set 'web.image=ghcr.io/acme/web:1.5.0' --project shop --env production && ployz deploy web --project shop --env production`
 - **Proof:** `docker inspect` on the Server shows the new digest; redeploying the same mutable tag keeps the old copy
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud

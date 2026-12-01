@@ -38,13 +38,12 @@ On macOS, run `brew install minisign` first. Without either, it stops with
 This computer starts in the organization the page names. Switching organization in the dashboard
 later doesn't move it, and `ployz org use ORGANIZATION` does. `ployz logout` signs this computer out.
 If Cloud can't be reached, or refuses because you've left the sign-in's organization, `ployz logout`
-still forgets the sign-in here and warns that Cloud may still honour it until you remove it with
-`ployz token rm`. An unreadable sign-in is forgotten too, and `ployz login` replaces it. While it
-is unreadable, `PLOYZ_TOKEN` also needs `PLOYZ_CLOUD_URL`.
+still forgets the sign-in here and warns that Cloud may still honour it until it expires. An unreadable sign-in is forgotten too, and `ployz login` replaces it. While it
+is unreadable, `PLOYZ_KEY` also needs `PLOYZ_CLOUD_URL`.
 
 When a command says `Cloud ended this device's sign-in`, run `ployz login` again. A computer
 that signed in before November 2026 sees this once, because Cloud no longer accepts those older
-sign-ins. Organization Tokens and connected agents keep working.
+sign-ins. CI keys and connected agents keep working.
 
 The sign-in is saved in `~/.config/ployz`, or in `$XDG_CONFIG_HOME/ployz` when
 `XDG_CONFIG_HOME` is an absolute path. Set `PLOYZ_CONFIG` to a file path to keep a separate one.
@@ -143,7 +142,8 @@ ployz login --agent --env staging --env production
 
 It shows where the key may deploy and asks before it makes it. `--env`, `--service`, `--volume`
 and `--name` work as they do for [CI keys](../servers/manage-servers.md). The token acts as you in
-that organization, expires after 365 days, and shows as `agent` under KIND in `ployz token ls`.
+that organization, expires after 365 days, and shows under **Organization → Tokens** in the
+dashboard.
 
 `ployz mcp`, and any command run with `PLOYZ_LOGIN=agent`, acts as the agent login:
 
@@ -275,8 +275,8 @@ Through Ployz Cloud, commands that talk to your servers directly need an owner o
 `service start`, `service stop`, `service restart`, `service port-forward`,
 `server ls`, `server show`, `server logs`, `server set`, `server drain`, `server upgrade`,
 `server volumes`, `server rm`, `server forget <server>` and `server clean` without `--namespace`. A member gets
-`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5. A `read` or
-`deploy` [token](#make-an-organization-token) can't run them either, even an owner's: it gets
+`Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5. A
+[CI key](#deploy-from-ci) can't run them either, even an owner's: it gets
 `This token's grant doesn't include servers:shell.`
 
 `exec` and `service port-forward` also need an approved device. `ployz login` approves this
@@ -407,65 +407,39 @@ An upload can be at most 95 MiB compressed. To deploy on every push instead, see
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github disconnect <login>` disconnects one from this organization only.
 
-## Make an organization token
+## Deploy from CI
 
-CI jobs and scripts sign in with a token instead of a browser. Set it as `PLOYZ_TOKEN`:
+A CI job acts with one CI key. Make it from your approved device, and store the line it prints as
+the secret `PLOYZ_KEY`:
 
 ```sh
-# On your computer: make a token that can deploy only to my-app's staging. It's shown once, so copy it.
-ployz token new ci --preset deploy --env staging --project my-app
+# On your computer: a key that can deploy only to staging. PLOYZ_KEY is shown once, so copy it.
+ployz key add --ci --env staging --name github-actions
 
-# In CI, with the token stored as the secret PLOYZ_TOKEN
-ployz up --project my-app --env staging
+# In CI, with the secret PLOYZ_KEY set
+ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --project my-app --env staging
 ```
 
-Always pass `--project` in CI, or `ployz up` creates a new project named after the checkout.
-`ployz up` ships the directory to each of the project's services that build from an upload or
-have no source yet. If there's none, it adds one named after the directory and builds it, as it
-does in a new project. In that case it stops and says why, adding no service and linking
-nothing, when a service builds from Git (run `ployz deploy` to ship it) or when a service that
-pulls an image already has the directory's name.
+The key signs new images on your servers, and acts in Ployz Cloud by itself: it needs no other
+secret. In Cloud it can read what you can read, and stage and deploy changes, in the one
+Environment it names. A key with several `--env` reaches every Environment in Cloud, and your
+servers still take its deploys only in the ones it names. See
+[Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key) for what it may
+deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key).
 
-Ployz ignores spaces and newlines around `PLOYZ_TOKEN`, as a paste into a secret or `.env` file
-often leaves. A value that is still not a token, such as one with a newline inside it, fails with
-`PLOYZ_TOKEN is not a token`, and Ployz never prints it.
+Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
+into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints
+it. A key made before Ployz 0.4 isn't known to Cloud, and an Organization Token (`ployz_…`) no
+longer works: make a CI key instead.
 
-A token acts as you in this organization, narrowed by its preset:
+The key's Cloud token lasts 365 days. It stops working at once if you leave the organization, are
+removed from it, or the organization is deleted. `ployz key rm` stops trusting the key on every
+server and revokes its Cloud token. While `PLOYZ_KEY` is set, Ployz acts with the key even after
+`ployz login`: run `unset PLOYZ_KEY && ployz login` to act as yourself.
 
-| Preset | What it can do |
-| ------ | -------------- |
-| `full` (the default) | Everything you can, and it follows your role if it changes. |
-| `read` | Read what you can read. It can't change anything. |
-| `deploy` | Read what you can, and stage and deploy changes to the one Environment `--env` names in the project `--project` names. You can leave out `--project` when only one project has an Environment by that name. Renaming the Environment keeps the token on it, and no other project's Environment of the same name is reachable. If it's Protected, only an owner or admin can make one. |
-
-A deploy token that tries to change another Environment is refused and nothing changes. With the token above, `ployz up --project my-app --env production`
-fails with `This token can deploy only to the Environment it was made for.` A token refused for its preset names what it lacks, such as
-`This token's grant doesn't include servers:shell.` A token never does more than your role allows. Tokens made before presets existed
-are `full`. Deploy tokens made before they named their project were revoked; make a new one. You can also make, see and revoke tokens under **Organization → Tokens** in the
-dashboard.
-
-Whoever holds a `full` token can deploy and run commands in your services. A token expires after 90 days unless you pass `--expires-in` (1 to 365 days), and stops
-working at once if you leave the organization, are removed from it, or the organization is
-deleted. Then unset `PLOYZ_TOKEN` and run `ployz login`, or make a new token in an organization
-you're still in. To revoke it,
-run `ployz token rm` with its name or ID from `ployz token ls`. When two tokens share the name,
-it lists their IDs and removes neither: run it again with one ID. A token whose name is itself
-an ID, like `0b6e…-…`, comes off only by its own ID. If it names a server that's
-offline, run the `ployz token rm ID` it prints once that server is back: the name may by then
-belong to a new token. Owners and admins see and can revoke every
-organization token in the organization, not only their own. Members see only theirs. OWNER
-says whose each token is: `you`, or the teammate's name, and a teammate's `full` token shows as
-`Full as Grace`. With `--json`, each token has an `owner` with its `id`, `name`, `email` and
-`you`. A Cloud older than 0.3.2 names no owner: OWNER is empty and `--json` leaves `owner` out.
-
-Only your login can make or revoke tokens. A token can't do either, so a leaked one can't make
-another that outlives it, or revoke the rest. While `PLOYZ_TOKEN` is set, Ployz acts with the token
-even after `ployz login`: run `unset PLOYZ_TOKEN && ployz login` before you make or revoke one. `ployz token ls` shows each token's SCOPE, such as `Deploy staging`, and its KIND: `cli` for
-one made with `ployz token new`, `agent` for an [agent login](#log-an-agent-in)'s. It also lists each
-computer where you ran `ployz login` as KIND `device`, named for the day it signed in, such as
-`ployz login 2026-10-18`. `ployz token rm ID` signs that computer out. An agent token can't
-approve an agent's request, and a token's kind never changes. A token you make outlives the login you made it
-with: `ployz logout` doesn't revoke it.
+Each CI key's and [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
+Tokens** in the dashboard. Owners and admins see and can revoke every token in the organization,
+members only theirs.
 
 When a command fails, Ployz prints what went wrong, then a `cause:` line with the underlying
 error, such as the operating system's or the server's own message.
