@@ -73,6 +73,7 @@ const CALLS: &[Call] = &[
     call("env shutdown", &["env", "shutdown", "preview"]),
     call("env sync", &["env", "sync", "--from", "preview", "--plan"]),
     call("events", &["events"]),
+    call("explain", &["explain", "replicas"]),
     call("get", &["get"]),
     call("github cat", &["github", "cat", "acme/web", "Dockerfile"]),
     call("github connect", &["github", "connect"]),
@@ -123,6 +124,7 @@ const CALLS: &[Call] = &[
     ),
     call("region ls", &["region", "ls"]),
     call("region rename", &["region", "rename", "default", "Home"]),
+    call("schema", &["schema"]),
     call("server add", &["server", "add"]),
     call(
         "server build-cache-clear",
@@ -210,6 +212,8 @@ const CALLS: &[Call] = &[
     call("exec", &["exec", "web", "--", "true"]),
     call("up", &["up"]),
 ];
+
+const SHOWS_JSON: &[&str] = &["schema"];
 
 fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ployz"));
@@ -346,7 +350,7 @@ fn each_command_prints_what_its_kind_allows() {
             "`{command}` colors what a pipe reads"
         );
         assert!(
-            !stdout.trim_start().starts_with('{'),
+            SHOWS_JSON.contains(&command.as_str()) || !stdout.trim_start().starts_with('{'),
             "`{command}` prints JSON to a person: {stdout}"
         );
         if piped.status.code() != Some(0) {

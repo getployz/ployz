@@ -565,9 +565,13 @@ pub(crate) const EXEC: Verb = Verb::cloud_as(
 )
 .refuses_json()
 .docs("services/databases.md");
-pub(crate) const EXPLAIN: Verb =
-    Verb::cloud("explain", Never, catalog::explain_command, catalog::explain)
-        .docs("services/settings.md");
+pub(crate) const EXPLAIN: Verb = Verb::cloud_as(
+    "explain",
+    Never,
+    catalog::explain_command,
+    Run::Result(catalog::explain),
+)
+.docs("services/settings.md");
 pub(crate) const GET: Verb =
     Verb::cloud_as("get", Never, config::get_command, Run::Result(config::get))
         .docs("services/settings.md");
@@ -865,8 +869,13 @@ pub(crate) const REGION_RENAME: Verb = Verb::cloud_as(
 )
 .needs(Permission::ServersOperate)
 .docs("servers/manage-servers.md");
-pub(crate) const SCHEMA: Verb =
-    Verb::cloud("schema", Never, catalog::schema_command, catalog::schema).docs("cli/overview.md");
+pub(crate) const SCHEMA: Verb = Verb::cloud_as(
+    "schema",
+    Never,
+    catalog::schema_command,
+    Run::Result(catalog::schema),
+)
+.docs("cli/overview.md");
 pub(crate) const SERVER_ADD: Verb = Verb::cloud_as(
     "server add",
     Depends,

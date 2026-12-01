@@ -74,7 +74,6 @@ impl Answer {
         super::emit(value).map(|()| Done(()))
     }
 
-    #[cfg(feature = "verify-faults")]
     pub(crate) fn show<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
         super::show(value).map(|()| Done(()))
     }
