@@ -112,17 +112,38 @@ pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> Str
     format!("{}@{id}", ployz_core::image_repository(image))
 }
 
-/// Make `image` present as `policy` asks, pulling with `auth` for a private image.
+/// Make an image the daemon runs for itself present as `policy` asks, pulling with `auth`
+/// for a private image. One of Ployz's own images, pulled with no login on a Server with no
+/// IPv4 route, comes through ployz.sh: see [`over_ipv6`].
 pub(crate) async fn prepare_image(
     docker: &Docker,
     image: &str,
     policy: PullPolicy,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    if pulls(docker, image, policy).await? {
-        pull_image(docker, image, auth).await?;
+    if !pulls(docker, image, policy).await? {
+        return Ok(());
     }
-    Ok(())
+    let route = auth
+        .is_none()
+        .then(|| over_ipv6(image, crate::network::has_ipv4_route))
+        .flatten();
+    let Some((through, repo, tag)) = route else {
+        return pull_image(docker, image, auth).await;
+    };
+    pull_image(docker, &through, None).await?;
+    // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
+    // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
+    // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
+    docker
+        .tag_image(
+            &pulled_name(&through),
+            Some(bollard::query_parameters::TagImageOptions {
+                repo: Some(repo.to_owned()),
+                tag: Some(tag),
+            }),
+        )
+        .await
 }
 
 /// Make `image` present as `policy` asks, and present `credential` only to a pull that
@@ -178,41 +199,12 @@ async fn pulls(docker: &Docker, image: &str, policy: PullPolicy) -> Result<bool,
     }
 }
 
-/// Pull `image` from its registry, or, for one of Ployz's own images on a Server with no
-/// IPv4 route, through ployz.sh: see [`over_ipv6`]. A pull that presents a login always
-/// goes to the registry it names.
-async fn pull_image(
-    docker: &Docker,
-    image: &str,
-    auth: Option<&RegistryAuth>,
-) -> Result<(), Error> {
-    let route = auth
-        .is_none()
-        .then(|| over_ipv6(image, crate::network::has_ipv4_route))
-        .flatten();
-    let Some((through, repo, tag)) = route else {
-        return pull_from(docker, image, auth).await;
-    };
-    pull_from(docker, &through, None).await?;
-    // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
-    // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
-    // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
-    docker
-        .tag_image(
-            &pulled_name(&through),
-            Some(bollard::query_parameters::TagImageOptions {
-                repo: Some(repo.to_owned()),
-                tag: Some(tag),
-            }),
-        )
-        .await
-}
-
 /// ghcr.io has no IPv6 address, so on a Server with no IPv4 route the images this daemon
 /// pins from it are pulled from ployz.sh, which passes exactly these through over IPv6 and
 /// keeps no copy; Docker still checks each against its pinned digest. Every other image, and
 /// every image on a Server with an IPv4 route, comes straight from its registry. Returns the
 /// ployz.sh reference, and the repository and the tag only this pin uses that it's kept under.
+/// A workload naming the same pin still pulls direct: only the daemon's own starts route here.
 fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, &str, String)> {
     const PINNED: [&str; 3] = [
         crate::corrosion::IMAGE,
@@ -236,7 +228,11 @@ fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, 
 
 /// Pull `image` from the registry it names. A reference that names a digest is pulled by
 /// the digest alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
-async fn pull_from(docker: &Docker, image: &str, auth: Option<&RegistryAuth>) -> Result<(), Error> {
+async fn pull_image(
+    docker: &Docker,
+    image: &str,
+    auth: Option<&RegistryAuth>,
+) -> Result<(), Error> {
     let image = pulled_name(image);
     let pull = docker
         .create_image(
