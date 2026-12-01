@@ -191,7 +191,6 @@ impl Approved {
 
 #[cfg(test)]
 impl Approved {
-    /// `spec` as if a trusted key approved it at the epoch.
     pub(crate) fn unchecked(spec: RequestedServiceSpec) -> Self {
         Self {
             spec,
@@ -364,8 +363,6 @@ pub struct MountLines {
     pub mounts: Vec<StorageView>,
 }
 
-/// One mount of a managed or Docker volume as the summary shows it: the volume, where it
-/// mounts and the data its line names.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct StorageView {
     pub volume: String,

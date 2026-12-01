@@ -122,7 +122,6 @@ export type Ask = {
   /** The rule the Store kept when the draft read it, which a Deploy that signs another names. */
   readonly prior: SavedRule["prior"];
   readonly held: Held | null;
-  /** Each Service of the plan by its Ployz Cloud ID, which names where a Sealed value was authored. */
   readonly names: ReadonlyMap<string, string>;
 };
 

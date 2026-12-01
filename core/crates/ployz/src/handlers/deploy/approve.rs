@@ -500,9 +500,6 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// What `approved` changes, in words, each Service under its name, and with `exact` the
-/// exact text this key signs. Every relayed value prints with its invisible characters
-/// escaped.
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
     use ployz_core::authority::{VariableChange, VariablePart};
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));

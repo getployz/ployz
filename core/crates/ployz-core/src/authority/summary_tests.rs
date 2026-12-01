@@ -1,3 +1,5 @@
+#![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
+
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -53,7 +55,6 @@ fn postgres(tag: &str) -> Value {
     })
 }
 
-/// A browser's ask for a new postgres, as Cloud relays it.
 fn asked() -> VersionsAsked {
     serde_json::from_value(json!({
         "cluster": (crate::SealingPublicKey::from_bytes([9; 32])),
@@ -103,7 +104,7 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         service: Some("postgres".to_owned()),
         service_id: None,
     };
-    assert_eq!(summary.variables[2].value, [sealed.clone()]);
+    assert_eq!(summary.variables[2].value, std::slice::from_ref(&sealed));
     assert_eq!(summary.variables[0].value[1], sealed);
 
     let [storage] = summary.storage.as_slice() else {
@@ -124,7 +125,6 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
     );
     assert!(summary.other.is_empty(), "{:?}", summary.other);
 
-    // The exact text still signs what the summary leaves out.
     let exact = draft.lines.join("\n");
     for signed in [
         POSTGRES_ID,
@@ -187,7 +187,7 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
     );
     assert_eq!(summary.placement, None);
     assert_eq!(summary.health, None);
-    assert_eq!(summary.other, ["stop_timeout_secs 30"]);
+    assert_eq!(summary.other, ["stop_timeout_secs back to default"]);
     assert_eq!(
         summary.changes,
         [

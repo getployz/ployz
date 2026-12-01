@@ -826,11 +826,7 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     lines
 }
 
-/// The settings of `spec` the summary has no section for, as [`settings`] writes them:
-/// everything but the variables, the mounts at `lined`, where it runs, its start command,
-/// its health check and the labels Ployz Cloud sets for itself. With `quiet`, a stop timeout at Ployz's
-/// default is left out too, since every Service has it.
-pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], quiet: bool) -> Vec<Shown> {
+pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String]) -> Vec<Shown> {
     let mut value =
         serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
     drop_nulls(&mut value);
@@ -875,9 +871,8 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], quiet: bool)
     if let Some(Value::Object(labels)) = container.get_mut("labels") {
         labels.retain(|key, _| !key.starts_with("cloud.ployz."));
     }
-    if quiet
-        && container.get("stop_timeout_secs")
-            == Some(&Value::from(crate::config::STOP_GRACE_PERIOD_DEFAULT))
+    if container.get("stop_timeout_secs")
+        == Some(&Value::from(crate::config::STOP_GRACE_PERIOD_DEFAULT))
     {
         container.remove("stop_timeout_secs");
     }

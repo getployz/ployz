@@ -178,7 +178,6 @@ export function useDeployTap(organizationSlug: string) {
   return { admit, drop, sheet };
 }
 
-/** What the person approves, in words first, with the exact signed text one click away and the passkey button in view. */
 export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
   ask: Pick<Ask, "draft" | "names" | "namespace" | "services">; problem: string | null; busy: boolean; stuck: boolean;
   action: string; onApprove: () => void; onCancel: () => void;

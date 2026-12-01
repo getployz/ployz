@@ -9,12 +9,10 @@ type Summary = VersionsDraft["summaries"][number];
 type Variable = Summary["variables"][number];
 type Part = Variable["value"][number];
 
-/** Each Service's name by its Ployz Cloud ID, for a Sealed value authored on a Service this Deploy doesn't sign. */
 export type ServiceNames = ReadonlyMap<string, string>;
 
 const SHOWN_VARIABLES = 6;
 
-/** What changes, a few words, for a title's line: `New service` or each difference from what runs, or how many services. */
 export function changeLine({ summaries }: VersionsDraft) {
   const [only] = summaries;
   if (summaries.length === 1 && only !== undefined) return only.changes.join(" · ");
@@ -23,10 +21,6 @@ export function changeLine({ summaries }: VersionsDraft) {
     .filter((part) => !part.startsWith("0 ")).join(" · ");
 }
 
-/**
- * What a passkey signs, in words first: each Service's change, its image, variables, storage, placement and health
- * check, all read from the draft the passkey signs. The exact text it signs stays one click away.
- */
 export function ChangeSummaryList({ draft, names }: { draft: VersionsDraft; names: ServiceNames }) {
   const many = draft.summaries.length > 1;
   return (
@@ -61,7 +55,6 @@ export function ChangeSummaryList({ draft, names }: { draft: VersionsDraft; name
   );
 }
 
-/** One Service's sections, each shown only when it has something to say. */
 function ServiceSummary({ summary, names }: { summary: Summary; names: ServiceNames }) {
   const { image } = summary;
   return (
@@ -115,7 +108,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The first few variables, with the rest behind a toggle so a long list stays short. */
 function Variables({ variables, service, names }: { variables: readonly Variable[]; service: string; names: ServiceNames }) {
   const row = (variable: Variable) => (
     <div key={variable.name} className="flex min-w-0 items-center gap-2">
@@ -139,7 +131,6 @@ function Variables({ variables, service, names }: { variables: readonly Variable
   );
 }
 
-/** Text as it is; a Sealed value as a lock chip naming where it was authored, never its ID. */
 function ValuePart({ part, name, service, names }: { part: Part; name: string; service: string; names: ServiceNames }) {
   if (part.kind === "text") return <span className="truncate" title={part.text}>{part.text}</span>;
   const from = part.service ?? (part.service_id === undefined ? undefined : names.get(part.service_id) ?? "another service");
@@ -152,7 +143,6 @@ function ValuePart({ part, name, service, names }: { part: Part; name: string; s
   );
 }
 
-/** The data a person must say yes to before the passkey signs. */
 function NeedsYes({ draft }: { draft: VersionsDraft }) {
   if (draft.confirm.length === 0) return null;
   return (

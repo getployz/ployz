@@ -1,8 +1,3 @@
-//! What an approver reads first about each Service they sign: what changes against the
-//! version they approved before, in words, then each part of the spec in plain sections.
-//! [`ApprovedChange::of`](super::ApprovedChange::of) builds it from the same spec its
-//! lines and digest come from, so the summary and the exact signed text can't disagree.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -20,7 +15,6 @@ use crate::{
     SealedScope, ServiceName,
 };
 
-/// One Service's change in words.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct ChangeSummary {
     pub service: ServiceName,
@@ -34,7 +28,8 @@ pub struct ChangeSummary {
     /// Each mount with a line of its own; against an approved version, those that keep its
     /// data are left out.
     pub storage: Vec<StorageView>,
-    /// Where it runs, in words, when that is signed.
+    /// Where it runs, in words, when that is signed. Against an approved version, only when
+    /// it changed, as with `command` and `health`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub placement: Option<String>,
@@ -52,7 +47,6 @@ pub struct ChangeSummary {
     pub other: Vec<String>,
 }
 
-/// What the summary compares a Service with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SummaryBase {
@@ -92,8 +86,6 @@ pub struct VariableView {
     pub change: Option<VariableChange>,
 }
 
-/// A piece of a variable's value: text, or a Sealed value by the name it was sealed as and
-/// the Service it was authored on.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum VariablePart {
@@ -152,19 +144,16 @@ impl ChangeSummary {
         let placement = placement(spec);
         let command = command(spec);
         let health = health(spec);
-        let lines = |spec: &RequestedServiceSpec, lined: &[String], quiet: bool| -> Vec<String> {
-            others(spec, lined, quiet)
-                .into_iter()
-                .map(String::from)
-                .collect()
+        let lines = |spec: &RequestedServiceSpec, lined: &[String]| -> Vec<String> {
+            others(spec, lined).into_iter().map(String::from).collect()
         };
         let command = command
             .filter(|_| prior.is_none_or(|prior| self::command(prior) != self::command(spec)));
         let (placement, health, other) = match prior {
-            None => (placement, health, lines(spec, &mounted.targets, true)),
+            None => (placement, health, lines(spec, &mounted.targets)),
             Some(prior) => {
-                let was = lines(prior, &mounted.targets, false);
-                let now = lines(spec, &mounted.targets, false);
+                let was = lines(prior, &mounted.targets);
+                let now = lines(spec, &mounted.targets);
                 let field = |line: &str| line.split(' ').next().unwrap_or_default().to_owned();
                 let fields: BTreeSet<String> = now.iter().map(|line| field(line)).collect();
                 let mut other: Vec<String> = (now.iter())
@@ -177,7 +166,7 @@ impl ChangeSummary {
                         .filter(|name| !fields.contains(name))
                         .collect::<BTreeSet<_>>()
                         .into_iter()
-                        .map(|name| format!("{name} removed")),
+                        .map(|name| format!("{name} back to default")),
                 );
                 (
                     placement.filter(|_| self::placement(prior) != self::placement(spec)),
@@ -224,7 +213,6 @@ impl ChangeSummary {
     }
 }
 
-/// `repository[:tag]@sha256:hex`, split.
 fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
     let reference = crate::ImageRef::new(image);
     let digest = (reference.digest)
@@ -242,8 +230,6 @@ fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
     }
 }
 
-/// The image `image` names, with the tag Cloud pinned it from, and what changed against
-/// `prior`'s image, a few words.
 fn image_view(image: &str, tag: Option<&str>, prior: Option<&str>) -> (ImageView, Option<String>) {
     let (repository, mut named, digest) = split_image(image);
     if named.is_none() {
@@ -307,7 +293,6 @@ fn value_parts(value: &EnvValue, names: &BTreeMap<Uuid, ServiceName>) -> Vec<Var
     }
 }
 
-/// Each variable of `spec`, or against `prior` each one added, changed or removed.
 fn variables(
     spec: &RequestedServiceSpec,
     prior: Option<&RequestedServiceSpec>,
@@ -352,8 +337,6 @@ fn variables(
     views
 }
 
-/// Where `spec` runs, in words, when that is signed: `Default region`, `fra region`, or a
-/// Server label it needs.
 fn placement(spec: &RequestedServiceSpec) -> Option<String> {
     let signed = run_fields_cleared(spec);
     let mut regions: BTreeSet<String> = signed
@@ -400,7 +383,6 @@ fn constraint_words(constraint: &PlacementConstraint) -> String {
     }
 }
 
-/// The entrypoint, then the command, as one line, when the spec sets either.
 fn command(spec: &RequestedServiceSpec) -> Option<String> {
     let container = &spec.container;
     let words: Vec<&str> = (container.entrypoint.iter())
@@ -410,7 +392,6 @@ fn command(spec: &RequestedServiceSpec) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// `pg_isready every 10 s, up to 5 min to start`.
 fn health(spec: &RequestedServiceSpec) -> Option<String> {
     let words = match spec.container.healthcheck.as_ref()? {
         HealthcheckSpec::Disabled => "Off".to_owned(),
@@ -423,7 +404,7 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
         HealthcheckSpec::Configured(check) => {
             let test = check.test.as_slice();
             let command = match test.first().map(String::as_str) {
-                Some("CMD" | "CMD-SHELL") => &test[1..],
+                Some("CMD" | "CMD-SHELL") => test.get(1..).unwrap_or_default(),
                 _ => test,
             };
             let mut words = command.join(" ");
@@ -439,7 +420,6 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
     Some(words)
 }
 
-/// `500 ms`, `10 s`, `5 min` or `2 h`, in the largest unit that divides `millis`.
 fn duration(millis: u64) -> String {
     match millis {
         0 => "0 s".to_owned(),
@@ -450,7 +430,6 @@ fn duration(millis: u64) -> String {
     }
 }
 
-/// What changes against the approved version, a few words each.
 fn changes(
     image: Option<String>,
     variables: &[VariableView],
