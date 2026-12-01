@@ -26,7 +26,7 @@ export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names
       <div className="flex items-center gap-3">
         <span className="flex text-muted-foreground [&_svg]:size-4">{icon}</span>
         <span className="shrink-0">{name}</span>
-        <span className="min-w-0 flex-1 truncate text-right text-muted-foreground">{change}</span>
+        <span className="min-w-0 flex-1 text-right text-muted-foreground">{change}</span>
         <Button type="button" variant="link" className="h-auto p-0 text-muted-foreground" aria-expanded={open === key}
           aria-label={`${open === key ? "Hide" : "Show"} ${name}`} onClick={() => setOpen(open === key ? null : key)}>
           {open === key ? "Hide" : "Show"}
@@ -36,12 +36,12 @@ export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names
     </li>
   );
   return (
-    <ul className="flex max-h-[60dvh] flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
-      {draft.summaries.map((summary) => row(summary.service, <PackageIcon />, summary.service, summary.changes.join(" · "),
+    <ul className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
+      {draft.summaries.map((summary) => row(`service:${summary.service}`, <PackageIcon />, summary.service, summary.changes.join(" · "),
         <ServiceSummary summary={summary} names={names} />))}
-      {rule === undefined ? null : row("rule", <GitBranchIcon />, "Automatic deploys", rule.label, rule.details)}
+      {rule === undefined ? null : row("rule:", <GitBranchIcon />, "Automatic deploys", rule.label, rule.details)}
       {notable.map((line) => (
-        <li key={line} className="flex items-center gap-3 text-sm">
+        <li key={`warning:${line}`} className="flex items-center gap-3 text-sm">
           <span className="flex text-warning [&_svg]:size-4"><TriangleAlertIcon /></span>
           <span className="min-w-0 flex-1 break-all">{line}</span>
         </li>

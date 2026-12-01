@@ -184,10 +184,13 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
   const summary = ask.draft.source?.summary;
   return (
     <AlertDialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
-      <AlertDialogContent className="sm:max-w-md" initialFocus={approveButton}>
+      <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md" initialFocus={approveButton}>
         <AlertDialogHeader>
           <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
-          <AlertDialogDescription>You're deploying to <span className="text-foreground">{ask.namespace}</span>:</AlertDialogDescription>
+          <AlertDialogDescription>
+            {summary === undefined ? null : `${ruleTrigger(summary).then} `}
+            You're deploying to <span className="text-foreground">{ask.namespace}</span>:
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <ChangeList draft={ask.draft} names={ask.names}
           rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />

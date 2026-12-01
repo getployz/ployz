@@ -85,7 +85,7 @@ export function useSaveTap(organizationSlug: string) {
   const summary = open?.ask.draft.source.summary;
   const sheet = open === null || summary === undefined ? null : (
     <AlertDialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new SaveNotSent()); }}>
-      <AlertDialogContent className="sm:max-w-md">
+      <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>Deploy {ruleTrigger(summary).every}</AlertDialogTitle>
           <AlertDialogDescription>
