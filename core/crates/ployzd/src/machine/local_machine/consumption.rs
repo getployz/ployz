@@ -195,8 +195,11 @@ pub(crate) enum JoinReply {
 pub(crate) struct StoredRegistration {
     pub assigned_machine: ployz_core::Machine,
     pub target_versions: std::collections::BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealing_key: Option<ployz_core::SealedSealingKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<ployz_core::DeviceKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grants: Vec<ployz_core::authority::Grant>,
 }
 
