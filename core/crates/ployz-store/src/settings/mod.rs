@@ -346,7 +346,7 @@ impl ServiceSetting {
             Self::Replicas => Spec {
                 name: "replicas",
                 label: "Replicas",
-                description: "How many copies of the Service run: a number, counts by region like {\"fsn\":2,\"syd\":1}, or rows like [{\"pool\":\"boat\",\"count\":2}].",
+                description: "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
                 field: "replicas",
                 access: Some(access!(replicas)),
                 core: Some(Setting::Replicas),
@@ -356,10 +356,18 @@ impl ServiceSetting {
                 unset: None,
                 expected: || {
                     let count = json!({ "type": "integer", "minimum": 1, "maximum": REPLICAS_MAX });
+                    let name = json!({ "type": "string" });
                     let row = json!({
                         "type": "object",
                         "required": ["count"],
-                        "description": "A row: count, and optional region, pool, labels {key: value} and without [key].",
+                        "additionalProperties": false,
+                        "properties": {
+                            "count": { "type": "integer", "minimum": 1, "maximum": REPLICAS_MAX, "description": "Replicas." },
+                            "region": { "type": "string", "description": "Default: the Environment's." },
+                            "pool": { "type": "string", "description": "Server pool." },
+                            "labels": { "type": "object", "additionalProperties": name, "description": "Labels a Server must have." },
+                            "without": { "type": "array", "items": name, "description": "Labels a Server must not have." },
+                        },
                     });
                     json!({ "anyOf": [
                         count,

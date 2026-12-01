@@ -665,7 +665,37 @@
                   },
                   {
                     "items": {
-                      "description": "A row: count, and optional region, pool, labels {key: value} and without [key].",
+                      "additionalProperties": false,
+                      "properties": {
+                        "count": {
+                          "description": "Replicas.",
+                          "maximum": 50,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "labels": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Labels a Server must have.",
+                          "type": "object"
+                        },
+                        "pool": {
+                          "description": "Server pool.",
+                          "type": "string"
+                        },
+                        "region": {
+                          "description": "Default: the Environment's.",
+                          "type": "string"
+                        },
+                        "without": {
+                          "description": "Labels a Server must not have.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
                       "required": [
                         "count"
                       ],
@@ -676,7 +706,7 @@
                   }
                 ],
                 "default": 1,
-                "description": "How many copies of the Service run: a number, counts by region like {\"fsn\":2,\"syd\":1}, or rows like [{\"pool\":\"boat\",\"count\":2}].",
+                "description": "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
                 "examples": [
                   3,
                   {
