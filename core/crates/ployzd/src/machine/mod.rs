@@ -427,15 +427,26 @@ impl LocalMachineRecord {
         })
     }
 
-    /// Trusted Members and kept bootstrap peers whose ID `listed` lacks: the only ones whose
-    /// row the store may show deleted. A missing row alone removes nobody.
+    /// Trusted Members, and kept bootstrap peers not yet held removed under their key, whose
+    /// ID `listed` lacks: the only ones whose row the store may show deleted. A missing row
+    /// alone removes nobody.
     pub(crate) fn unlisted_members(&self, listed: &BTreeSet<MachineId>) -> Vec<MachineId> {
-        let held: BTreeSet<MachineId> = self
-            .trusted_machines
-            .iter()
-            .map(|member| member.id)
-            .chain(self.body.bootstrap().iter().map(|peer| peer.id))
-            .collect();
+        let held: BTreeSet<MachineId> =
+            self.trusted_machines
+                .iter()
+                .map(|member| member.id)
+                .chain(
+                    self.body
+                        .bootstrap()
+                        .iter()
+                        .filter(|peer| {
+                            !self.removed_members.iter().any(|removed| {
+                                removed.id == peer.id && removed.public_key.is_some()
+                            })
+                        })
+                        .map(|peer| peer.id),
+                )
+                .collect();
         held.into_iter().filter(|id| !listed.contains(id)).collect()
     }
 

@@ -1685,16 +1685,21 @@ async fn publish_under(
     confirm(entry, request, &approval, entry_key).await;
 }
 
-async fn admit_learning(
-    entry: &LocalMachine,
-    joiner: &LocalMachineStore,
-    signer: &Signer,
-) -> ployz_core::Registered {
+fn joiner_request(joiner: &LocalMachineStore) -> ployz_core::RegisterRequest {
     let mut request = learning(request(
         "approved",
         joiner.record().private_key().public_key(),
     ));
     request.machine_id = joiner.record().id();
+    request
+}
+
+async fn admit_learning(
+    entry: &LocalMachine,
+    joiner: &LocalMachineStore,
+    signer: &Signer,
+) -> ployz_core::Registered {
+    let request = joiner_request(joiner);
     approve(entry, &request, signer).await;
     entry.register(request).await.unwrap()
 }
@@ -1983,10 +1988,53 @@ async fn a_learned_peer_forgotten_before_a_joiners_first_read_leaves_its_peers()
             .record()
             .removes_member(later.machine_id, Some(later.public_key))
     );
+    assert!(
+        !joiner
+            .record()
+            .unlisted_members(&Default::default())
+            .contains(&later.machine_id)
+    );
     assert_eq!(
         sorted_ids(&joiner.record().bootstrap()),
         sorted_ids([&founder])
     );
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_member_admitted_after_the_draft_is_never_pinned_from_the_capsule() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let drafted_under = Signer::from_seed(&[1; 32]);
+    let added_later = Signer::from_seed(&[7; 32]);
+    enforce(&entry, &drafted_under).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let request = joiner_request(&joiner);
+    approve(&entry, &request, &drafted_under).await;
+
+    enforce(&entry, &added_later).await;
+    let member = request_on("member", 3);
+    publish_under(&entry, &member, &added_later).await;
+    let row = entry
+        .replicated()
+        .unwrap()
+        .machine(member.machine_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    let registration = entry.register(request).await.unwrap();
+    assert!(
+        registration
+            .visible_peers
+            .iter()
+            .any(|peer| peer.id == member.machine_id)
+    );
+
+    enroll_under(&mut joiner, registration, &drafted_under);
+    assert!(joiner.record().trusts_member(&founder));
+    assert!(!joiner.record().trusts_member(&row));
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();

@@ -108,7 +108,7 @@ impl LocalMachine {
                 },
             ));
         }
-        let approval = self.admit_join(
+        let (approval, roster) = self.admit_join(
             &fresh,
             &assignment.machine,
             snapshot.network,
@@ -125,7 +125,7 @@ impl LocalMachine {
                     &assignment.machine.public_key,
                     &approval,
                     &request,
-                    &snapshot.machines,
+                    &roster,
                 )?),
                 None => None,
             };
@@ -161,11 +161,11 @@ impl LocalMachine {
         recipient: &ployz_core::WireGuardPublicKey,
         approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
         request: &RegisterRequest,
-        members: &[Machine],
+        roster: &[ployz_core::authority::join::Member],
     ) -> Result<ployz_core::SealedSealingKey, Error> {
         // The joiner's claim, not the row: Cloud's Register carries no runtime.
         let trust = claims(request, ployz_core::JOIN_TRUST_CAPABILITY)
-            .then(|| join_trust(&self.record(), members, request.machine_id));
+            .then(|| join_trust(&self.record(), roster, request.machine_id));
         let floors = self.floors_for(
             key,
             trust.is_some() || claims(request, ployz_core::FORGET_VERSIONS_CAPABILITY),
@@ -197,9 +197,8 @@ impl LocalMachine {
         if claims(request, ployz_core::JOIN_PEERS_CAPABILITY) {
             let joiner = registration.assigned_machine.id;
             registration.visible_peers = members
-                .iter()
+                .into_iter()
                 .filter(|machine| machine.id != joiner)
-                .cloned()
                 .collect();
         }
         let Some(confirmation) = &request.join_confirmation else {
@@ -215,7 +214,7 @@ impl LocalMachine {
                 &registration.assigned_machine.public_key,
                 &stored.approval,
                 request,
-                &members,
+                &[],
             )?);
             self.approvals
                 .replace_join_result(consumption::JoinResult {
@@ -303,10 +302,10 @@ fn claims(request: &RegisterRequest, capability: &str) -> bool {
 }
 
 /// The trust this Machine seals for `joiner`: the keys it trusts and the ones it removed,
-/// and the Members it accepts.
+/// and the `roster` of Members its draft saw.
 fn join_trust(
     record: &LocalMachineRecord,
-    members: &[Machine],
+    roster: &[ployz_core::authority::join::Member],
     joiner: ployz_core::MachineId,
 ) -> crate::sealing_key::JoinTrust {
     crate::sealing_key::JoinTrust {
@@ -324,10 +323,10 @@ fn join_trust(
         removed_keys: record.removed_keys().to_vec(),
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
-        members: members
+        members: roster
             .iter()
             .filter(|member| member.id != joiner)
-            .map(Into::into)
+            .cloned()
             .collect(),
     }
 }
