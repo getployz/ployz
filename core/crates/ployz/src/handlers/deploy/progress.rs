@@ -1117,6 +1117,7 @@ mod tests {
             server: "edge".into(),
             state: waiting,
             stopped: false,
+            at: None,
         };
         store
             .record(&id, &runner, RunEvidence::Progress(vec![row.clone()]))

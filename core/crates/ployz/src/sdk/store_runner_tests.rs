@@ -2552,10 +2552,9 @@ async fn a_join_failure_records_pending_live_at_after_the_store_recovers() {
     );
 }
 
-#[tokio::test]
-async fn a_runner_behind_its_events_records_them_together() {
+/// A claimed, prepared Deploy in a SQLite file the test can query beside the Store.
+async fn prepared_in_file() -> (Run, tempfile::TempDir, String) {
     use ployz_store::testing::backend;
-    const SERVICES: usize = 10;
     let dir = tempfile::tempdir().unwrap();
     let url = format!("sqlite:{}", dir.path().join("store.db").display());
     let (run, _) = admitted_in(
@@ -2563,60 +2562,99 @@ async fn a_runner_behind_its_events_records_them_together() {
         None,
     );
     prepared(&run).await;
-    let (session, server, _) = mock_machine().await;
-    backend::execute(&url, "CREATE TABLE deployment_writes (at INTEGER)");
-    backend::execute(
-        &url,
-        "CREATE TRIGGER count_deployment_writes AFTER UPDATE ON config_deployment \
-         BEGIN INSERT INTO deployment_writes VALUES (1); END",
-    );
-    // Every Service finishes before the runner reads the first event, as when the
-    // Servers run ahead of the Store.
-    let (send, events) = tokio::sync::mpsc::unbounded_channel();
-    for done in 1..=SERVICES {
-        let rows = (0..SERVICES)
-            .map(|n| {
-                let status = if n < done {
-                    serde_json::json!({"type": "completed"})
-                } else {
-                    serde_json::json!({"type": "pending"})
-                };
-                serde_json::from_value(serde_json::json!({
-                    "index": n, "machine_id": "a".repeat(32), "machine_name": "one",
-                    "service_name": format!("s{n}"), "status": status,
-                    "operation": {"type": "remove_container", "machine_id": "a".repeat(32),
-                                  "container_id": format!("{n:064x}")},
-                }))
-                .unwrap()
-            })
-            .collect();
-        send.send(ployz_core::DeployEvent::Progress {
-            completed: u32::try_from(done).unwrap(),
-            total: u32::try_from(SERVICES).unwrap(),
-            rows,
-            live_at: None,
+    (run, dir, url)
+}
+
+/// A full snapshot where Service `s{n}`'s one copy has the `n`th of `statuses`.
+fn snapshot(statuses: &[Value]) -> ployz_core::DeployEvent {
+    let rows = statuses
+        .iter()
+        .enumerate()
+        .map(|(n, status)| {
+            serde_json::from_value(serde_json::json!({
+                "index": n, "machine_id": "a".repeat(32), "machine_name": "one",
+                "service_name": format!("s{n}"), "status": status,
+                "operation": {"type": "remove_container", "machine_id": "a".repeat(32),
+                              "container_id": format!("{n:064x}")},
+            }))
+            .unwrap()
         })
-        .unwrap();
+        .collect();
+    ployz_core::DeployEvent::Progress {
+        completed: 0,
+        total: u32::try_from(statuses.len()).unwrap(),
+        rows,
+        live_at: None,
+    }
+}
+
+/// Run `executing` over `events`, all queued before it reads the first, as when the
+/// Servers run ahead of the Store; the Deploy task then ends with `ended`.
+async fn executing_behind(
+    run: &Run,
+    events: Vec<ployz_core::DeployEvent>,
+    ended: Result<DeployOutcome<ExecutionError>, RpcError>,
+) -> Result<Vec<ployz_store::ServerProgress>, RpcError> {
+    let (session, server, _) = mock_machine().await;
+    let (send, queued) = tokio::sync::mpsc::unbounded_channel();
+    for event in events {
+        send.send(event).unwrap();
     }
     drop(send);
-    let outcome = DeployOutcome::Success {
-        completed: vec![],
-        services: vec![],
-    };
     let running = crate::sdk::RunningDeploy {
         cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(Some(events)),
-        join: tokio::sync::Mutex::new(Some(tokio::spawn(async move { Ok(outcome) }))),
+        events: tokio::sync::Mutex::new(Some(queued)),
+        join: tokio::sync::Mutex::new(Some(tokio::spawn(async move { ended }))),
     };
     let scrub = Scrub {
         environment: environment(),
         sealed_at_claim: BTreeSet::new(),
         claim: BTreeSet::new(),
     };
-    let (_, unrecorded, _) = run
-        .executing(&session, &running, &scrub, None)
-        .await
-        .unwrap();
+    let executed = run.executing(&session, &running, &scrub, None).await;
+    server.abort();
+    executed.map(|(_, unrecorded, _)| unrecorded)
+}
+
+fn completed() -> Value {
+    serde_json::json!({"type": "completed"})
+}
+
+fn success() -> Result<DeployOutcome<ExecutionError>, RpcError> {
+    Ok(DeployOutcome::Success {
+        completed: vec![],
+        services: vec![],
+    })
+}
+
+#[tokio::test]
+async fn a_runner_behind_its_events_records_them_together() {
+    use ployz_store::testing::backend;
+    const SERVICES: usize = 10;
+    let (run, _dir, url) = prepared_in_file().await;
+    backend::execute(&url, "CREATE TABLE deployment_writes (at INTEGER)");
+    backend::execute(
+        &url,
+        "CREATE TRIGGER count_deployment_writes AFTER UPDATE ON config_deployment \
+         BEGIN INSERT INTO deployment_writes VALUES (1); END",
+    );
+    let events = (1..=SERVICES)
+        .map(|done| {
+            let pending = serde_json::json!({"type": "pending"});
+            snapshot(
+                &(0..SERVICES)
+                    .map(|n| {
+                        if n < done {
+                            completed()
+                        } else {
+                            pending.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let unrecorded = executing_behind(&run, events, success()).await.unwrap();
     assert!(unrecorded.is_empty());
     assert_eq!(
         backend::count(
@@ -2630,5 +2668,56 @@ async fn a_runner_behind_its_events_records_them_together() {
         backend::count(&url, "SELECT COUNT(*) FROM deployment_writes"),
         1
     );
-    server.abort();
+}
+
+#[tokio::test]
+async fn a_runner_behind_its_events_keeps_each_rows_passing_phases() {
+    use ployz_store::testing::backend;
+    let (run, _dir, url) = prepared_in_file().await;
+    let health = serde_json::json!({"type": "running", "phase": {
+        "type": "waiting_for_health", "container_id": "c".repeat(64),
+        "elapsed_ms": 0, "deadline_ms": 60_000
+    }});
+    executing_behind(
+        &run,
+        vec![snapshot(&[health]), snapshot(&[completed()])],
+        success(),
+    )
+    .await
+    .unwrap();
+    // The health check it passed stays on the row's timeline, before its end.
+    assert_eq!(
+        backend::count(
+            &url,
+            "SELECT COUNT(*) FROM config_deployment_row \
+             WHERE history LIKE '%waiting_for_health%completed%'"
+        ),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_outcome() {
+    use ployz_store::testing::backend;
+    let (run, _dir, url) = prepared_in_file().await;
+    let warning = DeployWarning::LeftRunning {
+        service: "shop-production/s0".parse().unwrap(),
+        machine: "one".into(),
+        container_id: ployz_core::ContainerId::parse("a".repeat(64)).unwrap(),
+        reason: "docker is busy".into(),
+    };
+    let events = vec![
+        snapshot(&[completed()]),
+        ployz_core::DeployEvent::Warning { warning },
+    ];
+    let closed = Err(RpcError::unavailable("the session closed"));
+    assert!(executing_behind(&run, events, closed).await.is_err());
+    // What the Servers finished before the session closed is kept.
+    assert_eq!(
+        backend::count(
+            &url,
+            "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%completed%'"
+        ),
+        1
+    );
 }

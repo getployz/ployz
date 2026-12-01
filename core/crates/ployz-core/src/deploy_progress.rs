@@ -332,6 +332,10 @@ pub struct ServerProgress {
     /// its runner, and leaves it Failed otherwise.
     #[serde(default)]
     pub stopped: bool,
+    /// When the runner saw the change, in Unix seconds; the Store's clock when absent.
+    /// A runner that records several changes at once keeps each one's own time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 /// Why something failed, as users read it: our sentence, then what it came from,
@@ -818,6 +822,7 @@ impl RowTracker {
                 server,
                 state,
                 stopped,
+                at: None,
             });
         }
         changes

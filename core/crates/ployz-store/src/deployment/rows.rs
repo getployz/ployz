@@ -39,6 +39,7 @@ pub(super) fn record(
             *stopped_by = if row.stopped { by } else { StoppedBy::Nothing };
         }
         let state = &state;
+        let now = row.at.unwrap_or(now);
         let started = matches!(
             state,
             RowState::Running { .. } | RowState::Completed | RowState::Failed { .. }

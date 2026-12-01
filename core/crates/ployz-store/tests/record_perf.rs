@@ -140,6 +140,7 @@ fn row(service: &ServiceName, n: usize, state: RowState) -> ServerProgress {
         server: format!("s{n:03}"),
         state,
         stopped: false,
+        at: None,
     }
 }
 
@@ -280,19 +281,24 @@ fn services_finishing_one_by_one() {
 }
 
 /// A runner that fell behind its events and records everything they carried at
-/// once: one Progress of every row, one confirmation of every Service.
+/// once: one Progress of every row change in order, one confirmation of every Service.
 #[test]
 #[ignore = "timing: run with --run-ignored all --no-capture"]
 fn services_recorded_together() {
     let run = prepared();
-    let rows = run
-        .services
-        .iter()
-        .enumerate()
-        .flat_map(|(s, service)| {
-            (0..COPIES).map(move |copy| row(service, (s + copy) % SERVERS, RowState::Completed))
-        })
-        .collect();
+    // Every row's stop, then every row done, in the order they happened.
+    let stopping = RowState::Running {
+        phase: RowPhase::StoppingContainer,
+        serving: true,
+    };
+    let mut rows = Vec::new();
+    for state in [stopping, RowState::Completed] {
+        for (s, service) in run.services.iter().enumerate() {
+            for copy in 0..COPIES {
+                rows.push(row(service, (s + copy) % SERVERS, state.clone()));
+            }
+        }
+    }
     let tail = Instant::now();
     let ((), statements) = backend::statements(|| {
         run.store

@@ -860,6 +860,7 @@ fn a_live_switch_does_not_complete_a_siblings_in_place_update() {
                 serving: service == "api",
             },
             stopped: false,
+            at: None,
         },
     )
     .collect();
