@@ -45,8 +45,8 @@ pub(crate) use gens::Start;
 use health::wait_healthy;
 use hooks::run_hook;
 use publish::{
-    Done, GappedPublishes, GroupCopies, Permission, Published, Retiring, Switch, ack_tick,
-    old_copies, publish_group, rolling_step, route_new,
+    Done, GappedPublishes, GroupCopies, ListedPublishes, Permission, Published, Retiring, Switch,
+    ack_tick, old_copies, publish_group, rolling_step, route_new,
 };
 use report::Report;
 use start::{
@@ -1079,6 +1079,7 @@ struct Shared<'a> {
     report: Report<'a>,
     gens: Gens<'a>,
     gapped: GappedPublishes,
+    listed: ListedPublishes,
     retiring: Retiring,
     stop_first: StopFirstSteps<'a>,
 }
@@ -1091,6 +1092,7 @@ impl<'a> Shared<'a> {
             report: Report::new(&facts.machine_names, &facts.dropped_large_packets),
             gens: Gens::new(facts, start),
             gapped: GappedPublishes::default(),
+            listed: ListedPublishes::default(),
             retiring: Retiring::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
         }
@@ -1149,8 +1151,20 @@ impl<'a> PlanFacts<'a> {
     /// The Machines that can hold `service`'s copies a health wait counts: where this run
     /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
     fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
-        self.starts(service)
-            .map(DeployOperation::machine_id)
+        let started = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+                ) && service.namespace == *self.namespace
+                    && operation
+                        .spec()
+                        .is_some_and(|spec| spec.name == service.name)
+            })
+            .map(DeployOperation::machine_id);
+        started
             .chain(
                 self.facts
                     .serving
@@ -1161,20 +1175,6 @@ impl<'a> PlanFacts<'a> {
             )
             .chain(self.facts.unobserved_containers.iter().copied())
             .collect()
-    }
-
-    /// The operations of this run that start a copy of `service`.
-    fn starts(&self, service: &QualifiedService) -> impl Iterator<Item = &'a DeployOperation> {
-        let (namespace, service) = (self.namespace, service.clone());
-        self.operations.iter().filter(move |operation| {
-            matches!(
-                operation,
-                DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
-            ) && service.namespace == *namespace
-                && operation
-                    .spec()
-                    .is_some_and(|spec| spec.name == service.name)
-        })
     }
 
     fn run(&self) -> &'a DeploymentLogId {

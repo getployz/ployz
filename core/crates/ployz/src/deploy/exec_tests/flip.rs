@@ -3959,41 +3959,51 @@ async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_moved_copys_owner_sees_the_new_copy_listed_before_its_out() {
-    let (first, second) = (machine('1'), machine('2'));
-    let (old, new) = (container('a'), container('b'));
-    let plan = vec![
-        DeployOperation::RunContainer {
-            machine_id: second,
-            spec: spec(None, None, None),
-            skip_health_monitor: true,
-        },
-        DeployOperation::RemoveContainer {
-            machine_id: first,
-            container_id: old,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
+async fn a_moved_copys_owner_sees_the_new_copies_listed_before_its_out() {
+    let (first, second, third) = (machine('1'), machine('2'), machine('3'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let run = DeployOperation::RunContainer {
+        machine_id: third,
+        spec: spec(None, None, None),
+        skip_health_monitor: true,
+    };
+    let removal = |machine_id, container_id| DeployOperation::RemoveContainer {
+        machine_id,
+        container_id,
+        purpose: ployz_core::RemoveContainerPurpose::Rollout,
+        anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+    };
+    let plan = vec![run.clone(), run, removal(first, one), removal(second, two)];
+    // The second owner still lists the first old copy after it is gone.
     let client = Scripted {
-        lagging: Mutex::new(BTreeMap::from([(first, 3)])),
+        lagging: Mutex::new(BTreeMap::from([(second, 10)])),
         ..Scripted::new(vec![
-            created(Call::Run(second, ContainerKind::ServiceContainer), &new),
-            observed(Call::Inspect(first, old), running()),
-            ok(Call::Remove(first, old)),
+            created(Call::Run(third, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(third, ContainerKind::ServiceContainer), &new_two),
+            observed(Call::Inspect(first, one), running()),
+            ok(Call::Remove(first, one)),
+            observed(Call::Inspect(second, two), running()),
+            ok(Call::Remove(second, two)),
         ])
     }
-    .with_copy(&first, &old, CopyRotation::In);
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
 
-    let (outcome, warnings) =
-        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+    let (outcome, warnings) = execute_reported(
+        &plan,
+        &[first, second, third],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(client.rotation(&old), None, "the old copy retired");
+    assert_eq!(client.rotation(&two), None, "the old copies retired");
     client.assert_done();
 }
 

@@ -367,18 +367,38 @@ pub(super) async fn remove_container<C: MachineOperations>(
         // The entry saw this run's new copies acked, but the owner checks its own view.
         if empty == EmptyPolicy::RequireOtherIn
             && copy.rotation == CopyRotation::In
-            && shared.plan.routed(&copy.service)
-            && shared.plan.starts(&copy.service).next().is_some()
+            && let Some(listed) = shared.listed.get(&copy.service)
         {
-            let left = match cleanup::wait_listed_other(client, &copy, cancellation).await {
-                Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => None,
-                Ok(cleanup::Waited::TimedOut(_)) => Some(Left::NotListed),
-                Ok(cleanup::Waited::Cancelled) => Some(Left::Interrupted),
-                Err(error) => Some(Left::Failed(error)),
-            };
-            if let Some(left) = left {
-                shared.report.leave_running(progress, &copy, left);
-                return Ok(Ran::default());
+            let waited = cleanup::wait_listed_beside(
+                client,
+                Some(&copy.machine_id),
+                &copy.service,
+                &listed,
+                &BTreeSet::new(),
+                cancellation,
+                |_| {},
+            )
+            .await;
+            match waited.map(cleanup::Waited::failure) {
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) => {
+                    let (left, error) = shared
+                        .report
+                        .failed(failure, MachineAction::RemoveContainer);
+                    shared
+                        .report
+                        .unfinished_removal(progress, &copy, running, left);
+                    return Err(error.into());
+                }
+                Err(error) => {
+                    shared.report.unfinished_removal(
+                        progress,
+                        &copy,
+                        running,
+                        Left::Failed(error.clone()),
+                    );
+                    return Err(machine_error(MachineAction::RemoveContainer, error).into());
+                }
             }
         }
         cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
