@@ -36,7 +36,12 @@ pub(crate) fn public(secret: &[u8; 32]) -> DeviceKey {
     DeviceKey::from_bytes(*iroh::SecretKey::from_bytes(secret).public().as_bytes())
 }
 
+/// The key at `path`, or `None` when there is none. A process acting as the agent login
+/// never opens it, so it reads as none there.
 pub(crate) fn load(path: &Path) -> Result<Option<[u8; 32]>, KeyError> {
+    if crate::agent_login::acting() {
+        return Ok(None);
+    }
     let read = |source| KeyError::Read {
         path: path.to_owned(),
         source,

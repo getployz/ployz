@@ -141,6 +141,7 @@ pub(crate) fn every_login_error(status: u16) -> Vec<(&'static str, LoginError)> 
         ),
         ("TokenRefused", LoginError::TokenRefused),
         ("AgentTokenRefused", LoginError::AgentTokenRefused),
+        ("NoAgentLogin", LoginError::NoAgentLogin),
         ("TokenMalformed", LoginError::TokenMalformed),
         ("NotMember", LoginError::NotMember("acme".to_owned())),
         ("TokenBound", LoginError::TokenBound),

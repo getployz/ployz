@@ -290,9 +290,12 @@ pub(crate) fn acting_organization(config: &Path) -> Result<Option<Organization>,
             slug: LOCAL_ORGANIZATION.to_owned(),
         }));
     }
+    if crate::agent_login::acting() {
+        return Ok(crate::agent_login::AgentLogin::load(config)?.map(|login| login.organization));
+    }
     // ponytail: an Organization Token's Organization is only known to Cloud, so a link
     // is not checked against it; ask `GET organizations` here if tokens meet links.
-    if crate::cloud::account::env_token().is_some() {
+    if crate::cloud::account::acts_with_token() {
         return Ok(None);
     }
     Ok(CredentialStore::beside(config).organization()?)
@@ -355,7 +358,7 @@ fn check_acting_in(acting: &str, directory: &str, link: &Link) -> Result<(), Err
         format!("Link {directory} again.")
     } else {
         format!(
-            "Run `ployz org use {}`, then `ployz mcp login`, or link {directory} again.",
+            "Run `ployz org use {}`, then `ployz logout --agent` and `ployz login --agent`, or link {directory} again.",
             linked.slug
         )
     };

@@ -53,7 +53,6 @@ pub(crate) fn run(
     let ran = runtime
         .block_on(run_on(
             &credential,
-            cloud::http::Via::Cli,
             &command.name,
             Value::Object(input),
             &key,
@@ -67,14 +66,12 @@ pub(crate) fn run(
 /// retry runs it once. The second half is the manifest revision the reply named.
 pub(crate) async fn run_on(
     credential: &cloud::account::Credential,
-    via: cloud::http::Via,
     name: &str,
     input: Value,
     key: &str,
 ) -> (Result<Ran, StoreCallError>, Option<String>) {
     cloud::account::keyed_reply(
         credential,
-        via,
         Method::POST,
         &format!("run/{name}"),
         &serde_json::json!({ "input": input }),

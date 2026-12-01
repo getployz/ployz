@@ -215,6 +215,8 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
     let organization = acting_organization(&config)?;
     let credential = if super::store::local_mode() {
         Some("local")
+    } else if crate::agent_login::acting() {
+        Some("agent")
     } else if crate::cloud::account::env_token().is_some() {
         Some("token")
     } else {
@@ -423,7 +425,7 @@ fn servers(matches: &ArgMatches, config: &Path) -> Result<Servers, Error> {
     if let Some(context) = matches.get_one::<String>("context") {
         return Ok(via("context", Some(context.clone())));
     }
-    let token = crate::cloud::account::env_token().is_some();
+    let token = crate::cloud::account::acts_with_token();
     if token || CredentialStore::beside(config).organization()?.is_some() {
         return Ok(via("cloud", None));
     }

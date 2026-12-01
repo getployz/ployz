@@ -13,7 +13,7 @@ use super::{
     credential::Credential,
     reply::{StoreCallError, refusal, store_answer, stored},
 };
-use crate::cloud::http::{self, Effect, Reply, Via};
+use crate::cloud::http::{self, Effect, Reply};
 use crate::cloud::login::LoginError;
 
 /// The Organization of the hidden in-process Store.
@@ -58,7 +58,7 @@ impl Operation {
 pub(crate) enum StoreClient<'a> {
     /// Answers without awaiting, so a caller outside a runtime can poll it once.
     Local(&'a ConfigStore, &'a Actor),
-    Cloud(&'a Credential, Via),
+    Cloud(&'a Credential),
 }
 
 impl StoreClient<'_> {
@@ -77,9 +77,9 @@ impl StoreClient<'_> {
             Self::Local(store, who) => store
                 .read_trusted(who, query, seen)
                 .map_err(StoreCallError::Refused),
-            Self::Cloud(credential, via) => {
+            Self::Cloud(credential) => {
                 let view: View =
-                    config_store(credential, via, Operation::Read, &query.to_query()).await?;
+                    config_store(credential, Operation::Read, &query.to_query()).await?;
                 Q::view(view).map_err(StoreCallError::Refused)
             }
         }
@@ -100,9 +100,9 @@ impl StoreClient<'_> {
             Self::Local(store, who) => store
                 .write_trusted(who, command, trusted)
                 .map_err(StoreCallError::Refused),
-            Self::Cloud(credential, via) => {
+            Self::Cloud(credential) => {
                 let written: Written =
-                    config_store(credential, via, Operation::Write, &command.to_command()).await?;
+                    config_store(credential, Operation::Write, &command.to_command()).await?;
                 C::written(written).map_err(StoreCallError::Refused)
             }
         }
@@ -120,9 +120,7 @@ impl StoreClient<'_> {
                 .read(who, query)
                 .and_then(|view| json(&view))
                 .map_err(StoreCallError::Refused),
-            Self::Cloud(credential, via) => {
-                config_store(credential, via, Operation::Read, query).await
-            }
+            Self::Cloud(credential) => config_store(credential, Operation::Read, query).await,
         }
     }
 
@@ -137,9 +135,7 @@ impl StoreClient<'_> {
                 .write(who, command)
                 .and_then(|written| json(&written))
                 .map_err(StoreCallError::Refused),
-            Self::Cloud(credential, via) => {
-                config_store(credential, via, Operation::Write, command).await
-            }
+            Self::Cloud(credential) => config_store(credential, Operation::Write, command).await,
         }
     }
 }
@@ -156,10 +152,9 @@ fn json(answer: &impl Serialize) -> Result<Value, RpcError> {
 /// As [`config_store`].
 pub(crate) async fn sealing<T: DeserializeOwned>(
     credential: &Credential,
-    via: Via,
     query: &ployz_store::SealingTargetsQuery,
 ) -> Result<Option<T>, StoreCallError> {
-    config_store_if_routed(credential, via, Operation::Sealing, query).await
+    config_store_if_routed(credential, Operation::Sealing, query).await
 }
 
 /// Call the Config Store's `operation` in the credential's Organization with `body`, what
@@ -171,11 +166,10 @@ pub(crate) async fn sealing<T: DeserializeOwned>(
 /// [`LoginError::Unsupported`].
 pub(super) async fn config_store<T: DeserializeOwned>(
     credential: &Credential,
-    via: Via,
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<T, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body).await?;
+    let reply = config_exchange(credential, operation, body).await?;
     stored(credential, reply.status, &reply.body)
 }
 
@@ -188,11 +182,10 @@ pub(super) async fn config_store<T: DeserializeOwned>(
 /// As [`config_store`].
 pub(super) async fn config_store_if_routed<T: DeserializeOwned>(
     credential: &Credential,
-    via: Via,
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<Option<T>, StoreCallError> {
-    let reply = config_exchange(credential, via, operation, body).await?;
+    let reply = config_exchange(credential, operation, body).await?;
     let unrouted = reply.status == StatusCode::NOT_FOUND
         && refusal(&reply.body).is_none()
         && crate::cloud::reply::public_error(&reply.body)
@@ -207,7 +200,6 @@ pub(super) async fn config_store_if_routed<T: DeserializeOwned>(
 /// never came.
 async fn config_exchange(
     credential: &Credential,
-    via: Via,
     operation: Operation,
     body: &impl Serialize,
 ) -> Result<Reply, StoreCallError> {
@@ -216,7 +208,7 @@ async fn config_exchange(
         refuse_unsealed_logins(&body)?;
     }
     let url = format!("{}/api/config/{}", credential.cloud(), operation.path());
-    let request = http::keyed_request(credential, via, Method::POST, &url, &body, None)?;
+    let request = http::keyed_request(credential, Method::POST, &url, &body, None)?;
     Ok(http::exchange(credential.cloud(), request, operation.effect()).await?)
 }
 

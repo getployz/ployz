@@ -170,8 +170,8 @@ deploys and removals go ahead. Once a person keeps it, the agent asks like anywh
 
 This keeps a well-behaved agent from deleting something by mistake. It doesn't stop a program
 that's trying to get around it: anything that holds your own `ployz` login or one of your own
-tokens can say yes to its own `ployz` request, as if you'd answered in a terminal. The agent token
-`ployz mcp login` saves can't. Keep tokens you give an agent short-lived: a token can't make or
+tokens can say yes to its own `ployz` request, as if you'd answered in a terminal. An
+[agent login](../cli/overview.md#log-an-agent-in) can't. Keep tokens you give an agent short-lived: a token can't make or
 revoke tokens, so revoking it cuts the agent off. Keep
 [backups](../services/databases.md#back-up-a-database) of data you can't lose.
 

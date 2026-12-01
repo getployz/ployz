@@ -671,21 +671,15 @@ impl Observation {
             .into_iter()
             .map(|(id, labels)| (id, creation_slot(&labels)))
             .collect::<Vec<_>>();
-        // A listing whose slots are all recorded moves nothing, so it needn't wait on
-        // the lock, which a create holds across Docker's create: seconds on a slow disk.
-        if self.specs.creations_recorded(listed.clone()).await? {
+        let unrecorded = self.specs.unrecorded_slots(listed.clone()).await?;
+        if unrecorded.is_empty() {
             return Ok(listed.into_iter().map(|(id, _)| id).collect());
         }
-        // Creates and removes hold this lock across their Docker call and spec write,
-        // and a half-made check across its adoption and decision, so only a listing
-        // taken under it agrees with the records it moves.
-        let mut operation = self.specs.config_operation().await;
-        if !operation.record_creations(listed.clone()).await? {
-            return Ok(listed.into_iter().map(|(id, _)| id).collect());
-        }
-        let listed = self.managed_slots().await?;
-        for (old, new) in operation.adopt_restored(listed.clone()).await? {
-            eprintln!("adopted restored container {new}, which replaces {old}");
+        let (listed, _claims) = self.claimed_slots(unrecorded, None).await?;
+        if self.specs.record_creations(listed.clone()).await? {
+            for (old, new) in self.specs.adopt_restored(listed.clone()).await? {
+                eprintln!("adopted restored container {new}, which replaces {old}");
+            }
         }
         Ok(listed.into_iter().map(|(id, _)| id).collect())
     }
@@ -717,12 +711,7 @@ impl Observation {
         }
         // Only rows still absent are written, so a rotation write that read Pending
         // meanwhile finds this row and refuses.
-        Ok(self
-            .specs
-            .config_operation()
-            .await
-            .adopt_unrotated(unrotated)
-            .await?)
+        Ok(self.specs.adopt_unrotated(unrotated).await?)
     }
 
     /// A user Service Container with no gen label, stored with no Healthcheck, which
@@ -767,14 +756,54 @@ impl Observation {
         if unprobed.is_empty() {
             return Ok(());
         }
-        let mut operation = self.specs.config_operation().await;
-        if operation.adopt_unprobed(unprobed).await? {
-            operation.republish();
+        if self.specs.adopt_unprobed(unprobed).await? {
+            self.specs.republish();
         }
         Ok(())
     }
 
-    async fn managed_slots(
+    /// Docker's managed Containers, each with its slot only when the caller holds that
+    /// slot's claim: `held`, or one of `wanted` this takes for the returned claims' life.
+    /// Every Container is listed, so the IDs read as present, but the list is read once
+    /// the claims are held, so no create of a slot it names is between Docker's create
+    /// and its spec's write, and none changes the slot before the claims drop. A slot
+    /// someone else holds reads as none, and so is left for a later listing.
+    pub(super) async fn claimed_slots(
+        &self,
+        wanted: Vec<spec_store::CreationSlot>,
+        held: Option<&spec_store::CreationSlot>,
+    ) -> Result<
+        (
+            Vec<(ContainerId, Option<spec_store::CreationSlot>)>,
+            Vec<spec_store::SlotClaim>,
+        ),
+        Error,
+    > {
+        let mut claimed = std::collections::BTreeMap::new();
+        for slot in wanted {
+            if Some(&slot) == held || claimed.contains_key(&slot) {
+                continue;
+            }
+            if let Some(claim) = self.specs.try_claim_slot(&slot) {
+                claimed.insert(slot, claim);
+            }
+        }
+        let listed = self
+            .docker
+            .managed_containers()
+            .await?
+            .into_iter()
+            .map(|(id, labels)| {
+                let slot = creation_slot(&labels)
+                    .filter(|slot| Some(slot) == held || claimed.contains_key(slot));
+                (id, slot)
+            })
+            .collect();
+        Ok((listed, claimed.into_values().collect()))
+    }
+
+    /// Docker's managed Containers, each with the slot its labels name.
+    pub(super) async fn managed_slots(
         &self,
     ) -> Result<Vec<(ContainerId, Option<spec_store::CreationSlot>)>, Error> {
         Ok(self

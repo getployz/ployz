@@ -108,12 +108,22 @@ pub(in crate::handlers) fn pinned(
         .collect()
 }
 
-/// The CI or agent key `PLOYZ_KEY` holds, or `None` when it is unset.
+/// The agent login's key when this process acts as the agent, else the CI key `PLOYZ_KEY`
+/// holds, or `None` when it is unset.
 ///
 /// # Errors
-/// Returns a usage error when it holds something other than a key's 64 hex digits. The
-/// value is never echoed.
-pub(in crate::handlers) fn key() -> Result<Option<DeviceSigning>, Error> {
+/// Returns a usage error when `PLOYZ_KEY` holds something other than a key's 64 hex digits,
+/// and the agent login's error. A key is never echoed.
+pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSigning>, Error> {
+    if crate::agent_login::acting()
+        && let Some(login) =
+            crate::agent_login::AgentLogin::load(&super::super::config_path(matches)?)?
+    {
+        return login.signing().map(Some);
+    }
+    if crate::agent_login::named() {
+        return Ok(None);
+    }
     let Some(value) = std::env::var_os(crate::env::KEY) else {
         return Ok(None);
     };

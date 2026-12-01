@@ -249,7 +249,7 @@ enum Broken {
     /// A key change takes the gate before the create lock, against [`Claim`]'s order.
     KeysGateFirst,
     /// The create reads the replaced copy's rotation before Docker's create, as
-    /// `slot_taken` did under the config lock, and records the replacement on that read.
+    /// `slot_taken` once did, and records the replacement on that read.
     RecordReadBeforeCreate,
     /// A rotation write, start, stop or removal takes the gate alone, not its Service's
     /// claim, and `set_rotation_from` writes without comparing.
