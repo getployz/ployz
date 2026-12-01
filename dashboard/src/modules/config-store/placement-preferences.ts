@@ -35,7 +35,8 @@ export function termProblem(term: string): string | null {
   if (key === undefined || value === undefined || value === "" || rest.length > 0 || !LABEL_KEY.test(key)) {
     return "Use server=NAME, service=NAME or a label like disk=nvme.";
   }
-  if (key === "region" || key === "pool") return "Set region and pool on a replicas row.";
+  const label = key.startsWith(LABEL) ? key.slice(LABEL.length) : key;
+  if (label === "region" || label === "pool") return "Set region and pool on a replicas row.";
   return null;
 }
 

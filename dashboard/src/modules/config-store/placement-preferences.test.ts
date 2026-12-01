@@ -23,6 +23,7 @@ describe("placement terms", () => {
     expect(termProblem("nvme")).not.toBeNull();
     expect(termProblem("disk=")).not.toBeNull();
     expect(termProblem("region=us")).toMatch(/replicas row/);
+    expect(termProblem("label:pool=boat")).toMatch(/replicas row/);
     expect(termProblem("disk=nvme")).toBeNull();
   });
 });
