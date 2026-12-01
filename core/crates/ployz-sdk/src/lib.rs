@@ -1161,10 +1161,18 @@ impl RuntimeChangesStream {
     /// without cancellation: reconnect and keep folding into the same `RuntimeRows`.
     #[napi(ts_return_type = "Promise<RuntimeChange | null>")]
     pub async fn next(&self) -> Result<Option<serde_json::Value>> {
-        match self.inner.next().await {
-            Ok(Some(change)) => to_json(&change).map(Some),
-            Ok(None) => Ok(None),
-            Err(error) => Err(rpc_to_napi(error)),
+        loop {
+            return match self.inner.next().await {
+                // A newer daemon's message or op: none of the advertised types.
+                Ok(Some(ployz_core::RuntimeChange::Unrecognized)) => continue,
+                Ok(Some(ployz_core::RuntimeChange::Rows { mut ops, at })) => {
+                    ops.retain(|op| !matches!(op, ployz_core::RowOp::Unrecognized));
+                    to_json(&ployz_core::RuntimeChange::Rows { ops, at }).map(Some)
+                }
+                Ok(Some(change)) => to_json(&change).map(Some),
+                Ok(None) => Ok(None),
+                Err(error) => Err(rpc_to_napi(error)),
+            };
         }
     }
 

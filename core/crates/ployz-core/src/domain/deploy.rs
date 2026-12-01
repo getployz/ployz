@@ -539,6 +539,9 @@ pub enum ServiceResult {
     NotStarted,
     Unconfirmed,
     Newer,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Why a Deploy Operation did not complete.
@@ -1098,6 +1101,9 @@ impl DeployPreview {
 pub enum ObservationKind {
     Container,
     Volume,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl Display for ObservationKind {
@@ -1105,6 +1111,7 @@ impl Display for ObservationKind {
         match self {
             Self::Container => f.write_str("container"),
             Self::Volume => f.write_str("volume"),
+            Self::Unrecognized => f.write_str("observation"),
         }
     }
 }
@@ -1122,6 +1129,9 @@ pub struct ObservationGap {
 pub enum ObservationGapReason {
     Failed,
     Down,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A warning attached to a Deploy Preview. Display matches the CLI warning body.
@@ -1922,6 +1932,40 @@ pub struct MachineStorageBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_values_from_a_newer_ployz_read_in_a_preview_and_an_outcome() {
+        use crate::scrub::excerpt::{LogText, Withheld};
+
+        let warning: DeployWarning = serde_json::from_value(serde_json::json!({
+            "type": "observation_failed", "kind": "future_kind", "machine_id": "a".repeat(32),
+            "message": "x", "gap": { "machine_name": "edge", "reason": "future_reason" },
+        }))
+        .unwrap();
+        let DeployWarning::ObservationFailed { kind, gap, .. } = warning else {
+            panic!("{warning:?}");
+        };
+        assert_eq!(kind, ObservationKind::Unrecognized);
+        assert_eq!(gap.unwrap().reason, ObservationGapReason::Unrecognized);
+        let outcome: ServiceOutcome =
+            serde_json::from_value(serde_json::json!({ "service": "web", "result": "future" }))
+                .unwrap();
+        assert_eq!(outcome.result, ServiceResult::Unrecognized);
+        let logs: [LogText; 2] = serde_json::from_value(serde_json::json!([
+            { "status": "future_status" },
+            { "status": "withheld", "why": "future_why" },
+        ]))
+        .unwrap();
+        assert_eq!(
+            logs,
+            [
+                LogText::Unrecognized,
+                LogText::Withheld {
+                    why: Withheld::Unrecognized
+                }
+            ]
+        );
+    }
 
     #[test]
     fn a_runtime_failure_kind_from_a_newer_ployz_reads() {

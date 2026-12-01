@@ -206,6 +206,12 @@ pub(crate) fn record(
     report: &BuildReport,
 ) -> Result<(), RpcError> {
     let id = &stored.summary.id;
+    if report.status == BuildStatus::Unrecognized {
+        return Err(error::invalid(
+            "This build status comes from a newer Ployz than this Cloud",
+            json!({ "service": report.service }),
+        ));
+    }
     if uploads_of(tx, stored)?.contains_key(&report.service) {
         pending(tx, id, &report.service, None)?;
     }

@@ -1365,7 +1365,9 @@ fn wait_for_follow(
 }
 
 fn still_following(deployment: &DeploymentSummary) -> bool {
-    deployment.status.in_flight() || deployment.cleanup == Some(ployz_store::CleanupStatus::Pending)
+    deployment.status.in_flight()
+        || (deployment.status != DeploymentStatus::Unrecognized
+            && deployment.cleanup == Some(ployz_store::CleanupStatus::Pending))
 }
 
 /// The read of `environment`'s newest Deployments, with its latest and those in flight, that
@@ -2390,6 +2392,9 @@ fn service_outcome_lines(
                     "may serve its new copies: the switch was not confirmed"
                 }
                 ployz_core::ServiceResult::Newer => "a newer deploy serves it",
+                ployz_core::ServiceResult::Unrecognized => {
+                    "ended in a way this version of Ployz can't show"
+                }
             };
             let started = matches!(
                 result,

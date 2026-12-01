@@ -656,7 +656,10 @@ pub(super) fn completion(
     if view.deployment.status != DeploymentStatus::Applied {
         return Err(failure(view, again, command));
     }
-    if view.deployment.cleanup == Some(ployz_store::CleanupStatus::Unconfirmed) {
+    if matches!(
+        view.deployment.cleanup,
+        Some(ployz_store::CleanupStatus::Unconfirmed | ployz_store::CleanupStatus::Unrecognized)
+    ) {
         crate::ui::warn(
             "Could not confirm cleanup ended. Any requested removals may still complete.",
         );
@@ -2348,6 +2351,16 @@ mod tests {
                 },
             },
         ];
+        let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
+        assert_eq!(crate::ui::after_result(&failure), 3);
+    }
+
+    /// A cleanup state from a newer Cloud never reads as cleanup that ended.
+    #[test]
+    fn an_applied_deployment_with_a_cleanup_state_from_a_newer_cloud_is_partial() {
+        let mut view = view();
+        view.deployment.status = DeploymentStatus::Applied;
+        view.deployment.cleanup = Some(ployz_store::CleanupStatus::Unrecognized);
         let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
         assert_eq!(crate::ui::after_result(&failure), 3);
     }

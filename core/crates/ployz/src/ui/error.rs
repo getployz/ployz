@@ -159,6 +159,16 @@ impl Diagnostic {
                 Some(LogText::Withheld {
                     why: Withheld::Unanswered,
                 }) => writeln!(writer, "Logs from {service} on {server} unavailable.")?,
+                Some(
+                    LogText::Unrecognized
+                    | LogText::Withheld {
+                        why: Withheld::Unrecognized,
+                    },
+                ) => writeln!(
+                    writer,
+                    "Logs from {service} on {server} withheld: {}.",
+                    Withheld::Unrecognized.reason()
+                )?,
             }
         }
         for fact in &self.compensation {
