@@ -186,7 +186,6 @@ pub(crate) enum Release {
     Released,
     /// Cloud kept its hold, for `reason`.
     Kept { reason: String },
-    /// A release from a newer Cloud than this Ployz.
     #[serde(other)]
     Unrecognized,
 }
@@ -195,7 +194,6 @@ pub(crate) enum Release {
 #[serde(tag = "state", rename_all = "snake_case")]
 enum RemovalRun {
     Succeeded(CloudRemoval),
-    /// A way to end from a newer Cloud than this Ployz.
     #[serde(other)]
     Unrecognized,
 }

@@ -344,8 +344,6 @@ pub enum DeploymentWarning {
     /// Something the Deploy found while executing, such as an image that exposes a
     /// port none of a Service's domains send to.
     Deploy { warning: DeployWarning },
-    /// A warning in a shape from a newer Ployz than this one, kept as sent. Cloud
-    /// writes every shape it reads, so its own code never meets one.
     #[ts(skip)]
     Unrecognized(Value),
 }
@@ -1106,7 +1104,6 @@ pub enum DeployedNode {
         id: ConfigId,
         name: ConfigName,
     },
-    /// Sent by a newer Ployz than this one. Cloud names every node it stores.
     #[serde(other)]
     #[ts(skip)]
     Unrecognized,

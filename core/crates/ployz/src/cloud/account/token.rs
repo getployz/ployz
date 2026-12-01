@@ -105,7 +105,6 @@ pub(crate) enum TokenKind {
     #[default]
     Cli,
     Agent,
-    /// A kind from a newer Cloud than this Ployz.
     #[serde(other)]
     Unrecognized,
 }
@@ -144,7 +143,6 @@ pub(crate) enum CredentialKind {
     /// An Organization Token (`PLOYZ_TOKEN`).
     Token,
     Device,
-    /// A kind from a newer Cloud than this Ployz.
     #[serde(other)]
     Unrecognized,
 }

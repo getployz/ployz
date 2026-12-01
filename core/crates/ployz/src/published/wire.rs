@@ -50,7 +50,6 @@ pub(super) struct Entry {
 pub(super) enum Kind {
     Read,
     Write,
-    /// A kind from a newer Cloud than this Ployz: the command isn't offered.
     #[serde(other)]
     Unrecognized,
 }
@@ -60,7 +59,6 @@ pub(super) enum Kind {
 pub(super) enum Gate {
     Never,
     Ask,
-    /// A gate from a newer Cloud than this Ployz, which asks.
     #[serde(other)]
     Unrecognized,
 }
@@ -71,7 +69,6 @@ pub(super) enum Render {
     Table,
     Record,
     Message,
-    /// A render from a newer Cloud than this Ployz, which prints as a record.
     #[serde(other)]
     Unrecognized,
 }

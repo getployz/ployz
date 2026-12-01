@@ -234,7 +234,6 @@ pub(crate) enum Settled<T> {
         code: String,
         message: String,
     },
-    /// A way to settle from a newer Cloud than this Ployz.
     #[serde(other)]
     Unrecognized,
 }

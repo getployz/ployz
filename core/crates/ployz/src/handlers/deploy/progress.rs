@@ -2355,7 +2355,6 @@ mod tests {
         assert_eq!(crate::ui::after_result(&failure), 3);
     }
 
-    /// A cleanup state from a newer Cloud never reads as cleanup that ended.
     #[test]
     fn an_applied_deployment_with_a_cleanup_state_from_a_newer_cloud_is_partial() {
         let mut view = view();
@@ -3209,8 +3208,6 @@ mod tests {
         );
     }
 
-    /// A finished reply from a newer Cloud, with a value this build doesn't know in
-    /// every enum of the view: it still decodes, and the Deploy ends saying why.
     #[test]
     fn a_deployment_from_a_newer_cloud_decodes_with_every_unknown_value() {
         use ployz_core::{

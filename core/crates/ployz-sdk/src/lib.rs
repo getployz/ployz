@@ -1163,7 +1163,6 @@ impl RuntimeChangesStream {
     pub async fn next(&self) -> Result<Option<serde_json::Value>> {
         loop {
             return match self.inner.next().await {
-                // A newer daemon's message or op: none of the advertised types.
                 Ok(Some(ployz_core::RuntimeChange::Unrecognized)) => continue,
                 Ok(Some(ployz_core::RuntimeChange::Rows { mut ops, at })) => {
                     ops.retain(|op| !matches!(op, ployz_core::RowOp::Unrecognized));
