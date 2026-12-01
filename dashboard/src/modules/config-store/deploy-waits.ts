@@ -1,7 +1,7 @@
 import type { JsonValue } from "@ployz/sdk";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
-import { replicaRows } from "./replica-rows";
+import { admits, replicaRows, whereText } from "./replica-rows";
 
 /** A Service the next Deploy leaves waiting, or refuses, and why, in the reason `ployz deploy` then gives. */
 export type DeployWait = { readonly service: string; readonly why: string; readonly refused: boolean };
@@ -18,7 +18,7 @@ type Lens = {
   volumes: readonly SharedVolume[];
   /** The copies of Volumes the Servers hold, by Docker volume name. */
   copies: readonly { readonly machineId: string; readonly name: string; readonly role: string }[];
-  servers: readonly { readonly id: string; readonly name: string; readonly region: string | null }[];
+  servers: readonly { readonly id: string; readonly name: string; readonly region: string | null; readonly labels?: Readonly<Record<string, string>> }[];
 };
 
 type SharedVolume = { readonly id: string; readonly name: string; readonly mounts: readonly { readonly service: string }[] };
@@ -76,12 +76,12 @@ function splitRefusal(name: string, region: string, volume: SharedVolume, lens: 
  * The Deploy refuses, before any of that, a Service that would run apart from a Service it shares a Volume with.
  */
 export function deployWaits(lens: Lens): DeployWait[] {
-  const { services, volumes, servers } = lens;
+  const { services, volumes, servers, home } = lens;
   if (servers.length === 0) return [];
   const seen = read(lens);
   const { regionOf, keptIn, writersOf } = seen;
-  const filled = new Set(regionOf.values());
-  return services.flatMap(({ name }): DeployWait[] => {
+  const placed = servers.map(({ region, labels }) => ({ region: region?.toLowerCase() ?? DEFAULT_REGION, labels: labels ?? {} }));
+  return services.flatMap(({ name, replicas }): DeployWait[] => {
     const regions = keptIn.get(name) ?? [];
     const [region, ...others] = regions;
     const mounted = volumes.filter(({ mounts }) => mounts.some(({ service }) => service === name));
@@ -91,8 +91,11 @@ export function deployWaits(lens: Lens): DeployWait[] {
         if (refusal !== null) return [{ service: name, why: refusal.why, refused: true }];
       }
     }
-    const empty = regions.filter((kept) => !filled.has(kept));
-    if (empty.length > 0) return [{ service: name, why: `no Server in ${anyOf(empty)}`, refused: false }];
+    const unmatched = replicaRows(replicas, home).filter((row) => row.count > 0 && !placed.some((server) => admits(row, server)));
+    if (unmatched.some((row) => whereText(row) !== row.region)) {
+      return [{ service: name, why: `no Server matches ${anyOf(unmatched.map(whereText))}`, refused: false }];
+    }
+    if (unmatched.length > 0) return [{ service: name, why: `no Server in ${anyOf(unmatched.map(({ region }) => region))}`, refused: false }];
     if (region === undefined || others.length > 0) return [];
     for (const volume of mounted) {
       const writers = writersOf(volume.id);

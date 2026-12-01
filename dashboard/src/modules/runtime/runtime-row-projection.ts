@@ -36,6 +36,8 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     acceptsServices: machine.accepts_services,
     buildConcurrency: machine.build_concurrency,
     region: regionOfLabels(machine.labels),
+    labels: { ...machine.labels },
+    memoryAvailableBytes: machine.runtime.memory_available_bytes ?? null,
     effectiveBuildConcurrency: derived.effective_build_concurrency[machine.id] ?? 1,
     runningBuilds: machine.runtime.running_builds,
     daemonVersion: machine.runtime.daemon_version,

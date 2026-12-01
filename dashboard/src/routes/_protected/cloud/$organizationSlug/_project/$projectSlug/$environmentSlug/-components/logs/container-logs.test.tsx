@@ -348,7 +348,7 @@ const historyRefusal = { machineId: "old", machineName: "old", message: "unsuppo
 
 const runtimeMachine = (id: string, daemonVersion: string): RuntimeMachineRecord => ({
   id, name: id, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: true, acceptsServices: true, storage: "pool",
-  buildConcurrency: null, region: null, effectiveBuildConcurrency: 1, runningBuilds: 0, daemonVersion, capabilities: [], poolCommittableBytes: null, sealing: null, membership: "active", heard: "answered", unanswered: false,
+  buildConcurrency: null, region: null, labels: {}, memoryAvailableBytes: null, effectiveBuildConcurrency: 1, runningBuilds: 0, daemonVersion, capabilities: [], poolCommittableBytes: null, sealing: null, membership: "active", heard: "answered", unanswered: false,
   observedContainerCount: 0, observedAt: "2026-10-12T00:00:00Z",
 });
 
