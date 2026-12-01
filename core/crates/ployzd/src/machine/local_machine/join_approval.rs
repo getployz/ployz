@@ -446,7 +446,13 @@ impl LocalMachine {
             joins,
             machine,
             network,
-            peers,
+            self.starting_peers(
+                peers,
+                request
+                    .capabilities
+                    .iter()
+                    .any(|claimed| claimed == ployz_core::JOIN_PEERS_CAPABILITY),
+            ),
             request.first_key,
             adding_cli_until,
         )?;
@@ -468,6 +474,7 @@ impl LocalMachine {
         network: ipnet::Ipv4Net,
         peers: &[Machine],
         first_key: Option<FirstKeyHint>,
+        learns_peers: bool,
     ) -> Result<(), Error> {
         if !self.answered_with_another_key(stored, first_key) {
             return Ok(());
@@ -481,7 +488,23 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.draft_join(joins, machine, network, peers, first_key, None)
+        self.draft_join(
+            joins,
+            machine,
+            network,
+            self.starting_peers(peers, learns_peers),
+            first_key,
+            None,
+        )
+    }
+
+    fn starting_peers(&self, peers: &[Machine], learns_peers: bool) -> Vec<join::JoinAllocation> {
+        let own = self.record().id();
+        peers
+            .iter()
+            .filter(|peer| !learns_peers || peer.id == own)
+            .map(Into::into)
+            .collect()
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
@@ -491,7 +514,7 @@ impl LocalMachine {
         mut joins: Joins,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        peers: &[Machine],
+        bootstrap: Vec<join::JoinAllocation>,
         first_key: Option<FirstKeyHint>,
         adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
@@ -500,14 +523,6 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let trusted = record.trusted_keys();
-        let bootstrap = peers
-            .iter()
-            .filter(|peer| {
-                peer.id == record.id() || !join::admits_row(peer, &trusted, Some(cluster))
-            })
-            .map(Into::into)
-            .collect();
         let issued_at = Timestamp::now();
         joins
             .proposals

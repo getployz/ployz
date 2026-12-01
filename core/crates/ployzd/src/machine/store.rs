@@ -84,11 +84,12 @@ struct Removed {
 enum Installing {
     /// It founds the Cluster, so it participates at once.
     Founding(FoundingCluster),
-    /// It joins through the peers its approval names, which it pins as Members, and the
-    /// ones it `learned` from its admitting Machine's answer.
+    /// It joins through the peers its approval names and the ones it `learned` from its
+    /// admitting Machine's answer, and pins the Members `pinned` names.
     Joining {
         bootstrap: Vec<Machine>,
         learned: Vec<Machine>,
+        pinned: Vec<ployz_core::authority::Member>,
         min_store_version: std::collections::BTreeMap<String, i64>,
     },
 }
@@ -615,7 +616,7 @@ impl LocalMachineStore {
             now,
         )
         .map_err(|refusal| not_first_key(refusal, first_key))?;
-        let Some(trust) = trust else {
+        let Some(mut trust) = trust else {
             return Err(StoreError::JoinTrustMissing {
                 admitting: body.admitting_machines.first().copied(),
             });
@@ -630,6 +631,7 @@ impl LocalMachineStore {
                 ployz_core::authority::PasskeyApprover::Unknown
             }
         };
+        let roster = std::mem::take(&mut trust.members);
         let (keys, removed) = sealed_trust(trust, approved_by)?;
         let offered = std::mem::take(&mut visible_peers);
         visible_peers = body
@@ -654,9 +656,20 @@ impl LocalMachineStore {
         if visible_peers.is_empty() {
             return Err(StoreError::MissingPeers);
         }
+        let mut pinned: Vec<ployz_core::authority::Member> = Vec::new();
+        for member in visible_peers.iter().map(Into::into).chain(roster) {
+            let gone = removed
+                .members
+                .iter()
+                .any(|gone| gone.id == member.id || gone.public_key == Some(member.public_key));
+            if member.id != machine.id && !gone && !pinned.contains(&member) {
+                pinned.push(member);
+            }
+        }
         let learned = learned_peers(
             offered,
             &visible_peers,
+            &pinned,
             &machine,
             &keys,
             &removed.members,
@@ -669,6 +682,7 @@ impl LocalMachineStore {
             installing: Installing::Joining {
                 bootstrap: visible_peers,
                 learned,
+                pinned,
                 min_store_version: target_versions,
             },
             sealing_key: Some(sealing_key),
@@ -713,6 +727,7 @@ impl LocalMachineStore {
                 Installing::Joining {
                     bootstrap,
                     learned,
+                    pinned,
                     min_store_version,
                 } => (
                     LocalMachineBody::Joining {
@@ -721,14 +736,14 @@ impl LocalMachineStore {
                         min_store_version,
                         awaits_restrictions: true,
                     },
-                    bootstrap.iter().map(Into::into).collect(),
+                    pinned,
                 ),
             };
             installed.body = body;
             installed.filters_peers = true;
             let joins = installed.phase() == LocalMachinePhase::Joining;
-            // Only the peers the approval names are pinned; a learned peer stays a peer for
-            // as long as its own approval admits it.
+            // Only the Members the approval names or the capsule lists are pinned; any other
+            // learned peer stays a peer for as long as its own approval admits it.
             installed.trusted_machines = pinned;
             installed.membership_cluster = installation
                 .sealing_key
@@ -881,8 +896,9 @@ impl LocalMachineStore {
                 peer.id != machine.id
                     && !bootstrap.iter().any(|known| known.id == peer.id)
                     && !self.record.removes_member(peer.id, Some(peer.public_key))
-                    && ployz_core::authority::join::admits_row(
+                    && admits_peer(
                         peer,
+                        &self.record.trusted_machines,
                         &self.record.trusted_keys(),
                         self.record.membership_cluster,
                     )
@@ -1821,12 +1837,12 @@ fn same_enrollment(enrolled: &EnrollRequest, request: &EnrollRequest) -> bool {
     without_peers(enrolled) == without_peers(request)
 }
 
-/// The Members of `offered` a joiner peers with beside its approval's `bootstrap`: each
-/// admitted by its own join approval, signed by a key the joiner trusts for this Cluster,
-/// so whoever relayed the list can't add a Machine of its own.
+/// The Members of `offered` a joiner peers with beside its approval's `bootstrap`, each
+/// admitted by [`admits_peer`], so whoever relayed the list can't add a Machine of its own.
 fn learned_peers(
     offered: Vec<Machine>,
     bootstrap: &[Machine],
+    pinned: &[ployz_core::authority::Member],
     joiner: &Machine,
     keys: &ployz_core::authority::TrustedKeys,
     removed: &[ployz_core::RemovedMember],
@@ -1840,9 +1856,23 @@ fn learned_peers(
                 && !removed
                     .iter()
                     .any(|gone| gone.id == peer.id || gone.public_key == Some(peer.public_key))
-                && ployz_core::authority::join::admits_row(peer, keys, Some(cluster))
+                && admits_peer(peer, pinned, keys, Some(cluster))
         })
         .collect()
+}
+
+/// Whether a relayed `peer` is one a joiner takes: exactly the Member it pins under that ID,
+/// or, for an ID it pins none under, one its own join approval admits under `keys`.
+fn admits_peer(
+    peer: &Machine,
+    pinned: &[ployz_core::authority::Member],
+    keys: &ployz_core::authority::TrustedKeys,
+    cluster: Option<ployz_core::SealingPublicKey>,
+) -> bool {
+    match pinned.iter().find(|member| member.id == peer.id) {
+        Some(member) => member.matches(peer),
+        None => ployz_core::authority::join::admits_row(peer, keys, cluster),
+    }
 }
 
 fn sealed_trust(
@@ -1861,6 +1891,7 @@ fn sealed_trust(
         removed_keys,
         removed_grants,
         removed_members,
+        members: _,
     } = trust;
     devices.sort_unstable();
     devices.dedup();

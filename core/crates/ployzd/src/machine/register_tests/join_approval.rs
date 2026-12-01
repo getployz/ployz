@@ -1626,27 +1626,42 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-fn request_on(name: &str, seed: u8) -> ployz_core::RegisterRequest {
-    ployz_core::RegisterRequest {
-        assigned_subnet: Some(format!("10.210.{seed}.0/24").parse().unwrap()),
-        ..request(name, WireGuardPublicKey([seed; 32]))
-    }
+fn learning(request: ployz_core::RegisterRequest) -> ployz_core::RegisterRequest {
+    let mut learning = request;
+    learning
+        .capabilities
+        .push(ployz_core::JOIN_PEERS_CAPABILITY.to_owned());
+    learning
 }
 
-async fn publish_under(
+fn request_on(name: &str, seed: u8) -> ployz_core::RegisterRequest {
+    learning(ployz_core::RegisterRequest {
+        assigned_subnet: Some(format!("10.210.{seed}.0/24").parse().unwrap()),
+        ..request(name, WireGuardPublicKey([seed; 32]))
+    })
+}
+
+async fn draft_of(
     entry: &LocalMachine,
     request: &ployz_core::RegisterRequest,
-    signer: &Signer,
-) {
+) -> ployz_core::authority::JoinApproval {
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry
+    entry
         .pending_joins()
         .await
         .unwrap()
         .joins
         .into_iter()
         .find(|join| join.machine.id == request.machine_id)
-        .unwrap();
+        .unwrap()
+}
+
+async fn approve(
+    entry: &LocalMachine,
+    request: &ployz_core::RegisterRequest,
+    signer: &Signer,
+) -> Signed<ployz_core::authority::JoinApproval> {
+    let mut body = draft_of(entry, request).await;
     body.signer = signer.public().into();
     let approval = Signed::sign(&body, signer).unwrap();
     entry
@@ -1655,9 +1670,55 @@ async fn publish_under(
         })
         .await
         .unwrap();
+    approval
+}
+
+async fn publish_under(
+    entry: &LocalMachine,
+    request: &ployz_core::RegisterRequest,
+    signer: &Signer,
+) {
+    let approval = approve(entry, request, signer).await;
     entry.register(request.clone()).await.unwrap();
     let entry_key = entry.owner().data_dir();
     confirm(entry, request, &approval, entry_key).await;
+}
+
+async fn admit_learning(
+    entry: &LocalMachine,
+    joiner: &LocalMachineStore,
+    signer: &Signer,
+) -> ployz_core::Registered {
+    let mut request = learning(request(
+        "approved",
+        joiner.record().private_key().public_key(),
+    ));
+    request.machine_id = joiner.record().id();
+    approve(entry, &request, signer).await;
+    entry.register(request).await.unwrap()
+}
+
+fn enroll_under(
+    joiner: &mut LocalMachineStore,
+    registration: ployz_core::Registered,
+    signer: &Signer,
+) {
+    joiner
+        .enroll(EnrollRequest {
+            role: EnrollAs::Member {
+                pin: Some(pinned(signer)),
+                registration,
+            },
+            wireguard_mtu: None,
+            pinned: Default::default(),
+        })
+        .unwrap();
+}
+
+fn sorted_ids<'a>(machines: impl IntoIterator<Item = &'a ployz_core::Machine>) -> Vec<MachineId> {
+    let mut ids: Vec<_> = machines.into_iter().map(|machine| machine.id).collect();
+    ids.sort();
+    ids
 }
 
 #[tokio::test]
@@ -1665,33 +1726,36 @@ async fn a_join_approval_stays_one_size_however_many_members_joined() {
     let (entry, _, founder, directory, server) = participating().await;
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
-    let joiner = request_on("joiner", 9);
-    assert!(entry.register(joiner.clone()).await.is_err());
-    let alone = entry.pending_joins().await.unwrap().joins.pop().unwrap();
+    let alone = draft_of(&entry, &request_on("joiner", 9)).await;
     for (name, seed) in [("one", 2), ("two", 3), ("three", 4)] {
         publish_under(&entry, &request_on(name, seed), &signer).await;
     }
     let members = entry.replicated().unwrap().machines().await.unwrap();
     assert_eq!(members.observations.len(), 4);
 
-    let later = request_on("later", 10);
-    assert!(entry.register(later.clone()).await.is_err());
-    let body = entry
-        .pending_joins()
-        .await
-        .unwrap()
-        .joins
-        .into_iter()
-        .find(|join| join.machine.id == later.machine_id)
-        .unwrap();
+    let later = draft_of(&entry, &request_on("later", 10)).await;
     assert_eq!(
-        body.bootstrap
+        later
+            .bootstrap
             .iter()
             .map(|peer| peer.id)
             .collect::<Vec<_>>(),
         vec![founder.id]
     );
-    assert_eq!(body.bootstrap, alone.bootstrap);
+    assert_eq!(later.bootstrap, alone.bootstrap);
+
+    let older = ployz_core::RegisterRequest {
+        assigned_subnet: Some("10.210.11.0/24".parse().unwrap()),
+        ..request("older", WireGuardPublicKey([11; 32]))
+    };
+    let mut listed: Vec<_> = draft_of(&entry, &older)
+        .await
+        .bootstrap
+        .iter()
+        .map(|peer| peer.id)
+        .collect();
+    listed.sort();
+    assert_eq!(listed, sorted_ids(&members.observations));
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
@@ -1703,8 +1767,7 @@ async fn a_joiner_trusts_every_member_including_one_whose_device_was_removed() {
     let removed = Signer::from_seed(&[1; 32]);
     let current = Signer::from_seed(&[7; 32]);
     enforce(&entry, &removed).await;
-    let kept = request_on("kept", 2);
-    publish_under(&entry, &kept, &removed).await;
+    publish_under(&entry, &request_on("kept", 2), &removed).await;
     entry.replicated().unwrap().machines().await.unwrap();
     enforce(&entry, &current).await;
     entry
@@ -1713,8 +1776,7 @@ async fn a_joiner_trusts_every_member_including_one_whose_device_was_removed() {
         })
         .await
         .unwrap();
-    let later = request_on("later", 3);
-    publish_under(&entry, &later, &current).await;
+    publish_under(&entry, &request_on("later", 3), &current).await;
     let members = entry
         .replicated()
         .unwrap()
@@ -1726,7 +1788,7 @@ async fn a_joiner_trusts_every_member_including_one_whose_device_was_removed() {
 
     let join_dir = tempfile::tempdir().unwrap();
     let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
-    let (_, registration) = approved_registration(&entry, &joiner, &current).await;
+    let registration = admit_learning(&entry, &joiner, &current).await;
     let body = registration
         .assigned_machine
         .join_approval
@@ -1734,39 +1796,118 @@ async fn a_joiner_trusts_every_member_including_one_whose_device_was_removed() {
         .unwrap()
         .open()
         .unwrap();
-    let mut listed = body
-        .bootstrap
-        .iter()
-        .map(|peer| peer.id)
-        .collect::<Vec<_>>();
-    listed.sort();
-    let mut expected = vec![founder.id, kept.machine_id];
-    expected.sort();
-    assert_eq!(listed, expected);
+    assert_eq!(
+        body.bootstrap
+            .iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>(),
+        vec![founder.id]
+    );
 
-    joiner
-        .enroll(EnrollRequest {
-            role: EnrollAs::Member {
-                pin: Some(pinned(&current)),
-                registration,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
+    enroll_under(&mut joiner, registration, &current);
     for member in &members {
-        assert!(joiner.record().accepts_machine(member), "{}", member.name);
+        assert!(joiner.record().trusts_member(member), "{}", member.name);
     }
-    let mut peers = joiner
-        .record()
-        .bootstrap()
-        .iter()
-        .map(|peer| peer.id)
-        .collect::<Vec<_>>();
-    peers.sort();
-    let mut every = members.iter().map(|member| member.id).collect::<Vec<_>>();
-    every.sort();
-    assert_eq!(peers, every);
+    assert_eq!(
+        sorted_ids(&joiner.record().bootstrap()),
+        sorted_ids(&members)
+    );
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_relayed_stand_in_for_a_member_is_never_a_joiners_peer() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let kept = request_on("kept", 2);
+    publish_under(&entry, &kept, &signer).await;
+    let kept = entry
+        .replicated()
+        .unwrap()
+        .machine(kept.machine_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut stand_in = ployz_core::Machine {
+        public_key: WireGuardPublicKey([9; 32]),
+        subnet: "10.210.20.0/24".parse().unwrap(),
+        join_approval: None,
+        ..kept.clone()
+    };
+    let mut body = kept.join_approval.as_ref().unwrap().open().unwrap();
+    body.machine = (&stand_in).into();
+    body.sealing_recipient = stand_in.public_key;
+    stand_in.join_approval = Some(Signed::sign(&body, &signer).unwrap());
+    let cluster = crate::sealing_key::SealingKey::load(entry.owner().data_dir())
+        .unwrap()
+        .unwrap()
+        .public_key();
+    assert!(ployz_core::authority::join::admits_row(
+        &stand_in,
+        &entry.record().trusted_keys(),
+        Some(cluster)
+    ));
+
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let mut registration = admit_learning(&entry, &joiner, &signer).await;
+    for peer in &mut registration.visible_peers {
+        if peer.id == kept.id {
+            *peer = stand_in.clone();
+        }
+    }
+    enroll_under(&mut joiner, registration, &signer);
+    assert_eq!(
+        sorted_ids(&joiner.record().bootstrap()),
+        sorted_ids([&founder])
+    );
+    assert!(joiner.record().trusts_member(&kept));
+    assert!(!joiner.record().trusts_member(&stand_in));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_member_forgotten_before_a_joiners_first_read_leaves_its_peers() {
+    let (entry, raw, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let gone = request_on("gone", 2);
+    publish_under(&entry, &gone, &signer).await;
+    entry.replicated().unwrap().machines().await.unwrap();
+
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut store = LocalMachineStore::open(join_dir.path()).unwrap();
+    let registration = admit_learning(&entry, &store, &signer).await;
+    enroll_under(&mut store, registration, &signer);
+    assert!(
+        store
+            .record()
+            .bootstrap()
+            .iter()
+            .any(|peer| peer.id == gone.machine_id)
+    );
+    entry
+        .forget(ployz_core::ForgetRequest {
+            machine_id: gone.machine_id,
+        })
+        .await
+        .unwrap();
+
+    let joiner = LocalMachine::new(RecordOwner::spawn(store).unwrap()).with_cluster(Some((
+        raw.clone(),
+        crate::corrosion::AdminClient::new("/no/such/ployz-admin.sock"),
+    )));
+    joiner.replicated().unwrap().machines().await.unwrap();
+    assert!(joiner.record().removes_member(gone.machine_id, None));
+    assert_eq!(
+        sorted_ids(&joiner.record().bootstrap()),
+        sorted_ids([&founder])
+    );
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
