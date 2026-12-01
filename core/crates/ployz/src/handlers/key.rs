@@ -156,7 +156,7 @@ pub(super) fn scope_args(command: Command) -> Command {
 pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     if let Some(typed) = leaf.get_one::<String>("line") {
-        return line::add(typed);
+        return line::add(leaf, typed);
     }
     let (mut made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
     let seed = <[u8; 32]>::try_from(hex::decode(&made.ployz_key).expect("a made key is hex"))

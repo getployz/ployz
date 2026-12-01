@@ -42,6 +42,26 @@ takes longer.
 To run a set number of replicas in each of your [regions](regions.md#run-a-service-in-more-than-one-region),
 click **Add region** under **Replicas**, or use the CLI: `ployz set web.replicas='{"fsn":2,"syd":1}'`.
 
+### Run replicas on chosen servers
+
+To run replicas only on some of your servers, give `replicas` a list of rows. Each row counts the
+replicas that run on servers in its region that carry its labels:
+
+```sh
+ployz set web.replicas='[{"region":"eu","pool":"boat","count":3},{"region":"eu","labels":{"disk":"nvme"},"without":["spot"],"count":1}]'
+```
+
+`region` defaults to the environment's region, `labels` names labels each server carries, and
+`without` names labels none of them carries. A server's `pool` label, set with
+`ployz server set <server> --pool boat`, keeps it for the rows that name that pool: a service with a
+count, or a row without `pool`, doesn't run on it, though global services still do. Rows that fit
+the same server share it. When a row has no matching server, its replicas wait, and the deploy
+names the row, for example `eu · pool boat: 1 waiting (no matching Server)`. `ployz deploy --plan`
+shows each row first with the number of servers it matches, as in `web → eu · pool boat 3: on 2 Servers`. A service with a
+volume takes one row, and waits as a conflict while its volume is on a server that row doesn't match.
+A row whose only matching servers run an older Ployz waits until they're upgraded. A misspelled
+field is refused with its row, such as `replicas[1]: unknown field ...`.
+
 **CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
 doesn't check that a server has room for them, so leave some headroom.
 

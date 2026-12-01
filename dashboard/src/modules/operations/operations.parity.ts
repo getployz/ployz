@@ -158,6 +158,7 @@ export const OPERATION_PARITY = {
       server: Name, acceptsBuilds: Schema.Boolean, acceptsServices: Schema.Boolean, acceptsIngress: Schema.Boolean,
       buildConcurrency: BuildConcurrencyChangeSchema,
       region: Schema.NullOr(RegionSchema),
+      pool: Schema.NullOr(Schema.NonEmptyString),
     }),
     surfaces: {
       cli: { absent: "`ployz server set` updates the Server through its own connection, not Cloud." },
@@ -169,7 +170,8 @@ export const OPERATION_PARITY = {
           acceptsServices: { via: "accepts_services" },
           acceptsIngress: { via: "accepts_ingress" },
           buildConcurrency: { via: "build_concurrency" },
-          region: { omitted: "No agent tool sets a region yet." },
+          region: { via: "region" },
+          pool: { via: "pool" },
         },
       },
       ui: {
@@ -183,6 +185,7 @@ export const OPERATION_PARITY = {
           acceptsIngress: { via: "change" },
           buildConcurrency: { via: "change" },
           region: { via: "change" },
+          pool: { via: "change" },
         },
       },
     },

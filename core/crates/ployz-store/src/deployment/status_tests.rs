@@ -5,6 +5,7 @@ use crate::storage::Storage;
 /// [`DeploymentStatus::ALL`] lists it.
 fn listed(status: DeploymentStatus) -> bool {
     match status {
+        DeploymentStatus::Unrecognized => !DeploymentStatus::ALL.contains(&status),
         DeploymentStatus::WaitingForCi
         | DeploymentStatus::Queued
         | DeploymentStatus::Superseded

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CATALOG } from "#/modules/agent/agent-tools";
+import { COMPILED_TOOLS } from "#/modules/agent/agent-tools";
 import { inputSchema } from "#/modules/commands/define";
 import { manifest } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
@@ -30,7 +30,7 @@ describe("published command manifest", () => {
   it("gives every command its own name, never a compiled tool's, so neither shadows the other in ployz or the sidebar", () => {
     const names = COMMANDS.map((command) => command.name);
     expect(new Set(names).size).toBe(names.length);
-    const compiled = new Set(CATALOG.tools.map((tool) => tool.name));
+    const compiled = new Set(COMPILED_TOOLS.map((tool) => tool.name));
     expect(names.filter((name) => compiled.has(name))).toEqual([]);
   });
 

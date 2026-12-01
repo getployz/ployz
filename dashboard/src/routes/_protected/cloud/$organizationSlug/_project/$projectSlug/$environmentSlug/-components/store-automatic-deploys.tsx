@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { RuleView, Signed } from "@ployz/sdk";
 import type { PushBranch, RegistrySource } from "@ployz/sdk/authority";
-import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { Button } from "#/components/ui/button";
@@ -115,7 +115,6 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           commit="none"
           control={(
             <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null} onClick={() => turnOnImages(keptImages)}>
-              <KeyRoundIcon data-icon="inline-start" />
               Approve again
             </Button>
           )}
@@ -128,7 +127,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           hint={deploysImages(repository)
             ? `Deploying a new digest of ${listed(repository.services)} needs no prompt.`
             : staged ? "Save or discard your changes first."
-            : `Approve once with your passkey. Then deploying a new digest of ${listed(repository.services)} needs no prompt.`}
+            : `Approve once. Then deploying a new digest of ${listed(repository.services)} needs no prompt.`}
           commit="none"
           control={
             <Switch aria-label={`Deploy every image pushed to ${repository.name}`} checked={deploysImages(repository)}
@@ -151,7 +150,6 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           commit="none"
           control={(
             <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null} onClick={() => turnOn(following)}>
-              <KeyRoundIcon data-icon="inline-start" />
               Approve again
             </Button>
           )}
@@ -194,7 +192,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
             label="Deploy every push"
             hint={on ? `Pushes to ${shownBranch} deploy ${listed(kept?.services.map((service) => service.name) ?? [])}.`
               : staged ? "Save or discard your changes first."
-              : `Approve once with your passkey. Pushes to ${shownBranch} then deploy with no prompt.`}
+              : `Approve once. Pushes to ${shownBranch} then deploy with no prompt.`}
             commit="none"
             control={
               <Switch id="automatic-deploys" aria-label="Deploy every push" checked={on}
@@ -252,8 +250,8 @@ function EndDialog({ view, stops, onClose, commit }: {
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy} onClick={() => void end()}>
-            {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
-            Turn off with passkey
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            Turn off
           </Button>
         </DialogFooter>
       </DialogContent>

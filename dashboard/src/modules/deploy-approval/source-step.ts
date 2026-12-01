@@ -78,7 +78,7 @@ export function movedFrom(view: RuleView, drafted: RuleDraft): string | null {
   const same = "branch" in kept.source && "branch" in next
     ? kept.source.repository_id === next.repository_id && kept.source.branch === next.branch
     : !("branch" in kept.source) && !("branch" in next) && kept.source.host === next.host && kept.source.repository === next.repository;
-  return same ? null : sourceName(kept.source);
+  return same ? null : "branch" in kept.source ? `${kept.source.branch} in ${kept.source.repository}` : sourceName(kept.source);
 }
 
 /** The repository owner's GitHub ID as this organization's GitHub connection reads it. */

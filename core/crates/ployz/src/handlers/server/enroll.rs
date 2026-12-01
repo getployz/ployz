@@ -16,8 +16,9 @@ use ployz_core::{CloudEnrollToken, ClusterName, Hint, MachineId, MachineVersion,
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::super::device::passkey;
 use super::super::{Error, config_path, leaf_matches, runtime};
-use crate::cli::{Rerun, base, positional, switch, value};
+use crate::cli::{Rerun, base, positional, repeated, switch, value};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::enroll::EnrollStage;
@@ -92,6 +93,17 @@ pub(crate) fn command(command: Command) -> Command {
             .help("Print the recovery code under --json when founding a Cluster"),
     )
     .arg(
+        repeated(passkey::TRUST_FLAG)
+            .value_name("CODE")
+            .help("Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Account in Ployz Cloud")
+            .conflicts_with_all([passkey::SKIP_FLAG, "command", "wait", "token-stdin", "token-file", "standalone"]),
+    )
+    .arg(
+        switch(passkey::SKIP_FLAG, None)
+            .help("Found the Cluster without trusting your passkeys; approve one later with ployz device approve")
+            .conflicts_with_all(["command", "wait", "token-stdin", "token-file", "standalone"]),
+    )
+    .arg(
         switch("standalone", None)
             .hide(true)
             .help("Found or join a Cluster without Cloud"),
@@ -112,7 +124,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     let cloud = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, token, cloud, None);
+        return enroll(root, token, cloud, None, &[]);
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -123,7 +135,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         {
             drop(runtime);
             let remote = matches.get_one::<String>("destination").is_some();
-            return enroll(root, prompted_token(remote)?, cloud, None);
+            return enroll(root, prompted_token(remote)?, cloud, None, &[]);
         }
         credential => credential?,
     };
@@ -139,7 +151,11 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     // Before Cloud mints a token, so a bad flag costs none.
     let shape = Shaping::from_matches(matches).pasted_args()?;
-    let releases = super::super::cloud_read::servers(&acting.credential)
+    let servers = super::super::cloud_read::servers(&acting.credential);
+    let founds = servers
+        .as_ref()
+        .is_ok_and(|answer| answer.servers.is_empty());
+    let releases = servers
         .map(|answer| {
             answer
                 .servers
@@ -149,6 +165,26 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         .into_iter()
         .flatten();
     behind_the_cluster(env!("CARGO_PKG_VERSION"), releases)?;
+    let founds_over_ssh = founds && matches.get_one::<String>("destination").is_some();
+    let passkeys = if founds_over_ssh {
+        let account = runtime.block_on(passkey::yours(
+            &acting.credential,
+            &acting.organization.id,
+            None,
+        ))?;
+        passkey::chosen(root, &account.passkeys)?
+    } else {
+        if let Some(code) = matches
+            .get_many::<String>(passkey::TRUST_FLAG)
+            .and_then(|mut codes| codes.next())
+        {
+            crate::ui::note(format_args!(
+                "--{} applies only when this Server founds your Cluster. To trust a passkey on every server: ployz device approve {code}",
+                passkey::TRUST_FLAG
+            ));
+        }
+        Vec::new()
+    };
     let minted: Minted = runtime.block_on(acting.post("servers/enroll", json!({})))?;
     if matches.get_flag("command") {
         let key = ployz_core::first_key::LineKey::Device {
@@ -162,6 +198,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
         Some(&acting.organization.id),
+        &passkeys,
     )
 }
 
@@ -172,13 +209,19 @@ fn enroll(
     token: CloudEnrollToken,
     cloud_url: &str,
     organization: Option<&str>,
+    passkeys: &[ployz_core::authority::Passkey],
 ) -> Result<(), Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
         // A remote host is provisioned up front, in the enrollment's first step.
-        return enroll_as_add(&plan, &token, cloud_url, organization, &|_| async {
-            Ok(())
-        });
+        return enroll_as_add(
+            &plan,
+            &token,
+            cloud_url,
+            organization,
+            passkeys,
+            &|_| async { Ok(()) },
+        );
     }
     if let Some(line) = leaf_matches(root).get_one::<String>("key") {
         crate::first_key_line::arm(
@@ -191,6 +234,7 @@ fn enroll(
         &token,
         cloud_url,
         organization,
+        passkeys,
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
@@ -230,6 +274,7 @@ where
         &token,
         cloud_url,
         None,
+        &[],
         install,
     )
 }
@@ -240,6 +285,7 @@ fn enroll_as_add<Install, InstallFuture>(
     token: &CloudEnrollToken,
     cloud_url: &str,
     organization: Option<&str>,
+    passkeys: &[ployz_core::authority::Passkey],
     install: &Install,
 ) -> Result<(), Error>
 where
@@ -252,6 +298,7 @@ where
         token,
         cloud_url,
         organization,
+        passkeys,
         install,
         progress: &|stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {

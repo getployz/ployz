@@ -6,6 +6,7 @@ import { type OnlyPasskey, PasskeyDeclined, signWithPasskey } from "#/modules/pa
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { approvePasskeyJoinServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
 import { pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { SERVER_ROW_GRID } from "./server-row";
 
 /** How long a passkey's approval stays open, at most: the join's own window may end sooner. */
 const APPROVAL_WINDOW_MS = 10 * 60_000;
@@ -27,11 +28,26 @@ export async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = D
   }
 }
 
-/** Servers waiting for a person to approve their join, each approved with that person's passkey. */
-export function PendingJoins({ organizationSlug }: { organizationSlug: string }) {
+export function usePendingJoins(organizationSlug: string): readonly Pending[] {
   const gate = useRoleGate(organizationSlug, "servers:add");
-  const pending = useQuery({ ...pendingJoinsQueryOptions(organizationSlug), enabled: gate.allowed });
-  const joins = pending.data ?? [];
+  return useQuery({ ...pendingJoinsQueryOptions(organizationSlug), enabled: gate.allowed }).data ?? [];
+}
+
+export function JoiningRow({ pending }: { pending: Pending }) {
+  return (
+    <div className={SERVER_ROW_GRID}>
+      <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-info" />
+      <span className="truncate font-medium">{pending.join.machine.name}</span>
+      <span className="col-2 row-2 truncate text-muted-foreground @xl:col-auto @xl:row-auto">Approving</span>
+      <span className="hidden @xl:block" />
+      <span className="hidden @4xl:flex" />
+      <span className="col-3 row-[1/span_2] text-right whitespace-nowrap text-info @xl:col-auto @xl:row-auto">Joining</span>
+      <span aria-hidden="true" className="col-4 row-[1/span_2] size-4 @xl:col-auto @xl:row-auto" />
+    </div>
+  );
+}
+
+export function PendingJoins({ organizationSlug, joins }: { organizationSlug: string; joins: readonly Pending[] }) {
   if (joins.length === 0) return null;
   return (
     <section aria-labelledby="pending-joins-heading" className="flex flex-col gap-2.5">
@@ -76,7 +92,7 @@ function PendingJoin({ organizationSlug, pending }: { organizationSlug: string; 
         {approve.isError ? <span role="alert" className="text-destructive">{approve.error.message}</span> : null}
         {approve.isSuccess || refused !== null ? null : (
           <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
-            {approve.isPending ? "Waiting for your passkey…" : "Approve with passkey"}
+            {approve.isPending ? "Authenticating…" : "Approve"}
           </Button>
         )}
       </span>

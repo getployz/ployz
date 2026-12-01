@@ -94,7 +94,7 @@ pub(crate) struct GraphService {
     /// Servers the Service runs on once this Deploy completed it, kept copies included;
     /// until then, and for a removal, the Servers the Deploy works on.
     pub machines: BTreeSet<MachineId>,
-    pub waiting: Option<(String, ployz_core::deploy_progress::RowWait)>,
+    pub waiting: Option<(String, ployz_core::deploy_progress::ServerWait)>,
 }
 
 /// What a Service row's running work does.
@@ -302,6 +302,9 @@ impl From<&ployz_store::RowState> for State {
             ployz_store::RowState::Failed { .. } => Self::Failed,
             ployz_store::RowState::NotAttempted => Self::NotAttempted,
             ployz_store::RowState::Unknown => Self::Unknown,
+            ployz_store::RowState::Unrecognized => {
+                Self::Running(ployz_store::RowPhase::Unrecognized)
+            }
         }
     }
 }
@@ -736,7 +739,7 @@ fn word(row: &Row, frame: &Frame) -> String {
     }
 }
 
-fn waiting(row: &Row) -> Option<&(String, ployz_core::deploy_progress::RowWait)> {
+fn waiting(row: &Row) -> Option<&(String, ployz_core::deploy_progress::ServerWait)> {
     match (&row.subject, &row.state) {
         (Subject::Service(graph), State::Running(_)) => graph.waiting.as_ref(),
         _ => None,
@@ -857,7 +860,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ObservationOmitted { .. }
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
@@ -1400,7 +1403,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     }
                     DeployWarning::ObservationOmitted { gap: None, .. }
                     | DeployWarning::StorageHeadroom { .. }
-                    | DeployWarning::UnbudgetedDiskUsage
+                    | DeployWarning::RetiredDiskDisclaimer
                     | DeployWarning::StorageObservationUnknown { .. }
                     | DeployWarning::IngressHostname { .. }
                     | DeployWarning::ObserverRelativeHostnameConflict

@@ -16,6 +16,7 @@ mod input;
 mod machine;
 mod metrics;
 mod project;
+mod published;
 mod refusal;
 mod region;
 mod release;
@@ -35,14 +36,15 @@ pub use machine::{
 pub use ployz_core::scrub::excerpt::{LineCap, LogExcerpt, LogText, Withheld};
 pub use ployz_core::scrub::{Channel, FrameScrub, SealedForms, SealedValues};
 pub use ployz_store::{Accept, Confirmation};
-pub use refusal::{Call, NOT_SETTINGS, Refusal, ToolResult, Writes};
+pub use published::{CommandRun, PublishedCommand};
+pub use refusal::{Call, Held, HeldOn, NOT_SETTINGS, Refusal, ToolResult, Writes};
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{
     AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage,
-    EventsQuery, Fix, Freshness, Gate, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject,
-    OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef, ServiceVerb, Source, Step,
-    Subject, Timestamp, VolumeRun, Write, WriteSlot,
+    EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery, MetricsSince,
+    MetricsSubject, OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef,
+    ServiceVerb, Source, Step, Subject, Timestamp, VolumeRun, Write, WriteSlot,
 };
 
 use machine::{Effect, Entry, Tool, entry};
@@ -144,10 +146,14 @@ tools! {
     server::ServerForget,
 }
 
-/// What a model is told: every tool's name, description and schemas.
+/// What a model is told: every tool's name, description and schemas, the compiled
+/// tools' then each of `published`.
 #[must_use]
-pub fn catalog() -> Vec<ToolDef> {
-    TOOLS.iter().map(|entry| (entry.def)()).collect()
+pub fn catalog(published: &[PublishedCommand]) -> Vec<ToolDef> {
+    let compiled = TOOLS.iter().map(|entry| (entry.def)());
+    compiled
+        .chain(published.iter().map(PublishedCommand::def))
+        .collect()
 }
 
 /// What a host knows of the tool named `tool` beyond what a model is told, if there is one

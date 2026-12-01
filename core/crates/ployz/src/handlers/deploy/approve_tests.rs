@@ -611,7 +611,7 @@ fn declining_signs_nothing_and_fails() {
     assert_eq!(
         asked,
         Some((
-            "Approve web in namespace app?".to_owned(),
+            "Deploy web to app?".to_owned(),
             "Cancelled. Nothing signed or deployed."
         ))
     );

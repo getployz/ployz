@@ -24,7 +24,8 @@ pub(crate) fn retry(
         DeploymentStatus::Applied
         | DeploymentStatus::Failed
         | DeploymentStatus::Unknown
-        | DeploymentStatus::Cancelled => {}
+        | DeploymentStatus::Cancelled
+        | DeploymentStatus::Unrecognized => {}
         DeploymentStatus::WaitingForCi
         | DeploymentStatus::Queued
         | DeploymentStatus::Running

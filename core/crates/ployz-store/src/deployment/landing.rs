@@ -84,9 +84,16 @@ impl<'a> Landing<'a> {
             return true;
         }
         ran.any(|(version, deployed)| {
-            match version.and_then(|version| version.config.replicas.per_region()) {
-                Some(counts) => !counts.keys().eq([&region]),
-                None => deployed.cloned().unwrap_or_default() != region,
+            let deployed = deployed.cloned().unwrap_or_default();
+            let replicas = version.map(|version| &version.config.replicas);
+            if let Some(counts) = replicas.and_then(|replicas| replicas.per_region()) {
+                return !counts.keys().eq([&region]);
+            }
+            match replicas.and_then(|replicas| replicas.rows()) {
+                Some(rows) => rows
+                    .iter()
+                    .any(|row| row.region.as_ref().unwrap_or(&deployed) != &region),
+                None => deployed != region,
             }
         })
     }

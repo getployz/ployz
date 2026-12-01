@@ -93,6 +93,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     else warn("deployment", text(runtimeName(qualified)));
   };
   const deployWarning = (warning: DeployWarning, planned: boolean) => {
+    if (warning.type === "unbudgeted_disk_usage") return;
     const text = (service?: string) => deploymentWarningText({ warning }, service);
     switch (warning.type) {
       case "observation_failed":
@@ -119,7 +120,6 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "ingress_hostname":
       case "observer_relative_hostname_conflict":
         return warn("ingress", text());
-      case "unbudgeted_disk_usage":
       case "unrecognized":
         return warn("deployment", text());
       default: {
@@ -135,7 +135,8 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     else if ("ingress" in warning) {
       serverRow(warning.server, false);
       warn(`server:${warning.server}`, warning.ingress.type === "port_taken"
-        ? "Ingress isn't running: something else holds port 80 or 443" : `Ingress isn't running: ${warning.ingress.cause}`);
+        ? "Ingress isn't running: something else holds port 80 or 443"
+        : warning.ingress.type === "failed" ? `Ingress isn't running: ${warning.ingress.cause}` : "Ingress isn't running");
     } else if ("service" in warning) {
       warn(services.find((candidate) => candidate.name === warning.service)?.id ?? "deployment", deploymentWarningText(warning));
     } else {

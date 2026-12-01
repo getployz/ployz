@@ -213,9 +213,7 @@ pub(in crate::handlers) fn sign(
                 error,
             ),
         })?;
-    for line in approved.iter().flat_map(ApprovedChange::lines) {
-        crate::ui::note(format_args!("{line}"));
-    }
+    show(&approved, flag(matches, "show-signed"));
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -502,6 +500,114 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
+    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
+    for change in approved {
+        let summary = &change.summary;
+        say(match summary.changes.is_empty() {
+            true => summary.service.to_string(),
+            false => format!("{}  {}", summary.service, summary.changes.join(", ")),
+        });
+        let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
+        if !exact {
+            if !summary.host.is_empty() {
+                row("Host", summary.host.join(", "));
+            }
+            continue;
+        }
+        let image = &summary.image;
+        let mut shown = image.repository.clone();
+        if let Some(tag) = &image.tag {
+            shown = format!("{shown}:{tag}");
+        }
+        if let Some(digest) = &image.digest {
+            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+        }
+        if let Some(was) = &image.was {
+            shown = format!("{shown}, was {was}");
+        }
+        row("Image", shown);
+        let variables: Vec<String> = (summary.variables.iter())
+            .map(|variable| {
+                let value: String = (variable.value.iter())
+                    .map(|part| match part {
+                        VariablePart::Text { text } => Shown::text(text).to_string(),
+                        VariablePart::Sealed {
+                            key,
+                            service,
+                            service_id,
+                        } => {
+                            let from = match (service, service_id) {
+                                (Some(service), _) => format!(" from {}", Shown::text(service)),
+                                (None, Some(_)) => " from another service".to_owned(),
+                                (None, None) => String::new(),
+                            };
+                            format!("[sealed {}{from}]", Shown::text(key))
+                        }
+                    })
+                    .collect();
+                let name = Shown::text(&variable.name);
+                match variable.change {
+                    Some(VariableChange::Removed) => format!("{name} removed"),
+                    Some(VariableChange::Added) => format!("{name}={value} (added)"),
+                    Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
+                    None => format!("{name}={value}"),
+                }
+            })
+            .collect();
+        for (index, variable) in variables.into_iter().enumerate() {
+            row(if index == 0 { "Variables" } else { "" }, variable);
+        }
+        for (index, mount) in summary.storage.iter().enumerate() {
+            let data = if mount.fresh {
+                "new and empty"
+            } else {
+                mount.data.as_str()
+            };
+            let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
+                format!(", subpath {}", Shown::text(subpath))
+            });
+            let access = if mount.read_only {
+                "read-only"
+            } else {
+                "read-write"
+            };
+            row(
+                if index == 0 { "Storage" } else { "" },
+                format!(
+                    "{} at {}{subpath}, {access}, {data}",
+                    Shown::text(&mount.volume),
+                    Shown::text(&mount.target)
+                ),
+            );
+        }
+        if let Some(placement) = &summary.placement {
+            row("Placement", placement.clone());
+        }
+        if let Some(command) = &summary.command {
+            row("Command", command.clone());
+        }
+        if let Some(health) = &summary.health {
+            row("Health", health.clone());
+        }
+        for (index, host) in summary.host.iter().enumerate() {
+            row(if index == 0 { "Host" } else { "" }, host.clone());
+        }
+        for (index, other) in summary.other.iter().enumerate() {
+            row(if index == 0 { "Other" } else { "" }, other.clone());
+        }
+    }
+    if exact {
+        crate::ui::note("Exact text your key signs:");
+        for line in approved.iter().flat_map(ApprovedChange::lines) {
+            crate::ui::note(format_args!("{line}"));
+        }
+    } else if !approved.is_empty() {
+        crate::ui::note("Add --show-signed to see every detail and the exact text your key signs.");
+    }
+}
+
 /// What `--forget-older` does to the Services of `approved`, said before the person signs.
 fn forgetting(approved: &[ApprovedChange]) -> String {
     let services: Vec<&str> = approved
@@ -590,17 +696,14 @@ fn consent(
     };
     let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
         ployz_core::authority::SourceSummary::Github { branch, .. } => {
-            format!(", and deploy every push to {branch}")
+            format!(", then every push to {branch}")
         }
         ployz_core::authority::SourceSummary::Registry { repository } => {
-            format!(", and deploy every image pushed to {repository}")
+            format!(", then every image pushed to {repository}")
         }
     });
     confirm(
-        &format!(
-            "Approve {} in namespace {namespace}{pushes}?",
-            services.join(", ")
-        ),
+        &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
         &refusal,
         "Cancelled. Nothing signed or deployed.",
     )?;

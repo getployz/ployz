@@ -19,7 +19,8 @@ use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
 use super::step::{
-    AcceptedLoss, Action, Ask, CloudQuery, Gate, RequestKey, ServerLogsQuery, ServerName, Subject,
+    AcceptedLoss, Action, Ask, CloudQuery, Gate, LabelChange, RequestKey, ServerLogsQuery,
+    ServerName, Subject,
 };
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
@@ -27,11 +28,13 @@ use ployz_store::followup::FollowUp;
 use ployz_store::{NamespacesQuery, NamespacesView, OwnedNamespace};
 
 const BUILDS: &str = "^(auto|[0-9]+)$";
-const SETTABLE: [&str; 4] = [
+const SETTABLE: [&str; 6] = [
     "accepts_builds",
     "accepts_services",
     "accepts_ingress",
     "build_concurrency",
+    "region",
+    "pool",
 ];
 
 /// How many of a Server's runs `server_show` reads to find its newest Drain under later ones,
@@ -374,6 +377,12 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(BUILDS))]
         build_concurrency: Option<String>,
+        /// Region, e.g. `fsn`; `""` clears it.
+        #[serde(default)]
+        region: Option<String>,
+        /// Pool, e.g. `boat`; `""` clears it.
+        #[serde(default)]
+        pool: Option<String>,
         @key,
     }
 }
@@ -382,7 +391,7 @@ impl Tool for ServerSet {
     const NAME: &'static str = "server_set";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Set what a Server accepts";
-    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services and web traffic. Turning web traffic off on the last Server serving your domains asks a human to approve.";
+    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve.";
     const GATE: Gate = Gate::Cloud;
     // The same values set again leave the Server's policy as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -412,10 +421,30 @@ impl Tool for ServerSet {
                     .map_err(|error| Refusal::invalid(error.to_string(), "build_concurrency"))?,
             ),
         };
+        let region = match self.region.as_deref().map(str::trim) {
+            None => None,
+            Some("") => Some(LabelChange::Clear),
+            Some(region) => Some(LabelChange::Set(
+                ployz_core::Region::parse(region)
+                    .map_err(|_| Refusal::invalid(ployz_core::Region::KEY_RULE, "region"))?
+                    .to_string(),
+            )),
+        };
+        let pool = match self.pool.as_deref().map(str::trim) {
+            None => None,
+            Some("") => Some(LabelChange::Clear),
+            Some(pool) => Some(LabelChange::Set(
+                ployz_core::Pool::parse(pool)
+                    .map_err(|error| Refusal::invalid(error.to_string(), "pool"))?
+                    .to_string(),
+            )),
+        };
         if self.accepts_builds.is_none()
             && self.accepts_services.is_none()
             && self.accepts_ingress.is_none()
             && build_concurrency == BuildConcurrencyUpdate::Keep
+            && region.is_none()
+            && pool.is_none()
         {
             return Err(
                 Refusal::new(RpcErrorCode::InvalidArgument, "Set at least one value")
@@ -429,6 +458,8 @@ impl Tool for ServerSet {
             accepts_services: self.accepts_services,
             accepts_ingress: self.accepts_ingress,
             build_concurrency,
+            region: region.clone(),
+            pool: pool.clone(),
         };
         on_server(cx, &self.server, set, self.request_key, 0)
     }

@@ -38,7 +38,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
             organization: org(),
         },
     };
-    let (mut step, mut state) = start(name, input, &place, "call-1");
+    let (mut step, mut state) = start(name, input, &place, "call-1", &[]);
     loop {
         let asks = match step {
             Step::Read { asks } | Step::Wait { then: asks, .. } => asks,
@@ -51,6 +51,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
                     continue;
                 }
                 Write::Act(act) => panic!("no Cloud in this test: {act:?}"),
+                Write::Command(run) => panic!("no Cloud in this test: {run:?}"),
             },
             Step::Done { result } => break result,
         };
@@ -61,6 +62,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
                     .read(who, &query)
                     .map(|view| serde_json::to_value(view).unwrap()),
                 Ask::Cloud(query) => panic!("no Cloud in this test: {query:?}"),
+                Ask::Command(run) => panic!("no Cloud in this test: {run:?}"),
             })
             .collect();
         (step, state) = resume(state, answers);
@@ -70,6 +72,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
 fn ok(result: ToolResult) -> Value {
     match result {
         ToolResult::Ok(value) => value,
+        ToolResult::Held(held) => panic!("held: {held:?}"),
         ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
     }
 }
@@ -77,6 +80,7 @@ fn ok(result: ToolResult) -> Value {
 fn refused(result: ToolResult) -> Refusal {
     match result {
         ToolResult::Ok(value) => panic!("not refused: {value}"),
+        ToolResult::Held(held) => panic!("held: {held:?}"),
         ToolResult::Refused(refusal) => *refusal,
     }
 }

@@ -189,7 +189,7 @@ mod tests {
         }];
         let graph = ployz_core::ServiceVolumeGraph::parse(volumes, mounts).unwrap();
         spec.set_volume_graph(graph.try_into().unwrap()).unwrap();
-        (spec.placement, spec.regions) = lower_placement(replicas, &region("fsn"));
+        (spec.placement, spec.regions, spec.rows) = lower_placement(replicas, &region("fsn"));
         spec
     }
 

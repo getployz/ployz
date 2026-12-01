@@ -2,9 +2,9 @@
 //! snapshot.
 
 use ployz_core::{
-    Claim, MachineName, MachineObservation, MembershipObservation, Namespace, Region,
-    RequestedServiceSpec, ServicePlacementEligibility, ServicePlacementIneligibleReason,
-    VOLUME_ORIGIN_CAPABILITY,
+    Claim, MachineName, MachineObservation, MembershipObservation, Namespace,
+    PLACEMENT_ROWS_CAPABILITY, RequestedServiceSpec, ServicePlacementEligibility,
+    ServicePlacementIneligibleReason, VOLUME_ORIGIN_CAPABILITY,
 };
 
 use crate::deploy::{DeploySnapshot, ServerAway};
@@ -24,6 +24,7 @@ pub(super) enum Exclusion {
     /// The Service mounts a born Volume, and the Machine doesn't advertise that it checks
     /// where a Volume's data began.
     ChecksNoOrigins,
+    DeniesRows,
     /// The Service's new Containers carry a Free receipt, and the Machine doesn't take one.
     TakesNoFreeReceipt,
     /// Membership is neither up nor down: no RPC goes to the Machine. A refusal names
@@ -79,6 +80,10 @@ impl DeploySnapshot {
                         == ineligible(ServicePlacementIneligibleReason::WorkNotAccepted)
                     {
                         Candidacy::Excluded(Exclusion::WorkNotAccepted)
+                    } else if !requested.rows.is_empty()
+                        && machine.machine.runtime.claim(PLACEMENT_ROWS_CAPABILITY) == Claim::Lacks
+                    {
+                        Candidacy::Excluded(Exclusion::DeniesRows)
                     } else if born
                         && machine.machine.runtime.claim(VOLUME_ORIGIN_CAPABILITY)
                             != Claim::Advertises
@@ -128,18 +133,20 @@ impl<'snapshot> Candidates<'snapshot> {
             .all(|(_, candidacy)| *candidacy == Candidacy::Excluded(Exclusion::PlacementMismatch))
     }
 
-    /// The Machines in `region`, each with why it can't take the Service. `None` when
-    /// one of them can, or is left out by another placement constraint.
-    pub(super) fn away_in(&self, region: &Region) -> Option<Vec<(MachineName, ServerAway)>> {
+    pub(super) fn away_in(
+        &self,
+        of: impl Fn(&ployz_core::Machine) -> bool,
+    ) -> Option<Vec<(MachineName, ServerAway)>> {
         self.0
             .iter()
-            .filter(|(machine, _)| Region::of(&machine.machine) == *region)
+            .filter(|(machine, _)| of(&machine.machine))
             .map(|(machine, candidacy)| {
                 let away = match candidacy {
                     Candidacy::Excluded(Exclusion::Down) => ServerAway::Down,
                     Candidacy::Excluded(Exclusion::Silent) => ServerAway::Silent,
                     Candidacy::Excluded(Exclusion::WorkNotAccepted) => ServerAway::TakesNoServices,
                     Candidacy::Excluded(Exclusion::Unreached) => ServerAway::Unreached,
+                    Candidacy::Excluded(Exclusion::DeniesRows) => ServerAway::Outdated,
                     Candidacy::Excluded(
                         Exclusion::PlacementMismatch
                         | Exclusion::ChecksNoOrigins

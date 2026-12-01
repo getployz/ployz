@@ -80,6 +80,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
             [
                 "SERVER",
                 "REGION",
+                "POOL",
                 "MEMBERSHIP",
                 "STORAGE",
                 "DISK",
@@ -102,6 +103,10 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
                         .find(|(key, _)| key.as_str() == ployz_core::Region::LABEL)
                         .map_or("-", |(_, region)| region.as_str())
                         .to_owned(),
+                ),
+                Cell::from(
+                    ployz_core::Pool::of(machine)
+                        .map_or_else(|| "-".to_owned(), |pool| pool.to_string()),
                 ),
                 Cell::status(
                     observed.membership.as_str(),

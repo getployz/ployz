@@ -315,6 +315,13 @@ pub struct MachineRuntime {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub disk_sync: Option<DiskSyncReading>,
+    /// Host memory a new process could take without swapping (`MemAvailable`), republished
+    /// only when it moves 256 MiB from the published value. Live, never persisted. Absent
+    /// before the Machine's first reading, when it could not read it, from older daemons,
+    /// and when an older entry relays the row, so absence claims nothing: never read it as 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub memory_available_bytes: Option<u64>,
 }
 
 /// How long one synced 4 KiB write to a file in a Machine's data directory took: the

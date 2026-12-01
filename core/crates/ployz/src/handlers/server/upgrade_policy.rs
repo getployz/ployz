@@ -53,14 +53,12 @@ pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
     }
     let mut message = None;
     if !input.is_empty() {
-        let ran = runtime
-            .block_on(crate::published::run_on(
-                &credential,
-                "server_upgrade_policy_set",
-                Value::Object(input),
-                crate::cloud::http::Carried::key(&uuid::Uuid::new_v4().to_string()),
-            ))
-            .0?;
+        let ran = runtime.block_on(crate::published::run_on(
+            &credential,
+            "server_upgrade_policy_set",
+            Value::Object(input),
+            crate::cloud::http::Carried::key(&uuid::Uuid::new_v4().to_string()),
+        ))?;
         shown.extend(ran.output.as_object().cloned().unwrap_or_default());
         message = ran.message;
     }

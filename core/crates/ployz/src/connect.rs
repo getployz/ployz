@@ -1715,6 +1715,7 @@ pub struct TransportError {
     /// The client's own deadline for the whole call elapsed.
     budget_expired: bool,
     stalled: Option<ployz_core::Stalled>,
+    answered_earlier: bool,
     /// The status carried details, which ployzd attaches and tonic or a proxy never does.
     detailed: bool,
     /// Why the client's connection or stream failed, below tonic's own words.
@@ -1766,7 +1767,8 @@ impl TransportError {
             unreachable: self.is_unavailable(),
             unreached: self.is_local() || self.budget_expired,
             routed_by_entry: self.routed.is_some() && self.origin == Origin::Remote,
-            target_unanswered: self.budget_expired || self.routed.is_some(),
+            target_unanswered: (self.budget_expired && !self.answered_earlier)
+                || self.routed.is_some(),
             target_replied: self.origin != Origin::SessionClosed && !unreplied,
             unreplied,
             target_unreached: self.routed == Some(Routed::Unreached),
@@ -1794,6 +1796,14 @@ impl TransportError {
         Self {
             stalled: Some(stalled),
             ..Self::budget_expired(&format!("target Machine {}", stalled.words()))
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn after_a_reply(self) -> Self {
+        Self {
+            answered_earlier: true,
+            ..self
         }
     }
 
@@ -1931,6 +1941,7 @@ impl From<tonic::Status> for TransportError {
             },
             budget_expired: false,
             stalled: None,
+            answered_earlier: false,
             routed,
             detailed: !status.details().is_empty(),
             cause,

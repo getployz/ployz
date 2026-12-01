@@ -1276,6 +1276,39 @@ fn a_path_given_twice_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn replicas_take_rows_and_a_misspelled_row_field_names_its_row() {
+    for store in &targets() {
+        shop_with_web(store);
+        ok(
+            store,
+            &[
+                "set",
+                r#"web.replicas=[{"region":"eu","pool":"boat","count":3},{"labels":{"disk":"nvme"},"count":1}]"#,
+            ],
+        );
+        assert_eq!(
+            setting(store, "web.replicas"),
+            json!([
+                { "region": "eu", "pool": "boat", "count": 3 },
+                { "labels": { "disk": "nvme" }, "count": 1 },
+            ])
+        );
+        let refused = failed(
+            store,
+            &["set", r#"web.replicas=[{"count":1},{"cuont":2}]"#],
+            2,
+        );
+        assert_eq!(refused["code"], "invalid_argument");
+        assert!(
+            refused["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("replicas[1]: unknown field `cuont`")),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn an_env_file_that_repeats_a_key_imports_its_last_value() {
     for store in &targets() {
         shop_with_web(store);

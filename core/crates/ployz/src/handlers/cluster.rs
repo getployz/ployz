@@ -81,17 +81,15 @@ fn through_cloud(
     let input = json!({ "name": name.as_str() });
     let retry = crate::cli::Rerun::again(root);
     let ran = crate::yes::answered(leaf_matches(root), &retry, |approval| {
-        runtime
-            .block_on(published::run_on(
-                credential,
-                "cluster_rename",
-                input.clone(),
-                Carried {
-                    key: Some(&key),
-                    approval,
-                },
-            ))
-            .0
+        runtime.block_on(published::run_on(
+            credential,
+            "cluster_rename",
+            input.clone(),
+            Carried {
+                key: Some(&key),
+                approval,
+            },
+        ))
     })
     .map_err(Error::from)?;
     let named = Named {

@@ -23,8 +23,8 @@ use ployz_core::{
     ContainerRefusalReason, ContainerRuntimeObservation, CopyRotation, CreationKey,
     ENSURE_PINNED_CONTAINER_CAPABILITY, HealthObservation, ImageDigest, InspectContainerRequest,
     Machine, MachineId, MachineName, MachineTarget, Namespace, QualifiedService, RawVolumeSource,
-    Region, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode, ServicePlacementEligibility,
-    op,
+    ReplicaRowSpec, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode,
+    ServicePlacementEligibility, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -35,7 +35,8 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
-    destinations, health_error, is_active_runtime, move_container, place_one, region_waits,
+    destinations, health_error, is_active_runtime, match_copies_to_rows, move_container, place_one,
+    share_waits,
 };
 
 /// A Server as a move names it.
@@ -543,10 +544,16 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    let moved = kept_in_region(spec, machine(snapshot, &placed.machine_id));
     // Whether the copy carries a Free receipt is the Config Store's to say, which this
     // plan doesn't read; the move asks before it picks a Server.
-    destination(spec, &moved, &service.namespace, snapshot, false).err()
+    destination_in(
+        spec,
+        &shares(spec, snapshot, placed),
+        &service.namespace,
+        snapshot,
+        false,
+    )
+    .err()
 }
 
 /// The copy an earlier drain's move of `old` brought In on a Server that can keep it, if
@@ -661,27 +668,103 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
         return false;
     }
     stranded.iter().any(|container| {
-        destinations(
-            &kept_in_region(
-                &container.resolved_spec,
-                machine(snapshot, &container.machine_id),
-            ),
-            &container.namespace,
-            snapshot,
-            &PlanOptions::default(),
-        )
-        .is_ok_and(|machines| !machines.is_empty())
+        shares(&container.resolved_spec, snapshot, container)
+            .iter()
+            .any(|held| {
+                destinations(
+                    held,
+                    &container.namespace,
+                    snapshot,
+                    &PlanOptions::default(),
+                )
+                .is_ok_and(|machines| !machines.is_empty())
+            })
     })
 }
 
-fn kept_in_region(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
+fn shares(
+    spec: &ResolvedServiceSpec,
+    snapshot: &DeploySnapshot,
+    copy: &ContainerObservation,
+) -> Vec<RequestedServiceSpec> {
     let requested = spec.to_requested();
-    let region = Region::of(source);
-    if requested.regions.contains_key(&region) {
-        requested.held_to(&region)
-    } else {
-        requested
+    if requested.rows.is_empty() {
+        let source = machine(snapshot, &copy.machine_id);
+        return vec![requested.held_on(source).unwrap_or(requested)];
     }
+    let matched = |row: &ReplicaRowSpec| {
+        snapshot
+            .machines
+            .iter()
+            .filter(|observed| row.admits(&observed.machine))
+            .count()
+    };
+    let mut narrowest = (0..requested.rows.len()).collect::<Vec<_>>();
+    narrowest.sort_by_key(|row| requested.rows.get(*row).map_or(0, matched));
+    let service = QualifiedService::new(copy.namespace.clone(), copy.resolved_spec.name.clone());
+    let fits = in_rotation(snapshot, &service)
+        .filter(|other| other.container_id != copy.container_id)
+        .filter_map(|other| snapshot.machine(other.machine_id))
+        .map(|on| {
+            narrowest
+                .iter()
+                .copied()
+                .filter(|row| {
+                    requested
+                        .rows
+                        .get(*row)
+                        .is_some_and(|row| row.admits(&on.machine))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let room = requested
+        .rows
+        .iter()
+        .map(|row| row.count.get() as usize)
+        .collect::<Vec<_>>();
+    let mut left = room.clone();
+    for row in match_copies_to_rows(&fits, &room).into_iter().flatten() {
+        if let Some(left) = left.get_mut(row) {
+            *left -= 1;
+        }
+    }
+    let mut short = requested
+        .rows
+        .iter()
+        .zip(&left)
+        .filter(|(_, left)| **left > 0)
+        .map(|(row, _)| row)
+        .collect::<Vec<_>>();
+    let source = machine(snapshot, &copy.machine_id);
+    if short.iter().any(|row| row.admits(source)) {
+        short.retain(|row| row.admits(source));
+    }
+    short.sort_by_key(|row| matched(row));
+    short
+        .into_iter()
+        .map(|row| requested.held_to_row(row))
+        .collect()
+}
+
+fn destination_in(
+    spec: &ResolvedServiceSpec,
+    shares: &[RequestedServiceSpec],
+    namespace: &Namespace,
+    snapshot: &DeploySnapshot,
+    free: bool,
+) -> Result<MachineId, StayReason> {
+    let mut refused = StayReason::NoDestination {
+        detail: "every row of its replicas has its copies".to_owned(),
+        upgrade: Vec::new(),
+    };
+    for held in shares {
+        match destination(spec, held, namespace, snapshot, free) {
+            Ok(id) => return Ok(id),
+            Err(reason) => refused = reason,
+        }
+    }
+    Err(refused)
 }
 
 fn in_rotation<'a>(
@@ -715,10 +798,10 @@ fn left_behind(
     if copy.resolved_spec.serving_shape() == newest.serving_shape() {
         return false;
     }
-    let requested = newest.to_requested();
-    let region = Region::of(machine(snapshot, &copy.machine_id));
-    requested.regions.contains_key(&region)
-        && region_waits(&requested, &region, &service.namespace, snapshot)
+    newest
+        .to_requested()
+        .held_on(machine(snapshot, &copy.machine_id))
+        .is_some_and(|held| share_waits(&held, &service.namespace, snapshot))
 }
 
 /// The first Server whose Containers the snapshot could not list, if any.
@@ -1014,9 +1097,9 @@ async fn move_one(
     let from = MachineRef::from(source);
     let spec = &container.resolved_spec;
     let free = client.carries_free(&container.namespace, spec).await;
-    let dest = destination(
+    let dest = destination_in(
         spec,
-        &kept_in_region(spec, source),
+        &shares(spec, snapshot, container),
         &container.namespace,
         snapshot,
         free,

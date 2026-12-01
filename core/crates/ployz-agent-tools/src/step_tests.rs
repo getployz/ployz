@@ -15,7 +15,7 @@ fn the_limits_read_the_same_in_every_place_that_states_them() {
     );
 
     let (mut keyed, mut waited) = (0, 0);
-    for tool in catalog() {
+    for tool in catalog(&[]) {
         let properties = tool.input_schema.pointer("/properties");
         if let Some(key) = properties.and_then(|found| found.get("request_key")) {
             keyed += 1;

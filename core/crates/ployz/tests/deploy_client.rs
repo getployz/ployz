@@ -595,7 +595,7 @@ async fn preview_includes_dns_warnings() {
             DeployWarning::ObservationFailed { .. }
             | DeployWarning::ObservationOmitted { .. }
             | DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::CleanupUnconfirmed { .. }

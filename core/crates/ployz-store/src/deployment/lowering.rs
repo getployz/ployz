@@ -1095,7 +1095,8 @@ fn refuse_pending(
         DeploymentWarning::Fragile { .. }
         | DeploymentWarning::IngressNotServing { .. }
         | DeploymentWarning::IngressUnchecked { .. }
-        | DeploymentWarning::Deploy { .. } => None,
+        | DeploymentWarning::Deploy { .. }
+        | DeploymentWarning::Unrecognized(_) => None,
     };
     let Some(needed) = warnings
         .iter()
