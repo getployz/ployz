@@ -66,6 +66,9 @@ class Keys(unittest.TestCase):
     def test_a_docs_page_moves_every_artifact_that_embeds_it(self):
         self.assertEqual(self.changed_by("../docs/user/zz_probe.md", "probe\n"), {"ployz", "sdk"})
 
+    def test_a_skill_moves_every_artifact_that_embeds_it(self):
+        self.assertEqual(self.changed_by("crates/ployz-agent-tools/skills/ployz/SKILL.md", "probe\n"), {"ployz", "sdk"})
+
     def test_workspace_files_move_every_key(self):
         self.assertEqual(self.changed_by("Cargo.toml", "\n"), set(KINDS))
 

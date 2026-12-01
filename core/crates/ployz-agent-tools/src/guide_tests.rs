@@ -17,16 +17,21 @@ const TOOL_NOUNS: &[&str] = &[
 ];
 
 fn named_tools(text: &str) -> Vec<&str> {
-    text.split('`')
-        .skip(1)
+    let parts = text.split('`').collect::<Vec<_>>();
+    parts
+        .iter()
+        .zip(parts.iter().skip(1))
         .step_by(2)
-        .filter(|word| {
-            word.split_once('_').is_some_and(|(noun, rest)| {
+        .filter(|(before, word)| {
+            let called = before.to_ascii_lowercase().ends_with("call ");
+            let prefixed = word.split_once('_').is_some_and(|(noun, rest)| {
                 TOOL_NOUNS.contains(&noun)
                     && !rest.is_empty()
                     && rest.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            })
+            });
+            called || prefixed
         })
+        .map(|(_, word)| *word)
         .collect()
 }
 

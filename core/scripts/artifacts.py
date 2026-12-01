@@ -150,8 +150,9 @@ def entries(paths, rev=None):
 
 
 def counts(path, crate_dir):
-    inside = path[len(crate_dir) + 1:]
-    return not (inside.split("/", 1)[0] in ["tests", "benches"] or path.endswith(".md"))
+    top = path[len(crate_dir) + 1:].split("/", 1)[0]
+    # A crate's skills/ are Markdown it embeds.
+    return not (top in ["tests", "benches"] or (path.endswith(".md") and top != "skills"))
 
 
 def mentioning(words, paths, rev=None):
