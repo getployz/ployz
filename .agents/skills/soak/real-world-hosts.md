@@ -21,7 +21,7 @@ Use one or two Machines at a time and vary several conditions on each. Order a M
 | ufw or nftables already on | Incus | cloud-init: `ufw default deny incoming; ufw allow 22; ufw --force enable` plus a custom `nft` table. Join a second Server through it and ping across `ployz-wg`. |
 | IPv6-only | Boat | Lab host has no IPv6. Point resolved at an IPv6 resolver and `iptables -I OUTPUT -o <v4 nic> -m conntrack --ctstate NEW -j REJECT`; dropping the v4 route cuts your SSH (#3154). |
 | Dual-stack | Boat | Every Boat sandbox. |
-| Root under 30 GiB | Incus | `-d root,size=20GiB`. `server add` doesn't refuse it yet (documented); the Fleet row shows `disk_too_small`. |
+| Small root | Incus | `-d root,size=8GiB` joins with ZFS and takes a 1 GiB Volume; on `-d root,size=6GiB` the probe reports `disk_too_small` and the install refuses (`Disk is 6 GiB. Ployz needs 7 GiB.`) before Docker or ZFS preparation. |
 | Nearly full and full disk | Boat or Incus | `fallocate` to 2 GB free, then to 0; then `dd` to fill root's reserve too. Deploy a cached image and an uncached one. |
 | `/var/lib/docker` on its own disk | Incus | Attach a block volume, `mkfs.ext4`, mount it before install. Images still land in `/var/lib/containerd` on root (#3155). |
 | 1 GiB RAM | Incus | `limits.memory=1GiB`; join and run a Service. |

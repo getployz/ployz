@@ -510,9 +510,9 @@ async fn a_restore_counts_the_snapshots_the_entry_brings_back() {
     let test = test_dir();
     let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
     let entry = plant_trash(&test, &trash_id(1), "data", "root", 0, false);
-    set_property(&test, &entry, "used", &(3u64 << 30).to_string());
+    set_property(&test, &entry, "used", &(7u64 << 29).to_string());
     set_property(&test, &entry, "usedbydataset", &(1u64 << 29).to_string());
-    pool_using(&test, 3 << 30);
+    pool_using(&test, 7 << 29);
 
     let reply = plugin.restore(&entry).await;
 

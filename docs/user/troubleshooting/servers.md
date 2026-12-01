@@ -94,10 +94,15 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 
   Use a VM or bare metal.
 
-- `Host root has ... bytes available; ZFS validation needs ...`
+- `The disk has ... free, and managed volumes need ...`
 
-  Free disk space, or give the server a bigger disk. Ployz keeps a quarter of the disk, at least
-  10 GiB, free for the system, so use a main disk of 30 GiB or more.
+  Free disk space, give the server a bigger disk, or put managed volumes on a disk of their own
+  with `--storage zfs:/dev/...`. Ployz keeps a tenth of the main disk, between 1 GiB and 20 GiB,
+  free for the system. An 8 GiB disk fits a small volume; use 30 GiB or more for room to grow.
+
+- `Disk is ... GiB. Ployz needs 7 GiB.`
+
+  Give the server a main disk of 8 GB or more.
 
 ## The install stops while checking Docker
 
@@ -156,8 +161,8 @@ sudo ployzd install --probe --json
 
 `facts` holds the distribution, kernel, virtualization, cgroup version, CPUs, memory, disks and
 Docker. `assessment.blockers` lists what stops Ployz, each with a `code` and a `message`, and
-`assessment.warnings` lists what may misbehave. A root disk under 30 GiB shows as the
-`disk_too_small` blocker, but the install doesn't refuse it yet. `assessment.zfs` is `Eligible`
+`assessment.warnings` lists what may misbehave. A root disk under 7 GiB shows as the
+`disk_too_small` blocker, and the install refuses it. `assessment.zfs` is `Eligible`
 with the disks managed volumes can use, or `Ineligible` with the reason the ZFS install stops on.
 A value Ployz couldn't read shows as `null`, and `facts.unread` says why. When Ployz can't read
 whether an LXC container is privileged, `assessment.zfs` is `Ineligible` with
@@ -989,8 +994,8 @@ sudo docker system df
 
 You'll see `Not enough disk space: about ... more free space is needed`.
 
-A managed volume needs its whole storage limit free on the server, on top of the quarter of the
-disk Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
+A managed volume needs its whole storage limit free on the server, on top of the tenth of the
+disk, between 1 GiB and 20 GiB, that Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
 volume's storage limit before you deploy it. See [Volumes](../services/volumes.md).
 
 ## Related

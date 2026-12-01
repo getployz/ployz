@@ -303,20 +303,42 @@ fn unknown(message: &str) -> StorageCapacityError {
     }
 }
 
+/// The least headroom a Pool keeps beside its commitments, small enough that a 1 GiB Volume
+/// fits on an 8 GiB disk.
+const MINIMUM_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The root space kept for the operating system, its images and logs: a tenth of the disk, at
+/// least this on a small one and at most [`MAXIMUM_HOST_RESERVE_BYTES`] on a large one.
+const MINIMUM_HOST_RESERVE_BYTES: u64 = STORAGE_GIB;
+const MAXIMUM_HOST_RESERVE_BYTES: u64 = 20 * STORAGE_GIB;
+
+/// What ZFS keeps for itself of a new file-backed Pool's backing of `size` bytes: the space past
+/// its last whole metaslab, plus labels. Below 4 GiB a metaslab is at most 256 MiB; up to 100 GiB
+/// it's 512 MiB, and beyond that at most a hundredth of the Pool. A first Pool allocates this up
+/// front, so it doesn't grow by a whole GiB the moment it's created.
+#[must_use]
+pub fn first_pool_zfs_bytes(size: u64) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    if size < 3 * STORAGE_GIB + 512 * MIB {
+        return 384 * MIB;
+    }
+    (size / 100).max(512 * MIB) + 128 * MIB
+}
+
 /// Pool headroom applied consistently when planning, creating, and growing.
 ///
 /// # Errors
 /// Returns unknown capacity if arithmetic overflows.
 pub fn storage_with_headroom(commitment: u64) -> Result<u64, StorageCapacityError> {
     commitment
-        .checked_add((commitment / 10).max(STORAGE_GIB))
+        .checked_add((commitment / 10).max(MINIMUM_HEADROOM_BYTES))
         .ok_or_else(|| unknown("commitments overflow u64"))
 }
 
 /// Root space preserved for the operating system.
 #[must_use]
 pub fn storage_host_reserve(total: u64) -> u64 {
-    (total / 4).max(10 * STORAGE_GIB)
+    (total / 10).clamp(MINIMUM_HOST_RESERVE_BYTES, MAXIMUM_HOST_RESERVE_BYTES)
 }
 
 /// Rounded backing growth, preserving the difference between backing length and ZFS size.
@@ -443,7 +465,7 @@ impl StorageCapacity {
                         0
                     } else {
                         minimum
-                            .checked_add(STORAGE_GIB)
+                            .checked_add(first_pool_zfs_bytes(minimum))
                             .ok_or_else(|| unknown("initial Pool estimate overflows u64"))?
                     },
                     host_available_bytes,
@@ -520,6 +542,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_first_pool_backing_holds_its_size_after_zfs_takes_its_metaslab_tail() {
+        // OpenZFS's vdev_metaslab_set_size: 16 to 200 metaslabs of 512 MiB, with a one-based
+        // highbit picking the size outside that band; ZFS keeps whole metaslabs only.
+        let labels = 5 * 1024 * 1024;
+        let usable = |backing: u64| {
+            let asize = backing - labels;
+            let count = asize >> 29;
+            let shift = if count < 16 {
+                64 - (asize / 16).leading_zeros()
+            } else if count > 200 {
+                64 - (asize / 200).leading_zeros()
+            } else {
+                29
+            };
+            (asize >> shift) << shift
+        };
+        let mib = 1024 * 1024;
+        for size in (256..400_000).step_by(17).map(|size| size * mib) {
+            let backing = size + first_pool_zfs_bytes(size);
+            assert!(usable(backing) >= size, "{size} byte Pool in {backing}");
+        }
+    }
+
+    #[test]
     fn a_copy_keeps_its_wire_pair_for_every_place() {
         for json in [
             r#"{"role":"writer","maximum_bytes":1024,"used_bytes":7}"#,
@@ -593,11 +639,11 @@ mod tests {
             backing_length_bytes: 4 * STORAGE_GIB,
             backing_allocated_bytes: 4 * STORAGE_GIB,
             host_total_bytes: 80 * STORAGE_GIB,
-            host_available_bytes: 20 * STORAGE_GIB,
+            host_available_bytes: 8 * STORAGE_GIB,
         };
         capacity.unmanaged_used_bytes = 0;
         let error = capacity
-            .budget(&BTreeMap::from([(name, maximum(3))]))
+            .budget(&BTreeMap::from([(name, maximum(4))]))
             .unwrap_err()
             .into_rpc_error();
         assert_eq!(error.details.get("shortfall_bytes").unwrap(), STORAGE_GIB);
@@ -629,7 +675,7 @@ mod tests {
             backing_length_bytes: 101 * STORAGE_GIB,
             backing_allocated_bytes: 101 * STORAGE_GIB,
             host_total_bytes: 200 * STORAGE_GIB,
-            host_available_bytes: 60 * STORAGE_GIB,
+            host_available_bytes: 30 * STORAGE_GIB,
         };
         assert!(matches!(
             capacity.budget(&volumes),
@@ -704,7 +750,7 @@ mod tests {
             ..
         } = &mut capacity.backing
         {
-            *host_available_bytes = 30 * STORAGE_GIB;
+            *host_available_bytes = 20 * STORAGE_GIB;
         }
         assert!(matches!(
             capacity.budget(&volumes),
@@ -735,7 +781,7 @@ mod tests {
     fn committable_bytes_is_the_largest_bound_a_fixed_pool_admits() {
         let mut capacity = StorageCapacity {
             backing: StorageBacking::Fixed {
-                pool_size_bytes: 10 * STORAGE_GIB,
+                pool_size_bytes: 2 * STORAGE_GIB,
             },
             unmanaged_used_bytes: 0,
             slot_bound_bytes: 0,
@@ -744,7 +790,7 @@ mod tests {
         };
         assert_eq!(
             assert_committable_is_the_admission_edge(&capacity),
-            10 * STORAGE_GIB - STORAGE_GIB
+            2 * STORAGE_GIB - MINIMUM_HEADROOM_BYTES
         );
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 100 * STORAGE_GIB,
@@ -805,17 +851,50 @@ mod tests {
     }
 
     #[test]
+    fn a_1_gib_volume_fits_on_an_aws_8_gib_root_and_a_large_disk_keeps_at_most_20_gib() {
+        let gib = |tenths: u64| tenths * STORAGE_GIB / 10;
+        // Each root after install: total, free, and the largest whole-GiB Volume it then takes.
+        // EC2's 8 GiB Ubuntu root is a 6.8 GiB filesystem with 3.1 GiB free.
+        for (total, available, hint_gib) in [
+            (gib(68), gib(31), 1),
+            (gib(160), gib(130), 9),
+            (gib(1000), gib(970), 78),
+            (gib(10240), gib(10200), 899),
+        ] {
+            let capacity = StorageCapacity {
+                backing: StorageBacking::Unallocated {
+                    host_total_bytes: total,
+                    host_available_bytes: available,
+                },
+                unmanaged_used_bytes: 0,
+                slot_bound_bytes: 0,
+                volumes: BTreeMap::new(),
+                copies: BTreeMap::new(),
+            };
+            assert_committable_is_the_admission_edge(&capacity);
+            assert_eq!(
+                capacity.committable_hint_bytes().unwrap(),
+                hint_gib * STORAGE_GIB,
+                "{total} byte root"
+            );
+        }
+    }
+
+    #[test]
     fn slot_bounds_count_against_committable_bytes() {
         let capacity = StorageCapacity {
             backing: StorageBacking::Fixed {
-                pool_size_bytes: 10 * STORAGE_GIB,
+                pool_size_bytes: 2 * STORAGE_GIB,
             },
             unmanaged_used_bytes: 0,
-            slot_bound_bytes: 2 * STORAGE_GIB,
+            slot_bound_bytes: STORAGE_GIB,
             volumes: BTreeMap::new(),
             copies: BTreeMap::new(),
         };
-        assert_eq!(capacity.committable_bytes().unwrap(), 7 * STORAGE_GIB);
+        assert_eq!(
+            capacity.committable_bytes().unwrap(),
+            STORAGE_GIB - MINIMUM_HEADROOM_BYTES
+        );
     }
 
     #[test]
@@ -850,11 +929,14 @@ mod tests {
             volumes: BTreeMap::new(),
             copies: BTreeMap::new(),
         };
-        let roomy = fixed(10 * STORAGE_GIB, 0);
-        assert_eq!(roomy.committable_bytes().unwrap(), 9 * STORAGE_GIB);
-        assert_eq!(roomy.committable_hint_bytes().unwrap(), 8 * STORAGE_GIB);
-        let drifting = fixed(10 * STORAGE_GIB, 1000);
-        assert_eq!(drifting.committable_hint_bytes().unwrap(), 8 * STORAGE_GIB);
+        let roomy = fixed(2 * STORAGE_GIB, 0);
+        assert_eq!(
+            roomy.committable_bytes().unwrap(),
+            2 * STORAGE_GIB - MINIMUM_HEADROOM_BYTES
+        );
+        assert_eq!(roomy.committable_hint_bytes().unwrap(), STORAGE_GIB);
+        let drifting = fixed(2 * STORAGE_GIB, 1000);
+        assert_eq!(drifting.committable_hint_bytes().unwrap(), STORAGE_GIB);
         assert_eq!(
             fixed(STORAGE_GIB + 1, 0).committable_hint_bytes().unwrap(),
             0
@@ -908,9 +990,9 @@ mod tests {
         assert_eq!(error.details.get("code").unwrap(), "insufficient_storage");
         assert_eq!(
             error.details.get("shortfall_bytes").unwrap(),
-            19_542_101_196u64
+            6_331_855_535u64
         );
-        assert!(error.message.contains("18.20 GiB"));
+        assert!(error.message.contains("5.90 GiB"));
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 60 * STORAGE_GIB,
         };

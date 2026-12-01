@@ -20,7 +20,7 @@ async fn first_create_builds_the_pool_and_bounded_volume_in_one_request() {
         json!({"Err":""})
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("fallocate -l 2147483648 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 1744830464 ").count(), 1);
     assert_eq!(log.matches("zpool create ").count(), 1);
     assert!(log.contains(
         "-o ashift=13 -o autotrim=off -O canmount=off -O org.debian:periodic-trim=disable ployz"
@@ -42,7 +42,7 @@ async fn first_create_builds_the_pool_and_bounded_volume_in_one_request() {
 #[tokio::test]
 async fn first_create_converges_on_usable_pool_capacity() {
     let test = test_dir();
-    fs::write(test.0.join("pool-overhead"), "268435456\n").unwrap();
+    fs::write(test.0.join("pool-overhead"), "536870912\n").unwrap();
 
     assert_eq!(
         create_first_volume(&test, 4096, "1g").await,
@@ -51,7 +51,7 @@ async fn first_create_converges_on_usable_pool_capacity() {
 
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "3221225472\n"
+        "2818572288\n"
     );
 }
 
@@ -73,7 +73,7 @@ async fn additional_create_grows_the_pool_before_committing_its_bound() {
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     let grow = log
         .find(&format!(
-            "fallocate -l 25769803776 {}",
+            "fallocate -l 25367150592 {}",
             test.0.join(POOL_BACKING_FILE).display()
         ))
         .expect("the backing file grows to the committed capacity plus headroom");
@@ -130,7 +130,7 @@ async fn growth_converges_across_multiple_usable_capacity_increases() {
     assert_eq!(log.matches("zpool online -e ployz ").count(), 3);
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "5368709120\n"
+        "4966055936\n"
     );
     assert!(test.0.join("other").exists());
 }
@@ -174,7 +174,7 @@ async fn growth_overflow_is_refused_before_mutation() {
     assert!(error(&response).contains("Pool growth overflow"));
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert_eq!(
@@ -213,7 +213,7 @@ async fn four_gib_backing_with_three_and_three_quarter_gib_usable_converges() {
         post(
             &socket,
             "/VolumeDriver.Create",
-            json!({"Name":"other","Opts":{"size":"1g"}}),
+            json!({"Name":"other","Opts":{"size":"2g"}}),
         )
         .await,
         json!({"Err":""})
@@ -258,7 +258,7 @@ async fn growth_extends_non_aligned_backing_in_whole_gibibytes() {
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert!(
         log.contains(&format!(
-            "fallocate -l 15139759718 {}",
+            "fallocate -l 14737106534 {}",
             test.0.join(POOL_BACKING_FILE).display()
         )),
         "{log}"
@@ -342,15 +342,15 @@ async fn growth_reserve_refusal_reports_the_shortfall_before_mutation() {
     );
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
     assert_eq!(
         fs::read_to_string(test.0.join("claimed")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
     assert!(!test.0.join("other").exists());
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert!(!log.contains("fallocate -l 4294967296"));
+    assert!(!log.contains("fallocate -l 3892314112"));
     assert!(!log.contains("zpool online -e"));
 }
 
@@ -365,11 +365,11 @@ async fn retry_claims_an_interrupted_extension_once_and_then_is_idle() {
     assert!(error(&interrupted).contains("zpool online -e"));
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "3221225472\n"
+        "2818572288\n"
     );
     assert_eq!(
         fs::read_to_string(test.0.join("claimed")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
     assert!(!test.0.join("other").exists());
 
@@ -383,12 +383,12 @@ async fn retry_claims_an_interrupted_extension_once_and_then_is_idle() {
     );
     assert_eq!(
         fs::read_to_string(test.0.join("claimed")).unwrap(),
-        "3221225472\n"
+        "2818572288\n"
     );
     server.abort();
 
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("fallocate -l 3221225472 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 2818572288 ").count(), 1);
     assert_eq!(log.matches("zpool online -e ployz ").count(), 2);
     assert_eq!(
         log.matches("zfs create -o refquota=536870912 ployz/ployz/other")
@@ -418,11 +418,11 @@ async fn remove_releases_a_commitment_and_usage_is_not_a_growth_input() {
 
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "4294967296\n"
+        "3892314112\n"
     );
     assert_eq!(
         fs::read_to_string(test.0.join("claimed")).unwrap(),
-        "4294967296\n"
+        "3892314112\n"
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     let is_dataset_listing = |line: &&str| line.contains(" list -Hp -o name,refquota,");
@@ -432,7 +432,7 @@ async fn remove_releases_a_commitment_and_usage_is_not_a_growth_input() {
             .all(|line| !line.contains("referenced") && !line.contains("available")),
         "{log}"
     );
-    assert_eq!(log.matches("fallocate -l 4294967296 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 3892314112 ").count(), 1);
     assert_eq!(log.matches("zpool online -e ployz ").count(), 1);
     assert_eq!(
         log.matches("zfs create -o refquota=2147483648 ployz/ployz/other")
@@ -470,7 +470,7 @@ async fn a_pool_never_grows_for_what_its_trash_holds() {
     );
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
     assert!(!test.0.join("other").exists());
 }
@@ -482,9 +482,9 @@ async fn prepare_refuses_what_fits_only_once_the_trash_is_emptied_with_the_trash
     let test = test_dir();
     let (socket, server) = start_pool_with_data(&test).await;
     let id = ployz_core::TrashId::from_bytes([1; 16]);
-    fs::write(test.0.join("trash-entry"), format!("{id} {}\n", 2u64 << 30)).unwrap();
+    fs::write(test.0.join("trash-entry"), format!("{id} {}\n", 1u64 << 30)).unwrap();
     // The host has room for 1 GiB of growth: what live data needs beside a new 1 GiB
-    // Volume, but not the 3 GiB it would need with the Trash's 2 GiB counted.
+    // Volume, but not the 2 GiB it would need with the Trash's 1 GiB counted.
     fs::write(test.0.join("insufficient"), "").unwrap();
 
     let prepared = post(
@@ -497,13 +497,13 @@ async fn prepare_refuses_what_fits_only_once_the_trash_is_emptied_with_the_trash
 
     let refused = prepared.to_string();
     assert!(
-        refused.contains("2.1 GB is in this Server's Trash until")
+        refused.contains("1.1 GB is in this Server's Trash until")
             && refused.contains("sudo ployz volume trash empty"),
         "{prepared}"
     );
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
-        "2147483648\n"
+        "1744830464\n"
     );
 }
 
@@ -578,8 +578,8 @@ async fn concurrent_and_retried_first_creates_converge_on_one_pool() {
     second_server.abort();
 
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("fallocate -l 2147483648 ").count(), 1);
-    assert_eq!(log.matches("fallocate -l 3221225472 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 1744830464 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 2818572288 ").count(), 1);
     assert_eq!(log.matches("zpool create ").count(), 1);
     assert_eq!(log.matches("zpool online -e ployz ").count(), 1);
     assert_eq!(
@@ -703,7 +703,7 @@ async fn unlabeled_stale_backing_is_replaced() {
 
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert_eq!(log.matches("zpool import -d ").count(), 1);
-    assert_eq!(log.matches("fallocate -l 2147483648 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 1744830464 ").count(), 1);
     assert_eq!(log.matches("zpool create ").count(), 1);
 }
 
@@ -800,7 +800,7 @@ async fn initial_capacity_uses_ten_percent_when_it_exceeds_one_gibibyte() {
         json!({"Err":""})
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("fallocate -l 12992276070 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 13663364710 ").count(), 1);
     assert_eq!(log.matches("fallocate -l ").count(), 1);
     assert!(!log.contains("zpool online -e"));
     assert!(log.contains("-o ashift=12 -o autotrim=off -O canmount=off"));
@@ -815,7 +815,7 @@ async fn first_create_refuses_before_mutation_when_root_reserve_would_be_broken(
 
     assert_eq!(
         error(&response),
-        "Not enough disk space: about 1.00 GiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
+        "Not enough disk space: about 640.00 MiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert!(!log.contains("fallocate"));
@@ -928,7 +928,7 @@ printf '%s %s\n' "$name" "$*" >> '{commands}'
 case "$name" in
   df)
     if [ -e '{insufficient}' ]; then
-      printf 'Size Avail\n42949672960 11811160064\n'
+      printf 'Size Avail\n42949672960 5368709120\n'
     else
       printf 'Size Avail\n107374182400 96636764160\n'
     fi

@@ -8,7 +8,7 @@ This page puts a small example app,
 online at an https address on your own server.
 
 You need a GitHub account and a server: Ubuntu LTS, Debian 12–13 or Amazon Linux 2023 with a
-public IP address and a main disk of 30 GiB or more, that you can reach as root over SSH. A small VPS from any provider, like Hetzner or DigitalOcean, is plenty to
+public IP address and a main disk of 8 GB or more (30 GiB gives room to grow), that you can reach as root over SSH. A small VPS from any provider, like Hetzner or DigitalOcean, is plenty to
 start. Builds run on it too, so give it 2 GB of memory or more.
 
 ## Sign in

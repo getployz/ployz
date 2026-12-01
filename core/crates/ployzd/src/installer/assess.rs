@@ -18,7 +18,8 @@ use super::zfs_route::{RouteStop, choose};
 use super::{Error, InstallPaths, command_exists, run_command, run_host, systemctl};
 
 const GIB: u64 = 1024 * 1024 * 1024;
-const MINIMUM_DISK_BYTES: u64 = 30 * GIB;
+/// Below AWS's and most providers' 8 GB root disks, which hold 7.45 GiB.
+const MINIMUM_DISK_BYTES: u64 = 7 * GIB;
 pub(super) const ZFS_SMOKE_BYTES: u64 = 128 * 1024 * 1024;
 const DOCKER_STAGE: &str = "checking Docker";
 const ROOT_STAGE: &str = "inspect host-root capacity for ZFS storage preparation";
@@ -561,21 +562,7 @@ pub(super) fn assess(facts: &HostFacts) -> Assessment {
             Error::SystemdRequired.to_string(),
         ));
     }
-    let root_disk = facts
-        .disks
-        .iter()
-        .flatten()
-        .find(|disk| matches!(disk.role, DiskRole::Root { .. }));
-    if let Some(disk) = root_disk.filter(|disk| disk.size_bytes < MINIMUM_DISK_BYTES) {
-        blockers.push(Blocker::new(
-            BlockerCode::DiskTooSmall,
-            format!(
-                "Disk is {} GiB. Ployz needs {} GiB.",
-                disk.size_bytes / GIB,
-                MINIMUM_DISK_BYTES / GIB
-            ),
-        ));
-    }
+    blockers.extend(disk_blocker(facts.disks.as_deref().unwrap_or_default()));
     let mut warnings = Vec::new();
     if matches!(
         facts.cgroup,
@@ -590,6 +577,35 @@ pub(super) fn assess(facts: &HostFacts) -> Assessment {
         blockers,
         warnings,
         zfs: zfs_eligibility(facts),
+    }
+}
+
+fn disk_blocker(disks: &[Disk]) -> Option<Blocker> {
+    let root = disks
+        .iter()
+        .find(|disk| matches!(disk.role, DiskRole::Root { .. }))?;
+    (root.size_bytes < MINIMUM_DISK_BYTES).then(|| {
+        Blocker::new(
+            BlockerCode::DiskTooSmall,
+            format!(
+                "Disk is {} GiB. Ployz needs {} GiB.",
+                root.size_bytes / GIB,
+                MINIMUM_DISK_BYTES / GIB
+            ),
+        )
+    })
+}
+
+/// Refuses a root disk under the floor before host preparation changes anything. A disk
+/// listing that fails refuses nothing, as the probe's doesn't.
+pub(super) fn verify_disk() -> Result<(), Error> {
+    let (disks, errors) = read_disks(read_root_filesystem()?);
+    for error in errors {
+        eprintln!("Couldn't check the disk size: {}", error_text(&error));
+    }
+    match disk_blocker(disks.as_deref().unwrap_or_default()) {
+        Some(blocker) => Err(super::refuse("check the disk", blocker.message)),
+        None => Ok(()),
     }
 }
 
@@ -651,10 +667,14 @@ fn zfs_eligibility(facts: &HostFacts) -> ZfsEligibility {
         Err(RouteStop::Blocked(reason)) => return ZfsEligibility::Ineligible { reason },
         Err(RouteStop::Unread(never)) => match never {},
     };
-    if let Some(reason) = root_reserve_blocker(facts.root_filesystem) {
+    if let Some(reason) = root_room_blocker(facts.root_filesystem, PoolPlace::Device) {
         return ZfsEligibility::Ineligible { reason };
     }
-    let mut targets = vec![ZfsTarget::MainDisk];
+    let main_disk = root_room_blocker(facts.root_filesystem, PoolPlace::RootFile);
+    let mut targets = Vec::new();
+    if main_disk.is_none() {
+        targets.push(ZfsTarget::MainDisk);
+    }
     targets.extend(
         facts
             .disks
@@ -664,26 +684,56 @@ fn zfs_eligibility(facts: &HostFacts) -> ZfsEligibility {
             .filter_map(|disk| disk.by_id.clone())
             .map(|by_id| ZfsTarget::Disk { by_id }),
     );
+    if let (Some(reason), true) = (main_disk, targets.is_empty()) {
+        return ZfsEligibility::Ineligible { reason };
+    }
     ZfsEligibility::Eligible {
         targets,
         prepare_minutes: route.prepare_minutes(),
     }
 }
 
-pub(super) fn root_reserve_blocker(root: Filesystem) -> Option<Blocker> {
-    let Filesystem {
-        size_bytes,
-        available_bytes,
-    } = root;
-    let reserve = ployz_core::storage_host_reserve(size_bytes);
-    (available_bytes < reserve.saturating_add(ZFS_SMOKE_BYTES)).then(|| {
-        Blocker::new(
-            BlockerCode::RootReserve,
+/// Where the Machine Pool lives, which decides what ZFS needs of the host root.
+#[derive(Clone, Copy)]
+pub(super) enum PoolPlace {
+    /// A file on the host root that grows into it, so the root keeps its reserve.
+    RootFile,
+    /// A disk of its own: the root holds only ZFS's test Pool.
+    Device,
+}
+
+/// Why the host root has too little free space for ZFS with its Pool in `place`.
+pub(super) fn root_room_blocker(root: Filesystem, place: PoolPlace) -> Option<Blocker> {
+    let available = root.available_bytes;
+    let message = match place {
+        PoolPlace::RootFile => {
+            let reserve = ployz_core::storage_host_reserve(root.size_bytes);
+            if available >= reserve.saturating_add(ZFS_SMOKE_BYTES) {
+                return None;
+            }
             format!(
-                "Host root has {available_bytes} bytes available; ZFS validation needs {ZFS_SMOKE_BYTES} bytes while preserving the {reserve}-byte host-root reserve"
-            ),
-        )
-    })
+                "The disk has {} free, and managed volumes need {}, as Ployz keeps {} of it for the system. Free some space, use a bigger disk, or add `--storage none` to start without managed volumes.",
+                gib(available),
+                gib(reserve.saturating_add(ZFS_SMOKE_BYTES)),
+                gib(reserve)
+            )
+        }
+        PoolPlace::Device => {
+            if available >= ZFS_SMOKE_BYTES {
+                return None;
+            }
+            format!(
+                "The disk has {} free, and testing ZFS needs {} MiB. Free some space and run this again, or add `--storage none` to start without managed volumes.",
+                gib(available),
+                ZFS_SMOKE_BYTES / (1024 * 1024)
+            )
+        }
+    };
+    Some(Blocker::new(BlockerCode::RootReserve, message))
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / GIB as f64)
 }
 
 #[cfg(test)]
