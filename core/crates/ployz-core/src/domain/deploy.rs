@@ -1262,7 +1262,7 @@ pub enum DeployWarning {
         /// The row, for a Service that sets its replicas by rows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        row: Option<crate::ReplicaRowSpec>,
+        row: Option<Box<crate::ReplicaRowSpec>>,
         machine: MachineName,
         copies: u32,
         why: SharedBecause,

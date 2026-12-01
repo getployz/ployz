@@ -1190,7 +1190,7 @@ fn shared_copies(
             };
             Some(ployz_core::DeployWarning::CopiesShare {
                 service: requested.name.clone(),
-                row: share.and_then(|share| share.row.clone()),
+                row: share.and_then(|share| share.row.clone()).map(Box::new),
                 machine: machines
                     .iter()
                     .find(|machine| machine.machine.id == *machine_id)?

@@ -39,7 +39,7 @@ pub(super) struct RequestedServiceSpecWire {
     rows: Vec<crate::ReplicaRowSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    preferences: Option<crate::PlacementPreferences>,
+    preferences: Option<Box<crate::PlacementPreferences>>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]
@@ -72,7 +72,7 @@ pub(super) struct ResolvedServiceSpecWire {
     rows: Vec<crate::ReplicaRowSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    preferences: Option<crate::PlacementPreferences>,
+    preferences: Option<Box<crate::PlacementPreferences>>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]

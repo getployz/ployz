@@ -633,7 +633,7 @@ pub struct RequestedServiceSpec {
     pub rows: Vec<crate::ReplicaRowSpec>,
     /// Where new replicas go first and which Servers they skip. Only the planner reads
     /// it; a Server neither checks nor signs it.
-    pub preferences: Option<crate::PlacementPreferences>,
+    pub preferences: Option<Box<crate::PlacementPreferences>>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
@@ -654,7 +654,7 @@ pub struct ResolvedServiceSpec {
     pub regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
     /// As [`RequestedServiceSpec::rows`], the same on every replica.
     pub rows: Vec<crate::ReplicaRowSpec>,
-    pub preferences: Option<crate::PlacementPreferences>,
+    pub preferences: Option<Box<crate::PlacementPreferences>>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ResolvedServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
