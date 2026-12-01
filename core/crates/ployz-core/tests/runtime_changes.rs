@@ -162,7 +162,9 @@ fn machine_rows_from_older_daemons_leave_sealing_unknown() {
             Some(RowOp::Put(Row::Machine(row))) => row.machine.runtime.sealing,
             other => panic!("{other:?}"),
         },
-        other @ (RuntimeChange::Snapshot { .. } | RuntimeChange::Ready) => panic!("{other:?}"),
+        other @ (RuntimeChange::Snapshot { .. }
+        | RuntimeChange::Ready
+        | RuntimeChange::Unrecognized) => panic!("{other:?}"),
     };
     let older: RuntimeChange = serde_json::from_str(FROZEN_ROWS).unwrap();
     assert_eq!(sealing(&older), None);
@@ -330,6 +332,7 @@ fn machine() -> Machine {
             leaving: false,
             storage: None,
             disk_sync: None,
+            memory_available_bytes: None,
         },
         join_approval: None,
         build_concurrency: None,
@@ -431,4 +434,36 @@ fn container_observation() -> ContainerObservation {
         replaced_by: None,
     })
     .unwrap()
+}
+
+#[test]
+fn messages_and_ops_from_a_newer_daemon_are_skipped() {
+    let message: RuntimeChange =
+        serde_json::from_value(json!({ "t": "future_message", "x": 1 })).unwrap();
+    assert_eq!(message, RuntimeChange::Unrecognized);
+    let rows: RuntimeChange = serde_json::from_value(json!({
+        "t": "rows",
+        "at": "2026-12-01T00:00:00Z",
+        "ops": [{ "op": "future_op", "x": 1 }],
+    }))
+    .unwrap();
+    assert_eq!(
+        rows,
+        RuntimeChange::Rows {
+            ops: vec![RowOp::Unrecognized],
+            at: "2026-12-01T00:00:00Z".into(),
+        }
+    );
+
+    let mut fold = RuntimeRows::new();
+    fold.apply(RuntimeChange::Snapshot {
+        entry: MachineId::parse(MACHINE_ID).unwrap(),
+    })
+    .unwrap();
+    fold.apply(rows.clone()).unwrap();
+    fold.apply(message.clone()).unwrap();
+    fold.apply(RuntimeChange::Ready).unwrap();
+    assert!(fold.ready());
+    assert_eq!(fold.apply(rows).unwrap(), Vec::new());
+    assert_eq!(fold.apply(message).unwrap(), Vec::new());
 }

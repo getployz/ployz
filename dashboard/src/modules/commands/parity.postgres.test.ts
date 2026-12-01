@@ -277,7 +277,8 @@ it.live("refuses a bad input the same way through ployz and the sidebar, naming 
     expect(viaRoute.status).toBe(422);
     const error = asRecord(asRecord(viaRoute.body)?.["error"]);
     expect(error).toMatchObject({ code: "invalid_argument", field: "channel", expected: { enum: ["stable", "beta"] }, writes: "none" });
-    expect(viaSidebar).toEqual({ ok: false, refusal: { ...error, retry: { tool: "server_upgrade_policy_set", input: { channel: "alpha" } } } });
+    const { details: _details, ...told } = error ?? {};
+    expect(viaSidebar).toEqual({ ok: false, refusal: { ...told, next: [], retry: { tool: "server_upgrade_policy_set", input: { channel: "alpha" } } } });
     expect(yield* rows).toEqual(before);
   }));
 

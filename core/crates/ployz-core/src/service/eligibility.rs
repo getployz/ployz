@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 use crate::{
-    Machine, MachineStorageObservation, Placement, Region, RequestedServiceSpec,
-    ResolvedServiceSpec, ServiceVolumeGraph, machine_matches_placement,
+    Machine, MachineStorageObservation, Placement, Pool, Region, ReplicaRowSpec,
+    RequestedServiceSpec, ResolvedServiceSpec, ServiceVolumeGraph, machine_matches_placement,
 };
 
 /// Whether one Machine can host a Service under current placement and storage evidence.
@@ -59,8 +59,12 @@ impl RequestedServiceSpec {
             self.name.clone(),
         ));
         placement_eligibility(
-            &self.placement,
-            &self.regions,
+            Where {
+                placement: &self.placement,
+                regions: &self.regions,
+                rows: &self.rows,
+                skips_pools: skips_pools(&self.mode, namespace),
+            },
             self.volume_graph(),
             machine,
             storage,
@@ -92,8 +96,12 @@ impl ResolvedServiceSpec {
             self.name.clone(),
         ));
         placement_eligibility(
-            &self.placement,
-            &self.regions,
+            Where {
+                placement: &self.placement,
+                regions: &self.regions,
+                rows: &self.rows,
+                skips_pools: skips_pools(&self.mode, namespace),
+            },
             self.volume_graph(),
             machine,
             storage,
@@ -111,8 +119,12 @@ impl crate::ServiceStorageSpec {
         storage: Option<&MachineStorageObservation>,
     ) -> ServicePlacementEligibility {
         placement_eligibility(
-            &self.placement,
-            &BTreeMap::new(),
+            Where {
+                placement: &self.placement,
+                regions: &BTreeMap::new(),
+                rows: &[],
+                skips_pools: false,
+            },
             self.volume_graph(),
             machine,
             storage,
@@ -158,19 +170,34 @@ impl RoleGate {
     }
 }
 
+struct Where<'a> {
+    placement: &'a Placement,
+    regions: &'a BTreeMap<Region, NonZeroU32>,
+    rows: &'a [ReplicaRowSpec],
+    skips_pools: bool,
+}
+
+fn skips_pools(mode: &crate::ServiceMode, namespace: &crate::Namespace) -> bool {
+    matches!(mode, crate::ServiceMode::Replicated { .. }) && !namespace.is_system()
+}
+
 /// Membership Observation is intentionally a consumer concern. Provisioned
 /// maxima are enforced ceilings and are not compared with current free bytes.
 #[must_use]
 fn placement_eligibility(
-    placement: &Placement,
-    regions: &BTreeMap<Region, NonZeroU32>,
+    at: Where<'_>,
     volumes: &ServiceVolumeGraph,
     machine: &Machine,
     storage: Option<&MachineStorageObservation>,
     gate: RoleGate,
 ) -> ServicePlacementEligibility {
-    let in_a_region = regions.is_empty() || regions.contains_key(&Region::of(machine));
-    if !in_a_region || !machine_matches_placement(machine, placement) {
+    let in_its_rows = if at.rows.is_empty() {
+        (at.regions.is_empty() || at.regions.contains_key(&Region::of(machine)))
+            && !(at.skips_pools && Pool::of(machine).is_some())
+    } else {
+        at.rows.iter().any(|row| row.admits(machine))
+    };
+    if !in_its_rows || !machine_matches_placement(machine, at.placement) {
         return ServicePlacementEligibility::Ineligible(
             ServicePlacementIneligibleReason::PlacementMismatch,
         );

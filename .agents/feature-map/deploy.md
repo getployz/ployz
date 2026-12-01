@@ -193,7 +193,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-22 Deploy from the dashboard with a passkey
 - **Surface:** dashboard
-- **Reach:** stage a change to a volume service, **Deploy** → sheet → **Approve with passkey**; also **Create and deploy**, **Deploy again**, log card **Redeploy**
+- **Reach:** stage a change to a volume service, **Deploy** → dialog → **Deploy**; also **Create and deploy**, **Deploy again**, log card **Redeploy**
 - **Proof:** the sheet lists each signed service with image by digest and **Needs your yes** lines; the deploy starts after one prompt; refusals before the prompt: `web pulls a private tag. Write its image by digest (image@sha256:…).`, `Upgrade web-1 first. Its ployz can't check your passkey.`, `Couldn't reach web-1. Try again.`, `Your servers don't trust your passkey. …`; **Cancel** keeps changes staged
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud · External: a passkey the Servers trust
 - **Drive:** verify-dashboard SERVERS=1; verify-approval-binding
@@ -472,7 +472,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-53 Approve an automatic deploy rule in the dashboard
 - **Surface:** dashboard
-- **Reach:** environment **Settings → Automatic deploys → Deploy every push** → **Save with passkey**; **Branch**; **Approve again**; Organization → Builds **Add workflow**
+- **Reach:** environment **Settings → Automatic deploys → Deploy every push** → **Save**; **Branch**; **Approve again**; Organization → Builds **Add workflow**
 - **Proof:** the sheet lists repository, branch, builder, servers and each service's settings; afterwards pushes deploy with no prompt; a CLI save of a covered setting shows **Pushes to main are on hold** until **Approve again**; after adding a Server a volume service waits until approved again; turning it off makes a push's build fail
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud · External: a passkey; real GitHub Actions for a pushed build (FAKE_GITHUB=1 covers the sheet and dispatch)
 - **Drive:** verify-dashboard SERVERS=2 FAKE_GITHUB=1; verify-build-handoff

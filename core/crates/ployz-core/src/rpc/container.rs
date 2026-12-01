@@ -652,6 +652,7 @@ pub fn admit_placement(
     let placed = ResolvedServiceSpec {
         placement: spec.placement.clone(),
         regions: spec.regions.clone(),
+        rows: spec.rows.clone(),
         ..stored.clone()
     };
     match crate::compare_specs(stored, &spec.to_requested()) {

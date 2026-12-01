@@ -34,6 +34,9 @@ pub(super) struct RequestedServiceSpecWire {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<crate::Region, u32>>")]
     regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::ReplicaRowSpec>>")]
+    rows: Vec<crate::ReplicaRowSpec>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]
@@ -61,6 +64,9 @@ pub(super) struct ResolvedServiceSpecWire {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<crate::Region, u32>>")]
     regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::ReplicaRowSpec>>")]
+    rows: Vec<crate::ReplicaRowSpec>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]
@@ -85,6 +91,7 @@ impl TryFrom<RequestedServiceSpecWire> for RequestedServiceSpec {
             container: wire.container.spec,
             placement: wire.placement,
             regions: wire.regions,
+            rows: wire.rows,
             ports: wire.ports,
             mount_graph: crate::ServiceMountGraph::parse(
                 ServiceVolumeGraph::parse(wire.volumes, wire.mounts)?,
@@ -110,6 +117,7 @@ impl From<RequestedServiceSpec> for RequestedServiceSpecWire {
             },
             placement: spec.placement,
             regions: spec.regions,
+            rows: spec.rows,
             ports: spec.ports,
             volumes,
             mounts,
@@ -131,6 +139,7 @@ impl TryFrom<ResolvedServiceSpecWire> for ResolvedServiceSpec {
             container: wire.container.spec,
             placement: wire.placement,
             regions: wire.regions,
+            rows: wire.rows,
             ports: wire.ports,
             mount_graph: crate::ServiceMountGraph::parse(
                 ServiceVolumeGraph::parse(volumes_from_wire(wire.volumes), wire.mounts)?,
@@ -158,6 +167,7 @@ impl From<ResolvedServiceSpec> for ResolvedServiceSpecWire {
             },
             placement: spec.placement,
             regions: spec.regions,
+            rows: spec.rows,
             ports: spec.ports,
             volumes,
             mounts,

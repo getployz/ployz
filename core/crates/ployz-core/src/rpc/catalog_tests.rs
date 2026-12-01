@@ -612,6 +612,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.authority.parent-versions.v1", "Always"),
     ("ployz.authority.key-prior.v1", "Always"),
     ("ployz.container.replaces.v1", "Container"),
+    ("ployz.placement.rows.v1", "Container"),
 ];
 
 #[test]

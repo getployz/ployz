@@ -8,6 +8,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { ownPasskeys } from "#/modules/passkeys/passkeys.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { rpcErrorMessage } from "#/modules/runtime/ployz.server";
+import { AppConfig } from "#/server/config.server";
 import { Conflict, Validation } from "#/server/public-error";
 
 /** A join waiting for a person's approval, as the page shows it. */
@@ -19,6 +20,7 @@ export type PendingJoin = {
   readonly expected: FirstKeyHint | null;
   /** This person's passkey the Server waits for. Null when it waits for no key it named, or for someone else's. */
   readonly credentialId: string | null;
+  readonly cliApproving: boolean;
 };
 
 /**
@@ -27,6 +29,9 @@ export type PendingJoin = {
  */
 export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
+  if (import.meta.env.DEV && (yield* AppConfig).verify.runtime) {
+    return (yield* Effect.promise(() => import("#/modules/machines/add-server/pending-joins.verify-fixture"))).verifyPendingJoins();
+  }
   const session = yield* (yield* OrganizationRuntime).open(organization.id);
   const none: readonly PendingJoin[] = [];
   if (session.status !== "connected") return none;
@@ -43,6 +48,7 @@ export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (a
       code: joinCode(join.machine.id, join.machine.public_key),
       expected,
       credentialId: expected?.kind === "passkey" ? own.get(expected.code) ?? null : null,
+      cliApproving: pending.cli_approving?.includes(join.machine.id) ?? false,
     };
   });
 }, Effect.scoped);

@@ -1174,6 +1174,7 @@ fn container_on(
             },
             placement: Default::default(),
             regions: Default::default(),
+            rows: Default::default(),
             ports: vec![],
             mount_graph: Default::default(),
             pre_deploy: None,

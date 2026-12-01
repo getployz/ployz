@@ -32,7 +32,7 @@ one previews must never copy.
 3. Under **Where previews run**, check the servers previews may use. Each preview runs on one of
    them.
 4. Under **Live previews at once**, pick how many previews can be live together, from 2 to 12.
-5. Click **Turn on with passkey**. The sheet lists what you're approving: who can deploy, which
+5. Click **Turn on**. The sheet lists what you're approving: who can deploy, which
    environment's secrets each preview gets, by name, where previews run and how many, and which
    services copy. Your passkey confirms it once, and your servers check it themselves.
 
@@ -80,7 +80,7 @@ so to let a contributor's pull requests deploy, [invite them](../account/members
 organization.
 
 A pull request from a fork, or from someone outside your organization, deploys one commit at a
-time. Its page shows the commit, and **Deploy with passkey** approves exactly that commit for
+time. Its page shows the commit, and **Deploy** approves exactly that commit for
 its preview. Your servers check the approval themselves, so Ployz can't deploy a commit you
 didn't approve.
 

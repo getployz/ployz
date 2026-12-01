@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     DOCKER_NETWORK_NAME, EndpointChoice, MACHINE_API_PORT, MeshPeer, NetworkError,
     WIREGUARD_INTERFACE_NAME, WireGuardPrivateKey, attach_peer_selections,
+    endpoint_memory::EndpointMemory,
     firewall::Installed,
     path::{self, PathBook, ProbedPeer},
     peers_for,
@@ -78,7 +79,7 @@ impl NetworkPlane {
             wireguard.create_interface()?;
         }
         let now = SystemTime::now();
-        let (peers, _) = attach_peer_selections(
+        let peers = attach_peer_selections(
             peers_for(&machine.id, &bootstrap),
             Vec::new(),
             &record.selected_endpoints,
@@ -173,6 +174,7 @@ impl NetworkPlane {
             reports,
             probing,
         ));
+        let memory = EndpointMemory::new(local.clone());
         let mut previous = None;
         let mut ticker = tokio::time::interval(Duration::from_secs(1));
         // A slow store read must not leave ticks queued ahead of operator choices.
@@ -188,16 +190,16 @@ impl NetworkPlane {
                         break;
                     }
                     machines.borrow_and_update();
-                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local)
+                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local, &memory)
                         .await?;
                 }
-                Some(choice) = choices.recv() => self.apply_choice(choice, &local).await,
+                Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
                     // A rebuild that couldn't read the store, or only added, tries again here.
-                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local)
+                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local, &memory)
                         .await?;
-                    self.poll_endpoints(&local).await;
+                    self.poll_endpoints(&memory);
                 }
             }
         }

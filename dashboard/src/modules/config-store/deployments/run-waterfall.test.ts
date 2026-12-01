@@ -57,7 +57,6 @@ describe("run waterfall", () => {
       warnings: [{ warning: { type: "mixed_after_return", machine: "s003" } }, { service: "web", variable: "TOKEN" }],
     });
     expect(waterfall(view).rows.map(({ name, warnings }) => [name, warnings])).toEqual([
-      ["Deployment", ["Volumes have their disk set aside, but image pulls and app writes may need more"]],
       ["s003", ["Down, so this deployment couldn't check it or put anything new on it", expect.stringMatching(/^If s003 restarts /)]],
       ["web", ["TOKEN not set in web", "2 replicas waiting: no Server in syd"]],
     ]);

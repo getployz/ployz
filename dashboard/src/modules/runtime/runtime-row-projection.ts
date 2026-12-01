@@ -12,6 +12,7 @@ import {
 } from "#/modules/runtime/runtime.collection";
 
 export const REGION_LABEL = "region";
+export const POOL_LABEL = "pool";
 
 /** A Server's region: its `region` label, or default with none, as placement reads it. */
 export const regionOfLabels = (labels: Readonly<Record<string, string>>): string => labels[REGION_LABEL] ?? DEFAULT_REGION;
@@ -35,6 +36,7 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     acceptsServices: machine.accepts_services,
     buildConcurrency: machine.build_concurrency,
     region: regionOfLabels(machine.labels),
+    labels: { ...machine.labels },
     effectiveBuildConcurrency: derived.effective_build_concurrency[machine.id] ?? 1,
     runningBuilds: machine.runtime.running_builds,
     daemonVersion: machine.runtime.daemon_version,

@@ -180,6 +180,7 @@ fn mirror_apply(mirror: &mut Mirror, op: &RowOp) {
         RowOp::Incomplete { key, .. } => {
             mirror.entry(key.clone()).or_insert((None, false)).1 = true;
         }
+        RowOp::Unrecognized => {}
     }
 }
 

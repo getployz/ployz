@@ -211,6 +211,8 @@ macro_rules! rpc_catalog {
                 KEY_PRIOR_CAPABILITY: ("ployz.authority.key-prior.v1", Always),
                 /// A new Container may name the copy it replaces ([`NewContainer::replaces`](crate::NewContainer::replaces)), which the Machine records and reports on that copy (`replaced_by`). A `Gone` takes a Container's anonymous Volumes only when it names the copy the Machine recorded as its replacement ([`AnonymousVolumes::replaced_by`](crate::AnonymousVolumes::replaced_by)) and that copy runs, routed and not stopping. Whatever the caller asked, it keeps them otherwise.
                 CONTAINER_REPLACES_CAPABILITY: ("ployz.container.replaces.v1", Container),
+                /// A Service spec may carry replica rows ([`RequestedServiceSpec::rows`](crate::RequestedServiceSpec::rows)), which the Machine reads and signs over.
+                PLACEMENT_ROWS_CAPABILITY: ("ployz.placement.rows.v1", Container),
             }
         }
     };

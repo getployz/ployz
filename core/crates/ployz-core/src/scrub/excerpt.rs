@@ -71,7 +71,12 @@ pub struct LogExcerpt {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum LogText {
     Shown(LogExcerpt),
-    Withheld { why: Withheld },
+    Withheld {
+        why: Withheld,
+    },
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Why log text is not shown.
@@ -83,6 +88,9 @@ pub enum Withheld {
     NoSecretContext,
     /// The logs could not be read in time.
     Unanswered,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl Withheld {
@@ -94,6 +102,7 @@ impl Withheld {
                 "Ployz couldn't check the variables for secret values, so it can't hide them"
             }
             Self::Unanswered => "the logs couldn't be read",
+            Self::Unrecognized => "this version of Ployz can't show why",
         }
     }
 }

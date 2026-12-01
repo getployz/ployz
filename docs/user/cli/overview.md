@@ -3,8 +3,8 @@ title: CLI and coding agents
 description: Install the ployz CLI, set up your coding agent, deploy a directory and use tokens in CI.
 ---
 
-The `ployz` CLI does what the dashboard does, from your terminal. Install it, give your coding
-agent the Ployz skill, and the agent can deploy and change your services for you.
+The `ployz` CLI does what the dashboard does, from your terminal. Install it, set up your coding
+agent, and the agent can deploy and change your services for you.
 
 ## Install the CLI
 
@@ -90,14 +90,13 @@ Paste this into your coding agent, such as Claude Code or Codex:
 Set me up for Ployz: https://ployz.dev/agents.md
 ```
 
-The agent installs the CLI and the Ployz skill, signs you in, and registers the Ployz MCP tools.
-To sign in, it gives you a link and a code, and you click **Approve**. Restart or reload the
-agent afterwards so it loads the skill and the tools.
-From then on you can ask it to deploy, add a database or read logs. The skill points the agent
-to `ployz --help` and `ployz schema --json` for every command and setting.
+The agent installs the CLI, signs you in, and registers the Ployz MCP tools. To sign in, it
+gives you a link and a code, and you click **Approve**. Restart or reload the agent afterwards so
+it loads the tools. From then on you can ask it to deploy, add a database or read logs.
+`ployz --help` and `ployz schema --json` list every command and setting.
 
 To set it up by hand, follow the steps in [ployz.dev/agents.md](https://ployz.dev/agents.md)
-yourself. Run step 2 again to update the skill.
+yourself.
 
 Every call an agent makes says why. Each MCP tool takes `intent`, a short sentence on the goal
 the call serves, and a call without one is refused with the line to send. The CLI takes

@@ -9,23 +9,27 @@ use ployz_core::{ContainerId, MachineId, Namespace, ServiceName};
 use crate::Client;
 use crate::boundary::{from_js, invalid_argument, rpc_to_napi, to_json, whole_numbers};
 
-/// What a model and its host are told: `{ title, description, instructions, tools }`.
+/// What a model and its host are told: `{ title, description, instructions, tools }`,
+/// `published` listed after the compiled tools.
 ///
 /// # Errors
 /// Returns an error when the catalog fails to encode.
 #[napi(
     ts_return_type = "{ title: string; description: string; instructions: string; tools: ToolDef[] }"
 )]
-pub fn agent_tools() -> Result<serde_json::Value> {
+pub fn agent_tools(
+    #[napi(ts_arg_type = "readonly PublishedCommand[]")] published: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let published: Vec<tools::PublishedCommand> = from_js(published).map_err(invalid_argument)?;
     to_json(&serde_json::json!({
         "title": tools::TITLE,
         "description": tools::DESCRIPTION,
         "instructions": tools::INSTRUCTIONS,
-        "tools": tools::catalog(),
+        "tools": tools::catalog(&published),
     }))
 }
 
-/// Start `tool` on `input` at `place`: `{ step, state }`. `call_key` is the
+/// Start `tool`, compiled or one of `published`, on `input` at `place`: `{ step, state }`. `call_key` is the
 /// transport's ID for this call, stable across its retries.
 ///
 /// # Errors
@@ -37,13 +41,15 @@ pub fn agent_start(
     #[napi(ts_arg_type = "unknown")] input: serde_json::Value,
     #[napi(ts_arg_type = "Place")] place: serde_json::Value,
     call_key: String,
+    #[napi(ts_arg_type = "readonly PublishedCommand[]")] published: serde_json::Value,
 ) -> Result<serde_json::Value> {
     let place: Place = from_js(place).map_err(invalid_argument)?;
+    let published: Vec<tools::PublishedCommand> = from_js(published).map_err(invalid_argument)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "whole numbers first, as `from_js`"
     )]
-    let (step, state) = tools::start(&tool, whole_numbers(input), &place, &call_key);
+    let (step, state) = tools::start(&tool, whole_numbers(input), &place, &call_key, &published);
     turn(&step, &state)
 }
 

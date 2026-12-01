@@ -311,3 +311,171 @@ fn a_needs_upgrade_report_reads_in_the_0_3_18_cli() {
     };
     assert!(detail.contains("server-a"), "{detail}");
 }
+
+fn labelled(hex: char, labels: &[(&str, &str)], accepts_services: bool) -> MachineObservation {
+    let mut observed = server(hex, None);
+    observed.machine.accepts_services = accepts_services;
+    observed.machine.labels = labels
+        .iter()
+        .map(|(key, value)| (key.parse().unwrap(), value.parse().unwrap()))
+        .collect();
+    observed
+}
+
+fn by_rows(rows: serde_json::Value) -> ResolvedServiceSpec {
+    serde_json::from_value(json!({
+        "service_id": ServiceId::random(),
+        "name": "api",
+        "mode": {"mode": "replicated", "replicas": 2},
+        "container": {
+            "image": format!("app@sha256:{}", "7".repeat(64)),
+            "pull_policy": "missing",
+        },
+        "regions": {"fsn": 2},
+        "rows": rows,
+    }))
+    .unwrap()
+}
+
+fn copy_of(hex: char, on: &MachineObservation, spec: &ResolvedServiceSpec) -> ContainerObservation {
+    ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+        rotation: None,
+        r#gen: None,
+        container_id: ployz_core::ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
+        display_name: "api".into(),
+        created_at_unix_nanos: 0,
+        machine_id: on.machine.id,
+        namespace: Namespace::parse("app").unwrap(),
+        kind: ployz_core::ContainerKind::ServiceContainer,
+        runtime: ContainerRuntimeObservation::Running {
+            health: HealthObservation::Healthy,
+        },
+        effective_healthcheck: None,
+        resolved_spec: spec.clone(),
+        address: None,
+        labels: Default::default(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
+    let nvme = labelled('a', &[("region", "fsn"), ("disk", "nvme")], false);
+    let plain = labelled('b', &[("region", "fsn")], true);
+    let spare = labelled('c', &[("region", "fsn")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "count": 1},
+        {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
+    ]));
+    let moved = copy_of('1', &nvme, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![moved.clone(), copy_of('2', &plain, &spec)],
+        machines: vec![nvme, plain, spare],
+        ..Default::default()
+    };
+    let held = shares(&spec, &snapshot, &moved);
+    assert_eq!(
+        held.iter()
+            .map(|held| held.rows.clone())
+            .collect::<Vec<_>>(),
+        vec![spec.rows.get(1..).unwrap().to_vec()]
+    );
+    assert!(matches!(
+        destination_in(&spec, &held, &moved.namespace, &snapshot, false),
+        Err(StayReason::NoDestination { .. })
+    ));
+}
+
+#[test]
+fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
+    let left_pool = labelled('a', &[("region", "fsn")], false);
+    let boat = labelled('b', &[("region", "fsn"), ("pool", "boat")], true);
+    let plain = labelled('c', &[("region", "fsn")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "pool": "boat", "count": 1},
+        {"region": "fsn", "count": 1},
+    ]));
+    let moved = copy_of('1', &left_pool, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![moved.clone(), copy_of('2', &plain, &spec)],
+        machines: vec![left_pool, boat.clone(), plain],
+        ..Default::default()
+    };
+    assert_eq!(
+        destination_in(
+            &spec,
+            &shares(&spec, &snapshot, &moved),
+            &moved.namespace,
+            &snapshot,
+            false
+        ),
+        Ok(boat.machine.id)
+    );
+}
+
+#[test]
+fn a_drained_copy_refills_the_row_its_server_still_matches() {
+    let drained = labelled('a', &[("region", "fsn"), ("pool", "red")], false);
+    let red = labelled('b', &[("region", "fsn"), ("pool", "red")], true);
+    let blue = labelled('c', &[("region", "fsn"), ("pool", "blue")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "pool": "red", "count": 1},
+        {"region": "fsn", "pool": "blue", "count": 1},
+    ]));
+    let moved = copy_of('1', &drained, &spec);
+    let mut snapshot = DeploySnapshot {
+        containers: vec![moved.clone()],
+        machines: vec![drained, red.clone(), blue],
+        ..Default::default()
+    };
+    let to = |snapshot: &DeploySnapshot| {
+        destination_in(
+            &spec,
+            &shares(&spec, snapshot, &moved),
+            &moved.namespace,
+            snapshot,
+            false,
+        )
+    };
+    assert_eq!(to(&snapshot), Ok(red.machine.id));
+    snapshot
+        .machines
+        .retain(|observed| observed.machine.id != red.machine.id);
+    assert!(matches!(
+        to(&snapshot),
+        Err(StayReason::NoDestination { .. })
+    ));
+}
+
+#[test]
+fn a_drain_counts_the_other_copies_into_rows_as_a_deploy_does() {
+    let both = labelled(
+        '1',
+        &[("region", "fsn"), ("rack", "r1"), ("disk", "nvme")],
+        true,
+    );
+    let rack = labelled('2', &[("region", "fsn"), ("rack", "r1")], true);
+    let nvme = labelled('3', &[("region", "fsn"), ("disk", "nvme")], true);
+    let other_nvme = labelled('4', &[("region", "fsn"), ("disk", "nvme")], true);
+    let drained = labelled('5', &[("region", "fsn")], false);
+    let spec = by_rows(json!([
+        {"region": "fsn", "labels": {"rack": "r1"}, "count": 1},
+        {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
+    ]));
+    let moved = copy_of('3', &drained, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![
+            copy_of('1', &both, &spec),
+            copy_of('2', &rack, &spec),
+            moved.clone(),
+        ],
+        machines: vec![both, rack, nvme, other_nvme, drained],
+        ..Default::default()
+    };
+    assert!(shares(&spec, &snapshot, &moved).is_empty());
+}

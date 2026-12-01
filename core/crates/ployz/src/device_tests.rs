@@ -56,6 +56,7 @@ async fn automatic_join_approval_refuses_clouds_substituted_recipient() {
         runtime: Default::default(),
         capabilities: Vec::new(),
         first_key: None,
+        adding_cli_approves: false,
     };
     let mut allocation = JoinAllocation::from(&expected_machine);
     allocation.public_key = ployz_core::WireGuardPublicKey([9; 32]);
@@ -90,7 +91,7 @@ async fn automatic_join_approval_refuses_clouds_substituted_recipient() {
                 Ok(Response::new(
                     RpcResponse::from(PendingJoins {
                         joins: vec![body],
-                        first_keys: Default::default(),
+                        ..Default::default()
                     })
                     .encode()
                     .unwrap(),
@@ -133,6 +134,7 @@ fn relayed_join(
         runtime: Default::default(),
         capabilities: Vec::new(),
         first_key: None,
+        adding_cli_approves: false,
     };
     let issued_at = Timestamp::now();
     let body = JoinApproval {
@@ -201,7 +203,7 @@ async fn sign_relayed(
                     RpcRequestBody::PendingJoins(_) => {
                         RpcResponse::from(ployz_core::PendingJoins {
                             joins: vec![body],
-                            first_keys: Default::default(),
+                            ..Default::default()
                         })
                     }
                     RpcRequestBody::ApproveJoin(request) => {

@@ -230,7 +230,12 @@ async fn follow_operation_until<T: DeserializeOwned>(
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(crate) enum Settled<T> {
     Finished(T),
-    Ended { code: String, message: String },
+    Ended {
+        code: String,
+        message: String,
+    },
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl<T> Settled<T> {
@@ -241,6 +246,10 @@ impl<T> Settled<T> {
                 let code = EndedCode::from_wire(&code).rpc_code();
                 Err(crate::failure::Failure::coded(code, message))
             }
+            Self::Unrecognized => Err(crate::failure::Failure::coded(
+                ployz_core::RpcErrorCode::Unavailable,
+                "Ployz Cloud finished this in a way this version of Ployz can't read. Upgrade Ployz to see how it ended.",
+            )),
         }
     }
 }
@@ -305,6 +314,15 @@ pub(crate) async fn call<T: DeserializeOwned>(
 mod tests {
     use super::*;
     use crate::cloud::account::testing::{fake_cloud, token};
+
+    #[test]
+    fn a_run_a_newer_cloud_settled_in_its_own_way_ends_asking_for_an_upgrade() {
+        let settled: Settled<u8> =
+            serde_json::from_value(serde_json::json!({ "state": "future_state", "x": 1 })).unwrap();
+        assert!(matches!(settled, Settled::Unrecognized));
+        let failure = settled.finished().unwrap_err();
+        assert!(failure.to_string().contains("Upgrade Ployz"), "{failure}");
+    }
 
     #[tokio::test]
     async fn a_reads_refusal_reaches_the_caller() {
@@ -390,7 +408,6 @@ mod tests {
         for body in [
             serde_json::json!({ "state": "ended", "message": "m" }),
             serde_json::json!({ "state": "ended", "code": "refused" }),
-            serde_json::json!({ "state": "running" }),
             serde_json::json!({ "code": "refused", "message": "m" }),
         ] {
             assert!(

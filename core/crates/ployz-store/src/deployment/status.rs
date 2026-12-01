@@ -34,6 +34,7 @@ impl DeploymentStatus {
             Self::Unknown => "unknown",
             Self::Cancelling => "cancelling",
             Self::Cancelled => "cancelled",
+            Self::Unrecognized => "unrecognized",
         }
     }
 

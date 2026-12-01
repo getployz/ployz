@@ -2,8 +2,10 @@
 //! Deployments, and one Deployment with its Node Outcomes.
 
 use ployz_core::authority::PlannedVolumes;
-use ployz_core::config::{SavedEnvironmentIntent, canonicalize_environment_intent};
-use ployz_core::{Region, RequestedServiceSpec, RpcError, ServiceName};
+use ployz_core::config::{
+    SavedEnvironmentIntent, canonicalize_environment_intent, lower_placement,
+};
+use ployz_core::{Region, ReplicaRowSpec, RequestedServiceSpec, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,7 +91,7 @@ pub struct PlanView {
     /// The region each Service this Deploy moves runs in next; none for one that leaves
     /// a region, or its counts by region, to run on any Server. A Service that stays in
     /// its region, or on any Server, is left out, as is one that sets its replicas by
-    /// region.
+    /// region or by rows.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<ServiceName, Option<Region>>>")]
     pub regions: BTreeMap<ServiceName, Option<Region>>,
@@ -98,6 +100,12 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<ServiceName, BTreeMap<Region, u8>>>")]
     pub replicas: BTreeMap<ServiceName, BTreeMap<Region, NonZeroU8>>,
+    /// The rows of each Service this Deploy ships that sets its replicas by rows, as
+    /// lowering writes them. Only the Servers say which of them a Server matches. Absent
+    /// from an older Store.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, Vec<ReplicaRowSpec>>>")]
+    pub rows: BTreeMap<ServiceName, Vec<ReplicaRowSpec>>,
     /// The Volumes `target` may mount, by the name it declares each under, when the query
     /// asked for `target`: which ones the approval mints a birth for.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -413,7 +421,10 @@ pub(crate) fn plan(
     let regions = target
         .services
         .iter()
-        .filter(|service| service.config.replicas.per_region().is_none())
+        .filter(|service| {
+            let replicas = &service.config.replicas;
+            replicas.per_region().is_none() && replicas.rows().is_none()
+        })
         .filter(|service| landing.changes_region(service, target.region.as_ref()))
         .filter_map(|service| ServiceName::parse(service.slug.as_str()).ok())
         .filter(|service| frozen.ships(service))
@@ -426,6 +437,19 @@ pub(crate) fn plan(
             let counts = service.config.replicas.per_region()?;
             let service = ServiceName::parse(service.slug.as_str()).ok()?;
             frozen.ships(&service).then(|| (service, counts.clone()))
+        })
+        .collect();
+    let rows = target
+        .services
+        .iter()
+        .filter_map(|service| {
+            service.config.replicas.rows()?;
+            let name = ServiceName::parse(service.slug.as_str()).ok()?;
+            let (_, _, rows) = lower_placement(
+                &service.config.replicas,
+                &target.region.clone().unwrap_or_default(),
+            );
+            frozen.ships(&name).then_some((name, rows))
         })
         .collect();
     let changes = review
@@ -446,6 +470,7 @@ pub(crate) fn plan(
         target: lowered,
         regions,
         replicas,
+        rows,
         volumes,
         unsigned,
         sources,
@@ -497,6 +522,7 @@ fn redeploy_plan(
         target,
         regions: BTreeMap::new(),
         replicas: BTreeMap::new(),
+        rows: BTreeMap::new(),
         volumes,
         unsigned: Vec::new(),
         sources: Vec::new(),
