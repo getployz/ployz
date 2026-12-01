@@ -697,31 +697,31 @@ async fn a_retry_redial_that_reaches_another_machine_moves_only_that_client() {
 }
 
 /// Machine `a`, whose dials confirm with each of `sealings` in turn, and whose Inspect
-/// reports the same. Its Runtime Watch sends what [`Self::watched`] gets. Any other call
+/// reports the same. Its runtime changes send what [`Self::changed`] gets. Any other call
 /// drops, as a restarting daemon's does. It logs every call it is asked.
 struct Resealing {
     sealings: std::sync::Mutex<std::collections::VecDeque<Option<ployz_core::Sealing>>>,
     calls: Arc<std::sync::Mutex<Vec<&'static str>>>,
     /// Holds the next dial's confirmation until notified.
     hold: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
-    frames: Arc<std::sync::Mutex<Option<WatchFrames>>>,
-    watched: tokio::sync::mpsc::UnboundedSender<Result<OpaquePayload, tonic::Status>>,
+    messages: Arc<std::sync::Mutex<Option<ChangeMessages>>>,
+    changed: tokio::sync::mpsc::UnboundedSender<Result<OpaquePayload, tonic::Status>>,
 }
 
-type WatchFrames = tokio::sync::mpsc::UnboundedReceiver<Result<OpaquePayload, tonic::Status>>;
+type ChangeMessages = tokio::sync::mpsc::UnboundedReceiver<Result<OpaquePayload, tonic::Status>>;
 
 type Answer =
     futures_util::future::BoxFuture<'static, Result<tonic::Response<OpaquePayload>, tonic::Status>>;
 
 impl Resealing {
     fn new(sealings: Vec<Option<ployz_core::Sealing>>) -> Arc<Self> {
-        let (watched, frames) = tokio::sync::mpsc::unbounded_channel();
+        let (changed, messages) = tokio::sync::mpsc::unbounded_channel();
         Arc::new(Self {
             sealings: std::sync::Mutex::new(sealings.into()),
             calls: Arc::default(),
             hold: std::sync::Mutex::default(),
-            frames: Arc::new(std::sync::Mutex::new(Some(frames))),
-            watched,
+            messages: Arc::new(std::sync::Mutex::new(Some(messages))),
+            changed,
         })
     }
 
@@ -736,9 +736,9 @@ impl Resealing {
         hold
     }
 
-    fn watched(&self) {
-        let frame = OpaquePayload::from_json(&json!({ "observed_at": "2026-01-01T00:00:00Z" }));
-        self.watched.send(Ok(frame.unwrap())).unwrap();
+    fn changed(&self) {
+        let message = OpaquePayload::from_json(&ployz_core::RuntimeChange::Ready);
+        self.changed.send(Ok(message.unwrap())).unwrap();
     }
 
     /// A client of Machine `a`, opened as a session expecting `expect` is.
@@ -778,7 +778,7 @@ impl Resealing {
                         protocol_major: ployz_core::PROTOCOL_MAJOR,
                         daemon_version: "test".into(),
                         capabilities: [ployz_core::CapabilityName::parse(
-                            ployz_core::RUNTIME_WATCH_CAPABILITY,
+                            ployz_core::RUNTIME_CHANGES_CAPABILITY,
                         )
                         .unwrap()]
                         .into(),
@@ -829,20 +829,20 @@ impl Connector for Resealing {
             .expect("a sealing for every dial");
         let held = self.hold.lock().unwrap().take();
         let calls = self.calls.clone();
-        let frames = self.frames.clone();
+        let messages = self.messages.clone();
         let (daemon, _server) = crate::connect::test_support::rpc_routes(
             self.unary(sealing, held),
-            &[op::RuntimeWatch::PATH],
+            &[op::RuntimeChanges::PATH],
             move |_| {
-                calls.lock().unwrap().push("RuntimeWatch");
-                let frames = frames
+                calls.lock().unwrap().push("RuntimeChanges");
+                let messages = messages
                     .lock()
                     .unwrap()
                     .take()
                     .unwrap_or_else(|| tokio::sync::mpsc::unbounded_channel().1);
                 async move {
                     Ok(tonic::Response::new(
-                        tokio_stream::wrappers::UnboundedReceiverStream::new(frames),
+                        tokio_stream::wrappers::UnboundedReceiverStream::new(messages),
                     ))
                 }
             },
@@ -1064,7 +1064,7 @@ async fn a_session_whose_redial_finds_another_cluster_ends() {
         in_another_cluster
     );
     assert_eq!(session.inspect().await.unwrap_err(), in_another_cluster);
-    assert!(matches!(session.watch().await, Err(error) if error == in_another_cluster));
+    assert!(matches!(session.runtime_changes().await, Err(error) if error == in_another_cluster));
     assert_eq!(connector.calls(), ended);
 }
 
@@ -1150,7 +1150,7 @@ async fn a_redial_that_finishes_after_another_clone_is_refused_returns_the_refus
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_watch_whose_session_is_refused_reads_no_more_frames() {
+async fn runtime_changes_whose_session_is_refused_read_no_more() {
     let connector = Resealing::new(vec![held(7), held(9)]);
     let session = crate::sdk::connect_expecting(
         vec![Connection::unix("/scripted/entry.sock").unwrap()],
@@ -1162,11 +1162,11 @@ async fn a_watch_whose_session_is_refused_reads_no_more_frames() {
     let in_another_cluster = crate::connect::rpc_error(ConnectError::ClusterMismatch {
         machine_id: machine_id('a'),
     });
-    let watch = session.watch().await.unwrap();
-    connector.watched();
-    assert!(watch.next().await.unwrap().is_some());
+    let changes = session.runtime_changes().await.unwrap();
+    connector.changed();
+    assert!(changes.next().await.unwrap().is_some());
 
-    let reading = watch.next();
+    let reading = changes.next();
     tokio::pin!(reading);
     assert!(waits(reading.as_mut()).await);
     let refused = session
@@ -1177,11 +1177,11 @@ async fn a_watch_whose_session_is_refused_reads_no_more_frames() {
         .unwrap_err();
     assert_eq!(refused, in_another_cluster);
 
-    // A frame that comes after the refusal isn't yielded, and the Watch stays ended.
-    connector.watched();
+    // A message that comes after the refusal isn't yielded, and the stream stays ended.
+    connector.changed();
     assert_eq!(reading.await.unwrap_err(), in_another_cluster);
-    connector.watched();
-    assert_eq!(watch.next().await.unwrap_err(), in_another_cluster);
+    connector.changed();
+    assert_eq!(changes.next().await.unwrap_err(), in_another_cluster);
 }
 
 /// A connector whose every dial fails before it reaches a daemon.

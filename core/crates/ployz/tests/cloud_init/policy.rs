@@ -115,10 +115,7 @@ async fn a_join_refused_before_the_daemon_takes_it_names_how_to_forget_the_serve
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("initial policy differs"), "{stderr}");
     assert!(
-        stderr.contains(&format!(
-            "undo: ployz server forget {} --confirm dead",
-            id.as_str()
-        )),
+        stderr.contains(&format!("undo: ployz server forget {}", id.as_str())),
         "{stderr}"
     );
     assert_eq!(daemon.join_attempts(), 0);

@@ -11,7 +11,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 
 const environment = { project: "shop", environment: "production" };
-const service: ServiceListing = { source: "image", change: null, template: { id: "postgres", version: 1 }, id: "db", row: "db:node" as RowId, name: "db", private_dns: "db" };
+const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: { id: "postgres", version: 1 }, id: "db", row: "db:node" as RowId, name: "db", private_dns: "db" };
 
 function Remove() {
   return <button type="button" onClick={useRemoveStoreService(environment, service)}>Remove</button>;

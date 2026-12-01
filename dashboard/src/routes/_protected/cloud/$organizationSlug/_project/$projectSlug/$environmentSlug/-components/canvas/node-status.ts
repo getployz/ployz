@@ -1,8 +1,6 @@
-import type { DeploymentSummary, DeploymentView, DomainRow, ReviewLifecycleKind, ServiceListing } from "@ployz/sdk";
+import type { DomainRow, ReviewLifecycleKind, Rollout, ServiceListing } from "@ployz/sdk";
 import { plural } from "#/lib/plural";
 import { formatRelativeTime } from "#/utils/relative-time";
-import { shippedService } from "#/modules/config-store/store-deployments";
-import type { CachedStoreRead } from "#/modules/config-store/store-view.queries";
 import type { Marker } from "#/modules/metrics/metrics-model";
 import type { RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import type { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
@@ -27,19 +25,25 @@ const line = (word: string, tone: Tone, down = false): RuntimeLine => ({ word, t
 /** No Service is configured to mount the Volume; deployed containers may still use it. */
 export const NO_MOUNTS_CONFIGURED = line("No mounts configured", "idle");
 
-/**
- * What the running Deploy does to a Service, if any runs: `restarts` it; `leaves` it as it is, as when none runs;
- * `undecided` while the dashboard can't tell yet (its view unread, or no plan recorded and no new image built for it);
- * `unreadable` when its view was refused or its read failed, so nothing will tell.
- */
-export type DeployEffect = "restarts" | "leaves" | "undecided" | "unreadable";
+const NOT_RUNNING = line("Not running", "bad", true);
 
-const NO_CONTAINER = {
-  restarts: line("Starting", "quiet"),
-  undecided: line("Checking", "pending"),
-  unreadable: line("Status unavailable", "quiet"),
-  leaves: line("Not running", "bad", true),
-} satisfies Record<DeployEffect, RuntimeLine>;
+/**
+ * What current, whole evidence naming no container of a Service reads, by what a Deploy in flight does to it: one
+ * queued waits, one running starts or stops it, or decides by its build. With none in flight it's down.
+ */
+function noContainer(rollout: Rollout | null): RuntimeLine {
+  if (rollout === null) return NOT_RUNNING;
+  if (rollout.stage === "queued") return line("Waiting to deploy", "quiet");
+  switch (rollout.effect) {
+    case "starts":
+    case "restarts":
+      return line("Starting", "quiet");
+    case "stops":
+      return line("Stopping", "quiet");
+    case "deciding":
+      return line("Checking", "pending");
+  }
+}
 
 /**
  * What evidence says of a Service (`runtime`, null when none names it; `whole`, no Server is missing from it;
@@ -73,20 +77,21 @@ export type RuntimeLens = Pick<ReturnType<typeof useRuntimeLens>, "status" | "in
 /**
  * A Service's status line: what runs now, from runtime evidence. Staged work never replaces it, and it never guesses:
  * before evidence it waits, and evidence that isn't current reads grey with its age.
- * `deploy`: what the running Deploy does to it, which picks what current, whole evidence naming no container of it
- * reads (`NO_CONTAINER`); evidence that isn't current keeps its last word;
- * any container it has still says what it says: a Service already down stays down.
+ * Its `rollout`, what a Deploy in flight does to it, picks what current, whole evidence naming no container of it
+ * reads; evidence that isn't current keeps its last word; any container it has still says what it says: a Service
+ * already down stays down. Only one Applied State holds, with no Deploy in flight, reads down for having none.
  * `desiredReplicas`: how many it asks for, when known; fewer serving reads Degraded, except while a Deploy rolls them.
  */
 export function runtimeLine(
-  service: Pick<ServiceListing, "change" | "source">,
+  { applied, rollout, source }: Pick<ServiceListing, "applied" | "rollout" | "source">,
   runtime: Pick<RuntimeServiceRecord, "containers"> | null,
-  { lens, desiredReplicas, deploy }: { lens: RuntimeLens; desiredReplicas: number | null; deploy: DeployEffect },
+  { lens, desiredReplicas }: { lens: RuntimeLens; desiredReplicas: number | null },
 ): RuntimeLine {
-  const rolling = deploy === "restarts";
-  // A new Service a failed Deploy still started has containers, and one a Deploy is starting has none yet: say what they do.
-  if (service.change === "create" && !runtime && !rolling) return line("Not deployed", "idle");
-  if (service.source === "empty") return line("No source", "idle");
+  const rolling = rollout?.stage === "running" && rollout.effect !== "stops";
+  // A Service never deployed runs nothing but what a Deploy starts, so no container says only what that Deploy does;
+  // a failed one may still have left containers, which say what they say.
+  if (!applied && !runtime?.containers.length) return rollout === null ? line("Not deployed", "idle") : noContainer(rollout);
+  if (source === "empty") return line("No source", "idle");
   if (lens.noServers) return line("Needs a server", "idle");
   switch (lens.status) {
     case "no_connection":
@@ -100,10 +105,9 @@ export function runtimeLine(
     case "unavailable":
       // The connection dropped: retain the last evidence, or explain why none is available.
       return lens.observedAt === null ? line("Status unavailable", "quiet")
-        : { ...evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, NO_CONTAINER.leaves), tone: "quiet", down: false, since: new Date(lens.observedAt), checkFailing: false };
+        : { ...evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, NOT_RUNNING), tone: "quiet", down: false, since: new Date(lens.observedAt), checkFailing: false };
     case "observed":
-      // A Deploy that removes it stops it for good: nothing is starting.
-      return evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, NO_CONTAINER[service.change === "delete" ? "leaves" : deploy]);
+      return evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, noContainer(rollout));
   }
 }
 
@@ -181,11 +185,11 @@ const stagedColour = (change: ReviewLifecycleKind): StagedColour =>
   change === "delete" ? "destructive" : "changed";
 
 /**
- * A node's chip: a Deploy in flight that targets it, running since `since` (Unix seconds) or queued, else what the next
- * Deploy does to it.
+ * A node's chip: a Deploy in flight that changes it, running since `since` (Unix seconds, when known) or queued, else
+ * what the next Deploy does to it.
  */
 export type DeployChipState =
-  | { kind: "deploying"; since: number }
+  | { kind: "deploying"; since: number | null }
   | { kind: "queued" }
   | { kind: "staged"; label: string; variant: StagedColour };
 
@@ -198,47 +202,11 @@ export function stagedChip(change: ReviewLifecycleKind, changeCount: number): De
   return { kind: "staged", label, variant: stagedColour(change) };
 }
 
-/**
- * A Service's chip: anything about Deploys. A Deploy in flight that targets it (running, else queued), else what the
- * next Deploy does to it. `inFlight`: the Environment's Deployments in flight; one naming no Services deploys every one.
- * `deploy`: what the running one does to it. Only a Service it restarts reads Deploying, whether or not the Deploy
- * names it.
- */
-export function deployChip(
-  service: Pick<ServiceListing, "name" | "change">,
-  changeCount: number,
-  inFlight: readonly Pick<DeploymentSummary, "status" | "services" | "ships" | "started_at" | "admitted_at">[],
-  deploy: DeployEffect = "leaves",
-): DeployChipState | null {
-  const running = runningDeployment(inFlight);
-  if (running && deploy === "restarts") return { kind: "deploying", since: running.started_at ?? running.admitted_at };
-  if (inFlight.some((deployment) => deployment.status === "queued" && shippedService(deployment, service.name))) return { kind: "queued" };
-  return service.change === null ? null : stagedChip(service.change, changeCount);
-}
-
-export function runningDeployment<D extends Pick<DeploymentSummary, "status">>(inFlight: readonly D[]): D | null {
-  return inFlight.find((deployment) => deployment.status !== "queued") ?? null;
-}
-
-/**
- * What the `running` Deploy does to the Service `name`, from its view as last read and whether that read `failed`.
- * Until its runner records the plan every node reads Pending, so only a Service it built a new image for restarts and
- * every other waits: a build still running, or one that reused an image, says nothing of the plan.
- */
-export function deployEffect(
-  name: string,
-  running: Pick<DeploymentSummary, "services" | "ships"> | null,
-  { result, failed }: CachedStoreRead<Pick<DeploymentView, "nodes" | "preview" | "builds">>,
-): DeployEffect {
-  if (running === null || !shippedService(running, name)) return "leaves";
-  if (result !== undefined && !result.ok) return "unreadable";
-  const effect = result === undefined ? "undecided" : planned(name, result.value);
-  return effect === "undecided" && failed ? "unreadable" : effect;
-}
-
-function planned(name: string, { nodes, preview, builds }: Pick<DeploymentView, "nodes" | "preview" | "builds">): DeployEffect {
-  if (preview === null) return builds.some((build) => build.service === name && build.status === "built") ? "restarts" : "undecided";
-  return nodes.some((node) => node.type === "service" && node.name === name && node.outcome !== "unchanged") ? "restarts" : "leaves";
+/** A Service's chip: anything about Deploys. A Deploy in flight that changes it, running or queued, else what the next Deploy does to it. */
+export function deployChip({ change, rollout }: Pick<ServiceListing, "change" | "rollout">, changeCount: number): DeployChipState | null {
+  if (rollout?.stage === "running") return { kind: "deploying", since: rollout.started_at };
+  if (rollout?.stage === "queued") return { kind: "queued" };
+  return change === null ? null : stagedChip(change, changeCount);
 }
 
 /** A node's staged surface, in the colour of what the next Deploy does to it. */

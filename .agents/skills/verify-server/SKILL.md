@@ -24,6 +24,8 @@ Use Boat, the default, for every run, long ones included. A short run fits the s
 
 Use Incus, with `--provider incus`, only for what Boat can't model: a Machine with less than 4 GB of RAM, custom IPv6 or router networks, and distros Boat lacks. A Boat sandbox is Ubuntu 24.04 with 4 GB and a 69 GB disk. Read `free -g` and `scripts/verify-cluster ls` before an Incus run, since its VMs share this host.
 
+Use AWS, with `--provider aws`, when Boat's starts run out or its IPv6 misbehaves. Each Machine is a spot `t3.micro` (2 vCPU, 1 GiB, enough when the check runs no builds) with a 24 GiB disk, in eu-north-1 under the `ployz-verify` profile, and falls back to on-demand when spot has no capacity. It gets its own public IPv4 for SSH and a public IPv6 for its Server address. The first run of a recipe bakes an AMI for a few minutes; later runs are ready in about two minutes, and AWS has no daily start limit. Each instance powers off, which terminates it, four hours after it boots, pushed out again while `verify-cluster` commands keep using the run, so an abandoned run still ends; `down` terminates it at once. `PLOYZ_VERIFY_AWS_TYPE`, `PLOYZ_VERIFY_AWS_DISK_GIB`, `PLOYZ_VERIFY_AWS_REGION` and `PLOYZ_VERIFY_AWS_TTL_MINUTES` change those defaults. `--bare` is Boat-only, and `--cloud` is unproven on AWS.
+
 ## Launch and doctor
 
 Choose `stable` for dashboard or client work against a published daemon. Use `checkout` when the feature changes daemon behavior; use `beta` or an exact version when that is the required baseline. Each Machine can run its own daemon: `--daemon` takes `[MACHINE=]SOURCE` and repeats. A bare source sets every Machine and a named one overrides it, so `--daemon checkout --daemon machine-2=0.2.3` runs machine-1 on this checkout and machine-2 on the 0.2.3 release.
@@ -183,7 +185,7 @@ scripts/verify-cluster exec "$run" machine-1 -- sh /run/ployz-faults/unproxy.sh 
   }
   ```
 
-  Arm it only once: a second `-I` adds duplicate rules that one `-D` leaves in place. Confirm it took: `server forget <name> --confirm not-this` must ask for `--confirm dead`, not for the name. Before you rely on the drop for another check, confirm that check's path really fails too.
+  Arm it only once: a second `-I` adds duplicate rules that one `-D` leaves in place. Confirm it took: from another Machine, `scripts/verify-cluster exec "$run" <other> -- nc -zw3 <address> 7569` must time out. Before you rely on the drop for another check, confirm that check's path really fails too.
 
 Disarm a socket proxy before restarting Corrosion or the plugin's socket unit on that Machine. Either restart binds a new real socket at the path, and `unproxy.sh` would then move a stale `.real` over it. `/run` empties at reboot, so `power off` and `down` drop every script.
 

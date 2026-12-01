@@ -66,7 +66,7 @@ describe("Config files", () => {
 });
 
 describe("Config trays", () => {
-  const listing = (id: string, name: string): ServiceListing => ({ id, row: `${id}:node` as RowId, name, private_dns: name, source: "image", change: null, template: null });
+  const listing = (id: string, name: string): ServiceListing => ({ id, row: `${id}:node` as RowId, name, private_dns: name, source: "image", change: null, applied: true, rollout: null, template: null });
   const config = (id: string, mounts: { service: string; dir: string }[]): ConfigListing =>
     ({ id, name: id, files: [], mounts, deployed: true, change: null });
   const services = [listing("s1", "web"), listing("s2", "worker")];
@@ -155,8 +155,8 @@ describe("Preview values", () => {
     ],
   });
   const services = [
-    { id: "s1", row: "s1:node" as RowId, name: "redis", private_dns: "redis", source: "image", change: null, template: null },
-    { id: "s2", row: "s2:node" as RowId, name: "api", private_dns: "api", source: "image", change: null, template: null },
+    { id: "s1", row: "s1:node" as RowId, name: "redis", private_dns: "redis", source: "image", change: null, applied: true, rollout: null, template: null },
+    { id: "s2", row: "s2:node" as RowId, name: "api", private_dns: "api", source: "image", change: null, applied: true, rollout: null, template: null },
   ] satisfies ServiceListing[];
   const values = configReferenceValues(view, services);
 

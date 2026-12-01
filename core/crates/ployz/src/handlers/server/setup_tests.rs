@@ -284,7 +284,7 @@ async fn a_leave_that_could_not_remove_its_row_says_so() {
     assert_eq!(
         warning,
         format!(
-            "Server founder ({id}) reset, but couldn't confirm that its old Cluster removed it: connection refused. If that Cluster still shows it, whoever manages it can remove it there with `ployz server forget {id} --confirm dead`."
+            "Server founder ({id}) reset, but couldn't confirm that its old Cluster removed it: connection refused. If that Cluster still shows it, whoever manages it can remove it there with `ployz server forget {id}`."
         )
     );
 }

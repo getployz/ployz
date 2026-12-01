@@ -20,9 +20,9 @@ use ployz_store::{
     EnvironmentId, EnvironmentRef, FailedAt, IngressAction, IngressFailure, IngressRepair,
     NamespaceQuery, NodeStatus, OrganizationId, Permission, PlanQuery, Principal, ProjectId,
     ProjectName, Publish, PutConfigFile, Query, RemoveService, RenameConfig, RenameService, Retry,
-    Revision, RowPhase, RowState, RowTracker, RunEvidence, RunnerId, RunningObservation,
-    ServerProgress, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath, Start,
-    StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
+    Revision, RolloutEffect, RolloutStage, RowPhase, RowState, RowTracker, RunEvidence, RunnerId,
+    RunningObservation, ServerProgress, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery,
+    SettingPath, Start, StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
 };
 use serde_json::{Value, json};
 
@@ -11806,4 +11806,107 @@ fn history_keeps_live_while_a_deployment_that_changes_no_service_runs() {
         .unwrap();
     assert_eq!(status(&store, &who, 2), DeploymentStatus::Running);
     assert_eq!(marks(&store, &who).0, Some(first));
+}
+
+/// A Service's name, whether Applied State holds it, and what a Deployment in flight
+/// does to it.
+type Listed = (String, bool, Option<(RolloutStage, RolloutEffect)>);
+
+fn rollouts(store: &ConfigStore, who: &Actor) -> Vec<Listed> {
+    store
+        .read(who, &ServicesQuery::default())
+        .unwrap()
+        .services
+        .into_iter()
+        .map(|listing| {
+            (
+                listing.service.name.to_string(),
+                listing.applied,
+                listing
+                    .rollout
+                    .map(|rollout| (rollout.stage, rollout.effect)),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_first_deploy_says_it_starts_each_service_from_queued_until_applied() {
+    use RolloutEffect::Starts;
+    use RolloutStage::{Queued, Running};
+    let (store, who) = shop();
+    let a = runner("runner-a");
+    let never = |rollout| {
+        vec![
+            ("api".to_owned(), false, rollout),
+            ("web".to_owned(), false, rollout),
+        ]
+    };
+    assert_eq!(rollouts(&store, &who), never(None));
+
+    // Admitted, nothing is staged any more, yet nothing runs: it waits to start them.
+    admit(&store, &who, 1, &[], None).unwrap();
+    assert!(changed(&store, &who).is_empty());
+    assert_eq!(rollouts(&store, &who), never(Some((Queued, Starts))));
+
+    // Claimed, it starts them, from the nodes it was admitted with and before any plan.
+    let claimed = store.claim(&id(1), &a).unwrap();
+    assert_eq!(rollouts(&store, &who), never(Some((Running, Starts))));
+    let web = store
+        .read(&who, &ServicesQuery::default())
+        .unwrap()
+        .services
+        .into_iter()
+        .find(|listing| listing.service.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        web.rollout.unwrap().started_at,
+        claimed.deployment.started_at
+    );
+
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["web", "api"])))
+        .unwrap();
+    store
+        .record(&id(1), &a, succeeded(&["web", "api"]))
+        .unwrap();
+    assert_eq!(
+        rollouts(&store, &who),
+        [
+            ("api".to_owned(), true, None),
+            ("web".to_owned(), true, None)
+        ]
+    );
+}
+
+#[test]
+fn a_deploy_restarts_only_the_services_it_changes() {
+    use RolloutEffect::Restarts;
+    use RolloutStage::{Queued, Running};
+    let (store, who) = shop();
+    let a = runner("runner-a");
+    admit(&store, &who, 1, &[], None).unwrap();
+    store.claim(&id(1), &a).unwrap();
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["web", "api"])))
+        .unwrap();
+    store
+        .record(&id(1), &a, succeeded(&["web", "api"]))
+        .unwrap();
+
+    // A full Deploy ships both, but api runs as Applied State holds it.
+    set_replicas(&store, &who, "web", 3);
+    admit(&store, &who, 2, &[], None).unwrap();
+    assert_eq!(
+        rollouts(&store, &who),
+        [
+            ("api".to_owned(), true, None),
+            ("web".to_owned(), true, Some((Queued, Restarts)))
+        ]
+    );
+    store.claim(&id(2), &a).unwrap();
+    assert_eq!(
+        rollouts(&store, &who)[1],
+        ("web".to_owned(), true, Some((Running, Restarts)))
+    );
 }

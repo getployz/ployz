@@ -5,7 +5,7 @@ import { scalarSetting, serviceSetting, settingChange, settingError } from "./ca
 import { deployedVcpuLimit, domainChanged, newProjectName, newServiceName, serviceChangeCount, serviceChanges, serviceSettingRows, uniqueName } from "./store-services";
 
 const listed = (name: string, privateDns = name): ServiceListing =>
-  ({ id: `${name}-id`, row: `${name}:node` as RowId, name, private_dns: privateDns, source: "image", change: null, template: null });
+  ({ id: `${name}-id`, row: `${name}:node` as RowId, name, private_dns: privateDns, source: "image", change: null, applied: true, rollout: null, template: null });
 
 describe("newServiceName", () => {
   it("names a Service from its image or repository, numbered past names and Private DNS already taken", () => {

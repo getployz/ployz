@@ -1,6 +1,7 @@
 //! Reading what ran: Head, Applied State, in-flight and past Deployments.
 
 use super::*;
+use crate::service::query::{Rollout, RolloutEffect, RolloutStage};
 
 /// `environment`'s latest `limit` Deployments that were admitted and weren't
 /// superseded, newest first: none waiting for CI.
@@ -173,6 +174,87 @@ pub(crate) fn head(tx: &mut dyn Tx, environment: &Environment) -> Result<Head, R
         head.in_flight.push(target);
     }
     Ok(head)
+}
+
+/// What `environment`'s Deployments in flight do to each Service they target, by
+/// Service ID, judged from the nodes each was admitted with against `head`'s Applied
+/// State, never from its runner's plan. A running Deployment speaks for a Service
+/// before a queued one, and an earlier before a later; one that leaves a Service as
+/// Applied State holds it says nothing of it.
+pub(crate) fn rollouts(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    head: &Head,
+) -> Result<BTreeMap<String, Rollout>, RpcError> {
+    let mut deployments = load_where(
+        tx,
+        &format!("environment_id = ?1 AND {NUMBERED} AND {}", in_flight_sql()),
+        &[environment.as_str().into()],
+    )?;
+    deployments.sort_by_key(|stored| (!stored.summary.status.claimed(), stored.summary.number));
+    let landing = Landing::deployed(head);
+    let mut rollouts = BTreeMap::new();
+    for stored in &deployments {
+        let saved = saved_at(tx, environment, stored.summary.saved)?;
+        let builds = build::views(tx, stored)?;
+        let (stage, started_at) = if stored.summary.status.claimed() {
+            (RolloutStage::Running, stored.summary.started_at)
+        } else {
+            (RolloutStage::Queued, None)
+        };
+        for node in &stored.nodes {
+            let effect = match node {
+                TargetNode::Retire { .. } => Some(RolloutEffect::Stops),
+                TargetNode::Service { name, .. } => saved
+                    .services
+                    .iter()
+                    .find(|service| service.id == node.id())
+                    .and_then(|service| {
+                        let build = builds.iter().find(|build| build.service == *name);
+                        let uploaded = matches!(service.config.source, ServiceSource::Empty { .. })
+                            && uploads::own(stored, &service.id).is_some();
+                        effect(&saved, &landing, service, (build, uploaded))
+                    }),
+                TargetNode::Volume { .. } | TargetNode::Config { .. } => None,
+            };
+            if let Some(effect) = effect {
+                rollouts.entry(node.id().to_owned()).or_insert(Rollout {
+                    stage,
+                    effect,
+                    started_at,
+                });
+            }
+        }
+    }
+    Ok(rollouts)
+}
+
+/// What a Deployment of `saved` does to its `service` over `landing`, Applied State
+/// alone, given its build in it, if any, and whether it builds from an upload. One
+/// Applied State lacks starts; one it holds otherwise restarts. One it holds as
+/// `saved` does restarts only on a new image: a Git Service's or an upload's build
+/// decides, and until it reports the Deployment is deciding.
+fn effect(
+    saved: &SavedEnvironmentIntent,
+    landing: &Landing<'_>,
+    service: &SavedServiceIntent,
+    (build, uploaded): (Option<&BuildView>, bool),
+) -> Option<RolloutEffect> {
+    if landing.services().all(|applied| applied.id != service.id) {
+        return Some(RolloutEffect::Starts);
+    }
+    if changed(saved, landing, service) {
+        return Some(RolloutEffect::Restarts);
+    }
+    match build.map(|build| build.status) {
+        Some(build::BuildStatus::Built) => Some(RolloutEffect::Restarts),
+        Some(build::BuildStatus::Reused | build::BuildStatus::Failed) => None,
+        Some(build::BuildStatus::Pending | build::BuildStatus::Building) => {
+            Some(RolloutEffect::Deciding)
+        }
+        None => (uploaded || matches!(service.config.source, ServiceSource::Git { .. }))
+            .then_some(RolloutEffect::Deciding),
+    }
 }
 
 /// The Services `environment`'s Deployments that started may have left running

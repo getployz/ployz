@@ -44,10 +44,10 @@ mod sdk_lost_reply;
 mod sdk_prepare;
 mod sdk_register;
 mod sdk_remove_machine;
+mod sdk_runtime_changes;
 mod sdk_update_machine;
 mod sdk_upgrade_machine;
 mod sdk_volumes;
-mod sdk_watch;
 mod server_endpoint_cli;
 mod support;
 mod unix_session;
@@ -732,8 +732,7 @@ async fn listing_commands_emit_full_json_and_preserve_human_output() {
         );
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr
-                .contains("! down is down. If it's gone: ployz server forget down --confirm dead"),
+            stderr.contains("! down is down. If it's gone: ployz server forget down"),
             "{args:?}: {stderr}"
         );
         assert!(!stderr.contains(&"b".repeat(32)), "{args:?}: {stderr}");

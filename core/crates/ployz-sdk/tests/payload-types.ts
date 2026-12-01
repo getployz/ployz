@@ -35,7 +35,7 @@ import type {
   RequestedServiceSpec,
   ResolvedVolumeSource,
   RestartPolicy,
-  RuntimeWatchView,
+  RuntimeChange,
   ServiceContainerSpec,
   ServiceMode,
   ServiceName,
@@ -53,7 +53,7 @@ import {
   allocateEnrollment,
   RpcError,
 } from "../index";
-import type { PreparationInput, PreparedDeploy } from "../index";
+import type { PreparationInput, PreparedDeploy, RuntimeView } from "../index";
 
 // Every field serde always writes is present in the type; `Option` is `T | null`.
 const container: ServiceContainerSpec = {
@@ -240,15 +240,15 @@ const identity: RegisterRequest = {
   },
 };
 client.preview(intent) satisfies Promise<PreparedDeploy>;
-client.runtime.watch() satisfies AsyncIterable<RuntimeWatchView>;
+client.runtime.changes() satisfies AsyncIterable<RuntimeChange>;
 client.destroyCluster({ confirmed: [] }) satisfies Promise<ClusterTeardown>;
 // @ts-expect-error destructive methods require an explicit confirmation object
 client.destroyCluster([]);
 // @ts-expect-error MachineId is branded; a plain string cannot cross the façade
 connect({ connections: [{ unix: "/tmp/machine.sock", machine_id: "machine" }] });
 
-declare const watchFrame: RuntimeWatchView;
-watchFrame.services satisfies ServiceObservation[];
+declare const view: RuntimeView;
+view.services satisfies ServiceObservation[];
 
 // Types that convert through a wire form keep that form in TypeScript.
 "shop/api" satisfies QualifiedService;

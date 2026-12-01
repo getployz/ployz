@@ -12,6 +12,7 @@ use napi_derive::napi;
 use ployz_core::{RpcError, ServiceName};
 use ployz_store::{Actor, DeploymentId, GithubBuildId, OrganizationId, RunEvidence, RunnerId};
 use serde::de::DeserializeOwned;
+use tracing::Instrument as _;
 
 use crate::boundary::{
     from_js, invalid_argument, parse_connections, parse_expect, rpc_to_napi, whole_numbers,
@@ -185,7 +186,17 @@ impl ConfigStore {
         )]
         let command = ployz_store::Command::sent(whole_numbers(command)).map_err(rpc_to_napi)?;
         let trusted = evidence(trusted)?;
+        let span = if let ployz_store::Command::Admit(admit) = &command {
+            tracing::info_span!(
+                target: ployz_store::trace::TARGET,
+                "admit",
+                ployz.deployment = admit.id().as_str(),
+            )
+        } else {
+            tracing::Span::none()
+        };
         self.run(move |store| store.commit(&who, &command, &trusted))
+            .instrument(span)
             .await
     }
 
@@ -387,15 +398,24 @@ impl ConfigStore {
     ) -> Result<serde_json::Value> {
         let who = actor(organization, None)?;
         let (deployment, runner) = ids(deployment, runner)?;
-        // Only a Deployment of this Organization runs here.
-        let owned = deployment.clone();
-        self.run(move |store| store.read(&who, &ployz_store::DeploymentQuery { id: owned }))
-            .await?;
-        self.run(move |store| {
-            store
-                .claim(&deployment, &runner)
-                .map(|claimed| claimed.deployment)
-        })
+        let span = tracing::info_span!(
+            target: ployz_store::trace::TARGET,
+            "claim",
+            ployz.deployment = deployment.as_str(),
+        );
+        async move {
+            // Only a Deployment of this Organization runs here.
+            let owned = deployment.clone();
+            self.run(move |store| store.read(&who, &ployz_store::DeploymentQuery { id: owned }))
+                .await?;
+            self.run(move |store| {
+                store
+                    .claim(&deployment, &runner)
+                    .map(|claimed| claimed.deployment)
+            })
+            .await
+        }
+        .instrument(span)
         .await
     }
 

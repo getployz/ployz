@@ -18,8 +18,7 @@ class Client {
       },
     };
     this.runtime = {
-      watch: (options = {}) => iterateWatch(() => inner.watch(), options && options.signal),
-      changes: (options = {}) => iterateWatch(() => inner.runtimeChanges(), options && options.signal),
+      changes: (options = {}) => iterateStream(() => inner.runtimeChanges(), options && options.signal),
       logs: (options = {}) => runtimeLogs.logs(logTransport, options),
     };
   }
@@ -57,7 +56,7 @@ class Client {
   }
 }
 
-forward(Client, native.Client, ["containerLogs", "watch", "runtimeChanges"]);
+forward(Client, native.Client, ["containerLogs", "runtimeChanges"]);
 
 function wrapProgress(start, signal, wrap = value => value) {
   signal?.throwIfAborted();
@@ -135,7 +134,7 @@ function wrapRunning(running, signal) {
 /** The entry's Containers after each change once its runtime rows are ready, for the log tail to find its sources. */
 async function* containerObservations(inner, signal) {
   const rows = new RuntimeRows();
-  for await (const change of iterateWatch(() => inner.runtimeChanges(), signal)) {
+  for await (const change of iterateStream(() => inner.runtimeChanges(), signal)) {
     rows.apply(change);
     if (!rows.ready()) continue;
     const view = rows.view();
@@ -144,7 +143,7 @@ async function* containerObservations(inner, signal) {
   }
 }
 
-async function* iterateWatch(start, signal) {
+async function* iterateStream(start, signal) {
   if (signal?.aborted) {
     return;
   }

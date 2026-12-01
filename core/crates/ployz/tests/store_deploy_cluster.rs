@@ -109,7 +109,7 @@ async fn an_image_service_deploys_through_the_hidden_store() {
     }));
 
     // A Volume mounted into web is created by its Deploy; removing it deletes its
-    // Docker Volume only once the loss is accepted by name. A Volume takes one writer.
+    // Docker Volume only once a person says yes. A Volume takes one writer.
     ployz(&["set", "web.replicas=1"]);
     let added = ployz(&["volume", "add", "data", "--mount", "web:/data", "--docker"]);
     let docker = format!(
@@ -127,25 +127,19 @@ async fn an_image_service_deploys_through_the_hidden_store() {
     let refused = &refused["error"];
     assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
     assert_eq!(refused["details"]["accept"], json!(["data"]));
-    let version = refused["details"]["version"].as_str().unwrap();
-    // The retry keeps what was typed besides the acceptance, with free text left to fill in.
+    assert!(refused["details"]["version"].is_string(), "{refused}");
+    // The retry keeps what was typed besides the yes, with free text left to fill in.
     assert_eq!(
         refused["details"]["retry"],
         json!(format!(
-            "ployz --connect tcp://{address} --json --why '<REASON>' deploy --message '<TEXT>' --accept-volume-loss data --expect-version {version}"
+            "ployz --connect tcp://{address} --json --why '<REASON>' deploy --message '<TEXT>' --yes"
         ))
     );
     assert!(
         held(&mut client, &docker).await,
         "a refusal deletes nothing"
     );
-    let accepted = ployz(&[
-        "deploy",
-        "--expect-version",
-        version,
-        "--accept-volume-loss",
-        "data",
-    ]);
+    let accepted = ployz(&["deploy", "--yes"]);
     assert_eq!(accepted["status"], json!("applied"), "{accepted}");
     assert!(
         !held(&mut client, &docker).await,
@@ -168,7 +162,7 @@ async fn an_image_service_deploys_through_the_hidden_store() {
     assert_eq!(gone["error"]["code"], json!("not_found"), "{gone}");
 
     // Removing an Environment takes what it runs off the Servers, deleting each
-    // Volume accepted by name, and only then deletes it.
+    // Volume once a person says yes, and only then deletes it.
     ployz(&["env", "new", "staging"]);
     let staging = |args: &[&str]| {
         let mut args = args.to_vec();
@@ -197,28 +191,22 @@ async fn an_image_service_deploys_through_the_hidden_store() {
             .map_or(0, |service| service.containers.len())
     };
     wait_for_web(&mut client, &api_containers, 1).await;
-    let (code, refused) = attempt(
-        address,
-        &store,
-        &["env", "rm", "staging", "--confirm", "shop/staging"],
-    );
+    let (code, refused) = attempt(address, &store, &["env", "rm", "staging"]);
     assert_eq!(code, Some(4), "{refused}");
-    // The typed name confirms it: the retry accepts the lost Volume, no version.
+    // The yes confirms it, the lost Volume with it: no version.
     assert_eq!(
         refused["error"]["details"]["retry"],
         json!(format!(
-            "ployz --connect tcp://{address} --json --why '<REASON>' env rm staging --confirm shop/staging --accept-volume-loss cache"
+            "ployz --connect tcp://{address} --json --why '<REASON>' env rm staging --yes"
         ))
     );
-    let removed = ployz(&[
-        "env",
-        "rm",
-        "staging",
-        "--confirm",
-        "shop/staging",
-        "--accept-volume-loss",
-        "cache",
-    ]);
+    assert!(
+        refused["error"]["details"]["volumes"]
+            .to_string()
+            .contains("cache"),
+        "{refused}"
+    );
+    let removed = ployz(&["env", "rm", "staging", "--yes"]);
     assert_eq!(removed["removal"], json!("removed"), "{removed}");
     assert_eq!(
         removed["deployments"][0]["remove"],
@@ -228,7 +216,7 @@ async fn an_image_service_deploys_through_the_hidden_store() {
     wait_for_web(&mut client, &api_containers, 0).await;
     assert!(
         !held(&mut client, &cache).await,
-        "the accepted Volume is gone"
+        "the Volume said yes to is gone"
     );
     assert_eq!(
         ployz(&["env", "ls"])["environments"]
@@ -248,8 +236,8 @@ async fn an_image_service_deploys_through_the_hidden_store() {
         ployz(&["deploy", "--env", "fix"])["status"],
         json!("applied")
     );
-    // The typed name alone removes deployed Services.
-    let removed = ployz(&["project", "rm", "shop", "--confirm", "shop"]);
+    // The yes alone removes deployed Services.
+    let removed = ployz(&["project", "rm", "shop", "--yes"]);
     assert_eq!(
         removed["environments"],
         json!(["fix", "production"]),

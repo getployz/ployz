@@ -61,7 +61,7 @@ where
     Open: FnMut() -> Opening,
     Opening: Future<Output = Result<Vec<Subscription>, Error>>,
 {
-    /// A watch that opens its subscriptions on the first `next`, or on `connect`. `name`
+    /// A watch that opens its subscriptions on the first `next`. `name`
     /// says whose subscriptions these are in the log.
     pub(crate) fn new(
         name: &'static str,
@@ -79,24 +79,6 @@ where
         }
     }
 
-    /// Open the subscriptions now, once, and report the failure to the caller whatever the
-    /// retry policy is. A reader that must know the subscriptions exist before it reads
-    /// uses this; `next` then does not report the opening as a wake.
-    ///
-    /// # Errors
-    ///
-    /// Returns the opener's error.
-    pub(crate) async fn connect(&mut self) -> Result<(), Error> {
-        let held = (self.open)().await?;
-        self.opened(held);
-        Ok(())
-    }
-
-    fn opened(&mut self, held: Vec<Subscription>) {
-        self.held = held;
-        self.refresh = interval_from_now(self.policy.refresh);
-    }
-
     /// The next reason to re-read. A failed opening, an ended subscription or a stalled
     /// snapshot is no error to the reader: the watch reopens in place.
     pub(crate) async fn next(&mut self) -> Wake {
@@ -110,7 +92,8 @@ where
                 };
                 match opened {
                     Ok(held) => {
-                        self.opened(held);
+                        self.held = held;
+                        self.refresh = interval_from_now(self.policy.refresh);
                         return Wake::Changed;
                     }
                     Err(error) => {
@@ -377,29 +360,6 @@ mod tests {
         assert_eq!(changes.next().await, Wake::Tick);
         assert_eq!(started.elapsed(), REFRESH * 2);
         assert_eq!(script.opens(), 1);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_connected_watch_does_not_report_its_opening_as_a_wake() {
-        let script = Script::of([Ok(vec![quiet()])]);
-        let mut changes = watch(&script, policy(None), CancellationToken::new());
-        let started = Instant::now();
-
-        changes.connect().await.unwrap();
-
-        assert_eq!(changes.next().await, Wake::Tick);
-        assert_eq!(started.elapsed(), REFRESH);
-        assert_eq!(script.opens(), 1);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn connect_reports_a_failed_opening_whatever_the_retry_policy() {
-        let script = Script::of([Err(Error::Api("no subscriptions".into()))]);
-        let mut changes = watch(&script, policy(None), CancellationToken::new());
-
-        let error = changes.connect().await.unwrap_err();
-
-        assert_eq!(error.to_string(), "Corrosion API error: no subscriptions");
     }
 
     #[tokio::test(start_paused = true)]

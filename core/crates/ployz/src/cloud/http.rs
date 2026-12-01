@@ -98,17 +98,38 @@ pub(crate) fn operation_request(
     Ok(request(credential, method, &url, body)?.timeout(OPERATION_TIMEOUT))
 }
 
-/// [`request`] with a JSON body that waits [`OPERATION_TIMEOUT`], carrying `request_key` so a retried command runs once.
+/// What a call carries beside its body: the key a retry of it sends again so it runs
+/// once, and the digest of the plan a person said yes to once Cloud asked.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Carried<'a> {
+    pub(crate) key: Option<&'a str>,
+    pub(crate) approval: Option<&'a str>,
+}
+
+impl<'a> Carried<'a> {
+    pub(crate) const fn key(key: &'a str) -> Self {
+        Self {
+            key: Some(key),
+            approval: None,
+        }
+    }
+}
+
+/// [`request`] with a JSON body that waits [`OPERATION_TIMEOUT`], with what it
+/// `carried`.
 pub(crate) fn keyed_request(
     credential: &Credential,
     method: Method,
     url: &str,
     body: &serde_json::Value,
-    request_key: Option<&str>,
+    carried: Carried<'_>,
 ) -> Result<reqwest::RequestBuilder, LoginError> {
     let mut request = request(credential, method, url, Some(body))?.timeout(OPERATION_TIMEOUT);
-    if let Some(key) = request_key {
+    if let Some(key) = carried.key {
         request = request.header(cloud_contract::REQUEST_KEY_HEADER, key);
+    }
+    if let Some(approval) = carried.approval {
+        request = request.header(cloud_contract::APPROVAL_HEADER, approval);
     }
     Ok(request)
 }

@@ -421,7 +421,9 @@ async fn each_kind_posts_only_its_own_fields() {
             assert_eq!(sent, expected);
             (200, json!({ "run": reply.clone() }))
         });
-        let started = start(&token(&cloud), &volume(), &request).await.unwrap();
+        let started = start(&token(&cloud), &volume(), &request, None)
+            .await
+            .unwrap();
         assert_eq!(started.id.as_str(), RUN);
         assert_eq!(started.state, MaybeKnown::Known(VolumeRunState::Requested));
         assert_eq!(serde_json::to_value(started.kind).unwrap(), json!(kind));
@@ -468,7 +470,7 @@ async fn an_old_copy_delete_fails_closed_on_a_cloud_from_before_if_old_copy() {
         environment: named(),
         ask: flagged,
     };
-    let error = start(&token(&cloud), &volume(), &request)
+    let error = start(&token(&cloud), &volume(), &request, None)
         .await
         .unwrap_err();
     let refused = predates_if_old_copy(&request.ask, &error)
@@ -493,7 +495,7 @@ async fn an_old_copy_delete_fails_closed_on_a_cloud_from_before_if_old_copy() {
             confirm: None,
         },
     };
-    assert!(start(&token(&cloud), &volume(), &bare).await.is_ok());
+    assert!(start(&token(&cloud), &volume(), &bare, None).await.is_ok());
 }
 
 #[tokio::test]
@@ -508,7 +510,7 @@ async fn a_refused_run_keeps_cloud_s_refusal() {
         environment: named(),
         ask: RunAsk::Sync { full: Full },
     };
-    let error = start(&token(&cloud), &volume(), &request)
+    let error = start(&token(&cloud), &volume(), &request, None)
         .await
         .unwrap_err();
     assert!(
@@ -808,7 +810,7 @@ async fn a_release_cloud_plans_for_20_seconds_still_starts() {
         environment: named(),
         ask: RunAsk::Release,
     };
-    let started = start(&token(&cloud), &volume(), &release).await;
+    let started = start(&token(&cloud), &volume(), &release, None).await;
     server.await.unwrap();
     assert_eq!(started.unwrap().id.as_str(), RUN);
 }

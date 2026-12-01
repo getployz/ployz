@@ -1,14 +1,9 @@
-//! Complete Runtime Watch observations carried on the Machine RPC stream.
+//! Redacted certificate status: what a runtime row says of one certificate hostname.
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use ts_rs::TS;
 
-use crate::{
-    CertificateHost, CodecError, ContainerId, ContainerObservation, DockerVolume, DockerVolumeId,
-    IssuanceFailure, MachineId, MachineObservation, OpaquePayload,
-    RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, Refusal, ServiceObservation, derive_services,
-};
+use crate::{CertificateHost, IssuanceFailure, Refusal};
 
 crate::value::open_string_enum!(CertificateAvailability, Unrecognized {
     Available => "available",
@@ -116,102 +111,4 @@ impl CertificateObservation {
             .as_deref()
             .and_then(CertificateHold::of_sentence)
     }
-}
-
-/// Typed incomplete replicated IDs. An incomplete row is not a delete.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct RuntimeWatchIncompleteIds {
-    #[serde(default)]
-    pub machines: Vec<MachineId>,
-    #[serde(default)]
-    pub containers: Vec<ContainerId>,
-    #[serde(default)]
-    pub volumes: Vec<DockerVolumeId>,
-    #[serde(default)]
-    pub certificates: Vec<CertificateHost>,
-}
-
-/// One complete Runtime Watch observation.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-pub struct RuntimeWatchFrame {
-    #[serde(default)]
-    pub machines: Vec<MachineObservation>,
-    #[serde(default)]
-    pub containers: Vec<ContainerObservation>,
-    #[serde(default)]
-    pub volumes: Vec<DockerVolume>,
-    #[serde(default)]
-    pub certificates: Vec<CertificateObservation>,
-    #[serde(default)]
-    pub incomplete_ids: RuntimeWatchIncompleteIds,
-    /// Machines whose daemon didn't answer the entry's last probes, though their
-    /// membership may read Up: their rows are only as they last reported them. The
-    /// entry's view, not Cluster truth; empty from daemons that don't probe.
-    #[serde(default)]
-    pub unanswered: Vec<MachineId>,
-    /// Machines whose daemon answered the entry: the entry itself, and each peer that
-    /// answered a probe since it was last named `unanswered`. A peer in neither list is
-    /// not known either way yet, as every peer is in a watch's first frame, sent before
-    /// any probe. Absent from daemons that don't say, where only `unanswered` is known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub answered: Option<Vec<MachineId>>,
-    /// Freshness of the entry-local membership/RTT sample. Not Cluster truth.
-    pub observed_at: String,
-}
-
-impl RuntimeWatchFrame {
-    /// Derive Services from this frame's current Container observations.
-    #[must_use]
-    pub fn services(&self) -> Vec<ServiceObservation> {
-        derive_services(self.containers.iter().cloned())
-    }
-}
-
-/// Runtime Watch JSON could not be encoded, decoded, or admitted under its size ceiling.
-#[derive(Debug, Error)]
-pub enum RuntimeWatchPayloadError {
-    #[error(transparent)]
-    Codec(#[from] CodecError),
-    #[error(
-        "Runtime Watch message length too large: found {found} bytes, the limit is {limit} bytes"
-    )]
-    MessageTooLarge { found: usize, limit: usize },
-}
-
-/// Encode a frame without the Service view clients derive from its Containers.
-///
-/// # Errors
-///
-/// Returns when the frame cannot be serialized or exceeds the Runtime Watch ceiling.
-pub fn encode_runtime_watch_frame(
-    frame: &RuntimeWatchFrame,
-) -> Result<OpaquePayload, RuntimeWatchPayloadError> {
-    let payload = OpaquePayload::from_json(frame)?;
-    validate_runtime_watch_payload_size(&payload)?;
-    Ok(payload)
-}
-
-/// Decode a frame whose Service view is derived on access from its Containers.
-///
-/// # Errors
-///
-/// Returns when the payload is not a Runtime Watch frame or exceeds its ceiling.
-pub fn decode_runtime_watch_frame(
-    payload: &OpaquePayload,
-) -> Result<RuntimeWatchFrame, RuntimeWatchPayloadError> {
-    validate_runtime_watch_payload_size(payload)?;
-    Ok(payload.decode_json::<RuntimeWatchFrame>()?)
-}
-
-fn validate_runtime_watch_payload_size(
-    payload: &OpaquePayload,
-) -> Result<(), RuntimeWatchPayloadError> {
-    if payload.json.len() > RUNTIME_WATCH_MESSAGE_SIZE_LIMIT {
-        return Err(RuntimeWatchPayloadError::MessageTooLarge {
-            found: payload.json.len(),
-            limit: RUNTIME_WATCH_MESSAGE_SIZE_LIMIT,
-        });
-    }
-    Ok(())
 }

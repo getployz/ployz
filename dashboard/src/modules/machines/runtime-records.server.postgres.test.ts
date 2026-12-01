@@ -22,8 +22,8 @@ import { sendsNowhere } from "#/test/store-cloud";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
 
 const organizationId = "00000000-0000-4000-8000-000000000c53";
-const encryption = makeSecretEncryption("runtime-frame-record-test-encryption-secret");
-const pairingSecret = "runtime-frame-record-test-pairing-secret";
+const encryption = makeSecretEncryption("runtime-record-test-encryption-secret");
+const pairingSecret = "runtime-record-test-pairing-secret";
 const clusterKey = hashEnrollmentToken(pairingSecret);
 const publicKey = `${"A".repeat(43)}=`;
 const server = "1".repeat(32);
@@ -33,7 +33,7 @@ const held: Sealing = { kind: "held", public_key: publicKey };
 const awaitsRecovery: Sealing = { kind: "awaits_recovery", public_key: publicKey };
 const needsAccess: Sealing = { kind: "needs_access" };
 
-const frame = (name: string, sealing: Sealing, others: Record<string, Sealing> = {}): RuntimeView =>
+const viewOf = (name: string, sealing: Sealing, others: Record<string, Sealing> = {}): RuntimeView =>
   runtimeViewFixture({
     machines: Object.entries({ [server]: sealing, ...others }).map(([id, state]) => {
       const machine = machineFixture(id, id === server ? name : `joiner-${id.slice(0, 1)}`);
@@ -41,7 +41,7 @@ const frame = (name: string, sealing: Sealing, others: Record<string, Sealing> =
     }),
   });
 
-const inngest = new Inngest({ id: "runtime-frame-record-test" });
+const inngest = new Inngest({ id: "runtime-record-test" });
 const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
 
 describe("runtimeRecords", () => {
@@ -91,34 +91,34 @@ describe("runtimeRecords", () => {
   });
 
   it("names the Server and asks to record the key a lone Server holds while Cloud has none", async () => {
-    expect(await write(frame("web-1", held))).toBe("asked");
+    expect(await write(viewOf("web-1", held))).toBe("asked");
     expect(await machineName()).toBe("web-1");
     expect(send).toHaveBeenCalledWith({ name: "sealing-key/ensure.requested", data: { organizationId } });
   });
 
   it("settles once Cloud recorded the key and every Server holds it", async () => {
     await recordKey();
-    expect(await write(frame("web-1", held))).toBe("settled");
+    expect(await write(viewOf("web-1", held))).toBe("settled");
     expect(await machineName()).toBe("web-1");
     expect(send).not.toHaveBeenCalled();
   });
 
   it("asks once the founder holds the key, again while the joiner still lacks it, then settles", async () => {
-    expect(await write(frame("web-1", awaitsRecovery, { [joiner]: needsAccess }))).toBe("settled");
+    expect(await write(viewOf("web-1", awaitsRecovery, { [joiner]: needsAccess }))).toBe("settled");
     expect(send).not.toHaveBeenCalled();
-    expect(await write(frame("web-1", held, { [joiner]: needsAccess }))).toBe("asked");
+    expect(await write(viewOf("web-1", held, { [joiner]: needsAccess }))).toBe("asked");
     expect(send).toHaveBeenCalledTimes(1);
     // The ensure job records the key, and shares it with the joiner later.
     await recordKey();
-    expect(await write(frame("web-1", held, { [joiner]: needsAccess }))).toBe("asked");
+    expect(await write(viewOf("web-1", held, { [joiner]: needsAccess }))).toBe("asked");
     expect(send).toHaveBeenCalledTimes(2);
-    expect(await write(frame("web-1", held, { [joiner]: held }))).toBe("settled");
+    expect(await write(viewOf("web-1", held, { [joiner]: held }))).toBe("settled");
     expect(send).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the names it wrote and reports asked when the send fails", async () => {
     send.mockRejectedValueOnce(new Error("Inngest unreachable"));
-    expect(await write(frame("web-1", held))).toBe("asked");
+    expect(await write(viewOf("web-1", held))).toBe("asked");
     expect(await machineName()).toBe("web-1");
   });
 
@@ -126,7 +126,7 @@ describe("runtimeRecords", () => {
     const ployz = makePloyzLayer({
       connect: async () => asTestDouble<Client>()({
         close: async () => {},
-        runtime: { changes: () => changesOf("entry", [rowsOfView(frame("web-1", held))]) },
+        runtime: { changes: () => changesOf("entry", [rowsOfView(viewOf("web-1", held))]) },
       }),
       rows: fakeRuntimeRows,
     });
@@ -159,19 +159,19 @@ describe("runtimeRecords", () => {
 
     it("loses Cloud's row once its grace passed, as after a removal from an approved device", async () => {
       await joined(10);
-      expect(await departed(frame("web-1", held))).toBe("settled");
+      expect(await departed(viewOf("web-1", held))).toBe("settled");
       expect(await rows()).toEqual([server]);
     });
 
     it("keeps its row while its grace runs, and asks again later", async () => {
       await joined(1);
-      expect(await departed(frame("web-1", held))).toBe("asked");
+      expect(await departed(viewOf("web-1", held))).toBe("asked");
       expect(await rows()).toEqual([server, joiner]);
     });
 
     it("keeps the last Server's row: Cloud lets go of a Cluster only through its own removal", async () => {
       await harness.pool.query("update organization_machine set updated_at = now() - interval '10 minutes'");
-      expect(await departed(frame("web-1", held, { [joiner]: held }))).toBe("settled");
+      expect(await departed(viewOf("web-1", held, { [joiner]: held }))).toBe("settled");
       await harness.pool.query("delete from organization_machine where machine_id = $1", [joiner]);
       expect(await departed(runtimeViewFixture({ machines: [
         machineRowFixture({ machine: machineFixture(joiner, "joiner") }),

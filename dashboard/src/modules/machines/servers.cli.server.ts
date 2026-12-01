@@ -7,7 +7,6 @@ import { checkForgetServers, forgetServers, forgetServersAsked } from "#/modules
 import { readCliNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
 import { readCliServerDrain } from "#/modules/machines/server-drain.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
-import { planClean } from "#/modules/machines/server-operations.server";
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, ServerAccessAsk } from "#/modules/operations/cli-wire";
 import { cleanNamespace, drainServer, forgetServer, removeServer } from "#/modules/operations/operations.server";
 import {
@@ -96,12 +95,6 @@ export const serversCliRoutes = {
       const drain = Schema.is(Uuid)(id) ? yield* readCliServerDrain(caller.organization.id, id) : null;
       return drain ?? missingRefusal("No such drain.");
     }),
-  "GET namespaces/:id/clean": ({ caller, id }) =>
-    Effect.gen(function* () {
-      const namespace = decodeURIComponent(id ?? "");
-      const plan = yield* planClean(caller.organization.id, namespace);
-      return { namespace, volumes: plan.doomed.map(({ identity, label }) => ({ ...identity.id, label })) };
-    }),
   "POST namespaces/:id/clean": ({ caller, request, id }) =>
     Effect.gen(function* () {
       if (request.body !== null) yield* decodeBody(CleanNamespace, request, "A clean takes no body.");
@@ -129,7 +122,7 @@ export const serversCliRoutes = {
           details: { next: `ployz org use ${input.organization}` },
         });
       }
-      const forgotten = yield* forgetServers(forgetter(caller), (checked) => gated(caller)(forgetServersAsked(caller.organization, checked)));
+      const forgotten = yield* forgetServers(forgetter(caller), (checked) => gated(caller, request)(forgetServersAsked(caller.organization, checked)));
       return forgotten.ok ? { organization: caller.organization.slug, ...forgotten.value } : cliRefusalResponse(forgotten.refusal);
     }),
   "POST server-access": ({ caller, request }) =>

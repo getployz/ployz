@@ -4,6 +4,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@ployz/sdk";
+import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
 import type { Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
@@ -45,7 +46,7 @@ const COMMANDS = {
 };
 
 /** Runs a member command as `who`, holding whatever role they have in Acme now. */
-const as = async (who: keyof typeof ids, name: keyof typeof COMMANDS, input: JsonValue, via: Caller["via"] = "dashboard") => {
+const as = async (who: keyof typeof ids, name: keyof typeof COMMANDS, input: JsonValue, via: Caller["via"] = "dashboard", approved: string | null = null) => {
   const caller: Caller = {
     userId: ids[who],
     organization: { id: ACME, slug: "acme" },
@@ -54,12 +55,12 @@ const as = async (who: keyof typeof ids, name: keyof typeof COMMANDS, input: Jso
     support: null,
     via,
   };
-  const command: { invoke: (caller: Caller, raw: JsonValue, call: { approved: null; key: null }) => Effect.Effect<
-    { ok: true; output: unknown } | { ok: false; refusal: { code: string; message: string } },
+  const command: { invoke: (caller: Caller, raw: JsonValue, call: { approved: string | null; key: null }) => Effect.Effect<
+    { ok: true; output: unknown } | { ok: false; refusal: { code: string; message: string; details?: unknown } },
     unknown,
     Database | InngestClient | Auth | AppConfig
   > } = COMMANDS[name];
-  return run(command.invoke(caller, input, { approved: null, key: null }));
+  return run(command.invoke(caller, input, { approved, key: null }));
 };
 
 const outcome = (effect: Effect.Effect<unknown, { readonly _tag: string }, Database | InngestClient | Auth | AppConfig>) =>
@@ -158,7 +159,7 @@ describe("invite links", () => {
   });
 
   // Catches a person asked to approve revoking an invite named only by an id they can't place.
-  it("asks a person to revoke a link invite an agent revokes by its role, not its id, and revokes it at once through ployz", async () => {
+  it("asks a person to revoke a link invite an agent revokes by its role, not its id, and revokes it through ployz once its person says yes", async () => {
     const { id } = await invite("ada", { role: "admin" });
     expect(await as("carol", "org_invite_revoke", { invite: id }, "agent")).toMatchObject({
       ok: false,
@@ -167,8 +168,11 @@ describe("invite links", () => {
     const proposals = await harness.db.select({ steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.organizationId, ACME));
     expect(proposals).toMatchObject([{ steps: [{ effects: [{ kind: "revokes_invite", name: "admin link" }] }] }]);
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
-    // A person's `ployz org invite revoke` asked them in their own terminal, so it runs at once.
-    expect(await as("carol", "org_invite_revoke", { invite: id }, "cli")).toMatchObject({ ok: true });
+    // A person's `ployz org invite revoke` asks them in their own terminal, then sends it again with the digest Cloud named.
+    const asked = await as("carol", "org_invite_revoke", { invite: id }, "cli");
+    expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you" } } });
+    const approval = asked.ok ? expect.fail("revoked without a yes") : asRecord(asked.refusal.details)?.["approval"];
+    expect(await as("carol", "org_invite_revoke", { invite: id }, "cli", String(approval))).toMatchObject({ ok: true });
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("revoked");
   });
 

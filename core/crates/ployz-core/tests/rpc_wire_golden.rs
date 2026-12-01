@@ -15,7 +15,7 @@ use ployz_core::{
     PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest,
     PushTargetSet, ReadClusterNameRequest, ReadRoutedAddressesRequest, ReadRoutesBatchRequest,
     RemoveVolumeRequest, RoutedAddresses, RoutesBatch, RoutesRead, RpcError, RpcErrorCode,
-    RuntimeChangesRequest, RuntimeWatchRequest, SetDeviceRequest, SetManagementClientRequest,
+    RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
     SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
     VolumeInventory, VolumeObservationFailure, VolumeRemoved,
 };
@@ -55,7 +55,6 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         });
         DescribeContractRequest => json!({});
         ListMachinesRequest => json!({});
-        RuntimeWatchRequest => json!({});
         RuntimeChangesRequest => json!({});
         MachineList => json!({ "enrollment": null, "machines": [] });
         ContractDescription => json!({

@@ -5,13 +5,12 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::super::shared::confirm::confirm;
 use super::super::{Error, leaf_matches, runtime, store};
 use crate::cli::{Rerun, base, value};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::deploy::VolumeFate;
-use crate::ui::{Table, Tree};
+use crate::ui::Table;
 
 pub(crate) fn command(command: Command) -> Command {
     base(command, "Remove a Namespace on your Servers that isn't in any Project; lists them without --namespace",
@@ -19,23 +18,16 @@ pub(crate) fn command(command: Command) -> Command {
     .long_about(
         "Remove a Namespace the Servers run that no Environment owns, such as one a failed \
          teardown left behind: its containers, and its Volumes with their data. Without \
-         --namespace, lists those Namespaces. Type the Namespace with --confirm, or in a \
-         terminal when it asks; elsewhere it fails with confirmation_required, naming the \
-         Volumes whose data goes. Signed in to Cloud without --context or --connect, Cloud \
-         removes it after the same typed confirmation.",
+         --namespace, lists those Namespaces. It lists the Volumes whose data goes and asks \
+         yes or no; --yes answers it, and without a terminal or --yes it fails with exit 4. \
+         Signed in to Cloud without --context or --connect, Cloud removes it once you say yes.",
     )
     .arg(
         value("namespace", None)
             .value_name("NAMESPACE")
             .help("The Namespace to remove; without it, lists them"),
     )
-    .arg(
-        value("confirm", None)
-            .value_name("NAMESPACE")
-            .requires("namespace")
-            .help("The Namespace, typed to confirm its removal"),
-    )
-    .arg(crate::cli::approval().requires("namespace"))
+    .arg(crate::cli::yes("Remove it without asking").requires("namespace"))
 }
 
 /// A Namespace no Environment owns, and what removing it takes.
@@ -55,20 +47,7 @@ struct Report<'a> {
     gaps: &'a crate::ui::Gaps,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Doomed {
-    #[serde(flatten)]
-    id: DockerVolumeId,
-    label: Option<String>,
-}
-
-impl Doomed {
-    fn name(&self) -> &str {
-        self.label.as_deref().unwrap_or(self.id.name.as_str())
-    }
-}
-
-/// What `--confirm` removed.
+/// What a clean removed.
 #[derive(Serialize)]
 struct Cleaned {
     namespace: Namespace,
@@ -88,8 +67,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
     if let Some(namespace) = &named {
         let runtime = runtime()?;
         if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
-            confirm_in_cloud(&runtime, root, &credential, namespace)?;
-            return through_cloud(&runtime, &credential, namespace);
+            return through_cloud(&runtime, root, &credential, namespace);
         }
     }
     let store = store::store(root)?;
@@ -188,41 +166,18 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         });
     };
     let next = retry(root, &namespace);
-    let doomed: Vec<_> = found
-        .volumes
-        .iter()
-        .map(|id| Doomed {
-            id: id.clone(),
-            label: None,
-        })
-        .collect();
-    confirm(
+    crate::yes::ask(
         matches,
-        namespace.as_str(),
-        "Namespace",
-        next.clone(),
-        || {
-            let (message, loss) = deletes(&namespace, &doomed);
-            let refusal = |why| {
-                Error::detailed(
-                    RpcErrorCode::ConfirmationRequired,
-                    message(why),
-                    json!({
-                        "namespace": namespace,
-                        "services": found.services,
-                        "volumes": found.volumes,
-                    }),
-                )
-                .hint(next.clone())
-            };
-            Ok((refusal, loss))
-        },
+        &deletes(&found.volumes),
+        &format!("Remove Namespace {namespace}?"),
+        "Nothing removed.",
+        next,
     )?;
     let (volumes, outcome) = runtime.block_on(async {
         let token = crate::cancellation::on_ctrl_c();
-        // ponytail: the loss confirmed is the one observed now, which the refusal
-        // named a moment ago; bind it to --accept-volume-loss if Volumes ever appear
-        // in an orphaned Namespace between the two.
+        // ponytail: the loss confirmed is the one observed now, which the question
+        // named a moment ago; bind the yes to those Volumes if Volumes ever appear in
+        // an orphaned Namespace between the two.
         let loss = client
             .data_loss_if_namespace_destroyed(&namespace, VolumeFate::Destroy)
             .await?;
@@ -262,60 +217,27 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
     }
 }
 
-/// Confirm the clean Cloud runs, naming the Volumes Cloud's preview lists.
-fn confirm_in_cloud(
+/// Have Cloud clean `namespace`, once the person says yes to what it deletes.
+fn through_cloud(
     runtime: &tokio::runtime::Runtime,
     root: &ArgMatches,
     credential: &Credential,
     namespace: &Namespace,
 ) -> Result<(), Error> {
-    #[derive(Deserialize)]
-    struct Preview {
-        volumes: Vec<Doomed>,
-    }
-    let next = retry(root, namespace);
-    confirm(
-        leaf_matches(root),
-        namespace.as_str(),
-        "Namespace",
-        next.clone(),
-        || {
-            let volumes = runtime
-                .block_on(cloud::account::refusable_operation::<Preview>(
-                    credential,
-                    Method::GET,
-                    &format!("namespaces/{namespace}/clean"),
-                    None,
-                ))?
-                .volumes;
-            let (message, loss) = deletes(namespace, &volumes);
-            let refusal = move |why| {
-                Error::detailed(
-                    RpcErrorCode::ConfirmationRequired,
-                    message(why),
-                    json!({ "namespace": namespace, "volumes": volumes }),
-                )
-                .hint(next)
-            };
-            Ok((refusal, loss))
-        },
-    )
-}
-
-fn through_cloud(
-    runtime: &tokio::runtime::Runtime,
-    credential: &Credential,
-    namespace: &Namespace,
-) -> Result<(), Error> {
     let body = json!({});
     let key = uuid::Uuid::new_v4().to_string();
-    let id = runtime.block_on(cloud::account::start_run(
-        credential,
-        Method::POST,
-        &format!("namespaces/{namespace}/clean"),
-        &body,
-        Some(&key),
-    ))?;
+    let id = crate::yes::answered(leaf_matches(root), &retry(root, namespace), |approval| {
+        runtime.block_on(cloud::account::start_run(
+            credential,
+            Method::POST,
+            &format!("namespaces/{namespace}/clean"),
+            &body,
+            cloud::http::Carried {
+                key: Some(&key),
+                approval,
+            },
+        ))
+    })?;
     #[derive(Deserialize)]
     struct Finished {
         volumes: Vec<String>,
@@ -338,40 +260,24 @@ fn through_cloud(
     })
 }
 
-fn deletes(
-    namespace: &Namespace,
-    volumes: &[Doomed],
-) -> (impl FnOnce(crate::ui::Unasked) -> String + use<>, Tree) {
-    let doomed = std::iter::once("its containers".to_owned()).chain(
-        volumes
-            .iter()
-            .map(|volume| format!("Volume {} and its data", volume.name())),
-    );
-    let doomed: Vec<_> = doomed.collect();
-    let deleted = doomed.join("; ");
-    let removing = namespace.clone();
-    let message = move |why| {
-        format!(
-            "Removing Namespace {removing} deletes {deleted}. This can't be undone. It needs its \
-             name typed, and {why}. No changes made."
+/// What removing a Namespace with `volumes` deletes, a line each.
+fn deletes(volumes: &[DockerVolumeId]) -> Vec<String> {
+    std::iter::once("It deletes its containers.".to_owned())
+        .chain(
+            volumes
+                .iter()
+                .map(|volume| format!("It deletes Volume {} and its data, for good.", volume.name)),
         )
-    };
-    let tree = Tree::new(
-        format!("Removing Namespace {namespace} deletes, for good:"),
-        doomed.into_iter().map(Tree::leaf).collect(),
-    );
-    (message, tree)
+        .collect()
 }
 
 fn owner<'a>(owned: &'a [OwnedNamespace], namespace: &Namespace) -> Option<&'a OwnedNamespace> {
     owned.iter().find(|owned| &owned.namespace == namespace)
 }
 
-/// This command removing `namespace`, confirmed.
+/// This command removing `namespace`.
 fn retry(root: &ArgMatches, namespace: &Namespace) -> Rerun {
-    Rerun::again(root)
-        .set("namespace", namespace.as_str())
-        .set("confirm", namespace.as_str())
+    Rerun::again(root).set("namespace", namespace.as_str())
 }
 
 fn volume_names(volumes: &[DockerVolumeId]) -> String {
@@ -380,44 +286,4 @@ fn volume_names(volumes: &[DockerVolumeId]) -> String {
     }
     let names: Vec<_> = volumes.iter().map(|volume| &volume.name).collect();
     super::super::joined(&names)
-}
-
-#[cfg(test)]
-mod tests {
-    use ployz_core::{DockerVolumeId, DockerVolumeName, MachineId, Namespace};
-
-    use super::{Doomed, deletes};
-
-    #[test]
-    fn a_clean_names_a_volume_by_its_label_and_falls_back_to_its_docker_name() {
-        let volume = |name: &str, label: Option<&str>| Doomed {
-            id: DockerVolumeId {
-                machine_id: MachineId::parse("a".repeat(32)).unwrap(),
-                name: DockerVolumeName::parse(name).unwrap(),
-            },
-            label: label.map(str::to_owned),
-        };
-        let (message, tree) = deletes(
-            &Namespace::parse("stray").unwrap(),
-            &[
-                volume("stray_vol-1", Some("used by web at /data on fra-1")),
-                volume("stray_data", None),
-            ],
-        );
-        assert_eq!(
-            message(crate::ui::Unasked::Ci),
-            "Removing Namespace stray deletes its containers; Volume used by web at /data on \
-             fra-1 and its data; Volume stray_data and its data. This can't be undone. It needs \
-             its name typed, and nothing prompts while CI is set. No changes made."
-        );
-        assert_eq!(
-            anstream::adapter::strip_str(&tree.to_string()).to_string(),
-            concat!(
-                "Removing Namespace stray deletes, for good:\n",
-                "├─ its containers\n",
-                "├─ Volume used by web at /data on fra-1 and its data\n",
-                "└─ Volume stray_data and its data\n",
-            )
-        );
-    }
 }

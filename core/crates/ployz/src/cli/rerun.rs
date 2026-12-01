@@ -589,20 +589,11 @@ fn typed_parsers() -> [(TypeId, Parse); 13] {
 /// id means different things in different commands, every type it may be. Any other text
 /// argument, such as a message, a reason, a command, a key, a URL or a pattern, shows as
 /// its placeholder.
-const PARSED: [(&str, Parse); 58] = [
-    ("accept-volume-loss", named::<VolumeName>),
-    ("approval", minted),
+const PARSED: [(&str, Parse); 56] = [
     ("build-concurrency", parsed::<u32>),
     ("cluster-name", parsed::<ClusterName>),
     ("config", parsed::<ConfigName>),
-    ("confirm", |typed| {
-        any(
-            typed,
-            &[label, |typed| {
-                pair(typed, "/", named::<ProjectName>, named::<EnvironmentName>)
-            }],
-        )
-    }),
+    ("confirm", label),
     ("container", label),
     ("context", label),
     ("context-name", label),
