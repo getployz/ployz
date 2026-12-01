@@ -88,7 +88,7 @@ interface PublicErrorRow {
 /** What each category answers and how a retry treats it. Its wire code is in `PUBLIC_ERROR_CODES`. */
 const PUBLIC_ERRORS = {
   validation: { status: 422, retriable: false, message: "The request is invalid.", userFacing: true },
-  unauthorized: { status: 401, retriable: true, message: "Authentication is required.", userFacing: false },
+  unauthorized: { status: 401, retriable: true, message: "Authentication is required.", userFacing: true },
   forbidden: { status: 403, retriable: true, message: "You do not have permission to perform this action.", userFacing: true },
   "not-found": { status: 404, retriable: false, message: "The requested resource was not found.", userFacing: false },
   conflict: { status: 409, retriable: false, message: "The request conflicts with the current state.", userFacing: true },
