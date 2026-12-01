@@ -381,7 +381,8 @@ fn read_of(read: &Result<DeploymentSummary, RpcError>) -> Read {
             | DeploymentStatus::Cancelled
             | DeploymentStatus::WaitingForCi
             | DeploymentStatus::Queued
-            | DeploymentStatus::Superseded => Read::Ended,
+            | DeploymentStatus::Superseded
+            | DeploymentStatus::Unrecognized => Read::Ended,
         },
         // `record` refuses an ended Deployment, or another runner's, as a conflict.
         Err(refused) if refused.code == RpcErrorCode::Conflict => Read::Ended,

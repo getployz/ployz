@@ -1365,7 +1365,9 @@ fn wait_for_follow(
 }
 
 fn still_following(deployment: &DeploymentSummary) -> bool {
-    deployment.status.in_flight() || deployment.cleanup == Some(ployz_store::CleanupStatus::Pending)
+    deployment.status.in_flight()
+        || (deployment.status != DeploymentStatus::Unrecognized
+            && deployment.cleanup == Some(ployz_store::CleanupStatus::Pending))
 }
 
 /// The read of `environment`'s newest Deployments, with its latest and those in flight, that
@@ -1450,13 +1452,19 @@ fn replacement(store: &Store, view: &DeploymentView) -> Result<Option<Replacemen
                         NodeStatus::Pending
                         | NodeStatus::Deployed
                         | NodeStatus::Failed
-                        | NodeStatus::Unknown,
+                        | NodeStatus::Unknown
+                        | NodeStatus::Unrecognized,
                     ) => Some(name),
                     (
                         DeployedNode::Service { .. },
                         NodeStatus::Unchanged | NodeStatus::NotAttempted | NodeStatus::Removed,
                     )
-                    | (DeployedNode::Volume { .. } | DeployedNode::Config { .. }, _) => None,
+                    | (
+                        DeployedNode::Volume { .. }
+                        | DeployedNode::Config { .. }
+                        | DeployedNode::Unrecognized,
+                        _,
+                    ) => None,
                 })
                 .collect();
             ours.iter().all(|service| shipped.contains(service))
@@ -1607,12 +1615,10 @@ fn plan(
                 None => {
                     crate::ui::stream(format_args!("ingress on {}: would {verb}", repair.server))
                 }
-                Some(
-                    ployz_store::IngressFailure::Failed { cause }
-                    | ployz_store::IngressFailure::PortTaken { cause },
-                ) => crate::ui::stream(format_args!(
-                    "ingress on {}: won't {verb}: {cause}",
-                    repair.server
+                Some(failure) => crate::ui::stream(format_args!(
+                    "ingress on {}: won't {verb}: {}",
+                    repair.server,
+                    failure.cause()
                 )),
             }
         }
@@ -1876,13 +1882,14 @@ const fn status_tone(deployment: &DeploymentSummary) -> Tone {
         DeploymentStatus::Failed | DeploymentStatus::Unknown => Tone::Bad,
         DeploymentStatus::WaitingForCi => match deployment.ci {
             Some(CiVerdict::Failed) => Tone::Bad,
-            Some(CiVerdict::Pending) | None => Tone::Change,
+            Some(CiVerdict::Pending | CiVerdict::Unrecognized) | None => Tone::Change,
         },
         DeploymentStatus::Queued
         | DeploymentStatus::Superseded
         | DeploymentStatus::Running
         | DeploymentStatus::Cancelling
-        | DeploymentStatus::Cancelled => Tone::Change,
+        | DeploymentStatus::Cancelled
+        | DeploymentStatus::Unrecognized => Tone::Change,
     }
 }
 
@@ -2047,7 +2054,8 @@ fn prune_skipped(
             them all."
             .to_owned(),
         refusal @ (ployz_core::PruneRefusal::SelectedServices
-        | ployz_core::PruneRefusal::RemovalsOnly) => format!("Prune skipped: {refusal}"),
+        | ployz_core::PruneRefusal::RemovalsOnly
+        | ployz_core::PruneRefusal::Unrecognized) => format!("Prune skipped: {refusal}"),
     })
 }
 
@@ -2264,7 +2272,9 @@ fn node_line(view: &DeploymentView, node: &ployz_store::NodeOutcome) -> String {
         DeployedNode::Service { name, .. } => {
             view.builds.iter().find(|build| build.service == *name)
         }
-        DeployedNode::Volume { .. } | DeployedNode::Config { .. } => None,
+        DeployedNode::Volume { .. } | DeployedNode::Config { .. } | DeployedNode::Unrecognized => {
+            None
+        }
     };
     // A Pending node reads as the build that stopped it; the rest keep the Store's word.
     let state = progress::node_state(node, build);
@@ -2278,7 +2288,9 @@ fn node_line(view: &DeploymentView, node: &ployz_store::NodeOutcome) -> String {
         .as_ref()
         .zip(match &node.node {
             DeployedNode::Service { name, .. } => Some(name),
-            DeployedNode::Volume { .. } | DeployedNode::Config { .. } => None,
+            DeployedNode::Volume { .. }
+            | DeployedNode::Config { .. }
+            | DeployedNode::Unrecognized => None,
         })
         .and_then(|(preview, name)| {
             preview.waiting_replicas(view.runtime_names.get(name).unwrap_or(name))
@@ -2380,6 +2392,9 @@ fn service_outcome_lines(
                     "may serve its new copies: the switch was not confirmed"
                 }
                 ployz_core::ServiceResult::Newer => "a newer deploy serves it",
+                ployz_core::ServiceResult::Unrecognized => {
+                    "ended in a way this version of Ployz can't show"
+                }
             };
             let started = matches!(
                 result,

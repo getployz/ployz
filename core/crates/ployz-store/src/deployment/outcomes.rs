@@ -97,7 +97,8 @@ pub(super) fn node_outcomes(
                 | NodeStatus::Removed
                 | NodeStatus::Failed
                 | NodeStatus::NotAttempted
-                | NodeStatus::Unknown) => status,
+                | NodeStatus::Unknown
+                | NodeStatus::Unrecognized) => status,
             })
             .collect();
         [

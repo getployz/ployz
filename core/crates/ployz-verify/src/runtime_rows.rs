@@ -194,6 +194,7 @@ impl Op {
             RowOp::Del { key, .. } => Self::Del(key_of(key)),
             RowOp::Incomplete { key, .. } => Self::Incomplete(key_of(key)),
             RowOp::Put(other) => panic!("the model writes no {:?} row", other.kind()),
+            RowOp::Unrecognized => panic!("the model writes no op a newer daemon sends"),
         }
     }
 
@@ -379,7 +380,7 @@ impl State {
                     }
                 }
             }
-            RuntimeChange::Ready => {}
+            RuntimeChange::Ready | RuntimeChange::Unrecognized => {}
         }
         match self.entry.0.apply(change) {
             Ok(ops) => self.publish(ops),

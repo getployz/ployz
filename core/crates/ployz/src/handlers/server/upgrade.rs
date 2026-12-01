@@ -309,7 +309,9 @@ fn through_cloud(
                 skipped.push(skip(machine, selector, message));
                 continue;
             }
-            settled @ (Settled::Finished(_) | Settled::Ended { .. }) => settled.finished(),
+            settled @ (Settled::Finished(_) | Settled::Ended { .. } | Settled::Unrecognized) => {
+                settled.finished()
+            }
         };
         let upgrade = match finished {
             Ok(upgrade) => upgrade,

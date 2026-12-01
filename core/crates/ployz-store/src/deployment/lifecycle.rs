@@ -704,7 +704,8 @@ pub(crate) fn cancel(
         DeploymentStatus::Superseded
         | DeploymentStatus::Applied
         | DeploymentStatus::Failed
-        | DeploymentStatus::Unknown => return Err(ended(id)),
+        | DeploymentStatus::Unknown
+        | DeploymentStatus::Unrecognized => return Err(ended(id)),
     };
     if stored.summary.live_at.is_some() {
         stored.cleanup = super::cleanup::interrupt(tx, id)?;

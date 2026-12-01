@@ -116,6 +116,11 @@ pub enum RowOp {
         kind: RowKind,
         key: String,
     },
+    /// An op from a newer daemon than this Ployz. It changes no row this reader holds,
+    /// so the fold never hands it on.
+    #[serde(other)]
+    #[ts(skip)]
+    Unrecognized,
 }
 
 /// One message of `ployz.runtime.changes.v1`.
@@ -128,6 +133,10 @@ pub enum RuntimeChange {
     Rows { ops: Vec<RowOp>, at: String },
     /// The snapshot is complete. Sent once per stream.
     Ready,
+    /// A message from a newer daemon than this Ployz, which this reader skips.
+    #[serde(other)]
+    #[ts(skip)]
+    Unrecognized,
 }
 
 /// Request for `ployz.runtime.changes.v1`. A later row kind is opt-in through a field here.
@@ -293,6 +302,7 @@ impl RuntimeView {
             RowOp::Del { kind, key } => {
                 self.slots.remove(&(*kind, key.clone()))?;
             }
+            RowOp::Unrecognized => return None,
             RowOp::Incomplete { kind, key } => {
                 let slot = self.slots.entry((*kind, key.clone())).or_default();
                 if slot.incomplete {
@@ -408,6 +418,7 @@ impl RuntimeRows {
                     .filter_map(|op| self.current.apply(op))
                     .collect())
             }
+            RuntimeChange::Unrecognized => Ok(Vec::new()),
             RuntimeChange::Ready => {
                 let mut next = self.staging.take().ok_or(RowsError::ReadyWithoutSnapshot)?;
                 if next.at.is_none() {
@@ -450,6 +461,7 @@ impl RuntimeOutbox {
             let key = match &op {
                 RowOp::Put(row) => (row.kind(), row.key()),
                 RowOp::Del { kind, key } | RowOp::Incomplete { kind, key } => (*kind, key.clone()),
+                RowOp::Unrecognized => continue,
             };
             let waiting = self.waiting.entry(key).or_default();
             match op {
@@ -458,7 +470,7 @@ impl RuntimeOutbox {
                         waiting.push(op);
                     }
                 }
-                RowOp::Put(_) | RowOp::Del { .. } => *waiting = vec![op],
+                RowOp::Put(_) | RowOp::Del { .. } | RowOp::Unrecognized => *waiting = vec![op],
             }
         }
     }
