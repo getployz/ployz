@@ -604,6 +604,7 @@ async fn preview_includes_dns_warnings() {
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }
             | DeployWarning::MovedOff { .. }
+            | DeployWarning::SlowDisk { .. }
             | DeployWarning::NotInStore { .. } => false,
         }),
         "DNS warning must match the CLI body: {:?}",

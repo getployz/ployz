@@ -830,6 +830,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
+            | DeployWarning::SlowDisk { .. }
             | DeployWarning::NotInStore { .. } => None,
         })
         .filter(|machine| !named.contains(machine.as_str()))
@@ -1365,6 +1366,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::CleanupUnconfirmed { .. }
                     | DeployWarning::MixedAfterReturn { .. }
                     | DeployWarning::MovedOff { .. }
+                    | DeployWarning::SlowDisk { .. }
                     | DeployWarning::NotInStore { .. } => None,
                 })
                 .collect::<BTreeSet<_>>();

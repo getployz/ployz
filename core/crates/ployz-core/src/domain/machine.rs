@@ -308,6 +308,110 @@ pub struct MachineRuntime {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub storage: Option<StorageReading>,
+    /// This Machine's own timing of a synced write, republished only when it moves past
+    /// [`DiskSyncReading::republishes`]. Live, never persisted. Absent before the
+    /// Machine's first reading, from older daemons, and when an older entry relays the
+    /// row, so absence claims nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub disk_sync: Option<DiskSyncReading>,
+}
+
+/// How long one synced 4 KiB write to a file in a Machine's data directory took: the
+/// median of the Machine's last few timings, and when it published it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct DiskSyncReading {
+    pub write_micros: u32,
+    pub observed_at_unix_seconds: u64,
+}
+
+impl DiskSyncReading {
+    /// A reading at or below this is never slow, however fast the rest of the Cluster is.
+    const SLOW_FLOOR_MICROS: u32 = 10_000;
+    /// How many times the Cluster's median a reading must exceed to be slow.
+    const SLOW_FACTOR: u32 = 10;
+    /// Timings that move a published reading less than this stay unpublished: each
+    /// Machine row change wakes every Server's Machine view.
+    const DRIFT_FLOOR_MICROS: u32 = 1_000;
+    /// A changed median is published once its reading is this old, whatever the drift.
+    const STALE_AFTER_SECONDS: u64 = 600;
+
+    /// Whether a new median of `write_micros`, taken at `now_unix_seconds`, differs from
+    /// this published reading enough to publish: by at least 1 ms, and to at least twice
+    /// or at most half of it, or by any amount once this reading is ten minutes old, so a
+    /// small move across the slow line still shows.
+    #[must_use]
+    pub fn republishes(&self, write_micros: u32, now_unix_seconds: u64) -> bool {
+        let (low, high) = if write_micros < self.write_micros {
+            (write_micros, self.write_micros)
+        } else {
+            (self.write_micros, write_micros)
+        };
+        if high == low {
+            return false;
+        }
+        (high - low >= Self::DRIFT_FLOOR_MICROS && high >= low.saturating_mul(2))
+            || now_unix_seconds.saturating_sub(self.observed_at_unix_seconds)
+                >= Self::STALE_AFTER_SECONDS
+    }
+
+    /// Whether this reading is a slow disk next to `median_micros`, the median of the
+    /// readings beside it: above 10 ms and more than ten times that median. When most
+    /// Machines are slow, the median is too, so none stands out.
+    #[must_use]
+    pub fn slow_next_to(&self, median_micros: u32) -> bool {
+        self.write_micros > Self::SLOW_FLOOR_MICROS
+            && self.write_micros > median_micros.saturating_mul(Self::SLOW_FACTOR)
+    }
+}
+
+/// The lower middle of `micros`, so that of two readings the slower can stand out.
+/// `None` when there are none.
+#[must_use]
+pub fn median_micros(micros: impl IntoIterator<Item = u32>) -> Option<u32> {
+    let mut sorted = micros.into_iter().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    sorted.get(sorted.len().checked_sub(1)? / 2).copied()
+}
+
+/// `micros` as a person reads a write time: tenths of a millisecond below 10 ms.
+#[must_use]
+pub fn sync_millis(micros: u32) -> String {
+    if micros < 10_000 {
+        format!("{:.1} ms", f64::from(micros) / 1000.0)
+    } else {
+        format!("{} ms", micros / 1000)
+    }
+}
+
+/// The Machines whose disks are slow next to the others in `machines`, with each one's
+/// reading, and the median of every reading among them. Empty when none is slow or no
+/// Machine published a reading.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlowDisks {
+    pub median_micros: u32,
+    pub machines: BTreeMap<MachineId, DiskSyncReading>,
+}
+
+impl SlowDisks {
+    #[must_use]
+    pub fn of<'a>(machines: impl IntoIterator<Item = &'a MachineObservation>) -> Self {
+        let readings = machines
+            .into_iter()
+            .filter_map(|observed| Some((observed.machine.id, observed.machine.runtime.disk_sync?)))
+            .collect::<Vec<_>>();
+        let Some(median) = median_micros(readings.iter().map(|(_, reading)| reading.write_micros))
+        else {
+            return Self::default();
+        };
+        Self {
+            median_micros: median,
+            machines: readings
+                .into_iter()
+                .filter(|(_, reading)| reading.slow_next_to(median))
+                .collect(),
+        }
+    }
 }
 
 /// One storage reading a Machine took of itself, and when.

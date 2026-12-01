@@ -79,6 +79,7 @@ pub(crate) struct RuntimeOverlay {
     pub(crate) running_builds: u32,
     pub(crate) pool_committable_bytes: Option<u64>,
     pub(crate) storage: Option<ployz_core::StorageReading>,
+    pub(crate) disk_sync: Option<ployz_core::DiskSyncReading>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -266,6 +267,7 @@ pub(crate) fn publishable_machine(
             machine.runtime.running_builds = overlay.running_builds;
             machine.runtime.pool_committable_bytes = overlay.pool_committable_bytes;
             machine.runtime.storage = overlay.storage;
+            machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
