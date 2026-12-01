@@ -69,8 +69,9 @@ pub fn install() {
             clippy::disallowed_methods,
             reason = "the SDK host's container log, which keeps only the fields named above"
         )]
-        let subscriber =
-            tracing_subscriber::registry().with(lines(std::io::stderr, filter(directives)));
+        let subscriber = tracing_subscriber::registry()
+            .with(lines(std::io::stderr, filter(directives)))
+            .with(crate::trace::layer("ployz-cloud"));
         // A host's own subscriber wins.
         let _ = tracing::subscriber::set_global_default(subscriber);
     });
