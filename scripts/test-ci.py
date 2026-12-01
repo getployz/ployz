@@ -31,6 +31,7 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
             (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
             (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
+            (["core/crates/ployz-core/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
             (["minter/src/routes.ts"], {"contracts", "minter"}),
             (["minter/pnpm-lock.yaml"], {"contracts", "minter"}),
             (["dashboard/uptime/src/main.rs"], {"contracts", "uptime"}),
@@ -185,25 +186,37 @@ class CiTest(unittest.TestCase):
             git("init", "--quiet")
             manifest = root / "core/Cargo.toml"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text("[workspace]\n")
+            manifest.write_text("[workspace]\nmembers = [\"crates/ployzd\"]\n")
+            daemon = root / "core/crates/ployzd/src/main.rs"
+            daemon.parent.mkdir(parents=True)
+            daemon.write_text("fn main() {}\n")
+            (root / "core/crates/ployzd/Cargo.toml").write_text("[package]\nname = \"ployzd\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
             git("add", ".")
             git("commit", "--quiet", "-m", "base")
             base = git("rev-parse", "HEAD")
-            manifest.write_text("[workspace]\nresolver = \"3\"\n")
+            daemon.write_text("fn main() {}\n// changed\n")
+            git("commit", "--quiet", "-am", "daemon")
+            manifest.write_text("[workspace]\nmembers = [\"crates/ployzd\"]\nresolver = \"3\"\n")
             git("commit", "--quiet", "-am", "bump")
             env = {key: value for key, value in os.environ.items() if key not in {"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"}}
-            outputs = {}
-            for event in ["pull_request", "merge_group"]:
-                written = root / f"{event}.out"
-                subprocess.check_output([sys.executable, str(SCRIPT), "select", base], cwd=root, env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(written)}, text=True)
-                outputs[event] = written.read_text()
-            self.assertEqual(outputs["pull_request"], outputs["merge_group"])
-            self.assertNotIn("release-contracts", outputs["merge_group"])
+            # The daemon-only change leaves Postgres out of both, which the queue once reran whatever changed.
+            for head, postgres in [("HEAD~", "false"), ("HEAD", "true")]:
+                outputs = {}
+                for event in ["pull_request", "merge_group"]:
+                    written = root / f"{event}.out"
+                    subprocess.check_output([sys.executable, str(SCRIPT), "select", base, head], cwd=root, env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(written)}, text=True)
+                    outputs[event] = written.read_text()
+                    written.unlink()
+                with self.subTest(head=head):
+                    self.assertEqual(outputs["pull_request"], outputs["merge_group"])
+                    self.assertIn(f"postgres={postgres}", outputs["merge_group"])
+                    self.assertNotIn("release-contracts", outputs["merge_group"])
             # Main's run makes the release builds the Cargo change skipped, and a push of unknown before makes every one.
             landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", base], cwd=root, env=env, text=True))
             self.assertIn("release-contracts", landed)
-            landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", "0" * 40], cwd=root, env=env, text=True))
-            self.assertEqual(set(landed), ci["AFTER_MERGE"])
+            for unknown in ["0" * 40, "1" * 40]:
+                landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", unknown], cwd=root, env=env, text=True))
+                self.assertEqual(set(landed), ci["AFTER_MERGE"])
 
     def test_required_missing_failed_or_cancelled_checks_do_not_pass(self):
         selected = ["contracts", "rust-lint", "rust-tests"]

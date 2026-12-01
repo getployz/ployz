@@ -81,7 +81,7 @@ jobs:
           [ -n "$entry" ] || exit 0
           for status in queued in_progress; do
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&status=$status&per_page=100" \
-              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.head_branch | startswith(\"$entry-\"))) | .id"
+              --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER and (.head_branch | startswith(\"$entry-\"))) | .id"
           done | while read -r run; do
             echo "cancelling run $run, an older run of $entry"
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" || true

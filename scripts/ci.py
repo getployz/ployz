@@ -58,13 +58,11 @@ MODEL_INPUTS = (
     "core/crates/ployz-core/src/domain/issuance", "core/crates/ployz-core/src/domain/certificate_policy",
     "core/crates/ployz-core/src/machine_layout", "core/crates/ployz-core/src/host_config", "core/crates/ployz-core/src/config",
     "core/crates/ployz-core/src/authority",
-    # Re-exported at the crate root: plan, admit_plain_mount, shrink_floor, compare_specs, ServiceVolumeGraph::parse
-    # and the rest that test_model_inputs_cover_what_the_models_call finds.
+    # Re-exported at the crate root and called by the models: plan, admit_plain_mount, shrink_floor, and the
+    # domain types whose methods they call, such as compare_specs, ServiceVolumeGraph::parse and CopyRotation::edge.
     "core/crates/ployz-core/src/volume_copy.rs", "core/crates/ployz-core/src/volume_switch.rs",
-    "core/crates/ployz-core/src/volume_size.rs", "core/crates/ployz-core/src/domain/spec",
-    "core/crates/ployz-core/src/domain/service_graph.rs", "core/crates/ployz-core/src/domain/volume.rs",
-    "core/crates/ployz-core/src/domain/device.rs", "core/crates/ployz-core/src/storage_capacity.rs",
-    "core/crates/ployz-core/src/labels.rs", "core/crates/ployz-core/src/domain/machine.rs",
+    "core/crates/ployz-core/src/volume_size.rs", "core/crates/ployz-core/src/domain/",
+    "core/crates/ployz-core/src/storage_capacity.rs", "core/crates/ployz-core/src/labels.rs",
 )
 
 
@@ -216,7 +214,8 @@ def main():
     args = parser.parse_args()
     if args.command == "after-merge":
         # A push whose before is unknown (a new branch, or a force push) gets every after-merge check.
-        known = args.base and set(args.base) != {"0"}
+        known = args.base and set(args.base) != {"0"} and subprocess.run(
+            ["git", "cat-file", "-e", f"{args.base}^{{commit}}"], stderr=subprocess.DEVNULL).returncode == 0
         selected = after_merge(changed_paths(args.base, args.head)) if known else AFTER_MERGE
         output = json.dumps(sorted(selected))
         print(output)
