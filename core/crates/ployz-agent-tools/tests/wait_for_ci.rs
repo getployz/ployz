@@ -70,6 +70,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
 fn ok(result: ToolResult) -> Value {
     match result {
         ToolResult::Ok(value) => value,
+        ToolResult::Held(held) => panic!("held: {held:?}"),
         ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
     }
 }
@@ -77,6 +78,7 @@ fn ok(result: ToolResult) -> Value {
 fn refused(result: ToolResult) -> Refusal {
     match result {
         ToolResult::Ok(value) => panic!("not refused: {value}"),
+        ToolResult::Held(held) => panic!("held: {held:?}"),
         ToolResult::Refused(refusal) => *refusal,
     }
 }

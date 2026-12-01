@@ -11,10 +11,10 @@ use std::time::Duration;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, INSTRUCTIONS, LabelChange,
-    MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step, StoreAt,
-    Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example, lint,
-    resume, start,
+    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn, INSTRUCTIONS,
+    LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step,
+    StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example,
+    lint, resume, start,
 };
 use ployz_core::{
     BuildConcurrencyUpdate, DeployOutcome, DeployPreview, MachineLogService, ServiceName,
@@ -90,6 +90,7 @@ impl Run {
     fn ok(self) -> Value {
         match self.result {
             ToolResult::Ok(value) => value,
+            ToolResult::Held(held) => panic!("held: {held:?}"),
             ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
         }
     }
@@ -97,6 +98,15 @@ impl Run {
     fn refused(self) -> Refusal {
         match self.result {
             ToolResult::Refused(refusal) => *refusal,
+            ToolResult::Held(held) => panic!("held: {held:?}"),
+            ToolResult::Ok(value) => panic!("answered: {value}"),
+        }
+    }
+
+    fn held(self) -> Held {
+        match self.result {
+            ToolResult::Held(held) => *held,
+            ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
             ToolResult::Ok(value) => panic!("answered: {value}"),
         }
     }
@@ -339,7 +349,10 @@ fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
 
 #[test]
 fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
-    let refusal = drive(
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
         &shop(),
         in_org(),
         "github_connect",
@@ -347,7 +360,13 @@ fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
         "call-1",
         &mut unclaimed,
     )
-    .refused();
+    .held();
+    assert_eq!(
+        on,
+        HeldOn::Claim {
+            url: "https://ployz.app/claim/abc".into()
+        }
+    );
     assert_eq!(refusal.code.as_str(), "claim_required");
     assert_eq!(
         refusal.fix(),
@@ -1732,6 +1751,79 @@ fn a_lost_reply_retries_with_the_key_that_names_the_same_attempt() {
             "{tool}: the retry is the same attempt"
         );
     }
+}
+
+#[test]
+fn an_act_cloud_holds_for_a_person_waits_on_its_proposal_and_is_never_retried() {
+    let store = shop();
+    let mut acts = 0;
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(_) => {
+            acts += 1;
+            Err(rpc_error(
+                "conflict",
+                json!({ "proposal_id": "p-1", "status": "presented", "url": "https://ployz.dev/cloud/acme/approve/p-1" }),
+            ))
+        }
+    };
+
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
+        &store,
+        in_org(),
+        "server_drain",
+        json!({ "server": "web-2" }),
+        "act-1",
+        &mut cloud,
+    )
+    .held();
+
+    assert_eq!(
+        on,
+        HeldOn::Proposal {
+            proposal_id: "p-1".into(),
+            url: "https://ployz.dev/cloud/acme/approve/p-1".into()
+        }
+    );
+    assert_eq!(acts, 1);
+    assert_eq!(refusal.writes, Writes::None);
+    let shown = json!(refusal);
+    assert!(shown.get("retry").is_none(), "{shown}");
+    assert_eq!(shown["details"]["proposal_id"], "p-1");
+    assert_eq!(
+        shown["details"]["url"],
+        "https://ployz.dev/cloud/acme/approve/p-1"
+    );
+}
+
+#[test]
+fn an_act_whose_proposal_was_already_decided_is_not_held() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(_) => Err(rpc_error(
+            "conflict",
+            json!({ "proposal_id": "p-1", "status": "approved", "url": "https://ployz.dev/cloud/acme/approve/p-1" }),
+        )),
+    };
+
+    let refusal = drive(
+        &store,
+        in_org(),
+        "server_drain",
+        json!({ "server": "web-2" }),
+        "act-1",
+        &mut cloud,
+    )
+    .refused();
+
+    assert_eq!(refusal.details["status"], "approved");
+    assert!(json!(refusal).get("retry").is_none(), "{refusal:?}");
 }
 
 #[test]
@@ -4272,6 +4364,7 @@ fn absence_explained(result: &ToolResult) -> Option<String> {
         ToolResult::Refused(refusal) => (refusal.code == RpcErrorCode::NotFound
             && !refusal.message.is_empty())
         .then(|| refusal.message.clone()),
+        ToolResult::Held(_) => None,
         ToolResult::Ok(value) => {
             let note = value["note"].as_str().filter(|note| !note.is_empty());
             let notes = value["notes"].as_array().and_then(|notes| notes.first());

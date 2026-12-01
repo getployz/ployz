@@ -177,7 +177,6 @@ pub enum MismatchField {
     RuleSource,
     /// The digest a registry answered for the image a registry rule's Container names.
     RegistryDigest,
-    PendingJoinCapacity,
     BootstrapPeers,
     FirstKey,
     JoinRestrictions,
@@ -277,7 +276,6 @@ impl MismatchField {
             Self::Repository => "a repository",
             Self::RuleSource => "a rule source",
             Self::RegistryDigest => "a registry digest",
-            Self::PendingJoinCapacity => "pending join capacity",
             Self::BootstrapPeers => "bootstrap peers",
             Self::FirstKey => "the joiner's First Key",
             Self::JoinRestrictions => "join restrictions",
@@ -393,7 +391,6 @@ impl MismatchField {
             | Self::Repository
             | Self::RegistryDigest
             | Self::RuleSource
-            | Self::PendingJoinCapacity
             | Self::BootstrapPeers
             | Self::FirstKey
             | Self::JoinRestrictions
@@ -511,7 +508,6 @@ impl MismatchField {
             | Self::StartTime
             | Self::Namespace
             | Self::Branch
-            | Self::PendingJoinCapacity
             | Self::BootstrapPeers
             | Self::FirstKey
             | Self::JoinRestrictions

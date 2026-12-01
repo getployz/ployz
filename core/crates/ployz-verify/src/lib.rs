@@ -37,6 +37,8 @@ mod first_placement;
 #[cfg(test)]
 mod harness;
 #[cfg(test)]
+mod join_consumption;
+#[cfg(test)]
 mod machine_order;
 #[cfg(test)]
 mod member_removal;

@@ -43,6 +43,7 @@ export const session = pgTable(
     activeOrganizationSlug: text("active_organization_slug"),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
+    deviceCode: text("device_code"),
   },
   (table) => [
     unique().on(table.token),

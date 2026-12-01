@@ -889,6 +889,7 @@ impl Server {
 fn rendered(result: ToolResult) -> CallToolResult {
     match result {
         ToolResult::Ok(value) => CallToolResult::structured(value),
+        ToolResult::Held(held) => CallToolResult::structured_error(json!(held.fallback)),
         ToolResult::Refused(refusal) => CallToolResult::structured_error(json!(refusal)),
     }
 }

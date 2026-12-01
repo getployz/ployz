@@ -264,6 +264,19 @@ approve one on the server itself, it refuses deploys and the other changes that
 `ployz server add --standalone root@HOST` approves this computer's device on the new server for
 you. Servers you add later trust the same devices and passkeys as the server that admits them.
 
+When `ployz server add USER@HOST` starts a new cluster through Ployz Cloud, it lists your passkeys
+and asks whether the cluster trusts them too, defaulting to yes. Your device signs that approval
+once the server trusts it, and every server you add later trusts the same passkeys. With
+`--json`, or when nothing can answer, such as a coding agent or CI, it stops before enrolling
+anything and lists each passkey with its code. Choose with one of these flags:
+
+- `--trust-passkey CODE` trusts that passkey. Repeat it for more.
+- `--no-passkeys` starts the cluster without them. Approve one later with
+  `ployz device approve CODE`; see [Add a passkey](manage-servers.md#add-a-passkey).
+
+`ployz key add pk1_…` acts on the server it runs on. It refuses `--connect`, and on a computer
+that isn't a server it prints the `ployz device approve` command instead.
+
 ## Add a server from the dashboard
 
 Each install line adds one server. Before your first server, the **Servers** page shows the card

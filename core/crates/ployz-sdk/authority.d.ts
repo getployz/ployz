@@ -225,3 +225,6 @@ export function deviceCode(key: string): string;
 
 /** The code a person reads for a passkey's public key, by the same rule as a Device's. Throws an Error for a bad key. */
 export function passkeyCode(key: PasskeyPublicKey): string;
+
+/** The full code a person compares for a passkey's public key, as `ployz device approve` takes it. Throws an Error for a bad key. */
+export function passkeyCheckCode(key: PasskeyPublicKey): string;
