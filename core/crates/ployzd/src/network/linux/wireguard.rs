@@ -359,13 +359,19 @@ pub(super) fn rebuild_selections(
         .map(|peer| peer.machine_id)
         .collect::<BTreeSet<_>>();
     seed_retained_selections(&planned, &mut previous, installed, now);
-    let (peers, _) = attach_peer_selections(planned, previous, persisted, now);
+    let peers = attach_peer_selections(planned, previous, persisted, now);
     let roamed_while_away = peers
         .iter()
         .filter(|peer| !carried.contains(&peer.machine_id))
         .filter_map(|peer| {
-            let endpoint = SelectedEndpoint(installed.get(&Key::new(peer.public_key.0))?.endpoint?);
-            (peer.selected() == Some(endpoint)
+            let device = installed.get(&Key::new(peer.public_key.0))?;
+            let endpoint = SelectedEndpoint(device.endpoint?);
+            let tried = persisted.contains_key(&peer.machine_id)
+                || device
+                    .last_handshake
+                    .is_some_and(|handshake| handshake > SystemTime::UNIX_EPOCH);
+            (tried
+                && peer.selected() == Some(endpoint)
                 && persisted.get(&peer.machine_id) != Some(&endpoint))
             .then_some((peer.machine_id, endpoint))
         })

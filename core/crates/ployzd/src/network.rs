@@ -232,35 +232,24 @@ fn attach_peer_selections(
     previous: Vec<MeshPeer>,
     persisted: &BTreeMap<MachineId, SelectedEndpoint>,
     now: SystemTime,
-) -> (Vec<MeshPeer>, Vec<(MachineId, SelectedEndpoint)>) {
+) -> Vec<MeshPeer> {
     let mut previous = previous
         .into_iter()
         .map(|peer| (peer.machine_id, peer.selection))
         .collect::<BTreeMap<_, _>>();
-    let mut newly_selected = Vec::new();
-    let peers = planned
+    planned
         .into_iter()
         .map(|mut peer| {
             let persisted = persisted.get(&peer.machine_id).copied();
             if let Some(mut selection) = previous.remove(&peer.machine_id) {
-                if let Some(endpoint) =
-                    selection.replace_candidates(&peer.selection.candidates, persisted, now)
-                {
-                    newly_selected.push((peer.machine_id, endpoint));
-                }
+                selection.replace_candidates(&peer.selection.candidates, persisted, now);
                 peer.selection = selection;
             } else {
                 peer.selection.bind(persisted, now);
-                if persisted.is_none()
-                    && let Some(endpoint) = peer.selection.selected()
-                {
-                    newly_selected.push((peer.machine_id, endpoint));
-                }
             }
             peer
         })
-        .collect();
-    (peers, newly_selected)
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -331,13 +320,11 @@ impl EndpointSelection {
         candidates: &[AdvertisedEndpoint],
         fallback: Option<SelectedEndpoint>,
         now: SystemTime,
-    ) -> Option<SelectedEndpoint> {
+    ) {
         self.candidates = candidates.to_vec();
         if self.state == EndpointState::Unselected {
             self.state = initial_endpoint_state(candidates, fallback, now);
-            return self.selected();
         }
-        None
     }
 
     #[must_use]
@@ -592,20 +579,16 @@ mod tests {
         let machines = [observer.clone(), silent.clone()];
         let planned = peers_for(&observer.id, &machines);
 
-        let (started, start_persist) =
-            attach_peer_selections(planned, Vec::new(), &BTreeMap::new(), now);
+        let started = attach_peer_selections(planned, Vec::new(), &BTreeMap::new(), now);
         let started_peer = started.first().expect("start keeps the Unselected peer");
         assert_eq!(started_peer.machine_id, silent.id);
         assert_eq!(started_peer.selected(), None);
-        assert!(start_persist.is_empty());
 
         let planned = peers_for(&observer.id, &machines);
-        let (rebuilt, rebuild_persist) =
-            attach_peer_selections(planned, started, &BTreeMap::new(), now);
+        let rebuilt = attach_peer_selections(planned, started, &BTreeMap::new(), now);
         let rebuilt_peer = rebuilt.first().expect("rebuild keeps the Unselected peer");
         assert_eq!(rebuilt_peer.machine_id, silent.id);
         assert_eq!(rebuilt_peer.selected(), None);
-        assert!(rebuild_persist.is_empty());
     }
 
     #[test]
@@ -613,7 +596,7 @@ mod tests {
         let start = SystemTime::UNIX_EPOCH;
         let observer = machine(1, vec![endpoint(1)]);
         let stale = machine(2, vec![endpoint(2), endpoint(3)]);
-        let (mut peers, _) = attach_peer_selections(
+        let mut peers = attach_peer_selections(
             peers_for(&observer.id, &[observer.clone(), stale.clone()]),
             Vec::new(),
             &BTreeMap::new(),
@@ -624,13 +607,12 @@ mod tests {
         assert_eq!(chosen.selected(), Some(seed));
 
         let refreshed = start + PEER_DOWN_INTERVAL * 2;
-        let (mut peers, persist) = attach_peer_selections(
+        let mut peers = attach_peer_selections(
             peers_for(&observer.id, &[observer.clone(), stale]),
             peers,
             &BTreeMap::new(),
             refreshed,
         );
-        assert!(persist.is_empty());
         let peer = peers.first_mut().unwrap();
         assert_eq!(
             peer.selected(),
@@ -695,7 +677,7 @@ mod tests {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let observer = machine(1, vec![endpoint(1)]);
         let joiner = machine(2, vec![endpoint(2), endpoint(3)]);
-        let (mut peers, _) = attach_peer_selections(
+        let mut peers = attach_peer_selections(
             peers_for(&observer.id, &[observer.clone(), joiner.clone()]),
             Vec::new(),
             &BTreeMap::new(),
@@ -751,7 +733,7 @@ mod tests {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let observer = machine(1, vec![endpoint(1)]);
         let peer_machine = machine(2, vec![endpoint(2)]);
-        let (mut peers, _) = attach_peer_selections(
+        let mut peers = attach_peer_selections(
             peers_for(&observer.id, &[observer.clone(), peer_machine.clone()]),
             Vec::new(),
             &BTreeMap::new(),
@@ -798,7 +780,7 @@ mod tests {
     fn an_operator_endpoint_for_an_unknown_peer_is_refused() {
         let now = SystemTime::UNIX_EPOCH;
         let observer = machine(1, vec![endpoint(1)]);
-        let (mut peers, _) = attach_peer_selections(
+        let mut peers = attach_peer_selections(
             peers_for(&observer.id, std::slice::from_ref(&observer)),
             Vec::new(),
             &BTreeMap::new(),
@@ -817,11 +799,11 @@ mod tests {
         let observer = machine(1, vec![endpoint(1)]);
         let silent = machine(2, vec![]);
         let planned = peers_for(&observer.id, &[observer.clone(), silent]);
-        let (started, _) = attach_peer_selections(planned, Vec::new(), &BTreeMap::new(), now);
+        let started = attach_peer_selections(planned, Vec::new(), &BTreeMap::new(), now);
         let speaking = machine(2, vec![endpoint(2)]);
         let speaking_id = speaking.id;
         let planned = peers_for(&observer.id, &[observer.clone(), speaking]);
-        let (rebuilt, persist) = attach_peer_selections(planned, started, &BTreeMap::new(), now);
+        let rebuilt = attach_peer_selections(planned, started, &BTreeMap::new(), now);
         assert_eq!(
             rebuilt
                 .first()
@@ -829,9 +811,6 @@ mod tests {
                 .selected(),
             Some(SelectedEndpoint(endpoint(2).0))
         );
-        assert_eq!(
-            persist,
-            vec![(speaking_id, SelectedEndpoint(endpoint(2).0))]
-        );
+        assert_eq!(rebuilt.first().unwrap().machine_id, speaking_id);
     }
 }

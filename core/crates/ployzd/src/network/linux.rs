@@ -79,7 +79,7 @@ impl NetworkPlane {
             wireguard.create_interface()?;
         }
         let now = SystemTime::now();
-        let (peers, _) = attach_peer_selections(
+        let peers = attach_peer_selections(
             peers_for(&machine.id, &bootstrap),
             Vec::new(),
             &record.selected_endpoints,

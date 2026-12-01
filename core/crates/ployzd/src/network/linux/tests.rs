@@ -270,7 +270,7 @@ fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
                 snapshot_peers(&observer.id, &snapshot, &bootstrap, joining, true).unwrap();
             let mut previous = Vec::new();
             seed_retained_selections(&planned, &mut previous, &installed, now);
-            let (mut planned, _) = attach_peer_selections(planned, previous, &saved, now);
+            let mut planned = attach_peer_selections(planned, previous, &saved, now);
             let peer = planned.first_mut().unwrap();
             assert_eq!(peer.selected(), Some(selected));
             assert_eq!(peer.selection.status(now, Some(now)), PeerStatus::Up);
@@ -399,14 +399,13 @@ fn device_holding(peers: &[MeshPeer]) -> HashMap<Key, Peer> {
         .collect()
 }
 
-#[tokio::test]
-async fn join_snapshots_before_any_handshake_write_the_record_zero_times() {
-    let memory = Memory::new();
+#[test]
+fn join_snapshots_and_a_restart_before_any_handshake_keep_no_endpoint() {
     let observer = machine(100, WireGuardPublicKey([100; 32]));
     let joined = (1..=20)
         .map(|seed| machine(seed, WireGuardPublicKey([seed; 32])))
         .collect::<Vec<_>>();
-    let persisted = memory.local.record().selected_endpoints.clone();
+    let persisted = std::collections::BTreeMap::new();
     let now = SystemTime::UNIX_EPOCH;
 
     let (first, roamed) = rebuild_selections(
@@ -417,34 +416,43 @@ async fn join_snapshots_before_any_handshake_write_the_record_zero_times() {
         now,
     );
     assert!(roamed.is_empty());
-    let device = device_holding(&first);
     let (second, roamed) = rebuild_selections(
         peers_for(&observer.id, &joined),
-        first,
-        &device,
+        first.clone(),
+        &device_holding(&first),
         &persisted,
         now,
     );
     assert!(roamed.is_empty());
     assert!(second.iter().all(|peer| peer.selected().is_some()));
 
-    assert_eq!(memory.settled_writes().await, 0);
+    let (restarted, roamed) = rebuild_selections(
+        peers_for(&observer.id, &joined),
+        Vec::new(),
+        &device_holding(&second),
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    assert_eq!(
+        restarted.iter().map(MeshPeer::selected).collect::<Vec<_>>(),
+        second.iter().map(MeshPeer::selected).collect::<Vec<_>>()
+    );
 }
 
 #[test]
-fn a_restart_keeps_an_endpoint_the_device_roamed_to_while_away() {
+fn a_restart_keeps_an_endpoint_the_device_roamed_to_and_handshook_on() {
     let observer = machine(100, WireGuardPublicKey([100; 32]));
     let peer = machine(1, WireGuardPublicKey([1; 32]));
-    let planned = peers_for(&observer.id, std::slice::from_ref(&peer));
     let mut roamed = installed_peer(1);
     roamed.endpoint = Some(endpoint_at(9).0);
-    let persisted = std::collections::BTreeMap::from([(peer.id, endpoint_at(2))]);
+    roamed.last_handshake = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1000));
 
     let (_, kept) = rebuild_selections(
-        planned,
+        peers_for(&observer.id, std::slice::from_ref(&peer)),
         Vec::new(),
         &HashMap::from([(roamed.public_key.clone(), roamed)]),
-        &persisted,
+        &std::collections::BTreeMap::new(),
         SystemTime::UNIX_EPOCH,
     );
 
@@ -539,7 +547,7 @@ fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
     );
     assert!(previous.is_empty());
     let endpoint = SelectedEndpoint(SocketAddr::from(([203, 0, 113, 9], WIREGUARD_PORT)));
-    let (chosen, _) = attach_peer_selections(
+    let chosen = attach_peer_selections(
         planned.clone(),
         Vec::new(),
         &std::collections::BTreeMap::from([(peer.id, endpoint)]),
@@ -552,7 +560,7 @@ fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
         &HashMap::from([(live.public_key.clone(), live)]),
         now,
     );
-    let (planned, _) = attach_peer_selections(planned, previous, &Default::default(), now);
+    let planned = attach_peer_selections(planned, previous, &Default::default(), now);
     assert_eq!(planned.first().unwrap().selected(), Some(endpoint));
 }
 
