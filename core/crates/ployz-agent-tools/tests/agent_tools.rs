@@ -15,7 +15,7 @@ fn snapshot_path() -> PathBuf {
 }
 
 fn compact() -> Value {
-    json!({ "title": TITLE, "description": DESCRIPTION, "instructions": INSTRUCTIONS, "tools": catalog() })
+    json!({ "title": TITLE, "description": DESCRIPTION, "instructions": INSTRUCTIONS, "tools": catalog(&[]) })
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn the_catalog_matches_its_snapshot() {
 // people and check output against its schema; none of them reaches the model.
 #[test]
 fn the_catalog_fits_the_cap() {
-    let mut tools = serde_json::to_value(catalog()).unwrap();
+    let mut tools = serde_json::to_value(catalog(&[])).unwrap();
     for tool in tools.as_array_mut().unwrap() {
         let tool = tool.as_object_mut().unwrap();
         for unread in ["output_schema", "title", "idempotent", "open_world"] {
@@ -100,10 +100,10 @@ fn names_whole_word(text: &str, name: &str) -> bool {
 // Single-word names (docs, review, discard, history, deploy) are the domain's own nouns, as in "the next deploy".
 #[test]
 fn descriptions_say_what_a_tool_does_and_name_at_most_one_other() {
-    let tools = catalog();
+    let tools = catalog(&[]);
     let names: Vec<&str> = tools
         .iter()
-        .map(|tool| tool.name)
+        .map(|tool| tool.name.as_str())
         .filter(|name| name.contains('_'))
         .collect();
     let mut offences = Vec::new();
@@ -153,12 +153,13 @@ fn every_tool_refuses_an_unknown_field_and_names_the_fields_it_has() {
             organization: OrganizationId::parse("org").unwrap(),
         },
     };
-    for tool in catalog() {
+    for tool in catalog(&[]) {
         let (step, _) = start(
-            tool.name,
+            &tool.name,
             json!({ "unknown_probe": 1 }),
             &place,
             "probe-0001",
+            &[],
         );
         let Step::Done {
             result: ToolResult::Refused(refusal),
@@ -197,10 +198,10 @@ fn the_instructions_fit_what_hosts_keep() {
 
 #[test]
 fn every_tool_has_a_short_title() {
-    let offences: Vec<String> = catalog()
+    let offences: Vec<String> = catalog(&[])
         .iter()
         .filter(|tool| {
-            let title = tool.title;
+            let title = &tool.title;
             title.is_empty()
                 || title.len() > 40
                 || title.ends_with('.')
@@ -245,8 +246,8 @@ fn undescribed(schema: &Value, path: &str, found: &mut Vec<String>) {
 #[test]
 fn every_input_field_says_what_it_means() {
     let mut found = Vec::new();
-    for tool in catalog() {
-        undescribed(&tool.input_schema, tool.name, &mut found);
+    for tool in catalog(&[]) {
+        undescribed(&tool.input_schema, &tool.name, &mut found);
     }
     assert!(
         found.is_empty(),

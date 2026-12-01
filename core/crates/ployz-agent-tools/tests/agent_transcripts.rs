@@ -67,7 +67,7 @@ fn ask(store: &ConfigStore, ask: &Ask) -> Answer {
                 .read(&who(), query)
                 .map(|view| serde_json::to_value(view).unwrap()),
         ),
-        Ask::Cloud(_) => no_cloud(),
+        Ask::Cloud(_) | Ask::Command(_) => no_cloud(),
     }
 }
 
@@ -89,7 +89,7 @@ fn record_on(store: &ConfigStore, tool: &str, input: Value, store_at: StoreAt) -
         store: store_at,
     };
     let call_key = format!("call-{tool}");
-    let (mut step, mut state) = start(tool, input.clone(), &place, &call_key);
+    let (mut step, mut state) = start(tool, input.clone(), &place, &call_key, &[]);
     let mut turns = Vec::new();
     loop {
         let answers: Vec<Answer> = match &step {
@@ -101,7 +101,7 @@ fn record_on(store: &ConfigStore, tool: &str, input: Value, store_at: StoreAt) -
                         .write(&who(), command)
                         .map(|written| serde_json::to_value(written).unwrap()),
                 ),
-                Write::Act(_) => no_cloud(),
+                Write::Act(_) | Write::Command(_) => no_cloud(),
             }],
             Step::Done { .. } => {
                 turns.push(Turn {
@@ -130,6 +130,7 @@ fn replay(transcript: &Transcript) -> Vec<Step> {
         transcript.input.clone(),
         &transcript.place,
         &transcript.call_key,
+        &[],
     );
     let mut steps = Vec::new();
     for turn in &transcript.turns {
@@ -149,17 +150,17 @@ fn replay(transcript: &Transcript) -> Vec<Step> {
 fn every_transcript_replays_to_its_recorded_steps() {
     let path = snapshot_path();
     if std::env::var_os("PLOYZ_BLESS").is_some() {
-        let transcripts: Vec<Transcript> = catalog()
+        let transcripts: Vec<Transcript> = catalog(&[])
             .iter()
             .flat_map(|def| {
                 [
                     record(
-                        def.name,
+                        &def.name,
                         StoreAt::Cloud {
                             organization: OrganizationId::parse("org").unwrap(),
                         },
                     ),
-                    record(def.name, StoreAt::Local),
+                    record(&def.name, StoreAt::Local),
                 ]
             })
             .collect();
@@ -171,7 +172,7 @@ fn every_transcript_replays_to_its_recorded_steps() {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         saved.len(),
-        catalog().len() * 2,
+        catalog(&[]).len() * 2,
         "a tool was added or removed; rerun with PLOYZ_BLESS=1"
     );
     for transcript in &saved {

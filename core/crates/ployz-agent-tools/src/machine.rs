@@ -16,6 +16,7 @@ use ts_rs::TS;
 use super::ToolId;
 use super::cloud::Operation;
 use super::input::HasPlace;
+use super::published::PublishedCommand;
 use super::refusal::{Call, Refusal, ToolResult, Writes, from_store};
 use super::schema::{self, FieldPath};
 use super::step::{
@@ -74,6 +75,9 @@ pub struct State {
     call_key: String,
     rounds: Vec<Round>,
     pending: Option<Kind>,
+    /// The published command `tool` names, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    published: Option<PublishedCommand>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,8 +227,8 @@ const fn facts<T: Tool>() -> ToolFacts {
 /// What a model is told about one tool.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct ToolDef {
-    pub name: &'static str,
-    pub title: &'static str,
+    pub name: String,
+    pub title: String,
     pub description: String,
     pub input_schema: Value,
     pub output_schema: Value,
@@ -694,8 +698,8 @@ pub(crate) const fn entry<T: Tool>() -> Entry {
 
 fn def<T: Tool>() -> ToolDef {
     ToolDef {
-        name: T::NAME,
-        title: T::TITLE,
+        name: T::NAME.to_owned(),
+        title: T::TITLE.to_owned(),
         description: format!("{} {}", T::DESCRIPTION, T::GATE.sentence())
             .trim_end()
             .to_owned(),
@@ -816,17 +820,24 @@ fn unknown_tool_key<T: Tool>(error: &DecodeError, input: &Value) -> Option<Strin
             .and_then(Value::as_object)
             .is_some_and(|properties| properties.contains_key(key))
     };
-    let catalog = super::catalog();
+    let catalog = super::catalog(&[]);
     input.as_object()?.keys().find_map(|key| {
         let elsewhere = catalog.iter().any(|tool| takes(&tool.input_schema, key));
         (!takes(&own, key) && elsewhere).then(|| key.clone())
     })
 }
 
-/// Start `tool` on `input` at `place`. `call_key` is the transport's ID for this
-/// call, stable across its retries.
+/// Start `tool`, a compiled tool or one of `published`, on `input` at `place`.
+/// `call_key` is the transport's ID for this call, stable across its retries.
 #[must_use]
-pub fn start(tool: &str, input: Value, place: &Place, call_key: &str) -> (Step, State) {
+pub fn start(
+    tool: &str,
+    input: Value,
+    place: &Place,
+    call_key: &str,
+    published: &[PublishedCommand],
+) -> (Step, State) {
+    let compiled = super::TOOLS.iter().any(|entry| entry.name == tool);
     let state = State {
         tool: tool.to_owned(),
         input,
@@ -834,7 +845,20 @@ pub fn start(tool: &str, input: Value, place: &Place, call_key: &str) -> (Step, 
         call_key: call_key.to_owned(),
         rounds: Vec::new(),
         pending: None,
+        published: (!compiled)
+            .then(|| {
+                published
+                    .iter()
+                    .find(|command| command.name == tool)
+                    .cloned()
+            })
+            .flatten(),
     };
+    if !compiled && state.published.is_none() {
+        let known = super::TOOLS.iter().map(|entry| entry.name);
+        let known = known.chain(published.iter().map(|command| command.name.as_str()));
+        return unknown(state, known);
+    }
     advance(state)
 }
 
@@ -870,13 +894,21 @@ pub fn resume(mut state: State, answers: Vec<Result<Value, RpcError>>) -> (Step,
 }
 
 fn advance(mut state: State) -> (Step, State) {
+    if let Some(command) = &state.published {
+        let Some(round) = state.rounds.first() else {
+            let (step, kind) = command.step(&state.input, &state.call_key);
+            state.pending = Some(kind);
+            return (step, state);
+        };
+        let [answer] = round.answers.as_slice() else {
+            return done(state, Refusal::internal("A published command answers once"));
+        };
+        let result = command.answered(&state.input, answer.clone());
+        return (Step::Done { result }, state);
+    }
     let tools = super::TOOLS;
     let Some(entry) = tools.iter().find(|entry| entry.name == state.tool) else {
-        let known = tools.iter().map(|entry| entry.name);
-        let refusal = Refusal::not_found("There is no tool by that name")
-            .with_did_you_mean(ployz_store::did_you_mean(&state.tool, known.clone()))
-            .with_valid(known);
-        return done(state, refusal);
+        return unknown(state, tools.iter().map(|entry| entry.name));
     };
     let mut cx = Cx {
         rounds: &state.rounds,
@@ -912,6 +944,13 @@ fn advance(mut state: State) -> (Step, State) {
             )
         }
     }
+}
+
+fn unknown<'a>(state: State, known: impl Iterator<Item = &'a str> + Clone) -> (Step, State) {
+    let refusal = Refusal::not_found("There is no tool by that name")
+        .with_did_you_mean(ployz_store::did_you_mean(&state.tool, known.clone()))
+        .with_valid(known);
+    done(state, refusal)
 }
 
 fn done(state: State, refusal: Refusal) -> (Step, State) {

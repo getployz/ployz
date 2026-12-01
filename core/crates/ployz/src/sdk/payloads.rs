@@ -196,6 +196,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::EnsureContainerRequest>();
     declarations.add::<ployz_core::EnsuredContainer>();
     declarations.add::<ployz_agent_tools::ToolDef>();
+    declarations.add::<ployz_agent_tools::PublishedCommand>();
+    declarations.add::<ployz_agent_tools::CommandRun>();
     declarations.add::<ployz_agent_tools::Place>();
     declarations.add::<ployz_agent_tools::Step>();
     declarations.add::<ployz_agent_tools::Refusal>();

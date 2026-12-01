@@ -8,7 +8,7 @@ const snapshot = <T>(name: string): T =>
   JSON.parse(readFileSync(new URL(`../../../../core/crates/ployz-agent-tools/tests/snapshots/${name}`, import.meta.url), "utf8")) as T;
 
 const replay = ({ tool, input, place, call_key, turns }: Transcript): Step[] => {
-  let { step, state } = agentStart(tool, input, place, call_key);
+  let { step, state } = agentStart(tool, input, place, call_key, []);
   const steps: Step[] = [];
   for (const turn of turns) {
     steps.push(step);
@@ -20,13 +20,13 @@ const replay = ({ tool, input, place, call_key, turns }: Transcript): Step[] => 
 
 describe("agent steps over the Node SDK", () => {
   it("offers the catalog Rust snapshots", () => {
-    expect(agentTools()).toEqual(snapshot("agent_tools.json"));
+    expect(agentTools([])).toEqual(snapshot("agent_tools.json"));
   });
 
   const transcripts = snapshot<Transcript[]>("agent_transcripts.json");
 
   it("has a transcript for every tool at both places", () => {
-    expect(transcripts).toHaveLength(agentTools().tools.length * 2);
+    expect(transcripts).toHaveLength(agentTools([]).tools.length * 2);
   });
 
   it.each(transcripts.map((transcript) => [`${transcript.tool} at ${transcript.place.store}`, transcript] as const))(

@@ -9,7 +9,6 @@ mod wire;
 
 pub(crate) use graft::attach;
 pub(crate) use run::{check_scope_env, run, run_on};
-pub(crate) use wire::Ran;
 
 use std::collections::BTreeSet;
 use std::io;
@@ -431,8 +430,8 @@ impl Published {
     }
 
     fn from_wire(manifest: wire::Manifest) -> Self {
-        let compiled: BTreeSet<&str> = ployz_agent_tools::catalog()
-            .iter()
+        let compiled: BTreeSet<String> = ployz_agent_tools::catalog(&[])
+            .into_iter()
             .map(|def| def.name)
             .collect();
         let mut seen = BTreeSet::new();
@@ -466,6 +465,22 @@ impl PublishedCommand {
 
     pub(crate) fn removes(&self) -> bool {
         matches!(self.effect, Effect::Write { removes: true, .. })
+    }
+
+    /// The command as the agent tools' catalog lists and runs it.
+    pub(crate) fn tool(&self) -> ployz_agent_tools::PublishedCommand {
+        ployz_agent_tools::PublishedCommand {
+            name: self.name.clone(),
+            title: self.title.clone(),
+            about: self.about.clone(),
+            input: self.input.clone(),
+            output: self.output.clone(),
+            writes: self.effect != Effect::Read,
+            asks: self.asks(),
+            removes: self.removes(),
+            idempotent: self.idempotent,
+            open_world: self.open_world,
+        }
     }
 
     fn from_wire(entry: wire::Entry) -> Option<Self> {
