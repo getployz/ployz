@@ -112,17 +112,38 @@ pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> Str
     format!("{}@{id}", ployz_core::image_repository(image))
 }
 
-/// Make `image` present as `policy` asks, pulling with `auth` for a private image.
+/// Make an image the daemon runs for itself present as `policy` asks, pulling with `auth`
+/// for a private image. One of Ployz's own images, pulled with no login on a Server with no
+/// IPv4 route, comes through ployz.sh: see [`over_ipv6`].
 pub(crate) async fn prepare_image(
     docker: &Docker,
     image: &str,
     policy: PullPolicy,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    if pulls(docker, image, policy).await? {
-        pull_image(docker, image, auth).await?;
+    if !pulls(docker, image, policy).await? {
+        return Ok(());
     }
-    Ok(())
+    let route = auth
+        .is_none()
+        .then(|| over_ipv6(image, crate::network::has_ipv4_route))
+        .flatten();
+    let Some((through, repo, tag)) = route else {
+        return pull_image(docker, image, auth).await;
+    };
+    pull_image(docker, &through, None).await?;
+    // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
+    // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
+    // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
+    docker
+        .tag_image(
+            &pulled_name(&through),
+            Some(bollard::query_parameters::TagImageOptions {
+                repo: Some(repo.to_owned()),
+                tag: Some(tag),
+            }),
+        )
+        .await
 }
 
 /// Make `image` present as `policy` asks, and present `credential` only to a pull that
@@ -178,17 +199,41 @@ async fn pulls(docker: &Docker, image: &str, policy: PullPolicy) -> Result<bool,
     }
 }
 
-/// Pull `image` from its registry. A reference that names a digest is pulled by the digest
-/// alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
+/// ghcr.io has no IPv6 address, so on a Server with no IPv4 route the images this daemon
+/// pins from it are pulled from ployz.sh, which passes exactly these through over IPv6 and
+/// keeps no copy; Docker still checks each against its pinned digest. Every other image, and
+/// every image on a Server with an IPv4 route, comes straight from its registry. Returns the
+/// ployz.sh reference, and the repository and the tag only this pin uses that it's kept under.
+/// A workload naming the same pin still pulls direct: only the daemon's own starts route here.
+fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, &str, String)> {
+    const PINNED: [&str; 3] = [
+        crate::corrosion::IMAGE,
+        crate::images::COLLECTOR.as_str(),
+        crate::docker::UNREGISTRY_IMAGE.as_str(),
+    ];
+    let path = image
+        .strip_prefix("ghcr.io/")
+        .filter(|_| PINNED.contains(&image))?;
+    let hex = ployz_core::ImageRef::new(image)
+        .digest?
+        .strip_prefix("sha256:")?;
+    (!ipv4_route()).then(|| {
+        (
+            format!("ployz.sh/{path}"),
+            ployz_core::image_repository(image),
+            format!("ployz-pin-{hex}"),
+        )
+    })
+}
+
+/// Pull `image` from the registry it names. A reference that names a digest is pulled by
+/// the digest alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
 async fn pull_image(
     docker: &Docker,
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    let image = match ployz_core::ImageRef::new(image).digest {
-        Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
-        None => tagged(image),
-    };
+    let image = pulled_name(image);
     let pull = docker
         .create_image(
             Some(
@@ -205,6 +250,14 @@ async fn pull_image(
         )
         .try_for_each(|_| async { Ok(()) });
     crate::trace::docker("pull", pull).await
+}
+
+/// The name a pull of `image` writes: `repo@sha256:…` for a digest, else the tag.
+fn pulled_name(image: &str) -> String {
+    match ployz_core::ImageRef::new(image).digest {
+        Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
+        None => tagged(image),
+    }
 }
 
 /// `image`, a reference with no digest, naming `latest` when it names no tag: Docker pulls
@@ -512,6 +565,31 @@ pub(crate) fn is_not_found(error: &Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_ployz_images_on_a_server_with_no_ipv4_route_come_through_ployz_sh() {
+        let corrosion = crate::corrosion::IMAGE;
+        let (through, repo, tag) = over_ipv6(corrosion, || false).unwrap();
+        assert_eq!(
+            through,
+            format!("ployz.sh/{}", corrosion.strip_prefix("ghcr.io/").unwrap())
+        );
+        assert_eq!(repo, "ghcr.io/getployz/corrosion");
+        assert!(
+            corrosion.ends_with(tag.strip_prefix("ployz-pin-").unwrap()),
+            "{tag}"
+        );
+        assert_eq!(ployz_core::retained_digest(&format!("{repo}:{tag}")), None);
+        assert!(over_ipv6(crate::docker::UNREGISTRY_IMAGE.as_str(), || false).is_some());
+        assert!(over_ipv6(crate::images::COLLECTOR.as_str(), || false).is_some());
+
+        assert_eq!(over_ipv6(corrosion, || true), None);
+        let theirs = format!("ghcr.io/acme/api:1@sha256:{}", "a".repeat(64));
+        assert_eq!(
+            over_ipv6(&theirs, || panic!("no route check for their image")),
+            None
+        );
+    }
     use std::sync::{Arc, Mutex};
 
     use axum::{Router, http::StatusCode};

@@ -24,8 +24,8 @@ mod path;
 mod preview_fence;
 
 pub use crate::docker::TUNNEL_NETWORK_NAME;
-pub(crate) use endpoints::interface_addresses;
 pub use endpoints::{DiscoveredNetwork, discover_network};
+pub(crate) use endpoints::{has_ipv4_route, interface_addresses};
 pub use firewall::{
     BridgeFence, FENCE_FILE, Installed, Restored, apply_firewall_rules, fence_active,
     fence_builder, remove_fence, restore_fence,

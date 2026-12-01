@@ -88,6 +88,7 @@ pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
 pub use spec_store::{Error as SpecStoreError, FloorTurn, MachineSpecStore};
+pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
 #[cfg(test)]

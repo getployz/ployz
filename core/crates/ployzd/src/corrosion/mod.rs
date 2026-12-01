@@ -58,6 +58,12 @@ pub enum Error {
     Toml(#[from] toml::ser::Error),
     #[error("Docker operation for Corrosion failed")]
     Docker(#[from] bollard::errors::Error),
+    #[error("couldn't pull Corrosion's image from {}", ployz_core::image_registry(.image).unwrap_or("Docker Hub"))]
+    ImagePull {
+        image: &'static str,
+        #[source]
+        source: bollard::errors::Error,
+    },
     #[error("Corrosion API error: {0}")]
     Api(String),
     #[error("invalid catch-up target: {0}")]
