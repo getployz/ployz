@@ -267,9 +267,8 @@ async fn runtime_changes_without_a_cluster_store_is_unavailable() {
 #[tokio::test]
 async fn the_withdrawn_runtime_watch_is_unadvertised_and_refused_naming_it() {
     use tower::ServiceExt;
-    let [(withdrawn_path, withdrawn)] = *ployz_core::WITHDRAWN_ROUTES else {
-        panic!("Runtime Watch is the one withdrawn route");
-    };
+    let withdrawn_path = "/ployz.rpc.v1.MachineRpc/RuntimeWatch";
+    let withdrawn = "ployz.runtime.watch.v1";
     assert!(!ployz_core::served_capabilities().contains(withdrawn));
     assert_eq!(ployz_core::capability_of(withdrawn_path), None);
 
