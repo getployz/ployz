@@ -75,6 +75,31 @@ volume takes one row, and waits as a conflict while its volume is on a server th
 A row whose only matching servers run an older Ployz waits until they're upgraded. A misspelled
 field is refused with its row, such as `replicas[1]: unknown field ...`.
 
+When a row matches fewer servers than its count, its replicas share them, and both
+`ployz deploy --plan` and the deploy say so, as in `web → eu · pool boat 2: 2 copies share boat-1, no other matching Server`.
+
+### Steer where replicas go
+
+Within the servers a service may run on, `placement` says which ones its new replicas go to first
+and which ones they skip:
+
+```sh
+ployz set web.placement='{"prefer":{"servers":["db-1"]},"avoid":{"services":["postsell-mysql"],"labels":{"spot":"true"}}}'
+```
+
+`prefer` and `avoid` each name servers by `servers` (server names), `services` (servers running a
+replica of another service in the environment, by the name its replicas run under) or `labels`
+(label values compared without case). A server matches when it matches any of them. New replicas
+go to preferred servers first, so a service with no more replicas than preferred servers runs only
+on them, and the rest spread over the other servers as usual. An avoided server gets no new
+replica while another server can take one; when none can, the replicas go there anyway, so
+`placement` never holds a deploy back. Replicas already running stay where they are when you change
+`placement`; only new and replaced replicas follow it. `services` sees where that service runs
+now, plus where this deploy has placed it if it deploys first, and a drain moves a replica by the
+same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
+row, not in `labels`. `ployz deploy --plan` shows each service's rules on one line, as in
+`web: prefers db-1 · avoids postsell-mysql, spot=true`. `ployz unset web.placement` drops them.
+
 **CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
 doesn't check that a server has room for them, so leave some headroom.
 
