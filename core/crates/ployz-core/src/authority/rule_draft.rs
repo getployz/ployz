@@ -826,6 +826,65 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     lines
 }
 
+/// The settings of `spec` the summary has no section for, as [`settings`] writes them:
+/// everything but the variables, the mounts at `lined`, where it runs, its start command,
+/// its health check and the labels Ployz Cloud sets for itself. With `quiet`, a stop timeout at Ployz's
+/// default is left out too, since every Service has it.
+pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], quiet: bool) -> Vec<Shown> {
+    let mut value =
+        serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
+    drop_nulls(&mut value);
+    hide_cleared_values(&mut value);
+    let Value::Object(mut fields) = value else {
+        return Vec::new();
+    };
+    let mut container = object(fields.remove("container"));
+    let defaults = defaults();
+    let mut lines = Vec::new();
+    if let Some(hook) = fields.remove("pre_deploy") {
+        let mut hook = object(Some(hook));
+        if let Some(command) = hook.remove("command") {
+            lines.push(Shown::words("pre-deploy ").and_value(&command));
+        }
+        variables(
+            &mut lines,
+            "pre-deploy variables ",
+            hook.remove("environment"),
+        );
+        changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
+    }
+    leave_out_mounts(spec, &mut fields, lined);
+    if let Some(Value::Array(configs)) = fields.get_mut("configs") {
+        configs.iter_mut().for_each(config_text);
+    }
+    for field in ["name", "placement", "regions"] {
+        fields.remove(field);
+    }
+    changed(&mut lines, "", fields, &defaults.service);
+    for field in [
+        "image",
+        "sealed_identity",
+        "pull_policy",
+        "environment",
+        "healthcheck",
+        "command",
+        "entrypoint",
+    ] {
+        container.remove(field);
+    }
+    if let Some(Value::Object(labels)) = container.get_mut("labels") {
+        labels.retain(|key, _| !key.starts_with("cloud.ployz."));
+    }
+    if quiet
+        && container.get("stop_timeout_secs")
+            == Some(&Value::from(crate::config::STOP_GRACE_PERIOD_DEFAULT))
+    {
+        container.remove("stop_timeout_secs");
+    }
+    changed(&mut lines, "", container, &defaults.container);
+    lines
+}
+
 /// Hide the fixed values clearing leaves that no person set: a Provisioned Volume's
 /// maximum, and the counts of the regions a host-data spec keeps, which show as names.
 fn hide_cleared_values(spec: &mut Value) {

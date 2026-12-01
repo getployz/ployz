@@ -8,7 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { StoreRefused } from "#/lib/refusal";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
-import { SignedLines } from "./deploy-sheet";
+import { ChangeSummaryList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
@@ -97,7 +97,7 @@ export function useSaveTap(organizationSlug: string) {
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           <RuleSummaryList summary={summary} />
-          <SignedLines draft={open.ask.draft} />
+          <ChangeSummaryList draft={open.ask.draft} names={new Map()} />
         </div>
         {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
         <DialogFooter>

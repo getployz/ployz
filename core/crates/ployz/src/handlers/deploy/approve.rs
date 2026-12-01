@@ -213,9 +213,7 @@ pub(in crate::handlers) fn sign(
                 error,
             ),
         })?;
-    for line in approved.iter().flat_map(ApprovedChange::lines) {
-        crate::ui::note(format_args!("{line}"));
-    }
+    show(&approved, flag(matches, "show-signed"));
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -500,6 +498,94 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
         .flatten()
         .copied()
         .unwrap_or(false)
+}
+
+/// What `approved` changes, in words, each Service under its name, and with `exact` the
+/// exact text this key signs. Every relayed value prints with its invisible characters
+/// escaped.
+pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
+    use ployz_core::authority::{VariableChange, VariablePart};
+    let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
+    for change in approved {
+        let summary = &change.summary;
+        say(match summary.changes.is_empty() {
+            true => summary.service.to_string(),
+            false => format!("{}  {}", summary.service, summary.changes.join(", ")),
+        });
+        let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
+        let image = &summary.image;
+        let mut shown = image.repository.clone();
+        if let Some(tag) = &image.tag {
+            shown = format!("{shown}:{tag}");
+        }
+        if let Some(digest) = &image.digest {
+            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+        }
+        if let Some(was) = &image.was {
+            shown = format!("{shown}, was {was}");
+        }
+        row("Image", shown);
+        let variables: Vec<String> = (summary.variables.iter())
+            .map(|variable| {
+                let value: Vec<String> = (variable.value.iter())
+                    .map(|part| match part {
+                        VariablePart::Text { text } => text.clone(),
+                        VariablePart::Sealed { key, service, .. } => {
+                            let from = service.as_deref().unwrap_or("another service");
+                            format!("[sealed {key} from {from}]")
+                        }
+                    })
+                    .collect();
+                match variable.change {
+                    Some(VariableChange::Removed) => format!("{} removed", variable.name),
+                    Some(VariableChange::Added) => {
+                        format!("{}={} (added)", variable.name, value.concat())
+                    }
+                    Some(VariableChange::Changed) => {
+                        format!("{}={} (changed)", variable.name, value.concat())
+                    }
+                    None => format!("{}={}", variable.name, value.concat()),
+                }
+            })
+            .collect();
+        for (index, variable) in variables.into_iter().enumerate() {
+            row(if index == 0 { "Variables" } else { "" }, variable);
+        }
+        for (index, mount) in summary.storage.iter().enumerate() {
+            let data = if mount.fresh {
+                "new and empty"
+            } else {
+                mount.data.as_str()
+            };
+            row(
+                if index == 0 { "Storage" } else { "" },
+                format!("{} at {}, {data}", mount.volume, mount.target),
+            );
+        }
+        if let Some(placement) = &summary.placement {
+            row("Placement", placement.clone());
+        }
+        if let Some(command) = &summary.command {
+            row("Command", command.clone());
+        }
+        if let Some(health) = &summary.health {
+            row("Health", health.clone());
+        }
+        for (index, host) in summary.host.iter().enumerate() {
+            row(if index == 0 { "Host" } else { "" }, host.clone());
+        }
+        for (index, other) in summary.other.iter().enumerate() {
+            row(if index == 0 { "Other" } else { "" }, other.clone());
+        }
+    }
+    if exact {
+        crate::ui::note("Exact text your key signs:");
+        for line in approved.iter().flat_map(ApprovedChange::lines) {
+            crate::ui::note(format_args!("{line}"));
+        }
+    } else if !approved.is_empty() {
+        crate::ui::note("Add --show-signed to see the exact text your key signs.");
+    }
 }
 
 /// What `--forget-older` does to the Services of `approved`, said before the person signs.

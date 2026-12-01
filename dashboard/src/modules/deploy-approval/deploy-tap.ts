@@ -122,6 +122,8 @@ export type Ask = {
   /** The rule the Store kept when the draft read it, which a Deploy that signs another names. */
   readonly prior: SavedRule["prior"];
   readonly held: Held | null;
+  /** Each Service of the plan by its Ployz Cloud ID, which names where a Sealed value was authored. */
+  readonly names: ReadonlyMap<string, string>;
 };
 
 /** Why a Deploy goes without the automatic deploy rule it needs, so pushes wait; `unchecked` when they may not. */
@@ -188,6 +190,10 @@ export async function prepareDeploy(
     ask: {
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
       command: bound, plan: plan.version, prior: rule === null ? null : priorOf(rule.view), held,
+      names: new Map((plan.target ?? []).flatMap((spec) => {
+        const id = spec.container.labels?.["cloud.ployz.service.id"];
+        return id === undefined ? [] : [[id, spec.name] as const];
+      })),
     },
   };
 }

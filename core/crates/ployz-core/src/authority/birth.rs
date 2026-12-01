@@ -189,6 +189,17 @@ impl Approved {
     }
 }
 
+#[cfg(test)]
+impl Approved {
+    /// `spec` as if a trusted key approved it at the epoch.
+    pub(crate) fn unchecked(spec: RequestedServiceSpec) -> Self {
+        Self {
+            spec,
+            signed_at: Timestamp::from_millis(0).expect("the epoch is a time"),
+        }
+    }
+}
+
 /// A Service's last approved version, as the signer could check it.
 #[derive(Clone, Debug)]
 pub enum Before {
@@ -349,6 +360,22 @@ pub struct MountLines {
     pub lines: Vec<Shown>,
     pub targets: Vec<String>,
     pub confirm: Vec<Shown>,
+    /// Each mount that has a line, as the summary shows it.
+    pub mounts: Vec<StorageView>,
+}
+
+/// One mount of a managed or Docker volume as the summary shows it: the volume, where it
+/// mounts and the data its line names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct StorageView {
+    pub volume: String,
+    pub target: String,
+    pub read_only: bool,
+    pub data: String,
+    /// A volume this approval made, which holds no data yet.
+    pub fresh: bool,
+    /// The person must say yes to the data it holds.
+    pub confirm: bool,
 }
 
 /// What one mount's line says after its settings.
@@ -465,10 +492,25 @@ impl Mounts<'_> {
             out.targets.push(mounted.mount.target.as_str().to_owned());
             let said = say(&mounted)?;
             let line = |data| self.prefix(&mounted).and(data);
+            let view = |data: &Shown, confirm| StorageView {
+                volume: (self.volumes.get(mounted.volume.name))
+                    .map(|planned| planned.name.clone())
+                    .or_else(|| mounted.volume.birth.map(|birth| birth.name.clone()))
+                    .unwrap_or_else(|| mounted.physical.to_string()),
+                target: mounted.mount.target.as_str().to_owned(),
+                read_only: mounted.mount.read_only,
+                data: data.to_string(),
+                fresh: self.is_minted(&mounted),
+                confirm,
+            };
             match said {
                 Said::Kept(signed_at) => kept.push(signed_at),
-                Said::Told(data) => out.lines.push(line(data)),
+                Said::Told(data) => {
+                    out.mounts.push(view(&data, false));
+                    out.lines.push(line(data));
+                }
                 Said::Asked(data) => {
+                    out.mounts.push(view(&data, true));
                     out.confirm.push(line(data.clone()));
                     out.lines.push(line(data));
                 }

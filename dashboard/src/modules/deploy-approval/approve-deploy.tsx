@@ -18,7 +18,8 @@ import { decideProposal, landProposal, proposalOptions } from "#/modules/proposa
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { type Prepared, prepareDeploy, signVersions } from "./deploy-tap";
-import { SignedLines, warnHeld } from "./deploy-sheet";
+import { ChangeSummaryList, changeLine } from "./change-summary";
+import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
@@ -144,14 +145,14 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}?</CardTitle>
         <CardDescription>
           {proposal.asker ? `${proposal.asker} asked for this deploy.` : "Someone asked for this deploy."}
-          {prepared.kind === "ask" ? " Check each line. Your passkey signs exactly this." : ""}
+          {prepared.kind === "ask" ? ` ${changeLine(prepared.ask.draft)}.` : ""}
           {summary === undefined ? "" : ` Then ${ruleTrigger(summary).each} deploys the services below without asking.`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {summary !== undefined && <RuleSummaryList summary={summary} />}
-        {prepared.kind === "ask" && <SignedLines draft={prepared.ask.draft} />}
+        {prepared.kind === "ask" && <ChangeSummaryList draft={prepared.ask.draft} names={prepared.ask.names} />}
         {review !== undefined && <ReviewDestroys review={review} />}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>

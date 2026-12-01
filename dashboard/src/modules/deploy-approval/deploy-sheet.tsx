@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import type { VersionsDraft } from "@ployz/sdk";
 import { KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
@@ -15,6 +14,7 @@ import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
+import { ChangeSummaryList, changeLine } from "./change-summary";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
@@ -163,56 +163,54 @@ export function useDeployTap(organizationSlug: string) {
     pending.current = null;
   }
 
-  const summary = open?.ask.draft.source?.summary;
   const sheet = open === null ? null : (
-    <Dialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new DeployNotSent()); }}>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>
-            {open.ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}?`
-              : `Approve ${open.ask.services.join(", ")} in ${open.ask.namespace}${summary === undefined ? "" : `, and deploy ${ruleTrigger(summary).every}`}?`}
-          </DialogTitle>
-          <DialogDescription>
-            {summary === undefined ? "Check each line. Your passkey signs exactly this." : `Check each line. Then ${ruleTrigger(summary).each} deploys these settings with no prompt.`}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-          {summary === undefined ? null : <RuleSummaryList summary={summary} />}
-          <SignedLines draft={open.ask.draft} />
-        </div>
-        {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
-          <Button disabled={busy !== null || open.stuck === true} onClick={() => void approve(open)}>
-            <KeyRoundIcon data-icon="inline-start" />
-            {busy === "passkey" ? "Waiting for your passkey…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : open.again ? "Sign and deploy again" : "Approve with passkey"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <DeployDialog
+      ask={open.ask}
+      problem={open.problem}
+      busy={busy !== null}
+      stuck={open.stuck === true}
+      action={busy === "passkey" ? "Waiting for your passkey…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : open.again ? "Sign and deploy again" : "Approve with passkey"}
+      onApprove={() => void approve(open)}
+      onCancel={() => close(open, new DeployNotSent())}
+    />
   );
 
   return { admit, drop, sheet };
 }
 
-/** The lines a passkey signs for a Deploy, and the data it says yes to, as Rust renders them from the signed body. */
-export function SignedLines({ draft }: { draft: VersionsDraft }) {
+/** What the person approves, in words first, with the exact signed text one click away and the passkey button in view. */
+export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
+  ask: Pick<Ask, "draft" | "names" | "namespace" | "services">; problem: string | null; busy: boolean; stuck: boolean;
+  action: string; onApprove: () => void; onCancel: () => void;
+}) {
+  const approveButton = useRef<HTMLButtonElement>(null);
+  const summary = ask.draft.source?.summary;
+  const services = ask.services.length > 2 ? `${ask.services.length} services` : ask.services.join(" and ");
   return (
-    <>
-      {draft.lines.length === 0 ? null : (
-        <ul aria-label="What your passkey signs" className="flex flex-col gap-1 font-mono text-xs whitespace-pre-wrap break-all">
-          {draft.lines.map((line, index) => <li key={index}>{line}</li>)}
-        </ul>
-      )}
-      {draft.confirm.length === 0 ? null : (
-        <div className="flex flex-col gap-1 text-sm">
-          <p className="font-medium">Needs your yes</p>
-          <ul aria-label="Data your passkey says yes to" className="flex flex-col gap-1 font-mono text-xs whitespace-pre-wrap break-all">
-            {draft.confirm.map((line, index) => <li key={index}>{line}</li>)}
-          </ul>
-          <p className="text-muted-foreground">Approving says yes to this data.</p>
+    <Dialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
+      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl" initialFocus={approveButton}>
+        <DialogHeader>
+          <DialogTitle>
+            {ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}?`
+              : `Approve ${services} in ${ask.namespace}${summary === undefined ? "" : `, and deploy ${ruleTrigger(summary).every}`}?`}
+          </DialogTitle>
+          <DialogDescription>
+            {summary !== undefined ? `Then ${ruleTrigger(summary).each} deploys these settings with no prompt.` : changeLine(ask.draft)}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+          {summary === undefined ? null : <RuleSummaryList summary={summary} />}
+          <ChangeSummaryList draft={ask.draft} names={ask.names} />
         </div>
-      )}
-    </>
+        {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
+          <Button ref={approveButton} disabled={busy || stuck} onClick={onApprove}>
+            <KeyRoundIcon data-icon="inline-start" />
+            {action}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
