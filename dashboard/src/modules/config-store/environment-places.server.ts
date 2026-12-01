@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Database } from "#/server/database.server";
+import { cloudStore } from "#/modules/config-store/store-sdk.server";
 
 /** Each Environment's place as PROJECT/ENV, by ID, read from the Config Store's rows; a deleted one is left out. */
 export const placesOf = Effect.fn("ConfigStore.placesOf")(function* (organizationId: string, ids: ReadonlyArray<string>) {
@@ -16,6 +17,8 @@ export const placesOf = Effect.fn("ConfigStore.placesOf")(function* (organizatio
 
 /** Each Protected Environment's place as PROJECT/ENV, read from the Config Store's rows, in order. */
 export const protectedPlaces = Effect.fn("ConfigStore.protectedPlaces")(function* (organizationId: string) {
+  // Opening the Store creates its tables, so a fresh Cloud lists none rather than failing.
+  yield* cloudStore;
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.execute<{ project: string; environment: string }>(sql`
     select p.name as project, e.name as environment

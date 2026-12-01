@@ -275,7 +275,7 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
             Cell::from("protected"),
             Cell::from("deploy, change, remove"),
             Cell::from(place),
-            Cell::from("anyone who can't protect it"),
+            Cell::from(""),
             Cell::from("ployz env protect"),
         ]);
     }
