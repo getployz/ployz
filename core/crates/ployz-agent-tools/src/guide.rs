@@ -87,7 +87,7 @@ pub const PROMPTS: &[Prompt] = &[
                 "Deploy {} with Ployz.\n\n\
                  1. Call `review`, and show me what will change and what it destroys. If nothing is staged, say so and stop.\n\
                  2. Call `deploy` with the review's `version`. If it waits on me, give me the link and wait until I say I've approved it.\n\
-                 3. Follow it with the call the result names in `next` until the Deployment ends, and tell me how it went. If you can't read how it went, say so.",
+                 3. Follow the Deployment until it ends: make the call in `next` when the result has it, otherwise call `deployment_show` with the Deployment number it gives. Never read the latest Deployment instead. Tell me how it went, or that you couldn't tell.",
                 given.place()
             )
         },
