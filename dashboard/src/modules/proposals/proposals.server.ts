@@ -369,7 +369,7 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
 });
 
 /** Where a proposal the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits when it ships one. */
-export const askedProposal = Effect.fn("Proposals.asked")(function* (caller: Caller, id: string) {
+export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
