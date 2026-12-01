@@ -76,7 +76,11 @@ const Structured = Schema.Struct({
   value: Schema.optional(Schema.Unknown),
 });
 
-const documents = new Map<string, { readonly document: ReturnType<typeof clientDocument>; readonly cacheControl?: string }>();
+type Published = { readonly document: ReturnType<typeof clientDocument>; readonly cacheControl?: string; readonly endless?: true };
+const documents = new Map<string, Published>();
+const endlessBody = (document: Published["document"]) => new ReadableStream<Uint8Array>({
+  start: (controller) => controller.enqueue(new TextEncoder().encode(JSON.stringify({ ...document, padding: "x".repeat(6 * 1024) }))),
+});
 const fetchedDocuments: Array<string> = [];
 const PublishedDocuments = Layer.succeed(ClientMetadataFetch, {
   fetch: async (input, init) => {
@@ -84,7 +88,9 @@ const PublishedDocuments = Layer.succeed(ClientMetadataFetch, {
     const published = documents.get(url);
     if (published === undefined) return fetchClientMetadataResource(input, init);
     fetchedDocuments.push(url);
-    return Response.json(published.document, { headers: published.cacheControl === undefined ? {} : { "cache-control": published.cacheControl } });
+    const headers = new Headers({ "content-type": "application/json" });
+    if (published.cacheControl !== undefined) headers.set("cache-control", published.cacheControl);
+    return new Response(published.endless ? endlessBody(published.document) : JSON.stringify(published.document), { headers });
   },
 });
 
@@ -1500,6 +1506,27 @@ it.live("a metadata document that names another client, or a redirect it doesn't
     const elsewhere = yield* authorizeAnswer(shop, CIMD_CLIENT, "https://attacker.example/callback");
     expect(elsewhere.location?.origin).toBe(origin);
     expect(elsewhere.location?.searchParams.get("error")).toBe("invalid_redirect");
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("an agent whose document is served no-store connects on the last metadata fetch its origin has left this minute", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    for (const n of Array.from({ length: 29 }, (_, i) => i)) {
+      const other = `https://agent.example/oauth/other-${n}.json`;
+      documents.set(other, { document: clientDocument(other) });
+      expect((yield* authorizeAnswer(shop, other)).location?.pathname).toBe("/connect");
+    }
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), cacheControl: "no-store" });
+    expect((yield* authorizeAnswer(shop, CIMD_CLIENT, REDIRECT, "ployz")).location?.pathname).toBe("/connect");
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a metadata document past the size limit is refused at once, not when the fetch times out", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), endless: true });
+    const started = Date.now();
+    expect(yield* authorizeAnswer(shop, CIMD_CLIENT, REDIRECT, "ployz")).toMatchObject({ status: 400, body: { error: "invalid_client" } });
+    expect(Date.now() - started).toBeLessThan(2_000);
   }).pipe(Effect.scoped), 30_000);
 
 for (const cacheControl of [undefined, "no-store"]) {

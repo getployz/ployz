@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { cimd } from "@better-auth/cimd";
+import { createCimdClientDiscovery } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { defineRequestState } from "@better-auth/core/context";
 import { mcp } from "@better-auth/mcp";
-import { getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
+import { type ClientDiscovery, extendOAuthProvider, getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
@@ -193,13 +193,26 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
-const fetchedThisRequest = defineRequestState(() => new Map<string, Promise<Response>>());
-const oncePerRequest = (fetch: typeof fetchClientMetadataResource): typeof fetchClientMetadataResource => async (input, init) => {
-  const fetched = await fetchedThisRequest.get();
-  const url = new Request(input, init).url;
-  const first = fetched.get(url) ?? Promise.resolve(fetch(input, init));
-  fetched.set(url, first);
-  return (await first).clone();
+type Resolved = ReturnType<ClientDiscovery["resolve"]>;
+const resolvedThisRequest = defineRequestState(() => new Map<string, Resolved>());
+
+const metadataDocuments = (fetch: typeof fetchClientMetadataResource): BetterAuthPlugin => {
+  const discovery = createCimdClientDiscovery({ fetchClientMetadataResource: fetch, metadataProfile: "mcp-2026-07-28" });
+  const clientDiscovery: ClientDiscovery = {
+    ...discovery,
+    resolve: async (ctx, clientId, existing) => {
+      const resolved = await resolvedThisRequest.get();
+      const first = resolved.get(clientId) ?? discovery.resolve(ctx, clientId, existing);
+      resolved.set(clientId, first);
+      return first;
+    },
+  };
+  return {
+    id: "cimd",
+    init: (ctx) => {
+      extendOAuthProvider(ctx, { clientDiscovery });
+    },
+  };
 };
 
 export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
@@ -221,7 +234,7 @@ export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataF
       },
       extensions: [{ claims: { accessToken: grantClaims(signedIn) } }],
     }),
-    cimd({ fetchClientMetadataResource: oncePerRequest(metadataFetch), metadataProfile: "mcp-2026-07-28" }),
+    metadataDocuments(metadataFetch),
     bindCredentialsToGrant(resource),
     askForRefresh,
   ];
