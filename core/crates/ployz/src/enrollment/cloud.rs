@@ -216,47 +216,48 @@ where
                         machine_token.id,
                         machine_token.public_key,
                     );
-                    let signed = within_approval_window(refused_after_draft, &name, &code, async {
-                        for every in [false, true] {
-                            let mut entry = if every {
-                                plan.reach()
-                                    .any_entry()
-                                    .instrument(crate::trace::phase("entry.connect"))
-                                    .await?
-                            } else {
-                                match plan
-                                    .reach()
-                                    .entry()
-                                    .instrument(crate::trace::phase("entry.connect"))
-                                    .await
-                                {
-                                    Ok(entry) => entry,
-                                    Err(error)
-                                        if error.connect_error().is_some()
-                                            || error.connect_failure().is_some() =>
+                    let signed =
+                        device::within_approval_window(refused_after_draft, &name, &code, async {
+                            for every in [false, true] {
+                                let mut entry = if every {
+                                    plan.reach()
+                                        .any_entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await?
+                                } else {
+                                    match plan
+                                        .reach()
+                                        .entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await
                                     {
-                                        continue;
+                                        Ok(entry) => entry,
+                                        Err(error)
+                                            if error.connect_error().is_some()
+                                                || error.connect_failure().is_some() =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(error) => return Err(error),
                                     }
-                                    Err(error) => return Err(error),
+                                };
+                                let from = if crate::sealing_pin::SealTo::direct(&entry) {
+                                    JoinEntry::Chosen {
+                                        pins_its_devices: false,
+                                    }
+                                } else {
+                                    JoinEntry::relayed(&config).await?
+                                };
+                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                    .instrument(crate::trace::phase("approve"))
+                                    .await?
+                                {
+                                    return Ok(true);
                                 }
-                            };
-                            let from = if crate::sealing_pin::SealTo::direct(&entry) {
-                                JoinEntry::Chosen {
-                                    pins_its_devices: false,
-                                }
-                            } else {
-                                JoinEntry::relayed(&config).await?
-                            };
-                            if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                                .instrument(crate::trace::phase("approve"))
-                                .await?
-                            {
-                                return Ok(true);
                             }
-                        }
-                        Ok(false)
-                    })
-                    .await?;
+                            Ok(false)
+                        })
+                        .await?;
                     if signed {
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))
@@ -782,24 +783,6 @@ fn cli_join_pin(
         None if !dials_this_host(plan) => Err(unpinnable_join(name)),
         None => Ok(None),
     }
-}
-
-async fn within_approval_window(
-    started: tokio::time::Instant,
-    name: &MachineName,
-    code: &str,
-    approve: impl Future<Output = Result<bool, Error>>,
-) -> Result<bool, Error> {
-    let window = Duration::from_millis(ployz_core::ADDING_CLI_APPROVAL_MILLIS);
-    tokio::time::timeout_at(started + window, approve)
-        .await
-        .unwrap_or_else(|_| {
-            Err(Error::conflict(format!(
-                "{name}'s join wasn't approved within {} seconds. Nothing was enrolled.",
-                window.as_secs()
-            ))
-            .hint(Hint::Next(format!("ployz device approve --join {code}"))))
-        })
 }
 
 fn unpinnable_join(name: &MachineName) -> Error {
