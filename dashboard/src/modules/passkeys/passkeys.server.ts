@@ -283,7 +283,7 @@ export const CliPasskeysInput = Schema.Struct({
 const rememberCallerDevice = Effect.fn("Passkeys.rememberCallerDevice")(function* (caller: Caller, device: string) {
   if (caller.credential.kind !== "session") return;
   const { drizzle } = yield* Database;
-  yield* drizzle.update(session).set({ deviceCode: device, updatedAt: new Date() }).where(eq(session.id, caller.credential.id));
+  yield* drizzle.update(session).set({ deviceCode: device, updatedAt: sql`now()` }).where(eq(session.id, caller.credential.id));
 });
 
 export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, input: typeof CliPasskeysInput.Type) {
