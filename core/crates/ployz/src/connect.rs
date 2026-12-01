@@ -1617,8 +1617,6 @@ impl ConnectError {
         self.facts().target_unanswered
     }
 
-    /// This client's own deadline ran out while it waited on the answer: the call went out
-    /// and the target may still be working on it, so it was reached and is not restarting.
     pub(crate) fn timed_out(&self) -> bool {
         matches!(self, Self::Rpc(error) if error.budget_expired)
     }

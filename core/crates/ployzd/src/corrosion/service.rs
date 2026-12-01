@@ -19,7 +19,7 @@ use rustix::fs::{IFlags, Mode, OFlags};
 use serde::Serialize;
 
 use crate::{
-    docker::{DesiredContainer, Ensure, ManagedService},
+    docker::{DesiredContainer, Ensure, ManagedService, ProcessIdentity},
     filesystem::atomic_write,
 };
 use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage};
@@ -424,28 +424,25 @@ where
     E: FnMut() -> EFut,
     EFut: Future<Output = Result<Ensure, Error>>,
     P: FnMut() -> PFut,
-    PFut: Future<Output = Result<Option<String>, Error>>,
+    PFut: Future<Output = Result<Option<ProcessIdentity>, Error>>,
     R: Future<Output = Result<(), Error>>,
 {
     let kept_until = tokio::time::Instant::now() + KEPT_READY_TIMEOUT;
     if kept {
         let first = process().await;
         if !wait_ready(&mut ready, &mut ensure, Some(kept_until)).await {
-            // Slow, as a large replay on a slow disk is, when the same process ran
-            // throughout: replacing it would only restart the replay. A Docker that
-            // couldn't say is no evidence either way.
-            match (first, process().await) {
-                (Ok(Some(first)), Ok(Some(last))) if first == last => {
+            match KeptProcess::of(first, process().await) {
+                KeptProcess::Same => {
                     tracing::warn!(
                         "kept Corrosion is running but not answering yet; waiting for it"
                     );
                 }
-                (Err(_), _) | (_, Err(_)) => {
+                KeptProcess::Unknown => {
                     tracing::warn!(
                         "kept Corrosion is not answering and Docker couldn't say whether it restarted; waiting for it"
                     );
                 }
-                _ => {
+                KeptProcess::Restarted => {
                     tracing::warn!("kept Corrosion did not stay running or answer; replacing it");
                     replace.await?;
                 }
@@ -454,6 +451,25 @@ where
     }
     wait_ready(ready, ensure, None).await;
     Ok(())
+}
+
+enum KeptProcess {
+    Same,
+    Restarted,
+    Unknown,
+}
+
+impl KeptProcess {
+    fn of(
+        first: Result<Option<ProcessIdentity>, Error>,
+        last: Result<Option<ProcessIdentity>, Error>,
+    ) -> Self {
+        match (first, last) {
+            (Err(_), _) | (_, Err(_)) => Self::Unknown,
+            (Ok(Some(first)), Ok(Some(last))) if first == last => Self::Same,
+            _ => Self::Restarted,
+        }
+    }
 }
 
 /// Polls until Corrosion answers, or returns false once `until` passes. The keeper only
@@ -716,8 +732,6 @@ mod tests {
         );
     }
 
-    /// Start a Corrosion that answers after `ready_after`, if ever. With `restarted`, its
-    /// process at the end of the kept wait is not the one it began with.
     async fn start_with(
         kept: bool,
         ready_after: Option<Duration>,
@@ -741,7 +755,7 @@ mod tests {
                 } else {
                     "a"
                 };
-                async move { Ok(Some(process.to_owned())) }
+                async move { Ok(Some(ProcessIdentity(process.to_owned()))) }
             },
             async {
                 replaced.set(true);
@@ -804,7 +818,7 @@ mod tests {
                 let was = running.replace(true);
                 async move { Ok(if was { Ensure::Keep } else { Ensure::Start }) }
             },
-            || async { Ok(Some("a".to_owned())) },
+            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
             async { unreachable!("a new Corrosion is never replaced") },
         ))
         .await
@@ -843,7 +857,7 @@ mod tests {
                 };
                 async move { ensured }
             },
-            || async { Ok(Some("a".to_owned())) },
+            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
             async {
                 replaced.set(true);
                 Ok(())
@@ -876,7 +890,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 Ok(Ensure::Keep)
             },
-            || async { Ok(Some("a".to_owned())) },
+            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
             async {
                 replaced.set(true);
                 Ok(())
