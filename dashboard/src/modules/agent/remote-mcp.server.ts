@@ -234,7 +234,8 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       if (!given.ok) return reject(given.refusal);
       const elicits = asking.modern && server.server.getClientCapabilities()?.elicitation?.url !== undefined;
       const digest = inputDigest(projectJsonValue(fields) ?? null);
-      const waiting = elicits ? await echoed(asking.codec, ctx, tool.name, digest) : null;
+      const echo = elicits ? await echoed(asking.codec, ctx, tool.name, digest) : null;
+      const waiting = echo !== null && (given.key === null || given.key === echo.request_key) ? echo : null;
       const answered = inputResponse(ctx.mcpReq.inputResponses, APPROVAL_PAGE);
       const declined = waiting !== null && answered.kind === "elicit" && answered.action !== "accept";
       const key = waiting?.request_key ?? given.key ?? randomUUID();

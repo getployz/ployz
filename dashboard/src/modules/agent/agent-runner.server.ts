@@ -363,15 +363,21 @@ export const runAgentCall = Effect.fn("Agent.runCall")(function* (caller: AgentC
  * it. A gated save and a Cloud act let the compiled tool finish; any other gated Store write's answer is the call's outcome.
  */
 const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call: AgentCall) {
-  const decided = call.waitsOn === undefined ? null : yield* proposalStatus(caller, call.waitsOn);
-  if (decided?.ok === true && decided.value.status !== "presented") {
-    const { id, status } = decided.value;
-    const url = approvalUrl((yield* AppConfig).app.url, caller.organization.slug, id);
-    const message = status === "approved" ? `Approved at ${url}. Follow proposal ${id}.` : `Not approved at ${url}. Nothing ran.`;
+  const { app } = yield* AppConfig;
+  const waited = call.waitsOn === undefined ? null : yield* proposalStatus(caller, call.waitsOn);
+  if (waited?.ok === true) {
+    const { id, status } = waited.value;
+    const url = approvalUrl(app.url, caller.organization.slug, id);
+    const message = status === "presented" ? `Waiting for approval at ${url}. Nothing ran yet.` : status === "approved" ? `Approved at ${url}. Follow proposal ${id}.` : `Not approved at ${url}. Nothing ran.`;
     return linkedAnswer({ proposal_id: id, status, url, message });
   }
   const proposal = stagesInto(call.input);
-  if (PROPOSAL_NAMES.has(call.tool)) return done(yield* runProposalTool(caller, call, proposal));
+  if (PROPOSAL_NAMES.has(call.tool)) {
+    const outcome = yield* runProposalTool(caller, call, proposal);
+    return call.tool === "proposal_present" && outcome.ok && proposal !== null
+      ? { outcome, held: { proposal_id: proposal, url: approvalUrl(app.url, caller.organization.slug, proposal), status: "presented" as const } }
+      : done(outcome);
+  }
   if (proposal !== null) {
     if (!PROPOSAL_TOOLS.has(call.tool)) return done(refused("invalid_argument", `Only service_restart, service_stop and service_start can be staged into a proposal. Call ${call.tool} without proposal.`));
     return done(yield* stageCall(caller, call, proposal));
