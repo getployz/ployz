@@ -349,7 +349,10 @@ fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
 
 #[test]
 fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
-    let Held { on, refusal } = drive(
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
         &shop(),
         in_org(),
         "github_connect",
@@ -1766,7 +1769,10 @@ fn an_act_cloud_holds_for_a_person_waits_on_its_proposal_and_is_never_retried() 
         }
     };
 
-    let Held { on, refusal } = drive(
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
         &store,
         in_org(),
         "server_drain",

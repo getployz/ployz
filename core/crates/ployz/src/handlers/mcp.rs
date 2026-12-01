@@ -889,7 +889,7 @@ impl Server {
 fn rendered(result: ToolResult) -> CallToolResult {
     match result {
         ToolResult::Ok(value) => CallToolResult::structured(value),
-        ToolResult::Held(held) => CallToolResult::structured_error(json!(held.refusal)),
+        ToolResult::Held(held) => CallToolResult::structured_error(json!(held.fallback)),
         ToolResult::Refused(refusal) => CallToolResult::structured_error(json!(refusal)),
     }
 }
@@ -939,7 +939,6 @@ fn command_refusal(mut error: RpcError, retry: tools::Call) -> tools::Refusal {
         next: Vec::new(),
         details: error.details,
         secret_sent: false,
-        held: None,
     }
 }
 

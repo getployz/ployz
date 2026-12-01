@@ -87,7 +87,7 @@ fn outcome(transcript: &Transcript) -> (Value, bool) {
     };
     match result {
         ToolResult::Ok(value) => (value.clone(), false),
-        ToolResult::Held(held) => (json!(held.refusal), true),
+        ToolResult::Held(held) => (json!(held.fallback), true),
         ToolResult::Refused(refusal) => (json!(refusal), true),
     }
 }
@@ -837,8 +837,6 @@ async fn an_ask_from_cloud_is_the_agent_s_refusal_and_is_never_answered() {
     );
 }
 
-/// A deploy Cloud holds in a Proposal reaches the agent as a refusal naming the Proposal
-/// and its link, with no retry: calling again would only find the same Proposal.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_deploy_held_in_a_proposal_names_its_link_and_offers_no_retry() {
