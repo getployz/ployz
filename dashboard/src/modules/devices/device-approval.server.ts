@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
-import { type Actor, callerCan } from "#/modules/identity/actor";
+import type { Actor } from "#/modules/identity/actor";
+import { decide } from "#/modules/policy/decide";
 import { approveDeviceRequest, readDeviceRequest } from "#/modules/devices/device-request.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { Schema } from "effect";
@@ -13,7 +14,7 @@ import { Conflict, Validation } from "#/server/public-error";
  */
 export const deviceApproval = Effect.fn("Devices.approval")(function* (actor: Actor, input: { readonly organizationSlug: string; readonly code: string }) {
   const access = yield* requireAccess(actor, input.organizationSlug, "servers:read");
-  if (access.kind !== "member" || !callerCan({ role: access.role }, "servers:shell")) return { kind: "no_access" as const };
+  if (access.kind !== "member" || decide({ role: access.role, support: null }, "servers:shell").effect !== "allow") return { kind: "no_access" as const };
   const pending = yield* readDeviceRequest(access.organization.id, input.code);
   if (pending === null) return null;
   return {
