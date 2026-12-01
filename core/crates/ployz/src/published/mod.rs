@@ -185,10 +185,17 @@ impl Setup {
     /// The Cloud the credential acts in, as [`cloud::account::named_cloud`] picks it from
     /// `PLOYZ_TOKEN`, `cloud` (`PLOYZ_CLOUD_URL`) and the sign-in beside `config`.
     pub(crate) fn beside(config: &Path, cloud: Option<String>) -> Self {
-        let token = cloud::account::env_token().is_some();
-        let named = cloud::account::named_cloud(&CredentialStore::beside(config), token, cloud)
-            .ok()
+        let store = CredentialStore::beside(config);
+        let token = cloud::account::acts_with_token();
+        let agent = crate::agent_login::acting()
+            .then(|| store.agent_login().ok().flatten())
             .flatten();
+        let named = match agent {
+            Some(login) => Some(login.cloud),
+            None => cloud::account::named_cloud(&store, token, cloud)
+                .ok()
+                .flatten(),
+        };
         let configured = named.is_some() || token;
         Self {
             cloud: named.unwrap_or_else(|| CloudOrigin::default_cloud().into_string()),

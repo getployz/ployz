@@ -97,7 +97,6 @@ struct Seen {
     approval: Option<String>,
     key: Option<String>,
     bearer: String,
-    via: Option<String>,
     body: Value,
 }
 
@@ -121,8 +120,7 @@ fn incoming(stream: &std::net::TcpStream) -> Seen {
     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
     let mut request = String::new();
     reader.read_line(&mut request).unwrap();
-    let (mut length, mut bearer, mut approval, mut key, mut via) =
-        (0, String::new(), None, None, None);
+    let (mut length, mut bearer, mut approval, mut key) = (0, String::new(), None, None);
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -141,7 +139,6 @@ fn incoming(stream: &std::net::TcpStream) -> Seen {
                 .clone_into(&mut bearer),
             "x-ployz-approval" => approval = Some(value.to_owned()),
             "x-ployz-request-key" => key = Some(value.to_owned()),
-            "x-ployz-via" => via = Some(value.to_owned()),
             _ => {}
         }
     }
@@ -156,7 +153,6 @@ fn incoming(stream: &std::net::TcpStream) -> Seen {
         approval,
         key,
         bearer,
-        via,
         body: match body.as_slice() {
             [] => Value::Null,
             body => serde_json::from_slice(body).unwrap(),
@@ -178,7 +174,6 @@ fn fake_cloud(mut script: Vec<Scripted>, asking: Option<Value>) -> Fake {
                 approval,
                 key,
                 bearer,
-                via,
                 body,
             } = incoming(&stream);
             let (status, reply) = if let (Some(asking), true, None) =
@@ -208,7 +203,6 @@ fn fake_cloud(mut script: Vec<Scripted>, asking: Option<Value>) -> Fake {
                 approval,
                 key,
                 bearer,
-                via,
                 body,
             });
             write!(
@@ -235,14 +229,26 @@ fn fixed(place: Place) -> Locate {
     })
 }
 
+/// Write an agent login with `token` in `cloud` and `organization` beside `config`.
+fn agent_login(config: &std::path::Path, cloud: &str, token: &str, organization: &str) {
+    let login = json!({
+        "cloud": cloud,
+        "organization": { "id": format!("org_{organization}"), "slug": organization },
+        "token_id": format!("tok_{organization}"),
+        "token": token,
+        "key": "00".repeat(32),
+    });
+    std::fs::write(config.with_file_name("agent.json"), login.to_string()).unwrap();
+}
+
 fn on_cloud(fake: &Fake, place: Place) -> Server {
+    let config = tempfile::tempdir().unwrap().keep().join("config.toml");
+    agent_login(&config, &fake.url, "ployz_acme", "acme");
     Server {
         keys: |_, _, tool| format!("call-{tool}"),
         ..Server::new(
             Account {
-                config: PathBuf::from("/nonexistent/config.toml"),
-                token: Some("ployz_acme".to_owned()),
-                cloud: Some(fake.url.clone()),
+                config,
                 organization: Acting::known(&fake.url, "ployz_acme", org()),
             },
             None,
@@ -479,18 +485,17 @@ fn acts_in(id: &str, slug: &str) -> Scripted {
 }
 
 fn store_agent_token(home: &tempfile::TempDir, fake: &Fake, token: &str, organization: &str) {
-    let mcp = json!({
-        "cloud": fake.url,
-        "id": format!("tok_{organization}"),
-        "organization": organization,
-        "token": token,
-    });
-    std::fs::write(home.path().join("mcp.json"), mcp.to_string()).unwrap();
+    agent_login(
+        &home.path().join("config.toml"),
+        &fake.url,
+        token,
+        organization,
+    );
 }
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn a_token_swapped_by_mcp_login_acts_in_its_own_organization_on_the_next_call() {
+async fn a_new_agent_login_acts_in_its_own_organization_on_the_next_call() {
     let transcript = transcript("project_create", in_org());
     let mut cloud = vec![acts_in("org_acme", "acme"), acts_in("org_globex", "globex")];
     cloud.extend(script(&transcript));
@@ -508,8 +513,6 @@ async fn a_token_swapped_by_mcp_login_acts_in_its_own_organization_on_the_next_c
     let server = Server {
         account: Account {
             config: config.clone(),
-            token: None,
-            cloud: None,
             organization: Acting::default(),
         },
         place: located(config),
@@ -813,8 +816,11 @@ async fn an_ask_from_cloud_is_the_agent_s_refusal_and_is_never_answered() {
         deploy,
     } = approving();
     let home = signed_in_home(&fake, true);
-    let mut client =
-        Client::initialized(without_token(server, &home), json!({ "elicitation": {} })).await;
+    let mut client = Client::initialized(
+        in_home(server, &home, &fake.url),
+        json!({ "elicitation": {} }),
+    )
+    .await;
     let done = at_once(client.call(2, "deploy", deploy.input.clone())).await;
     assert_eq!(done["id"], 2, "{done}");
     assert_eq!(done["result"]["isError"], true, "{done}");
@@ -825,8 +831,7 @@ async fn an_ask_from_cloud_is_the_agent_s_refusal_and_is_never_answered() {
     let seen = fake.requests();
     wrote_once(&seen);
     assert!(
-        seen.iter()
-            .all(|each| each.bearer == "ployz_agent" && each.via.as_deref() == Some("agent")),
+        seen.iter().all(|each| each.bearer == "ployz_agent"),
         "every call carries the agent token: {seen:?}"
     );
 }
@@ -842,26 +847,22 @@ fn signed_in_home(fake: &Fake, agent: bool) -> tempfile::TempDir {
     });
     std::fs::write(home.path().join("cloud.json"), cloud.to_string()).unwrap();
     if agent {
-        let mcp = json!({
-            "cloud": fake.url,
-            "id": "tok_agent",
-            "organization": "acme",
-            "token": "ployz_agent",
-        });
-        std::fs::write(home.path().join("mcp.json"), mcp.to_string()).unwrap();
+        agent_login(
+            &home.path().join("config.toml"),
+            &fake.url,
+            "ployz_agent",
+            "acme",
+        );
     }
     home
 }
 
-/// `server` acts with the agent token `signed_in_home` stored in `home`.
-fn without_token(server: Server, home: &tempfile::TempDir) -> Server {
-    let cloud = server.account.cloud.clone().unwrap_or_default();
+/// `server` acts with the agent login `signed_in_home` stored in `home`, in `cloud`.
+fn in_home(server: Server, home: &tempfile::TempDir, cloud: &str) -> Server {
     Server {
         account: Account {
             config: home.path().join("config.toml"),
-            token: None,
-            cloud: None,
-            organization: Acting::known(&cloud, "ployz_agent", org()),
+            organization: Acting::known(cloud, "ployz_agent", org()),
         },
         ..server
     }
@@ -869,18 +870,18 @@ fn without_token(server: Server, home: &tempfile::TempDir) -> Server {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn ployz_mcp_without_its_own_token_refuses_and_names_ployz_mcp_login() {
+async fn ployz_mcp_without_an_agent_login_refuses_and_names_the_fix() {
     let Approving {
         fake,
         server,
         deploy,
     } = approving();
     let home = signed_in_home(&fake, false);
-    let mut client = Client::initialized(without_token(server, &home), json!({})).await;
+    let mut client = Client::initialized(in_home(server, &home, &fake.url), json!({})).await;
     let done = client.call(2, "deploy", deploy.input.clone()).await;
     assert_eq!(done["result"]["isError"], true, "{done}");
     assert!(
-        done.to_string().contains("ployz mcp login"),
+        done.to_string().contains("ployz login --agent"),
         "names the fix: {done}"
     );
     assert!(
@@ -910,46 +911,27 @@ fn refusing_cloud() -> String {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn a_refused_token_names_where_it_came_from_and_its_fix() {
+async fn a_refused_agent_login_names_its_fix() {
     let url = refusing_cloud();
     let transcript = transcript("project_create", in_org());
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config.toml");
-    let mcp =
-        json!({ "cloud": url, "id": "tok_agent", "organization": "acme", "token": "ployz_agent" });
-    std::fs::write(home.path().join("mcp.json"), mcp.to_string()).unwrap();
-    let refusal = async |token: Option<&str>, cloud: Option<&str>| {
-        let account = Account {
-            config: config.clone(),
-            token: token.map(str::to_owned),
-            cloud: cloud.map(str::to_owned),
-            organization: Acting::default(),
-        };
-        let server = Server::new(account, None, fixed(transcript.place.clone()));
-        let mut client = Client::initialized(server, json!({})).await;
-        let done = client
-            .call(2, "project_create", transcript.input.clone())
-            .await;
-        assert_eq!(done["result"]["isError"], true, "{done}");
-        done.to_string()
+    agent_login(&config, &url, "ployz_agent", "acme");
+    let account = Account {
+        config,
+        organization: Acting::default(),
     };
-
-    let agent = refusal(None, None).await;
+    let server = Server::new(account, None, fixed(transcript.place.clone()));
+    let mut client = Client::initialized(server, json!({})).await;
+    let done = client
+        .call(2, "project_create", transcript.input.clone())
+        .await;
+    assert_eq!(done["result"]["isError"], true, "{done}");
+    let agent = done.to_string();
     assert!(
-        agent.contains("Cloud refused the agent token `ployz mcp` acts with")
-            && agent.contains("Run `ployz mcp login`"),
-        "names the agent token and its fix: {agent}"
-    );
-    assert!(
-        !agent.contains("PLOYZ_TOKEN"),
-        "PLOYZ_TOKEN isn't set: {agent}"
-    );
-
-    let env = refusal(Some("ployz_env"), Some(&url)).await;
-    assert!(env.contains("Cloud refused PLOYZ_TOKEN"), "{env}");
-    assert!(
-        !env.contains("ployz mcp login"),
-        "the agent token isn't in use: {env}"
+        agent.contains("Cloud refused this computer's agent login")
+            && agent.contains("ployz logout --agent"),
+        "names the agent login and its fix: {agent}"
     );
 }
 
@@ -964,47 +946,33 @@ fn published_commands_come_from_the_cloud_the_agent_acts_in() {
         "organization": { "id": "org", "slug": "acme" },
     });
     std::fs::write(home.path().join("cloud.json"), cloud.to_string()).unwrap();
-    let mcp = json!({
-        "cloud": "https://agent.example",
-        "id": "tok_agent",
-        "organization": "acme",
-        "token": "ployz_agent",
-    });
-    std::fs::write(home.path().join("mcp.json"), mcp.to_string()).unwrap();
     let config = home.path().join("config.toml");
-    assert_eq!(
-        publishing_setup(&config, None, None).cloud,
-        "https://agent.example"
-    );
-    assert_eq!(
-        publishing_setup(&config, None, Some("ployz_token")).cloud,
-        "https://device.example",
-        "PLOYZ_TOKEN acts in the Cloud the environment names"
-    );
+    agent_login(&config, "https://agent.example", "ployz_agent", "acme");
+    assert_eq!(publishing_setup(&config).cloud, "https://agent.example");
 }
 
 #[tokio::test]
 async fn an_unreadable_login_file_is_named_to_the_agent_and_ignored_when_publishing() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config.toml");
-    std::fs::write(home.path().join("mcp.json"), "{ not json").unwrap();
+    std::fs::write(home.path().join("agent.json"), "{ not json").unwrap();
     let account = Account {
         config: config.clone(),
         ..Account::default()
     };
     let server = Server::new(account, None, fixed(transcript("deploy", in_org()).place));
     let Err(named) = server.agent().await else {
-        panic!("a corrupt mcp.json is no credential");
+        panic!("a corrupt agent.json is no credential");
     };
     assert_eq!(
         named,
         format!(
-            "The sign-in stored at {}/mcp.json is unreadable.",
+            "The sign-in stored at {}/agent.json is unreadable.",
             home.path().display()
         )
     );
     assert_eq!(
-        publishing_setup(&config, None, None).cloud,
+        publishing_setup(&config).cloud,
         Setup::beside(&config, None).cloud
     );
 }
@@ -1671,7 +1639,6 @@ mod published {
         assert!(RequestKey::parse(key.as_str()).is_ok());
         assert_eq!(run.bearer, "ployz_acme");
         assert_eq!(run.approval, None);
-        assert_eq!(run.via.as_deref(), Some("agent"));
     }
 
     #[tokio::test]

@@ -11,19 +11,38 @@ use crate::cloud;
 use crate::cloud::login::{Account, CredentialStore, LoginError, Organization, Pending, Start};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 
+mod agent;
+
 pub(super) fn login_command(command: Command) -> Command {
-    command
-        .about("Sign this device in to Ployz Cloud and approve it on your servers")
-        .long_about("Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.")
+    super::key::scope_args(crate::cli::base(command, "Sign this device in to Ployz Cloud and approve it on your servers"))
+        .long_about("Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.\n\nWith --agent, add an agent login beside yours: an agent token and an agent key that may deploy to each --env. ployz mcp, and any command run with PLOYZ_LOGIN=agent, act as it, and its asks wait for a person's yes.")
+        .after_help(concat!(
+            "Examples:\n",
+            "  ployz login\n",
+            "  ployz login --agent --env staging\n",
+            "  PLOYZ_LOGIN=agent ployz deploy --env staging --approve link",
+        ))
         .arg(
             crate::cli::cloud_url()
                 .help("Cloud to sign in to [default: the pending or signed-in Cloud, else ployz.dev]"),
         )
-        .arg(switch("wait", None).help("Wait for approval, also with --json"))
+        .arg(
+            switch("wait", None)
+                .help("Wait for approval, also with --json")
+                .conflicts_with("agent"),
+        )
+        .arg(switch("agent", None).help("Add an agent login for coding agents on this computer"))
+        .mut_arg("env", |arg| arg.requires("agent").required_if_eq("agent", "true"))
+        .mut_arg("service", |arg| arg.requires("agent"))
+        .mut_arg("volume", |arg| arg.requires("agent"))
+        .mut_arg("name", |arg| arg.requires("agent"))
 }
 
 pub(super) fn logout_command(command: Command) -> Command {
-    command.about("End this device's Ployz Cloud sign-in")
+    crate::cli::base(command, "End this device's Ployz Cloud sign-in").arg(
+        switch("agent", None)
+            .help("End this computer's agent login: revoke its token and stop trusting its key"),
+    )
 }
 
 /// Signed-in result: who and where, never the bearer.
@@ -47,6 +66,10 @@ struct PendingReport<'a> {
 
 pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
+    own_login("login", matches.get_flag("agent"))?;
+    if matches.get_flag("agent") {
+        return agent::login(root);
+    }
     let store = CredentialStore::beside(&config_path(matches)?);
     let stored = readable_cloud(&store, "Replacing it.")?;
     let cloud = crate::cli::cloud_url_of(matches)?
@@ -109,7 +132,27 @@ fn announce(url: &str, pending: &Pending, resumed: bool) {
     crate::ui::note_inline(format_args!("Waiting for approval... "));
 }
 
+/// Refuse to sign in or out from the agent login, or with `PLOYZ_TOKEN` for the agent
+/// login's key and token: only your own login changes either.
+fn own_login(verb: &str, agent: bool) -> Result<(), Error> {
+    if crate::agent_login::acting() {
+        return Err(Error::usage(format!(
+            "ployz {verb} runs on your own login. Unset PLOYZ_LOGIN and run it again."
+        )));
+    }
+    if agent && cloud::account::env_token().is_some() {
+        return Err(Error::usage(format!(
+            "ployz {verb} --agent runs on your own login. Unset PLOYZ_TOKEN and run it again."
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
+    own_login("logout", leaf_matches(root).get_flag("agent"))?;
+    if leaf_matches(root).get_flag("agent") {
+        return agent::logout(root);
+    }
     let store = CredentialStore::beside(&config_path(leaf_matches(root))?);
     readable_cloud(&store, "Forgetting it.")?;
     let out = runtime()?.block_on(cloud::login::logout(&store))?;

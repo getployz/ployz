@@ -1,5 +1,6 @@
-//! What a Cloud call acts with: `PLOYZ_TOKEN` when set, else this device's approved
-//! sign-in; and the Cloud and Organization it acts in.
+//! What a Cloud call acts with: the agent login's token when this process acts as the
+//! agent, else `PLOYZ_TOKEN` when set, else this device's approved sign-in; and the Cloud
+//! and Organization it acts in.
 
 use super::org::listed;
 use crate::cloud;
@@ -23,8 +24,8 @@ pub(crate) enum Credential {
 pub(crate) enum TokenFrom {
     /// `PLOYZ_TOKEN`.
     Env,
-    /// The agent token `ployz mcp login` stored.
-    McpLogin,
+    /// This computer's agent login.
+    AgentLogin,
 }
 
 impl Credential {
@@ -39,7 +40,7 @@ impl Credential {
     pub(crate) fn token_refused(&self) -> LoginError {
         match self {
             Self::Token {
-                from: TokenFrom::McpLogin,
+                from: TokenFrom::AgentLogin,
                 ..
             } => LoginError::AgentTokenRefused,
             Self::Device(_) | Self::Token { .. } => LoginError::TokenRefused,
@@ -118,14 +119,40 @@ pub(crate) fn named_cloud(
     Ok(named.map(|cloud| CloudOrigin::new(&cloud).into_string()))
 }
 
-/// [`credential`] from `PLOYZ_TOKEN` and `PLOYZ_CLOUD_URL`: the one way commands
-/// pick what they act with.
+/// The agent login's token when this process acts as the agent, else [`credential`] from
+/// `PLOYZ_TOKEN` and `PLOYZ_CLOUD_URL`: the one way commands pick what they act with.
 ///
 /// # Errors
 ///
-/// Returns the stored sign-in's [`LoginError`] when there is no token.
+/// Returns [`LoginError::NoAgentLogin`] for an agent with none, or the stored sign-in's
+/// [`LoginError`] when there is no token.
 pub(crate) async fn from_env(store: &CredentialStore) -> Result<Credential, LoginError> {
+    if crate::agent_login::acting() {
+        return agent(store).await;
+    }
     credential(store, env_token(), CloudOrigin::named_by_env()).await
+}
+
+/// What an agent acts with: this computer's agent login, else, for `ployz mcp` without
+/// `PLOYZ_LOGIN`, `PLOYZ_TOKEN`, as an Agent sandbox's token is; never the sign-in.
+///
+/// # Errors
+///
+/// Returns [`LoginError::NoAgentLogin`] when there is neither.
+pub(crate) async fn agent(store: &CredentialStore) -> Result<Credential, LoginError> {
+    if let Some(login) = store.agent_login()? {
+        return Ok(login.credential());
+    }
+    match env_token().filter(|_| !crate::agent_login::named()) {
+        Some(token) => credential(store, Some(token), CloudOrigin::named_by_env()).await,
+        None => Err(LoginError::NoAgentLogin),
+    }
+}
+
+/// Whether commands act with a token bound to one Organization, never this device's
+/// sign-in: the agent login's, or `PLOYZ_TOKEN`.
+pub(crate) fn acts_with_token() -> bool {
+    crate::agent_login::acting() || env_token().is_some()
 }
 
 /// The Organization `credential` acts in: the device's, or the token's own.

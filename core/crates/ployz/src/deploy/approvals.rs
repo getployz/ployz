@@ -111,12 +111,10 @@ impl KeptVersions {
                     .await
                     .map_err(Failure::from)
             }
-            Self::Cloud(credential) => {
-                crate::cloud::account::StoreClient::Cloud(credential, crate::cloud::http::Via::Cli)
-                    .read(&query, &Trusted::default())
-                    .await
-                    .map_err(Failure::from)
-            }
+            Self::Cloud(credential) => crate::cloud::account::StoreClient::Cloud(credential)
+                .read(&query, &Trusted::default())
+                .await
+                .map_err(Failure::from),
         };
         match read {
             Ok(view) => Carried {

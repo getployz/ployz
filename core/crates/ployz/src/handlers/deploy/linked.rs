@@ -15,7 +15,6 @@ use serde_json::json;
 use super::super::store::{Backend, Store};
 use super::{Error, FOLLOW_POLL};
 use crate::cloud::account::{self, Credential, StoreCallError, StoreClient};
-use crate::cloud::http::Via;
 use crate::coded::Coded;
 
 /// How long a deploy waits for someone to approve it.
@@ -334,7 +333,7 @@ async fn stand(
     }
     if matches!(last, Stand::Approved) {
         let query = DeploymentQuery { id: id.clone() };
-        match StoreClient::Cloud(credential, Via::Cli)
+        match StoreClient::Cloud(credential)
             .read(&query, &Trusted::default())
             .await
         {

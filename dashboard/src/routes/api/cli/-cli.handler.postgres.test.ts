@@ -315,7 +315,6 @@ type As = {
   readonly bearer?: string;
   readonly approval?: string;
   readonly key?: string;
-  readonly via?: string;
 };
 
 type CliBody = JsonObject;
@@ -326,7 +325,6 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
   if (bearer !== undefined) headers.set("authorization", `Bearer ${bearer}`);
   if (as.approval !== undefined) headers.set("x-ployz-approval", as.approval);
   if (as.key !== undefined) headers.set("x-ployz-request-key", as.key);
-  if (as.via !== undefined) headers.set("x-ployz-via", as.via);
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
   const exit = yield* Effect.exit(cliReply(new Request(`${origin}/api/cli/${path}`, init)));
@@ -689,7 +687,7 @@ it.live(
         assert.deepStrictEqual(yield* row(deviceSessionId), deviceBefore);
         assert.strictEqual((yield* row(browser.credential.id))[0]?.activeOrganizationId, alice.organization.id);
         assert.strictEqual((yield* resolveCaller(deviceHeaders)).organization.slug, bob.organization.slug);
-        // What `ployz mcp login` sends: its agent token lands in the device's Organization, not the browser's.
+        // What `ployz login --agent` sends: its agent token lands in the device's Organization, not the browser's.
         const minted = yield* cli("POST", "tokens", device, { name: "agent", kind: "agent", expires_in_days: 30 });
         assert.strictEqual(minted.json.token?.organization, bob.organization.slug);
       }).pipe(Effect.provide(layer));
@@ -2241,7 +2239,7 @@ it.live(
 );
 
 it.live(
-  "an agent token's destroy is refused with where a person does it, whatever header it sends",
+  "an agent token's destroy is refused with where a person does it, even carrying a yes",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-agent-token-test" });
@@ -2257,29 +2255,22 @@ it.live(
         assert.strictEqual((yield* cli("POST", "tokens", alice, { name: "x", expires_in_days: 30, kind: "dashboard" })).status, 422);
         const agent = yield* mint({ name: "mcp", kind: "agent" });
         const ci = yield* mint({ name: "ci" });
-        const byAgent = yield* cli("POST", "tokens", { ...alice, via: "agent" }, { name: "sneaky", expires_in_days: 30, kind: "cli" });
-        assert.strictEqual(byAgent.json.token?.kind, "agent", byAgent.text);
 
         // How Cloud hears the caller.
         const via = Effect.fn(function* (as: As) {
           return (yield* cli("GET", "organizations", as)).json.via;
         });
-        assert.deepStrictEqual(
-          [yield* via(alice), yield* via({ bearer: ci }), yield* via({ bearer: agent }), yield* via({ bearer: ci, via: "agent" })],
-          ["cli", "cli", "agent", "agent"],
-        );
+        assert.deepStrictEqual([yield* via(alice), yield* via({ bearer: ci }), yield* via({ bearer: agent })], ["cli", "cli", "agent"]);
 
         const listed = yield* cli("GET", "tokens", alice);
-        assert.deepStrictEqual(listed.json.tokens?.map(({ kind }) => kind).sort(), ["agent", "agent", "cli"]);
+        assert.deepStrictEqual(listed.json.tokens?.map(({ kind }) => kind).sort(), ["agent", "cli"]);
 
         // A yes an agent copies into its own request counts for nothing.
         const approval = "d".repeat(64);
         const remedy = "This clean of left-behind needs a person. Do it in Ployz Cloud (or run `ployz server clean left-behind`).";
-        for (const as of [{ bearer: agent }, { bearer: agent, via: "cli" }, { bearer: ci, via: "agent" }]) {
-          for (const carried of [{}, { approval }]) {
-            const refused = yield* cli("POST", "namespaces/left-behind/clean", { ...as, ...carried });
-            assert.deepStrictEqual(refusedWith(refused), [403, remedy], refused.text);
-          }
+        for (const carried of [{}, { approval }]) {
+          const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: agent, ...carried });
+          assert.deepStrictEqual(refusedWith(refused), [403, remedy], refused.text);
         }
         assert.lengthOf(yield* drizzle.select().from(namespaceCleanup), 0);
       }).pipe(Effect.provide(layer));

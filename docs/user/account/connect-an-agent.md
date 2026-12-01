@@ -9,8 +9,8 @@ your computer, and no token to copy.
 
 This works on [ployz.dev](https://ployz.dev). A [Self-hosted Cloud](../self-hosting.md) doesn't
 serve it; use [`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) there. `ployz mcp`
-has its own credential. Run `ployz mcp login` once to give it an agent token, which can't approve
-anything.
+acts as this computer's agent login. Run `ployz login --agent --env ENV` once to add one; it can't
+approve anything.
 
 ## Connect
 

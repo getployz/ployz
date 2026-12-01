@@ -28,7 +28,8 @@ pub(crate) use calls::{
     keyed_reply, read_answer, refusable, refusable_operation, start_run,
 };
 pub(crate) use credential::{
-    Credential, TokenFrom, acting_in, credential, env_token, from_env, named_cloud,
+    Credential, TokenFrom, acting_in, acts_with_token, agent, credential, env_token, from_env,
+    named_cloud,
 };
 pub(crate) use org::{
     OrganizationEntry, Target, new_organization, organizations, remove_organization,

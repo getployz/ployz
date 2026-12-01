@@ -437,7 +437,7 @@ fn usage_errors_exit_2() {
 fn a_ci_or_agent_key_without_an_environment_is_refused_before_anything_is_read() {
     for args in [
         &["key", "add", "--ci", "--name", "github-actions", "--json"][..],
-        &["key", "add", "--agent", "--json"],
+        &["login", "--agent", "--json"],
         &["key", "scope", "mmg42klgyq", "--json"],
     ] {
         let (code, json, stderr) = run_json(args);

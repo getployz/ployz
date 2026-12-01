@@ -404,10 +404,11 @@ pub(super) fn signed_in(
     }
 }
 
-/// Whether [`signed_in`] would find something to act with, read from `PLOYZ_TOKEN` and the
-/// stored sign-in alone: it never asks Cloud or writes, so a pending code counts as signed out.
+/// Whether [`signed_in`] would find something to act with, read from the agent login,
+/// `PLOYZ_TOKEN` and the stored sign-in alone: it never asks Cloud or writes, so a pending
+/// code counts as signed out.
 pub(super) fn signed_in_locally(matches: &ArgMatches) -> bool {
-    crate::cloud::account::env_token().is_some()
+    crate::cloud::account::acts_with_token()
         || super::config_path(matches).is_ok_and(|config| {
             matches!(CredentialStore::beside(&config).organization(), Ok(Some(_)))
         })

@@ -102,6 +102,10 @@ _Avoid_: Invitation email, join code, share link
 A Cloud-owned bearer (`PLOYZ_TOKEN`) made by a member with `ployz token new`. It acts as that member in the one Organization it was made in, until it expires, is revoked, or the member leaves. Only its hash is stored; the secret is shown once.
 _Avoid_: API key, personal access token, CLI token
 
+**Agent login**:
+An Organization Token of kind `agent` and an agent key on the same computer (see `core/CONTEXT.md`), made by `ployz login --agent`. Cloud hears the caller as an agent from the token's kind alone, never from a header the client sends, so an agent login's asks always wait for a person's passkey.
+_Avoid_: MCP token, agent token (for the whole login)
+
 **Install Line**:
 The one command that adds one Server: `ployz server add`, pinned to this Cloud's release, with a single-use enrollment token that works for 24 hours and the passkey or Device the Server trusts to found its Cluster or approve its join. The dashboard's **Get install command** and `ployz server add --command` print the same line. Every Server after the first joins only under its own approval, which Cloud relays and never signs. A line minted with Cloudflare Tunnel chosen founds the Cluster with every Door closed.
 _Avoid_: Fleet Token, join token, bootstrap token, Waiting Server
