@@ -138,8 +138,14 @@ pub(super) async fn remove_stray<C: MachineOperations>(
             return;
         }
         Ok(cleanup::Gone::InRotation { now, .. }) => {
-            match now.present() {
-                Some(observed) => shared.late_strays.add(cleanup::Copy::observed(observed)),
+            match now
+                .present()
+                .filter(|observed| *observed.rotation() == CopyRotation::In)
+            {
+                Some(observed) => {
+                    stopping.done();
+                    shared.late_strays.add(cleanup::Copy::observed(observed));
+                }
                 None => shared.report.name_left(
                     progress,
                     service,
@@ -161,7 +167,8 @@ pub(super) async fn remove_stray<C: MachineOperations>(
 const LATE_STRAY: &str = "it came into routing after this deploy planned";
 
 /// Copies an ended run brought In after this Deploy planned to remove them. They serve
-/// beside the new copies until the Deploy succeeds, then go out like any old copy.
+/// beside the new copies until the Deploy succeeds and its switch is recorded, then go
+/// out like any old copy.
 #[derive(Default)]
 pub(super) struct LateStrays(std::sync::Mutex<Vec<cleanup::Copy>>);
 
@@ -170,7 +177,8 @@ impl LateStrays {
         self.0.lock().expect("late strays lock").push(copy);
     }
 
-    /// Name each copy, left serving because the Deploy did not succeed.
+    /// Name each copy, left serving because the Deploy did not succeed or its switch
+    /// was not recorded.
     pub(super) fn abandon(&self, progress: &Progress, shared: &Shared<'_>) {
         for copy in std::mem::take(&mut *self.0.lock().expect("late strays lock")) {
             shared.report.name_left(
@@ -194,6 +202,13 @@ impl LateStrays {
     ) {
         let copies = std::mem::take(&mut *self.0.lock().expect("late strays lock"));
         futures_util::future::join_all(copies.iter().map(|copy| async move {
+            if cancellation.is_cancelled() {
+                shared
+                    .report
+                    .leave_running(progress, copy, Left::Interrupted);
+                return;
+            }
+            let stopping = progress.step(StepName::StoppingOld, Some(&copy.service.name));
             let left = match cleanup::retire(
                 client,
                 copy,
@@ -203,7 +218,11 @@ impl LateStrays {
             )
             .await
             {
-                Ok(cleanup::Rotated::Done) => return,
+                Ok(cleanup::Rotated::Done) => {
+                    stopping.done();
+                    progress.retired(copy.service.name.clone());
+                    return;
+                }
                 Ok(rotated) => Option::<Left>::from(rotated).unwrap_or(Left::Interrupted),
                 Err(error) => Left::Failed(error),
             };

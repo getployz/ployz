@@ -705,7 +705,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         shared.late_strays.abandon(progress, shared);
         return outcome;
     }
-    if !matches!(outcome, DeployOutcome::Success { .. }) {
+    if !matches!(outcome, DeployOutcome::Success { .. })
+        || *switches.gate.borrow() != Some(Permission::Committed)
+    {
         shared.late_strays.abandon(progress, shared);
     }
     let retiring = shared
