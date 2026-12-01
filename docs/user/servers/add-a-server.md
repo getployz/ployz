@@ -456,7 +456,8 @@ shows.
 A server whose only route out is IPv6 sets up and runs Ployz like any other. The install line
 downloads `ployz` through ployz.sh when it can't reach github.com, which has no IPv6 address, and
 every image Ployz runs comes from a registry that has one. Servers join each other and Ployz Cloud
-over IPv6.
+over IPv6. Amazon Linux is the exception: Ployz builds ZFS there from a download on github.com, so
+give it a route to IPv4 while it sets up, or [start without ZFS](#start-without-zfs).
 
 Your own services need more when what they use has only IPv4 addresses:
 

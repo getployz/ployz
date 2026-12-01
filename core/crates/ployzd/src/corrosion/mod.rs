@@ -74,15 +74,6 @@ pub enum Error {
     SnapshotStalled,
 }
 
-impl Error {
-    /// Whether this Machine has no route to the registry Corrosion's image comes from, which
-    /// no restart fixes until its network changes.
-    #[must_use]
-    pub fn registry_unroutable(&self) -> bool {
-        matches!(self, Self::ImagePull { source, .. } if source.to_string().contains("network is unreachable"))
-    }
-}
-
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a subscriber re-reads its tables even when no change was reported.

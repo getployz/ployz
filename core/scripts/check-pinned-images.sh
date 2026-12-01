@@ -13,12 +13,15 @@ for pin in $pins; do
             status=1
             ;;
         ployz.sh/*)
-            if docker buildx imagetools inspect "$pin" > /dev/null; then
-                echo "ok: $pin"
-            else
-                echo "ERROR: ployz.sh doesn't serve $pin; add its repository to site/functions/v2/[[path]].js and deploy ployz.sh" >&2
-                status=1
-            fi
+            # A whole pull, so a manifest that resolves but a blob that doesn't still fails.
+            for platform in linux/amd64 linux/arm64; do
+                if docker pull --quiet --platform "$platform" "$pin" > /dev/null; then
+                    echo "ok: $pin ($platform)"
+                else
+                    echo "ERROR: ployz.sh doesn't serve $pin for $platform; add its repository to site/functions/v2/[[path]].js and deploy ployz.sh" >&2
+                    status=1
+                fi
+            done
             ;;
     esac
 done

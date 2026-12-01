@@ -116,18 +116,16 @@ pub enum Error {
 }
 
 impl Error {
-    /// Startup refused a conflict only the operator can resolve, or found no route to the
-    /// registry Corrosion's image comes from, so starting again fails the same way until
-    /// they act.
+    /// Startup refused a conflict only the operator can resolve, so starting
+    /// again fails the same way until they act.
     #[must_use]
     pub fn needs_operator(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Self::Network(
-                NetworkError::DockerNetworkConflict { .. } | NetworkError::WireGuardConflict { .. },
-            ) => true,
-            Self::Corrosion(error) => error.registry_unroutable(),
-            _ => false,
-        }
+                NetworkError::DockerNetworkConflict { .. } | NetworkError::WireGuardConflict { .. }
+            )
+        )
     }
 }
 
@@ -1130,43 +1128,6 @@ exit 0
                 "ployzd refused to start: refusing to change the retained WireGuard interface: the existing device listen port differs from the mesh port; safe recovery: delete ployz-wg"
             )
         );
-    }
-
-    #[test]
-    fn a_registry_with_no_route_refuses_the_start_naming_it_and_a_slow_one_does_not() {
-        let root = TestDir::new("ployzd-daemon-registry-refusal");
-        fs::create_dir_all(&root.0).unwrap();
-        let refusal = StartupRefusal::new(&root.0);
-        let pull = |message: &str| {
-            Error::Corrosion(CorrosionError::ImagePull {
-                image: crate::corrosion::IMAGE,
-                source: bollard::errors::Error::DockerResponseServerError {
-                    status_code: 500,
-                    message: message.to_owned(),
-                },
-            })
-        };
-
-        record_refusal(
-            &refusal,
-            &pull("failed to resolve reference: dial tcp 140.82.121.34:443: i/o timeout"),
-        );
-        assert_eq!(refusal.read(), None);
-
-        record_refusal(
-            &refusal,
-            &pull(
-                "failed to resolve reference: dial tcp 140.82.121.34:443: connect: network is unreachable",
-            ),
-        );
-        let refused = refusal.read().map(|read| read.to_string()).unwrap();
-        assert!(
-            refused.starts_with(
-                "ployzd refused to start: couldn't pull Corrosion's image from ployz.sh: "
-            ),
-            "{refused}"
-        );
-        assert!(refused.ends_with("network is unreachable"), "{refused}");
     }
 
     #[test]

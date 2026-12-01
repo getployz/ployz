@@ -22,7 +22,7 @@ use crate::{
     docker::{DesiredContainer, Ensure, ManagedService},
     filesystem::atomic_write,
 };
-use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage, PullPolicy};
+use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage};
 
 use super::{AdminClient, ApiClient, Error, ReplicatedStore, Statement};
 
@@ -121,17 +121,21 @@ impl CorrosionConfig {
             let api = ApiClient::new(self.api_address, &files.token)?;
             let admin = AdminClient::new(self.paths.admin_socket());
             let docker = Docker::connect_with_socket_defaults()?;
-            // Pulled before the container is touched, so a registry this Machine can't
-            // reach is named and the running Corrosion keeps serving.
-            crate::docker_image::prepare_image(&docker, IMAGE, PullPolicy::Missing, None)
-                .await
-                .map_err(|source| Error::ImagePull { image: IMAGE, source })?;
             let service = DockerService {
-                service: managed(docker, self.container_name.clone()),
+                service: managed(docker.clone(), self.container_name.clone()),
                 data_dir: self.paths.data_dir.clone(),
                 run_dir: self.paths.run_dir.clone(),
             };
-            let ensured = service.start(&files).await?;
+            let ensured = match service.start(&files).await {
+                // Docker failed with the image still missing, so its pull did: name the registry.
+                Err(Error::Docker(source)) if docker.inspect_image(IMAGE).await.is_err() => {
+                    return Err(Error::ImagePull {
+                        image: IMAGE,
+                        source,
+                    });
+                }
+                ensured => ensured?,
+            };
             // Only now does the running Corrosion sync each commit itself. An older one,
             // still serving while the new image pulls, relies on the flag.
             let refused = clear_sync_writes(&self.paths.data_dir);
