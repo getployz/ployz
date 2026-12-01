@@ -56,7 +56,7 @@ import { Polar } from "#/modules/billing/polar-provider.server";
 import { recordSignUp } from "#/modules/analytics/posthog.server";
 import { makePolarCore } from "#/modules/billing/polar-api";
 import { asString } from "#/lib/json";
-import { type ConsentChoice, hostedMcpPlugins, MCP_SCOPES, mcpEndpoints, withConsentChoice } from "#/modules/agent/mcp-auth.server";
+import { ClientMetadataFetch, type ConsentChoice, hostedMcpPlugins, MCP_SCOPES, mcpEndpoints, withConsentChoice } from "#/modules/agent/mcp-auth.server";
 import { AppConfig } from "#/server/config.server";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { RequestScope } from "#/server/request-scope.server";
@@ -440,6 +440,7 @@ function* (
 const makeAuth = Effect.gen(function* () {
   const config = yield* AppConfig;
   const database = yield* BetterAuthDatabase;
+  const metadataFetch = yield* ClientMetadataFetch;
   // better-auth hooks are Promise callbacks. Run them with this layer's
   // services (and its tracer, logger, and annotations) rather than a fresh
   // default runtime with services re-provided one by one.
@@ -578,7 +579,7 @@ const makeAuth = Effect.gen(function* () {
         runHook(bindDeviceOrganization(userId, userCode, organizationId))),
       claimSignInContext,
       ...(polarPlugin === null ? [] : [polarPlugin]),
-      ...(hosted ? hostedMcpPlugins(config.app.url, (consentId) => runHook(grantActs(consentId))) : []),
+      ...(hosted ? hostedMcpPlugins(config.app.url, (consentId) => runHook(grantActs(consentId)), metadataFetch.fetch) : []),
       tanstackStartCookies(),
     ],
   });

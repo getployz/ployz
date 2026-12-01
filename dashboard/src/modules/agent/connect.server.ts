@@ -30,10 +30,6 @@ export const remoteAgentsEnabled = Effect.gen(function* () {
   return auth.mcp !== null;
 });
 
-/**
- * The agent asking: its registered name, if it gave one, and the host its code goes to, which it can't fake. Null when
- * better-auth didn't sign the query, it expired, or the agent is gone.
- */
 const askingAgent = Effect.fn("Connect.askingAgent")(function* (mcp: RemoteMcpAuth, pageQuery: string) {
   const oauthQuery = signedOAuthQuery(pageQuery);
   if (!(yield* mcp.signed(oauthQuery))) return null;
@@ -42,11 +38,13 @@ const askingAgent = Effect.fn("Connect.askingAgent")(function* (mcp: RemoteMcpAu
   if (redirect === null) return null;
   const database = yield* Database;
   const [client] = yield* database.drizzle
-    .select({ name: oauthClient.name })
+    .select({ clientId: oauthClient.clientId, name: oauthClient.name, discovery: oauthClient.clientDiscoveryId })
     .from(oauthClient)
     .where(and(eq(oauthClient.clientId, params.get("client_id") ?? ""), or(isNull(oauthClient.disabled), ne(oauthClient.disabled, true))))
     .limit(1);
-  return client === undefined ? null : { name: client.name, host: redirect.host };
+  if (client === undefined) return null;
+  const publisher = client.discovery === "cimd" ? URL.parse(client.clientId)?.host ?? null : null;
+  return { name: client.name, host: redirect.host, publisher };
 });
 
 /**

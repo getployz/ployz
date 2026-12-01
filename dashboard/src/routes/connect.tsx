@@ -28,7 +28,7 @@ export const Route = createFileRoute("/connect")({
 });
 
 type Organization = { readonly id: string; readonly slug: string; readonly name: string };
-type Agent = { readonly name: string | null; readonly host: string };
+type Agent = { readonly name: string | null; readonly host: string; readonly publisher: string | null };
 
 function ConnectPage() {
   const choices = useSuspenseQuery(connectChoicesQueryOptions(connectPageQuery())).data;
@@ -91,6 +91,11 @@ function ConnectConsent({ email, organizations, selected, agent }: { email: stri
     <form className="flex flex-col gap-6" onSubmit={allow}>
       <div className="flex flex-col gap-1 text-center">
         <h1 className="text-2xl font-semibold">Connect {agent.name ?? "an agent"} to Ployz</h1>
+        {agent.publisher === null ? null : (
+          <p className="text-sm">
+            From <span className="font-mono">{agent.publisher}</span>
+          </p>
+        )}
         <p className="text-sm">
           Returns to <span className="font-mono">{agent.host}</span>
         </p>
