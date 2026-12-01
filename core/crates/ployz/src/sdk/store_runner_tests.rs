@@ -726,6 +726,7 @@ async fn a_failed_build_leaves_the_deployment_in_the_step_it_failed_in() {
         steps,
         [
             (StepName::Uploading, app.clone(), true),
+            (StepName::Queued, None, true),
             (StepName::StartingBuilder, app.clone(), true),
             (StepName::Building, app, false),
         ]

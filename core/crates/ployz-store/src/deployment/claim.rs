@@ -144,6 +144,17 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         }
         DeploymentStatus::Queued => {
             stored.standing = stored.standing.claim_for(runner, now);
+            // The time it waited for a runner, admission to claim, as a step of its own.
+            steps::record(
+                tx,
+                &id,
+                &[DeploymentStep {
+                    name: StepName::Queued,
+                    service: None,
+                    started_at: stored.summary.admitted_at * 1000,
+                    ended_at: Some(now * 1000),
+                }],
+            )?;
             // A claim-time refusal below ends it from Running.
             stored.show();
             true

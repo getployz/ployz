@@ -1697,6 +1697,17 @@ pub enum DeployEvent {
     Retired { service: ServiceName },
     /// Something the Deploy found while executing that it does not stop for.
     Warning { warning: DeployWarning },
+    /// A step of the Deploy started or ended, at `at` in Unix milliseconds, for one
+    /// Service or the whole Deploy.
+    Step {
+        name: crate::deploy_steps::StepName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        service: Option<ServiceName>,
+        #[ts(type = "number")]
+        at: i64,
+        ended: bool,
+    },
 }
 
 /// One planned operation plus its current execution status.

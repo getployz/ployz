@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Mutex};
 
+use ployz_core::deploy_steps::{StepName, now_ms};
 use ployz_core::{
     ContainerId, DeployEvent, DeployOperation, DeployOutcome, DeployWarning, ExecutionError,
     MachineId, MachineName, OperationPhase, OperationRow, OperationStatus, ServiceName,
@@ -72,6 +73,37 @@ fn container_labels(
 pub(super) struct Progress {
     rows: Mutex<Vec<OperationRow>>,
     tx: Option<UnboundedSender<DeployEvent>>,
+    steps: Mutex<BTreeMap<StepKey, Running>>,
+}
+
+type StepKey = (StepName, Option<ServiceName>);
+
+/// How many guards hold a step open, and whether one of them failed.
+#[derive(Default)]
+struct Running {
+    open: usize,
+    failed: bool,
+}
+
+/// One piece of work or one wait inside a step, from [`Progress::step`]. The step ends
+/// when its last guard calls [`StepGuard::done`]; a guard dropped without it leaves the
+/// step open, so the Deployment shows where it stopped.
+pub(super) struct StepGuard<'a> {
+    progress: &'a Progress,
+    key: StepKey,
+    done: bool,
+}
+
+impl StepGuard<'_> {
+    pub(super) fn done(mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for StepGuard<'_> {
+    fn drop(&mut self) {
+        self.progress.leave(&self.key, self.done);
+    }
 }
 
 impl Progress {
@@ -79,6 +111,61 @@ impl Progress {
         Self {
             rows: Mutex::new(rows),
             tx,
+            steps: Mutex::default(),
+        }
+    }
+
+    /// Enter step `name` for `service`, or for the whole Deploy. The step starts with
+    /// its first guard, stamped now.
+    pub(super) fn step(&self, name: StepName, service: Option<&ServiceName>) -> StepGuard<'_> {
+        let key = (name, service.cloned());
+        let mut steps = self
+            .steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let running = steps.entry(key.clone()).or_default();
+        running.open += 1;
+        if running.open == 1 && !running.failed {
+            self.send_step(&key, false);
+        }
+        drop(steps);
+        StepGuard {
+            progress: self,
+            key,
+            done: false,
+        }
+    }
+
+    /// The Service planned operation `index` works on, as its row names it.
+    pub(super) fn service_of(&self, index: usize) -> Option<ServiceName> {
+        self.rows()
+            .get(index)
+            .and_then(|row| row.service_name.clone())
+    }
+
+    fn leave(&self, key: &StepKey, done: bool) {
+        let mut steps = self
+            .steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(running) = steps.get_mut(key) else {
+            return;
+        };
+        running.open = running.open.saturating_sub(1);
+        running.failed |= !done;
+        if running.open == 0 && !running.failed {
+            self.send_step(key, true);
+        }
+    }
+
+    fn send_step(&self, (name, service): &StepKey, ended: bool) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(DeployEvent::Step {
+                name: *name,
+                service: service.clone(),
+                at: now_ms(),
+                ended,
+            });
         }
     }
 

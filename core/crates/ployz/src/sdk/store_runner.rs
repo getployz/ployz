@@ -613,8 +613,11 @@ impl Run {
                 };
                 match self.standing().await {
                     Standing::Keep | Standing::Unread => {
+                        let at = now_ms();
+                        self.step(StepName::CheckingIngress, None, at, false);
                         self.fill_ingress(session, prepared.preview.machine_names())
                             .await;
+                        self.step(StepName::CheckingIngress, None, now_ms(), true);
                     }
                     Standing::Cancel | Standing::Over(_) => {}
                 }
@@ -783,17 +786,23 @@ impl Run {
                 }
             };
             let Some(event) = event else { break };
-            if let ployz_core::DeployEvent::Retired { service } = &event {
-                self.steps()
-                    .drained(StepName::StoppingOld, Some(service), now_ms());
-                self.record_steps().await;
-            }
-            if let ployz_core::DeployEvent::Warning { warning } = event {
-                if let DeployWarning::LeftRunning { service, .. } = &warning {
-                    self.steps()
-                        .hold(StepName::StoppingOld, Some(&service.name));
+            match event {
+                ployz_core::DeployEvent::Step {
+                    name,
+                    service,
+                    at,
+                    ended,
+                } => {
+                    self.step(name, service.as_ref(), at, ended);
+                    if name == StepName::StoppingOld && !ended {
+                        self.record_steps().await;
+                    }
                 }
-                warnings.push(warning);
+                ployz_core::DeployEvent::Retired { .. } => self.record_steps().await,
+                ployz_core::DeployEvent::Warning { warning } => warnings.push(warning),
+                ployz_core::DeployEvent::Progress { .. }
+                | ployz_core::DeployEvent::Outcome { .. }
+                | ployz_core::DeployEvent::ImagesPruned { .. } => {}
             }
         }
         let _ = running.join_if_pending().await?;
@@ -1186,11 +1195,16 @@ impl Run {
                     }
                     (rows, sent_ms.unwrap_or_else(now_ms))
                 }
+                ployz_core::DeployEvent::Step {
+                    name,
+                    service,
+                    at,
+                    ended,
+                } => {
+                    self.step(name, service.as_ref(), at, ended);
+                    continue;
+                }
                 ployz_core::DeployEvent::Warning { warning } => {
-                    if let DeployWarning::LeftRunning { service, .. } = &warning {
-                        self.steps()
-                            .hold(StepName::StoppingOld, Some(&service.name));
-                    }
                     warnings.push(warning);
                     self.record_warnings(&mut warnings).await;
                     continue;
@@ -1218,22 +1232,6 @@ impl Run {
                 }
             }
             let changes = tracker.changes(&rows);
-            {
-                let mut steps = self.steps();
-                steps.rows(&changes, sent);
-                // Its old copies retire after the Outcome, and the step waits for them.
-                for row in &rows {
-                    if let (
-                        Some(service),
-                        ployz_core::OperationStatus::Running {
-                            phase: ployz_core::OperationPhase::RetiringOld { .. },
-                        },
-                    ) = (&row.service_name, &row.status)
-                    {
-                        steps.drain(StepName::StoppingOld, Some(service));
-                    }
-                }
-            }
             let at = sent / 1000;
             for mut row in changes {
                 let container = tracker.container(&row);
@@ -1600,6 +1598,16 @@ impl Run {
             .await
     }
 
+    /// Start or end step `name` at `at`, as the Deploy reported it.
+    fn step(&self, name: StepName, service: Option<&ServiceName>, at: i64, ended: bool) {
+        let mut steps = self.steps();
+        if ended {
+            steps.end(name, service, at);
+        } else {
+            steps.start(name, service, at);
+        }
+    }
+
     fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
         self.steps
             .lock()
@@ -1660,6 +1668,9 @@ impl Run {
     /// Record `evidence`, after the steps that changed since the last record.
     async fn record(&self, evidence: RunEvidence) -> Result<DeploymentSummary, RpcError> {
         let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        if matches!(evidence, RunEvidence::Finished { .. }) {
+            self.steps().end(StepName::Recording, None, now_ms());
+        }
         let steps = if matches!(evidence, RunEvidence::Finishing { live_at: Some(_) }) {
             Vec::new()
         } else {

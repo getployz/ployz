@@ -1,4 +1,4 @@
-import type { DeploymentView, NodeOutcome, RowPhase, RowTransition, ServerRow } from "@ployz/sdk";
+import type { DeploymentStep, DeploymentView, NodeOutcome, RowPhase, RowTransition, ServerRow } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { machineId } from "#/test/ids";
@@ -12,48 +12,57 @@ const row = (server: string, hex: string, history: RowTransition[], finished: nu
   history, ...(finished === null ? { state: "running", phase: "waiting_for_health", serving: false } : { state: "completed" }),
 });
 const service = (name: string, rows: ServerRow[]): NodeOutcome => ({ type: "service", id: `${name}-id`, name, outcome: "deployed", rows });
+const step = (name: DeploymentStep["name"], from: number, to: number | null, service?: string): DeploymentStep => {
+  const recorded: DeploymentStep = { name, started_at: (T0 + from) * 1000 };
+  if (to !== null) recorded.ended_at = (T0 + to) * 1000;
+  if (service) recorded.service = service;
+  return recorded;
+};
 const deployment = (fields: Partial<DeploymentView>) => asTestDouble<DeploymentView>()({
   id: "d1", status: "applied", in_flight: false, started_at: T0, admitted_at: T0 - 5, ended_at: T0 + 60, builds: [], nodes: [],
-  runtime_names: {}, preview: null, warnings: [], outcome: null,
-  steps: [{ name: "planning", started_at: T0 * 1000, ended_at: (T0 + 4) * 1000 }], ...fields,
+  runtime_names: {}, preview: null, warnings: [], outcome: null, steps: [], ...fields,
 });
 
 describe("run timeline", () => {
-  it("reads each step from the rows' history from admission: the queue is a step, a row's waiting is not", () => {
+  it("draws the recorded steps as they are, from admission, each spanning its Services", () => {
     const view = deployment({
-      live_at: T0 + 40,
-      nodes: [service("api", [
-        row("fra-1", "1", [
-          { at: T0 + 4, state: "pending" }, running(20, "creating_container"), running(22, "waiting_for_health"),
-          running(30, "waiting_for_switch"), running(40, "stopping_container"), { at: T0 + 45, state: "completed" },
-        ], 45),
-        row("fra-2", "2", [
-          { at: T0 + 4, state: "pending" }, running(12, "creating_container"), running(13, "waiting_for_health"),
-          running(16, "waiting_for_switch"), running(40, "stopping_container"), { at: T0 + 42, state: "completed" },
-        ], 42),
-      ])],
+      steps: [
+        step("queued", -5, 0), step("planning", 0, 4), step("starting", 6, 20, "api"), step("starting", 8, 30, "web"),
+        step("waiting_for_new_routes", 30, 40, "web"), step("stopping_old", 41, 45, "web"), step("recording", 45, 60),
+      ],
+      nodes: [service("api", [row("fra-1", "1", [{ at: T0 + 4, state: "pending" }, running(6, "creating_container"), { at: T0 + 20, state: "completed" }], 20)])],
     });
     const timeline = makeRunTimeline(view, makeRunGraph(view), T0 + 100);
-    expect(timeline.steps.map(({ kind, start, end }) => [kind, start, end])).toEqual([
-      ["queued", 0, 5], ["plan", 5, 9], ["start", 17, 27], ["health", 18, 35], ["switch", 45, 45],
+    expect(timeline.steps.map(({ name, start, end }) => [name, start, end])).toEqual([
+      ["queued", 0, 5], ["planning", 5, 9], ["starting", 11, 35], ["waiting_for_new_routes", 35, 45], ["stopping_old", 46, 50], ["recording", 50, 65],
     ]);
-    expect(timeline.steps.find((step) => step.kind === "health")?.items.map((item) => [item.server, item.end - item.start])).toEqual([["fra-1", 8], ["fra-2", 3]]);
-    // fra-1 did the most: 2s creating, 8s checking health, 5s stopping the old copy. Its 16s Pending and 10s waiting for the switch don't count.
-    expect(timeline.work.get("api-id")?.seconds).toBe(15);
+    expect(timeline.steps.find((item) => item.name === "starting")?.items.map((item) => [item.name, item.end - item.start])).toEqual([["web", 22], ["api", 14]]);
+    expect(timeline.work.get("api-id")?.seconds).toBe(14);
     expect(timeline.elapsed).toBe(65);
   });
 
-  it("keeps a running row's current step open up to now", () => {
-    const view = deployment({
-      status: "running", in_flight: true, ended_at: null,
-      nodes: [service("api", [row("fra-1", "1", [{ at: T0 + 4, state: "pending" }, running(10, "waiting_for_health")], null)])],
-    });
-    const health = makeRunTimeline(view, makeRunGraph(view), T0 + 25).steps.find((step) => step.kind === "health");
-    expect(health).toMatchObject({ start: 15, end: 30, open: true });
+  it("keeps a step that hasn't ended open up to now while the Deployment runs", () => {
+    const view = deployment({ status: "running", in_flight: true, ended_at: null, steps: [step("queued", -5, 0), step("starting", 10, null, "api")] });
+    const starting = makeRunTimeline(view, makeRunGraph(view), T0 + 25).steps.find((item) => item.name === "starting");
+    expect(starting).toMatchObject({ start: 15, end: 30, open: true });
+  });
+
+  it("marks a step that never ended in a Deployment that did as where it stopped, and widens the axis to late cleanup", () => {
+    const view = deployment({ status: "failed", steps: [step("waiting_for_new_routes", 10, null, "api"), step("stopping_old", 50, 80, "web")] });
+    const timeline = makeRunTimeline(view, makeRunGraph(view), T0 + 200);
+    expect(timeline.steps.find((item) => item.name === "waiting_for_new_routes")).toMatchObject({ open: false, stopped: true });
+    expect(timeline.span).toBe(85);
+  });
+
+  it("keeps retiring old copies running while an applied Deployment's cleanup goes on", () => {
+    const view = deployment({ cleanup: "pending", steps: [step("planning", 0, 4), step("stopping_old", 50, null, "web")] });
+    const timeline = makeRunTimeline(view, makeRunGraph(view), T0 + 90);
+    expect(timeline.steps.find((item) => item.name === "stopping_old")).toMatchObject({ start: 55, end: 95, open: true, stopped: false });
+    expect(timeline.span).toBe(95);
   });
 
   it("shows a Deployment no runner claimed yet as waiting up to now", () => {
-    const view = deployment({ status: "queued", in_flight: true, started_at: null, ended_at: null, steps: [] });
-    expect(makeRunTimeline(view, makeRunGraph(view), T0 + 25).steps).toEqual([{ kind: "queued", start: 0, end: 30, open: true, items: [] }]);
+    const view = deployment({ status: "queued", in_flight: true, started_at: null, ended_at: null });
+    expect(makeRunTimeline(view, makeRunGraph(view), T0 + 25).steps).toEqual([{ name: "queued", start: 0, end: 30, open: true, stopped: false, items: [] }]);
   });
 });

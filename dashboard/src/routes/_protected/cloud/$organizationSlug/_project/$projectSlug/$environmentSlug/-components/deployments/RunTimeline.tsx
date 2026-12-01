@@ -35,7 +35,7 @@ function useNow(live: boolean) {
 export function RunTimeline({ deployment, graph, header, selected, onSelect }: {
   deployment: DeploymentView; graph: RunGraph; header: ReactNode; selected: string | undefined; onSelect: (id: string | undefined) => void;
 }) {
-  const now = useNow(deployment.in_flight);
+  const now = useNow(deployment.in_flight || deployment.cleanup === "pending");
   const timeline = makeRunTimeline(deployment, graph, now);
   const rows = makeRunWaterfall(deployment, graph, now).rows;
   const [full, setFull] = useState(false);
@@ -108,13 +108,13 @@ function Took({ seconds, open, muted }: { seconds: number; open?: boolean; muted
 }
 
 function Steps({ timeline }: { timeline: Timeline }) {
-  const [open, setOpen] = useState<Step["kind"] | null>(null);
+  const [open, setOpen] = useState<Step["name"] | null>(null);
   return (
     <section aria-label="Steps">
       <Head timeline={timeline}>Steps</Head>
       <ul>
         {timeline.steps.map((step) => (
-          <StepRow key={step.kind} step={step} timeline={timeline} open={open === step.kind} onToggle={() => setOpen(open === step.kind ? null : step.kind)} />
+          <StepRow key={step.name} step={step} timeline={timeline} open={open === step.name} onToggle={() => setOpen(open === step.name ? null : step.name)} />
         ))}
       </ul>
     </section>
@@ -124,7 +124,7 @@ function Steps({ timeline }: { timeline: Timeline }) {
 function StepRow({ step, timeline, open, onToggle }: { step: Step; timeline: Timeline; open: boolean; onToggle: () => void }) {
   const [all, setAll] = useState(false);
   const expandable = step.items.length > 1;
-  const waiting = step.kind === "queued";
+  const [label, waiting] = stepNames[step.name];
   const items = all ? step.items : step.items.slice(0, 5);
   return (
     <li className="border-b">
@@ -132,18 +132,18 @@ function StepRow({ step, timeline, open, onToggle }: { step: Step; timeline: Tim
         className={cn(ROW, "w-full text-left enabled:hover:bg-muted/50")}>
         <span className="flex min-w-0 items-center gap-1.5 text-sm [&_svg]:size-3.5 [&_svg]:shrink-0">
           <ChevronRightIcon className={cn("text-muted-foreground transition-transform", open && "rotate-90", !expandable && "invisible")} />
-          <span className={cn("min-w-0 break-words", waiting && "text-muted-foreground")}>{stepNames[step.kind]}</span>
+          <span className={cn("min-w-0 break-words", waiting && "text-muted-foreground")}>{label}</span>
         </span>
         <Track timeline={timeline}>{waiting ? <Wait start={step.start} end={step.end} timeline={timeline} /> : <Bar start={step.start} end={step.end} open={step.open} timeline={timeline} strong />}</Track>
-        <Took seconds={step.end - step.start} open={step.open} muted={waiting} />
+        {step.stopped ? <span className="text-right text-sm text-destructive">Stopped here</span> : <Took seconds={step.end - step.start} open={step.open} muted={waiting} />}
       </button>
       {open ? (
-        <ul aria-label={stepNames[step.kind]} className="pb-1">
+        <ul aria-label={label} className="pb-1">
           {items.map((item) => (
-            <li key={`${item.name}/${item.server ?? ""}`} className={ROW}>
-              <span className="truncate pl-5 text-xs text-muted-foreground">{item.server ? `${item.name} on ${item.server}` : item.name}</span>
-              <Track timeline={timeline}><Bar start={item.start} end={item.end} open={item.open} timeline={timeline} /></Track>
-              <Took seconds={item.end - item.start} muted />
+            <li key={item.name} className={ROW}>
+              <span className="truncate pl-5 text-xs text-muted-foreground">{item.name}</span>
+              <Track timeline={timeline}>{waiting ? <Wait {...item} timeline={timeline} /> : <Bar {...item} timeline={timeline} />}</Track>
+              {item.stopped ? <span className="text-right text-xs text-destructive">Stopped here</span> : <Took seconds={item.end - item.start} open={item.open} muted />}
             </li>
           ))}
           {step.items.length > items.length ? (

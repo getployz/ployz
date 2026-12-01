@@ -14,6 +14,7 @@ use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
+use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerLocator, ContainerObservation, ContainerRefusalReason,
     ContainerRuntimeObservation, ContainerWant, CopyRotation, Drain, ExecutionError, MachineAction,
@@ -221,11 +222,16 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
         row: Some(row),
         cancellation,
     };
+    let starting = progress.step(StepName::Starting, Some(&run.spec.name));
     let started = start(&attempt, run, FailedStart::Retain).await;
+    if started.is_ok() {
+        starting.done();
+    }
     match started {
         Ok(new_copy) => Ok(Ran {
             started: Some(new_copy),
             held_old: held_old.map(Box::new),
+            kept: false,
         }),
         Err(unstarted) => Err(compensate(
             client,
@@ -342,7 +348,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         shared
             .report
             .leave_running(progress, &copy, Left::NotConfirmed(routing));
-        return Ok(Ran::default());
+        return Ok(Ran::kept());
     }
     // A copy an earlier gapped Deploy left may still be routed by a gap Server's
     // proxy, which never acks its drain (#3676).
@@ -354,7 +360,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         shared
             .report
             .leave_running(progress, &copy, Left::NotConfirmed(gaps));
-        return Ok(Ran::default());
+        return Ok(Ran::kept());
     }
     let empty = EmptyPolicy::from(purpose);
     let unreached = shared
@@ -431,7 +437,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
             shared
                 .report
                 .leave_running(progress, &copy, Left::Refused(refusal));
-            Ok(Ran::default())
+            Ok(Ran::kept())
         }
         Ok(Err(failure)) => {
             let (left, error) = shared
@@ -452,6 +458,22 @@ pub(super) async fn remove_container<C: MachineOperations>(
 }
 
 pub(super) async fn stop_old_copy<C: MachineOperations>(
+    client: &C,
+    index: usize,
+    progress: &Progress,
+    old: &ContainerObservation,
+    shared: &Shared<'_>,
+    cancellation: &CancellationToken,
+) -> Result<cleanup::Copy, ExecutionError> {
+    let stopping = progress.step(StepName::StoppingOld, Some(&old.resolved_spec.name));
+    let stopped = stop_old_copy_now(client, index, progress, old, shared, cancellation).await;
+    if stopped.is_ok() {
+        stopping.done();
+    }
+    stopped
+}
+
+async fn stop_old_copy_now<C: MachineOperations>(
     client: &C,
     index: usize,
     progress: &Progress,

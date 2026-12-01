@@ -1771,7 +1771,7 @@ async fn a_replacement_copy_found_unhealthy_while_its_server_left_is_removed() {
     client.assert_done();
 }
 
-/// The steps a runner records from the Deploy's progress, each frame one millisecond.
+/// The steps a runner records from the Deploy.
 async fn steps_of(
     plan: Vec<DeployOperation>,
     client: &Scripted,
@@ -1789,17 +1789,7 @@ async fn steps_of(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
-    let (mut tracker, mut steps) = (
-        ployz_core::deploy_progress::RowTracker::default(),
-        ployz_core::deploy_steps::Steps::default(),
-    );
-    let mut at = 0;
-    while let Ok(event) = rx.try_recv() {
-        if let DeployEvent::Progress { rows, .. } = event {
-            at += 1;
-            steps.rows(&tracker.changes(&rows), at);
-        }
-    }
+    let mut steps = recorded(&mut rx);
     steps.take_changed()
 }
 
@@ -1837,7 +1827,10 @@ async fn a_start_first_replace_stops_its_old_copy_once_traffic_switched() {
         ]
     );
     for (before, after) in steps.iter().zip(steps.iter().skip(1)) {
-        assert_eq!(before.2, Some(after.1), "no gap between steps: {steps:?}");
+        assert!(
+            before.2.is_some_and(|ended| ended <= after.1),
+            "in turn: {steps:?}"
+        );
     }
     assert!(
         steps.iter().all(|(_, _, ended)| ended.is_some()),
@@ -1858,20 +1851,43 @@ async fn a_stop_first_replace_stops_its_old_copy_before_it_starts_the_new_one() 
         ok(Call::Remove(machine, old)),
     ]);
 
-    let steps = spans(&steps_of(vec![swap(&machine, &old, UpdateOrder::StopFirst)], &client).await);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let outcome = super::super::execute_operation_sequence(
+        &crate::deploy::DeployPlan::for_execution_test(
+            vec![swap(&machine, &old, UpdateOrder::StopFirst)],
+            test_namespace(),
+        ),
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        Some(tx),
+    )
+    .await;
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Step { name, ended, .. } = event {
+            events.push((name, ended));
+        }
+    }
 
-    let span = |name| steps.iter().find(|(step, _, _)| *step == name).unwrap();
-    let (_, stop_started, stopped) = span(StepName::StoppingOld);
-    let (_, switch_started, _) = span(StepName::SwitchingTraffic);
-    assert!(
-        stopped.is_some_and(|stopped| stopped <= *switch_started),
-        "{steps:?}"
-    );
-    assert!(*stop_started < *switch_started, "{steps:?}");
-    assert!(
-        steps.iter().all(|(_, _, ended)| ended.is_some()),
-        "{steps:?}"
-    );
+    let at = |wanted: (StepName, bool)| events.iter().position(|event| *event == wanted);
+    let first_stop_ended = at((StepName::StoppingOld, true)).expect("the old copy stops");
+    let started = at((StepName::Starting, false)).expect("the new copy starts");
+    let switched = at((StepName::SwitchingTraffic, false)).expect("traffic switches");
+    let retiring = events
+        .iter()
+        .enumerate()
+        .skip(switched)
+        .find(|(_, event)| **event == (StepName::StoppingOld, false))
+        .map(|(index, _)| index)
+        .expect("the old copy retires after the switch");
+    assert!(first_stop_ended < started, "{events:?}");
+    assert!(started < switched, "{events:?}");
+    assert!(switched < retiring, "{events:?}");
     client.assert_done();
 }
 
@@ -1933,4 +1949,27 @@ async fn each_service_says_it_retired_once_its_own_old_copies_are_gone() {
         "web's copy went while api's was still going"
     );
     client.assert_done();
+}
+
+/// The steps a runner records from the Deploy's step events.
+fn recorded(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<DeployEvent>,
+) -> ployz_core::deploy_steps::Steps {
+    let mut steps = ployz_core::deploy_steps::Steps::default();
+    while let Ok(event) = events.try_recv() {
+        if let DeployEvent::Step {
+            name,
+            service,
+            at,
+            ended,
+        } = event
+        {
+            if ended {
+                steps.end(name, service.as_ref(), at);
+            } else {
+                steps.start(name, service.as_ref(), at);
+            }
+        }
+    }
+    steps
 }

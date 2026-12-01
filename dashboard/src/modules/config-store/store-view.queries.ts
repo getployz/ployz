@@ -17,7 +17,7 @@ import { environmentKey } from "./environment-ref";
 /** How often a domains view rereads while a domain is still setting up or waits on the user's DNS. */
 const DOMAIN_POLL_MS = 30_000;
 
-/** How often a Deployment view rereads while it may still run, in case the change stream missed its progress. */
+/** How often a Deployment view rereads while it may still run or clean up, in case the change stream missed its progress. */
 const DEPLOYMENT_POLL_MS = 5_000;
 
 /** A domains view with a domain that time, Ployz or the user's DNS will move on: certificates, DNS, the Cluster Domain. */
@@ -28,7 +28,8 @@ function settling(result: StoreResult<ConfigView> | undefined) {
 
 function pollEvery(result: StoreResult<ConfigView> | undefined) {
   if (settling(result)) return DOMAIN_POLL_MS;
-  return result?.ok === true && result.value.view === "deployment" && result.value.in_flight ? DEPLOYMENT_POLL_MS : false;
+  const running = result?.ok === true && result.value.view === "deployment" && (result.value.in_flight || result.value.cleanup === "pending");
+  return running ? DEPLOYMENT_POLL_MS : false;
 }
 
 export const storeViewPrefix = (organizationSlug: string) => ["store-view", organizationSlug] as const;
@@ -37,7 +38,7 @@ export const storeViewPrefix = (organizationSlug: string) => ["store-view", orga
  * One bounded Store view: an Environment's Settings, its diff or plan, one page of its Deployments, one Deployment.
  * A refusal (`not_found`, `ambiguous`) is the view's answer, not a failed read; a busy Store (`unavailable`) is a
  * failed read. The Organization change stream refetches it when a table behind it changes; only a settling domains
- * view and an in-flight Deployment poll.
+ * view and a Deployment that runs or cleans up poll.
  */
 export function storeViewOptions<Q extends ConfigQuery>(organizationSlug: string, scope: CollectionScope, query: Q) {
   // No abort signal: a page's loader awaits this same read, and a signal lets any unmounting watcher cancel it under the loader.

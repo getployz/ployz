@@ -1,4 +1,4 @@
-import type { DeploymentView, RowTransition, ServerRow } from "@ployz/sdk";
+import type { DeploymentView, RowTransition, ServerRow, StepName } from "@ployz/sdk";
 import { rowTiming, type RunGraph, type RunNode } from "./run-graph";
 import { formatRunSpan } from "./run-waterfall";
 
@@ -57,15 +57,22 @@ export function rowSpans(row: ServerRow, t0: number, now: number, live: boolean)
   });
 }
 
-/** A step of the whole deploy: one row, however many Services and Servers it ran on. */
-export type StepKind = "queued" | "build" | "plan" | "start" | "health" | "switch";
+/** How each step of a Deploy reads, and whether it is time spent waiting rather than working. */
 export const stepNames = {
-  queued: "Before the runner started", build: "Build", plan: "Plan", start: "Start copies", health: "Health checks", switch: "Switch traffic",
-} satisfies Record<StepKind, string>;
+  queued: ["Before the runner started", true], receiving: ["Receive", false], fetching_source: ["Fetch source", false],
+  preparing: ["Prepare", false], uploading: ["Upload", false], starting_builder: ["Start builder", false], building: ["Build", false],
+  planning: ["Plan", false], delivering_image: ["Deliver image", false], pulling_images: ["Pull images", false],
+  starting: ["Start copies", false], health_check: ["Health checks", true], waiting_for_new_routes: ["Wait for new routes", true],
+  waiting_for_switch: ["Wait for the switch", true], switching_traffic: ["Switch traffic", false],
+  waiting_for_old_routes: ["Wait for old routes", true], stopping_old: ["Stop old copies", false],
+  checking_ingress: ["Check ingress", false], recording: ["Save results", true],
+} satisfies Record<StepName, readonly [string, boolean]>;
 
-/** One Service's part in a step on one Server, or one build. */
-export type StepItem = { name: string; server?: string; start: number; end: number; open: boolean };
-export type Step = { kind: StepKind; start: number; end: number; open: boolean; items: StepItem[] };
+/** One Service's part in a step. `stopped` when it never ended and nothing runs it any more. */
+export type StepItem = { name: string; start: number; end: number; open: boolean; stopped: boolean };
+/** A step of the whole deploy as its runner recorded it: one row, however many Services it ran for. `stopped` when it
+ * never ended and nothing runs it any more: where the deploy stopped. */
+export type Step = { name: StepName; start: number; end: number; open: boolean; stopped: boolean; items: StepItem[] };
 
 /** A node's own work on its busiest Server, or a build's whole run: what it spent doing, not waiting. */
 export type NodeWork = { spans: { start: number; end: number; open: boolean }[]; seconds: number };
@@ -78,17 +85,12 @@ export type RunTimeline = {
   work: Map<string, NodeWork>;
 };
 
-const stepOf = {
-  waiting: null, create: "start", start: "start", health: "health", hook: "health", switch: null, stop: null, remove: null, rollback: null,
-} satisfies Record<SpanKind, StepKind | null>;
-
 const rowsOf = (node: RunNode): ServerRow[] => node.type === "build" ? [] : node.type === "untargeted" ? node.rows : node.node.rows;
 
 /**
- * The Deployment as the steps of one deploy on one time axis from its admission: the time before a runner claimed it,
- * its builds, planning, starting copies, health checks and the one traffic switch, each from its first start to its last
- * end on any Server. Removing old copies isn't a step: the Store stamps each row when it writes it, so a backlog of
- * writes would read as stopping. `now` (Unix seconds) closes what still runs.
+ * The Deployment on one time axis from its admission: its steps as their runner and Cloud recorded them, each from its
+ * first start to its last end for any Service, in the order they started. One no runner has claimed yet waits up to
+ * now. `now` (Unix seconds) closes what still runs.
  */
 export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now: number): RunTimeline {
   const live = deployment.in_flight;
@@ -116,54 +118,30 @@ export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now
     if (busiest) work.set(node.id, busiest);
   }
 
-  const items = new Map<StepKind, StepItem[]>();
-  const add = (kind: StepKind, item: StepItem) => items.set(kind, [...(items.get(kind) ?? []), item]);
-  for (const node of graph.nodes) {
-    if (node.type === "build") {
-      const span = work.get(node.id)?.spans[0];
-      if (span) add("build", { name: node.name, ...span });
-      continue;
-    }
-    if (node.type !== "service" && node.type !== "untargeted") continue;
-    for (const row of rows.get(node.id) ?? []) {
-      // A row's create, start and health join into one item per step.
-      const merged = new Map<StepKind, StepItem>();
-      for (const span of row.spans) {
-        const kind = stepOf[span.kind];
-        if (!kind) continue;
-        const item = merged.get(kind);
-        merged.set(kind, item ? { ...item, end: span.end, open: span.open } : { name: node.name, server: row.server, start: span.start, end: span.end, open: span.open });
-      }
-      for (const [kind, item] of merged) add(kind, item);
-    }
+  const at = (ms: number) => ms / 1000 - t0;
+  // Old copies can still be stopping after the Deployment ended: that step runs on while its cleanup does.
+  const tidying = deployment.cleanup === "pending";
+  const byName = new Map<StepName, StepItem[]>();
+  for (const step of deployment.steps) {
+    const unended = step.ended_at === undefined;
+    const running = live || (tidying && step.name === "stopping_old");
+    const item = {
+      name: step.service ?? "", start: at(step.started_at), end: unended ? (running ? now - t0 : at(step.started_at)) : at(step.ended_at ?? 0),
+      open: unended && running, stopped: unended && !running,
+    };
+    byName.set(step.name, [...(byName.get(step.name) ?? []), item]);
   }
+  const last = Math.max(end - t0, ...[...byName.values()].flat().map((item) => item.end));
   const took = (item: StepItem) => item.end - item.start;
-  const stepFrom = (kind: StepKind, list: StepItem[]): Step => ({
-    kind, items: [...list].sort((a, b) => took(b) - took(a)), open: list.some((item) => item.open),
-    start: Math.min(...list.map((item) => item.start)), end: Math.max(...list.map((item) => item.end)),
-  });
-
-  const steps: Step[] = [];
-  const claimed = deployment.started_at ?? null;
-  if (claimed === null ? live : claimed - t0 >= 1) {
-    steps.push({ kind: "queued", start: 0, end: (claimed ?? end) - t0, open: claimed === null, items: [] });
+  const steps: Step[] = [...byName].map(([name, items]) => ({
+    name, items: items.filter((item) => item.name).sort((a, b) => took(b) - took(a)), open: items.some((item) => item.open),
+    stopped: items.some((item) => item.stopped), start: Math.min(...items.map((item) => item.start)), end: Math.max(...items.map((item) => item.end)),
+  }));
+  if (deployment.started_at == null && live && !byName.has("queued")) {
+    steps.push({ name: "queued", start: 0, end: end - t0, open: true, stopped: false, items: [] });
   }
-  const builds = items.get("build");
-  if (builds?.length) steps.push(stepFrom("build", builds));
-  const planning = deployment.steps.find((step) => step.name === "planning" && !step.service);
-  const planEnd = planning ? (planning.ended_at ?? (live ? end * 1000 : null)) : null;
-  if (planning && planEnd !== null) {
-    steps.push({ kind: "plan", start: planning.started_at / 1000 - t0, end: planEnd / 1000 - t0, open: planning.ended_at === undefined && live, items: [] });
-  }
-  for (const kind of ["start", "health"] as const) {
-    const list = items.get(kind);
-    if (list?.length) steps.push(stepFrom(kind, list));
-  }
-  if (deployment.live_at !== undefined) {
-    const at = deployment.live_at - t0;
-    steps.push({ kind: "switch", start: at, end: at, open: false, items: [] });
-  }
-  return { span: Math.max(elapsed, 10), elapsed, live, steps, rows, work };
+  steps.sort((a, b) => a.start - b.start);
+  return { span: Math.max(last, 10), elapsed, live, steps, rows, work };
 }
 
 /** Round ticks inside the axis, three to five of them. */
