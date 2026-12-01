@@ -2397,9 +2397,6 @@ fn address_parts(
     )
 }
 
-/// The Machine for one more Container of a running replicated Service: one of
-/// [`destinations`], one its Placement Preferences prefer first and one they avoid only
-/// when no other is left, holding the fewest of this Service's Containers.
 pub(crate) fn place_one(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,

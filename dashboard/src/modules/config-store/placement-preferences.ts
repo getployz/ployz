@@ -11,7 +11,6 @@ const Preferences = Schema.Struct({ prefer: Schema.optionalKey(Match), avoid: Sc
 
 export type Side = "prefer" | "avoid";
 
-/** A Service's `placement` as one line of terms per side: `server=db-1`, `service=postgres`, `disk=nvme`. */
 export type Terms = { readonly prefer: readonly string[]; readonly avoid: readonly string[] };
 
 const termsOf = (match: typeof Match.Type | undefined): string[] => [
@@ -28,7 +27,6 @@ export function placementTerms(value: JsonValue | undefined): Terms {
 
 const LABEL_KEY = /^[A-Za-z0-9_.-]+$/;
 
-/** Why `term` can't be a term, or null when it can. */
 export function termProblem(term: string): string | null {
   const [key, value, ...rest] = term.split("=");
   if (key === undefined || value === undefined || value === "" || rest.length > 0 || !LABEL_KEY.test(key)) {
@@ -56,7 +54,6 @@ function matchOf(terms: readonly string[]): JsonValue | null {
   };
 }
 
-/** The `placement` value `terms` say, or null for none. */
 export function placementValue(terms: Terms): JsonValue {
   const prefer = matchOf(terms.prefer);
   const avoid = matchOf(terms.avoid);

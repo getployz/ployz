@@ -40,7 +40,7 @@ pub struct AuthoredServiceConfig {
     #[serde(default = "default_replicas")]
     pub replicas: Replicas,
     /// Where new replicas go first and which Servers they skip, within the Servers their
-    /// replicas may run on. Skipped when unset, so documents without it hash the same.
+    /// replicas may run on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub placement: Option<crate::PlacementPreferences>,

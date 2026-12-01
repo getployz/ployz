@@ -15,7 +15,6 @@ const SIDES: readonly { side: Side; label: string; hint: string; placeholder: st
   { side: "avoid", label: "Avoid", hint: "New replicas stay off these Servers unless no other Server can take them.", placeholder: "service=postgres" },
 ];
 
-/** Prefer and Avoid: Servers a Service's new replicas go to first, and stay off. */
 export function StorePlacement({ value, deployed, onChange }: {
   value: JsonValue | undefined;
   deployed: JsonValue | undefined;

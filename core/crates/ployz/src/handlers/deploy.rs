@@ -1513,7 +1513,6 @@ struct RowMatch<'p> {
     #[serde(flatten)]
     row: &'p ReplicaRowSpec,
     servers: usize,
-    /// The Servers the row's copies share when it matches fewer Servers than its count.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     shared: Vec<&'p ployz_core::MachineName>,
 }

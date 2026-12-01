@@ -29,10 +29,7 @@ pub(super) struct PlacementState {
     slow_disks: BTreeSet<MachineId>,
     /// Each slow-disk Machine that lost a copy of a Service to its rank, with those Services.
     ranked_last: BTreeMap<MachineId, BTreeSet<ServiceName>>,
-    /// The Machines each Service of the Namespace has a copy on: observed, and placed by
-    /// this Deploy so far. A Service planned later sees where earlier ones went.
     hosts: BTreeMap<ServiceName, BTreeSet<MachineId>>,
-    /// Each Service whose copies of one row share a Machine, with the warnings that say so.
     shared: BTreeMap<ServiceName, Vec<ployz_core::DeployWarning>>,
 }
 
@@ -121,7 +118,6 @@ impl PlacementReservations {
     }
 }
 
-/// The Machines each Service of `namespace` has a Container on in `snapshot`.
 pub(crate) fn hosts(
     snapshot: &super::DeploySnapshot,
     namespace: &Namespace,
@@ -139,8 +135,6 @@ pub(crate) fn hosts(
     hosts
 }
 
-/// The Machines among a Service's candidates that its Placement Preferences prefer and
-/// avoid.
 #[derive(Default)]
 pub(crate) struct Steer {
     pub(crate) preferred: BTreeSet<MachineId>,
@@ -261,7 +255,6 @@ impl PlacementState {
         &self.ranked_last
     }
 
-    /// Each row whose copies share a Machine, by Service.
     pub(super) fn shared(&self) -> impl Iterator<Item = &ployz_core::DeployWarning> {
         self.shared.values().flatten()
     }
@@ -993,12 +986,17 @@ impl ReplicatedReservation {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Round {
+    holders_only: bool,
+    skip_avoided: bool,
+}
+
 #[derive(Clone)]
 struct ReplicaChoice {
     machine_id: MachineId,
     action: ReplicaAction,
-    /// The index in [`Spread::regions`] of the count it fills; none for one count.
-    share: Option<usize>,
+    region_index: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -1150,8 +1148,6 @@ pub(super) fn plan_replicated(
     Ok((operations, reservation.hook_machine, short))
 }
 
-/// A warning for each row of a Service with rows or Placement Preferences whose copies
-/// share a Machine, saying why no other Server the row matches took one.
 fn shared_copies(
     spread: &Spread<'_>,
     machines: &[&ployz_core::MachineObservation],
@@ -1169,13 +1165,15 @@ fn shared_copies(
     );
     let mut copies = BTreeMap::<(Option<usize>, MachineId), u32>::new();
     for choice in choices {
-        *copies.entry((choice.share, choice.machine_id)).or_default() += 1;
+        *copies
+            .entry((choice.region_index, choice.machine_id))
+            .or_default() += 1;
     }
     copies
         .iter()
         .filter(|(_, copies)| **copies > 1)
-        .filter_map(|((share, machine_id), count)| {
-            let share = share.and_then(|share| spread.regions.get(share));
+        .filter_map(|((region_index, machine_id), count)| {
+            let share = region_index.and_then(|index| spread.regions.get(index));
             let matched =
                 |machine: &MachineId| share.is_none_or(|share| share.labelled.contains(machine));
             let left_out = machines
@@ -1372,15 +1370,6 @@ fn select_replicated(
     if !capacity.can_supply_persistent(&machines, &requested.name, required) {
         return Err(capacity_error);
     }
-    // Copies go round the eligible Machines, one per Machine before any gets a second. A
-    // copy the Deploy keeps holds its Machine's place. A replacement goes where a new copy
-    // would, unless the Service's copies are bound to their Machine: they stay where they
-    // run. A slow disk keeps the copies it runs and goes last for the rest, so it takes a new
-    // or replacement copy only when the spread reaches it. Among the rest, the Machine this
-    // Deploy has placed fewest copies on comes first, so Services balance across Machines,
-    // and the seeded order breaks what still ties. Ahead of those, a Machine the Service
-    // prefers comes first and one it avoids last, and while another Machine can take a
-    // new or replacement copy, an avoided one takes none.
     let bound = stays_put(requested);
     machines.sort_by_key(|id| {
         let containers = by_machine.get(id);
@@ -1415,19 +1404,24 @@ fn select_replicated(
     } else {
         &[true, false]
     };
-    let shuns: &[bool] = if steer.avoided.is_empty() {
+    let skip_avoided_first: &[bool] = if steer.avoided.is_empty() {
         &[false]
     } else {
         &[true, false]
     };
     let rounds = holders
         .iter()
-        .flat_map(|holders_only| shuns.iter().map(move |shun| (*holders_only, *shun)))
+        .flat_map(|&holders_only| {
+            skip_avoided_first.iter().map(move |&skip_avoided| Round {
+                holders_only,
+                skip_avoided,
+            })
+        })
         .collect::<Vec<_>>();
     for _ in 0..replicas {
         let mut socket_blocked = false;
         let mut selected = None;
-        'machines: for (holders_only, shun_avoided) in &rounds {
+        'machines: for round in &rounds {
             for _ in 0..machines.len() {
                 let machine_id = *machines
                     .get(cursor % machines.len())
@@ -1437,11 +1431,11 @@ fn select_replicated(
                     continue;
                 }
                 let remaining = by_machine.get(&machine_id).map_or(&[][..], Vec::as_slice);
-                if *holders_only && remaining.is_empty() {
+                if round.holders_only && remaining.is_empty() {
                     continue;
                 }
                 let existing = remaining.last().copied();
-                if *shun_avoided
+                if round.skip_avoided
                     && steer.avoided.contains(&machine_id)
                     && !existing.is_some_and(|container| bound || keeps(container))
                 {
@@ -1499,7 +1493,7 @@ fn select_replicated(
         choices.push(ReplicaChoice {
             machine_id,
             action,
-            share,
+            region_index: share,
         });
     }
     Ok(ReplicatedReservation {
@@ -1687,9 +1681,6 @@ impl InPlaceUpdaters {
     }
 }
 
-/// The counts by region and the Placement Preferences go with the placement. Other
-/// changes the request makes outside the serving shape, such as the replica count, stay
-/// off this spec and wait for the copy's replacement, as they do for a copy left untouched.
 fn placed_spec(
     container: &ServiceContainer,
     service_id: ServiceId,

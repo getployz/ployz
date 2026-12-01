@@ -480,8 +480,6 @@ fn a_drain_counts_the_other_copies_into_rows_as_a_deploy_does() {
     assert!(shares(&spec, &snapshot, &moved).is_empty());
 }
 
-/// A drained copy goes to a Server its Service prefers, and to one it avoids only when
-/// no other Server can take it.
 #[test]
 fn a_drained_copy_follows_its_preferences_without_ever_staying_put_for_them() {
     let image = format!("app@sha256:{}", "7".repeat(64));
