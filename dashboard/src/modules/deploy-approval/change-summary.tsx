@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { VersionsDraft } from "@ployz/sdk";
-import { ChevronRightIcon, LockIcon } from "lucide-react";
+import { GitBranchIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Badge } from "#/components/ui/badge";
+import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 
 type Summary = VersionsDraft["summaries"][number];
@@ -13,56 +14,39 @@ export type ServiceNames = ReadonlyMap<string, string>;
 
 const SHOWN_VARIABLES = 6;
 
-export function changeLine({ summaries }: VersionsDraft) {
-  const [only] = summaries;
-  if (summaries.length === 1 && only !== undefined) return only.changes.join(" · ");
-  const count = (base: string) => summaries.filter((summary) => summary.base === base).length;
-  return [`${count("new")} new`, `${count("update")} updated`, `${count("unknown")} with no approved version`]
-    .filter((part) => !part.startsWith("0 ")).join(" · ");
-}
-
-export function ChangeDetails({ draft, names, named = false, rule }: { draft: VersionsDraft; names: ServiceNames; named?: boolean; rule?: ReactNode }) {
-  const rows = named || draft.summaries.length > 1;
+export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names: ServiceNames; rule?: { label: string; details: ReactNode } }) {
+  const [open, setOpen] = useState<string | null>(null);
   const notable = [
     ...draft.confirm,
     ...[...draft.summaries.map(({ service, host }) => ({ name: service, host })), ...draft.source?.summary.services ?? []]
       .flatMap(({ name, host }) => host === undefined || host.length === 0 ? [] : [`${name}: ${host.join(", ")}`]),
   ];
+  const row = (key: string, icon: ReactNode, name: string, change: string, details: ReactNode) => (
+    <li key={key} className="flex flex-col text-sm">
+      <div className="flex items-center gap-3">
+        <span className="flex text-muted-foreground [&_svg]:size-4">{icon}</span>
+        <span className="shrink-0">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-muted-foreground">{change}</span>
+        <Button type="button" variant="link" className="h-auto p-0 text-muted-foreground" aria-expanded={open === key}
+          aria-label={`${open === key ? "Hide" : "Show"} ${name}`} onClick={() => setOpen(open === key ? null : key)}>
+          {open === key ? "Hide" : "Show"}
+        </Button>
+      </div>
+      {open === key ? <div className="mt-3 border-t pt-3">{details}</div> : null}
+    </li>
+  );
   return (
-    <div className="flex flex-col gap-4">
-      {notable.length === 0 ? null : (
-        <ul aria-label="Needs your attention" className="flex flex-col gap-1 text-sm">
-          {notable.map((line, index) => <li key={index} className="break-all">{line}</li>)}
-        </ul>
-      )}
-      {draft.summaries.length === 0 && rule === undefined ? null : (
-        <Collapsible>
-          <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
-            See all details
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="mt-4 flex flex-col gap-4">
-              {rule}
-              {draft.summaries.map((summary) => rows ? (
-                <Collapsible key={summary.service} className="rounded-lg border" defaultOpen={draft.summaries.length === 1}>
-                  <CollapsibleTrigger className="group flex w-full items-center gap-2 p-3 text-left text-sm">
-                    <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
-                    <span className="font-medium">{summary.service}</span>
-                    <span className="truncate text-muted-foreground">{summary.changes.join(" · ")}</span>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="border-t p-3">
-                      <ServiceSummary summary={summary} names={names} />
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              ) : <ServiceSummary key={summary.service} summary={summary} names={names} />)}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </div>
+    <ul className="flex max-h-[60dvh] flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
+      {draft.summaries.map((summary) => row(summary.service, <PackageIcon />, summary.service, summary.changes.join(" · "),
+        <ServiceSummary summary={summary} names={names} />))}
+      {rule === undefined ? null : row("rule", <GitBranchIcon />, "Automatic deploys", rule.label, rule.details)}
+      {notable.map((line) => (
+        <li key={line} className="flex items-center gap-3 text-sm">
+          <span className="flex text-warning [&_svg]:size-4"><TriangleAlertIcon /></span>
+          <span className="min-w-0 flex-1 break-all">{line}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -17,7 +17,7 @@ import { decideProposal, landProposal, proposalOptions } from "#/modules/proposa
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { type Prepared, prepareDeploy, signVersions } from "./deploy-tap";
-import { ChangeDetails, changeLine } from "./change-summary";
+import { ChangeList } from "./change-summary";
 import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
@@ -144,7 +144,6 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}</CardTitle>
         <CardDescription>
           {proposal.asker ? `Asked by ${proposal.asker}.` : ""}
-          {prepared.kind === "ask" && changeLine(prepared.ask.draft) !== "" ? ` ${changeLine(prepared.ask.draft)}.` : ""}
           {summary === undefined ? "" : ` ${ruleTrigger(summary).then}`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
@@ -152,14 +151,14 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       <CardContent className="flex flex-col gap-4">
         {review !== undefined && <ReviewDestroys review={review} />}
         {prepared.kind === "ask" && (
-          <ChangeDetails draft={prepared.ask.draft} names={prepared.ask.names} named
-            rule={summary === undefined ? undefined : <RuleSummaryList summary={summary} />} />
+          <ChangeList draft={prepared.ask.draft} names={prepared.ask.names}
+            rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
         )}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>
-          {busy === "passkey" ? "Authenticating…" : busy === "sending" ? "Deploying…" : "Authenticate"}
+          {busy === "passkey" ? "Authenticating…" : busy === "sending" ? "Deploying…" : "Deploy"}
         </Button>
         <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
       </CardFooter>

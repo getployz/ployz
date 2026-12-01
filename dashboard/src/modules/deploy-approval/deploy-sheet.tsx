@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import { Button } from "#/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
 import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
@@ -13,7 +12,7 @@ import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
-import { ChangeDetails, changeLine } from "./change-summary";
+import { ChangeList } from "./change-summary";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
@@ -168,7 +167,7 @@ export function useDeployTap(organizationSlug: string) {
       problem={open.problem}
       busy={busy !== null}
       stuck={open.stuck === true}
-      action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Authenticate"}
+      action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Deploy"}
       onApprove={() => void approve(open)}
       onCancel={() => close(open, new DeployNotSent())}
     />
@@ -183,29 +182,21 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
 }) {
   const approveButton = useRef<HTMLButtonElement>(null);
   const summary = ask.draft.source?.summary;
-  const services = ask.services.length > 2 ? `${ask.services.length} services` : ask.services.join(" and ");
   return (
-    <Dialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl" initialFocus={approveButton}>
-        <DialogHeader>
-          <DialogTitle>
-            {`Deploy ${ask.services.length > 0 ? services : summary?.services.map((service) => service.name).join(", ") ?? "on push"} to ${ask.namespace}`}
-          </DialogTitle>
-          <DialogDescription>
-            {[ask.services.length > 0 ? changeLine(ask.draft) : "", summary === undefined ? "" : ruleTrigger(summary).then].filter(Boolean).join(". ")}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-          <ChangeDetails draft={ask.draft} names={ask.names} rule={summary === undefined ? undefined : <RuleSummaryList summary={summary} />} />
-        </div>
+    <AlertDialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
+      <AlertDialogContent className="sm:max-w-md" initialFocus={approveButton}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
+          <AlertDialogDescription>You're deploying to <span className="text-foreground">{ask.namespace}</span>:</AlertDialogDescription>
+        </AlertDialogHeader>
+        <ChangeList draft={ask.draft} names={ask.names}
+          rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
         {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-          <Button ref={approveButton} disabled={busy || stuck} onClick={onApprove}>
-            {action}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogAction ref={approveButton} disabled={busy || stuck} onClick={onApprove}>{action}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

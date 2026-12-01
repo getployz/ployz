@@ -100,8 +100,8 @@ CLI at once can leave it either running or stopped.
 
 Every deploy the agent starts waits for you, as a card like **Deploy shop/production** with
 **Review and approve**. A coding agent you connected gives you the same page as a link. The page
-shows what the deploy destroys and, when your servers need a signature, what changes, with
-every detail under **See all details**. Click **Authenticate** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
+shows what the deploy destroys and, when your servers need a signature, each service it
+changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
 approve it. If the environment changed since the agent asked, the page says **This deploy changed
 since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
 servers don't answer, is refused with the reason instead. In a Protected environment, only an

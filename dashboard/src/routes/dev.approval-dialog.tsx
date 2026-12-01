@@ -28,7 +28,7 @@ function ApprovalDialogGallery() {
       problem={null}
       busy={false}
       stuck={false}
-      action="Authenticate"
+      action="Deploy"
       onApprove={() => undefined}
       onCancel={() => undefined}
     />

@@ -171,7 +171,7 @@ Labels Ployz Cloud sets for itself and the default stop timeout don't show.
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
 isn't Ployz's default, by its name in the spec. An image named by digest shows its whole digest,
 and a tag your CLI resolved itself shows the tag and the start of its digest. A setting added to
-Ployz later shows there too. The dashboard shows the same summary under **See all details**.
+Ployz later shows there too. The dashboard shows the same summary under **Show** on each service.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
@@ -504,9 +504,9 @@ deploys.
 ### Deploy from the dashboard
 
 **Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A sheet says what changes, and **See all details** shows each service's
+server runs only signed. A dialog lists each service with what changes, and **Show** opens its
 image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
-tag, so check it. **Authenticate** signs them all in one prompt, and the deploy starts.
+tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
