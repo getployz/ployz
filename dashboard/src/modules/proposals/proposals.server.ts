@@ -329,7 +329,7 @@ const latestRuns = (acts: readonly StepAct[]) =>
 
 const DEPLOYMENT_STATES = {
   waiting_for_ci: "accepted", queued: "accepted", running: "running", cancelling: "running", applied: "done",
-  failed: "failed", cancelled: "failed", superseded: "failed", unknown: "unknown",
+  failed: "failed", cancelled: "failed", superseded: "failed", unknown: "unknown", unrecognized: "unknown",
 } as const satisfies Record<DeploymentStatus, ServiceActState>;
 
 const ENDED = { cancelled: "Someone cancelled it.", superseded: "A newer deploy replaced it." } as const;

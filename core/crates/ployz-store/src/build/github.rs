@@ -894,7 +894,8 @@ pub(crate) fn github_stop(
         | Status::Applied
         | Status::Failed
         | Status::Unknown
-        | Status::Cancelled => !kept.in_flight(),
+        | Status::Cancelled
+        | Status::Unrecognized => !kept.in_flight(),
     };
     if !stopped {
         return Err(error::conflict(

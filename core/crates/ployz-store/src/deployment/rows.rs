@@ -31,7 +31,8 @@ pub(super) fn record(
         | DeploymentStatus::Applied
         | DeploymentStatus::Failed
         | DeploymentStatus::Cancelled
-        | DeploymentStatus::Superseded => StoppedBy::Nothing,
+        | DeploymentStatus::Superseded
+        | DeploymentStatus::Unrecognized => StoppedBy::Nothing,
     };
     for row in rows {
         let mut state = row.state.clone();
@@ -410,7 +411,7 @@ fn merge_mounting_row(kept: &mut ServerRow, row: &ServerRow) {
             ..
         } => 7,
         RowState::Unknown => 6,
-        RowState::Running { .. } => 5,
+        RowState::Running { .. } | RowState::Unrecognized => 5,
         RowState::Pending => 4,
         RowState::Failed { .. } => 3,
         RowState::NotAttempted => 2,

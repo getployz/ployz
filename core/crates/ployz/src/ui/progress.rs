@@ -292,6 +292,9 @@ impl From<&ployz_store::RowState> for State {
             ployz_store::RowState::Failed { .. } => Self::Failed,
             ployz_store::RowState::NotAttempted => Self::NotAttempted,
             ployz_store::RowState::Unknown => Self::Unknown,
+            ployz_store::RowState::Unrecognized => {
+                Self::Running(ployz_store::RowPhase::Unrecognized)
+            }
         }
     }
 }
