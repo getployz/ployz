@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
@@ -93,17 +93,17 @@ const shop = Effect.fn(function* () {
   let readable = true;
   let enforcing = true;
   let running: string[] = [];
-  const frame = () => asTestDouble<RuntimeWatchView>()({
+  const frame = () => asTestDouble<RuntimeView>()({
     services: [{ identity: `${found.namespace}/${found.runtime}`, containers: [{ container_id: CONTAINER, machine_id: MACHINE }], hook_containers: [] }],
     machines: [{ machine: { id: MACHINE, name: "machine-2", runtime: { device_enforcement: enforcing, capabilities } } }],
     containers: [],
-    incomplete_ids: { machines: [] },
+    incomplete: [],
   });
   const cluster = <A, E, R>(effect: Effect.Effect<A, E, R>) => provided(effect.pipe(Effect.provideService(
     OrganizationRuntime,
     asTestDouble<OrganizationRuntimeService>()({
       open: () => readable
-        ? Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({ watchFirstFrame: () => Effect.succeed(frame()) }) })
+        ? Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({ runtimeRows: () => Effect.succeed(frame()) }) })
         : Effect.succeed({ status: "unreachable" as const }),
     }),
   ), Effect.provideService(RunningObserver, { observe: async () => ({ services: running, unanswered: [] }) })));
@@ -392,9 +392,9 @@ it.live("steps staged at once all land, each at its own index, and the plan hold
 it.live("a token limited to other Environments can't open or add to a proposal here, and a step rechecks that before it runs", () =>
   Effect.gen(function* () {
     const { provided, cluster, call, agent, owner, acts, staged } = yield* shop();
-    const elsewhere: AgentCaller = { ...agent, credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" } } };
+    const elsewhere: AgentCaller = { ...agent, credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" }, made: "cli" } };
     expect(yield* provided(createProposal(elsewhere, production))).toMatchObject({ ok: false, refusal: { code: "forbidden", details: { environment: "00000000-0000-4000-8000-00000000b3ff" } } });
-    const here: AgentCaller = { ...agent, credential: { kind: "token", id: "token-production", grant: { permissions: null, environment: ENVIRONMENT } } };
+    const here: AgentCaller = { ...agent, credential: { kind: "token", id: "token-production", grant: { permissions: null, environment: ENVIRONMENT }, made: "cli" } };
     const opened = yield* provided(createProposal(here, production));
     const hereId = opened.ok && "value" in opened ? opened.value.proposal_id : expect.fail("no proposal");
     expect(yield* provided(stageStep(here, hereId, { environment: ENVIRONMENT, service: "web", verb: "stop", only: null }))).toMatchObject({ ok: true });
@@ -759,7 +759,7 @@ it.live("an agent token revoked before the tap gets nothing run, though its owne
   Effect.gen(function* () {
     const { cluster, provided, owner, admitted } = yield* deployable();
     const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1 }));
-    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT } }, admitDeploy(production, ASKED))));
+    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "cli" } }, admitDeploy(production, ASKED))));
     yield* provided(revokeCredential(owner, minted.id));
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });
     expect(yield* admitted(id)).toBe(0);
@@ -789,7 +789,7 @@ it.live("the CLI follows a Deploy's proposal only through the credential that as
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
     expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
     // The same person's staging token can't read the production proposal its maker's sign-in asked for.
-    const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" } } };
+    const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" }, made: "cli" } };
     const refused = yield* read(staging);
     if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });

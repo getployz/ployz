@@ -255,7 +255,7 @@ approve one on the server itself, it refuses deploys and the other changes that
 - **From your computer, over SSH.** Run
   `ployz device approve --this-device --connect ssh://root@HOST`, as in
   [Approve a device](manage-servers.md#approve-a-device).
-- **With a device request.** Run `ployz device request` on your computer, then on the server run
+- **With the code `ployz login` prints.** Run `ployz login` on your computer, then on the server run
   `sudo ployz login` and `sudo ployz device approve CODE`.
 
 `ployz server add --standalone root@HOST` approves this computer's device on the new server for

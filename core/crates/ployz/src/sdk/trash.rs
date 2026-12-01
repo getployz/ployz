@@ -143,9 +143,9 @@ async fn restore_one(
     let TrashRestore::Pinned { .. } = first.state else {
         return Ok(first);
     };
-    let frame = client.runtime_frame().await?;
-    let seen = copies(client, &frame, &first.name, true).await;
-    proven(&first.name, id, here, &frame, &seen).map_err(|refused| refused.report())?;
+    let view = client.runtime_rows().await?;
+    let seen = copies(client, &view, &first.name, true).await;
+    proven(&first.name, id, here, &view, &seen).map_err(|refused| refused.report())?;
     restore_call(client, target, id, true, approval).await
 }
 

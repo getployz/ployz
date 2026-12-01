@@ -383,7 +383,9 @@ impl CopyLifecycle for Client {
     }
 
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {
-        self.runtime_frame().await.map(|frame| frame.containers)
+        self.runtime_rows()
+            .await
+            .map(|view| view.containers().cloned().collect())
     }
 
     async fn ensure_container(

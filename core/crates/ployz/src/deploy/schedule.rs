@@ -359,7 +359,7 @@ impl Schedule {
     pub(crate) fn finished(&self) -> bool {
         self.slots.iter().all(|slot| match slot.phase {
             Phase::Done | Phase::Failed => true,
-            Phase::Waiting => self.failed,
+            Phase::Waiting => self.failed && !self.removes_after_failure(&slot.group),
             Phase::Active { .. } | Phase::Publishing => false,
         })
     }
@@ -453,8 +453,8 @@ impl Schedule {
         let mut windows = self.windows();
         for group in 0..self.slots.len() {
             if matches!(self.slot(group).phase, Phase::Waiting)
-                && !self.failed
-                && self.dependencies_done(&self.slot(group).group)
+                && ((!self.failed && self.dependencies_done(&self.slot(group).group))
+                    || self.removes_after_failure(&self.slot(group).group))
             {
                 let first = self.step_phase(group, 0);
                 self.slot_mut(group).phase = first;
@@ -468,7 +468,12 @@ impl Schedule {
                 continue;
             };
             let (step, mut pending, mut running) = (*step, pending.clone(), running.clone());
-            if self.failed && step == 0 && running.is_empty() && !self.began(group, &pending) {
+            if self.failed
+                && step == 0
+                && running.is_empty()
+                && !self.began(group, &pending)
+                && !self.removes_after_failure(&self.slot(group).group)
+            {
                 self.slot_mut(group).phase = Phase::Waiting;
                 continue;
             }
@@ -561,6 +566,26 @@ impl Schedule {
             let next = self.step_phase(group, step + 1);
             self.slot_mut(group).phase = next;
         }
+    }
+
+    /// A published Service's rollout removals still run once the Deploy fails when it
+    /// started new copies: those serve, so the old ones they replaced only hold their
+    /// Servers' room. A scale-down that published nothing new stays undone.
+    fn removes_after_failure(&self, group: &ServiceGroup) -> bool {
+        let GroupRole::Removals(service) = &group.role else {
+            return false;
+        };
+        self.published.contains(service)
+            && self.slots.iter().any(|slot| {
+                slot.group.service() == Some(service)
+                    && slot
+                        .group
+                        .steps
+                        .iter()
+                        .flat_map(Stage::tasks)
+                        .any(|task| self.task(*task).kind == TaskKind::Start)
+            })
+            && self.dependencies_done(group)
     }
 
     fn dependencies_done(&self, group: &ServiceGroup) -> bool {
@@ -941,6 +966,83 @@ mod tests {
             schedule.apply(Event::Completed(task));
         }
         assert!(starts(&mut schedule).is_empty());
+        assert!(schedule.finished());
+    }
+
+    #[test]
+    fn a_published_services_removals_run_after_another_service_fails() {
+        let removals = |service: &str, task: usize| ServiceGroup {
+            role: GroupRole::Removals(name(service)),
+            steps: vec![Stage::Serial(task)],
+        };
+        let mut schedule = Schedule::new(
+            vec![
+                group("a", &[], vec![Stage::Parallel(vec![0])]),
+                removals("a", 1),
+                group("b", &[], vec![Stage::Parallel(vec![2])]),
+                removals("b", 3),
+            ],
+            vec![
+                start('1'),
+                Task {
+                    machine: machine('2'),
+                    kind: TaskKind::Unroute,
+                },
+                start('1'),
+                Task {
+                    machine: machine('2'),
+                    kind: TaskKind::Unroute,
+                },
+            ],
+        );
+        assert_eq!(starts(&mut schedule), vec![0, 2]);
+        schedule.apply(Event::Completed(0));
+        assert_eq!(publishes(&mut schedule), vec![0]);
+        schedule.apply(Event::Failed(2));
+        assert!(!schedule.finished(), "a's publish is still out");
+        schedule.apply(Event::Published(0));
+        schedule.apply(routed("a"));
+        assert_eq!(
+            starts(&mut schedule),
+            vec![1],
+            "a serves its new copy, so its old one goes; b's stays"
+        );
+        assert!(!schedule.finished());
+        schedule.apply(Event::Completed(1));
+        assert!(starts(&mut schedule).is_empty());
+        assert!(schedule.finished());
+    }
+
+    #[test]
+    fn a_scale_down_that_publishes_after_another_service_fails_removes_nothing() {
+        let mut schedule = Schedule::new(
+            vec![
+                group("a", &[], Vec::new()),
+                ServiceGroup {
+                    role: GroupRole::Removals(name("a")),
+                    steps: vec![Stage::Serial(0)],
+                },
+                group("b", &[], vec![Stage::Parallel(vec![1])]),
+            ],
+            vec![
+                Task {
+                    machine: machine('2'),
+                    kind: TaskKind::Unroute,
+                },
+                start('1'),
+            ],
+        );
+        assert_eq!(
+            schedule.next(),
+            vec![Action::Start(1), Action::Publish(0, name("a"))]
+        );
+        schedule.apply(Event::Failed(1));
+        schedule.apply(Event::Published(0));
+        schedule.apply(routed("a"));
+        assert!(
+            starts(&mut schedule).is_empty(),
+            "a's scale-down stays undone"
+        );
         assert!(schedule.finished());
     }
 

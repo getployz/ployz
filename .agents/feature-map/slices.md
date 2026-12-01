@@ -438,7 +438,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [DEP-09](deploy.md#dep-09-save-changes-without-deploying) Save changes without deploying
 - [DEP-14](deploy.md#dep-14-a-signed-deploy-checks-each-volume-mounts-data) A signed deploy checks each volume mount's data
 - [DEP-16](deploy.md#dep-16-each-server-admits-only-signed-versions-of-services-that-reach-data) Each Server admits only signed versions of services that reach data
-- [DEP-17](deploy.md#dep-17-ship-a-new-image-without-a-terminal) Ship a new image without a terminal
+- [DEP-17](deploy.md#dep-17-deploy-from-a-device-without-a-terminal) Deploy from a Device without a terminal
 - [DEP-18](deploy.md#dep-18-deploy-from-ci-with-a-ci-key) Deploy from CI with a CI key
 - [DEP-19](deploy.md#dep-19-approve-a-keyless-deploy-from-a-link-with-a-passkey) Approve a keyless deploy from a link with a passkey
 - [DEP-22](deploy.md#dep-22-deploy-from-the-dashboard-with-a-passkey) Deploy from the dashboard with a passkey

@@ -542,14 +542,14 @@ mod tests {
             &NeedsFullAccess,
             serde_json::json!({
                 "capability": "ployz.container.exec.v1",
-                "next": "ployz device request",
+                "next": "ployz login",
             }),
         );
         let failure = Failure::from(OperatorError::StartExec {
             container: "api-1".into(),
             source: TransportError::from(status).addressed_as("beta"),
         });
-        assert_eq!(failure.hints(), [Hint::Next("ployz device request".into())]);
+        assert_eq!(failure.hints(), [Hint::Next("ployz login".into())]);
     }
 
     #[test]

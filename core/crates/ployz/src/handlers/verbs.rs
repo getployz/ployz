@@ -316,13 +316,6 @@ pub(crate) const DEVICE_PIN: Verb =
 pub(crate) const DEVICE_RM: Verb =
     Verb::local("device rm", Always, device::remove_command, device::remove)
         .docs("servers/manage-servers.md");
-pub(crate) const DEVICE_REQUEST: Verb = Verb::local(
-    "device request",
-    Never,
-    device::request_command,
-    device::request,
-)
-.docs("servers/manage-servers.md");
 pub(crate) const KEY_ADD: Verb =
     Verb::local("key add", Always, key::add_command, key::add).docs("servers/manage-servers.md");
 pub(crate) const KEY_LS: Verb =
@@ -443,6 +436,34 @@ pub(crate) const PERMISSIONS: Verb = Verb::cloud(
     Never,
     permissions::show_command,
     permissions::show,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_ALLOW: Verb = Verb::cloud(
+    "permissions allow",
+    Never,
+    permissions::allow_command,
+    permissions::allow,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_ASK: Verb = Verb::cloud(
+    "permissions ask",
+    Never,
+    permissions::ask_command,
+    permissions::ask_rule,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_DENY: Verb = Verb::cloud(
+    "permissions deny",
+    Never,
+    permissions::deny_command,
+    permissions::deny,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_RM: Verb = Verb::cloud(
+    "permissions rm",
+    Never,
+    permissions::rm_command,
+    permissions::rm,
 )
 .docs("account/permissions.md");
 pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
@@ -905,7 +926,6 @@ pub(crate) const VERBS: &[Verb] = &[
     DEVICE_LS,
     DEVICE_PIN,
     DEVICE_RM,
-    DEVICE_REQUEST,
     DIFF,
     DISCARD,
     DOCS,
@@ -958,7 +978,11 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_RM,
     ORG_USE,
     PERMISSIONS,
+    PERMISSIONS_ALLOW,
+    PERMISSIONS_ASK,
     PERMISSIONS_CHECK,
+    PERMISSIONS_DENY,
+    PERMISSIONS_RM,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,
     PRIVATE_ACCESS_ON,

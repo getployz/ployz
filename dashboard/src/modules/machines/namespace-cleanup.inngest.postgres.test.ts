@@ -43,7 +43,7 @@ describe("clean-namespace", () => {
         })),
       }),
       Effect.provideService(OrganizationRuntime, {
-        cancel: () => Effect.void,
+        cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(connected
           ? { status: "connected" as const, connected: asTestDouble<PloyzSession>()({
             destroyNamespace: (namespace: string, confirmation: DataLossConfirmation) => {

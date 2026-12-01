@@ -22,7 +22,8 @@ export type Credential =
   | { readonly kind: "session"; readonly id: string }
   /** `client` is the name the agent's client registered under, which the client chose and nothing checked. */
   | { readonly kind: "oauth"; readonly id: string; readonly client: string | null }
-  | { readonly kind: "token"; readonly id: string; readonly grant: TokenGrant };
+  /** `made` is the kind the token was made as, which no request header changes. */
+  | { readonly kind: "token"; readonly id: string; readonly grant: TokenGrant; readonly made: TokenKind };
 
 /**
  * Who a request acts as, bound to one Organization. A `ployz` API request is a member, through a signed-in session (a

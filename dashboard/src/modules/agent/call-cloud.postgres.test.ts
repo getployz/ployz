@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { it } from "@effect/vitest";
-import type { Act, CloudQuery, LogsAnswer, MachineId, MachineName, MachineUpgradeAttemptId, RuntimeWatchView, ServerRef, ServiceVerb, VolumeId, VolumeRun } from "@ployz/sdk";
+import type { Act, CloudQuery, LogsAnswer, MachineId, MachineName, MachineUpgradeAttemptId, RuntimeView, ServerRef, ServiceVerb, VolumeId, VolumeRun } from "@ployz/sdk";
 import { desc, eq, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
@@ -135,7 +135,7 @@ describe("callCloud", () => {
   const member: Caller = { userId: "user-1", organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "agent" };
 
   const runtime = (opened: ScopedRuntimeClientSession, opens: Array<string>) => Effect.provideService(OrganizationRuntime, {
-    cancel: () => Effect.void,
+    cancel: () => Effect.void, attach: () => Effect.void,
     open: (organizationId: string) => Effect.sync(() => {
       opens.push(organizationId);
       return opened;
@@ -329,9 +329,10 @@ describe("callCloud", () => {
   const framed = (name: string): ScopedRuntimeClientSession => ({
     status: "connected",
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-        unanswered: [],
-        machines: [{ membership: "up", machine: { id: MACHINE, name, accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
+      listMachines: () => Effect.succeed({ machines: [{ membership: "up", machine: { id: MACHINE, name, runtime: { running_builds: 0, daemon_version: "0.1.0" } } }] }),
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+        incomplete: [],
+        machines: [{ membership: "up", heard: "answered", machine: { id: MACHINE, name, accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
         services: [],
         volumes: [],
       })),
@@ -385,7 +386,7 @@ describe("callCloud", () => {
       const gone = runtime({
         status: "connected",
         connected: asTestDouble<PloyzSession>()({
-          watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({ unanswered: [], machines: [], services: [], volumes: [] })),
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({ incomplete: [], machines: [], services: [], volumes: [] })),
           dataLossIfMachineRemoved: () => Effect.succeed({ data_loss: [] }),
         }),
       }, []);
@@ -463,9 +464,9 @@ describe("callCloud", () => {
       const nameless: ScopedRuntimeClientSession = {
         status: "connected",
         connected: asTestDouble<PloyzSession>()({
-          watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-            unanswered: [],
-            machines: [{ membership: "up", machine: { id: MACHINE, name: "", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0 } } }],
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+            incomplete: [],
+            machines: [{ membership: "up", heard: "answered", machine: { id: MACHINE, name: "", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0 } } }],
           })),
         }),
       };
@@ -493,11 +494,11 @@ describe("callCloud", () => {
   const observing = (otherServesWeb: boolean): ScopedRuntimeClientSession => ({
     status: "connected",
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-        unanswered: [],
+      runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+        incomplete: [],
         machines: [
-          { membership: "up", machine: { id: MACHINE, name: "web-2", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0 } } },
-          { membership: "up", machine: { id: OTHER_MACHINE, name: "web-3", accepts_ingress: otherServesWeb, public_ip: "203.0.113.3", runtime: { running_builds: 0 } } },
+          { membership: "up", heard: "answered", machine: { id: MACHINE, name: "web-2", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0 } } },
+          { membership: "up", heard: "answered", machine: { id: OTHER_MACHINE, name: "web-3", accepts_ingress: otherServesWeb, public_ip: "203.0.113.3", runtime: { running_builds: 0 } } },
         ],
         certificates: [{ hostname: "shop.example.com" }],
       })),
@@ -636,7 +637,7 @@ describe("callCloud", () => {
           values (${ORGANIZATION}, 'shop-prod', ${ENVIRONMENT}), (${ORGANIZATION}, 'shop-staging', ${STAGING})`);
       }).pipe(Effect.provide(services), Effect.orDie);
       const [production, staging] = ["shop-prod", "shop-staging"];
-      const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant } });
+      const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant, made: "cli" } });
       const reader = token(presetGrant({ preset: "read" }));
       const deployer = token(presetGrant({ preset: "deploy", environmentId: STAGING }));
       const logs = (namespace: string): CloudQuery => ({ ...LOGS, namespace });
@@ -697,7 +698,7 @@ describe("callCloud", () => {
     Effect.gen(function* () {
       const services = yield* storeTestCloud();
       yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }) } };
+      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }), made: "cli" } };
       const to: ServerRef = { machine: MACHINE, name: "web-2" };
       const volume = (run: VolumeRun): Act => ({ attempt: "c".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run } });
       const lacking = (permission: string) =>
@@ -887,13 +888,13 @@ describe("callCloud", () => {
       const [signedIn] = yield* drizzle.insert(session).values({ userId, token: "agent-session", expiresAt: new Date(Date.now() + 86_400_000) }).returning();
       const agent: Caller = { ...member, userId, credential: { kind: "session", id: signedIn?.id ?? expect.fail("no session") } };
       const person = { userId, organization: agent.organization };
-      let volumes: RuntimeWatchView["volumes"] = [];
+      let volumes: RuntimeView["volumes"] = [];
       const cluster = runtime({
         status: "connected",
         connected: asTestDouble<PloyzSession>()({
-          watchFirstFrame: () => Effect.succeed(asTestDouble<RuntimeWatchView>()({
-            unanswered: [],
-            machines: [{ membership: "up", machine: { id: MACHINE, name: "fra-1", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+            incomplete: [],
+            machines: [{ membership: "up", heard: "answered", machine: { id: MACHINE, name: "fra-1", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
             services: [],
             volumes,
           })),
@@ -909,7 +910,7 @@ describe("callCloud", () => {
       expect(row).toMatchObject({ environmentId: null, project: null, steps: [{ verb: "call", title: "Forget fra-1", effects: [{ kind: "removes_server", name: "fra-1" }] }] });
       expect(yield* removals).toEqual([]);
 
-      volumes = [asTestDouble<RuntimeWatchView["volumes"][number]>()({ id: { machine_id: MACHINE, name: "orders_data" }, storage: { kind: "docker" } })];
+      volumes = [asTestDouble<RuntimeView["volumes"][number]>()({ id: { machine_id: MACHINE, name: "orders_data" }, storage: { kind: "docker" } })];
       const halted = yield* approveSigned(person, moved).pipe(cluster, Effect.provide(services));
       expect(halted).toEqual({ ok: false, message: `It didn't run: ${OPERATION_MOVED}` });
       expect(yield* removals).toEqual([]);

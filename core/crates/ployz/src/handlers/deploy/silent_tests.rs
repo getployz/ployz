@@ -495,7 +495,7 @@ fn staged_by_store(edits: &[(&str, Value)]) -> Vec<ployz_store::NodeChange> {
         .changes
 }
 
-/// `ployz set web.image=nginx:2` then `ployz deploy --yes`: the new image is a change
+/// `ployz set web.image=nginx:2` then a CI key's `ployz deploy`: the new image is a change
 /// nobody approved, so the refusal shows the deploy that names it.
 #[test]
 fn a_saved_image_with_no_image_edit_refuses_and_names_the_image_edit() {
@@ -516,7 +516,7 @@ fn a_saved_image_with_no_image_edit_refuses_and_names_the_image_edit() {
     );
 }
 
-/// `ployz set api.startCommand=…` then `ployz deploy --image web=… --yes`: api needs no
+/// `ployz set api.startCommand=…` then a CI key's `ployz deploy --image web=…`: api needs no
 /// signature on a Server, so only the CLI stands between that command and api running it
 /// with no person approving.
 #[test]
@@ -564,28 +564,16 @@ fn a_staged_change_in_the_named_service_beyond_its_image_refuses() {
     );
 }
 
-/// The refusal names the same deploy for a terminal, keeping every flag but `--yes`: a
-/// line that dropped `--no-prune` would remove the Services it kept.
+/// Only a person forgets: a CI or agent key's `--forget-older` refuses before reading
+/// anything.
 #[test]
-fn a_silent_deploy_never_forgets() {
-    let refused = |args: &[&str]| {
-        let root = deploy_matches(args);
-        refuse_forget(
-            crate::handlers::leaf_matches(&root),
-            crate::cli::Rerun::again(&root),
-        )
-    };
-    let error =
-        refused(&["--no-prune", "--yes", "--forget-older", "--env", "staging"]).unwrap_err();
+fn a_ci_key_never_forgets() {
+    let refused =
+        |args: &[&str]| refuse_forget(crate::handlers::leaf_matches(&deploy_matches(args)));
+    let error = refused(&["--no-prune", "--forget-older"]).unwrap_err();
 
     assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
-    assert_eq!(
-        error.hints(),
-        [crate::cli::retry_hint(
-            "ployz deploy --no-prune --forget-older --env staging"
-        )]
-    );
-    assert!(refused(&["--yes"]).is_ok());
+    assert!(refused(&["--no-prune"]).is_ok());
 }
 
 /// A staged region moves a Service no silent signer reviewed, so the deploy waits for a

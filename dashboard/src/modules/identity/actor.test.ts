@@ -8,7 +8,7 @@ const STAGING = "00000000-0000-4000-8000-0000000000a4";
 const READS = ["org:read", "members:read", "project:read", "variables:read", "logs:read", "metrics:read", "volumes:read", "servers:read"] as const;
 
 const tokenOf = (role: "owner" | "admin" | "member", choice: BoundPreset) =>
-  ({ role, support: null, credential: { kind: "token", id: "t", grant: presetGrant(choice) } }) as const;
+  ({ role, support: null, credential: { kind: "token", id: "t", grant: presetGrant(choice), made: "cli" } }) as const;
 
 describe("a token's effective permissions", () => {
   it.each([
@@ -33,8 +33,8 @@ describe("a token's effective permissions", () => {
 
   it("a Full as you token follows its maker's role as it changes", () => {
     const grant = presetGrant({ preset: "full" });
-    expect(callerPermissions({ role: "member", support: null, credential: { kind: "token", id: "t", grant } })).not.toContain("servers:add");
-    expect(callerPermissions({ role: "admin", support: null, credential: { kind: "token", id: "t", grant } })).toContain("servers:add");
+    expect(callerPermissions({ role: "member", support: null, credential: { kind: "token", id: "t", grant, made: "cli" } })).not.toContain("servers:add");
+    expect(callerPermissions({ role: "admin", support: null, credential: { kind: "token", id: "t", grant, made: "cli" } })).toContain("servers:add");
   });
 
   it("names each preset for Tokens, and an unmigrated grant as Full as you", () => {

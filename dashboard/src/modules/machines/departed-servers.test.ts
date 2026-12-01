@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { MachineId } from "@ployz/sdk";
 import {
-  runtimeWatchFrameFixture, runtimeWatchMachineFixture, runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
-import { DEPARTED_GRACE_MS, departedServers, runtimeMembershipDigest } from "./departed-servers";
+  runtimeViewFixture, machineFixture, machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
+import { DEPARTED_GRACE_MS, departedServers } from "./departed-servers";
 
 const id = (hex: string) => hex.repeat(32) as MachineId;
 const now = new Date("2026-11-10T12:00:00Z");
 const old = new Date(now.getTime() - DEPARTED_GRACE_MS);
 const recent = new Date(now.getTime() - DEPARTED_GRACE_MS + 1);
-const frame = (...listed: readonly (readonly [string, string])[]) => runtimeWatchFrameFixture({
+const frame = (...listed: readonly (readonly [string, string])[]) => runtimeViewFixture({
   machines: listed.map(([hex, membership]) =>
-    runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture(id(hex), `web-${hex}`), membership })),
+    machineRowFixture({ machine: machineFixture(id(hex), `web-${hex}`), membership })),
 });
 
 describe("departedServers", () => {
@@ -31,10 +31,10 @@ describe("departedServers", () => {
     expect(departedServers(rows, frame(), now, new Set())).toEqual({ departed: [], held: [] });
   });
 
-  it("drops nothing while a Server's row is incomplete, and reads it again once the frame changes", () => {
+  it("drops nothing while a Server's row is incomplete, and drops it once the rows are whole again", () => {
     const rows = [{ machineId: id("a"), updatedAt: old }, { machineId: id("b"), updatedAt: old }];
-    const partial = { ...frame(["a", "up"]), incomplete_ids: { ...frame().incomplete_ids, machines: [id("b")] } };
+    const partial = { ...frame(["a", "up"]), incomplete: [{ kind: "machine" as const, key: id("b") }] };
     expect(departedServers(rows, partial, now, new Set())).toEqual({ departed: [], held: [] });
-    expect(runtimeMembershipDigest(partial)).not.toEqual(runtimeMembershipDigest(frame(["a", "up"])));
+    expect(departedServers(rows, frame(["a", "up"]), now, new Set())).toEqual({ departed: [id("b")], held: [] });
   });
 });

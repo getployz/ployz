@@ -6,7 +6,7 @@ import { NonRetriableError } from "inngest";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
-import { ClusterOutOfTime, clusterRead, PLAN_CLUSTER_BUDGET_MS, requireClusterTime, RUNTIME_FRAME_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
+import { ClusterOutOfTime, clusterRead, PLAN_CLUSTER_BUDGET_MS, requireClusterTime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { type Requirement, requirementFor, requirements, serverSupports, writerStart } from "#/modules/runtime/daemon-compat";
 import { type PloyzSdkError, RpcError, sdkFailureMessage, setVolumeCopyRefusal } from "#/modules/runtime/ployz.server";
 import { alreadyOn, confirmedCopy, destroyedBy, holdingNewest, type PlanInput, planForwardRelease, planFromCopies, restoreSource, roleOf, upgradeBeforeSend, writerRemovedMessage } from "#/modules/volume-run/plan";
@@ -21,8 +21,9 @@ import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { Database } from "#/server/database.server";
 import { listNames } from "#/lib/plural";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
-import { REGION_LABEL } from "#/modules/runtime/runtime-watch-frame";
+import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, PROTECTED_VERBS, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
+import { incompleteKeys, machineStorage } from "#/modules/runtime/runtime-view";
 
 /**
  * A requested run planned against the copies the Servers hold now, so a refusal reaches the caller before any row
@@ -402,7 +403,7 @@ export const askCopy = Effect.fn("VolumeRun.askCopy")(function* (
   );
   const destroys = destroyedBy(expect, want, adds);
   if (destroys !== null) {
-    const frame = yield* session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(
+    const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(
       clusterRead,
       Effect.mapError((error) => error instanceof ClusterOutOfTime
         ? new ClusterOutOfTime({ inFlight: false })
@@ -464,7 +465,7 @@ export const DRAIN_MS = 3_000;
 /** The Containers that mount this Volume, and each Server's region label, from one frame. */
 const volumeFrame = Effect.fn("VolumeRun.volumeFrame")(function* (organizationId: string, dockerVolume: string) {
   const session = yield* openSession(organizationId);
-  const frame = yield* session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(clusterRead);
+  const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
   const containers = frame.containers.filter((container) =>
     container.resolved_spec.volumes.some(({ source }) => source.kind === "provisioned" && source.name === dockerVolume));
   const regionOf = (machine: MachineId) => frame.machines.find((observed) => observed.machine.id === machine)?.machine.labels[REGION_LABEL] ?? null;
@@ -853,15 +854,16 @@ const lastRoot = (volumes: readonly DockerVolume[], machineId: MachineId, docker
  */
 export const observeVolumeMembers = Effect.fn("VolumeRun.observeMembers")(function* (organizationId: string, dockerVolume: string, run?: ObservedRun) {
   const session = yield* openSession(organizationId);
-  const frame = yield* session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(clusterRead);
+  const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
   // A Docker-only Machine holds no copy and may not serve the verb, so it must not block the run.
-  const managed = frame.machines.filter((observed) => observed.storage?.state !== "stateless");
+  const managed = frame.machines.filter((observed) => machineStorage(observed) !== "stateless");
   // A resize names them, so its record of a Volume no Server holds can't miss a copy a stateless report hides.
   const stateless = run?.kind === "resize"
-    ? frame.machines.filter((observed) => observed.storage?.state === "stateless")
+    ? frame.machines.filter((observed) => machineStorage(observed) === "stateless")
       .map(({ machine }): Member => ({ machine: { id: machine.id, name: machine.name }, answered: false, stateless: true }))
     : [];
-  const unlisted = frame.incomplete_ids.machines.map((id): Member => ({ machine: { id, name: id }, answered: false, incomplete: true }));
+  // SAFETY: a Machine row's key is its Machine ID.
+  const unlisted = incompleteKeys(frame, "machine").map((key): Member => ({ machine: { id: key as MachineId, name: key }, answered: false, incomplete: true }));
   const listed = yield* Effect.forEach(managed, ({ machine }) => {
     const ref: MachineRef = { id: machine.id, name: machine.name };
     const server = { name: machine.name, daemonVersion: machine.runtime.daemon_version };

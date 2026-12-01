@@ -18,6 +18,8 @@ use ployz_core::{ContainerUpdateOperation, InPlaceChange, PlacementAdmission, ad
 #[derive(Clone)]
 pub(super) struct PlacementState {
     unobserved: BTreeMap<MachineId, ployz_core::MachineObservation>,
+    /// The copies this Deploy has placed on each Machine so far, across Services.
+    occupancy: BTreeMap<MachineId, usize>,
     capacity: CapacityBudget,
     sockets: HostSockets,
     reservations: BTreeMap<ServiceName, ReplicatedReservation>,
@@ -88,6 +90,7 @@ impl PlacementReservations {
                 })
                 .map(|machine| (machine.machine.id, machine.clone()))
                 .collect(),
+            occupancy: BTreeMap::new(),
             capacity: self.capacity,
             // Socket effects are applied in Deploy order, including unreserved Services.
             sockets: HostSockets::from_snapshot(snapshot),
@@ -351,6 +354,7 @@ pub(super) fn plan_global(
 
     for machine in machines {
         let machine_id = machine.machine.id;
+        *placement.occupancy.entry(machine_id).or_default() += 1;
         if let Some(kept) = on_machine(current, machine_id)
             .find(|container| is_up_to_date(container, requested, options))
         {
@@ -827,6 +831,7 @@ pub(super) fn plan_replicated(
                 target.spread,
                 current,
                 machines.iter().map(|machine| machine.machine.id).collect(),
+                &placement.occupancy,
                 (&mut placement.capacity, &mut sockets),
                 error,
                 (options, landing),
@@ -851,6 +856,7 @@ pub(super) fn plan_replicated(
             .expect("placement choices retain observed Containers")
     };
     for ReplicaChoice { machine_id, action } in reservation.choices {
+        *placement.occupancy.entry(machine_id).or_default() += 1;
         let replica = match action {
             ReplicaAction::Unchanged(container_id) => {
                 used.insert(container_id);
@@ -1000,6 +1006,7 @@ fn select_replicated(
     spread: &Spread<'_>,
     current: &[ServiceContainer],
     mut machines: Vec<MachineId>,
+    occupancy: &BTreeMap<MachineId, usize>,
     budget: (&mut CapacityBudget, &mut HostSockets),
     capacity_error: PlanError,
     fate: (&PlanOptions, Landing),
@@ -1046,10 +1053,11 @@ fn select_replicated(
     if !capacity.can_supply_persistent(&machines, &requested.name, required) {
         return Err(capacity_error);
     }
-    // Copies go round the eligible Machines in their seeded order, one per Machine before
-    // any gets a second. A copy the Deploy keeps holds its Machine's place. A replacement
-    // follows the order wherever its old copy ran, unless the Service's copies are bound to
-    // their Machine: they stay where they run.
+    // Copies go round the eligible Machines, one per Machine before any gets a second. A
+    // copy the Deploy keeps holds its Machine's place. A replacement goes where a new copy
+    // would, unless the Service's copies are bound to their Machine: they stay where they
+    // run. Among the rest, the Machine this Deploy has placed fewest copies on comes first,
+    // so Services balance across Machines, and the seeded order breaks what still ties.
     let bound = stays_put(requested);
     machines.sort_by_key(|id| {
         let containers = by_machine.get(id);
@@ -1063,7 +1071,11 @@ fn select_replicated(
         } else {
             0
         };
-        (std::cmp::Reverse(up_to_date), std::cmp::Reverse(held))
+        (
+            std::cmp::Reverse(up_to_date),
+            std::cmp::Reverse(held),
+            occupancy.get(id).copied().unwrap_or(0),
+        )
     });
     let mut choices = Vec::new();
     let mut cursor = 0;
@@ -1512,6 +1524,7 @@ fn reserve_replicated_service_demand(
             &Spread::anywhere(requested, options),
             current,
             vec![machine_id],
+            &BTreeMap::new(),
             (capacity, sockets),
             error,
             (options, landing),

@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import { asTestDouble } from "#/lib/test-double";
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { ServerLacks } from "#/modules/runtime/daemon-compat";
-import { OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
 import { Database } from "#/server/database.server";
@@ -87,7 +87,7 @@ describe("observeLeavingServerActivity", () => {
 
   const observe = () => {
     const session = asTestDouble<PloyzSession>()({
-      watchFirstFrame: (timeoutMs: number) => {
+      runtimeRows: (timeoutMs: number) => {
         waited = timeoutMs;
         return frame === "times out"
           ? Effect.fail(new RuntimeConnectionFailure({ cause: new Error("Runtime watch timed out") }))
@@ -125,7 +125,7 @@ describe("observeLeavingServerActivity", () => {
 
   it("waits for the Cluster frame as long as the removal itself does", async () => {
     await observe();
-    expect(waited).toBe(RUNTIME_FRAME_TIMEOUT_MS);
+    expect(waited).toBe(RUNTIME_ROWS_TIMEOUT_MS);
   });
 
   it("fails, for the step to retry, when the Cluster frame times out", async () => {

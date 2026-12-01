@@ -254,8 +254,8 @@ Through Ployz Cloud, commands that talk to your servers directly need an owner o
 `deploy` [token](#make-an-organization-token) can't run them either, even an owner's: it gets
 `This token's grant doesn't include servers:shell.`
 
-`exec` and `service port-forward` also need an approved device. Run `ployz device request` and
-have an owner or admin approve the code. See
+`exec` and `service port-forward` also need an approved device. `ployz login` approves this
+computer with your passkey. See
 [Approve a device](../servers/manage-servers.md#approve-a-device). `deploy` signs with your
 device key. It prints every setting it signs and asks first; a script or CI job on an approved
 device adds `--yes`. See

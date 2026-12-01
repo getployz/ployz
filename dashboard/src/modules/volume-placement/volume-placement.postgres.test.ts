@@ -38,19 +38,19 @@ const web = (name: string) => name.padEnd(32, "0") as MachineId;
 
 const polling = { timeout: 20_000, interval: 10 };
 
-const NO_CLUSTER: OrganizationRuntimeService = { cancel: () => Effect.void, open: () => Effect.die("no Cluster") };
+const NO_CLUSTER: OrganizationRuntimeService = { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.die("no Cluster") };
 
 /** A Cluster whose Servers each answer the Volume's copy as `members` says, for a run's plan to read. */
 const clusterAnswering = (members: readonly Member[]) => asTestDouble<OrganizationRuntimeService>()({
-  cancel: () => Effect.void,
+  cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-    watchFirstFrame: () => Effect.succeed({
+    runtimeRows: () => Effect.succeed({
       machines: members.map(({ machine }) => ({
         machine: { ...machine, public_key: Array.from({ length: 32 }, (_, index) => index), runtime: { daemon_version: "", capabilities: Object.values(requirements).map((requirement) => requirement.capability) } },
         storage: { state: "pool" },
       })),
       volumes: [],
-      incomplete_ids: { machines: [] },
+      incomplete: [],
     }),
     volumeSwitch: (id: string) => Effect.succeed(members.flatMap((member) => member.machine.id === id && member.answered ? [member.view] : [])[0]),
   }) }),
@@ -336,7 +336,7 @@ describe("volume placement", () => {
     it("refuses deleting it when its pairing was removed before its Server is asked", async () => {
       await recorded(["web-2"]);
       const before = await events();
-      const unpaired = { cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) };
+      const unpaired = { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) };
       const deleted = requestUnclaimedRun({ userId: null, organizationId }, deleting, { server: web("web-3"), point: null })
         .pipe(Effect.provideService(OrganizationRuntime, unpaired));
       expect(await run(deleted)).toEqual({ ok: false, refusal: { code: "unavailable", message: "Cloud has no connection to your servers. Try again once one is connected.", details: null } });

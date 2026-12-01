@@ -1,11 +1,12 @@
 import "@tanstack/react-start/server-only";
 import { randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
-import { and, asc, eq, gt, isNull, like, notLike, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
 import { Effect } from "effect";
 import { decide } from "#/modules/policy/decide";
 import type { Caller, TokenKind } from "#/modules/identity/actor";
 import { readStore } from "#/modules/config-store/config-store.server";
+import { placesOf } from "#/modules/config-store/environment-places.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
@@ -129,17 +130,6 @@ export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(
   return { preset: { preset: "deploy", environmentId: environment.id } as const, place: environment.place };
 });
 
-/** Each Environment's place as PROJECT/ENV, by ID, read from the Config Store's rows; a deleted one is left out. */
-const placesOf = Effect.fn("OrganizationToken.placesOf")(function* (organizationId: string, ids: ReadonlyArray<string>) {
-  if (ids.length === 0) return new Map<string, string>();
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.execute<{ id: string; project: string; environment: string }>(sql`
-    select e.id, p.name as project, e.name as environment
-    from config_environment e join config_project p on p.id = e.project_id
-    where e.organization_id = ${organizationId} and e.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`, "objects");
-  return new Map(rows.map((row) => [row.id, `${row.project}/${row.environment}`]));
-});
-
 /** Owners and admins reach every token in the Organization; anyone else only their own. */
 const tokensReachableBy = (caller: Caller) => {
   const inOrganization = eq(organizationToken.organizationId, caller.organization.id);
@@ -168,7 +158,7 @@ export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller
     expired: row.expiresAt <= new Date(),
     role: row.role,
     support: null,
-    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId } },
+    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId }, made: row.kind },
     via: row.kind,
   } as const;
 });

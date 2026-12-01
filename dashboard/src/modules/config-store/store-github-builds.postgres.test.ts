@@ -188,7 +188,7 @@ it.live(
       const noBuilders = asTestDouble<OrganizationRuntimeService>()({
         cancel: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-          watchFirstFrame: () => Effect.succeed({ machines: [{ machine: { accepts_builds: false } }] }),
+          runtimeRows: () => Effect.succeed({ machines: [{ machine: { accepts_builds: false } }] }),
         }) }),
       });
       expect(yield* provided(planStoreGithubBuilds(plan, ATTEMPT).pipe(Effect.provideService(OrganizationRuntime, noBuilders))))
@@ -228,7 +228,7 @@ it.live(
       const lacking = asTestDouble<OrganizationRuntimeService>()({
         cancel: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-          watchFirstFrame: () => Effect.succeed({ machines: [
+          runtimeRows: () => Effect.succeed({ machines: [
             { machine: { name: "fsn-1", runtime: { capabilities: [] } } },
             { machine: { name: "hel-1", runtime: { capabilities: ["ployz.logs.tail.v1"] } } },
           ] }),

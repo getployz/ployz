@@ -14,6 +14,7 @@ export * from "#/modules/config-store/tables";
 export * from "#/modules/canvas/tables";
 export * from "#/modules/server-upgrade/tables";
 export * from "#/modules/support-access/tables";
+export * from "#/modules/policy/tables";
 export * from "#/modules/devices/tables";
 export * from "#/modules/passkeys/tables";
 export * from "#/modules/volume-run/tables";

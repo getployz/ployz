@@ -62,6 +62,7 @@ const presentStep = Effect.fn("Proposals.presentStep")(function* (caller: Caller
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
+      via: caller.via,
       callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",

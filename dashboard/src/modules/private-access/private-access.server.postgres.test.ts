@@ -14,11 +14,11 @@ import { setPrivateAccess } from "#/modules/private-access/private-access.server
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import {
-  runtimeWatchContainerFixture,
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  containerFixture,
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -42,16 +42,16 @@ let refuses = false;
 let unanswered = false;
 const routers: ContainerObservation[] = [];
 const placeRouter = (runtime: ContainerObservation["runtime"] = { state: "running", health: "healthy" }) => {
-  routers.push({ ...runtimeWatchContainerFixture(SERVER, `router-${routers.length + 1}`), created_at_unix_nanos: Date.now() * 1e6, runtime });
+  routers.push({ ...containerFixture(SERVER, `router-${routers.length + 1}`), created_at_unix_nanos: Date.now() * 1e6, runtime });
 };
-const frame = () => runtimeWatchFrameFixture({
-  machines: [runtimeWatchMachineObservationFixture({ machine: runtimeWatchMachineFixture(SERVER, "fra-1") })],
+const frame = () => runtimeViewFixture({
+  machines: [machineRowFixture({ machine: machineFixture(SERVER, "fra-1") })],
   services: [{ identity: TAILSCALE, service_id: "t".repeat(32) as ServiceId, containers: [...routers], hook_containers: [] }],
 });
 const session: ScopedRuntimeClientSession = {
   status: "connected",
   connected: asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => Effect.sync(frame),
+    runtimeRows: () => Effect.sync(frame),
     setPrivateAccess: (on: PrivateAccessOn | null) => Effect.sync(() => {
       handed.push(on);
       if (on !== null && !refuses) placeRouter();
@@ -82,7 +82,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | Organi
 const agent: Caller = {
   userId: ADA,
   organization: { id: ORG, slug: SLUG },
-  credential: { kind: "token", id: "ada-agent", grant: FULL_GRANT },
+  credential: { kind: "token", id: "ada-agent", grant: FULL_GRANT, made: "cli" },
   role: "owner",
   support: null,
   via: "agent",

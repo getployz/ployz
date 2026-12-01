@@ -50,7 +50,7 @@ pub(super) use build_fixture::BuildFixture;
 pub(super) struct DeployService {
     pub(super) builds: Option<Arc<BuildFixture>>,
     machines: Vec<MachineObservation>,
-    runtime_watch_incomplete: Option<Vec<MachineId>>,
+    runtime_incomplete: Option<Vec<MachineId>>,
     create_volume_error: Option<RpcError>,
     create_volume_verification_error: Option<RpcError>,
     containers: Arc<AtomicUsize>,
@@ -181,7 +181,7 @@ impl DeployService {
         Self {
             builds: None,
             machines: Vec::new(),
-            runtime_watch_incomplete: None,
+            runtime_incomplete: None,
             create_volume_error: None,
             create_volume_verification_error: None,
             containers: Arc::new(AtomicUsize::new(0)),
@@ -537,8 +537,8 @@ impl DeployService {
         self
     }
 
-    pub(super) fn runtime_watch_incomplete(mut self, incomplete: Vec<MachineId>) -> Self {
-        self.runtime_watch_incomplete = Some(incomplete);
+    pub(super) fn runtime_incomplete(mut self, incomplete: Vec<MachineId>) -> Self {
+        self.runtime_incomplete = Some(incomplete);
         self
     }
 
@@ -1027,7 +1027,7 @@ impl FakeMachine for DeployService {
         _request: Request<OpaquePayload>,
     ) -> Result<Response<FakeStream>, Status> {
         let incomplete = self
-            .runtime_watch_incomplete
+            .runtime_incomplete
             .clone()
             .ok_or_else(|| Status::unimplemented("RuntimeWatch is not used by this fixture"))?;
         let frame = ployz_core::RuntimeWatchFrame {
@@ -1046,6 +1046,54 @@ impl FakeMachine for DeployService {
         let frame = ployz_core::encode_runtime_watch_frame(&frame)
             .map_err(|error| Status::internal(error.to_string()))?;
         Ok(Response::new(Box::pin(tokio_stream::once(Ok(frame)))))
+    }
+
+    async fn runtime_changes(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<FakeStream>, Status> {
+        use ployz_core::{MachineRow, Row, RowKind, RowOp, RuntimeChange};
+        let incomplete = self
+            .runtime_incomplete
+            .clone()
+            .ok_or_else(|| Status::unimplemented("RuntimeChanges is not used by this fixture"))?;
+        let machines = self.listed_machines();
+        let entry = machines
+            .first()
+            .map(|observed| observed.machine.id)
+            .ok_or_else(|| Status::internal("the fixture lists no Machine"))?;
+        let ops = machines
+            .into_iter()
+            .map(|observed| {
+                RowOp::Put(Row::Machine(MachineRow {
+                    machine: observed.machine,
+                    membership: observed.membership,
+                    membership_evidence: observed.membership_evidence,
+                    heard: None,
+                }))
+            })
+            .chain(incomplete.iter().map(|id| RowOp::Incomplete {
+                kind: RowKind::Machine,
+                key: id.to_string(),
+            }))
+            .collect();
+        let mut changes = Vec::new();
+        for change in [
+            RuntimeChange::Snapshot { entry },
+            RuntimeChange::Rows {
+                ops,
+                at: String::new(),
+            },
+            RuntimeChange::Ready,
+        ] {
+            changes.push(
+                OpaquePayload::from_json(&change)
+                    .map_err(|error| Status::internal(error.to_string()))?,
+            );
+        }
+        Ok(Response::new(Box::pin(tokio_stream::iter(
+            changes.into_iter().map(Ok),
+        ))))
     }
 
     async fn list_containers(

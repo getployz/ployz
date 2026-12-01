@@ -17,9 +17,8 @@ use ployz_core::authority::{
 };
 use ployz_core::{
     Claim, ContainerObservation, EnvironmentValues, Hint, InspectRequest, MachineId,
-    MachineObservation, MachineTarget, Namespace, PARENT_VERSIONS_CAPABILITY, RequestedServiceSpec,
-    RpcErrorCode, SCOPED_KEYS_CAPABILITY, SIGNED_VERSION_CAPABILITY, SealingPublicKey, ServiceName,
-    cluster_sealing_key, op,
+    MachineObservation, MachineTarget, Namespace, RequestedServiceSpec, RpcErrorCode,
+    SIGNED_VERSION_CAPABILITY, SealingPublicKey, ServiceName, cluster_sealing_key, op,
 };
 use ployz_store::{
     EnvironmentRef, Parent, ParentQuery, PlanQuery, PostedVersion, RulePrior, RuleQuery, SavedRule,
@@ -81,10 +80,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
 ///
-/// A CI or agent key in `PLOYZ_KEY` always signs, and so does `--yes`: each signs with no
-/// person to ask, only an edit of the last version a person approved, as
-/// [`silent::sign`] says. Otherwise this computer's Device key signs Cloud's plan once the
-/// person says yes to the lines it shows.
+/// A CI or agent key in `PLOYZ_KEY` always signs, with no person to ask, only an edit of
+/// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
+/// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
+/// `--yes`, which is their yes given up front.
 ///
 /// # Errors
 /// Refuses before admission when the person declines the lines it shows, or no terminal
@@ -109,29 +108,24 @@ pub(in crate::handlers) fn sign(
         deployment: None,
     };
     if let Some(key) = silent::key()? {
-        silent::refuse_forget(matches, store.again())?;
+        silent::refuse_forget(matches)?;
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;
         return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
     }
-    let silent = silent::silent(matches);
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
         return Ok(None);
     };
-    if silent {
-        silent::refuse_forget(matches, store.again())?;
-    }
-    let needs = match silent {
-        true => Needs::Silent,
-        false => Needs::Person,
-    };
     let (probe, evidence, plan) = std::thread::scope(|scope| {
-        let probe = scope.spawn(|| probe(matches, needs));
-        let evidence = (!silent).then(|| scope.spawn(|| evidence(matches)));
+        let probe = scope.spawn(|| probe(matches));
+        let evidence = scope.spawn(|| evidence(matches));
         let plan = store.read(&plan_query);
-        let evidence = evidence.and_then(|read| read.join().ok().flatten());
-        (probe.join().unwrap_or(Probe::Unknown), evidence, plan)
+        (
+            probe.join().unwrap_or(Probe::Unknown),
+            evidence.join().ok().flatten(),
+            plan,
+        )
     });
     let enforcing = match probe {
         Probe::Unknown => {
@@ -151,11 +145,8 @@ pub(in crate::handlers) fn sign(
         }
         Probe::Signing(enforcing) => enforcing,
     };
-    admit(matches, &enforcing.behind, needs.named())?;
+    admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
     let plan = plan?;
-    if silent {
-        return silent::sign(matches, store, (environment, plan), edits, &signing).map(Some);
-    }
     let now = Timestamp::now();
     let seed = birth::seed();
     let signer = SignerKey::Device(signing.device_key());
@@ -242,8 +233,11 @@ pub(in crate::handlers) fn sign(
             &approved,
             source.as_ref().map(|drafted| &drafted.summary),
         ),
-        unasked_rerun(matches, store.again()),
+        store.again().switch("yes"),
         |question, refusal, declined| {
+            if flag(matches, "yes") {
+                return Ok(());
+            }
             if crate::cli::approves_by_link(matches) && !forget_older {
                 return Err(Error::coded(
                     RpcErrorCode::ConfirmationRequired,
@@ -520,30 +514,16 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
-/// What a deploy that can't ask runs as instead: itself with `--yes`, which ships only the
-/// images `--image` names. With `--forget-older` nothing does: `--yes` never forgets.
-fn unasked_rerun(matches: &ArgMatches, again: Rerun) -> Option<Rerun> {
-    if flag(matches, "forget-older") {
-        return None;
-    }
-    let images = matches!(matches.try_get_many::<String>("image"), Ok(Some(_)));
-    let again = if images {
-        again
-    } else {
-        again.add("image", "SERVICE=IMAGE")
-    };
-    Some(again.switch("yes"))
-}
-
 /// What a person says to signing `approved` in `namespace`, asked after its lines show:
 /// Cloud relays the plan, so a setting it planted, or another Environment's Namespace, must
 /// be refusable before this Device signs it. A run that can't ask refuses before signing,
-/// and a person who says no deploys nothing. A yes answers with the time it was given,
+/// naming `yes`, the same deploy with `--yes`, except to a coding agent, which a link
+/// suits; a person who says no deploys nothing. A yes answers with the time it was given,
 /// which every version signed for it carries, so a forget reaches each version signed
 /// before the yes, not only those signed before the prompt.
 fn consent(
     (namespace, approved, rule): (&Namespace, &[ApprovedChange], Option<&RuleSummary>),
-    silent: Option<Rerun>,
+    yes: Rerun,
     mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
     // A Deploy whose only signature is the rule asks about the Services it builds.
@@ -579,12 +559,16 @@ fn consent(
             marked.push(format!("builder {builder}, not Ployz's own release"));
         }
     }
+    let answer = crate::agent_call::agent_name()
+        .is_none()
+        .then(|| Hint::from(yes));
     let refusal = |why| {
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!("This deploy uses data that needs your yes, and {why}. Nothing deployed."),
             json!({ "services": services, "confirm": marked }),
         )
+        .hint(answer.clone())
     };
     ask_data(
         &marked,
@@ -594,13 +578,10 @@ fn consent(
     let refusal = |why| {
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
-            format!(
-                "Signing this deploy needs your yes, and {why}. Nothing deployed. The command \
-                 below ships only new images, which needs no yes."
-            ),
+            format!("Signing this deploy needs your yes, and {why}. Nothing deployed."),
             json!({ "services": services }),
         )
-        .hint(silent.clone().map(Hint::from))
+        .hint(answer.clone())
     };
     let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
         ployz_core::authority::SourceSummary::Github { branch, .. } => {
@@ -834,40 +815,8 @@ pub(in crate::handlers) enum Probe {
     Unknown,
 }
 
-/// What a deploy's signature needs of the Servers.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::handlers) enum Needs {
-    /// A person's: each Server checks a signed version.
-    Person,
-    /// One with no person to ask, which signs an edit of the last version a person
-    /// approved: each Server must hold every capability an edit needs.
-    Silent,
-}
-
-impl Needs {
-    fn capabilities(self) -> &'static [&'static str] {
-        match self {
-            Self::Person => &[SIGNED_VERSION_CAPABILITY],
-            Self::Silent => &[
-                SIGNED_VERSION_CAPABILITY,
-                SCOPED_KEYS_CAPABILITY,
-                PARENT_VERSIONS_CAPABILITY,
-            ],
-        }
-    }
-
-    /// The capability a refusal names.
-    fn named(self) -> &'static str {
-        match self {
-            Self::Person => SIGNED_VERSION_CAPABILITY,
-            Self::Silent => PARENT_VERSIONS_CAPABILITY,
-        }
-    }
-}
-
-/// What the Servers say about checking what this device signs, each asked for each
-/// capability `needs` names.
-pub(in crate::handlers) fn probe(matches: &ArgMatches, needs: Needs) -> Probe {
+/// What the Servers say about checking what this device signs.
+pub(in crate::handlers) fn probe(matches: &ArgMatches) -> Probe {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
@@ -885,46 +834,34 @@ pub(in crate::handlers) fn probe(matches: &ArgMatches, needs: Needs) -> Probe {
         .await
         .ok()
         .flatten()?;
-        let answered = asked(&client, &unclaimed(&observed, needs), needs).await;
+        let answered = asked(&client, &unclaimed(&observed)).await;
         Some((observed, answered))
     });
     observed.map_or(Probe::Unknown, |(observed, answered)| {
-        enforced(&observed, &answered, needs)
+        enforced(&observed, &answered)
     })
 }
 
 /// Each Server seen with no capabilities that can be asked. An empty list claims nothing:
 /// an older entry relays a newer peer's record without one. One that can't be asked, as
 /// one down or still joining, is left unverified without a wait.
-fn unclaimed(observed: &[MachineObservation], needs: Needs) -> BTreeSet<MachineId> {
+fn unclaimed(observed: &[MachineObservation]) -> BTreeSet<MachineId> {
     observed
         .iter()
         .filter(|observed| observed.can_be_asked())
         .map(|observed| &observed.machine)
-        .filter(|machine| {
-            needs
-                .capabilities()
-                .iter()
-                .any(|needed| machine.runtime.claim(needed) == Claim::Unclaimed)
-        })
+        .filter(|machine| machine.runtime.claim(SIGNED_VERSION_CAPABILITY) == Claim::Unclaimed)
         .map(|machine| machine.id)
         .collect()
 }
 
-/// Whether each of `machines`, asked itself, has every one of `needs`. One that doesn't
+/// Whether each of `machines`, asked itself, checks a signed version. One that doesn't
 /// answer in time is left out.
-async fn asked(
-    client: &Client,
-    machines: &BTreeSet<MachineId>,
-    needs: Needs,
-) -> BTreeMap<MachineId, bool> {
+async fn asked(client: &Client, machines: &BTreeSet<MachineId>) -> BTreeMap<MachineId, bool> {
     let asks = machines.iter().map(|machine| async move {
         let target = MachineTarget::from(machine);
-        let mut holds = true;
-        for needed in needs.capabilities() {
-            let ask = client.supports(Some(&target), needed);
-            holds &= tokio::time::timeout(PROBE_TIMEOUT, ask).await.ok()?.ok()?;
-        }
+        let ask = client.supports(Some(&target), SIGNED_VERSION_CAPABILITY);
+        let holds = tokio::time::timeout(PROBE_TIMEOUT, ask).await.ok()?.ok()?;
         Some((*machine, holds))
     });
     futures_util::future::join_all(asks)
@@ -935,14 +872,10 @@ async fn asked(
 }
 
 /// What `observed` says about checking what this device signs, with `answered` saying,
-/// for each Server seen with no capabilities that was asked and answered, whether it has
-/// every capability `needs` asks for. A Server that says it doesn't enforce runs a Ployz
+/// for each Server seen with no capabilities that was asked and answered, whether it checks
+/// a signed version. A Server that says it doesn't enforce runs a Ployz
 /// from before every Server checked signatures, so it is behind.
-fn enforced(
-    observed: &[MachineObservation],
-    answered: &BTreeMap<MachineId, bool>,
-    needs: Needs,
-) -> Probe {
+fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool>) -> Probe {
     let Some(cluster) = cluster_sealing_key(observed.iter().map(|observed| &observed.machine))
     else {
         return Probe::NoClusterKey;
@@ -970,17 +903,10 @@ fn enforced(
             }
             Some(true) => {}
         }
-        let claims: Vec<Claim> = needs
-            .capabilities()
-            .iter()
-            .map(|needed| machine.runtime.claim(needed))
-            .collect();
-        let checks = if claims.contains(&Claim::Lacks) {
-            Some(false)
-        } else if claims.contains(&Claim::Unclaimed) {
-            answered.get(&machine.id).copied()
-        } else {
-            Some(true)
+        let checks = match machine.runtime.claim(SIGNED_VERSION_CAPABILITY) {
+            Claim::Lacks => Some(false),
+            Claim::Unclaimed => answered.get(&machine.id).copied(),
+            Claim::Advertises => Some(true),
         };
         match checks {
             Some(true) => {}

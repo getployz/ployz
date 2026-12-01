@@ -25,7 +25,7 @@ describe("executeWebTrafficOnce", () => {
 
   const execute = () => executeWebTrafficOnce(request, "run-1").pipe(
     Effect.provideService(OrganizationRuntime, {
-      cancel: () => Effect.void,
+      cancel: () => Effect.void, attach: () => Effect.void,
       open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
         updateMachine: (_machine: string, update: { accepts_ingress: boolean }) => Effect.sync(() => { role = update.accepts_ingress; }),
         startIngress: () => startAnswer(),

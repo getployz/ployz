@@ -19,6 +19,7 @@ import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { createProposal, presentProposal, proposalStatus, stageStep } from "#/modules/proposals/proposals.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { asRecord, asString, projectJsonValue } from "#/lib/json";
@@ -184,12 +185,16 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   // No person approves a secret through an agent.
   const secret = agentSecretRefusal(asked);
   if (secret !== null) return { result: { ok: false, refusal: secret }, nothingDestroyed: false } satisfies Gated;
+  const approver = yield* hasApprover(caller.organization.id);
+  const decision = yield* changeDecision(caller.organization.id, caller, asked, { approver });
+  const ruled = ruleRefusal(decision);
+  if (ruled !== null) return { result: { ok: false, refusal: ruled }, nothingDestroyed: false } satisfies Gated;
   // A Deploy a person must approve becomes one proposal with one link.
   if (asked.command === "admit" && asked.admit === "deploy") {
     const link = yield* linkDeploy(caller, asked);
     if (link !== null) return "refused" in link ? { result: { ok: false, refusal: link.refused }, nothingDestroyed: false } satisfies Gated : { linked: link.linked } satisfies Gated;
   }
-  const approval = (yield* hasApprover(caller.organization.id)) ? "required" : "not_required";
+  const approval = approver && (decision === null || decision.effect === "ask") ? "required" : "not_required";
   const call = { operation: "write", command: asked } as const;
   const stored = yield* callStore(caller.organization.id, caller.userId, call, { approval, asks: approvalAsks(caller.via, asked), permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
   if (!stored.ok && stored.refusal.code === "approval_required") {
@@ -256,10 +261,14 @@ const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: Json
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
 
-const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => {
+const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
-  return secret !== null ? Effect.succeed(answered({ ok: false, refusal: secret })) : callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) }).pipe(Effect.map((result) => answered(shownTo(caller, call, result))));
-};
+  if (secret !== null) return answered({ ok: false, refusal: secret });
+  const ruled = call.operation === "write" ? ruleRefusal(yield* changeDecision(caller.organization.id, caller, call.command)) : null;
+  if (ruled !== null) return answered({ ok: false, refusal: ruled });
+  const result = yield* callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
+  return answered(shownTo(caller, call, result));
+});
 
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
   return ask.at === "store"
