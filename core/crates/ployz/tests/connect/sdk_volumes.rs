@@ -225,7 +225,7 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
         panic!("timeout is not removal or omission: {slow:?}")
     };
     assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(error.message, "target Machine RPC timed out");
+    assert_eq!(error.message, "target Machine stopped making progress");
     assert_eq!(
         data,
         &VolumeRemoval {
