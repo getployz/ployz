@@ -4200,3 +4200,88 @@ fn a_replaced_copy_bound_to_its_server_stays_there() {
         assert!(plan.moves.is_empty(), "{:?}", plan.moves);
     }
 }
+
+/// The copies a plan leaves running, each as an observation on the Machine it lands on:
+/// the Service's copies it keeps or replaces in place, and those it starts.
+fn running_after(
+    plan: &DeployPreview,
+    specs: &[RequestedServiceSpec],
+    before: &[ContainerObservation],
+) -> Vec<ContainerObservation> {
+    let removed = operations(plan)
+        .into_iter()
+        .filter_map(|operation| match operation {
+            DeployOperation::RemoveContainer { container_id, .. } => Some(container_id),
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::RunContainer { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let mut running = before
+        .iter()
+        .filter(|copy| !removed.contains(&copy.container_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    for (name, machines) in started_on(plan) {
+        let (index, spec) = specs
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| spec.name == name)
+            .unwrap();
+        for machine in machines {
+            running.retain(|copy| !(copy.machine_id == machine && copy.resolved_spec.name == name));
+            let mut copy =
+                serde_json::to_value(container('a', '0', spec, &numbered_service(index))).unwrap();
+            let fields = copy.as_object_mut().unwrap();
+            fields.insert(
+                "container_id".into(),
+                serde_json::json!(format!("{:032x}{machine}", index + 1)),
+            );
+            fields.insert("machine_id".into(), serde_json::json!(machine));
+            running.push(serde_json::from_value(copy).unwrap());
+        }
+    }
+    running
+}
+
+fn numbered_service(index: usize) -> ServiceId {
+    ServiceId::parse(format!("{:032x}", index + 1)).unwrap()
+}
+
+#[test]
+fn services_balance_across_servers_and_a_recreate_moves_nothing() {
+    let hexes = "0123456789abcdef";
+    let specs = (0..32)
+        .map(|index| replicated(&format!("svc{index:02}"), 3))
+        .collect::<Vec<_>>();
+    let machines = cluster(hexes.chars());
+
+    let mut running = Vec::new();
+    for options in [PlanOptions::default(), recreating(), recreating()] {
+        let snapshot = DeploySnapshot {
+            machines: machines.clone(),
+            containers: running.clone(),
+            ..Default::default()
+        };
+        let plan = plan_deploy(specs.iter(), &snapshot, options).unwrap();
+        assert!(plan.moves.is_empty(), "{:?}", plan.moves);
+        running = running_after(&plan, &specs, &running);
+
+        let mut per_server = BTreeMap::<MachineId, usize>::new();
+        for copy in &running {
+            *per_server.entry(copy.machine_id).or_default() += 1;
+        }
+        assert_eq!(running.len(), 96);
+        assert_eq!(per_server.len(), 16, "{per_server:?}");
+        assert!(
+            per_server.values().all(|copies| (5..=7).contains(copies)),
+            "96 copies on 16 Servers: {per_server:?}"
+        );
+    }
+}
