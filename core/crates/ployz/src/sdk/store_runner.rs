@@ -1173,22 +1173,29 @@ impl Run {
         // switch commit. A row waiting on its read is recorded once it lands.
         let mut reading = FuturesUnordered::new();
         let mut asked = BTreeSet::new();
-        let mut awaiting: BTreeMap<ContainerId, ployz_store::ServerProgress> = BTreeMap::new();
+        let mut awaiting: BTreeMap<(ServiceName, MachineId), ployz_store::ServerProgress> =
+            BTreeMap::new();
         let mut latest = (Vec::new(), 0);
         let mut ended = None;
+        // The run's events, until its Outcome or its end. Reads still out then land after.
+        let mut open = true;
         loop {
             let mut landed = None;
             let event = tokio::select! {
                 biased;
-                event = running.next() => match event {
+                event = running.next(), if open && ended.is_none() => match event {
                     Some(event) => Some(event),
-                    None => break,
+                    None => {
+                        open = false;
+                        continue;
+                    }
                 },
                 Some((container, read)) = reading.next(), if !reading.is_empty() => {
                     stopped.insert(container, read);
                     landed = Some(container);
                     None
                 }
+                else => break,
             };
             let (mut rows, sent) = match event {
                 // A read that landed fills the rows of the last snapshot again.
@@ -1247,7 +1254,7 @@ impl Run {
                             tracing::warn!(%error, "couldn't record the start of cleanup");
                         }
                         ended = Some(outcome);
-                        break;
+                        continue;
                     }
                     ployz_core::DeployEvent::ImagesPruned { .. }
                     | ployz_core::DeployEvent::Retired { .. } => continue,
@@ -1274,32 +1281,38 @@ impl Run {
                     (&mut row.state, container, &client)
                 {
                     match stopped.get(&container) {
-                        Some((read, _)) => {
-                            *log = read.clone();
-                            awaiting.remove(&container);
-                        }
-                        None => {
-                            unread.push((row.machine, container));
-                            awaiting.insert(container, row.clone());
-                        }
+                        Some((read, _)) => *log = read.clone(),
+                        None => unread.push((row.machine, container)),
                     }
                 }
                 row.at = Some(at);
                 seq += 1;
                 row.exec = Some(exec.clone());
                 row.seq = Some(seq);
+                awaiting.remove(&(row.service.clone(), row.machine));
+                if container.is_some_and(|container| !stopped.contains_key(&container))
+                    && matches!(row.state, RowState::Failed { log: Some(_), .. })
+                {
+                    awaiting.insert((row.service.clone(), row.machine), row.clone());
+                }
                 pending.push(row);
             }
-            if let Some(mut row) = landed.and_then(|container| awaiting.remove(&container)) {
-                if let (RowState::Failed { log: Some(log), .. }, Some((read, _))) = (
-                    &mut row.state,
-                    landed.and_then(|container| stopped.get(&container)),
-                ) {
-                    *log = read.clone();
+            // A row still showing the Container whose read landed gets its lines now.
+            if let Some(container) = landed {
+                let rows: Vec<_> = awaiting
+                    .extract_if(.., |_, row| tracker.container(row) == Some(container))
+                    .map(|(_, row)| row)
+                    .collect();
+                for mut row in rows {
+                    if let (RowState::Failed { log: Some(log), .. }, Some((read, _))) =
+                        (&mut row.state, stopped.get(&container))
+                    {
+                        *log = read.clone();
+                    }
+                    seq += 1;
+                    row.seq = Some(seq);
+                    pending.push(row);
                 }
-                seq += 1;
-                row.seq = Some(seq);
-                pending.push(row);
             }
             if let Some(client) = &client {
                 for (machine, container) in unread {
@@ -1329,18 +1342,6 @@ impl Run {
             if !running.behind() {
                 self.flush(&mut pending, &done, &mut confirmed).await;
             }
-        }
-        // Traffic already moved: the rows still waiting on their reads get them now.
-        while let Some((container, read)) = reading.next().await {
-            if let Some(mut row) = awaiting.remove(&container) {
-                if let RowState::Failed { log: Some(log), .. } = &mut row.state {
-                    *log = read.0.clone();
-                }
-                seq += 1;
-                row.seq = Some(seq);
-                pending.push(row);
-            }
-            stopped.insert(container, read);
         }
         self.flush(&mut pending, &done, &mut confirmed).await;
         let mut outcome = match ended {

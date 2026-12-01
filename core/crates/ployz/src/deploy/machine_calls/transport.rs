@@ -230,7 +230,9 @@ where
         }
         // A call that outlived its own deadline reached a Machine that is alive but slow, not
         // one restarting: a resend only queues behind it, so the caller hears at once.
-        let timed_out = error.timed_out();
+        if error.timed_out() {
+            return Err(lost.unwrap_or(error));
+        }
         let closed = crate::connect::on_closed_session(&error);
         // A send that never reached the Machine, or met a closed session, says nothing of
         // it, so it is never kept.
@@ -254,7 +256,6 @@ where
         let retry = if unreached { &error } else { &reported }.code.retry();
         let error = reported;
         let again = retry != Retry::Never
-            && !timed_out
             && Instant::now() < deadline
             && !cancellation.is_cancelled()
             // Nothing sent on a closed session reaches a daemon again.
