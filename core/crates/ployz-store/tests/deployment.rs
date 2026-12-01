@@ -2022,6 +2022,40 @@ fn rows(store: &ConfigStore, who: &Actor, n: u8) -> Vec<(String, Vec<ServerRow>)
 }
 
 #[test]
+fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
+    let (store, who) = shop();
+    admit(&store, &who, 1, &["web"], None).unwrap();
+    let a = runner("runner-a");
+    store.claim(&id(1), &a).unwrap();
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["web"])))
+        .unwrap();
+    let change = |state, at| ployz_core::deploy_progress::ServerProgress {
+        service: ServiceName::parse("web").unwrap(),
+        machine: MachineId::parse("a".repeat(32)).unwrap(),
+        server: "alpha".into(),
+        state,
+        stopped: false,
+        at: Some(at),
+    };
+    let stopping = RowState::Running {
+        phase: RowPhase::StoppingContainer,
+        serving: true,
+    };
+    let batch = vec![change(stopping, 10), change(RowState::Completed, 12)];
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
+        .unwrap();
+    let recorded = rows(&store, &who, 1)[0].1[0].history.clone();
+    // Its first write committed but the runner never heard, so it sends it again.
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0].history, recorded);
+    assert_eq!(recorded.map(|history| history.len()), Some(2));
+}
+
+#[test]
 fn final_progress_and_known_outcome_are_recorded_together() {
     let (store, who) = shop();
     admit(&store, &who, 1, &["web"], None).unwrap();

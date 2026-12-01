@@ -59,8 +59,19 @@ pub(super) fn record(
         let history = match kept.first() {
             None => Some(Vec::new()),
             Some(kept) => history(kept, 0)?,
+        };
+        // A batch recorded again, after its first write committed unacknowledged,
+        // carries changes the history already holds or is past.
+        let replayed = row.at.is_some_and(|at| {
+            history.as_ref().is_some_and(|history| {
+                history.last().is_some_and(|last| last.at > at)
+                    || history.contains(&RowTransition::new(at, state))
+            })
+        });
+        if replayed {
+            continue;
         }
-        .map(|history| json_text(&entered(history, now, state)));
+        let history = history.map(|history| json_text(&entered(history, now, state)));
         tx.execute(
             "INSERT INTO config_deployment_row \
              (deployment_id, service, machine, organization_id, server, state, started, finished, history) \

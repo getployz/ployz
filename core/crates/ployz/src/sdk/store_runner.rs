@@ -1149,8 +1149,13 @@ impl Run {
         let mut stopped = BTreeMap::new();
         let mut ended = None;
         while let Some(event) = running.next().await {
-            let mut rows = match event {
-                ployz_core::DeployEvent::Progress { rows, live_at, .. } => {
+            let (mut rows, sent) = match event {
+                ployz_core::DeployEvent::Progress {
+                    rows,
+                    live_at,
+                    sent_ms,
+                    ..
+                } => {
                     if let Some(at) = live_at {
                         self.flush(&mut pending, &done, &mut confirmed).await;
                         let (decision, cancel) = self
@@ -1168,7 +1173,7 @@ impl Run {
                             let _ = acknowledge.send(decision);
                         }
                     }
-                    rows
+                    (rows, sent_ms.unwrap_or_else(now_ms))
                 }
                 ployz_core::DeployEvent::Warning { warning } => {
                     if let DeployWarning::LeftRunning { service, .. } = &warning {
@@ -1204,7 +1209,7 @@ impl Run {
             let changes = tracker.changes(&rows);
             {
                 let mut steps = self.steps();
-                steps.rows(&changes, now_ms());
+                steps.rows(&changes, sent);
                 // Its old copies retire after the Outcome, and the step waits for them.
                 for row in &rows {
                     if let (
@@ -1218,7 +1223,7 @@ impl Run {
                     }
                 }
             }
-            let at = now_ms() / 1000;
+            let at = sent / 1000;
             for mut row in changes {
                 let container = tracker.container(&row);
                 if let (RowState::Failed { log: Some(log), .. }, Some(container), Ok(client)) =

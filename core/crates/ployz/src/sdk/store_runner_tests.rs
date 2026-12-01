@@ -2211,6 +2211,7 @@ async fn a_switch_event_survives_abort_before_the_outcome() {
         total: 0,
         rows: vec![],
         live_at: Some(at),
+        sent_ms: None,
     })
     .unwrap();
     let task = tokio::spawn(async move {
@@ -2567,6 +2568,11 @@ async fn prepared_in_file() -> (Run, tempfile::TempDir, String) {
 
 /// A full snapshot where Service `s{n}`'s one copy has the `n`th of `statuses`.
 fn snapshot(statuses: &[Value]) -> ployz_core::DeployEvent {
+    sent_at(statuses, None)
+}
+
+/// [`snapshot`], sent by the Deploy at `sent_ms`.
+fn sent_at(statuses: &[Value], sent_ms: Option<i64>) -> ployz_core::DeployEvent {
     let rows = statuses
         .iter()
         .enumerate()
@@ -2585,6 +2591,7 @@ fn snapshot(statuses: &[Value]) -> ployz_core::DeployEvent {
         total: u32::try_from(statuses.len()).unwrap(),
         rows,
         live_at: None,
+        sent_ms,
     }
 }
 
@@ -2717,6 +2724,36 @@ async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_
         backend::count(
             &url,
             "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%completed%'"
+        ),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_phase_queued_seconds_before_its_completion_keeps_its_own_span() {
+    use ployz_store::testing::backend;
+    let (run, _dir, url) = prepared_in_file().await;
+    let health = serde_json::json!({"type": "running", "phase": {
+        "type": "waiting_for_health", "container_id": "c".repeat(64),
+        "elapsed_ms": 0, "deadline_ms": 60_000
+    }});
+    let done = now_ms();
+    let events = vec![
+        sent_at(&[health], Some(done - 5_000)),
+        sent_at(&[completed()], Some(done)),
+    ];
+    executing_behind(&run, events, success()).await.unwrap();
+    // The health check spans the five seconds before the copy finished, though the
+    // runner read both at once.
+    let (checked, finished) = ((done - 5_000) / 1000, done / 1000);
+    assert_eq!(
+        backend::count(
+            &url,
+            &format!(
+                "SELECT COUNT(*) FROM config_deployment_row WHERE history LIKE \
+                 '%\"at\":{checked},\"state\":\"running\",\"phase\":\"waiting_for_health\"%\
+                 \"at\":{finished},\"state\":\"completed\"%'"
+            )
         ),
         1
     );
