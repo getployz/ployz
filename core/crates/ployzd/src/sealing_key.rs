@@ -36,7 +36,7 @@ pub(crate) struct JoinTrust {
     pub removed_grants: Vec<ployz_core::authority::SigningPublicKey>,
     pub removed_members: Vec<ployz_core::RemovedMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub members: Vec<ployz_core::authority::Member>,
+    pub bootstrap: Vec<ployz_core::authority::join::JoinAllocation>,
 }
 
 /// The removals a holder seals after the floors over Share, for a recipient that claims

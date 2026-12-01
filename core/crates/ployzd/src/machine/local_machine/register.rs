@@ -161,7 +161,7 @@ impl LocalMachine {
         recipient: &ployz_core::WireGuardPublicKey,
         approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
         request: &RegisterRequest,
-        roster: &[ployz_core::authority::join::Member],
+        roster: &[ployz_core::authority::join::JoinAllocation],
     ) -> Result<ployz_core::SealedSealingKey, Error> {
         // The joiner's claim, not the row: Cloud's Register carries no runtime.
         let trust = claims(request, ployz_core::JOIN_TRUST_CAPABILITY)
@@ -214,7 +214,7 @@ impl LocalMachine {
                 &registration.assigned_machine.public_key,
                 &stored.approval,
                 request,
-                &[],
+                &self.drafted_roster(&stored.approval)?,
             )?);
             self.approvals
                 .replace_join_result(consumption::JoinResult {
@@ -305,7 +305,7 @@ fn claims(request: &RegisterRequest, capability: &str) -> bool {
 /// and the `roster` of Members its draft saw.
 fn join_trust(
     record: &LocalMachineRecord,
-    roster: &[ployz_core::authority::join::Member],
+    roster: &[ployz_core::authority::join::JoinAllocation],
     joiner: ployz_core::MachineId,
 ) -> crate::sealing_key::JoinTrust {
     crate::sealing_key::JoinTrust {
@@ -323,7 +323,7 @@ fn join_trust(
         removed_keys: record.removed_keys().to_vec(),
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
-        members: roster
+        bootstrap: roster
             .iter()
             .filter(|member| member.id != joiner)
             .cloned()

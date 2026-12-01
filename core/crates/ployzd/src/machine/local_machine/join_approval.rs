@@ -16,6 +16,39 @@ use super::{Error, LocalMachine};
 #[derive(Default, Deserialize, Serialize)]
 struct Joins {
     proposals: BTreeMap<MachineId, Proposal>,
+    /// Each unexpired draft a joiner that pins its roster was offered, by [`draft_digest`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    drafts: BTreeMap<String, Drafted>,
+    /// Every Member a draft saw, as its approval would have listed them, by digest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rosters: BTreeMap<String, Vec<join::JoinAllocation>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Drafted {
+    expires_at: Timestamp,
+    roster: String,
+}
+
+impl Joins {
+    /// The roster kept for the draft `body` approves, whoever signed it.
+    fn roster(&self, body: &JoinApproval) -> Option<&Vec<join::JoinAllocation>> {
+        let drafted = self.drafts.get(&draft_digest(body))?;
+        self.rosters.get(&drafted.roster)
+    }
+}
+
+/// A draft's identity: its body as drafted, before a signer is named.
+fn draft_digest(body: &JoinApproval) -> String {
+    use sha2::Digest as _;
+    let drafted = JoinApproval {
+        signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
+        proposal: None,
+        ..body.clone()
+    };
+    hex::encode(sha2::Sha256::digest(
+        serde_json::to_vec(&drafted).expect("a join draft serializes"),
+    ))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -27,16 +60,6 @@ struct Proposal {
     first_key: Option<FirstKeyHint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adding_cli_until: Option<Timestamp>,
-    /// The Members every draft of this join saw, sealed to a joiner that pins them. `None` on
-    /// a draft from before rosters were kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    roster: Option<Vec<join::Member>>,
-}
-
-/// What a draft names: the peers its approval lists and the Members this Machine accepts.
-struct Starting {
-    bootstrap: Vec<join::JoinAllocation>,
-    roster: Vec<join::Member>,
 }
 
 /// What entering a join found for one Machine.
@@ -69,6 +92,13 @@ impl LocalMachine {
         joins
             .proposals
             .retain(|_, proposal| proposal.body.expires_at >= now);
+        joins.drafts.retain(|_, drafted| drafted.expires_at >= now);
+        let kept: std::collections::BTreeSet<String> = joins
+            .drafts
+            .values()
+            .map(|drafted| drafted.roster.clone())
+            .collect();
+        joins.rosters.retain(|digest, _| kept.contains(digest));
         let bytes = serde_json::to_vec(&joins)
             .map_err(std::io::Error::other)
             .map_err(Error::JoinRecord)?;
@@ -149,7 +179,6 @@ impl LocalMachine {
             let drafted = joins.proposals.get(&body.machine.id);
             let first_key = drafted.and_then(|proposal| proposal.first_key);
             let adding_cli_until = drafted.and_then(|proposal| proposal.adding_cli_until);
-            let roster = drafted.and_then(|proposal| proposal.roster.clone());
             if let Some(stored) = local.approvals.join_result(body.machine.id)? {
                 local
                     .require_replaceable(&stored, first_key, &request.approval)
@@ -162,7 +191,6 @@ impl LocalMachine {
                     approval: Some(request.approval),
                     first_key,
                     adding_cli_until,
-                    roster,
                 },
             );
             local.save_joins(joins)?;
@@ -421,7 +449,7 @@ impl LocalMachine {
         network: ipnet::Ipv4Net,
         request: &RegisterRequest,
         peers: &[Machine],
-    ) -> Result<(Signed<JoinApproval>, Vec<join::Member>), Error> {
+    ) -> Result<(Signed<JoinApproval>, Vec<join::JoinAllocation>), Error> {
         debug_assert_eq!(
             fresh.machine, machine.id,
             "a join is admitted as it was entered"
@@ -431,52 +459,64 @@ impl LocalMachine {
             .capabilities
             .iter()
             .any(|claimed| claimed == ployz_core::JOIN_ROSTER_CAPABILITY);
-        let drafted = joins.proposals.get(&machine.id);
-        let roster = drafted.and_then(|proposal| proposal.roster.as_ref());
-        let approval = request
-            .join_approval
-            .clone()
-            .or_else(|| drafted.and_then(|proposal| proposal.approval.clone()))
-            .filter(|_| !pins_roster || roster.is_some());
+        let approval = request.join_approval.clone().or_else(|| {
+            joins
+                .proposals
+                .get(&machine.id)
+                .and_then(|proposal| proposal.approval.clone())
+        });
         if let Some(approval) = approval {
             let body =
                 self.verify_join(&approval, &join::JoinAllocation::from(machine), network)?;
-            // Cloud relays the body a person signs, so it could add a Machine of its own that
-            // the joiner would then trust as a peer. Seal only to a joiner whose starting
-            // peers are this Machine's own.
-            let ours = !body.bootstrap.is_empty()
-                && body.bootstrap.iter().all(|allocation| {
-                    peers.iter().any(|peer| {
-                        peer.id == allocation.id && peer.public_key == allocation.public_key
-                    })
-                });
-            if !ours {
-                return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::BootstrapPeers,
-                }));
+            let roster = match pins_roster {
+                true => joins.roster(&body).cloned(),
+                false => Some(Vec::new()),
+            };
+            if let Some(roster) = roster {
+                // Cloud relays the body a person signs, so it could add a Machine of its own
+                // that the joiner would then trust as a peer. Seal only to a joiner whose
+                // starting peers are this Machine's own.
+                let ours = !body.bootstrap.is_empty()
+                    && body.bootstrap.iter().chain(&roster).all(|allocation| {
+                        peers.iter().any(|peer| {
+                            peer.id == allocation.id && peer.public_key == allocation.public_key
+                        })
+                    });
+                if !ours {
+                    return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
+                        field: MismatchField::BootstrapPeers,
+                    }));
+                }
+                return Ok((approval, roster));
             }
-            let roster = roster
-                .into_iter()
-                .flatten()
-                .filter(|member| peers.iter().any(|peer| member.matches(peer)))
-                .cloned()
-                .collect();
-            return Ok((approval, roster));
         }
         let adding_cli_until = request
             .adding_cli_approves
             .then(|| Timestamp::now().plus(ADDING_CLI_APPROVAL_MILLIS));
         self.draft_join(
-            joins,
             machine,
             network,
-            self.starting_peers(peers, pins_roster),
+            peers,
+            pins_roster,
             request.first_key,
             adding_cli_until,
         )?;
         Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Join,
         }))
+    }
+
+    /// The roster kept for the draft `approval` approves, or none once that draft expired.
+    pub(crate) fn drafted_roster(
+        &self,
+        approval: &Signed<JoinApproval>,
+    ) -> Result<Vec<join::JoinAllocation>, Error> {
+        let body = approval.open().map_err(Error::JoinRefused)?;
+        Ok(self
+            .read_joins()?
+            .roster(&body)
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// Offer `machine`'s join for a person's approval again when its answer was approved
@@ -506,36 +546,19 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.draft_join(
-            joins,
-            machine,
-            network,
-            self.starting_peers(peers, pins_roster),
-            first_key,
-            None,
-        )
-    }
-
-    fn starting_peers(&self, peers: &[Machine], pins_roster: bool) -> Starting {
-        let own = self.record().id();
-        Starting {
-            bootstrap: match peers.iter().find(|peer| peer.id == own) {
-                Some(own) if pins_roster => vec![own.into()],
-                _ => peers.iter().map(Into::into).collect(),
-            },
-            roster: peers.iter().map(Into::into).collect(),
-        }
+        self.draft_join(machine, network, peers, pins_roster, first_key, None)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
-    /// holds now, for a person to sign. Its roster keeps only the Members every unexpired
-    /// draft of this join saw, so an approval of any of them seals none admitted since.
+    /// holds now, for a person to sign. Its approval lists every Member this Machine sees,
+    /// except for a joiner that pins its roster: that approval lists this Machine alone, and
+    /// the list is kept here under the draft, to seal to the joiner in its place.
     fn draft_join(
         &self,
-        mut joins: Joins,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        starting: Starting,
+        peers: &[Machine],
+        pins_roster: bool,
         first_key: Option<FirstKeyHint>,
         adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
@@ -544,6 +567,7 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let mut joins = self.read_joins()?;
         let issued_at = Timestamp::now();
         joins
             .proposals
@@ -553,49 +577,55 @@ impl LocalMachine {
                 field: MismatchField::PendingJoinCapacity,
             }));
         }
-        let roster = match joins
-            .proposals
-            .get(&machine.id)
-            .and_then(|series| series.roster.as_ref())
-        {
-            Some(seen) => seen
-                .iter()
-                .filter(|member| starting.roster.contains(member))
-                .cloned()
-                .collect(),
-            None => starting.roster,
+        let every: Vec<join::JoinAllocation> = peers.iter().map(Into::into).collect();
+        let bootstrap = match every.iter().find(|peer| peer.id == record.id()) {
+            Some(own) if pins_roster => vec![own.clone()],
+            _ => every.clone(),
         };
+        let body = JoinApproval {
+            cluster,
+            machine: machine.into(),
+            network,
+            sealing_recipient: machine.public_key,
+            devices: record.devices().collect(),
+            passkeys: record
+                .passkeys()
+                .iter()
+                .map(|trusted| trusted.passkey.clone())
+                .collect(),
+            grants: record
+                .grants()
+                .iter()
+                .map(|held| held.grant.clone())
+                .collect(),
+            admitting_machines: vec![record.id()],
+            bootstrap,
+            issued_at,
+            expires_at: issued_at.plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
+            signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
+            proposal: None,
+        };
+        if pins_roster {
+            use sha2::Digest as _;
+            let roster = hex::encode(sha2::Sha256::digest(
+                serde_json::to_vec(&every).expect("a roster serializes"),
+            ));
+            joins.drafts.insert(
+                draft_digest(&body),
+                Drafted {
+                    expires_at: body.expires_at,
+                    roster: roster.clone(),
+                },
+            );
+            joins.rosters.insert(roster, every);
+        }
         joins.proposals.insert(
             machine.id,
             Proposal {
-                body: JoinApproval {
-                    cluster,
-                    machine: machine.into(),
-                    network,
-                    sealing_recipient: machine.public_key,
-                    devices: record.devices().collect(),
-                    passkeys: record
-                        .passkeys()
-                        .iter()
-                        .map(|trusted| trusted.passkey.clone())
-                        .collect(),
-                    grants: record
-                        .grants()
-                        .iter()
-                        .map(|held| held.grant.clone())
-                        .collect(),
-                    admitting_machines: vec![record.id()],
-                    bootstrap: starting.bootstrap,
-                    issued_at,
-                    expires_at: issued_at
-                        .plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
-                    signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
-                    proposal: None,
-                },
+                body,
                 approval: None,
                 first_key,
                 adding_cli_until,
-                roster: Some(roster),
             },
         );
         self.save_joins(joins)

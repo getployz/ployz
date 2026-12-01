@@ -1871,7 +1871,14 @@ async fn a_relayed_stand_in_for_a_member_is_never_a_joiners_peer() {
     enroll_under(&mut joiner, registration, &signer);
     assert_eq!(
         sorted_ids(&joiner.record().bootstrap()),
-        sorted_ids([&founder])
+        sorted_ids([&founder, &kept])
+    );
+    assert!(
+        joiner
+            .record()
+            .bootstrap()
+            .iter()
+            .all(|peer| peer.public_key != stand_in.public_key)
     );
     assert!(joiner.record().trusts_member(&kept));
     assert!(!joiner.record().trusts_member(&stand_in));
@@ -2035,6 +2042,125 @@ async fn a_member_admitted_after_the_draft_is_never_pinned_from_the_capsule() {
     enroll_under(&mut joiner, registration, &drafted_under);
     assert!(joiner.record().trusts_member(&founder));
     assert!(!joiner.record().trusts_member(&row));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+async fn published(
+    entry: &LocalMachine,
+    request: &ployz_core::RegisterRequest,
+) -> ployz_core::Machine {
+    entry
+        .replicated()
+        .unwrap()
+        .machine(request.machine_id.as_str())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn register_inline(
+    entry: &LocalMachine,
+    request: &ployz_core::RegisterRequest,
+    body: &ployz_core::authority::JoinApproval,
+    signer: &Signer,
+) -> Result<ployz_core::Registered, LocalMachineError> {
+    let mut body = body.clone();
+    body.signer = signer.public().into();
+    entry
+        .register(ployz_core::RegisterRequest {
+            join_approval: Some(Signed::sign(&body, signer).unwrap()),
+            ..request.clone()
+        })
+        .await
+}
+
+#[tokio::test]
+async fn an_approval_is_admitted_only_with_the_roster_of_the_draft_it_signs() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let request = joiner_request(&joiner);
+    let first = draft_of(&entry, &request).await;
+    let member = request_on("member", 3);
+    publish_under(&entry, &member, &signer).await;
+    let member = published(&entry, &member).await;
+    assert_eq!(draft_of(&entry, &request).await.bootstrap, first.bootstrap);
+
+    let unknown = ployz_core::authority::JoinApproval {
+        issued_at: first.issued_at.plus(1),
+        ..first.clone()
+    };
+    assert!(matches!(
+        register_inline(&entry, &request, &unknown, &signer).await,
+        Err(LocalMachineError::JoinRefused(
+            AuthorityRefusal::Unsigned { .. }
+        ))
+    ));
+
+    let registration = register_inline(&entry, &request, &first, &signer)
+        .await
+        .unwrap();
+    enroll_under(&mut joiner, registration, &signer);
+    assert!(joiner.record().trusts_member(&founder));
+    assert!(!joiner.record().trusts_member(&member));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_member_the_signed_draft_saw_is_pinned_even_if_an_earlier_draft_missed_it() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let request = joiner_request(&joiner);
+    draft_of(&entry, &request).await;
+    let member = request_on("member", 3);
+    publish_under(&entry, &member, &signer).await;
+    let member = published(&entry, &member).await;
+    let second = draft_of(&entry, &request).await;
+
+    let registration = register_inline(&entry, &request, &second, &signer)
+        .await
+        .unwrap();
+    enroll_under(&mut joiner, registration, &signer);
+    assert!(joiner.record().trusts_member(&founder));
+    assert!(joiner.record().trusts_member(&member));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_draft_member_forgotten_before_admission_refuses_the_join() {
+    let (entry, _, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let gone = request_on("gone", 3);
+    publish_under(&entry, &gone, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let request = joiner_request(&joiner);
+    approve(&entry, &request, &signer).await;
+    entry
+        .forget(ployz_core::ForgetRequest {
+            machine_id: gone.machine_id,
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        entry.register(request).await,
+        Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::BootstrapPeers
+        }))
+    ));
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
