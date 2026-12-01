@@ -172,6 +172,7 @@ pub(super) fn notices(view: &DeploymentView) -> Vec<DeployWarning> {
                 .iter()
                 .filter_map(DeploymentWarning::as_deploy),
         )
+        .filter(|warning| !matches!(warning, DeployWarning::RetiredDiskDisclaimer))
         .map(|warning| by_service_name(view, warning.clone()))
         .fold(Vec::new(), |mut notices, warning| {
             if !notices.contains(&warning) {
@@ -2517,6 +2518,22 @@ mod tests {
         );
         let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
         assert_eq!(crate::ui::after_result(&failure), 3);
+    }
+
+    #[test]
+    fn an_older_deployments_disk_disclaimer_is_not_shown() {
+        let mut view = view();
+        view.preview = Some(
+            serde_json::from_value(json!({
+                "namespace": "shop-production", "operations": [],
+                "warnings": [{"type": "unbudgeted_disk_usage"}],
+            }))
+            .unwrap(),
+        );
+        view.deployment.warnings =
+            serde_json::from_value(json!([{"warning": {"type": "unbudgeted_disk_usage"}}]))
+                .unwrap();
+        assert_eq!(notices(&view), []);
     }
 
     /// The only copy of a removed Service may sit on a Server the Deploy could not

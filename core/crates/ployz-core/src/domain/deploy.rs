@@ -1126,9 +1126,8 @@ pub enum DeployWarning {
         /// Bytes left after preparation and the OS reserve.
         remaining_bytes: u64,
     },
-    /// No longer emitted: Servers before this build added it to every Deploy with a
-    /// Volume. Kept so their stored Deployments still decode; nothing shows it.
-    UnbudgetedDiskUsage,
+    #[serde(rename = "unbudgeted_disk_usage")]
+    RetiredDiskDisclaimer,
 
     /// Listing containers or volumes on `machine_id` returned `message`.
     ObservationFailed {
@@ -1253,7 +1252,7 @@ impl DeployWarning {
                 reason,
             } => Some((service, container_id, machine, reason)),
             Self::StorageHeadroom { .. }
-            | Self::UnbudgetedDiskUsage
+            | Self::RetiredDiskDisclaimer
             | Self::ObservationFailed { .. }
             | Self::ObservationOmitted { .. }
             | Self::StorageObservationUnknown { .. }
@@ -1281,7 +1280,7 @@ impl DeployWarning {
                 machine_id, gap, ..
             } => gap.as_ref().map(|gap| (*machine_id, gap)),
             Self::StorageHeadroom { .. }
-            | Self::UnbudgetedDiskUsage
+            | Self::RetiredDiskDisclaimer
             | Self::StorageObservationUnknown { .. }
             | Self::IngressHostname { .. }
             | Self::ObserverRelativeHostnameConflict
@@ -1302,7 +1301,7 @@ impl Display for DeployWarning {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
-            Self::UnbudgetedDiskUsage => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
+            Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
                 (Some(gap), _) => write!(f, "Could not fully observe {kind}s on Server {}: {message}", gap.machine_name),
                 (None, Some(name)) => write!(f, "{kind} observation failed on Server {name}: {message}"),
@@ -2048,7 +2047,7 @@ mod tests {
         let [known, unknown] = warnings.as_slice() else {
             panic!("expected both warnings: {warnings:?}");
         };
-        assert_eq!(known, &DeployWarning::UnbudgetedDiskUsage);
+        assert_eq!(known, &DeployWarning::RetiredDiskDisclaimer);
         assert_eq!(unknown, &DeployWarning::Unrecognized);
         assert_eq!(
             unknown.to_string(),

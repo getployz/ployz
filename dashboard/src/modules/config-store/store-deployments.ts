@@ -425,9 +425,9 @@ function syncMillis(micros: number) {
   return micros < 10_000 ? `${(micros / 1000).toFixed(1)} ms` : `${Math.floor(micros / 1000)} ms`;
 }
 
-/** A warning older Servers added to every Deployment with a Volume. It says nothing about the Deployment, so it isn't shown. */
-export type ShownDeployWarning = Exclude<DeployWarning, { type: "unbudgeted_disk_usage" }>;
-type ShownDeploymentWarning = Exclude<DeploymentWarning, { warning: DeployWarning }> | { warning: ShownDeployWarning };
+type ShownDeploymentWarning =
+  | Exclude<DeploymentWarning, { warning: DeployWarning }>
+  | { warning: Exclude<DeployWarning, { type: "unbudgeted_disk_usage" }> };
 
 /**
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken

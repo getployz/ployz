@@ -823,7 +823,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ObservationOmitted { .. }
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
@@ -1315,11 +1315,8 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     .find(|(id, _)| id == machine_id)
             });
             let Some((id, gap)) = observation else {
-                // Its Service's row says it, or older Servers sent it on every Deploy with a Volume.
-                if matches!(
-                    warning,
-                    DeployWarning::MovedOff { .. } | DeployWarning::UnbudgetedDiskUsage
-                ) {
+                // Its Service's row says it.
+                if matches!(warning, DeployWarning::MovedOff { .. }) {
                     return None;
                 }
                 return (!already_printed(warning, printed)
@@ -1362,7 +1359,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     }
                     DeployWarning::ObservationOmitted { gap: None, .. }
                     | DeployWarning::StorageHeadroom { .. }
-                    | DeployWarning::UnbudgetedDiskUsage
+                    | DeployWarning::RetiredDiskDisclaimer
                     | DeployWarning::StorageObservationUnknown { .. }
                     | DeployWarning::IngressHostname { .. }
                     | DeployWarning::ObserverRelativeHostnameConflict
