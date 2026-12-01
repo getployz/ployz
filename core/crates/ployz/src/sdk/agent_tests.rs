@@ -164,7 +164,7 @@ async fn a_new_environment_starts_in_the_first_read_servers_region_while_another
         ployz_core::MachineLabelValue::parse("syd").unwrap(),
     );
     let pinned = |incomplete: Vec<ployz_core::MachineId>| {
-        let service = support::DeployService::new(one.clone()).runtime_watch_incomplete(incomplete);
+        let service = support::DeployService::new(one.clone()).runtime_incomplete(incomplete);
         async {
             let servers = CloudQuery::Servers { only: None };
             acted(service, |session, _| async move {

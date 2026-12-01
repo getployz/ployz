@@ -20,7 +20,7 @@ impl LocalMachine {
     /// Rejects absent assignments, invalid assignments, unavailable storage, or
     /// a Cluster network not yet published.
     pub async fn register(&self, request: RegisterRequest) -> Result<Registered, Error> {
-        self.finish_mutation(move |local| async move {
+        self.finish_members(move |local| async move {
             local.record().require_participating()?;
             if request.assigned_subnet.is_none() {
                 return Err(Error::MissingAssignment);
@@ -31,8 +31,8 @@ impl LocalMachine {
     }
 
     /// Admit a joiner, or publish the row of one already admitted. A Forget here never
-    /// lands between the removal check and the row write, since both take this Machine's
-    /// exclusive mutation admission. A delete gossiped from another Member can, so the
+    /// lands between the removal check and the row write, since both are membership work,
+    /// which runs one at a time. A delete gossiped from another Member can, so the
     /// write itself refuses a row this store deleted, and a write that left no row is
     /// refused as a removal.
     async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {

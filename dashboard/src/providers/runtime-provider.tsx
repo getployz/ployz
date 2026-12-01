@@ -1,29 +1,14 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { createContext, use, useEffect } from "react";
-import { eq, useLiveQuery } from "@tanstack/react-db";
-import { Option, Schema } from "effect";
-import {
-  applyRuntimeSnapshot,
-  getCachedRuntimeSnapshot,
-  getRuntimeCollections,
-  noConnectionRuntimeSnapshot,
-  projectRuntimeServiceRecord,
-  unavailableRuntimeSnapshot,
-  unreachableRuntimeSnapshot,
-  EMPTY_RUNTIME_INCOMPLETE_IDS,
-  type RuntimeCollections,
-} from "#/modules/runtime/runtime.collection";
-import {
-  runtimeConnectionStatusEventSchema,
-  runtimeSnapshotFromWatchFrame,
-  runtimeWatchFrameSchema,
-} from "#/modules/runtime/runtime-watch-frame";
+import { decodeRuntimeEvent, getRuntimeRows, runtimeEventSchemas, type RuntimeEventName } from "#/modules/runtime/runtime.collection";
+import { useRuntimeEvidence, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { buildRuntimeEventsUrl } from "#/providers/runtime-events-url";
 import { liveStream } from "#/lib/live.stream";
 
-type RuntimeContextValue = { collections: RuntimeCollections };
+const RuntimeContext = createContext<{ organizationSlug: string } | null>(null);
 
-const RuntimeContext = createContext<RuntimeContextValue | null>(null);
+// SAFETY: the keys of the event schemas are the event names.
+const EVENT_NAMES = Object.keys(runtimeEventSchemas) as RuntimeEventName[];
 
 export function RuntimeProvider({
   organizationSlug,
@@ -32,76 +17,21 @@ export function RuntimeProvider({
   organizationSlug: string;
   children: React.ReactNode;
 }) {
-  const collections = getRuntimeCollections(organizationSlug, useCollectionScope());
+  const rows = getRuntimeRows(organizationSlug, useCollectionScope());
 
-  useEffect(() => {
-    let expectIntentionalClose = false;
-
-    // Keep the last direct observation visible after an EventSource failure.
-    // A later Runtime Watch event replaces it atomically.
-    const applyUnavailable = () => {
-      const snapshot = unavailableRuntimeSnapshot(getCachedRuntimeSnapshot(collections));
-      applyRuntimeSnapshot({ collections, snapshot });
-    };
-
-    const handleWatch = (event: MessageEvent) => {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(event.data);
-      } catch {
-        applyUnavailable();
-        return;
-      }
-      const parsed = Schema.decodeUnknownOption(runtimeWatchFrameSchema)(raw);
-      if (Option.isNone(parsed)) {
-        applyUnavailable();
-        return;
-      }
-      const snapshot = runtimeSnapshotFromWatchFrame(parsed.value);
-      expectIntentionalClose = false;
-      applyRuntimeSnapshot({ collections, snapshot });
-    };
-
-    const handleStatus = (event: MessageEvent) => {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(event.data);
-      } catch {
-        applyUnavailable();
-        return;
-      }
-      const parsed = Schema.decodeUnknownOption(
-        runtimeConnectionStatusEventSchema,
-      )(raw);
-      if (Option.isNone(parsed)) {
-        applyUnavailable();
-        return;
-      }
-
-      const snapshot =
-        parsed.value.status === "no_connection"
-          ? noConnectionRuntimeSnapshot()
-          : unreachableRuntimeSnapshot(parsed.value.reason);
-      expectIntentionalClose = true;
-      applyRuntimeSnapshot({ collections, snapshot });
-    };
-
-    // The stream reconnects itself; a loss only changes the connection state and never fabricates an observation.
-    // A status event ends the stream on purpose, so the error that follows isn't a loss.
-    return liveStream(buildRuntimeEventsUrl(organizationSlug), {
-      on: { "runtime.watch": handleWatch, "runtime.status": handleStatus },
-      onLost: (why) => {
-        if (why === "error" && expectIntentionalClose) {
-          expectIntentionalClose = false;
-          return;
-        }
-        applyUnavailable();
-      },
-    });
-  }, [organizationSlug, collections]);
+  // The stream reconnects itself. A loss, or an event this tab can't read, keeps the rows and marks them as the last
+  // Cloud had; the next snapshot replaces them at once.
+  useEffect(() => liveStream(buildRuntimeEventsUrl(organizationSlug), {
+    on: Object.fromEntries(EVENT_NAMES.map((name) => [name, (event: MessageEvent<string>) => {
+      const decoded = decodeRuntimeEvent(name, event.data);
+      if (decoded === null) rows.lost();
+      else rows.receive(decoded);
+    }])),
+    onLost: rows.lost,
+  }), [organizationSlug, rows]);
 
   return (
-    <RuntimeContext.Provider value={{ collections }}>
+    <RuntimeContext.Provider value={{ organizationSlug }}>
       {children}
     </RuntimeContext.Provider>
   );
@@ -114,53 +44,34 @@ function useRuntimeContext() {
 }
 
 export function useRuntimeStatus() {
-  const { collections } = useRuntimeContext();
-  const { data: rows = [] } = useLiveQuery(collections.status);
-  const row = rows[0];
-
+  const evidence = useRuntimeEvidence(useRuntimeContext().organizationSlug);
   return {
-    lensStatus: row?.connection.status ?? "connecting",
-    // These are direct Runtime Watch fields. They deliberately do not imply
+    lensStatus: evidence.lensStatus,
+    // These are direct runtime fields. They deliberately do not imply
     // DNS publication, route binding, certificate use, or service health.
-    certificates: row?.certificates ?? [],
-    published: row?.published ?? [],
-    incompleteIds: row?.incompleteIds ?? EMPTY_RUNTIME_INCOMPLETE_IDS,
+    certificates: evidence.certificates,
+    published: evidence.published,
+    incompleteIds: evidence.incompleteIds,
   };
 }
 
 /** Cloud let go of the cluster: no Server is left to watch until the stream says otherwise. */
 export function useClusterReleased() {
-  const { collections } = useRuntimeContext();
-  return () => applyRuntimeSnapshot({ collections, snapshot: noConnectionRuntimeSnapshot() });
+  return getRuntimeRows(useRuntimeContext().organizationSlug, useCollectionScope()).released;
 }
 
 /** Read a direct Engine Service grouping by its exact `project/name` identity. */
 export function useRuntimeService(identity: string) {
-  const { collections } = useRuntimeContext();
-  const { data: rows = [] } = useLiveQuery({
-    queryKey: ['runtime-service', collections.services.id, identity],
-    query: (q) =>
-      q
-        .from({ service: collections.services })
-        .where(({ service }) => eq(service.identity, identity))
-        .select(({ service }) => service),
-  });
-
-  return {
-    runtime: rows[0] ? projectRuntimeServiceRecord(rows[0]) : null,
-  };
+  const services = useRuntimeServiceRecords(useRuntimeContext().organizationSlug);
+  return { runtime: services.find((service) => service.identity === identity) ?? null };
 }
 
 /** The Servers that run any copy in the Environment `namespace`: what a passkey grant for it names. */
 export function useEnvironmentMachines(namespace: string | null) {
-  const { collections } = useRuntimeContext();
-  const { data: rows = [] } = useLiveQuery({
-    queryKey: ['runtime-services', collections.services.id],
-    query: (q) => q.from({ service: collections.services }).select(({ service }) => service),
-  });
+  const services = useRuntimeServiceRecords(useRuntimeContext().organizationSlug);
   if (namespace === null) return [];
   const prefix = `${namespace}/`;
-  const copies = rows.filter((row) => row.identity.startsWith(prefix)).map(projectRuntimeServiceRecord)
+  const copies = services.filter((service) => service.identity.startsWith(prefix))
     .flatMap((service) => [...service.containers, ...service.hookContainers]);
   return [...new Set(copies.map((copy) => copy.machineId))];
 }

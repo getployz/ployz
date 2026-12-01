@@ -119,7 +119,7 @@ operator/snapshot-stale | unavailable | null
 operator/unsupported-log-service | invalid_argument | null
 operator/open-container-logs | unavailable | null
 operator/exec-container-stopped | unavailable | null
-operator/start-exec-refused | forbidden | {"capability":"ployz.container.exec.v1","next":"ployz device request"}
+operator/start-exec-refused | forbidden | {"capability":"ployz.container.exec.v1","next":"ployz login"}
 operator/exec-connection-lost | unavailable | null
 login/unreachable | unavailable | null
 login/unanswered | unavailable | {"writes":"unknown"}

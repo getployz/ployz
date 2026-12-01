@@ -1,13 +1,18 @@
 //! Trace page facts in the projection and their rendering.
 
-use super::{ingress, observation, projection};
-use crate::ingress::{projection::IngressProjection, publication_trace::PublicationTrace};
+use super::{HTTP, HTTPS, ingress, observation, projection};
+use crate::ingress::{
+    caddy::trace::{TRACE_PATH, ployz_headers},
+    projection::IngressProjection,
+    publication_trace::PublicationTrace,
+};
 use ployz_core::labels;
 use ployz_core::{
     ContainerKind, ContainerObservation, ContainerRuntimeObservation, DeploymentLogId,
     HealthObservation, HttpProtocol, MachineId, Namespace, service_containers,
 };
-use std::collections::BTreeMap;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 fn machine(digit: char) -> MachineId {
@@ -285,197 +290,141 @@ fn count_and_label_changes_change_the_projection() {
     assert_ne!(derive(base()), derive(relabeled));
 }
 
-/// One site block exactly as rendered, from its address line to its closing brace.
-fn site_text(caddyfile: &str, address: &str) -> String {
-    let start = caddyfile
-        .find(&format!("\n{address} {{\n"))
-        .unwrap_or_else(|| panic!("missing site {address}"))
-        + 1;
-    let end = start + caddyfile[start..].find("\n}\n").unwrap() + 3;
-    caddyfile[start..end].to_owned()
+/// The trace page's two bodies on a site, the one for Cloudflare peers first.
+fn bodies(site: &[Value]) -> [String; 2] {
+    let page = site
+        .iter()
+        .find(|route| route["match"] == json!([{"method": ["GET"], "path": [TRACE_PATH]}]))
+        .expect("the site answers the trace page");
+    let routes = page["handle"][0]["routes"].as_array().unwrap();
+    let body = |route: &Value| {
+        route["handle"][0]["routes"][0]["handle"][0]["body"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(routes[1]["match"][0]["remote_ip"]["ranges"][0] == "173.245.48.0/20");
+    [body(&routes[1]), body(&routes[2])]
+}
+
+fn facts(site: &[Value]) -> String {
+    let [_, direct] = bodies(site);
+    direct.lines().take(4).collect::<Vec<_>>().join("\n")
 }
 
 #[test]
-fn sites_import_the_trace_page_with_their_facts() {
-    let caddyfile = super::render_caddyfile(&super::renderer_projection(), "TIMESTAMP");
+fn sites_carry_the_trace_page_with_their_facts() {
+    let config = super::config(&super::renderer_projection());
     let a = "a".repeat(32);
     let b = "b".repeat(32);
+    let site = |listen, host| super::site_of(&config, listen, host);
 
+    let ok = format!("server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=ok");
+    assert_eq!(facts(site(HTTP, Some("example.com"))), ok);
+    assert_eq!(facts(site(HTTPS, Some("secure.example.com"))), ok);
     assert_eq!(
-        site_text(&caddyfile, "http://example.com"),
-        format!(
-            "http://example.com {{
-\timport ployz_headers {a}
-\timport ployz_client_ip
-\timport ployz_trace {a} dep_7 {a}:2,{b}:1 ok
-\timport ployz_requests app api
-\thandle /.well-known/acme-challenge/ployz-verify {{
-\t\trespond \"{a}\" 200
-\t}}
-\thandle /.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0 {{
-\t\trespond \"LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\" 200
-\t}}
-\treverse_proxy 10.210.1.2:8080 10.210.2.2:8080 {{
-\t\timport common_proxy
-\t}}
-\tlog_append upstream {{http.reverse_proxy.upstream.hostport}}
-\timport error_page {a}
-}}
-"
-        )
+        facts(site(HTTP, Some("empty.example.com"))),
+        format!("server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=NOT_RUNNING")
     );
-    assert_eq!(
-        site_text(&caddyfile, "http://empty.example.com"),
-        format!(
-            "http://empty.example.com {{
-\timport ployz_headers {a}
-\timport ployz_client_ip
-\timport ployz_trace {a} dep_7 {a}:2,{b}:1 NOT_RUNNING
-\timport ployz_requests app api
-\thandle /.well-known/acme-challenge/ployz-verify {{
-\t\trespond \"{a}\" 200
-\t}}
-\terror NOT_RUNNING 503
-\timport error_page {a}
-}}
-"
-        )
-    );
-    assert_eq!(
-        site_text(&caddyfile, "http://"),
-        format!(
-            "http:// {{
-\timport ployz_headers {a}
-\timport ployz_client_ip
-\timport ployz_trace {a} \"\" \"\" NOT_DEPLOYED
-\thandle /.ployz-verify {{
-\t\trespond \"{a}\" 200
-\t}}
-\thandle /.well-known/acme-challenge/ployz-verify {{
-\t\trespond \"{a}\" 200
-\t}}
-\terror NOT_DEPLOYED 404
-\timport error_page {a}
-\timport ployz_log
-}}
-"
-        )
-    );
-    assert_eq!(
-        site_text(&caddyfile, "https://"),
-        format!(
-            "https:// {{
-\timport ployz_headers {a}
-\timport ployz_client_ip
-\timport ployz_trace {a} \"\" \"\" NOT_DEPLOYED
-\terror NOT_DEPLOYED 404
-\timport error_page {a}
-\timport ployz_log
-}}
-"
-        )
-    );
-    assert!(
-        site_text(&caddyfile, "http://secure.example.com")
-            .contains(&format!("\timport ployz_trace {a} dep_7 {a}:2,{b}:1 ok\n"))
-    );
+    for listen in [HTTP, HTTPS] {
+        assert_eq!(
+            facts(site(listen, None)),
+            format!("server={a}\ndeploy=\nreplicas=\nstatus=NOT_DEPLOYED")
+        );
+    }
 }
 
 #[test]
 fn trace_bodies_list_the_fixed_keys_and_end_with_a_newline() {
-    let caddyfile = super::render_caddyfile(&super::renderer_projection(), "TIMESTAMP");
-    let direct = "server={args[0]}
-deploy={args[1]}
-replicas={args[2]}
-status={args[3]}
-ip={http.request.remote.host}
-http={http.request.proto}
-tls={ployz_trace_tls}
-sni={ployz_trace_sni}
-request_id={http.request.uuid}
-ts={time.now.unix}
-";
+    let config = super::config(&super::renderer_projection());
+    let facts = format!(
+        "server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=ok\n",
+        a = "a".repeat(32),
+        b = "b".repeat(32)
+    );
+    let direct = format!(
+        "{facts}ip={{http.request.remote.host}}
+http={{http.request.proto}}
+tls={{ployz_trace_tls}}
+sni={{ployz_trace_sni}}
+request_id={{http.request.uuid}}
+ts={{time.now.unix}}
+"
+    );
     let cloudflare = format!(
         "{direct}via=cloudflare
 cf_ray={{ployz_trace_ray}}
-client_ip={{client_ip}}
+client_ip={{http.vars.client_ip}}
 "
     );
 
-    assert!(caddyfile.contains(&format!(
-        "\t\t\trespond <<TRACE_DIRECT\n{direct}\nTRACE_DIRECT 200\n"
-    )));
-    assert!(caddyfile.contains(&format!(
-        "\t\t\trespond <<TRACE_CF\n{cloudflare}\nTRACE_CF 200\n"
-    )));
-    assert!(caddyfile.contains(
-        "\t@ployz_trace_request {\n\t\tmethod GET\n\t\tpath /.well-known/ployz/trace\n\t}\n"
-    ));
-    assert!(caddyfile.contains("\t\t@ployz_trace_cloudflare remote_ip 173.245.48.0/20 "));
-    assert!(caddyfile.contains(
-        "(ployz_headers) {
-\theader {
-\t\t>ployz-server {args[0]}
-\t\t>ployz-request-id {http.request.uuid}
-\t}
-\tlog_append request_id {http.request.uuid}
-}
-"
-    ));
+    assert_eq!(
+        bodies(super::site_of(&config, HTTP, Some("example.com"))),
+        [cloudflare, direct]
+    );
 }
 
 #[test]
 fn trace_reports_the_client_address_caddy_trusts() {
-    let caddyfile = super::render_caddyfile(&super::renderer_projection(), "TIMESTAMP");
+    let config = super::config(&super::renderer_projection());
 
-    let snippet = site_text(&caddyfile, "(ployz_trace)");
-    assert!(snippet.contains("\nclient_ip={client_ip}\n"), "{snippet}");
+    let [cloudflare, _] = bodies(super::site_of(&config, HTTP, Some("example.com")));
     assert!(
-        !snippet.contains("CF-Connecting-IP"),
-        "only the trusted_proxies check may read the header: {snippet}"
+        cloudflare.contains("\nclient_ip={http.vars.client_ip}\n"),
+        "{cloudflare}"
+    );
+    assert!(
+        !cloudflare.contains("CF-Connecting-IP"),
+        "only the trusted_proxies check may read the header: {cloudflare}"
     );
 }
 
 #[test]
 fn every_site_and_the_error_page_set_the_ployz_headers() {
-    let caddyfile = super::render_caddyfile(&super::renderer_projection(), "TIMESTAMP");
-    let a = "a".repeat(32);
-    let sites = caddyfile
-        .lines()
-        .filter(|line| line.starts_with("http") && line.ends_with(" {"))
-        .map(|line| line.trim_end_matches(" {"))
-        .collect::<Vec<_>>();
+    let config = super::config(&super::renderer_projection());
+    let a = machine('a');
+    let headers = ployz_headers(&a);
 
-    assert_eq!(sites.len(), 10, "{sites:?}");
-    for address in sites {
-        let site = site_text(&caddyfile, address);
-        let import = if address.ends_with(":8480") {
-            format!("\timport tunnel_site {a}\n")
-        } else {
-            format!("\timport ployz_headers {a}\n")
-        };
-        assert!(site.contains(&import), "{site}");
+    let mut sites = 0;
+    for server in config["apps"]["http"]["servers"]
+        .as_object()
+        .unwrap()
+        .values()
+    {
+        for route in server["routes"].as_array().unwrap() {
+            let site = route["handle"][0]["routes"].as_array().unwrap();
+            assert!(
+                site[0]["handle"].as_array().unwrap().contains(&headers),
+                "{route}"
+            );
+            bodies(site);
+            sites += 1;
+        }
         assert!(
-            site.contains(&format!("\timport ployz_trace {a} ")),
-            "{site}"
+            server["errors"].to_string().contains(&headers.to_string()),
+            "{server}"
         );
     }
-    let error_page = &caddyfile[caddyfile.find("(error_page) {").unwrap()..];
-    assert!(error_page.contains("\t\timport ployz_headers {args[0]}\n"));
-    let tunnel = site_text(&caddyfile, "(tunnel_site)");
-    assert!(
-        tunnel.contains("\timport ployz_headers {args[0]}\n"),
-        "{tunnel}"
-    );
+    assert_eq!(sites, 10);
 }
 
-/// Every whitespace token that reads as `ip:port`.
-fn upstream_tokens(caddyfile: &str) -> std::collections::BTreeSet<String> {
-    caddyfile
-        .split_whitespace()
-        .filter(|token| token.parse::<std::net::SocketAddr>().is_ok())
-        .map(ToOwned::to_owned)
-        .collect()
+/// Every upstream a config proxies to.
+fn upstream_dials(config: &Value) -> BTreeSet<String> {
+    fn walk(value: &Value, dials: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(object) => {
+                if let Some(Value::String(dial)) = object.get("dial") {
+                    dials.insert(dial.clone());
+                }
+                object.values().for_each(|value| walk(value, dials));
+            }
+            Value::Array(values) => values.iter().for_each(|value| walk(value, dials)),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+    let mut dials = BTreeSet::new();
+    walk(config, &mut dials);
+    dials
 }
 
 #[test]
@@ -490,15 +439,18 @@ fn a_withdrawn_container_leaves_the_file_but_stays_in_the_placement() {
         }),
     ];
 
-    let before = super::render_caddyfile(&derive(serving), "TIMESTAMP");
+    let before = super::config(&derive(serving));
     let projection = derive(withdrawn);
-    let after = super::render_caddyfile(&projection, "TIMESTAMP");
+    let after = super::config(&projection);
 
-    assert!(upstream_tokens(&before).contains("10.210.1.2:80"));
-    assert_eq!(upstream_tokens(&after), ["10.210.1.1:80".to_owned()].into());
+    assert!(upstream_dials(&before).contains("10.210.1.2:80"));
+    assert_eq!(upstream_dials(&after), ["10.210.1.1:80".to_owned()].into());
     assert_eq!(
         trace(&projection).placement,
         placement(&[('a', 1), ('b', 1)])
     );
-    assert!(after.contains(&format!(" {a}:1,{b}:1 ok\n")));
+    assert!(
+        facts(super::site_of(&after, HTTP, Some("api.example")))
+            .ends_with(&format!("replicas={a}:1,{b}:1\nstatus=ok"))
+    );
 }

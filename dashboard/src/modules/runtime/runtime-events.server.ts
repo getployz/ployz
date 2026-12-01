@@ -1,166 +1,125 @@
 import "@tanstack/react-start/server-only";
-import type { RuntimeWatchView } from "@ployz/sdk";
-import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
-import type { UnreachableReason } from "#/modules/runtime/runtime.collection";
-import { type RuntimeConnectionStatusEvent, runtimeWatchFrameForTransport } from "#/modules/runtime/runtime-watch-frame";
-import { lacksClusterKey, type PloyzProviderError, predatesSealing, speaksOlderProtocol } from "#/modules/runtime/ployz.server";
+import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
+import { clearsRows, type RuntimeEvent, type RuntimeRowOp } from "#/modules/runtime/runtime.collection";
 
-export type RuntimeWatch =
-  | {
-      status: "connected";
-      frames: AsyncIterable<RuntimeWatchView>;
-      close: () => Promise<void>;
-    }
-  | {
-      status: "no_connection";
-    }
-  | {
-      status: "unreachable";
-      error: PloyzProviderError | null;
-    };
-
-type RuntimeEventsSource = { request: Request } & RuntimeWatch;
-
-/** Why Cloud can't watch the Cluster. A predated Server's refusal also reads as lacking the key, so it is checked first. */
-function unreachableReason(error: PloyzProviderError | null): UnreachableReason {
-  if (error === null) return "cluster_unreachable";
-  if (speaksOlderProtocol(error)) return "older_relay";
-  if (predatesSealing(error)) return "predates_sealing";
-  if (lacksClusterKey(error)) return "awaits_key";
-  return "cluster_unreachable";
+/**
+ * The ops one slow tab still has to receive, at most two per key: a put or a delete replaces whatever the key had
+ * waiting, and an incomplete mark follows the row it marks. Memory is bounded by the rows, not the rate of change, and
+ * a tab that falls behind gets each key's newest state, never a skipped change.
+ */
+export function makeRowsOutbox() {
+  const waiting = new Map<string, RuntimeRowOp[]>();
+  return {
+    push(ops: readonly RuntimeRowOp[]) {
+      for (const op of ops) {
+        const key = `${op.kind}:${op.key}`;
+        const held = waiting.get(key) ?? [];
+        if (op.op !== "incomplete") waiting.set(key, [op]);
+        else if (held.at(-1)?.op !== "incomplete") waiting.set(key, [...held, op]);
+      }
+    },
+    get empty() {
+      return waiting.size === 0;
+    },
+    /** Everything waiting, oldest key first, leaving the outbox empty. */
+    take() {
+      const ops = [...waiting.values()].flat();
+      waiting.clear();
+      return ops;
+    },
+    clear() {
+      waiting.clear();
+    },
+  };
 }
 
 /**
- * The `error` text a tab of the build before `reason` matches exactly to pick its view. Remove it once no such
- * tab can still be open, a release after this one.
+ * One tab's stream of its Organization's runtime hub. `attach` hands the hub the tab and resolves to its detach. A
+ * snapshot is sent whole, `runtime.snapshot` then `runtime.ready`; row ops wait in the tab's outbox while the stream is
+ * full and go as one `runtime.rows` once it drains. A hub that closes ends the stream, and the browser reconnects.
  */
-function legacyError(event: RuntimeConnectionStatusEvent) {
-  if (event.status === "no_connection") return null;
-  switch (event.reason) {
-    case "cluster_unreachable": return "The cluster is expected but unreachable.";
-    case "older_relay": return "A Server runs an older Ployz that Ployz Cloud can't reach through the relay.";
-    case "predates_sealing":
-      return "A Server runs a Ployz older than 0.3.3, which can't show Ployz Cloud that it belongs to your cluster.";
-    case "awaits_key":
-      return "A Server answers but doesn't hold your cluster's key yet, so Ployz Cloud can't tell it belongs to your cluster.";
-  }
-}
-
-/**
- * Relay the SDK's watch JSON without projecting it into Cloud-owned runtime
- * semantics. Connection-only outcomes use their own event because they carry
- * no observation at all.
- */
-export function createRuntimeEventsResponse(input: RuntimeEventsSource) {
+export function createRuntimeEventsResponse(input: {
+  readonly request: Request;
+  readonly attach: (tap: RuntimeTap) => Promise<() => Promise<void>>;
+}) {
   const encoder = new TextEncoder();
-  let cleanupStream = () => undefined;
-  let cancelStream: () => Promise<void> = async () => undefined;
-  let flushPendingWatch = () => undefined;
+  const outbox = makeRowsOutbox();
+  let at: string | null = null;
+  let flush = () => undefined;
+  let cancel: () => Promise<void> = async () => undefined;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
-      let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
-      let pendingWatchEvent: string | null = null;
-
-      const write = (chunk: string) => {
-        if (!closed) controller.enqueue(encoder.encode(chunk));
+      let detach: (() => Promise<void>) | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      const room = () => (controller.desiredSize ?? 0) > 0;
+      const write = (text: string) => {
+        if (!closed) controller.enqueue(encoder.encode(text));
       };
-
-      const writeWatch = (frame: RuntimeWatchView) => {
-        const event = `event: runtime.watch\ndata: ${JSON.stringify(
-          runtimeWatchFrameForTransport(frame),
-        )}\n\n`;
-        if ((controller.desiredSize ?? 0) > 0) {
-          write(event);
-        } else {
-          pendingWatchEvent = event;
-        }
+      const send = ({ name, data }: RuntimeEvent) => write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+      flush = () => {
+        if (outbox.empty || !room()) return;
+        send({ name: "runtime.rows", data: { ops: outbox.take(), at } });
       };
-
-      const writeStatus = (event: RuntimeConnectionStatusEvent) => {
-        write(
-          `event: runtime.status\ndata: ${JSON.stringify({ ...event, error: legacyError(event) })}\n\n`,
-        );
-      };
-
-      flushPendingWatch = () => {
-        if (pendingWatchEvent === null || (controller.desiredSize ?? 0) <= 0) {
-          return;
-        }
-        const event = pendingWatchEvent;
-        pendingWatchEvent = null;
-        write(event);
-      };
-
       const cleanup = async (closeController: boolean) => {
         if (closed) return;
         closed = true;
-        pendingWatchEvent = null;
-        if (heartbeatInterval) clearInterval(heartbeatInterval);
-        input.request.signal.removeEventListener("abort", cleanupStream);
+        outbox.clear();
+        if (heartbeat) clearInterval(heartbeat);
+        input.request.signal.removeEventListener("abort", onAbort);
         if (closeController) controller.close();
-        if (input.status === "connected") {
-          try {
-            await input.close();
-          } catch (cause) {
-            console.error(
-              "[runtime] failed to close watch stream",
-              new RuntimeConnectionFailure({ cause }),
-            );
-          }
+        try {
+          await detach?.();
+        } catch (cause) {
+          console.error("[runtime] failed to detach from the runtime hub", cause);
         }
       };
+      const onAbort = () => void cleanup(true);
+      cancel = () => cleanup(false);
+      input.request.signal.addEventListener("abort", onAbort, { once: true });
 
-      cleanupStream = () => {
-        void cleanup(true);
-      };
-      cancelStream = () => cleanup(false);
-      input.request.signal.addEventListener("abort", cleanupStream, {
-        once: true,
-      });
-
-      write(
-        `retry: ${
-          input.status === "no_connection" || input.status === "unreachable"
-            ? 5000
-            : 1000
-        }\n\n`,
-      );
-      heartbeatInterval = setInterval(() => {
-        // A named event, not an SSE comment: the page watches for it to notice a stream gone silent.
-        if ((controller.desiredSize ?? 0) > 0) write("event: ping\ndata: {}\n\n");
+      controller.enqueue(encoder.encode("retry: 1000\n\n"));
+      // A named event, not an SSE comment: the page watches for it to notice a stream gone silent.
+      heartbeat = setInterval(() => {
+        if (room()) write("event: ping\ndata: {}\n\n");
       }, 25_000);
 
-      if (input.status === "no_connection") {
-        writeStatus({ status: "no_connection" });
-        void cleanup(true);
-        return;
-      }
-
-      if (input.status === "unreachable") {
-        writeStatus({ status: "unreachable", reason: unreachableReason(input.error) });
-        void cleanup(true);
-        return;
-      }
-
-      void (async () => {
-        try {
-          for await (const next of input.frames) writeWatch(next);
-        } catch (cause) {
-          console.error(
-            "[runtime] watch stream failed",
-            new RuntimeConnectionFailure({ cause }),
-          );
-        }
-        await cleanup(true);
-      })();
+      const tap: RuntimeTap = {
+        status: (status) => {
+          // Rows queued before a status that clears them would bring them back after it.
+          if (clearsRows(status)) outbox.clear();
+          send({ name: "runtime.status", data: status });
+        },
+        snapshot: (rows, snapshotAt) => {
+          outbox.clear();
+          at = snapshotAt;
+          send({ name: "runtime.snapshot", data: { rows, at: snapshotAt } });
+          send({ name: "runtime.ready", data: {} });
+        },
+        rows: (ops, opsAt) => {
+          at = opsAt;
+          outbox.push(ops);
+          flush();
+        },
+        close: () => void cleanup(true),
+      };
+      input.attach(tap).then(
+        (attached) => {
+          if (closed) void attached();
+          else detach = attached;
+        },
+        (cause) => {
+          console.error("[runtime] couldn't attach to the runtime hub", cause);
+          void cleanup(true);
+        },
+      );
     },
     pull() {
-      flushPendingWatch();
+      flush();
     },
     cancel() {
-      return cancelStream();
+      return cancel();
     },
   });
 

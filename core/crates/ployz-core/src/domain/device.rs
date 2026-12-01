@@ -226,7 +226,7 @@ impl CheckCode {
             ValueError::new(
                 "Device code",
                 value,
-                "20 letters and digits 2 to 7, as `ployz device request` prints them",
+                "20 letters and digits 2 to 7, as `ployz login` prints them",
             )
         };
         let mut code = [0; CHECK_LEN];

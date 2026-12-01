@@ -97,6 +97,10 @@ pub(crate) struct FakeDocker {
     /// Every pull of an image naming this waits while a test holds `pull_gate` for writing.
     pub(crate) gated_pulls: Arc<Mutex<Option<String>>>,
     pub(crate) pull_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Named mode: a create under this creation key makes its Container, then waits to
+    /// answer while a test holds `create_gate` for writing.
+    pub(crate) gated_creates: Arc<Mutex<Option<String>>>,
+    pub(crate) create_gate: Arc<tokio::sync::RwLock<()>>,
     pub(crate) on_stop: Arc<Mutex<Option<StopHook>>>,
     pub(crate) list_warnings: Arc<Mutex<Vec<String>>>,
     /// Docker Volumes a list answers beside its fixed ones.
@@ -155,6 +159,34 @@ impl FakeDocker {
             .cloned()
             .unwrap_or_else(|| image_id(tag))
     }
+}
+
+/// [`fake_docker`], with a create under [`FakeDocker::gated_creates`]'s key answered
+/// only once the test releases `create_gate`: its Container is made by then.
+async fn gated_create(
+    State(fake): State<FakeDocker>,
+    method: Method,
+    uri: Uri,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    let gated = method == Method::POST
+        && uri.path().ends_with("/containers/create")
+        && serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|config| {
+                config
+                    .pointer("/Labels/ployz.creation.key")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .is_some_and(|key| fake.gated_creates.lock().unwrap().as_deref() == Some(&*key));
+    let gate = std::sync::Arc::clone(&fake.create_gate);
+    let response = fake_docker(State(fake), method, uri, headers, body).await;
+    if gated {
+        drop(gate.read().await);
+    }
+    response
 }
 
 async fn fake_docker(
@@ -1129,7 +1161,7 @@ pub(crate) async fn fake_runtime_with(fake: FakeDocker) -> (ContainerRuntime, Fa
         axum::serve(
             listener,
             Router::new()
-                .route("/{*path}", any(fake_docker))
+                .route("/{*path}", any(gated_create))
                 .with_state(fake.clone()),
         )
         .into_future(),

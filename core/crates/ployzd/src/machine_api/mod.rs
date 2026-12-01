@@ -326,9 +326,8 @@ async fn refuse_remote(
 }
 
 /// The way to Full access, said in the refusal itself: a v0.3.4 CLI prints only the
-/// message, and has no `device` command.
-const FULL_ACCESS_NEXT: &str =
-    "run `ployz device request` (update ployz first if it has no `device` command)";
+/// message.
+const FULL_ACCESS_NEXT: &str = "run `ployz login` on your computer";
 
 #[derive(Debug, thiserror::Error)]
 #[error("{capability} needs Full access: {FULL_ACCESS_NEXT}")]
@@ -358,7 +357,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
         ployz_core::rpc::hinted_status(
             tonic::Code::PermissionDenied,
             &NeedsFullAccess { capability },
-            serde_json::json!({ "capability": capability, "next": "ployz device request" }),
+            serde_json::json!({ "capability": capability, "next": "ployz login" }),
         )
         .into_http(),
     )

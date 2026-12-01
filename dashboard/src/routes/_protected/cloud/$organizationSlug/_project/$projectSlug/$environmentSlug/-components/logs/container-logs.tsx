@@ -13,9 +13,8 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectI
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { compareLogRows, type ContainerLogRow } from "#/modules/runtime/container-log.collection";
-import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
+import { useRuntimeLens, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { logHistoryServicesQueryOptions, logHistoryStatusQueryOptions, logOffStates } from "#/modules/runtime/log-history.queries";
-import { getRuntimeCollections, projectRuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 
 import { getContainerLogStream, type ContainerLogSelection } from "#/modules/runtime/container-log.stream";
@@ -100,8 +99,8 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     title: `Upgrade ${lacking.length} servers to see their logs`, note: `${lacking.length} servers need an upgrade to show their logs.`,
     link: <Link to="/cloud/$organizationSlug/~/servers" params={{ organizationSlug: selection.organizationSlug }} className={linkClass}>Open Servers</Link>,
   };
-  const runtimeServices = useLiveQuery(getRuntimeCollections(selection.organizationSlug, scope).services).data ?? [];
-  const containers = selection.serviceIdentity === undefined ? [] : runtimeServices.map(projectRuntimeServiceRecord)
+  const runtimeServices = useRuntimeServiceRecords(selection.organizationSlug);
+  const containers = selection.serviceIdentity === undefined ? [] : runtimeServices
     .filter(service => service.identity === selection.serviceIdentity).flatMap(service => service.containers);
   const off = logOffStates({ status, containers, now: Date.now() });
   const serverNames = new Map(lens.machines.map(server => [server.id, server.name]));

@@ -9,6 +9,7 @@ import { readStore } from "#/modules/config-store/config-store.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
+import { member } from "#/modules/organization/tables";
 import { type BoundPreset, FULL_GRANT, grantLabel, presetGrant, type TokenGrant, type TokenPreset } from "#/modules/identity/token-grant";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
@@ -96,34 +97,36 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
  * only Project that has one. Refused when none has it, when several do and no Project is named, or when it is Protected
  * and the Caller can't protect it: the token would deploy where its maker only asks.
  */
-export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(function* (caller: Caller, preset: TokenPreset) {
-  if (preset.preset !== "deploy") return { preset };
-  const { projects } = yield* readStore(caller.organization.id, { query: "projects" });
-  const named = projects.filter((project) =>
-    project.environments.includes(preset.environment) && (preset.project === undefined || project.name === preset.project));
-  const [project] = named;
-  if (project === undefined) {
-    const where = preset.project === undefined ? "No Project here has an" : `${preset.project} has no`;
-    return yield* new Validation({ message: `${where} Environment named ${preset.environment}.`, userFacing: true });
+/** The Environment named `name`, in Project `project` when given or the one Project that has it, with its place as PROJECT/ENV. */
+export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(function* (organizationId: string, name: string, project?: string) {
+  const { projects } = yield* readStore(organizationId, { query: "projects" });
+  const named = projects.filter((listed) => listed.environments.includes(name) && (project === undefined || listed.name === project));
+  const [found] = named;
+  if (found === undefined) {
+    const where = project === undefined ? "No Project here has an" : `${project} has no`;
+    return yield* new Validation({ message: `${where} Environment named ${name}.`, userFacing: true });
   }
   if (named.length > 1) {
-    return yield* new Validation({
-      message: `Several Projects have an Environment named ${preset.environment}; pass \`--project\` to pick one.`,
-      userFacing: true,
-    });
+    return yield* new Validation({ message: `Several Projects have an Environment named ${name}; pass \`--project\` to pick one.`, userFacing: true });
   }
-  const { environments } = yield* readStore(caller.organization.id, { query: "environments", project: project.name });
-  const environment = environments.find((listed) => listed.name === preset.environment);
+  const { environments } = yield* readStore(organizationId, { query: "environments", project: found.name });
+  const environment = environments.find((listed) => listed.name === name);
   if (environment === undefined) {
-    return yield* new Validation({ message: `${project.name} has no Environment named ${preset.environment}.`, userFacing: true });
+    return yield* new Validation({ message: `${found.name} has no Environment named ${name}.`, userFacing: true });
   }
+  return { id: environment.id, protected: environment.protected, place: `${found.name}/${name}` };
+});
+
+export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(function* (caller: Caller, preset: TokenPreset) {
+  if (preset.preset !== "deploy") return { preset };
+  const environment = yield* environmentNamed(caller.organization.id, preset.environment, preset.project);
   if (environment.protected && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
     return yield* new Validation({
-      message: `${project.name}/${preset.environment} is Protected; only an owner or admin can make a Deploy token for it.`,
+      message: `${environment.place} is Protected; only an owner or admin can make a Deploy token for it.`,
       userFacing: true,
     });
   }
-  return { preset: { preset: "deploy", environmentId: environment.id } as const, place: `${project.name}/${preset.environment}` };
+  return { preset: { preset: "deploy", environmentId: environment.id } as const, place: environment.place };
 });
 
 /** Each Environment's place as PROJECT/ENV, by ID, read from the Config Store's rows; a deleted one is left out. */
@@ -142,6 +145,33 @@ const tokensReachableBy = (caller: Caller) => {
   const inOrganization = eq(organizationToken.organizationId, caller.organization.id);
   return decide({ ...caller, support: null }, "tokens:manage").effect === "allow" ? inOrganization : and(inOrganization, eq(organizationToken.userId, caller.userId));
 };
+
+/** Who token `id` acts as, or null when the Caller can't reach it as `ployz token ls` lists it. */
+export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller: Caller, id: string) {
+  const database = yield* Database;
+  const [row] = yield* database.drizzle
+    .select({
+      name: organizationToken.name,
+      kind: organizationToken.kind,
+      role: member.role,
+      permissions: organizationToken.permissions,
+      environmentId: organizationToken.environmentId,
+      expiresAt: organizationToken.expiresAt,
+    })
+    .from(organizationToken)
+    .innerJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
+    .where(and(tokensReachableBy(caller), eq(organizationToken.id, id)))
+    .limit(1);
+  if (row === undefined) return null;
+  return {
+    name: row.name,
+    expired: row.expiresAt <= new Date(),
+    role: row.role,
+    support: null,
+    credential: { kind: "token", id, grant: { permissions: row.permissions, environment: row.environmentId } },
+    via: row.kind,
+  } as const;
+});
 
 /** A teammate's name as `scope` carries it: a CLI before 0.3.2 prints `scope` raw, so no control character reaches a terminal. */
 const printable = (name: string) => name.replace(/\p{Cc}/gu, "");

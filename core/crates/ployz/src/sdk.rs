@@ -870,6 +870,23 @@ impl Session {
         })
     }
 
+    /// Every Machine the entry lists. Every 0.3 and later daemon serves it, so Cloud
+    /// reads Server versions here even from an entry without runtime changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed or `ListMachines` fails.
+    pub async fn list_machines(&self) -> Result<Vec<ployz_core::MachineObservation>, RpcError> {
+        self.unary::<op::ListMachines>(
+            ployz_core::ListMachinesRequest {
+                enrollment: ployz_core::ListedEnrollment::Omitted,
+            },
+            Call::read(),
+        )
+        .await
+        .map(|list| list.machines)
+    }
+
     /// Open the entry's runtime changes: one snapshot, then keyed row changes.
     ///
     /// # Errors

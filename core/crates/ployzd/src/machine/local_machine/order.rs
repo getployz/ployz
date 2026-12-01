@@ -1,6 +1,6 @@
-//! The claim tables behind [`ployz_decide::order`]: the create lock and one read-write lock
-//! per Service, which [`super::turns`] takes with the access gate in the order the decision
-//! gives. A Service's lock lives while some work holds or waits for it.
+//! The claim tables behind [`ployz_decide::order`]: the stop slots, the create lock, the
+//! membership lock and one read-write lock per Service, which [`super::turns`] takes with
+//! the access gate in the order the decision gives. A Service's lock lives while some work holds or waits for it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -13,6 +13,7 @@ const STOPS_AT_ONCE: usize = 4;
 
 pub(crate) struct Claims {
     creates: Arc<Mutex<()>>,
+    members: Arc<Mutex<()>>,
     stops: Arc<Semaphore>,
     services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
 }
@@ -21,6 +22,7 @@ impl Default for Claims {
     fn default() -> Self {
         Self {
             creates: Arc::default(),
+            members: Arc::default(),
             stops: Arc::new(Semaphore::new(STOPS_AT_ONCE)),
             services: std::sync::Mutex::default(),
         }
@@ -42,6 +44,10 @@ impl Claims {
     #[cfg(test)]
     pub(crate) async fn creates_for_test(&self) -> OwnedMutexGuard<()> {
         self.creates().await
+    }
+
+    pub(super) async fn members(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.members).lock_owned().await
     }
 
     pub(super) fn try_creates(&self) -> Option<OwnedMutexGuard<()>> {

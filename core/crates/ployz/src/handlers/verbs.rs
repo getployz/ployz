@@ -10,8 +10,8 @@ use super::debug;
 use super::{
     Handler, account, build, catalog, cloud, cluster, completion, config, config_item, context,
     deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
-    metrics, operator, private_access, project, recovery, region, review, server, service, up,
-    volume,
+    metrics, operator, permissions, private_access, project, recovery, region, review, server,
+    service, up, volume,
 };
 use Approval::{Always, Depends, Never};
 
@@ -316,13 +316,6 @@ pub(crate) const DEVICE_PIN: Verb =
 pub(crate) const DEVICE_RM: Verb =
     Verb::local("device rm", Always, device::remove_command, device::remove)
         .docs("servers/manage-servers.md");
-pub(crate) const DEVICE_REQUEST: Verb = Verb::local(
-    "device request",
-    Never,
-    device::request_command,
-    device::request,
-)
-.docs("servers/manage-servers.md");
 pub(crate) const KEY_ADD: Verb =
     Verb::local("key add", Always, key::add_command, key::add).docs("servers/manage-servers.md");
 pub(crate) const KEY_LS: Verb =
@@ -438,6 +431,20 @@ pub(crate) const INGRESS_USE: Verb = Verb::cloud(
 )
 .stdin(&[("--token-stdin", Stdin::Only)])
 .docs("services/cloudflare-tunnel.md");
+pub(crate) const PERMISSIONS: Verb = Verb::cloud(
+    "permissions",
+    Never,
+    permissions::show_command,
+    permissions::show,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
+    "permissions check",
+    Never,
+    permissions::check_command,
+    permissions::check,
+)
+.docs("account/permissions.md");
 pub(crate) const PRIVATE_ACCESS: Verb = Verb::cloud(
     "private-access",
     Never,
@@ -891,7 +898,6 @@ pub(crate) const VERBS: &[Verb] = &[
     DEVICE_LS,
     DEVICE_PIN,
     DEVICE_RM,
-    DEVICE_REQUEST,
     DIFF,
     DISCARD,
     DOCS,
@@ -943,6 +949,8 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_NEW,
     ORG_RM,
     ORG_USE,
+    PERMISSIONS,
+    PERMISSIONS_CHECK,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,
     PRIVATE_ACCESS_ON,

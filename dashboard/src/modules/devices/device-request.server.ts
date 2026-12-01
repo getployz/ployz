@@ -2,22 +2,38 @@ import "@tanstack/react-start/server-only";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { deviceCode } from "@ployz/sdk/authority";
-import { deviceRequest } from "#/modules/devices/tables";
+import { type DeviceMember, deviceRequest } from "#/modules/devices/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
+/** The approval while the ten-minute window the page signs it for holds, else null. */
+const freshApproval = sql<string | null>`case when ${deviceRequest.approvedAt} > ${checkedNow()} - interval '10 minutes' then ${deviceRequest.approval} end`;
+
+/** What `ployz login` read from the Servers for a passkey to approve the Device against: null when it has none. */
+export type DeviceTerms = { readonly cluster: string; readonly members: readonly DeviceMember[] };
+
 /**
- * Holds `key`'s request in the Organization for a day, under the code Cloud computes from it. The same key again
- * refreshes it, and an expired request at its code gives way; null when another key's request holds the code.
+ * Holds `key`'s request in the Organization for a day, under the code Cloud computes from it, with the `terms` a passkey
+ * approves it under. The same key again refreshes it, keeping an approval only while its terms are unchanged, and an
+ * expired request at its code gives way; null when another key's request holds the code.
  */
-export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, key: string) {
+export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, key: string, terms: DeviceTerms | null) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(deviceRequest)
-    .values({ organizationId, code: deviceCode(key), key, expiresAt: sql`now() + interval '24 hours'` })
+    .values({
+      organizationId, code: deviceCode(key), key, cluster: terms?.cluster ?? null, members: terms?.members ?? null,
+      expiresAt: sql`now() + interval '24 hours'`,
+    })
     .onConflictDoUpdate({
       target: [deviceRequest.organizationId, deviceRequest.code],
       set: {
         key: sql`excluded.key`,
+        cluster: sql`excluded.cluster`,
+        members: sql`excluded.members`,
+        // An approval still answers a refile of the same request on the same Servers, as `ployz login --wait` sends.
+        approval: sql`case when ${deviceRequest.key} = excluded.key and ${deviceRequest.expiresAt} > ${checkedNow()}
+          and ${deviceRequest.cluster} is not distinct from excluded.cluster and ${deviceRequest.members} is not distinct from excluded.members
+          then ${freshApproval} end`,
         expiresAt: sql`excluded.expires_at`,
         createdAt: sql`case when ${deviceRequest.key} = excluded.key then ${deviceRequest.createdAt} else excluded.created_at end`,
       },
@@ -30,9 +46,35 @@ export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organ
 /** The Organization's unexpired request at `code`, or null. Reading leaves it for the next read. */
 export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function* (organizationId: string, code: string) {
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ code: deviceRequest.code, key: deviceRequest.key, expiresAt: deviceRequest.expiresAt })
+  const [row] = yield* drizzle.select({
+    code: deviceRequest.code, key: deviceRequest.key, cluster: deviceRequest.cluster, members: deviceRequest.members,
+    approval: freshApproval, expiresAt: deviceRequest.expiresAt,
+  })
     .from(deviceRequest)
     .where(and(eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), gt(deviceRequest.expiresAt, checkedNow())))
     .limit(1);
   return row ?? null;
+});
+
+/**
+ * Keep a passkey's `approval` of the unexpired request at `code` for the CLI that waits on it, while the request still
+ * holds `key` and the Cluster and Servers the approval names, which `ployz login` may have read again since the page did.
+ * Cloud only carries it: each Server checks the passkey and the Device it names. False when no such request.
+ */
+export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(function* (
+  organizationId: string,
+  code: string,
+  key: string,
+  approval: { readonly text: string; readonly terms: DeviceTerms },
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.update(deviceRequest)
+    .set({ approval: approval.text, approvedAt: checkedNow() })
+    .where(and(
+      eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, key),
+      gt(deviceRequest.expiresAt, checkedNow()), eq(deviceRequest.cluster, approval.terms.cluster),
+      sql`${deviceRequest.members} = ${JSON.stringify(approval.terms.members)}::jsonb`,
+    ))
+    .returning({ code: deviceRequest.code });
+  return rows.length > 0;
 });

@@ -458,7 +458,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .expect("first load waited for debounce")
         .unwrap();
     assert!(
-        first.contains(&format!("import ployz_trace {} ", machine.id)),
+        first.contains(&format!("server={}\\n", machine.id)),
         "{first}"
     );
 
@@ -506,7 +506,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .expect("a route leaving reloads Caddy")
         .unwrap();
     assert!(!left.contains("10.210.1.2:80"), "{left}");
-    assert!(left.contains(&format!("{}:1 ", machine.id)), "{left}");
+    assert!(left.contains(&format!("{}:1\\n", machine.id)), "{left}");
     state
         .containers
         .lock()
@@ -1005,7 +1005,7 @@ async fn empty_route_writes_empty_ack() {
 
     state.set_rotation(first.container_id, CopyRotation::Out);
     let emptied = next_load(&mut load_rx).await;
-    assert!(emptied.contains("error NOT_RUNNING 503"), "{emptied}");
+    assert!(emptied.contains(r#""error":"NOT_RUNNING""#), "{emptied}");
     state.wait_for_ack_transactions(2).await;
     assert_eq!(state.last_acks(), vec![ack(&machine, &[])]);
 
@@ -1048,7 +1048,10 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
     });
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let withdrawn = next_load(&mut load_rx).await;
-    assert!(withdrawn.contains("error NOT_RUNNING 503"), "{withdrawn}");
+    assert!(
+        withdrawn.contains(r#""error":"NOT_RUNNING""#),
+        "{withdrawn}"
+    );
     assert!(!withdrawn.contains("10.210.1.2:80"), "{withdrawn}");
 
     state.mutate(|parts| {
@@ -1550,16 +1553,15 @@ async fn routed_addresses_leave_out_an_https_route_caddy_has_no_certificate_for(
 
     let loaded = next_load(&mut load_rx).await;
     assert!(
-        !loaded.contains("\nhttps://secure.example.com {"),
+        super::site_text(&loaded, super::HTTPS, Some("secure.example.com")).is_none(),
         "{loaded}"
     );
-    let tunnel = loaded
-        .find("\nhttp://secure.example.com:8480 {\n")
-        .map(|start| {
-            let end = loaded[start + 1..].find("\n}\n").unwrap();
-            &loaded[start..=start + end]
-        })
-        .expect("the Tunnel door's site");
+    let tunnel = super::site_text(
+        &loaded,
+        &ployz_core::tunnel_origin_listener(),
+        Some("secure.example.com"),
+    )
+    .expect("the Tunnel door's site");
     assert!(tunnel.contains("10.210.1.2:8443"), "{tunnel}");
     assert_eq!(loaded.matches("10.210.1.2:8443").count(), 1, "{loaded}");
     timeout(
@@ -2267,7 +2269,7 @@ async fn caddy_refusing_an_unrouted_hostname_s_certificate_still_applies_every_r
     ]);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = RefusingAdmin {
-        refused: "https://gone.example.com {",
+        refused: r#""sni":["gone.example.com"]"#,
         loads: load_tx,
         running: Arc::default(),
     };
@@ -2285,25 +2287,28 @@ async fn caddy_refusing_an_unrouted_hostname_s_certificate_still_applies_every_r
     let loaded = timeout(Duration::from_secs(5), async {
         loop {
             let loaded = load_rx.recv().await.unwrap();
-            if loaded.contains("https://good.example.com {") {
+            if loaded.contains(r#""sni":["good.example.com"]"#) {
                 return loaded;
             }
         }
     })
     .await
     .expect("an unrouted hostname's refused certificate blocked every route");
-    assert!(!loaded.contains("https://gone.example.com {"), "{loaded}");
+    assert!(
+        !loaded.contains(r#""sni":["gone.example.com"]"#),
+        "{loaded}"
+    );
     let caddyfile = wait_for_caddyfile(
         &directory.join(CONFIG_FILE),
-        "# - gone.example.com: Caddy refused",
+        r#""sni":["good.example.com"]"#,
     )
     .await;
     assert!(
-        caddyfile.contains("https://good.example.com {"),
+        caddyfile.contains(r#""sni":["good.example.com"]"#),
         "{caddyfile}"
     );
     assert!(
-        !caddyfile.contains("https://gone.example.com {"),
+        !caddyfile.contains(r#""sni":["gone.example.com"]"#),
         "{caddyfile}"
     );
 
@@ -2339,7 +2344,7 @@ async fn caddy_refusing_one_certificate_still_applies_every_other_route() {
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = RefusingAdmin {
-        refused: "https://bad.example.com {",
+        refused: r#""sni":["bad.example.com"]"#,
         loads: load_tx,
         running: Arc::default(),
     };
@@ -2359,21 +2364,21 @@ async fn caddy_refusing_one_certificate_still_applies_every_other_route() {
     let loaded = timeout(Duration::from_secs(5), async {
         loop {
             let loaded = load_rx.recv().await.unwrap();
-            if loaded.contains("https://good.example.com {") {
+            if loaded.contains(r#""sni":["good.example.com"]"#) {
                 return loaded;
             }
         }
     })
     .await
     .expect("one refused certificate blocked every other route");
-    assert!(!loaded.contains("https://bad.example.com {"), "{loaded}");
+    assert!(!loaded.contains(r#""sni":["bad.example.com"]"#), "{loaded}");
     let caddyfile = wait_for_caddyfile(
         &directory.join(CONFIG_FILE),
-        "# - bad.example.com: Caddy refused",
+        r#""sni":["good.example.com"]"#,
     )
     .await;
     assert!(
-        caddyfile.contains("https://good.example.com {"),
+        caddyfile.contains(r#""sni":["good.example.com"]"#),
         "{caddyfile}"
     );
     timeout(
@@ -2426,7 +2431,7 @@ async fn an_undecodable_certificate_row_does_not_block_other_routes() {
     ));
 
     let loaded = next_load(&mut load_rx).await;
-    assert!(loaded.contains("https://good.example.com {"), "{loaded}");
+    assert!(loaded.contains(r#""sni":["good.example.com"]"#), "{loaded}");
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -2462,7 +2467,7 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
     state.write_certificates(&loaded_rows);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = RefusingAdmin {
-        refused: "https://bad.example.com {",
+        refused: r#""sni":["bad.example.com"]"#,
         loads: load_tx,
         running: Arc::default(),
     };
@@ -2481,7 +2486,7 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
             move || std::future::ready(Ok(admin_up.load(Ordering::SeqCst).then(|| admin.clone())))
         },
     ));
-    wait_for_caddyfile(&caddyfile, "# - bad.example.com: Caddy refused").await;
+    wait_for_caddyfile(&caddyfile, r#""sni":["good.example.com"]"#).await;
     while load_rx.try_recv().is_ok() {}
 
     admin_up.store(false, Ordering::SeqCst);
@@ -2504,9 +2509,18 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
     let written = wait_for_caddyfile(&caddyfile, "10.210.1.6:80").await;
-    assert!(written.contains("https://good.example.com {"), "{written}");
-    assert!(!written.contains("https://bad.example.com {"), "{written}");
-    assert!(!written.contains("https://new.example.com {"), "{written}");
+    assert!(
+        written.contains(r#""sni":["good.example.com"]"#),
+        "{written}"
+    );
+    assert!(
+        !written.contains(r#""sni":["bad.example.com"]"#),
+        "{written}"
+    );
+    assert!(
+        !written.contains(r#""sni":["new.example.com"]"#),
+        "{written}"
+    );
     assert!(load_rx.try_recv().is_err());
 
     shutdown.cancel();
@@ -2550,11 +2564,15 @@ async fn a_restart_beside_a_refused_certificate_never_drops_what_caddy_serves() 
     ]);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = RefusingAdmin {
-        refused: "https://bad.example.com {",
+        refused: r#""sni":["bad.example.com"]"#,
         loads: load_tx,
-        running: Arc::new(Mutex::new(format!(
-            "https://good.example.com {{\n\ttls /config/caddy/certs/{stem}.crt /config/caddy/certs/{stem}.key\n}}\n"
-        ))),
+        running: Arc::new(Mutex::new(
+            json!({"apps": {"tls": {"certificates": {"load_files": [{
+                "certificate": format!("/config/caddy/certs/{stem}.crt"),
+                "key": format!("/config/caddy/certs/{stem}.key"),
+            }]}}}})
+            .to_string(),
+        )),
     };
     let caddyfile = directory.join(CONFIG_FILE);
     let shutdown = CancellationToken::new();
@@ -2568,10 +2586,10 @@ async fn a_restart_beside_a_refused_certificate_never_drops_what_caddy_serves() 
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
 
-    wait_for_caddyfile(&caddyfile, "# - bad.example.com: Caddy refused").await;
+    wait_for_caddyfile(&caddyfile, r#""sni":["good.example.com"]"#).await;
     let mut loads = 0;
     while let Ok(loaded) = load_rx.try_recv() {
-        assert!(loaded.contains("https://good.example.com {"), "{loaded}");
+        assert!(loaded.contains(r#""sni":["good.example.com"]"#), "{loaded}");
         loads += 1;
     }
     assert!(loads > 0);
@@ -2595,7 +2613,7 @@ async fn routed_addresses_follow_a_probe_load_when_the_next_apply_fails() {
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = FailingAfter {
         inner: RefusingAdmin {
-            refused: "https://bad.example.com {",
+            refused: r#""sni":["bad.example.com"]"#,
             loads: load_tx,
             running: Arc::default(),
         },
@@ -2721,10 +2739,6 @@ struct FailingReadsAfterProbe {
 }
 
 impl CaddyAdmin for FailingReadsAfterProbe {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, CaddyError> {
-        self.inner.adapt(caddyfile).await
-    }
-
     async fn load(&self, caddyfile: &str) -> Result<(), CaddyError> {
         self.inner.load(caddyfile).await
     }
@@ -2748,7 +2762,7 @@ async fn a_refused_probe_withdraws_the_claim_before_the_next_read() {
     let (load_tx, mut loads) = mpsc::unbounded_channel();
     let admin = FailingReadsAfterProbe {
         inner: RefusingAdmin {
-            refused: "https://bad.example.com {",
+            refused: r#""sni":["bad.example.com"]"#,
             loads: load_tx,
             running: Arc::default(),
         },
@@ -2789,7 +2803,7 @@ async fn a_refused_probe_withdraws_the_claim_before_the_next_read() {
     ));
     state.set_address(api.container_id, [10, 210, 1, 7]);
     let probe = next_load(&mut loads).await;
-    assert!(probe.contains("10.210.1.7:80") && !probe.contains("https://bad.example.com {"));
+    assert!(probe.contains("10.210.1.7:80") && !probe.contains(r#""sni":["bad.example.com"]"#));
     let queries = state.container_queries();
     state.wait_for_container_queries(queries + 1).await;
     assert_eq!(
@@ -2836,12 +2850,15 @@ async fn certificates_caddy_loaded_before_a_failed_caddyfile_write_survive_an_ad
         },
     ));
     let loaded = next_load(&mut load_rx).await;
-    assert!(loaded.contains("https://good.example.com {"), "{loaded}");
+    assert!(loaded.contains(r#""sni":["good.example.com"]"#), "{loaded}");
 
     admin_up.store(false, Ordering::SeqCst);
     std::fs::remove_dir(&caddyfile).unwrap();
     let written = wait_for_caddyfile(&caddyfile, "").await;
-    assert!(written.contains("https://good.example.com {"), "{written}");
+    assert!(
+        written.contains(r#""sni":["good.example.com"]"#),
+        "{written}"
+    );
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -2973,10 +2990,6 @@ struct RefusingAdmin {
 }
 
 impl CaddyAdmin for RefusingAdmin {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, CaddyError> {
-        Ok(caddyfile.to_owned())
-    }
-
     async fn load(&self, caddyfile: &str) -> Result<(), CaddyError> {
         if caddyfile.contains(self.refused) {
             return Err(CaddyError::Admin(
@@ -2989,18 +3002,12 @@ impl CaddyAdmin for RefusingAdmin {
     }
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
-        Ok(self
-            .running
-            .lock()
-            .unwrap()
-            .lines()
-            .filter_map(|line| {
-                let (stem, _) = line
-                    .strip_prefix("\ttls /config/caddy/certs/")?
-                    .split_once(".crt ")?;
-                Some(stem.to_owned())
-            })
-            .collect())
+        let running = self.running.lock().unwrap().clone();
+        Ok(if running.is_empty() {
+            BTreeSet::new()
+        } else {
+            super::pinned_stems(&running)
+        })
     }
 }
 
@@ -3012,10 +3019,6 @@ struct FailingAfter {
 }
 
 impl CaddyAdmin for FailingAfter {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, CaddyError> {
-        self.inner.adapt(caddyfile).await
-    }
-
     async fn load(&self, caddyfile: &str) -> Result<(), CaddyError> {
         if !caddyfile.contains(self.inner.refused)
             && self
@@ -3041,19 +3044,8 @@ struct TestAdmin {
 }
 
 impl CaddyAdmin for TestAdmin {
-    async fn adapt(&self, caddyfile: &str) -> Result<String, CaddyError> {
-        Ok(json!({ "caddyfile": caddyfile }).to_string())
-    }
-
-    async fn load(&self, json: &str) -> Result<(), CaddyError> {
-        let caddyfile = serde_json::from_str::<Value>(json)
-            .unwrap()
-            .get("caddyfile")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
-        self.loads.send(caddyfile).unwrap();
+    async fn load(&self, config: &str) -> Result<(), CaddyError> {
+        self.loads.send(config.to_owned()).unwrap();
         Ok(())
     }
 
@@ -3071,10 +3063,6 @@ struct RetryAdmin {
 }
 
 impl CaddyAdmin for RetryAdmin {
-    async fn adapt(&self, _caddyfile: &str) -> Result<String, CaddyError> {
-        Ok("{}".into())
-    }
-
     async fn load(&self, _json: &str) -> Result<(), CaddyError> {
         let mut first = false;
         self.attempts.send_modify(|attempts| {

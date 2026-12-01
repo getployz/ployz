@@ -572,7 +572,7 @@ async fn publish_route_acks(
 }
 
 /// A failed Caddy apply, split by whether Caddy already serves the new config, and after
-/// it, whether the Caddyfile a restart reads holds it.
+/// it, whether the config file a restart reads holds it.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ApplyError {
     #[error(transparent)]
@@ -582,7 +582,7 @@ pub(crate) enum ApplyError {
 }
 
 /// Write shared certificate state and concretely reconcile Caddy. Without a running
-/// Caddy, the new config serves once the Caddyfile Caddy starts from is written.
+/// Caddy, the new config serves once the config file Caddy starts from is written.
 ///
 /// # Errors
 ///
@@ -607,12 +607,12 @@ pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     })
     .await
     .map_err(|error| ApplyError::BeforeServing(error.into()))?;
-    let caddyfile = caddy::load(projection, admin)
+    let config = caddy::load(projection, admin)
         .await
         .map_err(ApplyError::BeforeServing)?;
     off_runtime({
         let config_file = config_file.to_owned();
-        move || caddy::write_caddyfile(&config_file, &caddyfile)
+        move || caddy::write_config(&config_file, &config)
     })
     .await
     .map_err(|error| {

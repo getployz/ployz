@@ -9,7 +9,7 @@ const runtime = (machines: ReadonlyArray<{ readonly name: string; readonly capab
   asTestDouble<OrganizationRuntimeService>()({
     cancel: () => Effect.void,
     open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-      watchFirstFrame: () => Effect.succeed({ machines: machines.map(({ name, capabilities }) => ({ machine: { name, runtime: { capabilities } } })) }),
+      runtimeRows: () => Effect.succeed({ machines: machines.map(({ name, capabilities }) => ({ machine: { name, runtime: { capabilities } } })) }),
     }) }),
   });
 

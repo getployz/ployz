@@ -1,7 +1,4 @@
-import { useLiveQuery } from "@tanstack/react-db";
-import { useCollectionScope } from "#/collections/use-collection-scope";
-import { getRuntimeCollections, projectRuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
-import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
+import { useRuntimeLens, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { servicesOnServers } from "./server-services";
 import { serverListState, serverStatus, sortServers } from "./server-status";
 
@@ -21,8 +18,7 @@ export type ServerListItem = ReturnType<typeof useServerList>["servers"][number]
 /** Each Server with the Services running on it. */
 export function useServers(organizationSlug: string) {
   const list = useServerList(organizationSlug);
-  const { data: runtimeServices = [] } = useLiveQuery(getRuntimeCollections(organizationSlug, useCollectionScope()).services);
-  const services = servicesOnServers(runtimeServices.map(projectRuntimeServiceRecord));
+  const services = servicesOnServers(useRuntimeServiceRecords(organizationSlug));
   return {
     state: list.state,
     unreachableReason: list.unreachableReason,

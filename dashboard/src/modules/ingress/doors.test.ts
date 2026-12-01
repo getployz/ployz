@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { doorsOpenOn } from "#/modules/ingress/door-frames";
 import {
   type CloudflareSetup,
@@ -339,13 +339,13 @@ describe("when the Cluster can switch", () => {
 });
 
 describe("the Doors the Servers hold", () => {
-  type Service = RuntimeWatchView["services"][number];
+  type Service = RuntimeView["services"][number];
   type Container = Service["containers"][number];
   const container = (machine_id: string, state: Container["runtime"]["state"], ports: number[]) => asTestDouble<Container>()({
     machine_id, runtime: { state }, resolved_spec: { ports: ports.map((published_port) => ({ mode: "host", published_port })) },
   });
   const service = (identity: string, containers: Container[]) => asTestDouble<Service>()({ identity, containers });
-  const frame: Pick<RuntimeWatchView, "services"> = {
+  const frame: Pick<RuntimeView, "services"> = {
     services: [
       service("ployz-system/ingress-holder", [container("m1", "running", [80, 443]), container("m2", "running", []), container("m3", "exited", [80, 443])]),
       service("ployz-system/tunnel", [container("m2", "running", []), container("m3", "running", [])]),

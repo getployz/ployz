@@ -1,13 +1,15 @@
 //! The claims work takes on one Machine (`ployzd`'s `machine::local_machine::turns`), and
 //! what they order: a create of Service A, rotation writes and a removal of A's copies, an
-//! In-write and a stop of Service B's copy, a key change that removes the caller's key, and
-//! work that runs alone.
+//! In-write and a stop of Service B's copy, a key change that removes the caller's key, work
+//! that runs alone, and membership work: a Register and a Forget of the Member it admits.
 //!
 //! Every claim list comes from `ployz_decide::order::Work::{admit, commit}`, as `turns.rs`
 //! takes them: `finish_create` holds `Work::Create(s).admit()` for the work's life,
-//! `finish_service`, `finish_keys` and `finish_mutation` hold a work's `admit` then its
+//! `finish_service`, `finish_keys`, `finish_members` and `finish_mutation` hold a work's
+//! `admit` then its
 //! `commit`, and `service_turn` holds `Work::Service(s).commit()` for one effect. Each
-//! claim is a table: the switch and the create lock are mutexes, each Service's claim is
+//! claim is a table: the switch, the create lock and the membership lock are mutexes, each
+//! Service's claim is
 //! an `RwLock` (`order.rs`'s `Claims`), and so is the gate (`admission_lock`). Every rotation
 //! decision calls `CopyRotation::edge`. Each actor takes one step at a time:
 //!
@@ -35,6 +37,17 @@
 //!   five actors above.
 //! - **Alone** (`finish_mutation`, `Work::Whole`): the create lock and the gate exclusive,
 //!   and one effect, by a caller the key change keeps.
+//! - **Register** (`register` in register.rs through `finish_members`, `Work::Members`):
+//!   the membership lock and the gate shared, the caller's access, `refuse_removed`'s check
+//!   of the Member's removal, then the answer that admits it (`consume_join`, or the row
+//!   write of a confirmed join).
+//! - **Forget** (`forget` in departure.rs through `finish_members`): the same claims, the
+//!   caller's access, then `remove_members` and the row's delete, and the answer.
+//!
+//! The key change removes the caller of every actor but Alone. A join approval takes the
+//! same claims as a Register and orders nothing they don't, so it has no actor. Register
+//! and Forget run in a second configuration in place of Retire A0, In-write B and B's
+//! stops, which they order nothing against; all nine at once are too many to explore.
 //!
 //! A0 starts In or Held and running; B1 starts Pending and running. Each `RwLock` is
 //! modelled two ways: any free side may be taken, and, as tokio's fair `RwLock` does, a
@@ -68,9 +81,11 @@ enum Actor {
     StopB2,
     Keys,
     Alone,
+    Register,
+    Forget,
 }
 
-const ACTORS: [Actor; 7] = [
+const ACTORS: [Actor; 9] = [
     Actor::Create,
     Actor::Retire,
     Actor::InB,
@@ -78,6 +93,8 @@ const ACTORS: [Actor; 7] = [
     Actor::StopB2,
     Actor::Keys,
     Actor::Alone,
+    Actor::Register,
+    Actor::Forget,
 ];
 
 impl Actor {
@@ -85,7 +102,7 @@ impl Actor {
         self as usize
     }
 
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         1 << self as u8
     }
 
@@ -93,7 +110,13 @@ impl Actor {
     const fn removed_caller(self) -> bool {
         matches!(
             self,
-            Self::Create | Self::Retire | Self::InB | Self::StopB1 | Self::StopB2
+            Self::Create
+                | Self::Retire
+                | Self::InB
+                | Self::StopB1
+                | Self::StopB2
+                | Self::Register
+                | Self::Forget
         )
     }
 }
@@ -199,9 +222,16 @@ enum Op {
     /// `retire`: Docker removes A0, with its anonymous volumes when `replaced` said so,
     /// and its records go.
     RemoveA0,
-    /// The key change removes the four actors' caller.
+    /// The key change removes the other actors' caller.
     WriteKeys,
     AloneEffect,
+    /// `refuse_removed`: the Register is refused when this Machine recorded the Member
+    /// removed.
+    RefuseRemoved,
+    /// The Register's answer: the join consumed, or the confirmed joiner's row written.
+    AdmitMember,
+    /// `remove_members` and the row's delete.
+    ForgetMember,
     /// Every claim the actor holds is dropped.
     Release,
     /// Drops the claims it holds and goes on: the withdrawal's claim, before the stop's.
@@ -224,6 +254,10 @@ enum Broken {
     /// A rotation write, start, stop or removal takes the gate alone, not its Service's
     /// claim, and `set_rotation_from` writes without comparing.
     NoServiceTurn,
+    /// Membership work runs alone (`Work::Whole`), as it did before it had its own claim.
+    MembersAlone,
+    /// Membership work takes the gate shared alone, not the membership lock.
+    NoMembersClaim,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -238,7 +272,7 @@ struct Run {
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Rw {
     /// One bit per actor.
-    readers: u8,
+    readers: u16,
     writer: Option<Actor>,
 }
 
@@ -250,9 +284,10 @@ impl Rw {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
-    runs: [Run; 7],
+    runs: [Run; 9],
     switch: Option<Actor>,
     creates: Option<Actor>,
+    members: Option<Actor>,
     /// The stop slots, modelled as one: the tightest the daemon could set.
     stops: Option<Actor>,
     service_a: Rw,
@@ -291,6 +326,12 @@ struct State {
     volumes_dropped: bool,
     volumes_kept_with_record: bool,
     stop_refused_for_in: bool,
+    /// This Machine recorded the Member removed.
+    member_removed: bool,
+    /// Ghost: a Register admitted the Member after a Forget recorded it removed.
+    admitted_after_forget: bool,
+    register_during_create: bool,
+    register_refused_removed: bool,
 }
 
 impl State {
@@ -325,7 +366,12 @@ impl State {
     }
 
     fn release(&mut self, actor: Actor) {
-        for lock in [&mut self.switch, &mut self.creates, &mut self.stops] {
+        for lock in [
+            &mut self.switch,
+            &mut self.creates,
+            &mut self.members,
+            &mut self.stops,
+        ] {
             if *lock == Some(actor) {
                 *lock = None;
             }
@@ -343,7 +389,7 @@ impl State {
             Claim::Service(Service::A, _) => Some(&self.service_a),
             Claim::Service(Service::B, _) => Some(&self.service_b),
             Claim::Gate(_) => Some(&self.gate),
-            Claim::Switch | Claim::Creates | Claim::Stops => None,
+            Claim::Switch | Claim::Creates | Claim::Members | Claim::Stops => None,
         }
     }
 }
@@ -353,15 +399,18 @@ struct MachineOrder {
     broken: Option<Broken>,
     /// A writer waiting at an `RwLock` keeps new readers out, as tokio's does.
     fair_gate: bool,
-    scripts: [Vec<Op>; 7],
+    /// Register and Forget run, and Retire A0, In-write B and B's stops don't: membership
+    /// work orders nothing against those, and the nine together are too many to explore.
+    members: bool,
+    scripts: [Vec<Op>; 9],
 }
 
 impl fmt::Debug for MachineOrder {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "MachineOrder {{ broken: {:?}, fair_gate: {} }}",
-            self.broken, self.fair_gate
+            "MachineOrder {{ broken: {:?}, fair_gate: {}, members: {} }}",
+            self.broken, self.fair_gate, self.members
         )
     }
 }
@@ -375,10 +424,11 @@ fn claim_all(work: &Work<Service>) -> Vec<Claim<Service>> {
 }
 
 impl MachineOrder {
-    fn new(broken: Option<Broken>, fair_gate: bool) -> Self {
+    fn new(broken: Option<Broken>, fair_gate: bool, members: bool) -> Self {
         let mut model = Self {
             broken,
             fair_gate,
+            members,
             scripts: Default::default(),
         };
         model.scripts = model.scripts();
@@ -397,10 +447,16 @@ impl MachineOrder {
         claims
     }
 
-    /// `finish_service`, `finish_keys` and `finish_mutation`: `claim_all`.
+    /// `finish_service`, `finish_keys`, `finish_members` and `finish_mutation`:
+    /// `claim_all`.
     fn finish(&self, work: &Work<Service>) -> Vec<Claim<Service>> {
-        if self.has(Broken::OneTurn) && *work != Work::Keys {
+        if self.has(Broken::OneTurn) && *work != Work::Keys
+            || self.has(Broken::MembersAlone) && *work == Work::Members
+        {
             return claim_all(&Work::Whole);
+        }
+        if self.has(Broken::NoMembersClaim) && *work == Work::Members {
+            return self.commit(work);
         }
         let mut claims: Vec<_> = work.admit().into_iter().chain(self.commit(work)).collect();
         if self.has(Broken::KeysWithoutCreates) && *work == Work::Keys {
@@ -453,7 +509,7 @@ impl MachineOrder {
             .collect()
     }
 
-    fn scripts(&self) -> [Vec<Op>; 7] {
+    fn scripts(&self) -> [Vec<Op>; 9] {
         let create = acquire(self.create_admit())
             .chain([Op::Check])
             .chain(
@@ -500,14 +556,33 @@ impl MachineOrder {
         let alone = acquire(self.finish(&Work::Whole))
             .chain([Op::AloneEffect, Op::Release])
             .collect();
+        let register = acquire(self.finish(&Work::Members))
+            .chain([Op::Check, Op::RefuseRemoved, Op::AdmitMember, Op::Release])
+            .collect();
+        let forget = acquire(self.finish(&Work::Members))
+            .chain([Op::Check, Op::ForgetMember, Op::Release])
+            .collect();
+        let [retire, in_b, stop_b1, stop_b2, register, forget] = if self.members {
+            [
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                register,
+                forget,
+            ]
+        } else {
+            [
+                retire,
+                in_b,
+                self.stop(Copy::B1),
+                self.stop(Copy::B2),
+                Vec::new(),
+                Vec::new(),
+            ]
+        };
         [
-            create,
-            retire,
-            in_b,
-            self.stop(Copy::B1),
-            self.stop(Copy::B2),
-            keys,
-            alone,
+            create, retire, in_b, stop_b1, stop_b2, keys, alone, register, forget,
         ]
     }
 
@@ -539,6 +614,7 @@ impl MachineOrder {
             let lock = match claim {
                 Claim::Switch => state.switch,
                 Claim::Creates => state.creates,
+                Claim::Members => state.members,
                 Claim::Stops => state.stops,
                 Claim::Service(..) | Claim::Gate(_) => None,
             };
@@ -564,6 +640,7 @@ impl MachineOrder {
             | Claim::Gate(Side::Shared)
             | Claim::Switch
             | Claim::Creates
+            | Claim::Members
             | Claim::Stops => {}
         }
         holders
@@ -607,6 +684,15 @@ impl MachineOrder {
                 .contains(&Actor::Create)
     }
 
+    /// Whether the membership `actor` waits for a claim a create of Service A holds in
+    /// Docker's create.
+    fn membership_behind_create(&self, state: &State, actor: Actor) -> bool {
+        let Some(Op::Acquire(claim)) = self.op(state, actor) else {
+            return false;
+        };
+        self.creating(state) && self.holders(state, actor, claim).contains(&Actor::Create)
+    }
+
     fn waits_on_create(&self, state: &State, actor: Actor) -> bool {
         self.at(state, actor, &Op::Acquire(Claim::Creates))
             && state.creates == Some(Actor::Create)
@@ -635,6 +721,7 @@ impl MachineOrder {
         let rw = match claim {
             Claim::Switch => return state.switch = Some(actor),
             Claim::Creates => return state.creates = Some(actor),
+            Claim::Members => return state.members = Some(actor),
             Claim::Stops => return state.stops = Some(actor),
             Claim::Service(Service::A, _) => &mut state.service_a,
             Claim::Service(Service::B, _) => &mut state.service_b,
@@ -648,6 +735,7 @@ impl MachineOrder {
             | Claim::Gate(Side::Exclusive)
             | Claim::Switch
             | Claim::Creates
+            | Claim::Members
             | Claim::Stops => rw.writer = Some(actor),
         }
     }
@@ -667,9 +755,10 @@ impl Model for MachineOrder {
         [Rot::In, Rot::Held]
             .into_iter()
             .map(|a0| State {
-                runs: [Run::default(); 7],
+                runs: [Run::default(); 9],
                 switch: None,
                 creates: None,
+                members: None,
                 stops: None,
                 service_a: Rw::default(),
                 service_b: Rw::default(),
@@ -697,6 +786,10 @@ impl Model for MachineOrder {
                 volumes_dropped: false,
                 volumes_kept_with_record: false,
                 stop_refused_for_in: false,
+                member_removed: false,
+                admitted_after_forget: false,
+                register_during_create: false,
+                register_refused_removed: false,
             })
             .collect()
     }
@@ -821,13 +914,34 @@ impl Model for MachineOrder {
             }
             Op::WriteKeys => state.caller_trusted = false,
             Op::AloneEffect => {}
+            Op::RefuseRemoved => {
+                if state.member_removed {
+                    state.register_refused_removed = true;
+                    Self::refuse(&mut state, actor);
+                }
+            }
+            Op::AdmitMember => {
+                Self::effect(&mut state, actor);
+                state.admitted_after_forget |= state.member_removed;
+                state.register_during_create |= self.creating(last);
+            }
+            Op::ForgetMember => {
+                Self::effect(&mut state, actor);
+                state.member_removed = true;
+            }
             Op::Unclaim => state.release(actor),
             Op::Release => {
                 state.release(actor);
                 match actor {
                     Actor::Keys => state.keys_returned = true,
                     Actor::StopB1 => state.b1_withdrawn = false,
-                    Actor::Create | Actor::Retire | Actor::InB | Actor::StopB2 | Actor::Alone => {}
+                    Actor::Create
+                    | Actor::Retire
+                    | Actor::InB
+                    | Actor::StopB2
+                    | Actor::Alone
+                    | Actor::Register
+                    | Actor::Forget => {}
                 }
             }
         }
@@ -835,7 +949,7 @@ impl Model for MachineOrder {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        vec![
+        let mut properties = vec![
             Property::always(NO_DEADLOCK, |model: &Self, state: &State| {
                 model.no_one_stuck(state)
             }),
@@ -853,19 +967,13 @@ impl Model for MachineOrder {
             Property::always(NO_IN_BETWEEN_STOP, |_, state: &State| {
                 !state.in_between_stop
             }),
-            Property::sometimes(STOPS_OVERLAP, |_, state: &State| state.stops_overlapped),
-            Property::sometimes(
-                "every piece of work ends with its effects, but one of B1's In-write and stop",
-                |model: &Self, state: &State| {
-                    let refused: Vec<Actor> = ACTORS
-                        .into_iter()
-                        .filter(|actor| state.run(*actor).refused)
-                        .collect();
-                    model.all_done(state) && (refused == [Actor::InB] || refused == [Actor::StopB1])
-                },
-            ),
-            Property::sometimes(IN_WRITE_DURING_CREATE, |_, state: &State| {
-                state.in_write_during_create
+            Property::always(MEMBERS_NOT_BEHIND_CREATE, |model: &Self, state: &State| {
+                [Actor::Register, Actor::Forget]
+                    .into_iter()
+                    .all(|actor| !model.membership_behind_create(state, actor))
+            }),
+            Property::always(NO_JOIN_AFTER_FORGET, |_, state: &State| {
+                !state.admitted_after_forget
             }),
             Property::sometimes(
                 "the key change waits for the create under way, holding the switch",
@@ -889,22 +997,52 @@ impl Model for MachineOrder {
             Property::sometimes("the replacement is recorded", |_, state: &State| {
                 state.recorded
             }),
-            Property::sometimes(
-                "a create whose replaced copy went Out during Docker's create records no replacement",
-                |_, state: &State| {
-                    state.record_skipped && state.rotation(Copy::A0) == Some(Rot::Out)
-                },
-            ),
-            Property::sometimes(VOLUMES_DROPPED, |_, state: &State| state.volumes_dropped),
-            Property::sometimes(
-                "a removal keeps A0's volumes while A1 is recorded but not yet In",
-                |_, state: &State| state.volumes_kept_with_record,
-            ),
-            Property::sometimes(
-                "a stop is refused under its turn because an In-write landed after its withdraw",
-                |_, state: &State| state.stop_refused_for_in,
-            ),
-        ]
+        ];
+        if self.members {
+            properties.extend([
+                Property::sometimes(
+                    "a Register admits the Member while Service A's create is in Docker's create",
+                    |_, state: &State| state.register_during_create,
+                ),
+                Property::sometimes(
+                    "a Register is refused on the removal a Forget recorded",
+                    |_, state: &State| state.register_refused_removed,
+                ),
+            ]);
+        } else {
+            properties.extend([
+                Property::sometimes(STOPS_OVERLAP, |_, state: &State| state.stops_overlapped),
+                Property::sometimes(
+                    "every piece of work ends with its effects, but one of B1's In-write and stop",
+                    |model: &Self, state: &State| {
+                        let refused: Vec<Actor> = ACTORS
+                            .into_iter()
+                            .filter(|actor| state.run(*actor).refused)
+                            .collect();
+                        model.all_done(state) && (refused == [Actor::InB] || refused == [Actor::StopB1])
+                    },
+                ),
+                Property::sometimes(IN_WRITE_DURING_CREATE, |_, state: &State| {
+                    state.in_write_during_create
+                }),
+                Property::sometimes(
+                    "a create whose replaced copy went Out during Docker's create records no replacement",
+                    |_, state: &State| {
+                        state.record_skipped && state.rotation(Copy::A0) == Some(Rot::Out)
+                    },
+                ),
+                Property::sometimes(VOLUMES_DROPPED, |_, state: &State| state.volumes_dropped),
+                Property::sometimes(
+                    "a removal keeps A0's volumes while A1 is recorded but not yet In",
+                    |_, state: &State| state.volumes_kept_with_record,
+                ),
+                Property::sometimes(
+                    "a stop is refused under its turn because an In-write landed after its withdraw",
+                    |_, state: &State| state.stop_refused_for_in,
+                ),
+            ]);
+        }
+        properties
     }
 }
 
@@ -919,6 +1057,10 @@ const ROTATION_TURN: &str =
     "a write, stop or removal acts on the rotation it read under its turn, with no write between";
 const NO_IN_BETWEEN_STOP: &str =
     "no In-write lands between a stop's rotation check and its Docker stop";
+const MEMBERS_NOT_BEHIND_CREATE: &str =
+    "a Register or a Forget never waits on a claim a create of Service A holds in Docker's create";
+const NO_JOIN_AFTER_FORGET: &str =
+    "once a Forget recorded the Member removed, no Register admits it";
 const STOPS_OVERLAP: &str = "two stops of Service B hold its claim at once";
 const IN_WRITE_DURING_CREATE: &str =
     "an In-write for Service B lands while Service A's create is in Docker's create";
@@ -945,6 +1087,9 @@ impl MachineOrder {
             Op::RemoveA0 => "retire removes A0 and its records".to_owned(),
             Op::WriteKeys => "writes the keys without the caller's".to_owned(),
             Op::AloneEffect => "acts alone".to_owned(),
+            Op::RefuseRemoved => "refuse_removed checks the Member's removal".to_owned(),
+            Op::AdmitMember => "admits the Member".to_owned(),
+            Op::ForgetMember => "records the Member removed and deletes its row".to_owned(),
             Op::Release => "drops its claims".to_owned(),
             Op::Unclaim => "drops its withdrawal's claim".to_owned(),
         };
@@ -956,9 +1101,10 @@ impl MachineOrder {
         for (n, (state, actor)) in path.iter().enumerate() {
             let _ = writeln!(
                 story,
-                "{n:2}. switch={:?} creates={:?} A={:?} B={:?} gate={:?} rotations={:?} a1_running={} b1_running={} replacement={} trusted={} pcs={:?}",
+                "{n:2}. switch={:?} creates={:?} members={:?} A={:?} B={:?} gate={:?} rotations={:?} a1_running={} b1_running={} replacement={} trusted={} pcs={:?}",
                 state.switch,
                 state.creates,
+                state.members,
                 state.service_a,
                 state.service_b,
                 state.gate,
@@ -991,17 +1137,20 @@ mod tests {
         }
     }
 
-    /// Every interleaving of the six actors keeps every property, with any free claim
-    /// taken and with tokio's fair gate, and every `sometimes` is reached.
+    /// Every interleaving keeps every property, with any free claim taken and with tokio's
+    /// fair gate, and every `sometimes` is reached: once with the rotation actors, once with
+    /// the membership actors in their place.
     #[test]
     fn each_piece_of_work_waits_only_on_the_work_it_touches() {
-        for fair_gate in [false, true] {
-            let checker = check(MachineOrder::new(None, fair_gate));
-            println!(
-                "as shipped, fair gate {fair_gate}: {} states",
-                checker.unique_state_count()
-            );
-            checker.assert_properties();
+        for members in [false, true] {
+            for fair_gate in [false, true] {
+                let checker = check(MachineOrder::new(None, fair_gate, members));
+                println!(
+                    "as shipped, members {members}, fair gate {fair_gate}: {} states",
+                    checker.unique_state_count()
+                );
+                checker.assert_properties();
+            }
         }
     }
 
@@ -1010,7 +1159,7 @@ mod tests {
     #[test]
     fn the_machine_wide_turn_queues_an_in_write_behind_another_service_s_create() {
         breaks(
-            MachineOrder::new(Some(Broken::OneTurn), false),
+            MachineOrder::new(Some(Broken::OneTurn), false, false),
             NOT_BEHIND_CREATE,
         );
     }
@@ -1021,7 +1170,7 @@ mod tests {
     #[test]
     fn a_key_change_waits_out_the_create_under_way() {
         breaks(
-            MachineOrder::new(Some(Broken::KeysWithoutCreates), false),
+            MachineOrder::new(Some(Broken::KeysWithoutCreates), false, false),
             NO_EFFECT_AFTER_KEYS,
         );
     }
@@ -1031,7 +1180,7 @@ mod tests {
     #[test]
     fn every_claim_is_taken_in_order() {
         breaks(
-            MachineOrder::new(Some(Broken::KeysGateFirst), false),
+            MachineOrder::new(Some(Broken::KeysGateFirst), false, false),
             NO_DEADLOCK,
         );
     }
@@ -1041,7 +1190,7 @@ mod tests {
     #[test]
     fn the_replacement_is_recorded_in_the_spec_s_own_write() {
         breaks(
-            MachineOrder::new(Some(Broken::RecordReadBeforeCreate), false),
+            MachineOrder::new(Some(Broken::RecordReadBeforeCreate), false, false),
             RECORD_SLOTTED,
         );
     }
@@ -1051,12 +1200,32 @@ mod tests {
     #[test]
     fn a_rotation_turn_needs_its_service_s_claim() {
         breaks(
-            MachineOrder::new(Some(Broken::NoServiceTurn), false),
+            MachineOrder::new(Some(Broken::NoServiceTurn), false, false),
             ROTATION_TURN,
         );
         breaks(
-            MachineOrder::new(Some(Broken::NoServiceTurn), false),
+            MachineOrder::new(Some(Broken::NoServiceTurn), false, false),
             NO_IN_BETWEEN_STOP,
+        );
+    }
+
+    /// Run alone, as before it had its own claim, a Register waits for the create lock
+    /// Create A holds across Docker's create: a join queued behind a Deploy's creates.
+    #[test]
+    fn membership_work_run_alone_queues_a_join_behind_a_deploy_s_create() {
+        breaks(
+            MachineOrder::new(Some(Broken::MembersAlone), false, true),
+            MEMBERS_NOT_BEHIND_CREATE,
+        );
+    }
+
+    /// Without the membership lock, a Register passes `refuse_removed`, a Forget of the
+    /// Member records its removal, and the Register then admits it.
+    #[test]
+    fn a_forget_never_lands_between_a_register_s_check_and_its_answer() {
+        breaks(
+            MachineOrder::new(Some(Broken::NoMembersClaim), false, true),
+            NO_JOIN_AFTER_FORGET,
         );
     }
 }

@@ -18,7 +18,6 @@ use ployz_core::{ContainerUpdateOperation, InPlaceChange, PlacementAdmission, ad
 #[derive(Clone)]
 pub(super) struct PlacementState {
     unobserved: BTreeMap<MachineId, ployz_core::MachineObservation>,
-    occupancy: BTreeMap<MachineId, usize>,
     capacity: CapacityBudget,
     sockets: HostSockets,
     reservations: BTreeMap<ServiceName, ReplicatedReservation>,
@@ -89,7 +88,6 @@ impl PlacementReservations {
                 })
                 .map(|machine| (machine.machine.id, machine.clone()))
                 .collect(),
-            occupancy: BTreeMap::new(),
             capacity: self.capacity,
             // Socket effects are applied in Deploy order, including unreserved Services.
             sockets: HostSockets::from_snapshot(snapshot),
@@ -353,7 +351,6 @@ pub(super) fn plan_global(
 
     for machine in machines {
         let machine_id = machine.machine.id;
-        *placement.occupancy.entry(machine_id).or_default() += 1;
         if let Some(kept) = on_machine(current, machine_id)
             .find(|container| is_up_to_date(container, requested, options))
         {
@@ -830,7 +827,6 @@ pub(super) fn plan_replicated(
                 target.spread,
                 current,
                 machines.iter().map(|machine| machine.machine.id).collect(),
-                &placement.occupancy,
                 (&mut placement.capacity, &mut sockets),
                 error,
                 (options, landing),
@@ -855,7 +851,6 @@ pub(super) fn plan_replicated(
             .expect("placement choices retain observed Containers")
     };
     for ReplicaChoice { machine_id, action } in reservation.choices {
-        *placement.occupancy.entry(machine_id).or_default() += 1;
         let replica = match action {
             ReplicaAction::Unchanged(container_id) => {
                 used.insert(container_id);
@@ -1005,7 +1000,6 @@ fn select_replicated(
     spread: &Spread<'_>,
     current: &[ServiceContainer],
     mut machines: Vec<MachineId>,
-    occupancy: &BTreeMap<MachineId, usize>,
     budget: (&mut CapacityBudget, &mut HostSockets),
     capacity_error: PlanError,
     fate: (&PlanOptions, Landing),
@@ -1052,6 +1046,11 @@ fn select_replicated(
     if !capacity.can_supply_persistent(&machines, &requested.name, required) {
         return Err(capacity_error);
     }
+    // Copies go round the eligible Machines in their seeded order, one per Machine before
+    // any gets a second. A copy the Deploy keeps holds its Machine's place. A replacement
+    // follows the order wherever its old copy ran, unless the Service's copies are bound to
+    // their Machine: they stay where they run.
+    let bound = stays_put(requested);
     machines.sort_by_key(|id| {
         let containers = by_machine.get(id);
         let up_to_date = containers
@@ -1059,11 +1058,12 @@ fn select_replicated(
             .flatten()
             .filter(|container| keeps(container))
             .count();
-        (
-            std::cmp::Reverse(up_to_date),
-            std::cmp::Reverse(containers.map_or(0, Vec::len)),
-            occupancy.get(id).copied().unwrap_or(0),
-        )
+        let held = if bound {
+            containers.map_or(0, Vec::len)
+        } else {
+            0
+        };
+        (std::cmp::Reverse(up_to_date), std::cmp::Reverse(held))
     });
     let mut choices = Vec::new();
     let mut cursor = 0;
@@ -1149,6 +1149,29 @@ fn select_replicated(
         hook_machine,
         credited_hooks: Vec::new(),
     })
+}
+
+/// Whether a Service's copies stay on the Machines they run on when replaced: they mount
+/// something besides tmpfs, publish a host port, are held by a placement constraint other
+/// than their region's, or stop before their replacement starts, which only a replacement
+/// on the same Machine does.
+fn stays_put(requested: &RequestedServiceSpec) -> bool {
+    requested.update.order.is_some_and(UpdateOrder::stops_first)
+        || requested
+            .placement
+            .constraints
+            .iter()
+            .any(|constraint| Region::required_by(constraint).is_none())
+        || requested
+            .ports
+            .iter()
+            .any(|port| matches!(port, PortPublication::Host { .. }))
+        || requested.volume_graph().mounted_volumes().any(|volume| {
+            !matches!(
+                volume.source.kind(),
+                ployz_core::RawVolumeSource::Tmpfs { .. }
+            )
+        })
 }
 
 // Only unselected same-Service siblings can be retired to free a replacement's ports.
@@ -1489,7 +1512,6 @@ fn reserve_replicated_service_demand(
             &Spread::anywhere(requested, options),
             current,
             vec![machine_id],
-            &BTreeMap::new(),
             (capacity, sockets),
             error,
             (options, landing),

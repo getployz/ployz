@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { cachedByCollectionScope, type CollectionScope } from "#/collections/scope";
 import { liveStream } from "#/lib/live.stream";
 import { appendContainerLogs, containerLogEventSchema, containerLogPageSchema, LIVE_LOG_LIMIT, mergeContainerHistory, restartContainerLogs, trimContainerLogs, type ContainerLogRow, type MissingReason, type MissingServer } from "./container-log.collection";
-import { getRuntimeCollections } from "./runtime.collection";
+import { getRuntimeRows } from "./runtime.collection";
 
 export type ContainerLogSelection = { organizationSlug: string; projectSlug?: string; environmentSlug?: string; deploymentId?: string; serviceId?: string; serviceIdentity?: string };
 
@@ -97,7 +97,7 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
           const { [containerId]: __, ...failed } = server.failed;
           publish({ ...snapshot, missing: { ...snapshot.missing, live: Object.keys(failed).length ? { ...live, [machineId]: { ...server, failed } } : live } });
         };
-        const machines = getRuntimeCollections(selection.organizationSlug, scope).machines;
+        const runtime = getRuntimeRows(selection.organizationSlug, scope).collection;
         const open = () => liveStream(`/api/runtime/logs?${query}`, {
           onOpen: () => { if (controller.signal.aborted) controller = new AbortController(); },
           // Any loss says so, so a first connection that fails never sits on the loading skeleton; only a refused one
@@ -133,7 +133,8 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
                 recovered(decoded.value.machineId, decoded.value.containerId);
               } else {
                 const { type: _, machineId, containerId, ...reason } = decoded.value;
-                const machineName = machines.get(machineId)?.name ?? [...collection.values()].find(row => row.machineId === machineId)?.machineName ?? machineId;
+                const listed = runtime.get(`machine:${machineId}`);
+                const machineName = (listed?.kind === "machine" ? listed.row?.name : undefined) ?? [...collection.values()].find(row => row.machineId === machineId)?.machineName ?? machineId;
                 const { [containerId]: __, ...failed } = snapshot.missing.live[machineId]?.failed ?? {};
                 publish({ ...snapshot, missing: { ...snapshot.missing, live: { ...snapshot.missing.live, [machineId]: { machineName, failed: { ...failed, [containerId]: reason } } } } });
               }

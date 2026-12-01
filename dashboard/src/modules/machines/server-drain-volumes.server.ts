@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ContainerId, DrainReport, EnvironmentRef, MachineId, MachineRef, QualifiedService, RuntimeWatchView, ServiceDrain } from "@ployz/sdk";
+import type { ContainerId, DrainReport, EnvironmentRef, MachineId, MachineRef, QualifiedService, RuntimeView, ServiceDrain } from "@ployz/sdk";
 import { and, eq, getTableColumns, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
@@ -11,7 +11,7 @@ import { candidateServers, copyHolder, dataCheck, type DrainRunRow, finalReport,
 import { requirements, serverSupports } from "#/modules/runtime/daemon-compat";
 import { serverDrainAttempt } from "#/modules/machines/tables";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
-import { firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { expectOf, planFromCopies } from "#/modules/volume-run/plan";
 import { volumeRun } from "#/modules/volume-run/tables";
 import { ACTIVE_VOLUME_RUN_STATES } from "#/modules/volume-run/volume-run";
@@ -86,7 +86,7 @@ const noteReport = Effect.fn("ServerDrain.noteReport")(function* (request: Reque
 
 const stay = (volume: string | undefined, detail: string): Note => ({ volume, detail, run: undefined });
 
-const readFrame = (organizationId: string) => firstRuntimeFrame(organizationId).pipe(
+const readFrame = (organizationId: string) => firstRuntimeRows(organizationId).pipe(
   Effect.flatMap((frame) => frame === null ? Effect.fail(new Error("Cloud couldn't read the cluster to plan the drain's volumes.")) : Effect.succeed(frame)),
 );
 
@@ -260,8 +260,8 @@ export const admitDrainVolume = Effect.fn("ServerDrain.admitVolume")(function* (
   if (to === null) return yield* named(last);
   const target = to;
   // Only a Server that answers it takes services gets the move: B starts the Service without asking.
-  const frame: RuntimeWatchView | null = yield* firstRuntimeFrame(request.organizationId).pipe(Effect.orElseSucceed(() => null));
-  const listed = frame?.unanswered.includes(target.id) === false ? frame.machines.find(({ machine }) => machine.id === target.id)?.machine : undefined;
+  const frame: RuntimeView | null = yield* firstRuntimeRows(request.organizationId).pipe(Effect.orElseSucceed(() => null));
+  const listed = frame?.machines.find(({ machine, heard }) => machine.id === target.id && heard !== "unanswered")?.machine;
   if (listed === undefined) return yield* named(`${target.name} didn't answer whether it takes services`);
   if (!listed.accepts_services) return yield* named(`${target.name} stopped taking services`);
   const admitted = yield* admitGuardedRun(
@@ -344,7 +344,7 @@ const settledReport = Effect.fn("ServerDrain.settledReport")(function* (organiza
 });
 
 const freshFrame = (organizationId: string) =>
-  firstRuntimeFrame(organizationId).pipe(Effect.orElseSucceed((): RuntimeWatchView | null => null));
+  firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed((): RuntimeView | null => null));
 
 /**
  * Each Volume entry's line, read from its move and that move's Release now, so a line stays current after the drain

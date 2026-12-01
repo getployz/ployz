@@ -11,7 +11,7 @@ class Client {
   constructor(inner) {
     this._inner = inner;
     const logTransport = {
-      watch: (options) => iterateWatch(() => inner.watch(), options.signal),
+      watch: (options) => containerObservations(inner, options.signal),
       open: async (input, sealed) => {
         const reader = await withRpcError(inner.containerLogs(input, sealed));
         return { next: () => withRpcError(reader.next()), cancel: () => reader.cancel() };
@@ -19,6 +19,7 @@ class Client {
     };
     this.runtime = {
       watch: (options = {}) => iterateWatch(() => inner.watch(), options && options.signal),
+      changes: (options = {}) => iterateWatch(() => inner.runtimeChanges(), options && options.signal),
       logs: (options = {}) => runtimeLogs.logs(logTransport, options),
     };
   }
@@ -56,7 +57,7 @@ class Client {
   }
 }
 
-forward(Client, native.Client, ["containerLogs", "watch"]);
+forward(Client, native.Client, ["containerLogs", "watch", "runtimeChanges"]);
 
 function wrapProgress(start, signal, wrap = value => value) {
   signal?.throwIfAborted();
@@ -129,6 +130,18 @@ function wrapRunning(running, signal) {
       }
     },
   };
+}
+
+/** The entry's Containers after each change once its runtime rows are ready, for the log tail to find its sources. */
+async function* containerObservations(inner, signal) {
+  const rows = new RuntimeRows();
+  for await (const change of iterateWatch(() => inner.runtimeChanges(), signal)) {
+    rows.apply(change);
+    if (!rows.ready()) continue;
+    const view = rows.view();
+    const keys = (kind) => view.incomplete.filter((row) => row.kind === kind).map((row) => row.key);
+    yield { containers: view.containers, incomplete_ids: { machines: keys("machine"), containers: keys("container") } };
+  }
 }
 
 async function* iterateWatch(start, signal) {
@@ -266,6 +279,15 @@ const agentResume = rpc(native.agentResume);
 const agentCloudCall = rpc(native.agentCloudCall);
 const { SealedNames } = native;
 
+/** The native fold, throwing `RpcError` when a stream breaks its order. */
+class RuntimeRows {
+  constructor() {
+    this._inner = new native.RuntimeRows();
+  }
+}
+
+forward(RuntimeRows, native.RuntimeRows, []);
+
 function setVolumeCopyRefusal(error) {
   const details = error?.details;
   if (details == null) return null;
@@ -298,4 +320,5 @@ module.exports = {
   Client,
   RpcError,
   SealedNames,
+  RuntimeRows,
 };

@@ -21,9 +21,17 @@ pub enum Work<S> {
     /// volumes of the copy that copy replaced. It checks no access, so it waits on no
     /// work that runs alone.
     Withdraw(S),
-    /// An image transfer, an in-place update or a policy edit, beside other work.
+    /// An image transfer, an in-place update or a policy edit, beside other work. A
+    /// Management Client key staged, or activated in a slot that accepted none, is free
+    /// work too: it trusts a key and stops trusting none, so no running work loses its
+    /// caller to it.
     Free,
-    /// Work that runs alone: sealing, enrollment, departure, doors, preview close.
+    /// Membership work: a Register, a join approval or a Forget of another Member. One
+    /// runs at a time, so a Forget never lands between a Register's removal check and its
+    /// answer, and no two rewrite this Machine's join proposals at once. It runs beside
+    /// effects and waits on no create.
+    Members,
+    /// Work that runs alone: sealing, enrollment, Leave, doors, preview close.
     Whole,
     /// A change to the keys this Machine trusts, which runs alone between Volume steps.
     Keys,
@@ -42,6 +50,8 @@ pub enum Claim<S> {
     /// The create lock: creates run one at a time, and work that runs alone waits for
     /// the one under way.
     Creates,
+    /// The membership lock: membership work runs one at a time.
+    Members,
     /// One Service: exclusive for its rotation writes, starts, removals and a create's
     /// start, shared for its stops and withdrawals.
     Service(S, Side),
@@ -64,6 +74,7 @@ impl<S: Clone> Work<S> {
         match self {
             Self::Create(_) | Self::Whole => vec![Claim::Creates],
             Self::Keys => vec![Claim::Switch, Claim::Creates],
+            Self::Members => vec![Claim::Members],
             Self::Service(_) | Self::Stop(_) | Self::Withdraw(_) | Self::Free => Vec::new(),
         }
     }
@@ -85,7 +96,7 @@ impl<S: Clone> Work<S> {
                 Claim::Gate(Side::Shared),
             ],
             Self::Withdraw(service) => vec![Claim::Service(service.clone(), Side::Shared)],
-            Self::Free => vec![Claim::Gate(Side::Shared)],
+            Self::Free | Self::Members => vec![Claim::Gate(Side::Shared)],
             Self::Whole | Self::Keys => vec![Claim::Gate(Side::Exclusive)],
         }
     }
@@ -103,6 +114,7 @@ mod tests {
             Work::Stop(1),
             Work::Withdraw(1),
             Work::Free,
+            Work::Members,
             Work::Whole,
             Work::Keys,
         ] {

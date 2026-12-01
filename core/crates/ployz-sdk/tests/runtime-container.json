@@ -1,0 +1,126 @@
+{
+ "address": "10.210.0.160",
+ "admission": "signed",
+ "container_id": "615f6c722d2041713df7f6e28c30391a8ff14335428f3db7af26af2a78c28988",
+ "created_at_unix_nanos": 1796048793433382449,
+ "display_name": "web-3a6cbc0d58a7",
+ "effective_healthcheck": {
+  "state": "disabled"
+ },
+ "gen": 1839153962777492,
+ "kind": "service_container",
+ "labels": {
+  "cloud.ployz.service.id": "a9e6fad3-f532-44f7-ad18-f1895cbee928",
+  "maintainer": "NGINX Docker Maintainers <docker-maint@nginx.com>",
+  "ployz.creation.key": "e717d891-a0dc-4c8d-9cd3-347f40fe9f70:ea2a0097c9443c3a:1",
+  "ployz.deployment.id": "e717d891-a0dc-4c8d-9cd3-347f40fe9f70",
+  "ployz.gen": "1839153962777492",
+  "ployz.managed": "",
+  "ployz.namespace": "verify-production",
+  "ployz.network.ipv6": "true",
+  "ployz.origins": "{\"verify-production_vol-cd212c92-f916-4f00-8e8f-eaf75f1da072\":\"afb7d7681e1f5385ab7f9d0669573ad6593c352f80e3b92d981f6282c2ae51da\"}",
+  "ployz.service.id": "e3de92b00b024b12b99f422377676944",
+  "ployz.service.name": "web"
+ },
+ "log_driver": "json-file",
+ "machine_id": "93d203ff76d44ce38768d63589fe79d9",
+ "namespace": "verify-production",
+ "resolved_spec": {
+  "configs": [],
+  "container": {
+   "cap_add": [],
+   "cap_drop": [],
+   "command": [],
+   "config_mounts": [],
+   "entrypoint": [],
+   "environment": {},
+   "extra_hosts": [],
+   "healthcheck": {
+    "state": "disabled"
+   },
+   "hostname": null,
+   "image": "nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de",
+   "init": null,
+   "labels": {
+    "cloud.ployz.service.id": "a9e6fad3-f532-44f7-ad18-f1895cbee928"
+   },
+   "open_stdin": false,
+   "pid_mode": null,
+   "privileged": false,
+   "pull_policy": "missing",
+   "resources": {
+    "cpu_nanos": null,
+    "device_reservations": [],
+    "devices": [],
+    "memory_bytes": null,
+    "memory_reservation_bytes": null,
+    "shared_memory_bytes": null,
+    "ulimits": {}
+   },
+   "restart": {
+    "name": "unless-stopped"
+   },
+   "stop_timeout_secs": 30,
+   "sysctls": {},
+   "tty": false,
+   "user": null,
+   "working_directory": null
+  },
+  "mode": {
+   "mode": "replicated",
+   "replicas": 1
+  },
+  "mounts": [
+   {
+    "no_copy": false,
+    "read_only": false,
+    "subpath": null,
+    "target": "/usr/share/nginx/html",
+    "volume": "vol-cd212c92-f916-4f00-8e8f-eaf75f1da072"
+   }
+  ],
+  "name": "web",
+  "placement": {
+   "constraints": [
+    "node.labels.region==default"
+   ]
+  },
+  "ports": [],
+  "pre_deploy": null,
+  "service_id": "e3de92b00b024b12b99f422377676944",
+  "update": {
+   "monitor_millis": null,
+   "order": "stop_first"
+  },
+  "volumes": [
+   {
+    "reference": "vol-cd212c92-f916-4f00-8e8f-eaf75f1da072",
+    "source": {
+     "birth": {
+      "made_at": 1796048785637,
+      "name": "data",
+      "namespace": "verify-production",
+      "nonce": "ccc0bee281f291be2c287d37e9b04d97"
+     },
+     "kind": "provisioned",
+     "labels": {},
+     "maximum_bytes": 1000000000,
+     "name": "verify-production_vol-cd212c92-f916-4f00-8e8f-eaf75f1da072",
+     "scope": {
+      "logical_name": "vol-cd212c92-f916-4f00-8e8f-eaf75f1da072",
+      "namespace": "verify-production"
+     }
+    }
+   }
+  ]
+ },
+ "rotation": "in",
+ "run": {
+  "restart_count": 0,
+  "started_at_unix_nanos": 1796048793924665844
+ },
+ "runtime": {
+  "health": "not_configured",
+  "state": "running"
+ }
+}
