@@ -169,7 +169,8 @@ driver or options beyond a plain or tmpfs volume, the ingress network and its pr
 Labels Ployz Cloud sets for itself and the default stop timeout don't show.
 
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
-isn't Ployz's default, by its name in the spec, with an image's whole digest. A setting added to
+isn't Ployz's default, by its name in the spec. An image named by digest shows its whole digest,
+and a tag your CLI resolved itself shows the tag and the start of its digest. A setting added to
 Ployz later shows there too. The dashboard shows the same summary under **See all details**.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names

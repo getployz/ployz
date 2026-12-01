@@ -17,7 +17,7 @@ export function changeLine({ summaries }: VersionsDraft) {
   const [only] = summaries;
   if (summaries.length === 1 && only !== undefined) return only.changes.join(" · ");
   const count = (base: string) => summaries.filter((summary) => summary.base === base).length;
-  return [`${count("new")} new`, `${count("update")} updated`, `${count("unknown")} changed`]
+  return [`${count("new")} new`, `${count("update")} updated`, `${count("unknown")} with no approved version`]
     .filter((part) => !part.startsWith("0 ")).join(" · ");
 }
 
