@@ -90,6 +90,9 @@ struct Asked {
     asked: String,
     #[serde(default)]
     effects: Vec<serde_json::Value>,
+    /// Writes it loses that no effect names: a restore's since its copy's last sync.
+    #[serde(default)]
+    loses: Option<String>,
 }
 
 impl Asked {
@@ -107,6 +110,7 @@ impl Asked {
             .iter()
             .filter_map(|effect| serde_json::from_value::<DestructiveEffect>(effect.clone()).ok())
             .map(|effect| format!("It {}.", line(&effect)))
+            .chain(self.loses.clone())
             .collect()
     }
 }

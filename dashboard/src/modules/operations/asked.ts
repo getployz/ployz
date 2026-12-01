@@ -17,6 +17,8 @@ export type OperationAsked = {
   alwaysAsks?: true;
   /** The `ployz` command a person runs to do it, which an agent's refusal names. */
   ployz?: string;
+  /** Writes it loses that no effect names, said to the person asked: a restore's since its copy's last sync. */
+  loses?: string;
 };
 
 /** The verbs that don't read as their own name: a card's title for each, and how a refusal says what was asked. */

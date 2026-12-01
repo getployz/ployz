@@ -57,16 +57,32 @@ impl Store<'_> {
 
     /// This command's failure for a Store error; a refusal to delete Volume data names
     /// this command again with `--yes`, which says yes to exactly what the Store lists
-    /// then.
+    /// then. A pinned version the Store's review no longer refines keeps the hint it had,
+    /// with no `--yes`: the plan moved since it was reviewed, so it is reviewed again
+    /// at the version the refusal names.
     pub(crate) fn accepting(&self, error: impl Into<Refusal>) -> Error {
         let refusal = match error.into() {
             Refusal {
                 error: StoreCallError::Refused(error),
-                ..
-            } if error.code == RpcErrorCode::ConfirmationRequired => Refusal {
-                error: StoreCallError::Refused(error),
-                hint: Some(self.again().switch("yes").into()),
-            },
+                hint,
+            } if error.code == RpcErrorCode::ConfirmationRequired => {
+                let flag = self.version_flag();
+                let reviewed = Confirmation::of(&error.details).version;
+                let stale = self
+                    .matches
+                    .try_get_one::<String>(flag)
+                    .ok()
+                    .flatten()
+                    .zip(reviewed.as_deref())
+                    .is_some_and(|(pinned, version)| !super::refines(pinned, version));
+                Refusal {
+                    error: StoreCallError::Refused(error),
+                    hint: match stale {
+                        true => hint,
+                        false => Some(self.again().switch("yes").into()),
+                    },
+                }
+            }
             refusal => refusal,
         };
         self.fail(refusal)

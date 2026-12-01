@@ -83,6 +83,7 @@ const yoursToAnswer = (asked: OperationAsked, digest: string): StoreRefusal => {
     approval: digest,
     asked: what,
     effects: asked.effects,
+    ...(asked.loses !== undefined && { loses: asked.loses }),
     operation: { verb: asked.verb, name: asked.name, subject: asked.subject },
   });
 };
