@@ -21,12 +21,15 @@ class CiTest(unittest.TestCase):
             (["docs/readme/platforms.svg"], {"contracts"}),
             (["core/relay/iroh-relay.toml"], {"contracts"}),
             (["dashboard/src/app.tsx"], {"contracts", "cloud"}),
-            (["core/crates/ployz/tests/management_connect.rs"], {"contracts", "rust-lint", "rust-tests", "macos-cli"}),
+            (["core/crates/ployz/tests/management_connect.rs"], {"contracts", "rust-lint", "rust-tests"}),
             (["core/crates/ployzd/src/main.rs"], {"contracts", "rust-lint", "rust-tests"}),
-            (["core/crates/ployz-core/src/rpc.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "macos-cli", "cloud"}),
-            (["core/crates/ployz-core/tests/rpc.rs"], {"contracts", "rust-lint", "rust-tests", "macos-cli"}),
-            (["core/crates/ployz-store/src/lib.rs"], {"contracts", "rust-lint", "rust-tests", "macos-cli", "cloud"}),
-            (["core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json"], {"contracts", "rust-lint", "rust-tests", "macos-cli", "cloud"}),
+            (["core/crates/ployz-core/src/rpc.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
+            (["core/crates/ployz-core/tests/rpc.rs"], {"contracts", "rust-lint", "rust-tests"}),
+            (["core/crates/ployz-store/src/lib.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
+            (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
+            (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
             (["minter/src/routes.ts"], {"contracts", "minter"}),
             (["minter/pnpm-lock.yaml"], {"contracts", "minter"}),
             (["dashboard/uptime/src/main.rs"], {"contracts", "uptime"}),
@@ -39,7 +42,7 @@ class CiTest(unittest.TestCase):
             (["core/scripts/pack-release.sh"], {"contracts", "release-contracts"}),
             (["core/scripts/verify/boat.py", "core/scripts/verify/test_boat.py"], {"contracts"}),
             (["core/scripts/verify-cluster", "core/scripts/verify/releases.py"], {"contracts"}),
-            (["core/scripts/verify/dns-soak.sh"], {"contracts", "rust-lint", "rust-tests", "macos-cli"}),
+            (["core/scripts/verify/dns-soak.sh"], {"contracts", "rust-lint", "rust-tests"}),
             (["dashboard/scripts/verify/up.sh", "dashboard/scripts/verify/runner.mjs"], {"contracts"}),
             (["dashboard/scripts/verify/up.sh", "dashboard/scripts/verify/seed.ts"], {"contracts", "cloud"}),
             (["dashboard/scripts/pr-check.sh"], {"contracts", "cloud"}),
@@ -47,23 +50,61 @@ class CiTest(unittest.TestCase):
         for paths, expected in cases:
             with self.subTest(paths=paths):
                 self.assertEqual(ci["select"](paths), expected)
-        for path in [".github/workflows/ci.yml", "core/crates/new-config", "core/crates/not-a-member/src/lib.rs", "unknown.config"]:
+        for path in [".github/workflows/ci.yml", "core/crates/new-config", "core/crates/not-a-member/src/lib.rs", "unknown.config",
+                     "core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
             with self.subTest(path=path):
-                self.assertEqual(ci["select"]([path]), ci["JOBS"] - {"release-contracts"})
-        for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml", ".github/workflows/release.yml", ".github/workflows/release-contracts.yml"]:
+                self.assertEqual(ci["select"]([path]), ci["NORMAL"])
+        for path in [".github/workflows/release.yml", ".github/workflows/release-contracts.yml"]:
             with self.subTest(path=path):
                 self.assertEqual(ci["select"]([path]), ci["JOBS"])
-        for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
-            with self.subTest(path=path, pull_request=True):
-                self.assertNotIn("release-contracts", ci["select"]([path], pull_request=True))
         for path in [".github/workflows/release-contracts.yml", "core/.goreleaser.yaml", "core/crates/ployz-core/release-archives.txt", "core/scripts/release-archives.sh", "core/crates/sqlite-probe/src/main.rs", "core/crates/sqlite-probe/Cargo.toml"]:
-            with self.subTest(path=path, pull_request=True):
-                self.assertIn("release-contracts", ci["select"]([path], pull_request=True))
+            with self.subTest(path=path):
+                self.assertIn("release-contracts", ci["select"]([path]))
         self.assertIn("release-contracts", ci["select"]([".github/workflows/ci.yml", "core/.goreleaser.yaml"]))
         self.assertIn("cloud", ci["select"](["core/crates/ployz-sdk/tests/config-contract.mjs"]))
         for path in ["core/crates/ployz/src/main.rs", ".github/workflows/ci.yml"]:
-            with self.subTest(path=path, pull_request=True):
-                self.assertNotIn("macos-cli", ci["select"]([path], pull_request=True))
+            with self.subTest(path=path):
+                self.assertNotIn("macos-cli", ci["select"]([path]))
+
+    def test_main_runs_what_cant_catch_two_prs_breaking_each_other(self):
+        # A Cargo-only change leaves the release builds to main; a PR changing release inputs ran them already.
+        for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
+            with self.subTest(path=path):
+                self.assertIn("release-contracts", ci["after_merge"]([path]))
+        for path in ["core/.goreleaser.yaml", "dashboard/src/app.tsx", "core/crates/ployzd/src/main.rs"]:
+            with self.subTest(path=path):
+                self.assertNotIn("release-contracts", ci["after_merge"]([path]))
+        # The macOS check follows the CLI's sources, which the daemon's aren't.
+        for path in ["core/crates/ployz/src/main.rs", "core/crates/ployz-core/src/rpc.rs", ".github/workflows/ci.yml"]:
+            with self.subTest(path=path):
+                self.assertIn("macos-cli", ci["after_merge"]([path]))
+        for path in ["core/crates/ployzd/src/main.rs", "dashboard/src/app.tsx", "core/DESIGN.md"]:
+            with self.subTest(path=path):
+                self.assertNotIn("macos-cli", ci["after_merge"]([path]))
+
+    def test_model_inputs_cover_what_the_models_call(self):
+        # ployz-verify's models call these crates' modules; each one must select the models.
+        core = SCRIPT.parent.parent / "core"
+        crates = {"ployz": "core/crates/ployz/src", "ployz_core": "core/crates/ployz-core/src", "ployz_decide": "core/crates/ployz-decide/src"}
+        calls = set(subprocess.check_output(
+            ["git", "grep", "-hoE", r"\b(ployz|ployz_core|ployz_decide)::[a-z_]+(::[a-z_]+)*", "--", "crates/ployz-verify"], cwd=core, text=True,
+        ).split())
+        for call in calls:
+            crate, *path = call.split("::")
+            # The deepest module the call names that exists as a file or directory.
+            module = next((
+                "/".join([crates[crate], *path[:depth]])
+                for depth in range(len(path), 0, -1)
+                if (core.parent / f"{'/'.join([crates[crate], *path[:depth]])}.rs").exists()
+                or (core.parent / "/".join([crates[crate], *path[:depth]])).is_dir()
+            ), None)
+            if module is None:
+                continue  # an item re-exported at the crate root, listed by its file in MODEL_INPUTS
+            with self.subTest(call=call):
+                self.assertTrue(module.startswith(ci["MODEL_INPUTS"]) or f"{module}.rs".startswith(ci["MODEL_INPUTS"]), module)
+        for prefix in ci["MODEL_INPUTS"]:
+            with self.subTest(prefix=prefix):
+                self.assertTrue((core.parent / prefix).exists() or (core.parent / f"{prefix}.rs").exists(), prefix)
 
     def test_store_postgres_reruns_only_when_its_inputs_change(self):
         for paths in [["core/crates/ployz-store/src/lib.rs"], ["core/crates/ployz-core/src/rpc.rs"], ["core/crates/ployz-decide/src/github_build.rs"], ["docs/user/services/domains.md"],
@@ -121,7 +162,7 @@ class CiTest(unittest.TestCase):
             failed = subprocess.run([sys.executable, str(SCRIPT), "select", "missing-base"], cwd=root, env=env, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
 
-    def test_a_merge_queue_run_selects_mains_checks(self):
+    def test_a_merge_queue_run_selects_what_a_pr_does(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def git(*args):
@@ -136,12 +177,17 @@ class CiTest(unittest.TestCase):
             manifest.write_text("[workspace]\nresolver = \"3\"\n")
             git("commit", "--quiet", "-am", "bump")
             env = {key: value for key, value in os.environ.items() if key not in {"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"}}
-            # The queue run is main's only run, so it also runs what a PR leaves to main.
-            for event, runs in [("pull_request", False), ("merge_group", True)]:
-                output = subprocess.check_output([sys.executable, str(SCRIPT), "select", base], cwd=root, env={**env, "GITHUB_EVENT_NAME": event}, text=True)
-                for job in ["macos-cli", "release-contracts"]:
-                    with self.subTest(event=event, job=job):
-                        self.assertEqual(job in json.loads(output), runs)
+            outputs = {
+                event: json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "select", base], cwd=root, env={**env, "GITHUB_EVENT_NAME": event}, text=True))
+                for event in ["pull_request", "merge_group"]
+            }
+            self.assertEqual(outputs["pull_request"], outputs["merge_group"])
+            self.assertNotIn("release-contracts", outputs["merge_group"])
+            # Main's run makes the release builds the Cargo change skipped, and a push of unknown before makes every one.
+            landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", base], cwd=root, env=env, text=True))
+            self.assertIn("release-contracts", landed)
+            landed = json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "after-merge", "0" * 40], cwd=root, env=env, text=True))
+            self.assertEqual(set(landed), ci["AFTER_MERGE"])
 
     def test_required_missing_failed_or_cancelled_checks_do_not_pass(self):
         selected = ["contracts", "rust-lint", "rust-tests"]

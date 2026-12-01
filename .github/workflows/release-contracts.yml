@@ -29,18 +29,19 @@ permissions:
   actions: write
 
 env:
-  # Only merge queue runs receive write keys; all other runs use R2 read-only keys.
+  # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
+  KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
   KACHE_S3_BUCKET: >-
-    ${{ (github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
-        (github.event_name == 'merge_group' && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
+    ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
+        ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
         vars.KACHE_S3_BUCKET || '' }}
   KACHE_S3_REGION: ${{ vars.KACHE_S3_REGION || 'auto' }}
   KACHE_S3_ENDPOINT: ${{ vars.KACHE_S3_ENDPOINT }}
-  KACHE_S3_ACCESS_KEY_ID: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
-  KACHE_S3_SECRET_ACCESS_KEY: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
-  # Without write keys a queue run silently falls back to read keys, so the builds fail it instead.
-  KACHE_S3_WRITES: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
+  KACHE_S3_ACCESS_KEY_ID: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
+  KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
+  # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
+  KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
   RUST_VERSION: 1.97.1
   ZIG_VERSION: 0.13.0
   CARGO_ZIGBUILD_VERSION: 0.19.7
@@ -94,7 +95,7 @@ jobs:
           key: cargo-downloads-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-downloads-
       - name: Require compiler cache writes in the merge queue
-        if: inputs.release-tag == '' && github.repository == 'getployz/ployz' && github.event_name == 'merge_group'
+        if: inputs.release-tag == '' && github.repository == 'getployz/ployz' && env.KACHE_WRITER == 'true'
         run: |
           if [ "$KACHE_S3_WRITES" != true ]; then
             echo "::error::A merge queue run has no R2 write credentials, so the compiler cache would not be saved."
@@ -117,7 +118,7 @@ jobs:
           cache-c-cpp: true
           warm: true
           sync: false
-          save-cache: ${{ github.event_name == 'merge_group' }}
+          save-cache: ${{ env.KACHE_WRITER == 'true' }}
           pr-comment: false
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
@@ -165,7 +166,7 @@ jobs:
           key: cargo-downloads-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-downloads-
       - name: Require compiler cache writes in the merge queue
-        if: inputs.release-tag == '' && github.repository == 'getployz/ployz' && github.event_name == 'merge_group'
+        if: inputs.release-tag == '' && github.repository == 'getployz/ployz' && env.KACHE_WRITER == 'true'
         run: |
           if [ "$KACHE_S3_WRITES" != true ]; then
             echo "::error::A merge queue run has no R2 write credentials, so the compiler cache would not be saved."
@@ -188,7 +189,7 @@ jobs:
           cache-c-cpp: true
           warm: true
           sync: false
-          save-cache: ${{ github.event_name == 'merge_group' }}
+          save-cache: ${{ env.KACHE_WRITER == 'true' }}
           pr-comment: false
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:

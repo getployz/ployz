@@ -7,6 +7,14 @@ on:
         description: Build this release tag and publish ghcr.io/getployz/ployz-cloud:<tag>
         type: string
         default: ''
+      publish:
+        description: Build the release SDK and publish ghcr.io/getployz/ployz-cloud:<sha>, as main's run does for each commit
+        type: boolean
+        default: false
+      image-only:
+        description: Skip the test legs, which the commit's PR and merge queue runs already passed
+        type: boolean
+        default: false
     secrets:
       KACHE_S3_ACCESS_KEY_ID:
         required: false
@@ -34,18 +42,19 @@ defaults:
 
 # CI does not use debugger symbols or per-checkout incremental compilation.
 env:
-  # Only merge queue runs receive write keys; all other runs use R2 read-only keys.
+  # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
+  KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
   KACHE_S3_BUCKET: >-
-    ${{ (github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
-        (github.event_name == 'merge_group' && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
+    ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
+        ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
         vars.KACHE_S3_BUCKET || '' }}
   KACHE_S3_REGION: ${{ vars.KACHE_S3_REGION || 'auto' }}
   KACHE_S3_ENDPOINT: ${{ vars.KACHE_S3_ENDPOINT }}
-  KACHE_S3_ACCESS_KEY_ID: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
-  KACHE_S3_SECRET_ACCESS_KEY: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
-  # Without write keys a queue run silently falls back to read keys, so setup-rust fails it instead.
-  KACHE_S3_WRITES: ${{ github.event_name == 'merge_group' && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
+  KACHE_S3_ACCESS_KEY_ID: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
+  KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
+  # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
+  KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
@@ -60,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [build, '1', '2', '3']
+        part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -75,14 +84,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release-tag }}
-          EVENT: ${{ github.event_name }}
+          PUBLISH: ${{ inputs.publish }}
         # A release builds its own SDK rather than reuse one an earlier run uploaded.
-        # A PR builds dev, so its upload takes a name no release lookup matches. A merge queue run is main's,
-        # so it builds release for the image it publishes and for later lookups.
+        # Only a run that publishes an image builds release: main's run for each commit, for the image and for later
+        # lookups. PR and merge queue runs only test against their SDK, so they build dev, under a name no release
+        # lookup matches.
         run: |
           python3 ../core/scripts/artifacts.py lookup sdk --extra "features= profile=release" > "$RUNNER_TEMP/lookup.out"
           if [ -n "$RELEASE_TAG" ]; then sed -i 's/^run-id=.*/run-id=/' "$RUNNER_TEMP/lookup.out"; fi
-          if [ "$EVENT" = pull_request ] && grep -qx 'run-id=' "$RUNNER_TEMP/lookup.out"; then sed -i 's/^name=.*/&-pr-dev/' "$RUNNER_TEMP/lookup.out"; fi
+          if [ -z "$RELEASE_TAG" ] && [ "$PUBLISH" != true ] && grep -qx 'run-id=' "$RUNNER_TEMP/lookup.out"; then sed -i 's/^name=.*/&-pr-dev/' "$RUNNER_TEMP/lookup.out"; fi
           cat "$RUNNER_TEMP/lookup.out" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-cloud
         with:
@@ -97,17 +107,16 @@ jobs:
       - uses: ./.github/actions/setup-rust
         if: steps.lookup.outputs.run-id == ''
         with:
-          cache-key: cloud-sdk
+          cache-key: cloud-sdk-${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
           remote-cache: ${{ inputs.release-tag == '' }}
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         if: steps.lookup.outputs.run-id == ''
         with:
           tool: wasm-bindgen@0.2.127
-      # A PR only tests against its SDK, so it builds dev.
       - name: Build and test the SDK
         if: steps.lookup.outputs.run-id == ''
         env:
-          PLOYZ_SDK_PROFILE: ${{ github.event_name == 'pull_request' && 'dev' || 'release' }}
+          PLOYZ_SDK_PROFILE: ${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
         run: bash scripts/pr-check.sh sdk
       # Local verify runs download these too, so main keeps them longer. One leg uploads: a run's artifact names are unique.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -117,7 +126,7 @@ jobs:
           path: |
             core/crates/ployz-sdk/ployz-sdk.node
             core/crates/ployz-sdk/generated/**
-          retention-days: ${{ github.event_name == 'merge_group' && 14 || 3 }}
+          retention-days: ${{ inputs.publish && 14 || 3 }}
           if-no-files-found: error
       # Runs only when every step above passed; each check below needs the SDK and nothing else before it.
       - name: SDK ready
@@ -175,12 +184,12 @@ jobs:
           test "$on" = true
       # The publish job pushes this exact image once every leg has passed.
       - name: Save the image for publishing
-        if: matrix.part == 'build' && (inputs.release-tag != '' || github.event_name == 'merge_group')
+        if: matrix.part == 'build' && (inputs.release-tag != '' || inputs.publish)
         run: |
           set -o pipefail
           docker save ployz-cloud:ci | zstd -T0 -3 > "$RUNNER_TEMP/ployz-cloud.tar.zst"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: matrix.part == 'build' && (inputs.release-tag != '' || github.event_name == 'merge_group')
+        if: matrix.part == 'build' && (inputs.release-tag != '' || inputs.publish)
         with:
           name: ployz-cloud-image
           path: ${{ runner.temp }}/ployz-cloud.tar.zst
@@ -188,11 +197,11 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Railway's web and worker deploy a pinned ployz-cloud:<sha>, so every main commit's queue run publishes one.
+  # Railway's web and worker deploy a pinned ployz-cloud:<sha>, so main's run publishes one for every commit.
   publish:
     name: Publish image
     needs: check
-    if: inputs.release-tag != '' || github.event_name == 'merge_group'
+    if: inputs.release-tag != '' || inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

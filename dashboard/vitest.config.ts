@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { DurationSequencer } from "./src/test/duration-sequencer";
 
 const sharedTestConfig = {
   setupFiles: ["./src/test/setup-env.ts", "./vitest.setup.ts"],
@@ -17,6 +18,7 @@ export default defineConfig({
     },
   },
   test: {
+    sequence: { sequencer: DurationSequencer },
     projects: [
       {
         test: {

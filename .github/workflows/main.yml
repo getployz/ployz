@@ -1,0 +1,214 @@
+name: Main
+
+on:
+  # Each commit that lands on main. What can't catch two PRs breaking each other runs here, after the merge, so it
+  # never holds one up: the Cloud and uptime images Railway pins, the verify binaries, the macOS check, and release
+  # builds after a Cargo change. This includes commits merged around the queue.
+  push:
+    branches: [main]
+  # Each night: the full model checks, which PRs run only when their inputs change, and the newest Docker's log format.
+  schedule:
+    - cron: '17 19 * * *'
+  # A manual run builds and publishes everything for its commit, to backfill a commit whose run failed.
+  workflow_dispatch:
+
+concurrency:
+  # Every main commit needs its images, so a run is never cancelled or replaced.
+  group: main-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# CI does not use debugger symbols or per-checkout incremental compilation.
+env:
+  # Main's own runs, like merge queue runs, receive write keys; a manual run elsewhere uses R2 read-only keys.
+  # Missing credentials select the GitHub-cache fallback.
+  KACHE_WRITER: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+  KACHE_S3_BUCKET: >-
+    ${{ ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
+        ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
+        vars.KACHE_S3_BUCKET || '' }}
+  KACHE_S3_REGION: ${{ vars.KACHE_S3_REGION || 'auto' }}
+  KACHE_S3_ENDPOINT: ${{ vars.KACHE_S3_ENDPOINT }}
+  KACHE_S3_ACCESS_KEY_ID: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID }}
+  KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
+  # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
+  KACHE_S3_WRITES: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  changes:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Select the after-merge checks from the pushed change
+        env:
+          # Empty on a manual run, which selects every after-merge check.
+          BEFORE: ${{ github.event.before }}
+          # cargo metadata --no-deps needs no compiler, so skip installing the pinned toolchain.
+          RUSTUP_TOOLCHAIN: stable
+        run: python3 scripts/ci.py after-merge "$BEFORE" "$GITHUB_SHA"
+
+  # The commit's PR and queue runs tested Cloud against a dev SDK; this builds release, smoke-tests the image and
+  # pushes ghcr.io/getployz/ployz-cloud:<sha>.
+  cloud:
+    if: github.event_name != 'schedule'
+    uses: ./.github/workflows/cloud.yml
+    with:
+      publish: true
+      image-only: true
+    permissions:
+      contents: read
+      actions: write
+      packages: write
+    secrets: inherit
+
+  uptime-image:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish the Railway image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/getployz/ployz-uptime:${{ github.sha }}
+        run: |
+          docker build --file dashboard/uptime/Dockerfile --tag "$IMAGE" .
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+
+  # The binaries the verify harness runs, so local runs download them. A failed run may upload none, so a commit's
+  # nearest build can be several commits back.
+  verify-binaries:
+    if: github.event_name != 'schedule'
+    defaults:
+      run:
+        working-directory: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ployz
+        run: python3 scripts/artifacts.py lookup ployz >> "$GITHUB_OUTPUT"
+      - id: ployzd
+        run: python3 scripts/artifacts.py lookup ployzd >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-rust
+        if: steps.ployz.outputs.run-id == '' || steps.ployzd.outputs.run-id == ''
+        with:
+          cache-key: verify-binaries
+      - name: Build what no earlier run uploaded
+        if: steps.ployz.outputs.run-id == '' || steps.ployzd.outputs.run-id == ''
+        run: >-
+          python3 scripts/artifacts.py binaries "$RUNNER_TEMP/binaries"
+          ${{ steps.ployz.outputs.run-id == '' && 'ployz' || '' }}
+          ${{ steps.ployzd.outputs.run-id == '' && 'ployzd' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: steps.ployz.outputs.run-id == ''
+        with:
+          name: ${{ steps.ployz.outputs.name }}
+          path: ${{ runner.temp }}/binaries/ployz
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.ployzd.outputs.run-id == ''
+        with:
+          name: ${{ steps.ployzd.outputs.name }}
+          path: ${{ runner.temp }}/binaries/ployzd
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}
+          if-no-files-found: error
+
+  # macOS minutes cost ten times Linux ones, and over two weeks this never failed on a PR without another check
+  # failing too, so it checks main rather than gate merges.
+  macos-cli:
+    defaults:
+      run:
+        working-directory: core
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'macos-cli')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: macos-cli
+      - run: cargo check --package ployz --all-targets --locked
+
+  # A PR changing release inputs runs these before it merges; a Cargo-only change leaves them to main.
+  release-contracts:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'release-contracts')
+    uses: ./.github/workflows/release-contracts.yml
+    permissions:
+      contents: read
+      actions: write
+    secrets: inherit
+
+  models:
+    if: github.event_name != 'push'
+    defaults:
+      run:
+        working-directory: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: models
+      - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
+        with:
+          tool: cargo-nextest@0.9.143
+      - run: cargo nextest run -p ployz-verify --all-features --locked --no-fail-fast
+
+  # Catches drift in the newest Docker release's local log format, which no PR changes.
+  docker-logs:
+    if: github.event_name != 'push'
+    defaults:
+      run:
+        working-directory: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: tests-daemon
+      - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
+        with:
+          tool: cargo-nextest@0.9.143
+      - name: Decode the latest Docker's local log files as docker logs prints them
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+        run: |
+          curl -fsSL https://get.docker.com | sudo sh >/dev/null
+          docker version --format 'Docker {{.Server.Version}}'
+          # Docker Hub refuses anonymous pulls at times, so pull through Google's mirror of it.
+          docker pull --quiet mirror.gcr.io/library/alpine:3.23.3 || docker pull --quiet alpine:3.23.3
+          docker image inspect alpine:3.23.3 >/dev/null 2>&1 || docker tag mirror.gcr.io/library/alpine:3.23.3 alpine:3.23.3
+          cargo nextest run --package ployzd --all-features --locked --run-ignored only -E 'test(observe::integration_tests::decoding_matches_docker_logs_byte_for_byte)'

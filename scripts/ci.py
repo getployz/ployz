@@ -9,9 +9,13 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-JOBS = {"contracts", "rust-lint", "rust-tests", "uptime", "minter", "macos-cli", "cloud", "release-contracts"}
+JOBS = {"contracts", "rust-lint", "rust-tests", "models", "uptime", "minter", "cloud", "release-contracts"}
 NORMAL = JOBS - {"release-contracts"}
 RUST = {"rust-lint", "rust-tests"}
+# Checks main's run makes after a commit lands: none of them can catch two PRs breaking each other.
+AFTER_MERGE = {"macos-cli", "release-contracts"}
+# What a change that could reach anything selects; select drops the macOS check, which main's run makes.
+EVERYTHING = NORMAL | {"macos-cli"}
 CONTRACT_SCRIPTS = {
     "check-layer3-runner.sh",
     "run-layer3-tests.sh", "test-cli-installer.sh", "test-daemon-lifecycle.sh",
@@ -21,22 +25,43 @@ CONTRACT_SCRIPTS = {
 }
 
 
-def select(paths, pull_request=False):
-    selected = select_normal(paths)
-    # Only release builds exercise the release profile, features, linker flags, and native dependencies on every target.
+def select(paths):
+    """The checks a PR or merge queue run gates on."""
+    selected = select_normal(paths) - {"macos-cli"}
+    if release_inputs_changed(paths):
+        selected.add("release-contracts")
+    return selected
+
+
+def after_merge(paths):
+    """What main's run checks once a commit lands. A Cargo-only change leaves the release builds to main: two
+    macOS builds cost a PR more than every other check together, and they almost never fail where the Linux
+    checks pass. The macOS check runs here too: macOS minutes cost ten times Linux ones, and over two weeks it
+    never failed on a PR without another check failing too."""
     cargo_changed = any(
         path.startswith("core/.cargo/") or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
         for path in paths
     )
-    # A Cargo-only PR leaves the release builds to its merge queue run: two macOS builds cost a PR more than
-    # every other check together, and they almost never fail where the Linux checks pass.
-    if release_inputs_changed(paths) or (cargo_changed and not pull_request):
+    selected = select_normal(paths) & {"macos-cli"}
+    if cargo_changed and not release_inputs_changed(paths):
         selected.add("release-contracts")
-    # The macOS check runs in the merge queue: macOS minutes cost ten times Linux ones, and over two weeks
-    # it never failed on a PR without another check failing too.
-    if pull_request:
-        selected.discard("macos-cli")
     return selected
+
+
+# Every source the Stateright models in ployz-verify call. A change elsewhere can't change what they check,
+# though it can stop them compiling, which rust-lint's workspace clippy catches.
+MODEL_INPUTS = (
+    "core/crates/ployz-verify/", "core/crates/ployz-decide/",
+    "core/crates/ployz/src/cloud/login", "core/crates/ployz/src/handlers/login", "core/crates/ployz/src/deploy",
+    "core/crates/ployz/src/failure", "core/crates/ployz/src/sdk/github_build", "core/crates/ployz/src/sdk/store_runner",
+    "core/crates/ployz/src/sdk/store_call",
+    "core/crates/ployz-core/src/domain/issuance", "core/crates/ployz-core/src/domain/certificate_policy",
+    "core/crates/ployz-core/src/machine_layout", "core/crates/ployz-core/src/host_config", "core/crates/ployz-core/src/config",
+    "core/crates/ployz-core/src/authority",
+    # Re-exported at the crate root: plan, admit_plain_mount and shrink_floor.
+    "core/crates/ployz-core/src/volume_copy.rs", "core/crates/ployz-core/src/volume_switch.rs",
+    "core/crates/ployz-core/src/volume_size.rs",
+)
 
 
 # Everything the Store group's tests compile or read: ployz-store and ployz-agent-tools, their path
@@ -50,7 +75,7 @@ STORE_INPUTS = (
 
 def store_postgres(paths, pull_request=False):
     """Whether rust-tests reruns the Store group's tests on Postgres; their result can't change otherwise."""
-    return not pull_request or select_normal(paths) == NORMAL or any(
+    return not pull_request or select_normal(paths) == EVERYTHING or any(
         path.startswith(STORE_INPUTS) or path.startswith("core/.cargo/") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
         for path in paths
     )
@@ -89,7 +114,7 @@ def select_normal(paths):
         if path.startswith("dashboard/scripts/verify/") and not path.endswith((".ts", ".tsx")):
             continue
         if path.startswith(".github/") or Path(path).name in {"Cargo.toml", "Cargo.lock"}:
-            return NORMAL.copy()
+            return EVERYTHING.copy()
         if path.startswith("dashboard/"):
             selected.add("cloud")
             # The uptime tests apply every migration and read the dashboard's incident fence.
@@ -97,18 +122,20 @@ def select_normal(paths):
                 selected.add("uptime")
         elif path.startswith("core/crates/"):
             if path.count("/") < 3:
-                return NORMAL.copy()
+                return EVERYTHING.copy()
             _, _, crate, relative = path.split("/", 3)
             selected |= RUST
             if crate == "ployz-core" and not relative.startswith("tests/"):
                 selected.add("uptime")
+            if path.startswith(MODEL_INPUTS):
+                selected.add("models")
             if crate == "ployzd":
                 continue
             selected.add("macos-cli")
             if crate == "ployz-testkit":
                 continue
             if crate not in sdk_and_config_wasm_crates():
-                return NORMAL.copy()
+                return EVERYTHING.copy()
             # The Cloud's parity tests read ployz-agent-tools' snapshots.
             if not relative.startswith("tests/") or crate == "ployz-sdk" or relative.startswith("tests/snapshots/"):
                 selected.add("cloud")
@@ -127,7 +154,7 @@ def select_normal(paths):
         elif path.startswith(("scripts/", "core/scripts/")) and Path(path).name in CONTRACT_SCRIPTS:
             continue
         elif not release_inputs_changed([path]):
-            return NORMAL.copy()
+            return EVERYTHING.copy()
     return selected
 
 
@@ -177,18 +204,29 @@ def check_result(needs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    selection = commands.add_parser("select")
-    selection.add_argument("base", nargs="?", default="")
-    selection.add_argument("head", nargs="?", default="HEAD")
+    for name in ["select", "after-merge"]:
+        command = commands.add_parser(name)
+        command.add_argument("base", nargs="?", default="")
+        command.add_argument("head", nargs="?", default="HEAD")
     commands.add_parser("ready")
     args = parser.parse_args()
-    if args.command == "select":
-        # A PR leaves its costliest checks to main, whose only run is the merge queue's (#3206).
+    if args.command == "after-merge":
+        # A push whose before is unknown (a new branch, or a force push) gets every after-merge check.
+        known = args.base and set(args.base) != {"0"}
+        selected = after_merge(changed_paths(args.base, args.head)) if known else AFTER_MERGE
+        output = json.dumps(sorted(selected))
+        print(output)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as file:
+                file.write(f"jobs={output}\n")
+    elif args.command == "select":
+        # The queue runs what a PR runs, on the PR merged with main and the entries ahead of it. Postgres
+        # reruns the Store suites there whatever changed.
         pull_request = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
         # A manual quick run covers every normal check, without release/cluster work.
         if args.base and set(args.base) != {"0"}:
             paths = changed_paths(args.base, args.head)
-            selected, postgres = select(paths, pull_request), store_postgres(paths, pull_request)
+            selected, postgres = select(paths), store_postgres(paths, pull_request)
         else:
             selected, postgres = NORMAL, True
         output = json.dumps(sorted(selected))
