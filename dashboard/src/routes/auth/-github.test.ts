@@ -21,7 +21,7 @@ const fakeAuth: AuthService = {
   signInGithub: signIn,
   resolveActor: () => Effect.die("unused"),
   isTrustedOrigin: () => Effect.die("unused"),
-  mcp: { protect: () => Effect.die("unused"), signed: () => Effect.die("unused"), consent: () => Effect.die("unused") },
+  mcp: null,
 };
 
 const runServiceFree = vi.mocked(runner.runAppEffect).getMockImplementation();

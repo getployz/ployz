@@ -7,8 +7,8 @@ An agent app that speaks MCP can use the Ployz tools straight from Ployz Cloud. 
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
-On a [Self-hosted Cloud](../self-hosting.md), use your own address instead of `https://ployz.dev`,
-such as `https://cloud.example.com/mcp`.
+On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
+`https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
 To give an agent the tools without a browser sign-in, use
 [`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as this computer's agent

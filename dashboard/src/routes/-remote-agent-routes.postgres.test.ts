@@ -5,11 +5,15 @@ import { runAsSelfHostedCloud } from "#/test/config-environment";
 runAsSelfHostedCloud();
 
 const CLOUD = "https://cloud.example.test";
-const savedAppUrl = process.env["APP_URL"];
-process.env["APP_URL"] = CLOUD;
+const ALIAS = "https://alias.example.test";
+const ENV = { APP_URL: CLOUD, BETTER_AUTH_TRUSTED_ORIGINS: ALIAS };
+const saved = Object.keys(ENV).map((name) => [name, process.env[name]] as const);
+Object.assign(process.env, ENV);
 afterAll(() => {
-  if (savedAppUrl === undefined) delete process.env["APP_URL"];
-  else process.env["APP_URL"] = savedAppUrl;
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
 const ISSUER = `${CLOUD}/api/auth`;
@@ -17,29 +21,32 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 // The app's own request handler, so each request goes through route dispatch the way the server sends it.
 const app = createStartHandler(defaultStreamHandler);
-const send = (path: string, init: RequestInit = {}) =>
-  app(new Request(`${CLOUD}${path}`, { ...init, headers: { accept: "application/json", ...init.headers } }));
+const send = (path: string, init: RequestInit = {}, host = CLOUD) =>
+  app(new Request(`${host}${path}`, { ...init, headers: { accept: "application/json", ...init.headers } }));
 
-it.each(["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"])(
-  "a Self-hosted Cloud names its own /mcp and authorization server at %s",
-  async (path) => {
-    const response = await send(path);
+const AT_EITHER_HOST = [CLOUD, ALIAS].flatMap((host) => [[host, "/mcp"], [host, ""]] as const);
+
+it.each(AT_EITHER_HOST)(
+  "a Self-hosted Cloud asked at %s names its own /mcp and authorization server at /.well-known/oauth-protected-resource%s",
+  async (host, suffix) => {
+    const response = await send(`/.well-known/oauth-protected-resource${suffix}`, {}, host);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ resource: `${CLOUD}/mcp`, authorization_servers: [ISSUER] });
   },
   30_000,
 );
 
-it.each(["/.well-known/oauth-authorization-server/api/auth", "/.well-known/oauth-authorization-server"])(
-  "a Self-hosted Cloud is its own authorization server at %s",
-  async (path) => {
-    const response = await send(path);
+it.each(AT_EITHER_HOST.map(([host, suffix]) => [host, suffix === "" ? "" : "/api/auth"] as const))(
+  "a Self-hosted Cloud asked at %s names every authorization server endpoint under its issuer at /.well-known/oauth-authorization-server%s",
+  async (host, suffix) => {
+    const response = await send(`/.well-known/oauth-authorization-server${suffix}`, {}, host);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       issuer: ISSUER,
       authorization_endpoint: `${ISSUER}/oauth2/authorize`,
       token_endpoint: `${ISSUER}/oauth2/token`,
       registration_endpoint: `${ISSUER}/oauth2/register`,
+      jwks_uri: `${ISSUER}/jwks`,
     });
   },
   30_000,

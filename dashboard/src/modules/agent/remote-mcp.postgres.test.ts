@@ -1264,6 +1264,44 @@ it.live("a self-hosted Cloud names its own address as the resource and issuer, a
     expect(yield* agent.call("environment_show", SHOP)).toMatchObject({ isError: false, body: { ok: true } });
   }).pipe(Effect.scoped), 30_000);
 
+for (const [field, url] of [["backchannel_logout_uri", "https://agent.example.com/logout"], ["jwks_uri", "https://agent.example.com/jwks"]] as const) {
+  it.live(`registering a client with a ${field} Cloud would fetch is refused`, () =>
+    Effect.gen(function* () {
+      const shop = yield* shopCloud({ selfHosted: true });
+      const registered = yield* authJson(shop, "/api/auth/oauth2/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "test agent", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], [field]: url,
+        }),
+      });
+      expect(registered).toMatchObject({ status: 400, body: { error: "invalid_client_metadata", error_description: `${field} isn't supported` } });
+      const clients = yield* shop.provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(oauthClient)));
+      expect(clients).toEqual([]);
+    }).pipe(Effect.scoped), 30_000);
+}
+
+it.live("a Cloud on a plain HTTP address still signs people in, and serves no remote agent routes", () =>
+  Effect.gen(function* () {
+    const internal = "http://cloud.internal";
+    const services = yield* storeTestCloudWith(AuthLive, { env: { APP_URL: internal } });
+    const run = Effect.runPromiseWith(services);
+    const signedUp = yield* Effect.promise(() => run(serveAuth(new Request(`${internal}/api/auth/sign-up/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bo@example.test", name: "bo", password: "correct-horse-battery-staple" }),
+    }))));
+    expect(signedUp.status).toBe(200);
+    const statuses = yield* Effect.promise(() => Promise.all([
+      run(serveRemoteMcp(new Request(`${internal}/mcp`, { method: "POST" }))),
+      run(serveMcpMetadata(new Request(`${internal}/.well-known/oauth-protected-resource/mcp`))),
+      run(serveMcpMetadata(new Request(`${internal}/.well-known/oauth-authorization-server`))),
+      run(serveAuth(new Request(`${internal}/api/auth/oauth2/register`, { method: "POST" }))),
+    ].map((response) => response.then((answered) => answered.status))));
+    expect(new Set(statuses)).toEqual(new Set([404]));
+  }).pipe(Effect.scoped), 30_000);
+
 it.live("a self-hosted Cloud doesn't serve ployz.dev's MCP Registry proof", () =>
   Effect.gen(function* () {
     const { run } = yield* cloudOf(false);

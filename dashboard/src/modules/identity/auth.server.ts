@@ -56,7 +56,7 @@ import { Polar } from "#/modules/billing/polar-provider.server";
 import { recordSignUp } from "#/modules/analytics/posthog.server";
 import { makePolarCore } from "#/modules/billing/polar-api";
 import { asString } from "#/lib/json";
-import { type ConsentChoice, MCP_SCOPES, mcpEndpoints, mcpPlugins, withConsentChoice } from "#/modules/agent/mcp-auth.server";
+import { type ConsentChoice, MCP_SCOPES, mcpEndpoints, mcpPlugins, mcpServable, withConsentChoice } from "#/modules/agent/mcp-auth.server";
 import { AppConfig } from "#/server/config.server";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { RequestScope } from "#/server/request-scope.server";
@@ -116,7 +116,7 @@ export interface AuthService {
   >;
   /** Whether sign-in trusts `origin`: the app's own, `BETTER_AUTH_TRUSTED_ORIGINS`, and localhost outside production. */
   readonly isTrustedOrigin: (origin: string) => Effect.Effect<boolean, AuthenticationUnavailable>;
-  readonly mcp: RemoteMcpAuth;
+  readonly mcp: RemoteMcpAuth | null;
 }
 
 type ProtectedHandler = Parameters<typeof createMcpProtectedRequestHandler>[1];
@@ -469,6 +469,7 @@ const makeAuth = Effect.gen(function* () {
     schema: { invitation: { additionalFields: { tokenHash: { type: "string", required: true, input: false } } } },
   });
   const hosted = config.polar.mode !== "self_hosted";
+  const servesMcp = mcpServable(config.app.url);
   const instance = betterAuth({
     secret: Redacted.value(config.auth.secret),
     baseURL: {
@@ -577,7 +578,7 @@ const makeAuth = Effect.gen(function* () {
         runHook(bindDeviceOrganization(userId, userCode, organizationId))),
       claimSignInContext,
       ...(polarPlugin === null ? [] : [polarPlugin]),
-      ...mcpPlugins(config.app.url, (consentId) => runHook(grantActs(consentId))),
+      ...(servesMcp ? mcpPlugins(config.app.url, (consentId) => runHook(grantActs(consentId))) : []),
       tanstackStartCookies(),
     ],
   });
@@ -587,31 +588,33 @@ const makeAuth = Effect.gen(function* () {
   });
   const replayStore = createDpopReplayStore(context.internalAdapter);
   const endpoints = mcpEndpoints(config.app.url);
-  const mcp: RemoteMcpAuth = {
-    protect: (request, handler) => Effect.tryPromise({
-      try: () => createMcpProtectedRequestHandler({
-        issuer: endpoints.issuer,
-        audience: endpoints.resource,
-        jwksUrl: endpoints.jwks,
-        requiredScopes: [MCP_SCOPES[0]],
-        dpop: { replayStore },
-      }, handler)(request),
-      catch: (cause) => new AuthenticationUnavailable({ cause }),
-    }),
-    signed: (oauthQuery) => Effect.tryPromise({
-      try: () => verifyOAuthQueryParams(oauthQuery, Redacted.value(config.auth.secret)),
-      catch: (cause) => new AuthenticationUnavailable({ cause }),
-    }),
-    consent: (headers, { oauthQuery, accept }, choice) => Effect.tryPromise({
-      try: () => isolated(() => withConsentChoice(choice, () => instance.api.oauth2Consent({
-        headers,
-        request: new Request(`${endpoints.issuer}/oauth2/consent`, { method: "POST", headers }),
-        asResponse: false,
-        body: { accept, oauth_query: oauthQuery },
-      }))),
-      catch: (cause) => new AuthenticationUnavailable({ cause }),
-    }),
-  };
+  const mcp: RemoteMcpAuth | null = servesMcp
+    ? {
+      protect: (request, handler) => Effect.tryPromise({
+        try: () => createMcpProtectedRequestHandler({
+          issuer: endpoints.issuer,
+          audience: endpoints.resource,
+          jwksUrl: endpoints.jwks,
+          requiredScopes: [MCP_SCOPES[0]],
+          dpop: { replayStore },
+        }, handler)(request),
+        catch: (cause) => new AuthenticationUnavailable({ cause }),
+      }),
+      signed: (oauthQuery) => Effect.tryPromise({
+        try: () => verifyOAuthQueryParams(oauthQuery, Redacted.value(config.auth.secret)),
+        catch: (cause) => new AuthenticationUnavailable({ cause }),
+      }),
+      consent: (headers, { oauthQuery, accept }, choice) => Effect.tryPromise({
+        try: () => isolated(() => withConsentChoice(choice, () => instance.api.oauth2Consent({
+          headers,
+          request: new Request(`${endpoints.issuer}/oauth2/consent`, { method: "POST", headers }),
+          asResponse: false,
+          body: { accept, oauth_query: oauthQuery },
+        }))),
+        catch: (cause) => new AuthenticationUnavailable({ cause }),
+      }),
+    }
+    : null;
 
   const lookUpSession = Effect.fn("Auth.getSession")(function* (signedIn: Headers) {
     const authSession = yield* Effect.tryPromise({
