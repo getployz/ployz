@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, ValueHint};
-use ployz_core::{Hint, Region, RpcErrorCode, ServiceName};
+use ployz_core::{Hint, Region, ReplicaRowSpec, RpcErrorCode, ServiceName};
 use ployz_store::{
     Admit, Cancel, Change, CiVerdict, ConfigStore, Deploy, DeployedNode, DeploymentId,
     DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, Edit, EnvironmentQuery,
@@ -1493,9 +1493,34 @@ struct Planned<'p> {
     /// replicas there waiting.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     waiting: BTreeMap<&'p ServiceName, Vec<&'p Region>>,
+    /// Each row of each Service set by rows, with how many Servers it matches; empty when
+    /// the Servers didn't list themselves.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    matches: BTreeMap<&'p ServiceName, Vec<RowMatch<'p>>>,
     /// Whether it also removes every other Service running in the Environment,
     /// which only the Servers can name.
     prunes: bool,
+}
+
+/// One row of a Service's replicas, with how many of the listed Servers it matches.
+#[derive(serde::Serialize)]
+struct RowMatch<'p> {
+    #[serde(flatten)]
+    row: &'p ReplicaRowSpec,
+    servers: usize,
+}
+
+/// Each of `rows` with how many of `machines` it matches.
+fn matched<'p>(rows: &'p [ReplicaRowSpec], machines: &[ployz_core::Machine]) -> Vec<RowMatch<'p>> {
+    rows.iter()
+        .map(|row| RowMatch {
+            row,
+            servers: machines
+                .iter()
+                .filter(|machine| row.admits(machine))
+                .count(),
+        })
+        .collect()
 }
 
 fn plan(
@@ -1516,9 +1541,11 @@ fn plan(
         .without("plan")
         .set("expect-version", plan.version.as_str())
         .line();
-    let placed = plan.regions.values().any(Option::is_some) || !plan.replicas.is_empty();
-    let (ingress, ingress_unchecked, regions) = match ingress_check(matches, placed) {
-        Ok((check, regions)) => (Some(check.repairs), check.unchecked, regions),
+    let placed = plan.regions.values().any(Option::is_some)
+        || !plan.replicas.is_empty()
+        || !plan.rows.is_empty();
+    let (ingress, ingress_unchecked, machines) = match ingress_check(matches, placed) {
+        Ok((check, machines)) => (Some(check.repairs), check.unchecked, machines),
         Err(Unchecked { cause, silent }) => {
             if let Some(silent) = silent {
                 ui::warn(cant_run(&silent));
@@ -1526,7 +1553,18 @@ fn plan(
             (None, vec![cause], None)
         }
     };
+    let regions = machines
+        .as_ref()
+        .map(|machines| machines.iter().map(Region::of).collect::<BTreeSet<_>>());
     let unplaced = |region: &Region| regions.as_ref().is_some_and(|seen| !seen.contains(region));
+    let row_matches: BTreeMap<_, _> = machines
+        .iter()
+        .flat_map(|machines| {
+            plan.rows
+                .iter()
+                .map(|(service, rows)| (service, matched(rows, machines)))
+        })
+        .collect();
     let waiting: BTreeMap<_, Vec<_>> = plan
         .replicas
         .iter()
@@ -1558,8 +1596,15 @@ fn plan(
                     })
                     .map(|(service, _)| *service),
             )
+            .chain(
+                row_matches
+                    .iter()
+                    .filter(|(_, rows)| rows.iter().all(|row| row.servers == 0))
+                    .map(|(service, _)| *service),
+            )
             .collect(),
         waiting,
+        matches: row_matches,
         prunes,
     };
     let followed = Next::new(&shown, Some(hint));
@@ -1594,6 +1639,20 @@ fn plan(
         for (service, empty) in &shown.waiting {
             if let Some(counts) = plan.replicas.get(*service) {
                 crate::ui::stream(format_args!("{}", waits(service, counts, empty)));
+            }
+        }
+        for (service, rows) in &plan.rows {
+            match shown.matches.get(service) {
+                Some(matched) => {
+                    for line in row_lines(service, matched) {
+                        crate::ui::stream(format_args!("{line}"));
+                    }
+                }
+                None => {
+                    for row in rows {
+                        crate::ui::stream(format_args!("{service} → {row} {}", row.count));
+                    }
+                }
             }
         }
         if prunes {
@@ -1657,6 +1716,27 @@ fn waits(
     )
 }
 
+/// The plan's line for each of a Service's rows, by how many Servers it matches:
+/// `web → eu · pool boat 3: on 2 Servers`, and when none does,
+/// `web → eu · pool boat 3: won't start (no matching Server)`, or `3 replicas wait` when
+/// another row runs.
+fn row_lines(service: &ServiceName, matched: &[RowMatch<'_>]) -> Vec<String> {
+    let none = matched.iter().all(|row| row.servers == 0);
+    matched
+        .iter()
+        .map(|RowMatch { row, servers }| {
+            let what = match (servers, row.count.get()) {
+                (0, _) if none => "won't start (no matching Server)".to_owned(),
+                (0, 1) => "1 replica waits (no matching Server)".to_owned(),
+                (0, count) => format!("{count} replicas wait (no matching Server)"),
+                (1, _) => "on 1 Server".to_owned(),
+                (servers, _) => format!("on {servers} Servers"),
+            };
+            format!("{service} → {row} {}: {what}", row.count)
+        })
+        .collect()
+}
+
 /// The plan's line for what only the Servers decide, as people read it. A plan
 /// that is `placed` already says where each Service runs.
 fn undecided(unresolved: &[Unresolved], placed: bool) -> Option<String> {
@@ -1697,12 +1777,18 @@ struct Unchecked {
     silent: Option<super::route::Silent>,
 }
 
-/// What the ingress step would do, read from the Servers; with `regions`, the regions
-/// they are in too, or `None` when they didn't list themselves.
+/// What the ingress step would do, read from the Servers; with `listed`, the Servers
+/// too, or `None` when they didn't list themselves.
 fn ingress_check(
     matches: &ArgMatches,
-    regions: bool,
-) -> Result<(crate::ingress::IngressCheck, Option<BTreeSet<Region>>), Unchecked> {
+    listed: bool,
+) -> Result<
+    (
+        crate::ingress::IngressCheck,
+        Option<Vec<ployz_core::Machine>>,
+    ),
+    Unchecked,
+> {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
@@ -1725,16 +1811,16 @@ fn ingress_check(
             let check = crate::ingress::planned_slots(&mut client)
                 .await
                 .map_err(|error| unchecked(crate::ingress::unchecked(&error, server, None)))?;
-            let regions = match regions {
+            let machines = match listed {
                 true => client.machines().await.ok().map(|machines| {
                     machines
-                        .iter()
-                        .map(|machine| Region::of(&machine.machine))
+                        .into_iter()
+                        .map(|machine| machine.machine)
                         .collect()
                 }),
                 false => None,
             };
-            Ok((check, regions))
+            Ok((check, machines))
         })
 }
 
@@ -2398,8 +2484,9 @@ fn service_outcome_lines(
 #[cfg(test)]
 mod tests {
     use super::{
-        Tone, open_events, provenance, prune_line, prune_skipped, service_outcome_lines, ships_all,
-        status_tone, status_word, step_lines, undecided, unserved_outcome_lines, untargeted_lines,
+        Tone, matched, open_events, provenance, prune_line, prune_skipped, row_lines,
+        service_outcome_lines, ships_all, status_tone, status_word, step_lines, undecided,
+        unserved_outcome_lines, untargeted_lines,
     };
     use ployz_core::{RpcErrorCode, ServiceName};
 
@@ -2521,6 +2608,56 @@ mod tests {
         assert_eq!(
             prune_line(&deployment(&["web"], false), Some(&refused)),
             None
+        );
+    }
+
+    /// A row no Server matches, such as one with a misspelt pool, shows before the deploy.
+    #[test]
+    fn the_plan_names_each_row_and_the_servers_it_matches() {
+        let server = |seed: u8, labels: serde_json::Value| ployz_core::Machine {
+            labels: serde_json::from_value(labels).unwrap(),
+            accepts_builds: true,
+            accepts_services: true,
+            accepts_ingress: true,
+            id: ployz_core::MachineId::parse(format!("{seed:032x}")).unwrap(),
+            name: ployz_core::MachineName::parse(format!("s{seed}")).unwrap(),
+            subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
+            public_key: ployz_core::WireGuardPublicKey([seed; 32]),
+            public_ip: None,
+            advertised_endpoints: Vec::new(),
+            runtime: Default::default(),
+            join_approval: None,
+            build_concurrency: None,
+        };
+        let servers = [
+            server(1, serde_json::json!({"region": "eu", "pool": "boat"})),
+            server(
+                2,
+                serde_json::json!({"region": "eu", "pool": "boat", "spot": "yes"}),
+            ),
+            server(3, serde_json::json!({"region": "eu", "pool": "boat"})),
+            server(4, serde_json::json!({"region": "us"})),
+        ];
+        let rows: Vec<ployz_core::ReplicaRowSpec> = serde_json::from_value(serde_json::json!([
+            {"region": "eu", "pool": "boat", "count": 3},
+            {"region": "eu", "pool": "boat", "without": ["spot"], "count": 1},
+            {"region": "us", "count": 2},
+            {"region": "eu", "pool": "bota", "count": 3},
+        ]))
+        .unwrap();
+        let web = ServiceName::parse("web").unwrap();
+        assert_eq!(
+            row_lines(&web, &matched(&rows, &servers)),
+            [
+                "web → eu · pool boat 3: on 3 Servers",
+                "web → eu · pool boat · without spot 1: on 2 Servers",
+                "web → us 2: on 1 Server",
+                "web → eu · pool bota 3: 3 replicas wait (no matching Server)",
+            ]
+        );
+        assert_eq!(
+            row_lines(&web, &matched(rows.get(3..).unwrap(), &servers)),
+            ["web → eu · pool bota 3: won't start (no matching Server)"]
         );
     }
 

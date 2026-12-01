@@ -9648,6 +9648,39 @@ fn a_plan_lists_the_counts_of_a_service_that_sets_them_by_region_changed_or_not(
     assert_eq!(counts(), json!({ "web": { "fsn": 2, "syd": 1 } }));
 }
 
+/// A row that names no region runs in the Environment's, so the plan says which.
+#[test]
+fn a_plan_lists_the_rows_of_a_service_that_sets_its_replicas_by_rows() {
+    let (store, who) = shop();
+    let rows = || {
+        let plan = store.read(&who, &PlanQuery::default()).unwrap();
+        serde_json::to_value(plan.rows).unwrap()
+    };
+    assert_eq!(rows(), json!({}));
+    let edit = Edit {
+        environment: EnvironmentRef::default(),
+        expect: None,
+        changes: vec![
+            Change::Set {
+                path: SettingPath::REGION,
+                value: json!("fsn"),
+            },
+            Change::Set {
+                path: SettingPath::parse("web.replicas").unwrap(),
+                value: json!([{ "pool": "boat", "count": 3 }, { "region": "syd", "count": 1 }]),
+            },
+        ],
+    };
+    store.write(&who, &edit).unwrap();
+    assert_eq!(
+        rows(),
+        json!({ "web": [
+            { "region": "fsn", "pool": "boat", "count": 3 },
+            { "region": "syd", "count": 1 },
+        ] })
+    );
+}
+
 #[test]
 fn a_plan_names_the_region_a_service_runs_in_once_it_leaves_its_counts_by_region() {
     let (store, who) = shop();
