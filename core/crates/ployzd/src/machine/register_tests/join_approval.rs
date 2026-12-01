@@ -283,7 +283,10 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
     };
     let spent = approve(&wrong).await.unwrap();
     entry.register(request.clone()).await.unwrap();
-    std::fs::remove_file(directory.join("join-approvals.json")).unwrap();
+    rusqlite::Connection::open(directory.join("consumption.db"))
+        .unwrap()
+        .execute("DELETE FROM join_drafts", [])
+        .unwrap();
 
     let replayed = entry.register(request.clone()).await.unwrap();
 
@@ -398,11 +401,9 @@ async fn an_expired_join_still_raises_the_persisted_clock_floor() {
             .await,
         Err(LocalMachineError::JoinRefused(AuthorityRefusal::Expired))
     ));
-    let log: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(directory.join("restart-approvals.json")).unwrap())
-            .unwrap();
-    let floor: Timestamp =
-        serde_json::from_value(log.get("expiry_time_floor").unwrap().clone()).unwrap();
+    let floor = crate::machine::local_machine::ConsumptionLog::new(&directory)
+        .observed_now(Timestamp::from_millis(0).unwrap())
+        .unwrap();
     assert!(floor.as_millis() >= before.as_millis());
     server.abort();
     drop(entry);
@@ -603,14 +604,9 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     drop(entry);
-    std::fs::write(
-        directory.join("restart-approvals.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "expiry_time_floor": Timestamp::now().plus(18 * 60 * 1000),
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    crate::machine::local_machine::ConsumptionLog::new(&directory)
+        .observed_now(Timestamp::now().plus(18 * 60 * 1000))
+        .unwrap();
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
     let entry = LocalMachine::new(owner).with_cluster(Some((
         replicated.clone(),
@@ -1151,7 +1147,7 @@ async fn a_mesh_caller_is_never_full_on_an_enforced_v1_daemon() {
 }
 
 #[tokio::test]
-async fn pending_join_flood_is_bounded_and_keeps_existing_proposals() {
+async fn every_join_of_a_large_wave_waits_for_approval() {
     let (entry, _, _, directory, server) = participating().await;
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     for _ in 0..130 {
@@ -1162,7 +1158,7 @@ async fn pending_join_flood_is_bounded_and_keeps_existing_proposals() {
                 .is_err()
         );
     }
-    assert_eq!(entry.pending_joins().await.unwrap().joins.len(), 128);
+    assert_eq!(entry.pending_joins().await.unwrap().joins.len(), 130);
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
@@ -1529,11 +1525,9 @@ async fn a_joiner_refuses_an_approval_its_kept_clock_has_passed() {
     let store = LocalMachineStore::open(join_dir.path()).unwrap();
     let (_, registration) = approved_registration(&entry, &store, &signer).await;
     let later = Timestamp::now().plus(24 * 60 * 60 * 1000);
-    std::fs::write(
-        join_dir.path().join("restart-approvals.json"),
-        serde_json::to_vec(&serde_json::json!({ "expiry_time_floor": later })).unwrap(),
-    )
-    .unwrap();
+    crate::machine::local_machine::ConsumptionLog::new(join_dir.path())
+        .observed_now(later)
+        .unwrap();
     let joiner = LocalMachine::new(RecordOwner::spawn(store).unwrap());
 
     assert!(matches!(

@@ -236,22 +236,30 @@ impl LocalMachine {
         // nothing and still answers.
         let machine = registration.assigned_machine.clone();
         let body = stored.approval.open().map_err(Error::JoinRefused)?;
-        if let Err(refused) = self.verify_join(&stored.approval, &body.machine, body.network) {
-            let published = replicated
-                .machine(machine.id.as_str())
-                .await?
-                .is_some_and(|row| row.public_key == machine.public_key);
-            if !published {
-                return Err(refused);
+        let verified_at = match self.verify_join(&stored.approval, &body.machine, body.network) {
+            Ok((_, at)) => Some(at),
+            Err(refused) => {
+                let published = replicated
+                    .machine(machine.id.as_str())
+                    .await?
+                    .is_some_and(|row| row.public_key == machine.public_key);
+                if !published {
+                    return Err(refused);
+                }
+                None
             }
-        } else {
+        };
+        self.approvals.settle_join(
+            machine.id,
+            verified_at.unwrap_or_else(ployz_core::authority::Timestamp::now),
+        )?;
+        if verified_at.is_some() {
             publication.register(machine.clone()).await?;
             if replicated.machine(machine.id.as_str()).await?.is_none() {
                 self.refuse_removed(machine.id, None).await?;
                 return Err(Error::MemberRemoved(machine.id));
             }
         }
-        self.settle_join(machine.id)?;
         if let Some(key) = key {
             let record = self.record();
             let set = ployz_core::JoinRestrictionSet {
