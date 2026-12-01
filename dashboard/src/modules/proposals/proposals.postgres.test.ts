@@ -773,7 +773,7 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     const { provided, agent } = yield* shop();
     const retry: ConfigCommand = { command: "admit", admit: "retry", id: ASKED, deployment: DEPLOYMENT };
     const review = { approval: "v1:digest", effects: [], diff: { version: "v1", environment: { id: ENVIRONMENT, project: "shop", name: "production" } } };
-    const asker = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null } } } satisfies CliCall["caller"];
+    const asker = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null }, made: "agent" } } satisfies CliCall["caller"];
     const linked = yield* provided(proposeStoreWrite(asker, retry, { code: "approval_required", message: "A human must approve this redeploy first.", details: review }));
     const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
     const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
@@ -786,7 +786,7 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
 it.live("the CLI follows a Deploy's proposal only through the credential that asked, and reads only its status", () =>
   Effect.gen(function* () {
     const { cluster, provided, agent } = yield* deployable();
-    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null } } };
+    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null }, made: "agent" } };
     const id = linkedId(yield* cluster(linkDeploy(asker, admitDeploy(production, ASKED))));
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
     expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
