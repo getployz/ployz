@@ -10,20 +10,28 @@ use clap::{ArgMatches, Command};
 use futures_util::future::join_all;
 use ployz_agent_tools as tools;
 use ployz_agent_tools::{
-    Ask, CommandRun, INSTRUCTIONS, Place, State, Step, StoreAt, ToolResult, Write,
+    Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, Standing, State, Step, StoreAt, ToolResult, Write,
 };
 use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
+use reqwest::Method;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Icon, Implementation,
-    InitializeRequestParams, InitializeResult, JsonObject, ListToolsResult, PaginatedRequestParams,
-    RequestId, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelledNotification,
+    CancelledNotificationParam, ContentBlock, ElicitRequest, ElicitRequestParams, ElicitResult,
+    ElicitationAction, Icon, Implementation, InitializeRequestParams, InitializeResult,
+    InputRequest, InputRequiredResult, InputResponses, JsonObject, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, RequestId, RequestStateCodec, SealOptions,
+    ServerCapabilities, ServerConfig, ServerRequest, Tool, ToolAnnotations,
 };
-use rmcp::service::{RequestContext, RxJsonRpcMessage, TxJsonRpcMessage};
+use rmcp::service::{
+    ElicitationMode, PeerRequestOptions, RequestContext, RxJsonRpcMessage, TxJsonRpcMessage,
+};
 use rmcp::transport::Transport;
 use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::Instant;
@@ -368,6 +376,7 @@ struct Server {
     rereading: tokio::sync::Mutex<()>,
     /// Reports each call to Cloud; off until `serve` turns it on.
     report: agent_call::mcp::Reporter,
+    seal: RequestStateCodec,
 }
 
 #[derive(Default)]
@@ -436,6 +445,7 @@ impl Server {
             unread: Mutex::new(BTreeSet::new()),
             rereading: tokio::sync::Mutex::new(()),
             report: agent_call::mcp::Reporter::off(),
+            seal: RequestStateCodec::new_unchecked(sealing_key()),
         }
     }
 
@@ -760,6 +770,18 @@ impl Server {
             Ok(backend) => backend,
             Err(text) => return Ok(refused(text).into()),
         };
+        let opens = Opens::of(context);
+        if let (Opens::OnRetry, Backend::Cloud(cloud), Some(state)) =
+            (&opens, &backend, &request.request_state)
+            && let Ok(waiting) = self
+                .seal
+                .open_json_with::<Waiting>(state, &state_binding(&cloud.credential, tool, &input))
+        {
+            let declined = declined(request.input_responses.as_ref());
+            return Ok(self
+                .answer_retry(&waiting, declined, &cloud.credential, tool, &input)
+                .await);
+        }
         let place = match (self.place)(backend.at()) {
             Ok(place) => place,
             Err(error) => return Ok(refused(error.to_string()).into()),
@@ -782,7 +804,204 @@ impl Server {
         {
             self.forget(tool, context).await;
         }
-        Ok(rendered(result).into())
+        let (ToolResult::Held(held), Backend::Cloud(cloud)) = (&result, &backend) else {
+            return Ok(rendered(result).into());
+        };
+        let HeldOn::Proposal { proposal_id, url } = &held.on else {
+            return Ok(rendered(result).into());
+        };
+        let Ok(page) = url::Url::parse(url) else {
+            return Ok(rendered(result).into());
+        };
+        let waiting = Waiting {
+            proposal_id: proposal_id.clone(),
+            url: url.clone(),
+        };
+        match opens {
+            Opens::Never => Ok(rendered(result).into()),
+            Opens::OnRetry => Ok(self.ask(&waiting, &cloud.credential, tool, &input, result)),
+            Opens::Inline => {
+                let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
+                    meta: None,
+                    message: approve(tool),
+                    url: page.into(),
+                    elicitation_id: proposal_id.clone(),
+                });
+                let options = PeerRequestOptions::with_timeout(
+                    until.saturating_duration_since(Instant::now()),
+                );
+                let sent = context
+                    .peer
+                    .send_cancellable_request(ServerRequest::ElicitRequest(page), options)
+                    .await;
+                if let Ok(handle) = sent {
+                    let (id, peer) = (handle.id.clone(), handle.peer.clone());
+                    tokio::select! {
+                        biased;
+                        _ = handle.await_response() => {}
+                        () = context.ct.cancelled() => {
+                            let _ = peer.send_notification(cancelled(id).into()).await;
+                            return Err(McpError::internal_error("the call was cancelled", None));
+                        }
+                    }
+                }
+                Ok(
+                    match raced(context, until, standing(&cloud.credential, proposal_id)).await? {
+                        Raced::Ran(Some(standing)) => {
+                            rendered(ToolResult::held_at(proposal_id, url, Some(&standing)))
+                        }
+                        Raced::Ran(None) | Raced::Overdue => rendered(result),
+                    }
+                    .into(),
+                )
+            }
+        }
+    }
+
+    fn ask(
+        &self,
+        waiting: &Waiting,
+        credential: &Credential,
+        tool: &str,
+        input: &Value,
+        fallback: ToolResult,
+    ) -> CallToolResponse {
+        let bound = state_binding(credential, tool, input);
+        let sealed = self.seal.seal_json_with(
+            waiting,
+            &SealOptions::new().associated_data(&bound).ttl(STATE_TTL),
+        );
+        let Ok(state) = sealed else {
+            return rendered(fallback).into();
+        };
+        let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
+            meta: None,
+            message: approve(tool),
+            url: waiting.url.clone(),
+            elicitation_id: waiting.proposal_id.clone(),
+        });
+        let asks = [(APPROVE.to_owned(), InputRequest::Elicitation(page))];
+        InputRequiredResult::new(Some(asks.into()), Some(state)).into()
+    }
+
+    async fn answer_retry(
+        &self,
+        waiting: &Waiting,
+        declined: bool,
+        credential: &Credential,
+        tool: &str,
+        input: &Value,
+    ) -> CallToolResponse {
+        let standing = standing(credential, &waiting.proposal_id).await;
+        let answer = ToolResult::held_at(&waiting.proposal_id, &waiting.url, standing.as_ref());
+        match standing {
+            Some(Standing::Presented) if !declined => {
+                self.ask(waiting, credential, tool, input, answer)
+            }
+            _ => rendered(answer).into(),
+        }
+    }
+}
+
+const APPROVE: &str = "approve";
+
+const STATE_TTL: Duration = Duration::from_secs(10 * 60);
+
+enum Opens {
+    OnRetry,
+    Inline,
+    Never,
+}
+
+impl Opens {
+    fn of(context: &RequestContext<RoleServer>) -> Self {
+        let retries = context
+            .protocol_version()
+            .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
+        let url = context
+            .client_capabilities()
+            .and_then(|capabilities| capabilities.elicitation)
+            .is_some_and(|elicitation| elicitation.url.is_some());
+        if retries {
+            return if url { Self::OnRetry } else { Self::Never };
+        }
+        if context
+            .peer
+            .peer_info()
+            .is_some_and(|hello| hello.protocol_version == ProtocolVersion::V_2025_11_25)
+            && context
+                .peer
+                .supported_elicitation_modes()
+                .contains(&ElicitationMode::Url)
+        {
+            Self::Inline
+        } else {
+            Self::Never
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Waiting {
+    proposal_id: String,
+    url: String,
+}
+
+fn state_binding(credential: &Credential, tool: &str, input: &Value) -> Vec<u8> {
+    let digest = hex::encode(Sha256::digest(input.to_string()));
+    json!([credential.cloud(), credential.bearer(), tool, digest])
+        .to_string()
+        .into_bytes()
+}
+
+fn sealing_key() -> [u8; RequestStateCodec::MIN_KEY_LENGTH] {
+    let mut key = [0; RequestStateCodec::MIN_KEY_LENGTH];
+    getrandom::fill(&mut key).expect("the OS hands out random bytes");
+    key
+}
+
+fn declined(responses: Option<&InputResponses>) -> bool {
+    responses
+        .and_then(|responses| responses.get(APPROVE))
+        .and_then(|response| serde_json::from_value::<ElicitResult>(response.clone()).ok())
+        .is_some_and(|answer| answer.action != ElicitationAction::Accept)
+}
+
+fn cancelled(id: RequestId) -> CancelledNotification {
+    CancelledNotification::new(CancelledNotificationParam::new(
+        Some(id),
+        Some("the call was cancelled".to_owned()),
+    ))
+}
+
+fn approve(tool: &str) -> String {
+    format!("Approve {tool} in Ployz Cloud. Nothing runs until you do.")
+}
+
+/// Where Proposal `proposal_id` stands, as one read of Cloud answers it; `None` when Cloud
+/// didn't say.
+async fn standing(credential: &Credential, proposal_id: &str) -> Option<Standing> {
+    #[derive(Deserialize)]
+    struct Read {
+        proposal: Proposal,
+    }
+    #[derive(Deserialize)]
+    struct Proposal {
+        status: String,
+        reason: Option<String>,
+    }
+    uuid::Uuid::parse_str(proposal_id).ok()?;
+    let path = format!("proposals/{proposal_id}");
+    let read: Read = cloud::account::refusable(credential, Method::GET, &path, None)
+        .await
+        .ok()?;
+    match read.proposal.status.as_str() {
+        "presented" => Some(Standing::Presented),
+        "approved" => Some(Standing::Approved),
+        "denied" => Some(Standing::Denied {
+            reason: read.proposal.reason,
+        }),
+        _ => None,
     }
 }
 
