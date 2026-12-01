@@ -181,7 +181,7 @@ async fn catch_up_beside_doors(joiner_takes_ingress: bool, third: Option<Third>)
 
 // Catches an older-style catch-up placing Caddy on a Server without the ingress role
 // because a peer runs one.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_joiner_without_the_role_gets_no_ingress_proxy() {
     let caught_up = catch_up_beside_doors(false, None).await;
 
@@ -192,7 +192,7 @@ async fn a_joiner_without_the_role_gets_no_ingress_proxy() {
 
 // Catches a joiner with the role asking twice, once per door identity, or deriving its
 // holder from a proxy other than the one the Cluster runs.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_joiner_with_the_role_sets_its_public_door_once() {
     let caught_up = catch_up_beside_doors(true, None).await;
 

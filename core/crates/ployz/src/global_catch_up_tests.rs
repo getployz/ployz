@@ -618,9 +618,88 @@ async fn interruption_stops_before_the_next_global_and_reports_it_unresolved() {
     .unwrap_err();
 
     assert!(error.cause.is_interrupted());
-    assert_eq!(error.unresolved, [QualifiedService::system_tailscale()]);
-    assert_eq!(client.door_calls.len(), 1);
-    assert!(client.private_access_calls.is_empty());
+    assert_eq!(error.unresolved, [QualifiedService::system_ingress()]);
+    assert_eq!(client.private_access_calls.len(), 1);
+    assert!(client.door_calls.is_empty());
+}
+
+// Catches a Server showing its Ingress Proxy before its router, which lets a later
+// joiner plan from that answer and never start its own router.
+#[tokio::test(start_paused = true)]
+async fn the_router_is_placed_before_the_ingress_proxy() {
+    let joiner = machine('1', "joiner");
+    let founder = machine('f', "founder");
+    let mut client = fake(
+        &joiner,
+        vec![
+            ingress_on(&founder),
+            router_service(&founder, &Ciphertext::from_bytes(vec![5; 48])),
+        ],
+    );
+    let mut creating = Vec::new();
+    catch_up_globals(
+        &mut client,
+        &joiner,
+        &tokio_util::sync::CancellationToken::new(),
+        |fact| {
+            if let CatchUpFact::Creating(identity) = fact {
+                creating.push(identity);
+            }
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        creating,
+        [
+            QualifiedService::system_tailscale(),
+            QualifiedService::system_ingress()
+        ]
+    );
+}
+
+// Catches a joiner that must open the declared Tunnel Door planning from a Server whose
+// Caddy runs without its Tunnel Connector, so the joiner has no tunnel token.
+#[test]
+fn an_ingress_server_without_its_tunnel_connector_does_not_vouch_for_a_tunnel() {
+    let joiner = machine('1', "joiner");
+    let founder = machine('f', "founder");
+    let tunnel = global_service(
+        QualifiedService::system_tunnel(),
+        'b',
+        Placement::default(),
+        running_on(&founder, 'b'),
+    );
+    let answers = |founder_runs: Vec<ServiceObservation>| ployz_core::PartialResult {
+        successes: vec![
+            ployz_core::MachineSuccess {
+                machine_id: joiner.id,
+                value: Vec::new(),
+            },
+            ployz_core::MachineSuccess {
+                machine_id: founder.id,
+                value: flatten(&founder_runs),
+            },
+        ],
+        failures: Vec::new(),
+        omissions: Vec::new(),
+    };
+    let servers = [joiner.clone(), founder.clone()];
+    let declared = ployz_core::IngressDoors::both();
+
+    assert!(!planned(
+        &answers(vec![ingress_on(&founder)]),
+        &servers,
+        &joiner.id,
+        Some(&declared),
+    ));
+    assert!(planned(
+        &answers(vec![ingress_on(&founder), tunnel]),
+        &servers,
+        &joiner.id,
+        Some(&declared),
+    ));
 }
 
 struct FakeCatchUpClient {

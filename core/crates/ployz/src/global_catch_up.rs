@@ -12,9 +12,10 @@
 
 use ployz_core::error_chain;
 use ployz_core::{
-    Ciphertext, ContainerObservation, EnvironmentValues, IngressDoors, IngressDoorsSet,
-    LiveServices, Machine, MachineId, PartialResult, PrivateAccessSet, QualifiedService, RpcError,
-    ServiceId, ServiceObservation, SetIngressDoorsRequest, SetPrivateAccessRequest,
+    Ciphertext, ContainerObservation, EnvironmentValues, IngressDoor, IngressDoors,
+    IngressDoorsSet, LiveServices, Machine, MachineId, PartialResult, PrivateAccessSet,
+    QualifiedService, RpcError, ServiceId, ServiceObservation, SetIngressDoorsRequest,
+    SetPrivateAccessRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -98,7 +99,7 @@ impl CatchUpClient for Client {
                 &machines,
                 EnvironmentValues::Included,
                 crate::connect::target_read_timeout(),
-                |live| planned(&live.containers, &servers, joiner),
+                |live| planned(&live.containers, &servers, joiner, declared.as_ref()),
             )
             .await
             .map_err(Failure::from)?;
@@ -201,6 +202,12 @@ fn sources(
     let doors_run = services
         .iter()
         .any(|service| service.identity.is_ingress_door() && !service.containers.is_empty());
+    if let Some(sealed) = crate::private_access::cluster_sealed_key(services) {
+        sources.push(Source {
+            identity: QualifiedService::system_tailscale(),
+            work: CatchUpWork::PrivateAccess(sealed),
+        });
+    }
     if doors_run || takes_ingress {
         sources.push(Source {
             identity: QualifiedService::system_ingress(),
@@ -208,12 +215,6 @@ fn sources(
                 crate::ingress::proxy_service(services),
                 crate::ingress::cluster_doors(declared, services),
             ),
-        });
-    }
-    if let Some(sealed) = crate::private_access::cluster_sealed_key(services) {
-        sources.push(Source {
-            identity: QualifiedService::system_tailscale(),
-            work: CatchUpWork::PrivateAccess(sealed),
         });
     }
     (sources, legacy)
@@ -252,6 +253,7 @@ fn planned(
     containers: &PartialResult<Vec<ContainerObservation>, RpcError>,
     servers: &[Machine],
     joiner: &MachineId,
+    declared: Option<&IngressDoors>,
 ) -> bool {
     if missing(containers, servers, joiner).is_some() {
         return false;
@@ -265,21 +267,32 @@ fn planned(
     }
     let ingress_taken = others.iter().any(|server| server.accepts_ingress);
     let can_vouch = |server: &Machine| server.accepts_ingress || !ingress_taken;
-    let vouching_global = if ingress_taken {
-        QualifiedService::system_ingress()
+    let joiner_opens_tunnel = servers
+        .iter()
+        .any(|server| server.id == *joiner && server.accepts_ingress)
+        && declared.is_some_and(|doors| doors.has(IngressDoor::Tunnel));
+    let vouching_globals = if !ingress_taken {
+        vec![QualifiedService::system_tailscale()]
+    } else if joiner_opens_tunnel {
+        vec![
+            QualifiedService::system_ingress(),
+            QualifiedService::system_tunnel(),
+        ]
     } else {
-        QualifiedService::system_tailscale()
+        vec![QualifiedService::system_ingress()]
     };
-    let runs_vouching_global = |running: &[ContainerObservation]| {
-        running
-            .iter()
-            .any(|container| container.identity() == vouching_global)
+    let runs_vouching_globals = |running: &[ContainerObservation]| {
+        vouching_globals.iter().all(|global| {
+            running
+                .iter()
+                .any(|container| container.identity() == *global)
+        })
     };
     containers.successes.iter().any(|success| {
         others
             .iter()
             .any(|server| server.id == success.machine_id && can_vouch(server))
-            && runs_vouching_global(&success.value)
+            && runs_vouching_globals(&success.value)
     })
 }
 
