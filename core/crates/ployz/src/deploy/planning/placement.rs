@@ -112,25 +112,28 @@ impl PlacementReservations {
                 .into_keys()
                 .collect(),
             ranked_last: BTreeMap::new(),
-            hosts: hosts(snapshot, namespace),
+            hosts: hosts(&snapshot.services_in(namespace)),
             shared: BTreeMap::new(),
         }
     }
 }
 
-pub(crate) fn hosts(
-    snapshot: &super::DeploySnapshot,
-    namespace: &Namespace,
+pub(crate) fn hosts<'c>(
+    services: impl IntoIterator<Item = &'c ServiceObservation>,
 ) -> BTreeMap<ServiceName, BTreeSet<MachineId>> {
     let mut hosts = BTreeMap::<ServiceName, BTreeSet<MachineId>>::new();
-    for container in snapshot.containers.iter().filter(|container| {
-        container.kind == ployz_core::ContainerKind::ServiceContainer
-            && container.namespace == *namespace
-    }) {
+    for service in services {
         hosts
-            .entry(container.resolved_spec.name.clone())
+            .entry(service.identity.name.clone())
             .or_default()
-            .insert(container.machine_id);
+            .extend(
+                service
+                    .containers
+                    .iter()
+                    .map(ServiceContainer::as_observation)
+                    .filter(|copy| super::super::is_active_runtime(&copy.runtime))
+                    .map(|copy| copy.machine_id),
+            );
     }
     hosts
 }

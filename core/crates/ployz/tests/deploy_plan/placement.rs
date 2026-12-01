@@ -5203,3 +5203,34 @@ fn a_replacement_leaves_an_avoided_server_while_a_region_waits() {
     assert_eq!(copies_of(&preview, "api"), [machine_id('2')]);
     assert_eq!(preview.waiting.len(), 1, "{:?}", preview.waiting);
 }
+
+#[test]
+fn avoiding_a_service_ignores_its_stopped_copies() {
+    let web = steered(
+        replicated("web", 2),
+        serde_json::json!({"avoid": {"services": ["db"]}}),
+    );
+    let db = replicated("db", 1);
+    let exited =
+        ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+            runtime: ContainerRuntimeObservation::Exited { code: 0 },
+            ..container('a', '1', &db, &service_id('d')).into_parts()
+        })
+        .unwrap();
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "n1"), machine('2', "n2")],
+        containers: vec![exited],
+        ..Default::default()
+    };
+    for seed in 0..8 {
+        let options = PlanOptions {
+            placement_seed: seed,
+            ..runner_options()
+        };
+        let preview = plan_deploy([&web], &snapshot, options).unwrap();
+        let mut started = copies_of(&preview, "web");
+        started.sort();
+        assert_eq!(started, [machine_id('1'), machine_id('2')], "seed {seed}");
+        assert!(shares(&preview).is_empty(), "seed {seed}");
+    }
+}

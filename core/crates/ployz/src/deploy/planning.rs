@@ -2419,7 +2419,7 @@ pub(crate) fn place_one(
     let steer = placement::Steer::of(
         requested,
         machines.iter().map(|machine| &machine.machine),
-        &placement::hosts(snapshot, namespace),
+        &placement::hosts(&snapshot.services_in(namespace)),
     );
     if machines
         .iter()
