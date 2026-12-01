@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { Act, Answer, Ask, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
-import { agentResume, agentStart, CATALOG, finish, GATED, PLACED, untilWrite } from "#/modules/agent/agent-tools";
+import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
 import { approvalAsks } from "#/modules/config-store/store-asks";
@@ -223,7 +223,7 @@ const heard = (result: ToolResult): ToolOutcome => {
 
 /** A catalog tool whose input takes a Project: it acts in an Environment, defaulting to the place when a call names none. */
 const ScopedTool = Schema.Struct({ name: Schema.String, input_schema: Schema.Struct({ properties: Schema.Struct({ project: Schema.Struct({}) }) }) });
-const SCOPED = new Set(PLACED.filter(Schema.is(ScopedTool)).map((tool) => tool.name));
+const SCOPED = new Set(COMPILED_TOOLS.filter(Schema.is(ScopedTool)).map((tool) => tool.name));
 const namesProject = Schema.is(Schema.Struct({ project: Schema.String }));
 
 const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: JsonValue): { place: Place } | { refusal: ToolOutcome } => {
