@@ -325,6 +325,9 @@ fn moves(preview: &DeployPreview, runtime: &ServiceName, state: &State) -> Optio
 /// What a Service's waiting regions hold back, with why: the replicas that do not run,
 /// and the ones that run what they ran before the Deploy.
 pub(super) fn waiting_detail(waiting: &ployz_core::WaitingReplicas) -> String {
+    if !waiting.rows.is_empty() {
+        return crate::ui::escaped(&waiting.error.message);
+    }
     format!(
         "{}, {}",
         held_back(waiting.waiting(), waiting.outdated()),

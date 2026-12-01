@@ -841,6 +841,12 @@ fn hide_cleared_values(spec: &mut Value) {
             .map(|counts| counts.keys().cloned().map(Value::String).collect());
         *regions = Value::Array(names.unwrap_or_default());
     }
+    let rows = spec.get_mut("rows").and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten() {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("count");
+        }
+    }
 }
 
 /// Leave out of `fields` the mounts at `shown`, which have lines of their own, and each

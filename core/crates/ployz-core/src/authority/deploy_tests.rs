@@ -485,6 +485,43 @@ fn a_spec_that_reads_host_data_keeps_where_it_runs_signed() {
     }
 }
 
+#[test]
+fn a_spec_that_reads_host_data_keeps_its_rows_signed() {
+    let rows = |pool: &str, count: u32| {
+        set(
+            set(
+                placed(requested_json(), "a"),
+                &["regions"],
+                json!({"fsn": count}),
+            ),
+            &["rows"],
+            json!([{"region": "fsn", "pool": pool, "count": count}]),
+        )
+    };
+    assert!(
+        verify_from(rows("boat", 2), rows("boat", 5)).is_ok(),
+        "a row's count moves freely"
+    );
+    let unpooled = set(
+        rows("boat", 2),
+        &["rows"],
+        json!([{"region": "fsn", "count": 2}]),
+    );
+    for (what, changed) in [
+        ("another pool", rows("spot", 2)),
+        ("no pool", unpooled),
+        ("no rows", set(rows("boat", 2), &["rows"], json!([]))),
+    ] {
+        assert_eq!(
+            verify_from(rows("boat", 2), changed).unwrap_err(),
+            AuthorityRefusal::Mismatch {
+                field: MismatchField::Payload
+            },
+            "{what}"
+        );
+    }
+}
+
 /// `spec` placed on the `zone` label, in the `fsn` region.
 fn placed(spec: Value, zone: &str) -> Value {
     set(

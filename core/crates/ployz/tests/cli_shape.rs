@@ -884,7 +884,7 @@ fn server_ls_lists_an_organization_without_servers_as_empty() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout.unwrap(),
-        "SERVER\tREGION\tMEMBERSHIP\tSTORAGE\tDISK\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
+        "SERVER\tREGION\tPOOL\tMEMBERSHIP\tSTORAGE\tDISK\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
     );
     assert!(stderr.contains("No Servers yet."), "{stderr}");
 }
@@ -1750,6 +1750,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "PlanError::VolumeOutsideRegion.volume",
+        "a name from the Store or the authored config, parsed as its kind",
+    ),
+    (
+        "PlanError::VolumeOutsideRows.volume",
         "a name from the Store or the authored config, parsed as its kind",
     ),
     (

@@ -47,6 +47,7 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
         container,
         placement,
         regions,
+        rows,
         ports,
         mount_graph,
         pre_deploy,
@@ -143,6 +144,13 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
                 .collect()
         } else {
             BTreeMap::new()
+        },
+        rows: if host_data {
+            rows.iter()
+                .map(|row| row.with_count(NonZeroU32::MIN))
+                .collect()
+        } else {
+            Vec::new()
         },
         ports: ports.clone(),
         mount_graph: mount_graph.with_bounds_cleared(),

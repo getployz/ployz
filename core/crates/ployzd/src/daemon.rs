@@ -372,6 +372,11 @@ impl Daemon {
             disk_sync,
             shutdown.clone(),
         ));
+        let (memory_available, memory_availables) = tokio::sync::watch::channel(None);
+        tokio::spawn(crate::host_facts::read_memory_available(
+            memory_available,
+            shutdown.clone(),
+        ));
         let publisher = run_machine_publisher(
             link.as_ref().map(ClusterLink::observed),
             local.clone(),
@@ -386,6 +391,7 @@ impl Daemon {
                     ContainerRuntime::storage_reading,
                 ),
                 disk_syncs,
+                memory_availables,
             ),
             shutdown.clone(),
         );

@@ -27,6 +27,7 @@ mod storage;
 mod volumes;
 
 use candidates::{Candidates, Exclusion};
+pub(crate) use placement::match_copies_to_rows;
 use placement::{
     CapacityAdmission, GlobalPlacement, Landing, PlacementReservations, PlacementState,
     ReplicatedPlacement, ReplicatedReservation, Shortfall, Spread, TrialStep, plan_global,
@@ -1475,6 +1476,7 @@ fn assemble_plan(
                 | PlanError::RegionUnmatched { .. }
                 | PlanError::VolumeInSeveralRegions { .. }
                 | PlanError::VolumeOutsideRegion { .. }
+                | PlanError::VolumeOutsideRows { .. }
                 | PlanError::VolumesApart { .. }
                 | PlanError::VolumeSharedAcrossRegions { .. }),
             ) if blocks_unmountable => {
@@ -2073,7 +2075,7 @@ fn plan_one_service<'snapshot>(
     options: &PlanOptions,
 ) -> Result<(Vec<DeployOperation>, Option<WaitingReplicas>), PlanError> {
     refuse_volume_in_several_regions(requested)?;
-    budget.volumes.refuse_kept_apart(requested)?;
+    budget.volumes.refuse_volume_conflicts(requested)?;
     let mut spread = Spread::of(requested, snapshot, options);
     let (mut machines, away) = spread_machines(&spread, namespace, snapshot, options)?;
     spread.wait_for(&away);
@@ -2138,13 +2140,38 @@ fn plan_one_service<'snapshot>(
     let short = PlanError::RegionUnmatched {
         regions: away
             .into_iter()
-            .filter(|away| regions.contains_key(&away.region))
+            .filter_map(|mut away| {
+                let key = (
+                    away.region.clone(),
+                    away.row.as_ref().map(|row| row.row.clone()),
+                );
+                let wait = regions.get(&key)?;
+                if let Some(row) = &mut away.row {
+                    row.waiting = wait.waiting;
+                }
+                Some(away)
+            })
             .collect(),
     };
-    let waiting = (!regions.is_empty()).then(|| WaitingReplicas {
-        service: requested.name.clone(),
-        regions,
-        error: short.clone().into_rpc_error(),
+    let waiting = (!regions.is_empty()).then(|| {
+        let mut by_region = BTreeMap::<Region, ployz_core::RegionWait>::new();
+        let mut rows = Vec::new();
+        for ((region, row), wait) in &regions {
+            let sum = by_region.entry(region.clone()).or_default();
+            sum.waiting += wait.waiting;
+            sum.outdated += wait.outdated;
+            rows.extend(row.clone().map(|row| (row, *wait)));
+        }
+        rows.sort_by_key(|(row, _)| requested.rows.iter().position(|authored| authored == row));
+        WaitingReplicas {
+            service: requested.name.clone(),
+            regions: by_region,
+            rows: rows
+                .into_iter()
+                .map(|(row, wait)| ployz_core::RowWait { row, wait })
+                .collect(),
+            error: short.clone().into_rpc_error(),
+        }
     });
     match waiting {
         Some(_) if !starts && operations.is_empty() => Err(short),
@@ -2269,7 +2296,16 @@ fn spread_machines<'snapshot>(
     let mut unmatched = Vec::new();
     for share in spread.regions() {
         match eligible_machines(&share.spec, namespace, snapshot, options) {
-            Ok(eligible) => machines.extend(eligible),
+            Ok(eligible) => {
+                for machine in eligible {
+                    if !machines
+                        .iter()
+                        .any(|kept: &&MachineObservation| kept.machine.id == machine.machine.id)
+                    {
+                        machines.push(machine);
+                    }
+                }
+            }
             Err(PlanError::RegionUnmatched { regions }) => unmatched.extend(regions),
             Err(error) => return Err(error),
         }
@@ -2435,21 +2471,13 @@ pub(crate) fn destinations<'snapshot>(
     }
 }
 
-/// Whether `region` waits for a Server: none there can run `requested` now, so a Deploy
-/// leaves the region's replicas as they are.
-pub(crate) fn region_waits(
-    requested: &RequestedServiceSpec,
-    region: &Region,
+pub(crate) fn share_waits(
+    held: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
 ) -> bool {
     matches!(
-        eligible_machines(
-            &requested.held_to(region),
-            namespace,
-            snapshot,
-            &PlanOptions::default()
-        ),
+        eligible_machines(held, namespace, snapshot, &PlanOptions::default()),
         Err(PlanError::RegionUnmatched { .. })
     )
 }
@@ -2530,12 +2558,34 @@ fn placement_error(spec: &RequestedServiceSpec, candidates: &Candidates<'_>) -> 
     if candidates.is_empty() {
         return PlanError::no_eligible_machines(vec![EliminatingConstraint::NoMachines]);
     }
-    if let Some(region) = region(spec)
-        && let Some(servers) = candidates.away_in(&region)
-    {
-        return PlanError::RegionUnmatched {
-            regions: vec![RegionAway { region, servers }],
-        };
+    if let [row] = spec.rows.as_slice() {
+        if let Some(servers) = candidates.away_in(|machine| row.admits(machine)) {
+            return PlanError::RegionUnmatched {
+                regions: vec![RegionAway {
+                    region: row.region.clone(),
+                    row: Some(super::RowAway {
+                        row: row.clone(),
+                        waiting: row.count.get(),
+                    }),
+                    servers,
+                }],
+            };
+        }
+    } else if let Some(region) = region(spec) {
+        let pooled_out =
+            matches!(spec.mode, ServiceMode::Replicated { .. }) && spec.rows.is_empty();
+        if let Some(servers) = candidates.away_in(|machine| {
+            Region::of(machine) == region
+                && !(pooled_out && ployz_core::Pool::of(machine).is_some())
+        }) {
+            return PlanError::RegionUnmatched {
+                regions: vec![RegionAway {
+                    region,
+                    row: None,
+                    servers,
+                }],
+            };
+        }
     }
     if candidates.matches_none() {
         return PlanError::no_eligible_machines(vec![EliminatingConstraint::UnknownPlacement {

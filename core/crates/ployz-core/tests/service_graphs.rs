@@ -283,6 +283,7 @@ fn requested_with_graphs(
         },
         placement: Default::default(),
         regions: BTreeMap::new(),
+        rows: Vec::new(),
         ports: Vec::new(),
         mount_graph: ployz_core::ServiceMountGraph::parse(
             ServiceVolumeGraph::parse(volumes, mounts).unwrap(),

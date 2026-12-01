@@ -677,6 +677,11 @@ ployz server set web-1 --label-add region=fsn
 
 `ployz server ls` shows each server's region in its **REGION** column, `-` for a server with none.
 
+To keep a server for the services that ask for it, put it in a pool with
+`ployz server set web-1 --pool boat`, and `--pool ''` takes it out. Only replica rows that name the
+pool place replicas there (see [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers)),
+and the list shows it in its **POOL** column.
+
 Cloud can't set or clear a label other than `region`, and the
 [Ployz agent](../account/agent-sidebar.md) can't set a region yet.
 

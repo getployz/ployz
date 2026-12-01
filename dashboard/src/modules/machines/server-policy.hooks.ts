@@ -5,6 +5,7 @@ import { toErrorMessage } from "#/lib/error-message";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { type BuildConcurrencyChange, policyChangeObserved, type ServerPolicyChange } from "./server-policy";
 import { requestServerPolicyChangeServerFn } from "./server-policy.functions";
+import { POOL_LABEL } from "#/modules/runtime/runtime-row-projection";
 
 export const OPERATE_REFUSED = refusalFor("servers:operate", "change how a server runs");
 
@@ -18,7 +19,8 @@ const POLICY_APPLY_TIMEOUT_MS = 60_000;
  */
 export function useServerPolicy(machine: RuntimeMachineRecord, organizationSlug: string, what: string) {
   const [pending, setPending] = useState<ServerPolicyChange | null>(null);
-  const settled = pending !== null && policyChangeObserved(machine, pending);
+  const pool = machine.labels[POOL_LABEL] ?? null;
+  const settled = pending !== null && policyChangeObserved({ ...machine, pool }, pending);
 
   useEffect(() => {
     if (settled) setPending(null);
@@ -51,6 +53,8 @@ export function useServerPolicy(machine: RuntimeMachineRecord, organizationSlug:
     concurrency,
     region: pending?.region !== undefined ? pending.region : machine.region,
     regionQueued: pending?.region !== undefined,
+    pool: pending?.pool !== undefined ? pending.pool : pool,
+    poolQueued: pending?.pool !== undefined,
     // The Server reports what it enforces; while automatic, that is the automatic value.
     automatic: machine.buildConcurrency === null ? machine.effectiveBuildConcurrency : null,
     request,

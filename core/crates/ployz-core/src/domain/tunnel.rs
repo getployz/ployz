@@ -109,6 +109,7 @@ pub fn tunnel_origin_service_spec(image: &str) -> RequestedServiceSpec {
         container,
         placement: Default::default(),
         regions: BTreeMap::new(),
+        rows: Vec::new(),
         ports: Vec::new(),
         mount_graph: ServiceMountGraph::parse(
             read_only_bind(
@@ -164,6 +165,7 @@ pub fn tunnel_service_spec(image: &str, sealed_token: &Ciphertext) -> RequestedS
         container,
         placement: Default::default(),
         regions: BTreeMap::new(),
+        rows: Vec::new(),
         ports: Vec::new(),
         mount_graph: ServiceMountGraph::parse(
             read_only_bind(

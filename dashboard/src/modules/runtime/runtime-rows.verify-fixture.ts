@@ -5,23 +5,46 @@ import { applyBrowserOps, rowOpsForBrowser } from "#/modules/runtime/runtime-row
 import type { RuntimeRow } from "#/modules/runtime/runtime.collection";
 import { containerFixture, machineFixture, machineRowFixture, resolvedServiceSpecFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 
-const machine = (id: string, name: string, membership: string, daemonVersion: string, capabilities: string[], region?: string) =>
+const machine = (id: string, name: string, membership: string, daemonVersion: string, capabilities: string[], region?: string, labels: Record<string, string> = {}) =>
   machineRowFixture({
     membership,
     machine: machineFixture(id, name, {
-      labels: region === undefined ? {} : { region },
+      labels: region === undefined ? labels : { region, ...labels },
       runtime: { ...machineFixture(id, name).runtime, daemon_version: daemonVersion, capabilities },
     }),
   });
 
-const NAMESPACE = "shop-production";
-
 /** Named like the metrics fixture's Services, so each row on a Server page reads that Service's canned history. */
-const service = (name: string, machineIds: readonly string[]): ServiceObservation["containers"] =>
+const service = (name: string, machineIds: readonly string[], namespace = "shop-production"): ServiceObservation["containers"] =>
   machineIds.map((machineId, index) => {
     const container = containerFixture(machineId, `${name}-${index + 1}`);
-    return { ...container, namespace: NAMESPACE, resolved_spec: { ...container.resolved_spec, name, service_id: resolvedServiceSpecFixture().service_id } };
+    return { ...container, namespace, resolved_spec: { ...container.resolved_spec, name, service_id: resolvedServiceSpecFixture().service_id } };
   });
+
+const project = (ops: RowOp[]): RuntimeRow[] => {
+  const rows = new Map<string, RuntimeRow>();
+  applyBrowserOps(rows, rowOpsForBrowser(ops, () => ({ effective_build_concurrency: {}, joined_at: {} })));
+  return [...rows.values()];
+};
+
+const BOATS = ["b0a70000000000000000000000000001", "b0a70000000000000000000000000002", "b0a70000000000000000000000000003"];
+
+export const verifyKinRuntimeRows = (): RuntimeRow[] => {
+  const live = [requirements.liveLogs.capability];
+  const ops: RowOp[] = [
+    machine(NORMAL, "np1-vm-1", "up", "0.3.0", live, "eu"),
+    machine(ONES, "np1-vm-2", "up", "0.3.0", live, "eu"),
+    machine(TWOS, "np1-vm-3", "up", "0.3.0", live, "eu"),
+    machine(FOURS, "db-1", "up", "0.3.0", live, "eu", { disk: "nvme" }),
+    ...BOATS.map((id, index) => machine(id, `boat-${index + 1}`, "up", "0.3.0", live, "eu", { pool: "boat", ...(index === 2 && { spot: "true" }) })),
+  ].map((row) => ({ op: "put", kind: "machine", row }));
+  for (const container of [
+    ...service("kin-web", [ONES, TWOS], "kin-production"),
+    ...service("kin-queue", [NORMAL, TWOS], "kin-production"),
+    ...service("postsell-mysql", [NORMAL], "kin-production"),
+  ]) ops.push({ op: "put", kind: "container", row: container });
+  return project(ops);
+};
 
 /** The browser rows `FAKE_SERVERS` shows: four Servers, one down and one on an older Ployz, and six Services. */
 export const verifyRuntimeRows = (): RuntimeRow[] => {
@@ -39,7 +62,6 @@ export const verifyRuntimeRows = (): RuntimeRow[] => {
     ...service("web", [NORMAL, ONES]),
     ...service("worker", [NORMAL]),
   ]) ops.push({ op: "put", kind: "container", row: container });
-  const rows = new Map<string, RuntimeRow>();
-  applyBrowserOps(rows, rowOpsForBrowser(ops, () => ({ effective_build_concurrency: {}, joined_at: {} })));
-  return [...rows.values()];
+  return project(ops);
 };
+
