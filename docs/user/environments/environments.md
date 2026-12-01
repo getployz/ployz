@@ -164,9 +164,9 @@ A merge into a Protected environment's deploy branch still deploys. To control w
 [GitHub branch protection](../deploy/github.md#protected-environments).
 
 Only an owner or admin can make a CI key for a Protected environment. A member who tries
-sees "production is Protected; only an owner or admin can make a CI key for it." The key
-deploys and syncs there without waiting for another admin, and cancels a deploy someone else
-started. A CI key can't destroy, so a deploy that would remove something is refused, even
+sees "production is Protected; only an owner or admin can make a CI key for it." Its deploys
+there wait for an owner or admin to approve them, even when an owner made the key. It syncs
+there without waiting, and cancels a deploy someone else started. A CI key can't destroy, so a deploy that would remove something is refused, even
 when an admin already saved the removal. The refusal names what it would remove and who can run it:
 `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`
 A redeploy that destroys nothing, such as `ployz deployment redeploy` of a deploy that only changed

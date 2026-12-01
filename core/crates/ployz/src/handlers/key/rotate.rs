@@ -231,7 +231,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
     };
     if gaps.is_complete() {
         forget_pending(&pending)?;
-        runtime.block_on(super::revoke_ci_tokens(leaf, code))?;
+        runtime.block_on(super::revoke_ci_tokens(leaf, code));
     }
     ui::finish_fanout("rotated", &rotated, &gaps, || {
         ui::stream(format_args!("Rotated key {code} to {}.", rotated.new));

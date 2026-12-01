@@ -77,7 +77,7 @@ pub(crate) enum LoginError {
     #[error("sign-in is waiting for approval at {url}")]
     AwaitingApproval { url: String },
     #[error(
-        "Cloud refused PLOYZ_KEY: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted. A CI key made before 0.4 acts only with a sign-in, so make a new one with ployz key add --ci"
+        "Cloud refused PLOYZ_KEY: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted. A CI key made before 0.4 acts only with a sign-in, so make a new one with ployz key add --ci --env ENV"
     )]
     TokenRefused,
     #[error(

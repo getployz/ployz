@@ -101,7 +101,7 @@ there. It can't take anything off your servers: a deploy that removes a service,
 domain, or `ployz env shutdown`, needs a person. So does a deploy that
 [prunes](../deploy/deployments.md) a service running in the environment that the environment
 doesn't hold. Use `ployz deploy --no-prune` to keep it. Tokens made before CI keys keep the
-preset they were made with, **Full as you** or **Read only**, until they expire or you revoke them.
+preset they were made with until they expire or you revoke them.
 
 Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. Only an owner or
 admin can make one for a Protected environment. See

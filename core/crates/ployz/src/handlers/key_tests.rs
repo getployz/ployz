@@ -344,11 +344,17 @@ fn a_rotation_redeploys_what_the_old_key_shipped_while_it_ran_before_retiring_it
 }
 
 #[test]
-fn a_long_ci_key_name_still_fits_cloud_and_keeps_its_code() {
+fn a_ci_key_name_cloud_would_trim_or_overflow_keeps_its_code() {
     let code =
         ployz_core::authority::SigningPublicKey::from(crate::device::key::public(&[7; 32])).code();
-    let name = KeyName::parse(&"a".repeat(64)).unwrap();
-    let cloud = super::ci_token_name(code, Some(&name));
-    assert!(cloud.chars().count() <= 64, "{cloud}");
-    assert!(super::ci_token_of(&cloud, code), "{cloud}");
+    for name in [
+        "a".repeat(64),
+        "😀".repeat(26),
+        format!("{}x", " ".repeat(60)),
+    ] {
+        let cloud = super::ci_token_name(code, Some(&KeyName::parse(&name).unwrap()));
+        assert!(cloud.encode_utf16().count() <= 64, "{cloud}");
+        assert_eq!(cloud, cloud.trim(), "{cloud}");
+        assert!(super::ci_token_of(&cloud, code), "{cloud}");
+    }
 }

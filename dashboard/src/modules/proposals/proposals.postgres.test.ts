@@ -625,7 +625,9 @@ it.live("a CI key's Deploy to a Protected Environment waits on someone who can p
     yield* protect;
     const asOwner = (grant: TokenGrant) => ({ ...owner, via: "cli", credential: { kind: "token", id: "ci-production", grant, made: "cli" } } satisfies Caller);
     expect(yield* cluster(linkDeploy(asOwner(FULL_GRANT), admitDeploy(production, ASKED)))).toBeNull();
-    linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), admitDeploy(production, ASKED))));
+    // As `deploy --image` sends it, with the versions the key signed.
+    const signed = { ...admitDeploy(production, ASKED), versions: [{ statement: { body: JSON.stringify({ service: "web" }), signatures: [] } }] };
+    linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), signed)));
   }));
 
 // Catches a protected member's signed rule riding their proposal, so a protector's yes to the Deploy turns on every push.
