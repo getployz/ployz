@@ -8,7 +8,7 @@ import type { RoleGate } from "#/modules/organization/members.queries";
 import { POOL_LABEL } from "#/modules/runtime/runtime-row-projection";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 
-const GENERAL = "general";
+const NO_POOL = "(none)";
 const NEW_POOL = "new pool";
 const POOL_NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
@@ -47,17 +47,17 @@ export function ServerPoolRow({ machine, machines, organizationSlug, gate }: {
           onCancel={stop}
           onBlur={() => { if (draft === "") stop(); }} />
       ) : (
-        <Select disabled={!gate.allowed} value={policy.pool ?? GENERAL} onValueChange={(next) => {
+        <Select disabled={!gate.allowed} value={policy.pool ?? NO_POOL} onValueChange={(next) => {
           if (next === null) return;
           if (next === NEW_POOL) setNaming(true);
-          else pick(next === GENERAL ? null : next);
+          else pick(next === NO_POOL ? null : next);
         }}>
           <SelectTrigger aria-label="Pool" title={gate.reason}>
             <SelectValue>{policy.pool ?? "None"}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              <SelectItem value={GENERAL} label="None">None</SelectItem>
+              <SelectItem value={NO_POOL} label="None">None</SelectItem>
               {pools.map((pool) => <SelectItem key={pool} value={pool} label={pool}>{pool}</SelectItem>)}
               <SelectSeparator />
               <SelectItem value={NEW_POOL} label="New pool…">New pool…</SelectItem>
