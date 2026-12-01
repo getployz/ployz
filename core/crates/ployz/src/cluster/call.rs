@@ -391,11 +391,9 @@ impl Client {
             };
             // The entry's router made this failure, so the channel to the entry works.
             let entry_answered = error.routed_by_entry();
-            // A call that outlived its deadline, or whose Machine stopped making progress,
-            // reached a live Machine: a resend would only queue behind it.
-            let timed_out = error.timed_out();
+            let never_resend = error.timed_out();
             let error = keep_target_reply(&mut reply, error);
-            if timed_out || error.retry() != Retry::Now {
+            if never_resend || error.retry() != Retry::Now {
                 return Err(keep_lost_call(lost, error));
             }
             let Some(delay) = delays.next() else {

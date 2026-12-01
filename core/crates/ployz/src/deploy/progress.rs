@@ -223,7 +223,6 @@ impl Progress {
         self.emit();
     }
 
-    /// Show what the Server last reported doing for the call a Running row waits on.
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
             Some(OperationRow {

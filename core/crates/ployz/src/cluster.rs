@@ -466,7 +466,7 @@ impl Client {
             .as_ref()
             .unwrap_or(self)
             .session
-            .unary(path, payload, target)
+            .answered_once(path, payload, target)
             .await
     }
 
@@ -1135,7 +1135,6 @@ impl Client {
     /// Converge one Container on `machine_id` to `want` on route `R`: ensure.v1, or the
     /// pinned route, which runs exactly the image ID its Container names and which a daemon
     /// from before it refuses by name. `carry` says what the request carries beside `want`.
-    /// It waits as long as the Machine reports progress.
     pub async fn ensure<R>(
         &self,
         machine_id: &MachineId,

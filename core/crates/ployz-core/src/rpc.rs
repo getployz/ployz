@@ -308,10 +308,8 @@ macro_rules! define_request_body {
                 }
             }
 
-            /// The gRPC path a request answered once is dispatched on, a progress row's
-            /// included; `None` for a streaming command.
             #[must_use]
-            pub fn unary_path(&self) -> Option<&'static str> {
+            pub fn answered_once_path(&self) -> Option<&'static str> {
                 match self {
                     $(Self::$unary_variant(_) => Some(<op::$unary_variant as Rpc>::PATH),)+
                     $(Self::$progress_variant(_) => Some(<op::$progress_variant as Rpc>::PATH),)+

@@ -58,9 +58,8 @@ pub(crate) const UNARY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(4),
 ];
 
-/// How long a targeted call waits for its Machine: for an answer on a unary row, and
-/// between frames on a progress row, where each frame starts the window again.
 pub(crate) const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 
 /// How long a targeted read waits before the target counts as silent.
 pub(crate) fn target_read_timeout() -> Duration {
@@ -1608,7 +1607,6 @@ impl ConnectError {
         matches!(self, Self::Rpc(error) if error.budget_expired)
     }
 
-    /// A progress row's target sent no progress for the idle window: hung or gone.
     pub(crate) fn stalled(&self) -> bool {
         matches!(self, Self::Rpc(error) if error.stalled)
     }
@@ -1712,7 +1710,6 @@ pub struct TransportError {
     routed: Option<Routed>,
     /// The client's own deadline for the whole call elapsed.
     budget_expired: bool,
-    /// The target sent no progress on a progress row for the client's idle window.
     stalled: bool,
     /// The status carried details, which ployzd attaches and tonic or a proxy never does.
     detailed: bool,
@@ -1788,8 +1785,6 @@ impl TransportError {
         }
     }
 
-    /// A call on a progress row whose target sent nothing for the client's idle window:
-    /// its deadline ran out, so it is never sent again.
     pub(crate) fn stalled() -> Self {
         Self {
             stalled: true,
@@ -1797,8 +1792,6 @@ impl TransportError {
         }
     }
 
-    /// A progress row's stream that broke or ended before its answer, after the call went
-    /// out: the target may have done it, as after any lost reply.
     pub(crate) fn cut_off(status: tonic::Status) -> Self {
         let mut error = Self::from(status);
         if !error.answered() {

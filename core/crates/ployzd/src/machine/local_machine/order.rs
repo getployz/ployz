@@ -16,9 +16,7 @@ pub(crate) struct Claims {
     members: Arc<Mutex<()>>,
     stops: Arc<Semaphore>,
     services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
-    /// The calls waiting for the create lock, so a queued create can say how many go first.
     pub(crate) creates_line: Arc<crate::progress::Line>,
-    /// Ticks as served calls' work on this Machine moves.
     pub(crate) pulse: crate::progress::Pulse,
     pub(crate) liveness: crate::progress::Liveness,
 }

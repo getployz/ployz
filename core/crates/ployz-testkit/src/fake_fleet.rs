@@ -1669,9 +1669,6 @@ fn frame_stream(frames: Vec<OpaquePayload>, hold: bool) -> FrameStream {
     ReceiverStream::new(receiver)
 }
 
-/// Builds the service impl from the catalog: every unary RPC, and every progress row
-/// answered with no progress, forwards to [`FleetService::unary`], every server stream to [`FleetService::stream`],
-/// every bidirectional stream to [`FleetService::bare`].
 macro_rules! fleet_service {
     (
         package $package:literal

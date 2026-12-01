@@ -33,7 +33,6 @@ use tracing::Instrument as _;
 
 use super::{Checked, Error, LocalMachine};
 
-/// The file a progress row's liveness check writes and syncs, beside the disk timing's.
 const PROGRESS_SYNC_PROBE: &str = "progress-sync-probe";
 
 /// This Machine inside work admitted to run, which no one else can build: `finish_*` hands
@@ -314,8 +313,6 @@ impl LocalMachine {
         .await?
     }
 
-    /// What a progress row's stream reports against: this Machine's pulse, and whether
-    /// its dockerd and disk still answer.
     pub(crate) fn progress(&self) -> (crate::progress::Pulse, crate::progress::Probe) {
         use futures_util::FutureExt as _;
         let local = self.clone();

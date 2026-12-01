@@ -88,8 +88,6 @@ impl BroughtIn {
     }
 }
 
-/// An unanswered ask re-reads the copy: the owner may have written In after its
-/// progress stopped reaching this client.
 pub(crate) async fn bring_in<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,

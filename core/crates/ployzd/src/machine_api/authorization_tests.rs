@@ -894,7 +894,6 @@ async fn unary_at(
     Answer::of(answer_on(&mut grpc, call, path).await)
 }
 
-/// The answer to `call` on `path`, past the frames a progress row sends before it.
 async fn answer_on(
     grpc: &mut tonic::client::Grpc<tonic::transport::Channel>,
     call: Request<OpaquePayload>,

@@ -1,12 +1,3 @@
-//! The frames a progress row's server stream carries before its one answer.
-//!
-//! A Machine sends a [`ServerWork`] frame only when the call's work moved: its own
-//! state changed, Docker answered something for it, or, while one Docker or disk
-//! request it waits on is still out, Docker answered a ping and a synced write
-//! finished. A call queued behind other work on the Machine passes that work's frames
-//! on. A caller that hears nothing for its idle window knows the work stopped, not
-//! that it is slow.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -71,8 +62,6 @@ pub enum ProgressFrame {
     Answer(RpcResponse),
 }
 
-/// A progress frame's wire shape. The answer is the bare response, so a stream that
-/// carries no progress reads exactly as a unary answer does.
 #[derive(Serialize, Deserialize)]
 struct WireProgress {
     progress: ServerWork,

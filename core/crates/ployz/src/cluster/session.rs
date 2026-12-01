@@ -298,9 +298,7 @@ impl Session {
         tokio_stream::StreamExt::take_while(input, move |_| refused.check().is_ok())
     }
 
-    /// One RPC answered once on `path` over this Session's own channel, answered by the
-    /// daemon's own error when it sent one. A progress row waits while its frames come.
-    pub(super) async fn unary(
+    pub(super) async fn answered_once(
         &self,
         path: &'static str,
         payload: OpaquePayload,
@@ -331,12 +329,12 @@ impl Session {
         Ok(response)
     }
 
-    /// [`Self::unary`] for an RPC of the catalog, sent to the entry itself.
+    /// [`Self::answered_once`] for an RPC of the catalog, sent to the entry itself.
     pub(super) async fn call_once<T: Rpc>(
         &self,
         payload: OpaquePayload,
     ) -> Result<T::Response, ConnectError> {
-        self.unary(T::PATH, payload, None)
+        self.answered_once(T::PATH, payload, None)
             .await?
             .decode::<T>()
             .map_err(ConnectError::Codec)

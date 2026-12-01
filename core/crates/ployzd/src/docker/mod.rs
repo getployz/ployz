@@ -116,7 +116,6 @@ pub struct LocalDocker {
 }
 
 impl LocalDocker {
-    /// Whether dockerd answers a ping.
     pub(crate) async fn ping(&self) -> bool {
         self.client.ping().await.is_ok()
     }

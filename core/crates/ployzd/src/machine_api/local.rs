@@ -273,12 +273,8 @@ impl MachineService {
 /// What a unary handler answers.
 type Answer = Result<Response<OpaquePayload>, Status>;
 
-/// What a progress row's handler answers: its stream, or the refusal that opens none.
 type Progressed = Result<Response<ProgressStream>, Status>;
 
-/// `work`, served on a progress row against `local`. The whole call counts as one busy
-/// step, so while it is not waiting for a claim it moves as long as this Machine's
-/// dockerd and disk still answer, beside the steps it reports itself.
 fn served(
     local: &LocalMachine,
     work: impl std::future::Future<Output = Answer> + Send + 'static,

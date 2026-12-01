@@ -1,26 +1,3 @@
-//! Progress of one call on a progress row: the [`ServerWork`] frames its stream carries
-//! before the answer, so a caller can wait as long as the work moves and give up once
-//! it stops.
-//!
-//! The handler serves the call's work through [`serve`], which hands the work a [`Work`]
-//! in a task-local, so every step under it reports without carrying a parameter. Work
-//! spawned from it takes the handle along through [`carried`]. Outside a served call
-//! every report is a no-op, so the boot pass and tests that call [`LocalMachine`]
-//! directly are unchanged.
-//!
-//! Only these count as the work moving, and each sends at most one frame a second:
-//! - its own state moved: [`phase`] (admitted, a claim taken, created, started) or
-//!   [`moved`] (Docker answered something for it: a pull event, a finished request, a
-//!   health inspect);
-//! - while a step marked [`busy`] waits on one opaque Docker or disk request, Docker
-//!   answered a ping and a synced write finished, both within [`PROBE_WITHIN`];
-//! - while it waits for a claim ([`queued`]), other work on this Machine moved.
-//!
-//! A timer alone is never progress: a hung dockerd fails the ping and a dead disk the
-//! write, so the call goes quiet and its caller gives up after one idle window.
-//!
-//! [`LocalMachine`]: crate::machine::LocalMachine
-
 use std::{
     collections::BTreeSet,
     future::Future,
@@ -45,24 +22,18 @@ use tokio::{
 };
 use tonic::{Response, Status};
 
-/// The most often one call sends a frame.
 const FRAME_EVERY: Duration = Duration::from_secs(1);
-/// How long a busy step goes without a frame before it asks whether the Machine still
-/// answers.
 const PROBE_AFTER: Duration = Duration::from_secs(2);
-/// How long Docker's ping and the synced write may take, together, and still count.
 pub(crate) const PROBE_WITHIN: Duration = Duration::from_secs(4);
 
 tokio::task_local! {
     static WORK: Option<Work>;
 }
 
-/// The served call this task works for, if any.
 fn current() -> Option<Work> {
     WORK.try_with(Option::clone).ok().flatten()
 }
 
-/// What one served call reports.
 #[derive(Clone)]
 pub(crate) struct Work {
     state: Arc<watch::Sender<State>>,
@@ -71,16 +42,11 @@ pub(crate) struct Work {
 
 struct State {
     phase: ServerPhase,
-    /// Bumped each time the call's own work moves.
     moved: u64,
-    /// Busy steps open now, and when the outermost opened.
     busy: Option<(u32, Instant)>,
-    /// The line this call waits in for a claim, and its place there.
     waiting: Option<(Arc<Line>, u64)>,
 }
 
-/// Ticks each time any served call's work on this Machine moves. A call waiting for a
-/// claim passes the ticks on, so a queue whose head stopped goes quiet with it.
 #[derive(Clone)]
 pub(crate) struct Pulse(Arc<watch::Sender<u64>>);
 
@@ -96,8 +62,6 @@ impl Pulse {
     }
 }
 
-/// The calls waiting for one claim, in the order they asked. Counts only: the claim
-/// itself keeps its own order.
 #[derive(Default)]
 pub(crate) struct Line(Mutex<(u64, BTreeSet<u64>)>);
 
@@ -118,8 +82,6 @@ impl Line {
             .remove(&place);
     }
 
-    /// How many calls go before `place`: the ones waiting ahead of it and the one that
-    /// holds the claim.
     fn ahead(&self, place: u64) -> u32 {
         let line = self.0.lock().expect("a claim's line is never poisoned");
         u32::try_from(line.1.range(..place).count())
@@ -134,7 +96,6 @@ fn with(report: impl FnOnce(&Work)) {
     }
 }
 
-/// The call's step changed: its own state moved.
 pub(crate) fn phase(phase: ServerPhase) {
     with(|work| {
         work.state.send_modify(|state| {
@@ -145,7 +106,6 @@ pub(crate) fn phase(phase: ServerPhase) {
     });
 }
 
-/// Docker answered something for the call.
 pub(crate) fn moved() {
     with(|work| {
         work.state.send_modify(|state| state.moved += 1);
@@ -153,9 +113,6 @@ pub(crate) fn moved() {
     });
 }
 
-/// `step`, one opaque Docker or disk request, or a wait the user's spec bounds: while it
-/// is out the call counts as moving as long as the Machine still answers, and its
-/// return is progress.
 pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
     struct Open(Option<Work>);
     impl Drop for Open {
@@ -185,8 +142,6 @@ pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
     step.await
 }
 
-/// `claim`, a wait for one of this Machine's claims, in `line` when the call counts its
-/// place there. Taking it is progress.
 pub(crate) async fn queued<T>(line: Option<&Arc<Line>>, claim: impl Future<Output = T>) -> T {
     struct Waiting {
         work: Work,
@@ -227,19 +182,12 @@ pub(crate) async fn queued<T>(line: Option<&Arc<Line>>, claim: impl Future<Outpu
     claim.await
 }
 
-/// `work`, carrying this call's handle into a task it is spawned on. Boxed, so a debug
-/// build's spawn copies a pointer instead of the whole work across its stack.
 pub(crate) fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
     WORK.scope(current(), Box::pin(work))
 }
 
-/// Whether this Machine still answers: Docker answered a ping and a synced write
-/// finished, both within [`PROBE_WITHIN`].
 pub(crate) type Probe = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
-/// One liveness check at a time on a Machine: a call that asks while one runs shares
-/// its answer, and a synced write still blocked counts as the disk not answering, so a
-/// stalled disk holds one blocking thread, not one per waiting call.
 #[derive(Default)]
 pub(crate) struct Liveness {
     running: Mutex<Option<Shared<BoxFuture<'static, bool>>>>,
@@ -265,8 +213,6 @@ impl Liveness {
         }
     }
 
-    /// A synced 4 KiB write to `path`, on a blocking thread. False at once while an earlier
-    /// one is still blocked.
     pub(crate) fn synced_write(&self, path: PathBuf) -> impl Future<Output = bool> + use<> {
         let syncing = Arc::clone(&self.syncing);
         async move {
@@ -284,7 +230,6 @@ impl Liveness {
     }
 }
 
-/// Both of `ping` and `sync` succeeding within [`PROBE_WITHIN`].
 pub(crate) async fn answers(
     ping: impl Future<Output = bool>,
     sync: impl Future<Output = bool>,
@@ -297,9 +242,6 @@ pub(crate) async fn answers(
     .unwrap_or(false)
 }
 
-/// The stream a progress row answers with: frames while `work` moves, then its answer.
-/// The work runs inside the stream, so a caller that resets the stream drops it, as a
-/// unary call's handler is dropped.
 pub struct ProgressStream {
     frames: mpsc::UnboundedReceiver<Result<OpaquePayload, Status>>,
     driver: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
@@ -324,8 +266,6 @@ impl Stream for ProgressStream {
     }
 }
 
-/// Serve `work` on a progress row, reporting its progress against this Machine's
-/// `pulse` and asking `probe` whether the Machine still answers while a busy step waits.
 pub(crate) fn serve<F>(pulse: Pulse, probe: Probe, work: F) -> Response<ProgressStream>
 where
     F: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
@@ -355,6 +295,62 @@ where
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Due {
+    Nothing,
+    Moved,
+    MachineAnswered,
+}
+
+struct Cadence {
+    quiet_since: Instant,
+    next_frame_at: Instant,
+    due: Due,
+}
+
+impl Cadence {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            quiet_since: now,
+            next_frame_at: now,
+            due: Due::Nothing,
+        }
+    }
+
+    fn is_due(&self) -> bool {
+        self.due != Due::Nothing
+    }
+
+    fn probe_at(&self, busy_since: Instant) -> Instant {
+        self.quiet_since.max(busy_since) + PROBE_AFTER
+    }
+
+    fn own_work_moved(&mut self) {
+        self.due = Due::Moved;
+    }
+
+    fn machine_moved(&mut self) {
+        if self.due == Due::Nothing {
+            self.due = Due::Moved;
+        }
+    }
+
+    fn machine_answered(&mut self) {
+        self.due = Due::MachineAnswered;
+    }
+
+    fn probe_failed(&mut self) {
+        self.quiet_since = Instant::now();
+    }
+
+    fn frame_sent(&mut self) {
+        self.quiet_since = Instant::now();
+        self.next_frame_at = self.quiet_since + FRAME_EVERY;
+        self.due = Due::Nothing;
+    }
+}
+
 async fn drive(
     handle: Work,
     probe: Probe,
@@ -365,21 +361,16 @@ async fn drive(
     let mut states = handle.state.subscribe();
     let mut pulses = handle.pulse.0.subscribe();
     let mut seen = 0;
-    // The last frame or failed probe: the next probe waits PROBE_AFTER from it.
-    let mut quiet_from = Instant::now();
-    // The first frame goes as soon as the work first moves.
-    let mut next_frame = quiet_from;
-    let mut due = false;
-    // A frame that says only that the Machine answered while a busy step waits.
-    let mut answered = false;
+    let mut cadence = Cadence::new();
     let mut probing: Option<BoxFuture<'static, bool>> = None;
     loop {
         let (busy_since, waiting) = {
             let state = states.borrow();
             (state.busy.map(|(_, since)| since), state.waiting.is_some())
         };
-        let probe_at = (busy_since.is_some() && !waiting && !due && probing.is_none())
-            .then(|| quiet_from.max(busy_since.unwrap_or(quiet_from)) + PROBE_AFTER);
+        let probe_at = busy_since
+            .filter(|_| !waiting && !cadence.is_due() && probing.is_none())
+            .map(|since| cadence.probe_at(since));
         tokio::select! {
             biased;
             answer = &mut work => {
@@ -390,25 +381,23 @@ async fn drive(
                 let moved = states.borrow_and_update().moved;
                 if moved != seen {
                     seen = moved;
-                    due = true;
-                    answered = false;
+                    cadence.own_work_moved();
                 }
             }
             Ok(()) = pulses.changed(), if waiting => {
                 pulses.borrow_and_update();
-                due = true;
+                cadence.machine_moved();
             }
             live = async { probing.as_mut().expect("probing").await }, if probing.is_some() => {
                 probing = None;
                 if live && states.borrow().busy.is_some() {
-                    due = true;
-                    answered = true;
+                    cadence.machine_answered();
                     handle.pulse.tick();
                 } else {
-                    quiet_from = Instant::now();
+                    cadence.probe_failed();
                 }
             }
-            () = tokio::time::sleep_until(next_frame), if due => {
+            () = tokio::time::sleep_until(cadence.next_frame_at), if cadence.is_due() => {
                 let frame = {
                     let state = states.borrow();
                     let phase = match (&state.phase, &state.waiting) {
@@ -421,7 +410,7 @@ async fn drive(
                         phase,
                         busy_ms: state
                             .busy
-                            .filter(|_| answered)
+                            .filter(|_| cadence.due == Due::MachineAnswered)
                             .map(|(_, since)| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
                     }
                 };
@@ -431,20 +420,15 @@ async fn drive(
                 if sender.send(encoded).is_err() {
                     return;
                 }
-                quiet_from = Instant::now();
-                next_frame = quiet_from + FRAME_EVERY;
-                due = false;
-                answered = false;
+                cadence.frame_sent();
             }
-            () = tokio::time::sleep_until(probe_at.unwrap_or(quiet_from)), if probe_at.is_some() => {
+            () = tokio::time::sleep_until(probe_at.unwrap_or(cadence.quiet_since)), if probe_at.is_some() => {
                 probing = Some(probe());
             }
         }
     }
 }
 
-/// A progress row's handler read to its answer the way a unary call's is, for tests that
-/// call a handler directly.
 #[cfg(test)]
 pub(crate) trait Answered:
     Future<Output = Result<Response<ProgressStream>, Status>> + Sized

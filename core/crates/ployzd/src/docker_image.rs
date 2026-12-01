@@ -256,7 +256,6 @@ async fn pull_image(
     crate::trace::docker("pull", pull).await
 }
 
-/// The layers a registry pull announced and finished, reported as its progress.
 #[derive(Default)]
 struct PulledLayers {
     announced: std::collections::BTreeSet<String>,
@@ -264,7 +263,6 @@ struct PulledLayers {
 }
 
 impl PulledLayers {
-    /// Count `event`, one answer Docker streamed for the pull, and report it.
     fn saw(&mut self, event: &bollard::models::CreateImageInfo) {
         if let (Some(id), Some(status)) = (&event.id, &event.status) {
             match status.as_str() {

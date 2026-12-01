@@ -12,7 +12,6 @@ use tokio::time::Instant;
 
 use super::*;
 
-/// A caller's idle window: it gives up after this long with no frame.
 const WINDOW: Duration = Duration::from_secs(10);
 
 fn probe(ping: bool, sync: bool) -> Probe {
@@ -32,7 +31,6 @@ fn never_answers() -> Result<tonic::Response<OpaquePayload>, Status> {
     unreachable!("the work never ends")
 }
 
-/// Every frame `stream` sends during `span`, with when it came.
 async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Duration, ServerWork)> {
     let start = Instant::now();
     let mut frames = Vec::new();
@@ -45,7 +43,6 @@ async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Dura
     frames
 }
 
-/// The longest stretch of `span` with no frame.
 fn longest_silence(frames: &[(Duration, ServerWork)], span: Duration) -> Duration {
     let mut last = Duration::ZERO;
     let mut longest = Duration::ZERO;

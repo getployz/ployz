@@ -132,7 +132,6 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError>;
-    /// Converge one Container, keeping a refusal as typed.
     async fn ensure_unsettled(
         &self,
         machine_id: &MachineId,

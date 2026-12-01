@@ -1,5 +1,3 @@
-//! A long call waits while its Server reports progress, and fails once it stops.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -16,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CopyLifecycle, RESTART_WAIT, RestartTolerant};
 use crate::cluster::Call;
-use crate::connect::{Client, TARGET_RPC_TIMEOUT, test_support::rpc_stream_client};
+use crate::connect::{Client, PROGRESS_IDLE_WINDOW, test_support::rpc_stream_client};
 
 type Frames = ReceiverStream<Result<OpaquePayload, tonic::Status>>;
 
@@ -81,8 +79,6 @@ fn created() -> OpaquePayload {
     .unwrap()
 }
 
-/// A Server that answers every call by sending `frames` a frame every `every`, then the
-/// answer when it has one, else holding the stream open in silence. Counts the calls.
 async fn server(
     frames: usize,
     every: Duration,
@@ -121,7 +117,7 @@ async fn server(
 
 #[tokio::test(start_paused = true)]
 async fn a_create_waits_as_long_as_its_server_reports_progress() {
-    let every = TARGET_RPC_TIMEOUT / 2;
+    let every = PROGRESS_IDLE_WINDOW / 2;
     let frames = 20;
     let (client, calls, server) = server(frames, every, Some(created())).await;
     let cancellation = CancellationToken::new();
@@ -158,7 +154,7 @@ async fn a_create_whose_server_stops_reporting_fails_after_one_window_and_is_not
         .unwrap_err();
     assert!(error.stalled(), "{error:?}");
     assert!(error.timed_out(), "{error:?}");
-    assert_eq!(started.elapsed(), every * 3 + TARGET_RPC_TIMEOUT);
+    assert_eq!(started.elapsed(), every * 3 + PROGRESS_IDLE_WINDOW);
     assert_eq!(
         calls.load(Ordering::SeqCst),
         1,
@@ -187,7 +183,7 @@ async fn a_keyed_pull_whose_server_stops_reporting_is_not_resent() {
     assert!(error.stalled(), "{error:?}");
     assert_eq!(
         started.elapsed(),
-        Duration::from_secs(1) + TARGET_RPC_TIMEOUT
+        Duration::from_secs(1) + PROGRESS_IDLE_WINDOW
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     server.abort();

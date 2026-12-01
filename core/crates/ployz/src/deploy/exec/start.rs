@@ -393,10 +393,6 @@ pub(crate) async fn move_container<C: MachineOperations>(
     })
 }
 
-/// Ask `slot` on `machine_id` Gone, sent again while the Machine restarts, and say whether
-/// the Machine answered that nothing of it is there. A removal that went unanswered, or
-/// whose Machine stopped making progress, may not have happened, and one that reads back a
-/// Container left one.
 async fn emptied<C: CopyLifecycle>(
     client: &RestartTolerant<'_, C>,
     machine_id: &MachineId,
@@ -486,7 +482,6 @@ impl<C> Attempt<'_, C> {
         }
     }
 
-    /// `call`, showing on the row, when there is one, each step its Server reports.
     pub(super) async fn showing<T>(&self, call: impl Future<Output = T>) -> T {
         let call = Box::pin(call);
         match self.row {
@@ -508,7 +503,6 @@ impl Row<'_> {
         self.progress.set_running(self.index, phase);
     }
 
-    /// `call`, showing on this row each step its Server reports while the row runs.
     pub(super) async fn showing<T>(self, call: impl Future<Output = T>) -> T {
         let (heard, mut reports) = tokio::sync::watch::channel(None);
         let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
@@ -596,8 +590,6 @@ pub(super) async fn adopts_running<C: MachineOperations>(
         .unwrap_or(true)
 }
 
-/// Remove what a failed creation left in `slot`, resending while its Machine is away
-/// for as long as a restart takes, and waiting while the Machine reports progress.
 pub(super) async fn discard_attempt<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
