@@ -30,7 +30,6 @@ use stateright::{Model, Property};
 
 use crate::harness::{self, Narrated, everywhere};
 
-/// The preview's record in `consumption.db`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Record {
     Open,

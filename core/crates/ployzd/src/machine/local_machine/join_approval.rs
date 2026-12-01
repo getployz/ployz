@@ -294,23 +294,19 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let now = Timestamp::now();
-        join::verify(
-            approval,
-            cluster,
-            record.id(),
-            &record.trusted_keys(),
-            machine,
-            network,
-            self.approvals.floored_now(now)?,
-        )
-        .or_else(|refusal| {
-            // A pass is kept by the step that uses it: the draft's approval, the consumed
-            // join or the settled one. A refusal is kept here, so a clock turned back can't
-            // reopen a window this Machine saw closed.
-            self.approvals.observed_now(now)?;
-            Err(Error::JoinRefused(refusal))
-        })
+        self.approvals
+            .pass_or_keep_refusal(Timestamp::now(), |now| {
+                join::verify(
+                    approval,
+                    cluster,
+                    record.id(),
+                    &record.trusted_keys(),
+                    machine,
+                    network,
+                    now,
+                )
+            })?
+            .map_err(Error::JoinRefused)
     }
 
     pub(crate) fn admit_join(

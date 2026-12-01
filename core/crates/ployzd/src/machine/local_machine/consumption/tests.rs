@@ -102,7 +102,7 @@ fn a_closed_previews_hook_entries_leave_the_record() {
                     .as_str(),
                 ],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
         .unwrap();
     }

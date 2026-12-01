@@ -1,14 +1,3 @@
-//! The record of what this Machine has consumed, kept in `consumption.db`: joins and the
-//! join drafts waiting on them, GitHub tokens, rule marks, the hook each rule's Service
-//! last ran, each Service's floor, each Copy step taken, each preview this Machine opened
-//! and how far its Close got, and the highest time the record has taken.
-//!
-//! Each kind of record is a table, and every verb is one transaction through
-//! [`ConsumptionLog::transact`] or [`ConsumptionLog::read`] on one connection under one
-//! lock. A verb that keeps the clock floor raises it inside its own transaction. The file
-//! runs in WAL mode with `synchronous=FULL`, so a commit that returned survives a power
-//! cut: a grant, a capsule or a Sealing Key is only handed out after the record of it.
-
 use ployz_core::authority::MismatchField;
 use std::{
     io,
@@ -35,6 +24,12 @@ use sha2::{Digest, Sha256};
 use super::{Admit, Error};
 
 const FILE_NAME: &str = "consumption.db";
+
+enum Decision<R, E> {
+    Commit(R),
+    Refuse(E),
+}
+use Decision::{Commit, Refuse};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS clock (
@@ -95,12 +90,8 @@ CREATE TABLE IF NOT EXISTS previews (
 );
 ";
 
-/// What this Machine has consumed, in `consumption.db`. Admitted Machine IDs stay
-/// consumed across daemon restarts, power cuts and clock rollback.
 pub(crate) struct ConsumptionLog {
     path: PathBuf,
-    /// Opened on first use, so a record that can't be opened refuses each verb rather
-    /// than the daemon's start.
     connection: Mutex<Option<Connection>>,
 }
 
@@ -158,8 +149,6 @@ struct RuleMark {
     namespace: String,
 }
 
-/// Refuse `rule` when it is below this Machine's mark for it, or moves it to another
-/// repository, branch or Namespace.
 fn check_mark(mark: Option<&RuleMark>, rule: &RuleIdentity<'_>) -> Result<(), AuthorityRefusal> {
     let refused = |field| Err(AuthorityRefusal::Mismatch { field });
     let Some(mark) = mark else {
@@ -174,11 +163,7 @@ fn check_mark(mark: Option<&RuleMark>, rule: &RuleIdentity<'_>) -> Result<(), Au
     if rule.branch != mark.branch {
         return refused(MismatchField::Branch);
     }
-    // A registry rule's newer generation may name another repository: the person
-    // switched it on Automatic deploys, which ends the one before.
-    let switched =
-        rule.generation > mark.generation && rule.registry.is_some() && mark.registry.is_some();
-    if rule.registry != mark.registry && !switched {
+    if rule.registry != mark.registry && !switched_registry(mark, rule) {
         return refused(MismatchField::Repository);
     }
     if rule.namespace.as_str() != mark.namespace {
@@ -187,12 +172,14 @@ fn check_mark(mark: Option<&RuleMark>, rule: &RuleIdentity<'_>) -> Result<(), Au
     Ok(())
 }
 
+fn switched_registry(mark: &RuleMark, rule: &RuleIdentity<'_>) -> bool {
+    rule.generation > mark.generation && rule.registry.is_some() && mark.registry.is_some()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct JoinResult {
     pub approval: Signed<ployz_core::authority::JoinApproval>,
     pub reply: JoinReply,
-    /// Whether the capsule in `reply` carries this Machine's trust after the floors, as a
-    /// joiner that claims `join-trust.v1` requires.
     pub sealed_trust: bool,
 }
 
@@ -203,15 +190,12 @@ pub(crate) enum JoinReply {
     Share(ployz_core::SealedSealingKey),
 }
 
-/// A join drafted here for a person's approval.
 pub(crate) struct JoinDraft {
     pub body: JoinApproval,
     pub approval: Option<Signed<JoinApproval>>,
-    /// The key the joiner said its First Key file waits for.
     pub first_key: Option<FirstKeyHint>,
 }
 
-/// A draft no person approved yet, and the answer already stored for its Machine.
 pub(crate) struct Unapproved {
     pub body: JoinApproval,
     pub first_key: Option<FirstKeyHint>,
@@ -250,7 +234,6 @@ fn timestamp(millis: i64) -> rusqlite::Result<Timestamp> {
         .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, millis))
 }
 
-/// The highest time this record has taken.
 fn clock_floor(tx: &Transaction<'_>) -> rusqlite::Result<Option<Timestamp>> {
     tx.query_row("SELECT floor FROM clock", [], |row| row.get(0))
         .optional()?
@@ -258,13 +241,10 @@ fn clock_floor(tx: &Transaction<'_>) -> rusqlite::Result<Option<Timestamp>> {
         .transpose()
 }
 
-/// `now`, raised to the highest time this record has taken, so a clock turned back
-/// cannot revive what already expired.
 fn floored(tx: &Transaction<'_>, now: Timestamp) -> rusqlite::Result<Timestamp> {
     Ok(clock_floor(tx)?.map_or(now, |highest| now.max(highest)))
 }
 
-/// Raise the clock floor to `at`, in the caller's transaction.
 fn keep_floor(tx: &Transaction<'_>, at: Timestamp) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO clock (id, floor) VALUES (0, ?1)
@@ -319,7 +299,6 @@ fn rule_mark(tx: &Transaction<'_>, rule: RuleId) -> rusqlite::Result<Option<Rule
     .transpose()
 }
 
-/// Raise `mark`, the rule's mark read in this transaction, to `rule`.
 fn raise_mark(
     tx: &Transaction<'_>,
     mark: Option<&RuleMark>,
@@ -395,7 +374,18 @@ fn write_join(
     Ok(())
 }
 
-/// Drop every draft whose window closed before `now`.
+fn keep_keyed_draft_unapproved(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM join_drafts WHERE machine = ?1 AND first_key IS NULL",
+        [machine.as_str()],
+    )?;
+    tx.execute(
+        "UPDATE join_drafts SET approval = NULL WHERE machine = ?1",
+        [machine.as_str()],
+    )?;
+    Ok(())
+}
+
 fn prune_drafts(tx: &Transaction<'_>, now: Timestamp) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM join_drafts WHERE expires_at < ?1",
@@ -443,6 +433,8 @@ fn open(path: &Path) -> io::Result<Connection> {
     let connection = Connection::open(path).map_err(sql)?;
     connection
         .pragma_update(None, "journal_mode", "WAL")
+        // In WAL mode only FULL syncs each commit, so a commit that returned survives a
+        // power cut.
         .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
         .and_then(|()| connection.execute_batch(SCHEMA))
         .map_err(sql)?;
@@ -457,13 +449,10 @@ impl ConsumptionLog {
         })
     }
 
-    /// Run `edit` in one write transaction and commit it when it answers `Ok`. Nothing is
-    /// kept for an `Err` the edit returns. A record that can't be opened, read or written
-    /// is `map_io`'s error.
     fn transact<R, E>(
         &self,
         map_io: fn(io::Error) -> E,
-        edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<R, E>>,
+        edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
     ) -> Result<R, E> {
         let mut guard = self
             .connection
@@ -477,18 +466,21 @@ impl ConsumptionLog {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql)
             .map_err(map_io)?;
-        let answer = edit(&tx).map_err(sql).map_err(map_io)??;
-        tx.commit().map_err(sql).map_err(map_io)?;
-        Ok(answer)
+        match edit(&tx).map_err(sql).map_err(map_io)? {
+            Commit(answer) => {
+                tx.commit().map_err(sql).map_err(map_io)?;
+                Ok(answer)
+            }
+            Refuse(error) => Err(error),
+        }
     }
 
-    /// Read the record in one transaction.
     fn read<R, E>(
         &self,
         map_io: fn(io::Error) -> E,
         read: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<R>,
     ) -> Result<R, E> {
-        self.transact(map_io, |tx| read(tx).map(Ok))
+        self.transact(map_io, |tx| read(tx).map(Commit))
     }
 
     /// The floor of `service` in `cluster`, and this Machine's floored clock at `now`.
@@ -528,7 +520,7 @@ impl ConsumptionLog {
         self.transact(Error::ApprovalRecord, |tx| {
             let key = floor_key(cluster, service);
             let floor = service_floor_of(tx, &key)?;
-            Ok(Ok(
+            Ok(Commit(
                 match service_floor::admit(signatures, floor, floored(tx, now)?) {
                     Ok(admitted) => {
                         if let Some(raised) = admitted.floor
@@ -582,7 +574,7 @@ impl ConsumptionLog {
             for (service, &floor) in floors {
                 set_service_floor(tx, &floor_key(cluster, service), floor)?;
             }
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -619,7 +611,7 @@ impl ConsumptionLog {
                 }
                 answers.push(answer);
             }
-            Ok(Ok(answers))
+            Ok(Commit(answers))
         })
     }
 
@@ -654,7 +646,7 @@ impl ConsumptionLog {
                 "UPDATE registry_hooks SET made = 1 WHERE NOT made AND slot = ?1",
                 [key],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -670,37 +662,24 @@ impl ConsumptionLog {
         }
     }
 
-    /// Record `result` as the one answer to its join, if its approval and the bundle it
-    /// rides in are both still open on the floored clock, and in the same transaction stop
-    /// offering its draft: a joiner that named the key it waits for keeps its draft,
-    /// unapproved, until it confirms, so if it refuses this answer it can still be approved
-    /// with that key. The time is kept even when the window has closed, so a clock turned
-    /// back cannot reopen it.
     pub(crate) fn consume_join(&self, result: JoinResult, now: Timestamp) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
             let now = floored(tx, now)?;
             let machine = match result.approval.open() {
                 Ok(approval) => approval.machine.id,
-                Err(refusal) => return Ok(Err(Error::JoinRefused(refusal))),
+                Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
             };
             if stored_join(tx, machine)?.is_some() {
-                return Ok(Err(Error::JoinConsumed(machine)));
+                return Ok(Refuse(Error::JoinConsumed(machine)));
             }
             keep_floor(tx, now)?;
             if let Err(refusal) = ployz_core::authority::join::windows(&result.approval, now) {
-                return Ok(Ok(Err(Error::JoinRefused(refusal))));
+                return Ok(Commit(Err(Error::JoinRefused(refusal))));
             }
             write_join(tx, machine, &result)?;
-            tx.execute(
-                "DELETE FROM join_drafts WHERE machine = ?1 AND first_key IS NULL",
-                [machine.as_str()],
-            )?;
-            tx.execute(
-                "UPDATE join_drafts SET approval = NULL WHERE machine = ?1",
-                [machine.as_str()],
-            )?;
+            keep_keyed_draft_unapproved(tx, machine)?;
             prune_drafts(tx, now)?;
-            Ok(Ok(Ok(())))
+            Ok(Commit(Ok(())))
         })?
     }
 
@@ -719,7 +698,7 @@ impl ConsumptionLog {
             if stored_join(tx, machine)?.is_some_and(|stored| &stored.approval != fresh) {
                 tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
             }
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -733,23 +712,18 @@ impl ConsumptionLog {
         self.transact(Error::JoinRecord, |tx| {
             let machine = match result.approval.open() {
                 Ok(approval) => approval.machine.id,
-                Err(refusal) => return Ok(Err(Error::JoinRefused(refusal))),
+                Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
             };
             match stored_join(tx, machine)? {
                 Some(stored) if stored.approval == result.approval => {
                     write_join(tx, machine, &result)?;
-                    Ok(Ok(()))
+                    Ok(Commit(()))
                 }
-                _ => Ok(Err(Error::JoinConsumed(machine))),
+                _ => Ok(Refuse(Error::JoinConsumed(machine))),
             }
         })
     }
 
-    /// The draft of `machine`'s join, approved or not. One whose window closed may still be
-    /// here until the next write prunes it.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read.
     pub(crate) fn join_draft(&self, machine: MachineId) -> Result<Option<JoinDraft>, Error> {
         self.read(Error::JoinRecord, |tx| {
             tx.query_row(
@@ -775,11 +749,6 @@ impl ConsumptionLog {
         })
     }
 
-    /// Every draft still open at `now` that no person approved yet, with the answer stored
-    /// for its Machine.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read.
     pub(crate) fn unapproved_joins(&self, now: Timestamp) -> Result<Vec<Unapproved>, Error> {
         self.read(Error::JoinRecord, |tx| {
             let mut statement = tx.prepare(
@@ -818,11 +787,6 @@ impl ConsumptionLog {
         })
     }
 
-    /// Save `body` as the draft of its Machine's join, unapproved, replacing any draft it
-    /// had.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written.
     pub(crate) fn draft_join(
         &self,
         body: &JoinApproval,
@@ -845,15 +809,10 @@ impl ConsumptionLog {
                     millis(body.expires_at)?,
                 ],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
-    /// Keep `approval`, verified at `now`, as the approved draft of its Machine's join, with
-    /// the key its draft said the joiner waits for, and raise the clock floor to `now`.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written.
     pub(crate) fn approve_join(
         &self,
         body: &JoinApproval,
@@ -878,15 +837,10 @@ impl ConsumptionLog {
                 ],
             )?;
             prune_drafts(tx, now)?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
-    /// Stop offering `machine`'s join for approval once it confirmed its answer, and raise
-    /// the clock floor to `now`.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written.
     pub(crate) fn settle_join(&self, machine: MachineId, now: Timestamp) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
             let now = floored(tx, now)?;
@@ -896,7 +850,7 @@ impl ConsumptionLog {
                 [machine.as_str()],
             )?;
             prune_drafts(tx, now)?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -920,19 +874,19 @@ impl ConsumptionLog {
                 )
                 .optional()?;
             Ok(match taken {
-                Some(taken) if taken == digest => Ok(()),
-                Some(_) => Err(Error::CopyRefused(AuthorityRefusal::Mismatch {
+                Some(taken) if taken == digest => Commit(()),
+                Some(_) => Refuse(Error::CopyRefused(AuthorityRefusal::Mismatch {
                     field: MismatchField::Step,
                 })),
                 None if copy.window == CopyWindow::Closed => {
-                    Err(Error::CopyRefused(AuthorityRefusal::Expired))
+                    Refuse(Error::CopyRefused(AuthorityRefusal::Expired))
                 }
                 None => {
                     tx.execute(
                         "INSERT INTO copies (place, digest) VALUES (?1, ?2)",
                         params![key, digest],
                     )?;
-                    Ok(())
+                    Commit(())
                 }
             })
         })
@@ -947,17 +901,23 @@ impl ConsumptionLog {
         self.transact(Error::ApprovalRecord, |tx| {
             let floored = floored(tx, now)?;
             keep_floor(tx, floored)?;
-            Ok(Ok(floored))
+            Ok(Commit(floored))
         })
     }
 
-    /// This Machine's clock for a one-shot window, as [`Self::observed_now`] reads it,
-    /// without keeping it. For a check whose use, or refusal, keeps the time itself.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) fn floored_now(&self, now: Timestamp) -> Result<Timestamp, Error> {
-        self.read(Error::ApprovalRecord, |tx| floored(tx, now))
+    pub(crate) fn pass_or_keep_refusal<T>(
+        &self,
+        now: Timestamp,
+        check: impl FnOnce(Timestamp) -> Result<T, AuthorityRefusal>,
+    ) -> Result<Result<T, AuthorityRefusal>, Error> {
+        self.transact(Error::ApprovalRecord, |tx| {
+            let now = floored(tx, now)?;
+            let answer = check(now);
+            if answer.is_err() {
+                keep_floor(tx, now)?;
+            }
+            Ok(Commit(answer))
+        })
     }
 
     /// Spend the GitHub token `jti`, valid until `expires_at`, on a grant under `rule` for
@@ -980,14 +940,14 @@ impl ConsumptionLog {
             let now = floored(tx, now)?;
             let mark = rule_mark(tx, identity.rule)?;
             if let Err(refusal) = check_mark(mark.as_ref(), &identity) {
-                return Ok(Err(refused(refusal)));
+                return Ok(Refuse(refused(refusal)));
             }
             // Read after GitHub answered, so a forget acknowledged during that wait
             // refuses the grant.
             if let Err(below) =
                 service_floor::admits(rule.issued_at, service_floor_of(tx, floor)?, now)
             {
-                return Ok(Err(refused(super::admission::floor_refusal(below))));
+                return Ok(Refuse(refused(super::admission::floor_refusal(below))));
             }
             let spent = hex::encode(Sha256::digest(jti.as_bytes()));
             let replayed: bool = tx.query_row(
@@ -996,7 +956,7 @@ impl ConsumptionLog {
                 |row| row.get(0),
             )?;
             if replayed {
-                return Ok(Err(refused(AuthorityRefusal::ProofReplayed)));
+                return Ok(Refuse(refused(AuthorityRefusal::ProofReplayed)));
             }
             keep_floor(tx, now)?;
             tx.execute(
@@ -1008,7 +968,7 @@ impl ConsumptionLog {
                 params![spent, millis(expires_at)?],
             )?;
             raise_mark(tx, mark.as_ref(), &identity)?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -1027,12 +987,12 @@ impl ConsumptionLog {
         self.transact(Error::ApprovalRecord, |tx| {
             let mark = rule_mark(tx, rule.rule)?;
             if let Err(refusal) = check_mark(mark.as_ref(), &rule) {
-                return Ok(Err(refused(refusal)));
+                return Ok(Refuse(refused(refusal)));
             }
             if admit == Admit::Record {
                 raise_mark(tx, mark.as_ref(), &rule)?;
             }
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -1058,7 +1018,7 @@ impl ConsumptionLog {
         preview: &Namespace,
     ) -> Result<Result<(), PreviewRefusal>, Error> {
         self.transact(Error::ApprovalRecord, |tx| {
-            Ok(Ok(match preview_state(tx, preview)? {
+            Ok(Commit(match preview_state(tx, preview)? {
                 Some(PreviewState::Open) => Ok(()),
                 Some(PreviewState::Closing | PreviewState::Closed) => Err(closed(preview)),
                 None => {
@@ -1097,7 +1057,7 @@ impl ConsumptionLog {
         preview: &Namespace,
     ) -> Result<Result<(), PreviewRefusal>, Error> {
         self.transact(Error::ApprovalRecord, |tx| {
-            Ok(Ok(match preview_state(tx, preview)? {
+            Ok(Commit(match preview_state(tx, preview)? {
                 None => Err(PreviewRefusal::NeverOpened {
                     namespace: preview.clone(),
                 }),
@@ -1123,7 +1083,7 @@ impl ConsumptionLog {
                 "DELETE FROM rule_hooks WHERE instr(place, ?1) > 0",
                 [&infix],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -1180,9 +1140,9 @@ impl ConsumptionLog {
                 && taken_commit == commit
             {
                 if taken_slot == slot.as_str() {
-                    return Ok(Ok(()));
+                    return Ok(Commit(()));
                 }
-                return Ok(Err(refused(AuthorityRefusal::Mismatch {
+                return Ok(Refuse(refused(AuthorityRefusal::Mismatch {
                     field: MismatchField::HookRun,
                 })));
             }
@@ -1196,7 +1156,7 @@ impl ConsumptionLog {
                      made = 0",
                 params![key, generation, commit, slot.as_str()],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 
@@ -1222,7 +1182,7 @@ impl ConsumptionLog {
             // A newer approval landed after this one was admitted, for this Service's
             // hooks or any of the rule's.
             if rule_mark(tx, rule)?.is_some_and(|mark| mark.generation > generation) {
-                return Ok(Err(refused(superseded)));
+                return Ok(Refuse(refused(superseded)));
             }
             let held: Option<i64> = tx.query_row(
                 "SELECT max(generation) FROM registry_hooks WHERE place = ?1",
@@ -1231,7 +1191,7 @@ impl ConsumptionLog {
             )?;
             let held = held.map(uint).transpose()?;
             if held.is_some_and(|held| held > generation) {
-                return Ok(Err(refused(superseded)));
+                return Ok(Refuse(refused(superseded)));
             }
             if held.is_some_and(|held| held < generation) {
                 tx.execute("DELETE FROM registry_hooks WHERE place = ?1", [&place])?;
@@ -1245,9 +1205,9 @@ impl ConsumptionLog {
                 .optional()?;
             if let Some(taken) = taken {
                 return Ok(if taken == slot.as_str() {
-                    Ok(())
+                    Commit(())
                 } else {
-                    Err(refused(AuthorityRefusal::Mismatch {
+                    Refuse(refused(AuthorityRefusal::Mismatch {
                         field: MismatchField::HookRun,
                     }))
                 });
@@ -1264,7 +1224,7 @@ impl ConsumptionLog {
                  VALUES (?1, ?2, ?3, ?4, 0)",
                 params![place, int(generation)?, image, slot.as_str()],
             )?;
-            Ok(Ok(()))
+            Ok(Commit(()))
         })
     }
 }

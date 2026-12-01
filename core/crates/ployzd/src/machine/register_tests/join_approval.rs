@@ -394,7 +394,7 @@ async fn an_expired_join_still_raises_the_persisted_clock_floor() {
         Err(LocalMachineError::JoinRefused(AuthorityRefusal::Expired))
     ));
     let floor = crate::machine::local_machine::ConsumptionLog::new(&directory)
-        .floored_now(Timestamp::from_millis(0).unwrap())
+        .observed_now(Timestamp::from_millis(0).unwrap())
         .unwrap();
     assert!(floor.as_millis() >= before.as_millis());
     server.abort();
@@ -1138,8 +1138,6 @@ async fn a_mesh_caller_is_never_full_on_an_enforced_v1_daemon() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// A wave of joins larger than any fixed cap waits for approval whole, so no joiner is
-/// refused for arriving late in it.
 #[tokio::test]
 async fn every_join_of_a_large_wave_waits_for_approval() {
     let (entry, _, _, directory, server) = participating().await;
