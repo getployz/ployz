@@ -412,41 +412,88 @@ pub(crate) const KEY_ROTATE: Verb = Verb::local_as(
 .docs("servers/manage-servers.md");
 pub(crate) const KEY_SCOPE: Verb = Verb::local("key scope", Always, key::scope_command, key::scope)
     .docs("servers/manage-servers.md");
-pub(crate) const DIFF: Verb =
-    Verb::cloud("diff", Never, review::diff_command, review::diff).docs("services/settings.md");
-pub(crate) const DISCARD: Verb =
-    Verb::cloud("discard", Never, review::discard_command, review::discard)
-        .docs("services/settings.md");
+pub(crate) const DIFF: Verb = Verb::cloud_as(
+    "diff",
+    Never,
+    review::diff_command,
+    Run::Result(review::diff),
+)
+.docs("services/settings.md");
+pub(crate) const DISCARD: Verb = Verb::cloud_as(
+    "discard",
+    Never,
+    review::discard_command,
+    Run::Result(review::discard),
+)
+.docs("services/settings.md");
 pub(crate) const DOCS: Verb =
     Verb::local("docs", Never, docs::command, docs::run).docs("cli/overview.md");
-pub(crate) const DOMAIN_ADD: Verb =
-    Verb::cloud("domain add", Never, domain::add_command, domain::add).docs("services/domains.md");
-pub(crate) const DOMAIN_CHECK: Verb =
-    Verb::cloud("domain check", Never, domain::check_command, domain::check)
-        .docs("services/domains.md");
-pub(crate) const DOMAIN_LS: Verb =
-    Verb::cloud("domain ls", Never, domain::list_command, domain::list).docs("services/domains.md");
-pub(crate) const DOMAIN_RM: Verb =
-    Verb::cloud("domain rm", Never, domain::remove_command, domain::remove);
-pub(crate) const DOMAIN_SET: Verb =
-    Verb::cloud("domain set", Never, domain::set_command, domain::set).docs("services/domains.md");
-pub(crate) const ENV_DEFAULT: Verb =
-    Verb::cloud("env default", Never, env::default_command, env::default)
-        .needs(Permission::ProjectEdit)
-        .docs("cli/overview.md");
+pub(crate) const DOMAIN_ADD: Verb = Verb::cloud_as(
+    "domain add",
+    Never,
+    domain::add_command,
+    Run::Result(domain::add),
+)
+.docs("services/domains.md");
+pub(crate) const DOMAIN_CHECK: Verb = Verb::cloud_as(
+    "domain check",
+    Never,
+    domain::check_command,
+    Run::Result(domain::check),
+)
+.docs("services/domains.md");
+pub(crate) const DOMAIN_LS: Verb = Verb::cloud_as(
+    "domain ls",
+    Never,
+    domain::list_command,
+    Run::Result(domain::list),
+)
+.docs("services/domains.md");
+pub(crate) const DOMAIN_RM: Verb = Verb::cloud_as(
+    "domain rm",
+    Never,
+    domain::remove_command,
+    Run::Result(domain::remove),
+);
+pub(crate) const DOMAIN_SET: Verb = Verb::cloud_as(
+    "domain set",
+    Never,
+    domain::set_command,
+    Run::Result(domain::set),
+)
+.docs("services/domains.md");
+pub(crate) const ENV_DEFAULT: Verb = Verb::cloud_as(
+    "env default",
+    Never,
+    env::default_command,
+    Run::Result(env::default),
+)
+.needs(Permission::ProjectEdit)
+.docs("cli/overview.md");
 pub(crate) const ENV_LS: Verb =
-    Verb::cloud("env ls", Never, env::ls_command, env::ls).docs("cli/overview.md");
-pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command, env::new)
-    .needs(Permission::EnvironmentCreate)
-    .docs("environments/environments.md");
+    Verb::cloud_as("env ls", Never, env::ls_command, Run::Result(env::ls)).docs("cli/overview.md");
+pub(crate) const ENV_NEW: Verb =
+    Verb::cloud_as("env new", Never, env::new_command, Run::Result(env::new))
+        .needs(Permission::EnvironmentCreate)
+        .docs("environments/environments.md");
 pub(crate) const ENV_PR: Verb =
-    Verb::cloud("env pr", Depends, env::pr_command, env::pr::pr).needs(Permission::ProjectEdit);
-pub(crate) const ENV_PROTECT: Verb =
-    Verb::cloud("env protect", Depends, env::protect_command, env::protect)
-        .docs("environments/environments.md")
-        .needs(Permission::EnvironmentsProtect);
-pub(crate) const ENV_REGION: Verb =
-    Verb::cloud("env region", Never, env::region_command, env::region).docs("services/regions.md");
+    Verb::cloud_as("env pr", Depends, env::pr_command, Run::Result(env::pr::pr))
+        .needs(Permission::ProjectEdit);
+pub(crate) const ENV_PROTECT: Verb = Verb::cloud_as(
+    "env protect",
+    Depends,
+    env::protect_command,
+    Run::Result(env::protect),
+)
+.docs("environments/environments.md")
+.needs(Permission::EnvironmentsProtect);
+pub(crate) const ENV_REGION: Verb = Verb::cloud_as(
+    "env region",
+    Never,
+    env::region_command,
+    Run::Result(env::region),
+)
+.docs("services/regions.md");
 pub(crate) const ENV_RM: Verb =
     Verb::cloud_as("env rm", Always, env::rm_command, Run::Events(env::rm))
         .docs("cli/overview.md")
@@ -458,10 +505,14 @@ pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud_as(
     Run::Events(env::pr::shutdown),
 )
 .docs("account/organizations.md");
-pub(crate) const ENV_SYNC: Verb =
-    Verb::cloud("env sync", Depends, env::sync_command, env::sync::sync)
-        .stdin(&[("--value", Stdin::Only)])
-        .docs("environments/environments.md");
+pub(crate) const ENV_SYNC: Verb = Verb::cloud_as(
+    "env sync",
+    Depends,
+    env::sync_command,
+    Run::Result(env::sync::sync),
+)
+.stdin(&[("--value", Stdin::Only)])
+.docs("environments/environments.md");
 pub(crate) const EXEC: Verb = Verb::cloud_as(
     "exec",
     Always,
@@ -510,8 +561,13 @@ pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
 .docs("deploy/github.md");
 pub(crate) const GITHUB_TREE: Verb =
     Verb::cloud("github tree", Never, github::tree_command, github::tree).docs("deploy/github.md");
-pub(crate) const HISTORY: Verb =
-    Verb::cloud("history", Never, review::history_command, review::history).docs("cli/overview.md");
+pub(crate) const HISTORY: Verb = Verb::cloud_as(
+    "history",
+    Never,
+    review::history_command,
+    Run::Result(review::history),
+)
+.docs("cli/overview.md");
 pub(crate) const INGRESS: Verb =
     Verb::cloud("ingress", Never, ingress::show_command, ingress::show)
         .docs("services/cloudflare-tunnel.md");
@@ -587,16 +643,20 @@ pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud(
     private_access::off,
 )
 .docs("services/private-networking.md");
-pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
+pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud_as(
     "history restore",
     Never,
     review::restore_command,
-    review::history,
+    Run::Result(review::history),
 )
 .docs("cli/overview.md");
-pub(crate) const HISTORY_UNDO: Verb =
-    Verb::cloud("history undo", Never, review::undo_command, review::history)
-        .docs("cli/overview.md");
+pub(crate) const HISTORY_UNDO: Verb = Verb::cloud_as(
+    "history undo",
+    Never,
+    review::undo_command,
+    Run::Result(review::history),
+)
+.docs("cli/overview.md");
 pub(crate) const LINK: Verb =
     Verb::local_as("link", Never, link::link_command, Run::Result(link::link))
         .docs("cli/overview.md");
@@ -652,17 +712,26 @@ pub(crate) const ORG_RM: Verb = Verb::cloud(
 pub(crate) const ORG_USE: Verb =
     Verb::cloud("org use", Never, account::org_use_command, account::org_use)
         .docs("cli/overview.md");
-pub(crate) const PROJECT_LS: Verb =
-    Verb::cloud("project ls", Never, project::ls_command, project::ls).docs("cli/overview.md");
-pub(crate) const PROJECT_NEW: Verb =
-    Verb::cloud("project new", Never, project::new_command, project::new)
-        .needs(Permission::ProjectCreate)
-        .docs("account/try-without-an-account.md");
-pub(crate) const PROJECT_RENAME: Verb = Verb::cloud(
+pub(crate) const PROJECT_LS: Verb = Verb::cloud_as(
+    "project ls",
+    Never,
+    project::ls_command,
+    Run::Result(project::ls),
+)
+.docs("cli/overview.md");
+pub(crate) const PROJECT_NEW: Verb = Verb::cloud_as(
+    "project new",
+    Never,
+    project::new_command,
+    Run::Result(project::new),
+)
+.needs(Permission::ProjectCreate)
+.docs("account/try-without-an-account.md");
+pub(crate) const PROJECT_RENAME: Verb = Verb::cloud_as(
     "project rename",
     Never,
     project::rename_command,
-    project::rename,
+    Run::Result(project::rename),
 )
 .needs(Permission::ProjectEdit);
 pub(crate) const PROJECT_RM: Verb = Verb::cloud_as(
