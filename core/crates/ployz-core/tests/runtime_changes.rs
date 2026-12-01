@@ -330,6 +330,7 @@ fn machine() -> Machine {
             leaving: false,
             storage: None,
             disk_sync: None,
+            memory_available_bytes: None,
         },
         join_approval: None,
         build_concurrency: None,
