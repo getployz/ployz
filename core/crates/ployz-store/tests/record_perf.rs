@@ -141,6 +141,7 @@ fn row(service: &ServiceName, n: usize, state: RowState) -> ServerProgress {
         state,
         stopped: false,
         at: None,
+        exec: None,
         seq: None,
     }
 }

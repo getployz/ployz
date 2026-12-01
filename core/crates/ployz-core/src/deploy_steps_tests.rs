@@ -14,6 +14,7 @@ fn row(machine: u8, state: RowState) -> ServerProgress {
         state,
         stopped: false,
         at: None,
+        exec: None,
         seq: None,
     }
 }

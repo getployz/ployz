@@ -296,8 +296,12 @@ pub struct RowTransition {
     pub at: i64,
     #[serde(flatten)]
     pub state: RowState,
-    /// The runner's number for the change that entered it: a batch the runner
-    /// records again carries the same numbers, so the Store keeps each change once.
+    /// The runner's execution and its number for the change that entered it: a
+    /// batch the runner records again carries the same ones, so the Store keeps each
+    /// change once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub exec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub seq: Option<u64>,
@@ -312,6 +316,7 @@ impl RowTransition {
         Self {
             at,
             state,
+            exec: None,
             seq: None,
         }
     }
@@ -345,8 +350,11 @@ pub struct ServerProgress {
     /// absent. A runner that records several changes at once keeps each one's own time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
-    /// The runner's number for this change, rising through its run and kept when it
-    /// records the change again, so the Store records each change once.
+    /// The runner's execution, a random token, and its number for this change,
+    /// rising through that execution. Both are kept when it records the change again,
+    /// so the Store records each change once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
 }
@@ -836,6 +844,7 @@ impl RowTracker {
                 state,
                 stopped,
                 at: None,
+                exec: None,
                 seq: None,
             });
         }

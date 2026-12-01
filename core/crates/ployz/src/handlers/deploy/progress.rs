@@ -1118,6 +1118,7 @@ mod tests {
             state: waiting,
             stopped: false,
             at: None,
+            exec: None,
             seq: None,
         };
         store
