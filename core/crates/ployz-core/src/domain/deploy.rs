@@ -1126,7 +1126,8 @@ pub enum DeployWarning {
         /// Bytes left after preparation and the OS reserve.
         remaining_bytes: u64,
     },
-    /// Unbounded image extraction and application writes cannot be guaranteed by volume admission.
+    /// No longer emitted: Servers before this build added it to every Deploy with a
+    /// Volume. Kept so their stored Deployments still decode; nothing shows it.
     UnbudgetedDiskUsage,
 
     /// Listing containers or volumes on `machine_id` returned `message`.

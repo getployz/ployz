@@ -1315,8 +1315,11 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     .find(|(id, _)| id == machine_id)
             });
             let Some((id, gap)) = observation else {
-                // Its Service's row says it.
-                if matches!(warning, DeployWarning::MovedOff { .. }) {
+                // Its Service's row says it, or older Servers sent it on every Deploy with a Volume.
+                if matches!(
+                    warning,
+                    DeployWarning::MovedOff { .. } | DeployWarning::UnbudgetedDiskUsage
+                ) {
                     return None;
                 }
                 return (!already_printed(warning, printed)

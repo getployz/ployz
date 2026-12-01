@@ -590,11 +590,6 @@ fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned)
     let budgets = std::mem::take(&mut planned.volumes.budgets);
     let mut plan = seal_plan(planned, snapshot, &intent.namespace);
     plan.registry_logins.clone_from(&intent.registry_logins);
-    if !budgets.is_empty() {
-        plan.preview
-            .warnings
-            .push(DeployWarning::UnbudgetedDiskUsage);
-    }
     for storage in &budgets {
         let budget = &storage.budget;
         let remaining_bytes = budget
