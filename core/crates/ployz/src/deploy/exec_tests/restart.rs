@@ -80,6 +80,37 @@ async fn a_call_that_ran_out_its_deadline_on_a_slow_machine_is_not_resent() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_call_that_lost_a_reply_then_ran_out_its_deadline_is_not_resent() {
+    let machine = machine('1');
+    let lost = RpcError::unavailable("connection lost").reply_lost_from(&machine);
+    let timed_out = crate::cluster::answered_by(
+        &machine,
+        crate::connect::ConnectError::Rpc(crate::connect::TransportError::budget_expired(
+            "target Machine RPC timed out",
+        )),
+    );
+    let attempts = std::cell::Cell::new(0);
+    let reported = wait_out_restart(
+        &CancellationToken::new(),
+        || {
+            attempts.set(attempts.get() + 1);
+            let error = if attempts.get() == 1 {
+                lost.clone()
+            } else {
+                timed_out.clone()
+            };
+            async move { Err::<(), _>(error) }
+        },
+        no_redial,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(attempts.get(), 2);
+    assert!(reported.reply_lost(), "{reported:?}");
+    assert!(reported.timed_out(), "{reported:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_call_on_a_closed_session_is_not_resent() {
     let attempts = std::cell::Cell::new(0);
     let error = wait_out_restart(
