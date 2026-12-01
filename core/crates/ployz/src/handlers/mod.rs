@@ -125,6 +125,9 @@ pub fn run() -> Result<(), Error> {
         Some(refusal) => Err(refusal),
         None => dispatch(&matches, &mut command),
     };
+    if result.is_ok() {
+        device::passkey::nudge(&matches);
+    }
     follow_cloud_revision();
     run.finish(&result);
     result

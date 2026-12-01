@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use ployz_core::first_key::LineKey;
+use clap::ArgMatches;
+use ployz_core::first_key::{FirstKeyFile, LineKey};
 use ployz_core::{
     DeviceSet, InspectRequest, MachineLayout, MachineTarget, RpcError, RpcErrorCode, SetKeyRequest,
     op,
@@ -15,10 +16,12 @@ use crate::cluster::{Call, fan_out_entry_last};
 use crate::first_key_line;
 
 /// `key add` with a `line`: re-arm the First Key before this Server enrolls, or trust the
-/// key over the local socket after.
-pub(super) fn add(line: &str) -> Result<(), Error> {
+/// key over the local socket after. It acts on the Server it runs on, so it refuses
+/// `--connect` and any host that isn't a Server, naming the command that does it there.
+pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
     let line = first_key_line::parse(line)?;
     let layout = MachineLayout::production();
+    refuse_elsewhere(leaf, layout.data_dir(), &line)?;
     if !first_key_line::enrolled(layout.data_dir())? {
         if !crate::provisioning::process_is_root() {
             return Err(Error::coded(
@@ -37,6 +40,28 @@ pub(super) fn add(line: &str) -> Result<(), Error> {
         );
     }
     runtime()?.block_on(add_here(&layout.socket(), line))
+}
+
+/// Refuse a `key add` aimed at another host, or run on a host Ployz hasn't set up as a
+/// Server: one with neither a data directory nor a First Key beside it.
+fn refuse_elsewhere(leaf: &ArgMatches, data_dir: &Path, line: &LineKey) -> Result<(), Error> {
+    let server = data_dir.exists() || FirstKeyFile::beside(data_dir).path().exists();
+    if crate::cli::connection(leaf).is_none() && server {
+        return Ok(());
+    }
+    let why = if server {
+        "ployz key add trusts a key on the Server it runs on, so it takes no --connect."
+    } else {
+        "ployz key add trusts a key on the Server it runs on, and this computer isn't a Server."
+    };
+    let elsewhere = match line {
+        LineKey::Passkey { passkey } => format!(
+            "To trust it on every Server, run this on a computer they trust:\n  {}\nOr run this on each Server:\n  sudo ployz key add {line}",
+            crate::handlers::device::passkey::approve_command(passkey.public_key.check_code())
+        ),
+        LineKey::Device { .. } => format!("Run this on each Server:\n  sudo ployz key add {line}"),
+    };
+    Err(Error::usage(format!("{why} Nothing changed. {elsewhere}")))
 }
 
 /// A key this Server, not yet in a Cluster, will trust to join or found one.
@@ -129,4 +154,77 @@ async fn add_here(socket: &Path, line: LineKey) -> Result<(), Error> {
             ));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::authority::trusted_key::{PasskeyAlgorithm, RelyingParty};
+    use ployz_core::authority::{Passkey, PasskeyAccount, PasskeyPublicKey};
+    use ployz_core::first_key::LineKey;
+
+    use super::refuse_elsewhere;
+
+    fn passkey_line() -> LineKey {
+        LineKey::Passkey {
+            passkey: Passkey {
+                credential_id: serde_json::from_value(serde_json::json!("AQID")).unwrap(),
+                public_key: PasskeyPublicKey::parse(PasskeyAlgorithm::Eddsa, &[3; 32]).unwrap(),
+                account: PasskeyAccount::parse("nick@example.com").unwrap(),
+                relying_party: RelyingParty::of(&"https://cloud.example.com".parse().unwrap())
+                    .unwrap(),
+            },
+        }
+    }
+
+    fn key_add(line: &LineKey, connect: Option<&str>) -> clap::ArgMatches {
+        let line = line.to_string();
+        let mut argv = vec!["ployz", "key", "add", line.as_str()];
+        argv.extend(
+            connect
+                .map(|connect| ["--connect", connect])
+                .into_iter()
+                .flatten(),
+        );
+        let root = crate::cli::command().try_get_matches_from(argv).unwrap();
+        crate::cli::leaf_matches(&root).clone()
+    }
+
+    #[test]
+    fn a_laptop_is_pointed_at_the_approve_command_instead_of_asked_for_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = passkey_line();
+        let LineKey::Passkey { passkey } = &line else {
+            unreachable!()
+        };
+        let refused = refuse_elsewhere(&key_add(&line, None), &dir.path().join("ployz"), &line)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("isn't a Server"), "{refused}");
+        assert!(
+            refused.contains(&format!(
+                "ployz device approve {}",
+                passkey.public_key.check_code()
+            )),
+            "{refused}"
+        );
+        assert!(!refused.contains("Run it as root"), "{refused}");
+    }
+
+    #[test]
+    fn a_connection_to_another_host_is_refused_even_on_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = passkey_line();
+        let matches = key_add(&line, Some("ssh://root@web-1"));
+        let refused = refuse_elsewhere(&matches, dir.path(), &line)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("takes no --connect"), "{refused}");
+    }
+
+    #[test]
+    fn a_server_takes_the_key_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = passkey_line();
+        assert!(refuse_elsewhere(&key_add(&line, None), dir.path(), &line).is_ok());
+    }
 }

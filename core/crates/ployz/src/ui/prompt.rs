@@ -134,6 +134,21 @@ pub(crate) fn confirm(
     }
 }
 
+/// Ask a yes/no question that defaults to yes, and say whether the answer was yes.
+pub(crate) fn agree(
+    question: &str,
+    refusal: impl FnOnce(Unasked) -> Failure,
+) -> Result<bool, Failure> {
+    let term = terminal(asking(refusal)?)?;
+    let answer = ask(&term, |term| {
+        Confirm::new()
+            .with_prompt(mask(question))
+            .default(true)
+            .interact_on_opt(term)
+    })?;
+    Ok(answer == Some(true))
+}
+
 pub(crate) fn input<T, E: std::fmt::Display>(
     question: &str,
     parse: impl Fn(&str) -> Result<T, E>,

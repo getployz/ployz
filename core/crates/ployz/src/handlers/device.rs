@@ -27,6 +27,7 @@ use crate::connect::Client;
 use crate::ui::{self, Cell, Gaps, Table, Tone};
 use ployz_core::Hint;
 
+pub(crate) mod passkey;
 mod pin;
 
 use crate::device::{
@@ -40,14 +41,15 @@ pub(crate) fn group(command: Command) -> Command {
 }
 
 pub(crate) fn approve_command(command: Command) -> Command {
-    base(command, "Approve a device on every server")
+    base(command, "Approve a device, or a passkey of yours, on every server")
         .after_help(concat!(
             "Examples:\n",
             "  ployz device approve mmg42-klgyq-p3w7d-xa5re\n",
-            "  ployz device approve --this-device --connect ssh://root@HOST"
+            "  ployz device approve --this-device --connect ssh://root@HOST\n\n",
+            "A passkey's code is on Account in Ployz Cloud, beside the passkey."
         ))
         .arg(positional("code", false).required_unless_present("this-device").help(
-            "The code the requesting device or server printed",
+            "The code the requesting device or server printed, or your passkey's code",
         ))
         .arg(
             Arg::new("this-device")
@@ -96,6 +98,9 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
     let code = CheckCode::parse(typed(leaf))?;
     runtime()?.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
+        if let Some(yours) = passkey::named(&credential, code).await? {
+            return approve_passkey(root, &yours).await;
+        }
         let settled = approve_with(&credential, code, async |request| {
             confirm_device(root, code)?;
             let mut client = route::connect_full(leaf, context(leaf)).await?;
@@ -107,6 +112,20 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
         .await?;
         settled.finish()
     })
+}
+
+/// Approve passkey `yours` on every Server, in one bundle this computer's Device signs.
+async fn approve_passkey(root: &ArgMatches, yours: &passkey::Yours) -> Result<(), Error> {
+    let leaf = leaf_matches(root);
+    let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
+        Error::conflict("Approving a passkey needs this computer's approved device.")
+            .hint(request_hint())
+    })?;
+    passkey::confirm(root, yours)?;
+    let mut client = route::connect_full(leaf, context(leaf)).await?;
+    passkey::trust_everywhere(&mut client, &signing, &yours.passkey)
+        .await?
+        .finish()
 }
 
 /// Approve this computer's Device key, made now if it has none, on the Server `client` reaches

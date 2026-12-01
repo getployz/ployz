@@ -1,4 +1,4 @@
-/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved on a Server's terminal and no Cloud write announces it */
+/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved from a trusted device's `ployz device approve` and no Cloud write announces it */
 import { queryOptions } from "@tanstack/react-query";
 import { listPasskeysServerFn, ownPasskeysServerFn } from "#/modules/passkeys/passkeys.functions";
 
@@ -13,7 +13,7 @@ export const trustedEverywhere = (passkey: PasskeyRow) =>
 const WAITING_POLL_MS = 5_000;
 
 /**
- * Your passkeys in this Organization and what a Server says of each. Approval happens on a Server's terminal, where no
+ * Your passkeys in this Organization and what a Server says of each. Approval happens from a trusted device, where no
  * Cloud write announces it, so the list asks again every few seconds while a Server still lacks one.
  */
 export function passkeysQueryOptions(organizationSlug: string) {

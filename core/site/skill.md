@@ -20,6 +20,7 @@ This file tracks the latest Ployz release. The installed CLI is the source of tr
 - `ployz status` shows who is signed in, where commands act, and what is staged, deploying or needs attention.
 - `ployz login` signs in through the browser. With `--json` it prints the approval URL and code at once; show them to the user, then run `ployz login --wait`.
 - `PLOYZ_KEY` (a CI key, or a sandbox's key) authenticates without `ployz login`.
+- `ployz server add root@HOST` that starts a new Cluster first asks whether it trusts the user's passkeys. Under `--json` or with no terminal it stops with exit 4 before enrolling anything, listing each passkey with its check code, account and when it was added. Ask the user which to trust, then rerun with `--trust-passkey CODE` for each one, or with `--no-passkeys`. A passkey added later is approved on every Server with `ployz device approve CODE`, run on a computer the Servers trust.
 
 ## Deploy and change Services
 

@@ -320,6 +320,9 @@ fn a_device_key_other_users_can_read_is_refused() {
 #[test]
 fn each_device_command_parses_and_reaches_its_connection() {
     let cloud = crate::cloud::account::testing::fake_cloud(|route, _| {
+        if route == "POST /api/cli/passkeys" {
+            return (200, json!({ "passkeys": [], "deviceTrusted": null }));
+        }
         assert_eq!(
             route,
             format!("GET /api/cli/device-requests/{}", key(0).code())

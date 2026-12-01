@@ -34,8 +34,8 @@ const WINDOW_MILLIS: u64 = 10 * 60 * 1000;
 
 /// One Member as it answered: who it is, and the keys it trusts.
 pub(in crate::handlers) struct Member {
-    pub(super) key: KeyMember,
-    pub(super) name: String,
+    pub(in crate::handlers) key: KeyMember,
+    pub(in crate::handlers) name: String,
     pub(in crate::handlers) cluster: Option<SealingPublicKey>,
     pub(in crate::handlers) trusted: TrustedKeys,
 }
@@ -64,10 +64,10 @@ impl Member {
 }
 
 /// The Members that answered, and the ones that didn't.
-pub(super) struct Roster {
-    pub(super) members: Vec<Member>,
-    pub(super) gaps: Gaps,
-    pub(super) reach: Reach,
+pub(in crate::handlers) struct Roster {
+    pub(in crate::handlers) members: Vec<Member>,
+    pub(in crate::handlers) gaps: Gaps,
+    pub(in crate::handlers) reach: Reach,
 }
 
 impl Roster {
@@ -77,7 +77,7 @@ impl Roster {
     /// # Errors
     /// Refuses naming the Members too old for scoped keys, and when the Members name no
     /// Cluster key or two.
-    pub(super) async fn read(client: &mut Client) -> Result<Self, Error> {
+    pub(in crate::handlers) async fn read(client: &mut Client) -> Result<Self, Error> {
         let reach = Reach::every_member(client).await?;
         let (answers, gaps) = reach
             .fan_out(|machine_id| inspect(client.clone(), machine_id))
@@ -133,7 +133,7 @@ impl Roster {
     ///
     /// # Errors
     /// Refuses when none holds one, or two Members hold different ones.
-    pub(super) fn cluster(&self) -> Result<SealingPublicKey, Error> {
+    pub(in crate::handlers) fn cluster(&self) -> Result<SealingPublicKey, Error> {
         let mut held = self.members.iter().filter_map(|member| member.cluster);
         let Some(first) = held.next() else {
             return Err(Error::conflict(
@@ -193,7 +193,7 @@ async fn inspect(client: Client, machine_id: MachineId) -> Result<Option<Seen>, 
 }
 
 /// The steps of one bundle this computer's Device signed.
-pub(super) struct Bundle {
+pub(in crate::handlers) struct Bundle {
     steps: Vec<Signed<KeyStep>>,
 }
 
@@ -207,7 +207,7 @@ impl Bundle {
     ///
     /// # Errors
     /// Returns a command error when a body has no canonical form.
-    pub(super) fn sign(
+    pub(in crate::handlers) fn sign(
         signing: &DeviceSigning,
         cluster: SealingPublicKey,
         changes: Vec<KeyChange>,
@@ -251,8 +251,13 @@ impl Bundle {
         Ok(Self { steps })
     }
 
+    /// The signed steps, in order, for a caller that hands them out itself.
+    pub(in crate::handlers) fn into_steps(self) -> Vec<Signed<KeyStep>> {
+        self.steps
+    }
+
     /// Hand each Member the steps that name it, in order.
-    pub(super) async fn send(
+    pub(in crate::handlers) async fn send(
         &self,
         client: &Client,
         reach: &Reach,

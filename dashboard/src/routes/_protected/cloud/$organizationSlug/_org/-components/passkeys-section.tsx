@@ -9,15 +9,16 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
+import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
-import { passkeysQueryOptions, type PasskeyRow, type PasskeysView, type ServerTrust, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
+import { passkeysQueryOptions, type PasskeyRow, type PasskeysView, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
 import { RelativeTime } from "#/components/relative-time";
 
 const organizationRoute = getRouteApi("/_protected/cloud/$organizationSlug");
 
 /**
- * Passkeys that let you approve changes from this browser. Adding one here only files it, and each row says which
- * Servers report they trust it.
+ * Passkeys that let you approve changes from this browser. Adding one here only files it; each row says whether your
+ * Servers trust it, and how to approve it on all of them when some don't.
  */
 export function PasskeysSection() {
   const { organizationSlug } = organizationRoute.useParams();
@@ -72,7 +73,9 @@ export function PasskeyList({ view }: { view: PasskeysView }) {
           commit="none"
           actions={<TrustBadge passkey={passkey} />}
         >
-          {passkey.servers.length > 1 ? <ServerTrustList servers={passkey.servers} /> : null}
+          {passkey.servers.some((server) => server.approval === null)
+            ? <ApproveFrom checkCode={passkey.checkCode} from={view.approveFrom} />
+            : null}
         </SettingsListItem>
       ))}
     </SettingsList>
@@ -91,21 +94,17 @@ function TrustBadge({ passkey }: { passkey: PasskeyRow }) {
   return <Badge variant="warning">Trusted on {trusting.length} of {passkey.servers.length} servers</Badge>;
 }
 
-const trustText = ({ approval }: ServerTrust) =>
-  approval === "unanswered" ? "Didn't answer"
-  : approval === null ? "Not yet approved"
-  : "Trusted";
-
-function ServerTrustList({ servers }: { servers: readonly ServerTrust[] }) {
+/** The one command that approves the passkey on every Server, and the trusted device of yours to run it on. */
+function ApproveFrom({ checkCode, from }: { checkCode: string; from: PasskeysView["approveFrom"] }) {
   return (
-    <ul aria-label="Servers" className="flex flex-col gap-1 pt-2 text-sm">
-      {servers.map((server) => (
-        <li key={server.server} className="flex justify-between gap-4">
-          <span>{server.server}</span>
-          <span className="text-muted-foreground">{trustText(server)}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-2 pt-2">
+      <p className="text-sm text-muted-foreground">
+        {from === null
+          ? "Approve it from a device your servers trust:"
+          : <>Approve it from device <span className="font-mono">{from.device}</span>, active <RelativeTime date={new Date(from.lastActiveAt)} />:</>}
+      </p>
+      <CopyBlock value={`ployz device approve ${checkCode}`} />
+    </div>
   );
 }
 

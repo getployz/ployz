@@ -1055,6 +1055,20 @@ def joined(run, commands, node, seconds):
         time.sleep(0.25)
 
 
+def passkey_choice(run):
+    """`--no-passkeys` for a CLI that asks which of the owner's passkeys a Cluster it founds through Cloud trusts, so a
+    lab Cluster trusts no passkey until a check approves one, as before the CLI asked. PLOYZ_VERIFY_TRUST_PASSKEY=CODE
+    founds it trusting that passkey instead."""
+    if "passkey_choice" not in run:
+        ployz, environment, workspace = cli_environment(run)
+        shown = subprocess.run([ployz, "server", "add", "--help"], cwd=workspace, env=environment, capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=60)
+        trusted = os.environ.get("PLOYZ_VERIFY_TRUST_PASSKEY")
+        run["passkey_choice"] = ([] if b"--no-passkeys" not in shown.stdout
+                                 else ["--trust-passkey", trusted] if trusted else ["--no-passkeys"])
+    return run["passkey_choice"]
+
+
 def enroll(run, commands, node, private, roles=None, region=None):
     """Enroll one Machine and give its Server the public IP the internet reaches it on."""
     # Cloud enrollment pins --public-ip and --wg-endpoint as a direct join does, from 0.3.8 on (#3516).
@@ -1064,7 +1078,8 @@ def enroll(run, commands, node, private, roles=None, region=None):
     # A standalone founder names its Cluster; a release CLI that predates Cluster Names takes no name.
     founder = "cloud" not in run and not run.get("cli") and run.get("machines", [node])[0] is node
     result = cli(run, commands, ["--json", "server", "add", node["ssh"],
-                       *([] if "cloud" in run else ["--standalone"]), "--no-install", "--storage", "none", "--yes",
+                       *(passkey_choice(run) if "cloud" in run else ["--standalone"]), "--no-install", "--storage",
+                       "none", "--yes",
                        *(["--cluster-name", "verify"] if founder else []),
                        "--name", node["name"], "--ssh-key", str(private / "id_ed25519"),
                        "--public-ip", public, "--wg-endpoint", node["endpoint"], "--wg-mtu", "1420",

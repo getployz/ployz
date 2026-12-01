@@ -1,17 +1,17 @@
 import "@tanstack/react-start/server-only";
 import type { MachineDetails, Passkey, TrustedPasskey } from "@ployz/sdk";
-import { type Against, installKey } from "@ployz/sdk/authority";
+import { type Against, deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import {
   generateRegistrationOptions,
   type RegistrationResponseJSON,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { Data, Effect } from "effect";
-import type { Actor } from "#/modules/identity/actor";
-import { user, verification } from "#/modules/identity/tables";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { Data, Effect, Schema } from "effect";
+import type { Actor, Caller } from "#/modules/identity/actor";
+import { session, user, verification } from "#/modules/identity/tables";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import { requireAccess } from "#/modules/organization/access.server";
+import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { passkey } from "#/modules/passkeys/tables";
@@ -52,6 +52,15 @@ export const hasPasskey = Effect.fn("Passkeys.has")(function* (userId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, userId)).limit(1);
   return row !== undefined;
+});
+
+/** One filed passkey as a Server takes it, signing in to the Cloud at `rp`. */
+const filedPasskey = (row: { credentialId: string; algorithm: string; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
+  credential_id: row.credentialId,
+  // SAFETY: the passkey_algorithm check admits only the algorithms a Passkey names.
+  public_key: { algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey },
+  account: row.account,
+  relying_party: rp,
 });
 
 /** The passkeys this person filed, newest first, as a browser asks for one and a Server's install line names it. */
@@ -146,16 +155,33 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const { organizationId } = yield* member(actor, organizationSlug);
   const rows = yield* ownPasskeys(actor.userId);
   const servers = rows.length === 0 ? [] : (yield* trustedPasskeys(organizationId)) ?? [];
+  const devices = [...new Set(servers.flatMap(({ keys }) => keys?.devices.map(deviceCode) ?? []))];
+  const rp = relyingPartyOf((yield* AppConfig).app.url);
   return {
     observed: servers.some((server) => server.passkeys !== null),
+    approveFrom: yield* approvingDevice(actor.userId, devices),
     passkeys: rows.map((row) => ({
       code: row.code,
+      checkCode: passkeyCheckCode(filedPasskey(row, rp).public_key),
       account: row.account,
       createdAt: row.createdAt.toISOString(),
       servers: servers.map(({ server, passkeys }): ServerTrust =>
         ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
     })),
   };
+});
+
+/**
+ * The device of yours your Servers trust that last reached Cloud: where `ployz device approve` runs. Null when none of
+ * your sign-ins has said which device it is.
+ */
+const approvingDevice = Effect.fn("Passkeys.approvingDevice")(function* (userId: string, trusted: readonly string[]) {
+  if (trusted.length === 0) return null;
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ device: session.deviceCode, lastActiveAt: session.updatedAt }).from(session)
+    .where(and(eq(session.userId, userId), inArray(session.deviceCode, [...trusted])))
+    .orderBy(desc(session.updatedAt)).limit(1);
+  return row?.device == null ? null : { device: row.device, lastActiveAt: row.lastActiveAt.toISOString() };
 });
 
 export const approvalOf = (passkeys: readonly { code: string; trusted: TrustedPasskey }[], code: string): PasskeyApproval => {
@@ -214,13 +240,7 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
   const { organizationId } = yield* member(actor, organizationSlug);
   const rows = yield* ownPasskeys(actor.userId);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
-  // SAFETY: the passkey_algorithm check admits only the algorithms a Passkey names.
-  const filed = (row: (typeof rows)[number]): Passkey => ({
-    credential_id: row.credentialId,
-    public_key: { algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey },
-    account: row.account,
-    relying_party: rp,
-  });
+  const filed = (row: (typeof rows)[number]) => filedPasskey(row, rp);
   const servers = yield* trustedPasskeys(organizationId);
   if (servers === null) return { kind: "unreachable" } satisfies InstallKey;
   const newest = rows[0];
@@ -243,4 +263,54 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
     trustedBy: [...new Set(everywhere.map(({ trusted }) => trusted.passkey.account))],
     yours: newest === undefined ? null : installKey(filed(newest)),
   } satisfies InstallKey;
+});
+
+/**
+ * What the first Server Cloud reaches trusts: the codes of its passkeys and its Devices. A Cluster's Servers trust the
+ * same keys once a change reaches them all, so one is enough to say what to offer. Null when none answered.
+ */
+const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizationId: string) {
+  const loaded = yield* loadOrganizationConnections(organizationId);
+  if (loaded.kind !== "ready" || loaded.connections.length === 0) return null;
+  const ployz = yield* Ployz;
+  const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect }, { closeWithin: clusterRead });
+    const details = yield* session.inspect();
+    return {
+      passkeys: (details.passkeys ?? []).map((trusted) => passkeyCode(trusted.passkey.public_key)),
+      devices: details.devices.map(deviceCode),
+    };
+  })).pipe(clusterRead, Effect.orElseSucceed(() => null));
+});
+
+export const CliPasskeysInput = Schema.Struct({
+  organizationId: Schema.String,
+  device: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/))),
+});
+
+/**
+ * `ployz`'s view of your passkeys: each as the key line a Device signs a trust for, and whether the first Server Cloud
+ * reaches trusts it and the calling `device`. That answer only decides what the CLI offers; a Server trusts a passkey
+ * only from a Device's signed step. A signed-in CLI that names its device is remembered on its session, so the Account
+ * page can say where to approve from.
+ */
+export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, input: typeof CliPasskeysInput.Type) {
+  const { organization } = yield* requireAccessById(caller, input.organizationId, "servers:read");
+  const { drizzle } = yield* Database;
+  if (input.device !== undefined && caller.credential.kind === "session") {
+    yield* drizzle.update(session).set({ deviceCode: input.device }).where(eq(session.id, caller.credential.id));
+  }
+  const rows = yield* ownPasskeys(caller.userId);
+  const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const entry = yield* entryTrust(organization.id);
+  return {
+    passkeys: rows.map((row) => ({
+      line: installKey(filedPasskey(row, rp)),
+      account: row.account,
+      createdAt: row.createdAt.toISOString(),
+      trusted: entry === null ? null : entry.passkeys.includes(row.code),
+    })),
+    deviceTrusted: entry === null || input.device === undefined ? null : entry.devices.includes(input.device),
+  };
 });
