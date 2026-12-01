@@ -32,17 +32,16 @@ use ployz_core::{
     ContractDescription, CopyPlace, CopyRole, CopyRotation, DockerVolume, DockerVolumeId,
     DockerVolumeName, DockerVolumeStorageObservation, DoorChange, DoorOutcome, EnrollmentSnapshot,
     EnsuredContainer, HealthObservation, Heard, IngressDoors, IngressDoorsSet, LiveLogTarget,
-    LocalMachinePhase, LogBody, LogEntry, LogMetadata, LogOrigin, Machine, MachineDetails,
-    MachineId, MachineList, MachineName, MachineObservation, MachinePath, MachineRelease,
-    MachineRow, MachineRpc, MachineRpcServer, MachineRuntime, MachineUpgradeAttempt,
-    MachineUpgradeOutcome, MachineVersion, MembershipObservation, Namespace, OpaquePayload,
-    PROTOCOL_MAJOR, PrivateAccessSet, ProvisionedCopy, ProvisionedVolumeMaximumBytes,
-    QualifiedService, RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, ResolvedServiceSpec, RotationEdge,
+    LocalMachinePhase, LogBody, LogEntry, LogMetadata, LogOrigin, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
+    Machine, MachineDetails, MachineId, MachineList, MachineName, MachineObservation, MachinePath,
+    MachineRelease, MachineRow, MachineRpc, MachineRpcServer, MachineRuntime,
+    MachineUpgradeAttempt, MachineUpgradeOutcome, MachineVersion, MembershipObservation, Namespace,
+    OpaquePayload, PROTOCOL_MAJOR, PrivateAccessSet, ProvisionedCopy,
+    ProvisionedVolumeMaximumBytes, QualifiedService, ResolvedServiceSpec, RotationEdge,
     RoutedAddresses, RoutesBatch, RoutesRead, RoutingRequest, RowOp, RpcError, RpcRequestBody,
-    RpcResponse, RunTarget, RuntimeChange, RuntimeRows, RuntimeWatchFrame, ServiceId, ServiceName,
-    ServiceRoutes, SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity,
-    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch,
-    encode_runtime_watch_frame, labels,
+    RpcResponse, RunTarget, RuntimeChange, RuntimeRows, ServiceId, ServiceName, ServiceRoutes,
+    SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity, VolumeCopy,
+    VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch, labels,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -544,8 +543,8 @@ async fn accept_loop(
                 .add_service(
                     MachineRpcServer::new(service)
                         .send_compressed(CompressionEncoding::Gzip)
-                        .max_decoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT)
-                        .max_encoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT),
+                        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
+                        .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT),
                 )
                 .serve_with_incoming(tokio_stream::once(Ok::<_, io::Error>(stream)))
                 .await;
@@ -1078,13 +1077,6 @@ impl Fleet {
                 })
             }
             RpcRequestBody::RuntimeChanges(_) => Ok(Reply::RuntimeChanges(target)),
-            RpcRequestBody::RuntimeWatch(_) => {
-                let frame = self.watch_frame()?;
-                Ok(Reply::Frames {
-                    frames: vec![encode_runtime_watch_frame(&frame).map_err(internal)?],
-                    hold: true,
-                })
-            }
             other => Err(unimplemented(other.command())),
         }
     }
@@ -1332,27 +1324,6 @@ impl Fleet {
             }
         }
         Ok(rows)
-    }
-
-    fn watch_frame(&self) -> Result<RuntimeWatchFrame, Status> {
-        let mut containers = Vec::new();
-        let mut volumes = Vec::new();
-        for machine in self.machines.iter().filter(|machine| machine.online) {
-            containers.extend(machine.container_observations()?);
-            volumes.extend(machine.docker_volumes());
-        }
-        Ok(RuntimeWatchFrame {
-            machines: self.observations(),
-            containers,
-            volumes,
-            certificates: Vec::new(),
-            incomplete_ids: Default::default(),
-            unanswered: Vec::new(),
-            answered: None,
-            observed_at: time::OffsetDateTime::now_utc()
-                .format(&time::format_description::well_known::Rfc3339)
-                .map_err(internal)?,
-        })
     }
 }
 
@@ -1715,7 +1686,6 @@ macro_rules! fleet_service {
             type BuildStream = FrameStream;
             type BuildFreeStream = FrameStream;
             type TailLogsStream = FrameStream;
-            type RuntimeWatchStream = FrameStream;
             type RuntimeChangesStream = FrameStream;
 
             $(

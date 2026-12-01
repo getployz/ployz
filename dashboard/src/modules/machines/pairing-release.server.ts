@@ -13,7 +13,7 @@ import { Conflict } from "#/server/public-error";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 
 // What lets go of a removed Server's row, apart from the pairing removal that dials the Cluster, so the Organization
-// Runtime's frame records can call it without importing that Runtime back.
+// Runtime's records can call it without importing that Runtime back.
 
 export const decrypt = Effect.fn("PairingRelease.decrypt")(function* (
   value: Parameters<SecretEncryption["Service"]["decrypt"]>[0],

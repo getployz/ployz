@@ -170,7 +170,6 @@ macro_rules! fake_machine {
             type BuildStream = FakeStream;
             type BuildFreeStream = FakeStream;
             type TailLogsStream = FakeStream;
-            type RuntimeWatchStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
 
             $(

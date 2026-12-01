@@ -622,6 +622,15 @@ error: Server web-1 needs an upgrade: it doesn't serve ployz.runtime.changes.v1.
 through, and that server runs a Ployz too old to send it. Upgrade that server, or connect through
 one that's already upgraded.
 
+## The CLI says a server no longer serves ployz.runtime.watch.v1
+
+```text
+error: this Server no longer serves ployz.runtime.watch.v1: upgrade your Ployz CLI
+```
+
+Your `ployz` is older than the server it connects through. Upgrade the CLI, then run the command
+again.
+
 ## A server's cluster store was lost
 
 ```text

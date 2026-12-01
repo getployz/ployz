@@ -11,12 +11,11 @@ use std::{
 
 use ts_rs::{Config, TS, TypeVisitor};
 
-use super::RuntimeWatchView;
 use ployz_core::{
     ClusterTeardown, ContractDescription, DataLossConfirmation, DeployEvent, DeployIntent,
     DeployOutcome, DeployPreview, ExecutionError, LocalMachineRemoved, MachineId, MachineTarget,
     Namespace, ObservedDataLoss, PlanOptions, RegisterRequest, Registered, RemoveVolumesRequest,
-    RequestedServiceSpec, RpcError, VolumeRemoval,
+    RequestedServiceSpec, RpcError, ServiceObservation, VolumeRemoval,
 };
 
 const HEADER: &str =
@@ -133,8 +132,11 @@ fn typescript_declarations() -> String {
     declarations.add::<RequestedServiceSpec>();
     declarations.add::<RpcError>();
     declarations.add::<ployz_core::StorageCapacityError>();
-    declarations.add::<RuntimeWatchView>();
     declarations.add::<ployz_core::RuntimeChange>();
+    declarations.add::<ployz_core::MachineObservation>();
+    declarations.add::<ServiceObservation>();
+    declarations.add::<ployz_core::BuildConcurrency>();
+    declarations.add::<ployz_core::authority::Timestamp>();
     declarations.add::<super::LiveLogRecord>();
     declarations.add::<VolumeRemoval>();
     declarations.add::<ployz_core::config::ServiceConfig>();

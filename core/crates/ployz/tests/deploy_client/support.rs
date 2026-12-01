@@ -1022,32 +1022,6 @@ impl FakeMachine for DeployService {
         })
     }
 
-    async fn runtime_watch(
-        &self,
-        _request: Request<OpaquePayload>,
-    ) -> Result<Response<FakeStream>, Status> {
-        let incomplete = self
-            .runtime_incomplete
-            .clone()
-            .ok_or_else(|| Status::unimplemented("RuntimeWatch is not used by this fixture"))?;
-        let frame = ployz_core::RuntimeWatchFrame {
-            machines: self.listed_machines(),
-            containers: Vec::new(),
-            volumes: Vec::new(),
-            certificates: Vec::new(),
-            incomplete_ids: ployz_core::RuntimeWatchIncompleteIds {
-                machines: incomplete,
-                ..Default::default()
-            },
-            unanswered: Vec::new(),
-            answered: None,
-            observed_at: String::new(),
-        };
-        let frame = ployz_core::encode_runtime_watch_frame(&frame)
-            .map_err(|error| Status::internal(error.to_string()))?;
-        Ok(Response::new(Box::pin(tokio_stream::once(Ok(frame)))))
-    }
-
     async fn runtime_changes(
         &self,
         _request: Request<OpaquePayload>,

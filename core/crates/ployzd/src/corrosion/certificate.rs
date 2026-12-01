@@ -935,4 +935,148 @@ mod tests {
         assert_eq!(row.last_error(), Some("policy refused"));
         assert_eq!(row.clock(), None);
     }
+
+    const CHALLENGE_TOKEN: &str = "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0";
+    const CHALLENGE_RESPONSE: &str =
+        "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    #[test]
+    fn an_observed_row_redacts_certificate_material_and_challenges() {
+        use ployz_core::{
+            CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHost,
+            CertificateObservation,
+        };
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_704_067_200);
+        let clock = IssuanceClock::new(
+            2,
+            at,
+            IssuanceFailure::Refused(ployz_core::Refusal::DoesNotResolve),
+        );
+        let pending = CertificateRow::from_parts(None, None).with_challenge(
+            CertificateChallenge::parse(CHALLENGE_TOKEN, CHALLENGE_RESPONSE).unwrap(),
+        );
+        let failed = CertificateRow::from_parts(None, None).with_backoff(
+            "Ingress Hostname app.example.com does not resolve; it should resolve to 192.0.2.1.",
+            clock,
+        );
+        let rows = [
+            (
+                "ok.example.com",
+                CertificateRow::issued(
+                    crate::ingress::tests::test_material(),
+                    ClusterRoute::ViaProxy,
+                ),
+            ),
+            ("new.example.com", pending),
+            ("app.example.com", failed),
+            ("maybe.example.com", CertificateRow::default()),
+        ];
+        let observed: Vec<CertificateObservation> = rows
+            .iter()
+            .map(|(host, row)| row.observation(CertificateHost::parse(*host).unwrap()))
+            .collect();
+        let quiet = |host: &str, status, via_proxy| CertificateObservation {
+            hostname: CertificateHost::parse(host).unwrap(),
+            status,
+            last_error: None,
+            backoff: None,
+            via_proxy,
+        };
+        assert_eq!(
+            observed,
+            vec![
+                quiet("ok.example.com", CertificateAvailability::Available, true),
+                quiet("new.example.com", CertificateAvailability::Pending, false),
+                CertificateObservation {
+                    last_error: Some(
+                        "Ingress Hostname app.example.com does not resolve; it should resolve to 192.0.2.1."
+                            .into(),
+                    ),
+                    backoff: Some(CertificateBackoff {
+                        failure_kind: CertificateFailureKind::DoesNotResolve,
+                        next_attempt_at: "2024-01-01T00:00:00Z".into(),
+                        failures: 2,
+                    }),
+                    ..quiet("app.example.com", CertificateAvailability::Failure, false)
+                },
+                quiet("maybe.example.com", CertificateAvailability::Unknown, false),
+            ]
+        );
+        let text = serde_json::to_string(&observed).unwrap();
+        for forbidden in [
+            "BEGIN CERTIFICATE",
+            "BEGIN PRIVATE KEY",
+            CHALLENGE_TOKEN,
+            CHALLENGE_RESPONSE,
+            "private_key",
+            "challenge_token",
+            "challenge_response",
+            "renewal_token",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{forbidden} must not appear on a certificate row"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_the_tunnel_serves_reads_as_a_failure_carrying_the_sentence_and_no_backoff() {
+        use ployz_core::{CertificateAvailability, CertificateFailureKind, CertificateHost};
+        use serde_json::json;
+        const SENTENCE: &str =
+            "Cloudflare serves the certificate while every Server uses the Tunnel Door";
+        let observe = |row: &CertificateRow| {
+            row.observation(CertificateHost::parse("app.example.com").unwrap())
+        };
+        let held = observe(&CertificateRow::default().with_error(SENTENCE));
+        assert_eq!(held.status, CertificateAvailability::Failure);
+        assert_eq!(held.last_error.as_deref(), Some(SENTENCE));
+        assert_eq!(held.backoff, None);
+
+        // A row an older daemon wrote keeps its clock beside the sentence.
+        let older = CertificateRow::decode(
+            &json!({
+                "last_error": SENTENCE,
+                "next_attempt_at": "2023-11-14T22:13:20Z",
+                "failures": 2,
+                "last_failure": "authority",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let older = observe(&older);
+        assert_eq!(older.status, CertificateAvailability::Failure);
+        assert_eq!(older.last_error.as_deref(), Some(SENTENCE));
+        assert_eq!(
+            older.backoff.map(|backoff| backoff.failure_kind),
+            Some(CertificateFailureKind::Authority)
+        );
+
+        // Material the Tunnel Door has not yet outlived keeps the row available.
+        let kept = observe(
+            &CertificateRow::issued(crate::ingress::tests::test_material(), ClusterRoute::Direct)
+                .with_error(SENTENCE),
+        );
+        assert_eq!(kept.status, CertificateAvailability::Available);
+        assert_eq!(kept.last_error.as_deref(), Some(SENTENCE));
+
+        // A stored body that also fails to decode its challenge joins the problems with "; ".
+        let joined = observe(
+            &CertificateRow::decode(
+                &json!({
+                    "last_error": SENTENCE,
+                    "challenge_token": "x",
+                    "challenge_response": "y",
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(joined.status, CertificateAvailability::Failure);
+        assert_eq!(
+            joined.last_error.as_deref(),
+            Some(format!("{SENTENCE}; stored HTTP-01 challenge is invalid").as_str())
+        );
+    }
 }

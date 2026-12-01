@@ -19,10 +19,9 @@ use ployz_core::{
     CertificateMaterialPublished, ClusterTeardown, ContractDescription, DataLossConfirmation,
     DeployEvent, DeployOutcome, DescribeContractRequest, EnrollmentAssignment, EnrollmentSnapshot,
     ExecutionError, MachineTarget, Namespace, ObservedDataLoss, OpaquePayload,
-    PublishCertificateMaterialRequest, RUNTIME_CHANGES_CAPABILITY, RUNTIME_WATCH_CAPABILITY,
-    Registered, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody,
-    RuntimeWatchFrame, RuntimeWatchRequest, ServiceObservation, VolumeRemoval,
-    decode_runtime_watch_frame, op,
+    PublishCertificateMaterialRequest, RUNTIME_CHANGES_CAPABILITY, Registered,
+    RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody,
+    VolumeRemoval, op,
 };
 
 pub use payloads::generated_files;
@@ -127,48 +126,6 @@ pub use preparation::{
 };
 pub use sealed::{LiveLogRecord, PendingNames, ScrubbedLogStream, SealedNames};
 
-/// The public SDK Watch frame: the RPC frame plus what this observer derives
-/// from it: the Services of its Containers, each Machine's build
-/// concurrency in effect (its explicit value, or the automatic one), and when each
-/// Machine's join was approved, for those whose record keeps it.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
-pub struct RuntimeWatchView {
-    #[serde(flatten)]
-    pub frame: RuntimeWatchFrame,
-    pub services: Vec<ServiceObservation>,
-    pub effective_build_concurrency:
-        std::collections::BTreeMap<ployz_core::MachineId, ployz_core::BuildConcurrency>,
-    pub joined_at:
-        std::collections::BTreeMap<ployz_core::MachineId, ployz_core::authority::Timestamp>,
-}
-
-impl From<RuntimeWatchFrame> for RuntimeWatchView {
-    fn from(frame: RuntimeWatchFrame) -> Self {
-        let services = frame.services();
-        let effective_build_concurrency = frame
-            .machines
-            .iter()
-            .map(|observed| {
-                (
-                    observed.machine.id,
-                    observed.machine.effective_build_concurrency(),
-                )
-            })
-            .collect();
-        let joined_at = frame
-            .machines
-            .iter()
-            .filter_map(|observed| Some((observed.machine.id, observed.machine.joined_at()?)))
-            .collect();
-        Self {
-            frame,
-            services,
-            effective_build_concurrency,
-            joined_at,
-        }
-    }
-}
-
 /// A Store call's outcome, and the Machines its dial left because they hold another
 /// Cluster's key ([`ClusterCheck::foreign`](crate::connect::ClusterCheck::foreign)),
 /// for Cloud to log as it logs an Organization's connection's.
@@ -263,17 +220,6 @@ struct SessionInner {
 #[derive(Clone)]
 pub struct Session {
     inner: Arc<SessionInner>,
-}
-
-/// Complete Runtime Watch frames from the entry Machine.
-///
-/// Drop or [`cancel`](Self::cancel) ends this stream only. The Client stays usable.
-pub struct Watch {
-    cancel: CancellationToken,
-    session: std::sync::Weak<SessionInner>,
-    stream: Arc<Mutex<Option<tonic::Streaming<OpaquePayload>>>>,
-    /// Ends the Watch with the client that opened it.
-    refused: crate::cluster::Refusal,
 }
 
 /// `ployz.runtime.changes.v1` from the entry Machine: its snapshot, then row changes.
@@ -829,46 +775,6 @@ impl Session {
             path,
             &MachineTarget::from(&description.machine_id),
         ))
-    }
-
-    /// Open a Runtime Watch stream of complete frames.
-    ///
-    /// Checks the advertised capability name. Missing Watch is unsupported; this
-    /// never polls list RPCs. There is no cursor or resume protocol.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, Watch is not
-    /// advertised, or the stream cannot be opened.
-    pub async fn watch(&self) -> Result<Watch, RpcError> {
-        let description = self
-            .require(RUNTIME_WATCH_CAPABILITY, op::RuntimeWatch::PATH)
-            .await?;
-        let client = self.client()?;
-        let entry = MachineTarget::from(&description.machine_id);
-        let payload = op::RuntimeWatch::into_request(RuntimeWatchRequest {})
-            .encode()
-            .map_err(ConnectError::from)?;
-        let stream = tokio::select! {
-            biased;
-            () = self.inner.cancel.cancelled() => return Err(closed()),
-            stream = client.open_stream::<op::RuntimeWatch>(None, tokio_stream::once(payload)) => stream
-                .map_err(|error| ConnectError::Rpc(error.name_refusal(op::RuntimeWatch::PATH, &entry)))?,
-        };
-        let cancel = self.inner.cancel.child_token();
-        let stream = Arc::new(Mutex::new(Some(stream)));
-        let cleanup = stream.clone();
-        let cancelled = cancel.clone();
-        tokio::spawn(async move {
-            cancelled.cancelled().await;
-            cleanup.lock().await.take();
-        });
-        Ok(Watch {
-            cancel,
-            session: Arc::downgrade(&self.inner),
-            stream,
-            refused: client.refusal(),
-        })
     }
 
     /// Every Machine the entry lists. Every 0.3 and later daemon serves it, so Cloud
@@ -1681,7 +1587,7 @@ impl Session {
             .await
     }
 
-    /// Drop the Client and transport session. Aborts in-flight Watch and Deploy.
+    /// Drop the Client and transport session. Aborts in-flight runtime changes and Deploys.
     ///
     /// Repeated calls are a no-op.
     pub async fn close(&self) {
@@ -1709,106 +1615,6 @@ impl Drop for SessionInner {
     }
 }
 
-impl Drop for Watch {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-impl Watch {
-    /// Next complete frame, or `None` if this stream was cancelled.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the daemon, store, or RPC fails,
-    /// including when the stream ends without cancellation. Once the client that opened
-    /// it has ended, the refusal instead of any frame.
-    pub async fn next(&self) -> Result<Option<RuntimeWatchFrame>, RpcError> {
-        if self.cancel.is_cancelled() {
-            return Ok(None);
-        }
-        let mut guard = self.stream.lock().await;
-        self.ended(&mut guard)?;
-        let message = {
-            let Some(stream) = guard.as_mut() else {
-                return Ok(None);
-            };
-            tokio::select! {
-                () = self.cancel.cancelled() => None,
-                message = stream.message() => Some(message),
-            }
-        };
-        if message.is_some() {
-            self.ended(&mut guard)?;
-        }
-        match message {
-            None => {
-                *guard = None;
-                Ok(None)
-            }
-            Some(Ok(None)) => {
-                *guard = None;
-                if self.cancel.is_cancelled() {
-                    Ok(None)
-                } else {
-                    Err(RpcError::unavailable(
-                        "Watch stream ended; reconnect to resume",
-                    ))
-                }
-            }
-            Some(Ok(Some(payload))) => match decode_runtime_watch_frame(&payload) {
-                Ok(mut frame) => {
-                    let Some(inner) = self.session.upgrade() else {
-                        return Ok(None);
-                    };
-                    let client = Session { inner }.client()?;
-                    tokio::select! {
-                        () = self.cancel.cancelled() => {
-                            *guard = None;
-                            Ok(None)
-                        }
-                        _ = client.published_machine_storage(&mut frame.machines) => {
-                            self.ended(&mut guard)?;
-                            Ok(Some(frame))
-                        }
-                    }
-                }
-                Err(error) => {
-                    *guard = None;
-                    Err(error_chain::rpc_error(RpcErrorCode::Internal, &error))
-                }
-            },
-            Some(Err(_)) if self.cancel.is_cancelled() => {
-                *guard = None;
-                Ok(None)
-            }
-            Some(Err(status)) => {
-                *guard = None;
-                Err(RpcError::from(ConnectError::Rpc(
-                    TransportError::from_stream_status(status),
-                )))
-            }
-        }
-    }
-
-    /// Fails with the refusal once the client that opened this Watch has ended, and drops
-    /// its stream.
-    fn ended(&self, stream: &mut Option<tonic::Streaming<OpaquePayload>>) -> Result<(), RpcError> {
-        self.refused.check().map_err(|refused| {
-            *stream = None;
-            RpcError::from(refused)
-        })
-    }
-
-    /// End this Watch stream. The Client stays usable.
-    pub fn cancel(&self) {
-        self.cancel.cancel();
-        if let Ok(mut guard) = self.stream.try_lock() {
-            *guard = None;
-        }
-    }
-}
-
 impl RuntimeChanges {
     /// The next message, or `None` once this stream was cancelled.
     ///
@@ -1818,6 +1624,10 @@ impl RuntimeChanges {
     /// cancellation, or the client that opened it has ended.
     pub async fn next(&self) -> Result<Option<ployz_core::RuntimeChange>, RpcError> {
         let mut guard = self.stream.lock().await;
+        self.refused.check().map_err(|refused| {
+            *guard = None;
+            RpcError::from(refused)
+        })?;
         let Some(stream) = guard.as_mut() else {
             return Ok(None);
         };

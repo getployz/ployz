@@ -19,7 +19,6 @@ import type {
   Namespace,
   RpcError as RpcErrorPayload,
   RpcErrorCode,
-  RuntimeWatchView,
   RuntimeChange,
   RowKind,
   MachineRow,
@@ -124,7 +123,7 @@ export type LogSourceError = {
   type: "source_error"; machineId: string; containerId: string; message: string;
   code?: RpcErrorCode; capability?: string;
 };
-/** A container whose source failed has left the Runtime Watch; nothing more will come from it. */
+/** A container whose source failed has left the runtime rows; nothing more will come from it. */
 export type LogSourceGone = { type: "source_gone"; machineId: string; containerId: string };
 export type LogEvent = { type: "record"; record: LogRecord } | LogSourceError | LogSourceGone;
 /** `sealed` names the values every line is scrubbed of; one per request, fed from the Store. */
@@ -269,7 +268,7 @@ export type RuntimeView = {
 export type MachineList = { machines: MachineObservation[] };
 
 type WrappedClientMethods =
-  | "containerLogs" | "watch" | "runtimeChanges"
+  | "containerLogs" | "runtimeChanges"
   | "prepare" | "build" | "preview" | "previewNamespaceRemoval" | "volumeSwitch"
   | "dataLossIfNamespaceDestroyed" | "destroyNamespace";
 
@@ -280,7 +279,6 @@ export interface Client extends Omit<native.Client, WrappedClientMethods> {
   /** One Image Build. `input` holds exactly one Git Service with its checkout and commit; its receipt is a reuse hint. */
   build(input: PreparationInput, options?: BuildOptions): RunningBuild;
   readonly runtime: {
-    watch(options?: WatchOptions): AsyncIterable<RuntimeWatchView>;
     /**
      * `ployz.runtime.changes.v1`: a snapshot, the rows, ready, then row ops. An entry without the capability rejects
      * with `RpcError` code `unsupported` and `details.capability`. Ends when `signal` aborts.

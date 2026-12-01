@@ -543,14 +543,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "ServerStreaming",
     ),
     (
-        "RuntimeWatch",
-        "runtime_watch",
-        "ployz.runtime.watch.v1",
-        "Cluster",
-        "Operator",
-        "ServerStreaming",
-    ),
-    (
         "RuntimeChanges",
         "runtime_changes",
         "ployz.runtime.changes.v1",
