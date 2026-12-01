@@ -664,8 +664,12 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 .group(group)
                 .service()
                 .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-            let tasks: BTreeSet<usize> = (0..operations.len())
-                .filter(|task| schedule.group_of(*task) == group)
+            let tasks: BTreeSet<usize> = schedule
+                .group(group)
+                .steps
+                .iter()
+                .flat_map(Stage::tasks)
+                .copied()
                 .collect();
             restoring.push(async move {
                 shared

@@ -251,6 +251,15 @@ impl<R: ServiceRuntime> ManagedService<R> {
             .await
     }
 
+    /// The running process of the container, as Docker names it: a restart changes it.
+    /// `None` when the container is absent or not running.
+    pub(crate) async fn process(&self) -> Result<Option<String>, DockerError> {
+        Ok(inspect(self.runtime.client(), &self.name)
+            .await?
+            .filter(Inspected::is_running)
+            .and_then(|container| container.process()))
+    }
+
     pub(crate) async fn remove(&self) -> Result<(), DockerError> {
         self.stop().await?;
         match self
