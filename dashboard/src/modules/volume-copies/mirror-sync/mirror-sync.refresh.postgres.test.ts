@@ -1,3 +1,4 @@
+import { changesOf, fakeRuntimeRows, rowsOfView } from "#/test/runtime-rows-fake";
 import type { Client, ConfigStore, MachineId, VolumeCopy, VolumeSwitchRequest, WantedCopy } from "@ployz/sdk";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
@@ -10,7 +11,7 @@ import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
 import { clusterRead, makeOrganizationRuntimeLayer, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { makePloyzLayer, RpcError } from "#/modules/runtime/ployz.server";
-import { runtimeWatchFrameFixture, runtimeWatchMachineFixture, runtimeWatchMachineObservationFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { runtimeViewFixture, machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { mirrorStatuses, refreshMirror, SYNC_CLUSTER_BUDGET_MS } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import type { Member } from "#/modules/volume-run/volume-run";
@@ -35,8 +36,8 @@ type Ask = (typeof VolumeCluster.Service)["ask"];
 const SERVERS = ["web-1", "web-2", "web-3"];
 
 const KEEPING = SERVERS.map((name) => {
-  const machine = runtimeWatchMachineFixture(web(name), name);
-  return runtimeWatchMachineObservationFixture({ machine: { ...machine, runtime: { ...machine.runtime, daemon_version: "", capabilities: PLACEMENT_VERBS } } });
+  const machine = machineFixture(web(name), name);
+  return machineRowFixture({ machine: { ...machine, runtime: { ...machine.runtime, daemon_version: "", capabilities: PLACEMENT_VERBS } } });
 });
 
 const SNAPSHOT = { copy: { ...COPIES.writer, newest: { name: "w-1-5", guid: "12", created_unix_seconds: 1_790_000_100 } } };
@@ -97,13 +98,14 @@ describe("Refresh now", () => {
         close: async () => {},
         // Cloud reads the Servers' releases before a change; these list none, so none runs Ployz 0.3. A pull that may
         // replace a copy reads its Server's capabilities here as it is sent: each runs every placement verb.
-        runtime: { watch: async function* () { yield runtimeWatchFrameFixture({ machines: KEEPING }); } },
+        runtime: { changes: () => changesOf("entry", [rowsOfView(runtimeViewFixture({ machines: KEEPING }))]) },
         volumeSwitch: async (_machine: MachineId, request: VolumeSwitchRequest) => {
           if (request.command !== "set_volume_copy") throw new Error(`unexpected ${request.command}`);
           return answer(request.payload.want);
         },
       });
       },
+      rows: fakeRuntimeRows,
     })));
   };
   const refreshOn = (cluster: Layer.Layer<OrganizationRuntime>) =>

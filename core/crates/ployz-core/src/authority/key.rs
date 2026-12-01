@@ -21,7 +21,9 @@ use super::{
     scope::{Ask, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyScope},
     trusted_key::{Passkey, PasskeyPublicKey, TrustedKeys},
 };
-use crate::{DeviceCode, DeviceKey, MachineId, Namespace, SealingPublicKey, WireGuardPublicKey};
+use crate::{
+    CheckCode, DeviceCode, DeviceKey, MachineId, Namespace, SealingPublicKey, WireGuardPublicKey,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -229,6 +231,65 @@ pub fn readable_keys<'de, D: serde::Deserializer<'de>>(
 pub struct KeyMember {
     pub id: MachineId,
     pub public_key: WireGuardPublicKey,
+}
+
+/// A Device a person's passkey trusts from the browser: the step body each Member is
+/// handed, the one-step bundle the passkey answers, each in canonical form, and the
+/// Device's full code, taken from the key the step names, for the person to compare.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct PasskeyDeviceDraft {
+    pub step: String,
+    pub bundle: String,
+    pub code: CheckCode,
+}
+
+impl KeyStep {
+    /// Trusting the Device `key` on each of `members`, as step 0 of a bundle under
+    /// `operation` that a passkey answers, open from `issued_at` to `expires_at`.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_device(
+        cluster: SealingPublicKey,
+        key: DeviceKey,
+        members: Vec<KeyMember>,
+        operation: crate::OperationId,
+        (issued_at, expires_at): (Timestamp, Timestamp),
+    ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
+        use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
+        let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
+        let step = super::canonical::to_canonical(&Self {
+            cluster,
+            change: KeyChange::Trust {
+                key: Box::new(NewKey::Device { key }),
+                members,
+                prior: None,
+            },
+            signer,
+            proposal: Some(ProposalRef {
+                operation,
+                index: 0,
+            }),
+        })?;
+        let bundle = ProposalApproval {
+            cluster,
+            environment: Namespace::system(),
+            operation,
+            steps: vec![ProposalStep {
+                index: 0,
+                kind: StepKind::Key,
+                digest: StepDigest::of(&step),
+            }],
+            issued_at,
+            expires_at,
+            signer,
+        };
+        Ok(PasskeyDeviceDraft {
+            bundle: super::canonical::to_canonical(&bundle)?,
+            step,
+            code: key.check_code(),
+        })
+    }
 }
 
 /// What a Machine holds itself when a Key step reaches it.

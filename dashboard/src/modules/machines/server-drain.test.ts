@@ -11,10 +11,10 @@ import {
   removeHint,
 } from "#/modules/machines/server-drain-view";
 import { volumeLine } from "#/modules/machines/server-drain-volumes";
-import { runtimeWatchMachineFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 
 const ref = (digit: string, name: string): MachineRef => {
-  const { id } = runtimeWatchMachineFixture(digit.repeat(32), name);
+  const { id } = machineFixture(digit.repeat(32), name);
   return { id, name };
 };
 const web1 = ref("1", "web-1");
@@ -28,7 +28,7 @@ const report = (
   stopped: DrainReport["stopped"] = null,
   remaining: DrainReport["remaining"] = { kind: "observed", services: [], unchosen: [] },
 ): DrainReport => ({
-  server: runtimeWatchMachineFixture(web2.id, web2.name),
+  server: machineFixture(web2.id, web2.name),
   services_role: "turned_off",
   services,
   stopped,

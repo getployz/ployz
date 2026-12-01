@@ -1,4 +1,4 @@
-import type { RuntimeWatchView, Sealing } from "@ployz/sdk";
+import type { RuntimeView, Sealing } from "@ployz/sdk";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,10 +8,10 @@ import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { requestSealingKeyEnsure } from "#/modules/sealing/sealing-ensure.server";
 import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import {
-  runtimeWatchFrameFixture,
-  runtimeWatchMachineFixture,
-  runtimeWatchMachineObservationFixture,
-} from "#/modules/runtime/runtime-watch-frame.test-fixture";
+  runtimeViewFixture,
+  machineFixture,
+  machineRowFixture,
+} from "#/modules/runtime/runtime-rows.test-fixture";
 import { testConfigLayer } from "#/test/config-environment";
 import { sendsNowhere } from "#/test/store-cloud";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
@@ -30,11 +30,11 @@ const SEALING = {
   unknown: null,
 } as const satisfies Record<string, Sealing | null>;
 
-const frame = (servers: Record<string, keyof typeof SEALING>): RuntimeWatchView =>
-  runtimeWatchFrameFixture({
+const frame = (servers: Record<string, keyof typeof SEALING>): RuntimeView =>
+  runtimeViewFixture({
     machines: Object.entries(servers).map(([id, sealing]) => {
-      const machine = runtimeWatchMachineFixture(id, id);
-      return runtimeWatchMachineObservationFixture({
+      const machine = machineFixture(id, id);
+      return machineRowFixture({
         machine: { ...machine, runtime: { ...machine.runtime, sealing: SEALING[sealing] } },
       });
     }),

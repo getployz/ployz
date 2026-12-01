@@ -70,15 +70,29 @@ pub(crate) fn from_js<T: serde::de::DeserializeOwned>(
     ployz_core::decode::decode(&whole_numbers(value))
 }
 
+/// Decode JSON this addon handed JavaScript and got back, as a runtime change Cloud
+/// folds. A whole number past 2^53, such as a Container's creation time in nanoseconds,
+/// left Rust exact and came back rounded; it decodes as that rounded integer rather than
+/// failing the whole change.
+pub(crate) fn from_js_echo<T: serde::de::DeserializeOwned>(
+    value: serde_json::Value,
+) -> std::result::Result<T, ployz_core::decode::DecodeError> {
+    #[expect(clippy::disallowed_methods, reason = "a decode of a JS value")]
+    ployz_core::decode::decode(&whole_numbers_within(value, u64::MAX as f64))
+}
+
 /// Turn every float in `value` that holds a JS-safe whole number back into an integer.
 pub(crate) fn whole_numbers(value: serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    whole_numbers_within(value, MAX_SAFE_INTEGER)
+}
+
+/// Turn every float in `value` that holds a whole number no larger than `limit` back into an integer.
+fn whole_numbers_within(value: serde_json::Value, limit: f64) -> serde_json::Value {
+    use serde_json::Value;
     match value {
         Value::Number(number) => match number.as_f64() {
-            Some(float)
-                if number.is_f64() && float.fract() == 0.0 && float.abs() <= MAX_SAFE_INTEGER =>
-            {
+            Some(float) if number.is_f64() && float.fract() == 0.0 && float.abs() <= limit => {
                 if float >= 0.0 {
                     Value::from(float as u64)
                 } else {
@@ -87,11 +101,16 @@ pub(crate) fn whole_numbers(value: serde_json::Value) -> serde_json::Value {
             }
             _ => Value::Number(number),
         },
-        Value::Array(items) => Value::Array(items.into_iter().map(whole_numbers).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| whole_numbers_within(item, limit))
+                .collect(),
+        ),
         Value::Object(fields) => Value::Object(
             fields
                 .into_iter()
-                .map(|(key, value)| (key, whole_numbers(value)))
+                .map(|(key, value)| (key, whole_numbers_within(value, limit)))
                 .collect(),
         ),
         other @ (Value::Null | Value::Bool(_) | Value::String(_)) => other,

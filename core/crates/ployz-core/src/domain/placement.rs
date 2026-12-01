@@ -135,18 +135,21 @@ pub enum JoinedServer<'a> {
 }
 
 impl<'a> JoinedServer<'a> {
-    /// Every Server in `frame`: each Machine it read, and each whose record it holds incomplete.
-    pub fn all(frame: &'a crate::RuntimeWatchFrame) -> impl Iterator<Item = Self> + 'a {
-        let read = frame.machines.iter().map(|observed| Self::Read {
-            subnet: observed.machine.subnet,
-            joined: observed.machine.joined_at(),
-            label: observed
+    /// Every Server in `view`: each Machine whose record decodes, and each whose record
+    /// it holds incomplete.
+    pub fn all(view: &'a crate::RuntimeView) -> impl Iterator<Item = Self> + 'a {
+        let read = view.decoded_machines().map(|row| Self::Read {
+            subnet: row.machine.subnet,
+            joined: row.machine.joined_at(),
+            label: row
                 .machine
                 .labels
                 .get(Region::LABEL)
                 .map(|value| value.as_str()),
         });
-        let unread = frame.incomplete_ids.machines.iter().map(|_| Self::Unread);
+        let unread = view
+            .incomplete(crate::RowKind::Machine)
+            .map(|_| Self::Unread);
         read.chain(unread)
     }
 }

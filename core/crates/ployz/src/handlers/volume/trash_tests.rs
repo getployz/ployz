@@ -1,6 +1,6 @@
 use ployz_core::{
-    DockerVolumeName, MachineId, MachineObservation, MembershipObservation, PoolBy, PoolRead,
-    RpcErrorCode, RuntimeWatchFrame, SlotId, SlotRole, TrashId, VolumeCopy,
+    DockerVolumeName, MachineId, MachineRow, MembershipObservation, PoolBy, PoolRead, Row, RowOp,
+    RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, SlotRole, TrashId, VolumeCopy,
 };
 
 use super::{empty_request, empty_retry, named, proven};
@@ -20,7 +20,7 @@ fn entry() -> TrashId {
     TrashId::parse("aeaqcaibaeaqcaibaeaqcaibae").unwrap()
 }
 
-/// `web-N` answers as Machine `N`, as [`frame`] lists it, from its healthy file Pool with
+/// `web-N` answers as Machine `N`, as [`view`] lists it, from its healthy file Pool with
 /// nothing pinned.
 fn seen(name: &str, copy: Result<Option<VolumeCopy>, Unseen>) -> Seen {
     Seen {
@@ -37,21 +37,30 @@ fn seen(name: &str, copy: Result<Option<VolumeCopy>, Unseen>) -> Seen {
 }
 
 /// web-1 and web-2.
-fn frame() -> RuntimeWatchFrame {
-    let machines = [('1', "web-1"), ('2', "web-2")]
+fn view() -> RuntimeView {
+    let ops = [('1', "web-1"), ('2', "web-2")]
         .into_iter()
-        .map(|(hex, name)| MachineObservation::new(machine(hex, name), MembershipObservation::Up))
+        .map(|(hex, name)| {
+            RowOp::Put(Row::Machine(MachineRow {
+                machine: machine(hex, name),
+                membership: MembershipObservation::Up,
+                membership_evidence: None,
+                heard: None,
+            }))
+        })
         .collect();
-    RuntimeWatchFrame {
-        machines,
-        containers: Vec::new(),
-        volumes: Vec::new(),
-        certificates: Vec::new(),
-        incomplete_ids: Default::default(),
-        unanswered: Vec::new(),
-        answered: None,
-        observed_at: String::new(),
+    let mut rows = RuntimeRows::new();
+    for change in [
+        RuntimeChange::Snapshot { entry: id('1') },
+        RuntimeChange::Rows {
+            ops,
+            at: String::new(),
+        },
+        RuntimeChange::Ready,
+    ] {
+        rows.apply(change).unwrap();
     }
+    rows.view().clone()
 }
 
 fn old_copy() -> VolumeCopy {
@@ -69,7 +78,7 @@ fn old_copy() -> VolumeCopy {
 }
 
 fn refused(seen: &[Seen]) -> RpcErrorCode {
-    proven(&name(), entry(), id('1'), &frame(), seen)
+    proven(&name(), entry(), id('1'), &view(), seen)
         .unwrap_err()
         .report()
         .code
@@ -85,12 +94,12 @@ fn with(other: Seen) -> [Seen; 2] {
 }
 
 #[test]
-fn a_deleted_volume_comes_back_only_when_every_server_of_the_frame_answers_with_no_copy() {
+fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_no_copy() {
     proven(
         &name(),
         entry(),
         id('1'),
-        &frame(),
+        &view(),
         &with(seen("web-2", Ok(None))),
     )
     .unwrap();
@@ -99,12 +108,12 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_frame_answers_with_
     assert_eq!(refused(&with(silent)), RpcErrorCode::Unavailable);
     let held = seen("web-2", Ok(Some(old_copy())));
     assert_eq!(refused(&with(held)), RpcErrorCode::Conflict);
-    // A member with no answer, or a frame that doesn't list this Server, leaves a copy unknown.
+    // A member with no answer, or a view that doesn't list this Server, leaves a copy unknown.
     let [here, _] = with(seen("web-2", Ok(None)));
     assert_eq!(refused(&[here]), RpcErrorCode::Unavailable);
     let quiet = with(seen("web-2", Ok(None)));
     assert_eq!(
-        proven(&name(), entry(), id('3'), &frame(), &quiet)
+        proven(&name(), entry(), id('3'), &view(), &quiet)
             .unwrap_err()
             .report()
             .code,
@@ -168,7 +177,7 @@ fn a_restore_refuses_an_answer_that_proves_nothing() {
         read: Some(PoolRead::Unheld),
         ..seen("web-2", Ok(None))
     };
-    proven(&name(), entry(), id('1'), &frame(), &with(unheld)).unwrap();
+    proven(&name(), entry(), id('1'), &view(), &with(unheld)).unwrap();
 }
 
 /// The Server that took the pin must still show it, alone, in the Pool it proves from. An

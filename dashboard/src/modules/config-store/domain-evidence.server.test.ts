@@ -1,4 +1,4 @@
-import type { RuntimeWatchView, TunnelAnswer } from "@ployz/sdk";
+import type { RuntimeView, TunnelAnswer } from "@ployz/sdk";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, it } from "vitest";
@@ -7,11 +7,11 @@ import { ClusterReach, type Observed, observedOf, tunnelEvidence } from "./domai
 
 it("counts the ingress Servers apart from their addresses, and passes on the certificates the frame couldn't read", () => {
   const machine = (accepts_ingress: boolean, public_ip: string | null) => ({ machine: { accepts_ingress, public_ip } });
-  const frame = asTestDouble<RuntimeWatchView>()({
+  const frame = asTestDouble<RuntimeView>()({
     machines: [machine(true, "203.0.113.7"), machine(true, null), machine(false, "203.0.113.8")],
     containers: [],
     certificates: [],
-    incomplete_ids: { machines: [], containers: [], volumes: [], certificates: ["app.example.com"] },
+    incomplete: [{ kind: "certificate", key: "app.example.com" }],
   } as never);
   expect(observedOf(frame)).toMatchObject({
     ingress_servers: 2,
@@ -21,11 +21,11 @@ it("counts the ingress Servers apart from their addresses, and passes on the cer
 });
 
 it("doesn't count the ingress Servers while a Machine row is unread, which could be one of them", () => {
-  const frame = asTestDouble<RuntimeWatchView>()({
+  const frame = asTestDouble<RuntimeView>()({
     machines: [],
     containers: [],
     certificates: [],
-    incomplete_ids: { machines: ["machine-1"], containers: [], volumes: [], certificates: [] },
+    incomplete: [{ kind: "machine", key: "machine-1" }],
   } as never);
   expect(observedOf(frame).ingress_servers).toBeUndefined();
 });

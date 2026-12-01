@@ -9,7 +9,7 @@ import {
 } from "#/modules/runtime/data-loss-confirm";
 import { type PloyzSdkError, rpcErrorCode, rpcErrorMessage, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import type { EnqueueMachineRemoveInput, GetMachineRemoveAttemptInput, LoadMachineDataLossInput, MachineRemoveAttemptContext, RemoveMachineOutcome } from "#/modules/machines/machine-removal";
 import { removalLack } from "#/modules/machines/machine-removal";
 import {
@@ -31,7 +31,7 @@ import { nameLostVolumes, planRemove } from "#/modules/machines/server-operation
 import { storeSystem } from "#/modules/config-store/config-store.server";
 import { observeOrganization } from "#/modules/volume-run/volume-run.orphans.server";
 import { releaseLanesOff } from "#/modules/volume-run/volume-run.cluster.server";
-import { frameServers } from "#/modules/runtime/daemon-compat";
+import { viewServers } from "#/modules/runtime/daemon-compat";
 
 export class MachineRemovalProviderFailure extends Data.TaggedError(
   "MachineRemovalProviderFailure",
@@ -110,8 +110,8 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
       });
     }
     // Without a frame every Server's capabilities are unknown, and an unknown capability attempts.
-    const frame = yield* Effect.option(session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS));
-    const servers = frameServers(Option.getOrNull(frame));
+    const frame = yield* Effect.option(session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS));
+    const servers = viewServers(Option.getOrNull(frame));
     const machine = attempt.machineId;
     // Without a frame, the other paired Servers stand in for the ones the Engine lists.
     const others = Option.isSome(frame)
@@ -151,7 +151,7 @@ export const observeLeavingServerActivity = Effect.fn("MachineRemoval.observeLea
   if (session.status !== "connected") {
     return yield* new MachineRemovalProviderFailure({ operation: "open organization runtime", cause: session });
   }
-  const { machines } = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS);
+  const { machines } = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
   const leaving = machines.find(({ machine }) => machine.id === id);
   const observed = yield* observe(input.organizationId);
   const writes = observed.copies.flatMap((copy) => copy.machine_id === id && copy.role === "writer" ? [copy.name] : []);

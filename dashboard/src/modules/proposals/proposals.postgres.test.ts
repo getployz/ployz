@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
@@ -94,17 +94,17 @@ const shop = Effect.fn(function* () {
   let readable = true;
   let enforcing = true;
   let running: string[] = [];
-  const frame = () => asTestDouble<RuntimeWatchView>()({
+  const frame = () => asTestDouble<RuntimeView>()({
     services: [{ identity: `${found.namespace}/${found.runtime}`, containers: [{ container_id: CONTAINER, machine_id: MACHINE }], hook_containers: [] }],
     machines: [{ machine: { id: MACHINE, name: "machine-2", runtime: { device_enforcement: enforcing, capabilities } } }],
     containers: [],
-    incomplete_ids: { machines: [] },
+    incomplete: [],
   });
   const cluster = <A, E, R>(effect: Effect.Effect<A, E, R>) => provided(effect.pipe(Effect.provideService(
     OrganizationRuntime,
     asTestDouble<OrganizationRuntimeService>()({
       open: () => readable
-        ? Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({ watchFirstFrame: () => Effect.succeed(frame()) }) })
+        ? Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({ runtimeRows: () => Effect.succeed(frame()) }) })
         : Effect.succeed({ status: "unreachable" as const }),
     }),
   ), Effect.provideService(RunningObserver, { observe: async () => ({ services: running, unanswered: [] }) })));

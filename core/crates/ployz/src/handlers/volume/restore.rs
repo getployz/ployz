@@ -13,7 +13,7 @@ use clap::ArgMatches;
 use futures_util::{StreamExt, stream};
 use ployz_core::{
     Claim, CopyRefusal, DockerVolumeName, ExpectedCopy, Hint, InspectVolumeCopyRequest, MachineId,
-    MachineName, MachineTarget, Namespace, PoolRead, RpcErrorCode, RuntimeWatchFrame,
+    MachineName, MachineTarget, Namespace, PoolRead, RpcErrorCode, RuntimeView,
     SetVolumeCopyRefused, SetVolumeCopyRequest, Snapshot, TrashId, VOLUME_FLOOR_CAPABILITY,
     VolumeCopy, VolumeGen, WantedCopy, WriterEpoch, op,
 };
@@ -249,27 +249,26 @@ pub(super) fn docker_volume(
     Ok((namespace, docker))
 }
 
-/// What every member Server in `frame` reports for `docker`, sorted by name. A Server that
+/// What every member Server in `view` reports for `docker`, sorted by name. A Server that
 /// can't say is [`Unseen`], with why. With `prove`, each is asked which Pool it read and
 /// what a restore pinned there.
 pub(crate) async fn copies(
     client: &crate::connect::Client,
-    frame: &RuntimeWatchFrame,
+    view: &RuntimeView,
     docker: &DockerVolumeName,
     prove: bool,
 ) -> Vec<Seen> {
     // A Server Docker-only now may still hold a Pool it can't import, so every member answers.
-    let inspects: Vec<_> = frame
-        .machines
-        .iter()
-        .map(|observed| seen_on(client, observed, docker, prove))
+    let inspects: Vec<_> = view
+        .decoded_machines()
+        .map(|row| seen_on(client, row, docker, prove))
         .collect();
     let mut seen: Vec<Seen> = stream::iter(inspects)
         .buffer_unordered(INSPECTS_AT_ONCE)
         .collect()
         .await;
-    seen.extend(frame.incomplete_ids.machines.iter().map(|id| Seen {
-        id: *id,
+    seen.extend(view.incomplete_machines().map(|id| Seen {
+        id,
         name: id.to_string(),
         copy: Err(Unseen::Silent(
             "is still arriving at the Server this connects through".to_owned(),
@@ -284,7 +283,7 @@ pub(crate) async fn copies(
 /// What `observed` reports for `docker`, or why it can't say.
 async fn seen_on(
     client: &crate::connect::Client,
-    observed: &ployz_core::MachineObservation,
+    observed: &ployz_core::MachineRow,
     docker: &DockerVolumeName,
     prove: bool,
 ) -> Seen {
@@ -351,8 +350,8 @@ pub(super) fn standalone(
     let runtime = super::super::runtime()?;
     let planned = runtime.block_on(async {
         let client = super::super::route::connect(matches, context).await?;
-        let frame = client.runtime_frame().await?;
-        let seen = copies(&client, &frame, &docker, false).await;
+        let view = client.runtime_rows().await?;
+        let seen = copies(&client, &view, &docker, false).await;
         let docker = &docker;
         let client = &client;
         let planned = plan(volume, docker, from, &seen)?;

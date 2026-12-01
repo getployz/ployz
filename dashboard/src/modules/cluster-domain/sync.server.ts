@@ -21,10 +21,11 @@ import {
   organizationClusterDomain,
 } from "#/modules/cluster-domain/tables";
 import { createWildcardCsr } from "#/modules/cluster-domain/wildcard-csr.server";
-import { OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
 import { NotFound } from "#/server/public-error";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** The wildcard is replaced once it has less than this left. */
 const CERTIFICATE_RENEW_BEFORE_MS = 30 * 86_400_000;
@@ -83,7 +84,7 @@ export const probeIngressServers = Effect.fn("ClusterDomain.probeIngressServers"
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
   if (session.status === "no_connection") return { kind: "no_servers" } satisfies IngressProbe;
   if (session.status !== "connected") return { kind: "unknown" } satisfies IngressProbe;
-  const frame = yield* session.connected.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS);
+  const frame = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
   if (frame.machines.length === 0) return { kind: "no_servers" } satisfies IngressProbe;
   const accepting = frame.machines.filter(({ machine }) => machine.accepts_ingress);
   // With web traffic off everywhere, no Server receives traffic whatever addresses they have.
@@ -99,9 +100,9 @@ export const probeIngressServers = Effect.fn("ClusterDomain.probeIngressServers"
   const offline = ingress.flatMap(({ machine, membership }): IngressServerAddress[] =>
     membership === "down" && machine.public_ip !== null ? [{ machineId: machine.id, address: machine.public_ip }] : []);
   const awake = ingressAwakeOn(frame);
-  const unobserved = new Set<string>(frame.incomplete_ids.machines);
+  const unobserved = new Set<string>(incompleteKeys(frame, "machine"));
   // An incomplete container row carries no Machine id, so it could be the Ingress Proxy on any Server.
-  const containersUnobserved = frame.incomplete_ids.containers.length > 0;
+  const containersUnobserved = incompleteKeys(frame, "container").length > 0;
   const probed = yield* Effect.forEach(servers, (server) =>
     probeIngress(`http://${isIPv6(server.address) ? `[${server.address}]` : server.address}`, server.machineId)
       .pipe(Effect.map((answer) => ({ server, answer }))), { concurrency: "unbounded" });

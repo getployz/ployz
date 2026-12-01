@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderAs(role: "admin" | "member" | "support", reason: UnreachableReason | null = null) {
+function renderAs(role: "admin" | "member" | "support", reason: UnreachableReason | "needs_upgrade" | null = null) {
   vi.spyOn(runtime, "useClusterReleased").mockReturnValue(() => {});
   const queryClient = new QueryClient();
   queryClient.setQueryData(organizationMembersQueryOptions("ada").queryKey, {
@@ -57,4 +57,10 @@ it("says a Server waiting for the cluster's key is used once a key holder is bac
 it("says an upgraded Server on 0.3.2 is used once a key holder is back", () => {
   renderAs("admin", "predates_sealing");
   expect(screen.getByText(/Ployz Cloud uses it once a server that holds your cluster’s key is back online/)).toBeTruthy();
+});
+
+it.each([["admin", false], ["member", true]] as const)("offers a %s Cloud's upgrade for an entry without live status, beside SSH", (role, disabled) => {
+  expect(renderAs(role, "needs_upgrade")).toBeNull();
+  expect(screen.getByRole("button", { name: "Upgrade servers" }).hasAttribute("disabled")).toBe(disabled);
+  expect(screen.getByText((_, element) => element?.tagName === "CODE" && /\bployz\b/.test(element.textContent ?? ""))).toBeTruthy();
 });

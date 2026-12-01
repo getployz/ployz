@@ -1,10 +1,10 @@
 import "@tanstack/react-start/server-only";
-import { Effect, Logger } from "effect";
+import { Effect } from "effect";
 import { clusterDomainSyncRequested } from "#/modules/cluster-domain/cluster-domain.events";
 import { onIngressChange } from "#/modules/cluster-domain/ingress-running";
-import { InngestClient, sendInngestEvent } from "#/modules/inngest/client";
-import type { RuntimeWatchTap } from "#/modules/runtime/runtime-watch.server";
-import { redactedLoggers } from "#/server/log-redaction";
+import { type InngestClient, sendInngestEvent } from "#/modules/inngest/client";
+import type { RuntimeHubHook } from "#/modules/runtime/runtime-hub.server";
+import { rowsOf } from "#/modules/runtime/runtime.collection";
 
 /** Ask for a Cluster Domain sync and let the caller see a failed send. */
 export const sendClusterDomainSyncRequest = (organizationId: string) =>
@@ -16,17 +16,14 @@ export const requestClusterDomainSync = (organizationId: string) =>
     Effect.catch((error) => Effect.logWarning("Cluster Domain sync request failed; the hourly sync covers it.", error)),
   );
 
-/** The runtime watch's hook: passes each Organization's frames on and requests a sync whenever the Ingress Proxy moves. */
-export const clusterDomainSyncTap = Effect.fn("ClusterDomain.syncTap")(function* () {
-  const inngest = yield* InngestClient;
-  const tap: RuntimeWatchTap = (organizationId) => (frames) =>
-    onIngressChange(frames, () =>
-      Effect.runFork(
-        requestClusterDomainSync(organizationId).pipe(
-          Effect.provideService(InngestClient, inngest),
-          Effect.provideService(Logger.CurrentLoggers, redactedLoggers),
-        ),
-      ),
-    );
-  return tap;
-});
+/**
+ * The runtime hubs' hook: asks for a Cluster Domain sync whenever the Ingress Proxy moves. `run` sends the request off
+ * the hub's message, which never waits on it.
+ */
+export const clusterDomainSyncHook = (run: (request: Effect.Effect<void, never, InngestClient>) => void): RuntimeHubHook => (organizationId) => {
+  const watch = onIngressChange(() => run(requestClusterDomainSync(organizationId)));
+  return (rows) => {
+    // Every message and ready calls it, so a Cluster without Containers is the baseline its first Ingress Proxy moves from.
+    watch(rowsOf([...rows.values()], "container"));
+  };
+};

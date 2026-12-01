@@ -93,6 +93,8 @@ export function runtimeLine(
       return line("Needs a server", "idle");
     case "unreachable":
       return line("Can't reach servers", "unreachable");
+    case "needs_upgrade":
+      return line("Server needs upgrade", "unreachable");
     case "connecting":
       return line("Checking", "pending");
     case "unavailable":

@@ -10,7 +10,7 @@ const runningAt = (...releases: string[]) => asTestDouble<OrganizationRuntimeSer
   open: () => Effect.succeed({
     status: "connected" as const,
     connected: asTestDouble<ConnectedRuntimeClient>()({
-      watchFirstFrame: () => Effect.succeed({ machines: releases.map((release) => ({ machine: { runtime: { daemon_version: release } } })) }) as never,
+      listMachines: () => Effect.succeed({ machines: releases.map((release) => ({ machine: { runtime: { daemon_version: release } } })) }) as never,
     }),
   }),
 });

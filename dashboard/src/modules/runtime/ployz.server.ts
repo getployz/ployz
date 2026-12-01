@@ -28,7 +28,10 @@ import type {
   ObservedDataLoss,
   PendingJoins,
   PublishCertificateMaterialRequest,
-  RuntimeWatchView,
+  MachineList,
+  RowOp,
+  RuntimeChange,
+  RuntimeView,
   Signed,
   TrashEmptied,
   TrashList,
@@ -37,7 +40,7 @@ import type {
   VolumeSwitchRequest,
   WatchOptions,
 } from "@ployz/sdk";
-import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
+import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
 import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Scope } from "effect";
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
@@ -186,18 +189,31 @@ export interface PloyzSession {
   readonly publishCertificateMaterial: (
     request: PublishCertificateMaterialRequest,
   ) => Effect.Effect<void, PloyzSdkError>;
-  readonly watch: (
+  /** Every Machine the entry lists, from `ListMachines`, which an entry without runtime rows serves too. */
+  readonly listMachines: () => Effect.Effect<MachineList, PloyzSdkError>;
+  /** `ployz.runtime.changes.v1` as it comes: a snapshot, the rows, ready, then row ops. */
+  readonly changes: (
     options?: WatchOptions,
-  ) => Effect.Effect<AsyncIterable<RuntimeWatchView>, RuntimeConnectionFailure>;
-  /** The first frame, or with `settle`, the first `settle` holds for (see `firstFrame`). */
-  readonly watchFirstFrame: (
+  ) => Effect.Effect<AsyncIterable<RuntimeChange>, RuntimeConnectionFailure>;
+  /**
+   * The Cluster's runtime rows, folded to ready, or with `settle`, on until `settle` holds (see `foldRuntimeRows`).
+   * `observe` sees the ops of each message that changed the rows, with the fold they changed.
+   */
+  readonly runtimeRows: (
     timeoutMs: number,
     settle?: Settle,
-  ) => Effect.Effect<RuntimeWatchView, RuntimeConnectionFailure>;
+    observe?: ObserveRows,
+  ) => Effect.Effect<RuntimeView, RuntimeConnectionFailure>;
 }
 
-/** Which frame of a watch a read waits for: the first `settled` holds for, for up to `patienceMs` in all. */
-export type Settle = { readonly settled: (frame: RuntimeWatchView) => boolean; readonly patienceMs: number };
+/** Which rows a read waits for: the first `settled` holds for, for up to `patienceMs` in all. */
+export type Settle = { readonly settled: (view: RuntimeView) => boolean; readonly patienceMs: number };
+
+/** The fold of one stream of runtime changes, as the SDK's `RuntimeRows` folds it. */
+export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view">;
+
+/** `live`, from a fold that stays open, says whether its rows are still the Cluster's now. */
+export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold, live?: () => boolean) => void;
 
 export type ServiceCopies = Awaited<ReturnType<Client["observeService"]>>;
 export type NamespaceContainers = Awaited<ReturnType<Client["observeNamespace"]>>;
@@ -211,6 +227,8 @@ type SharedConnectOptions = Omit<
 
 type PloyzBindings = {
   readonly connect: (options: ConnectOptions) => Promise<Client>;
+  /** A fresh fold of runtime changes; the SDK's by default. */
+  readonly rows?: () => RuntimeRowsFold;
 };
 
 /** Why a bound cut a close, such as `ClusterOutOfTime`, or a plain error a bound failed with. */
@@ -230,6 +248,8 @@ export interface PloyzService {
     options: SharedConnectOptions,
     close?: PloyzSessionClose,
   ) => Effect.Effect<PloyzSession, PloyzProviderError, Scope.Scope>;
+  /** A fresh fold of runtime changes, for a reader that folds a session's `changes` itself. */
+  readonly rows: () => RuntimeRowsFold;
 }
 
 export class Ployz extends Context.Service<Ployz, PloyzService>()(
@@ -346,12 +366,7 @@ function sdkPromise<A>(operation: string, run: (signal: AbortSignal) => Promise<
   });
 }
 
-function wrapClient(client: Client): PloyzSession {
-  const watch = (options?: WatchOptions) =>
-    Effect.try({
-      try: () => client.runtime.watch(options),
-      catch: (cause) => new RuntimeConnectionFailure({ cause }),
-    });
+function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
   return {
     logs: (options) => Effect.try({ try: () => client.runtime.logs(options), catch: (cause) => asSdkFailure("logs", cause) }),
     inspect: () => sdkPromise("inspect", () => client.inspect()),
@@ -417,33 +432,55 @@ function wrapClient(client: Client): PloyzSession {
       sdkPromise("request machine upgrade", () => client.requestMachineUpgrade(machine, { attempt_id: attemptId, release })),
     publishCertificateMaterial: (request) =>
       sdkPromise("publish certificate material", () => client.publishCertificateMaterial(request).then(() => undefined)),
-    watch,
-    watchFirstFrame: (timeoutMs, settle) => firstFrame((options) => client.runtime.watch(options), timeoutMs, settle),
+    listMachines: () => sdkPromise("list machines", () => client.listMachines()),
+    changes: (options) => Effect.try({
+      try: () => client.runtime.changes(options),
+      catch: (cause) => new RuntimeConnectionFailure({ cause }),
+    }),
+    runtimeRows: (timeoutMs, settle, observe) =>
+      foldRuntimeRows((options) => client.runtime.changes(options), rows(), timeoutMs, settle, observe),
   };
 }
 
+/** Hand each change of `changes` to `apply` until the stream ends; fails with what the stream failed with. */
+export const followChanges = (changes: AsyncIterable<RuntimeChange>, apply: (change: RuntimeChange) => void) =>
+  Effect.tryPromise({
+    try: async () => {
+      for await (const change of changes) apply(change);
+    },
+    catch: (cause) => cause,
+  });
+
 /**
- * The first frame a runtime watch yields, failing when none comes within `timeoutMs`. Only that timeout and an
- * unavailable transport are waitable; an error the Cluster answered with, or a watch it ended, is not. With `settle`, it
- * reads on to the first frame `settle.settled` holds for, and once `settle.patienceMs` passed, or the watch ended,
- * answers the latest frame it read instead: the caller weighs a frame that never settled.
+ * The rows of one changes stream, folded with `rows` until ready, failing when they aren't within `timeoutMs`. Only
+ * that timeout and an unavailable transport are waitable; an error the Cluster answered with, such as an entry without
+ * the capability, a stream that broke its order, or one it ended before ready, is not. With `settle`, it folds on to the
+ * first rows `settle.settled` holds for, and once `settle.patienceMs` passed, or the stream ended, answers the latest
+ * rows instead: the caller weighs rows that never settled.
  */
-export function firstFrame(
-  watch: (options: { readonly signal: AbortSignal }) => AsyncIterable<RuntimeWatchView>,
+export function foldRuntimeRows(
+  changes: (options: { readonly signal: AbortSignal }) => AsyncIterable<RuntimeChange>,
+  rows: RuntimeRowsFold,
   timeoutMs: number,
   settle?: Settle,
+  observe?: ObserveRows,
 ) {
   const settled = settle?.settled ?? (() => true);
-  let latest: RuntimeWatchView | undefined;
-  const timedOut = new RuntimeConnectionFailure({ cause: new Error("Runtime watch timed out"), waitable: true });
+  let latest: RuntimeView | undefined;
+  const timedOut = new RuntimeConnectionFailure({ cause: new Error("Runtime rows timed out"), waitable: true });
   return Effect.tryPromise({
     try: async (signal) => {
-      for await (const frame of watch({ signal })) {
-        latest = frame;
-        if (settled(frame)) return frame;
+      for await (const change of changes({ signal })) {
+        const ops = rows.apply(change);
+        if (ops.length > 0) observe?.(ops, rows);
+        if (!rows.ready()) continue;
+        // The view is read only when the rows changed, so a stream of no-op changes costs no copy.
+        if (latest !== undefined && ops.length === 0) continue;
+        latest = rows.view();
+        if (settled(latest)) return latest;
       }
       if (latest !== undefined) return latest;
-      throw new Error("Runtime watch ended before the first frame");
+      throw new Error("Runtime changes ended before the rows were ready");
     },
     catch: (cause) => new RuntimeConnectionFailure({ cause, waitable: rpcCode(cause) === "unavailable" }),
   }).pipe(
@@ -487,7 +524,9 @@ function closeSessionWithin(
 }
 
 export function makePloyzLayer(bindings: PloyzBindings) {
+  const rows = bindings.rows ?? (() => new RuntimeRows());
   return Layer.succeed(Ployz, {
+    rows,
     connect: (options, { closeWithin } = {}) =>
       Effect.gen(function* () {
         const controller = yield* Effect.acquireRelease(
@@ -505,7 +544,7 @@ export function makePloyzLayer(bindings: PloyzBindings) {
           }),
           (session) => closeWithin === undefined ? closeSession(session) : closeSessionWithin(session, controller, closeWithin),
           { interruptible: true },
-        ).pipe(Effect.map(wrapClient));
+        ).pipe(Effect.map((client) => wrapClient(client, rows)));
       }),
   });
 }
