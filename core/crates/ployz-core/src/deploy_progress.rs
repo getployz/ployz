@@ -29,7 +29,7 @@ pub enum RowState {
         serving: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        wait: Option<RowWait>,
+        wait: Option<ServerWait>,
     },
     Completed,
     /// `reason` is our sentence; `cause` lists what it came from, outermost first.
@@ -241,14 +241,14 @@ fn stored_log<'de, D: serde::Deserializer<'de>>(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct RowWait {
+pub struct ServerWait {
     pub step: ServerStep,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub slow_disk: bool,
 }
 
-impl RowWait {
+impl ServerWait {
     #[must_use]
     pub const fn of(work: &ServerWork) -> Option<Self> {
         if !work.waiting() {
@@ -1003,7 +1003,7 @@ fn state(
                 ..
             } => switching = switching.or(Some(phase)),
             OperationStatus::Running { phase, work } => {
-                running = running.or(Some((phase, work.as_ref().and_then(RowWait::of))));
+                running = running.or(Some((phase, work.as_ref().and_then(ServerWait::of))));
             }
             OperationStatus::Unrecognized => {
                 running = running.or(Some((&OperationPhase::Unrecognized, None)));

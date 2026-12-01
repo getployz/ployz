@@ -1,4 +1,4 @@
-import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, RowWait, ServerRow, ServerStep } from "@ployz/sdk";
+import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, ServerWait, ServerRow, ServerStep } from "@ployz/sdk";
 import { buildInterrupted, buildNodeId, nodeLight, shownNodeStatus, type NodeLight, type ShownNodeStatus } from "#/modules/config-store/store-deployments";
 
 /** Unix seconds over a node's rows; `finished` stays null until every row finished. */
@@ -55,7 +55,7 @@ const serverStepLabels = {
   preparing_volumes: "preparing volumes", unrecognized: "working",
 } satisfies Record<ServerStep, string>;
 
-const waitLabel = (wait: RowWait) =>
+const waitLabel = (wait: ServerWait) =>
   wait.step === "queued" ? "Queued" : `Waiting${wait.slow_disk ? " (slow disk)" : ""} · ${serverStepLabels[wait.step]}`;
 
 export const failedAtLabels = {

@@ -261,7 +261,7 @@ fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
             &ployz_store::RowState::Running {
                 phase: RowPhase::CreatingContainer,
                 serving: false,
-                wait: Some(ployz_core::deploy_progress::RowWait {
+                wait: Some(ployz_core::deploy_progress::ServerWait {
                     step: ployz_core::ServerStep::Creating,
                     slow_disk,
                 }),
