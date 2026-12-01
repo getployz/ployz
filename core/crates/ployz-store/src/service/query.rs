@@ -1,6 +1,6 @@
 //! Services as `service ls` and `service inspect` show them: every Service in Working
 //! State, and every deployed one a staged removal dropped from it, each with what the
-//! next Deploy does to it.
+//! next Deploy and one in flight do to it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +49,12 @@ pub struct ServiceListing {
     pub source: SourceKind,
     /// What the next Deploy does to it; none when it is deployed as it is.
     pub change: Option<ReviewLifecycleKind>,
+    /// Whether Applied State holds it: a Deploy confirmed it on the Servers.
+    #[serde(default)]
+    pub applied: bool,
+    /// What a Deployment in flight does to it; none when none changes it.
+    #[serde(default)]
+    pub rollout: Option<Rollout>,
     /// The Service Template it was created from, if any.
     pub template: Option<ServiceTemplate>,
     /// The Services of its Environment it reads, from a variable or a file of a
@@ -64,6 +70,40 @@ pub struct ServiceReference {
     pub service: ServiceLineageId,
     /// Sorted.
     pub keys: Vec<String>,
+}
+
+/// What a Deployment in flight does to a Service, judged from the nodes it was
+/// admitted with against Applied State.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct Rollout {
+    pub stage: RolloutStage,
+    pub effect: RolloutEffect,
+    /// When its runner claimed it, in Unix seconds; none while it is queued.
+    #[ts(type = "number | null")]
+    pub started_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RolloutStage {
+    /// Admitted; no runner has claimed it yet.
+    Queued,
+    /// A runner holds it.
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RolloutEffect {
+    /// It starts a Service Applied State lacks: its first start.
+    Starts,
+    /// It replaces what runs with another version.
+    Restarts,
+    /// It tears the Service down.
+    Stops,
+    /// It builds the Service from source and the build hasn't reported: a new image
+    /// restarts it, a reused one leaves it as it runs.
+    Deciding,
 }
 
 /// Where a Service's image comes from.
@@ -165,6 +205,8 @@ struct Listed {
 fn listed(tx: &mut dyn Tx, environment: &scope::Environment) -> Result<Vec<Listed>, RpcError> {
     let review = review::review(tx, environment)?;
     let built = crate::deployment::receipts(tx, &environment.summary.id)?;
+    let rollouts = crate::deployment::rollouts(tx, &environment.summary.id, &review.head)?;
+    let applied = &review.head.applied;
     let working = &environment.working;
     let head = &review.head.intent;
     let removed = head
@@ -198,6 +240,8 @@ fn listed(tx: &mut dyn Tx, environment: &scope::Environment) -> Result<Vec<Liste
                         ServiceSource::Image { .. } => SourceKind::Image,
                     },
                     change: change.map(|change| change.lifecycle),
+                    applied: applied.services.iter().any(|service| service.id == node.id),
+                    rollout: rollouts.get(&node.id).copied(),
                     template: node.config.template.clone(),
                     references: references(intent, node)?,
                 },

@@ -1,15 +1,18 @@
-import type { BuildView, DeploymentView, DeployPreview, DomainRow, NodeOutcome, RowId, ServiceListing } from "@ployz/sdk";
+import type { DomainRow, Rollout, RowId, ServiceListing } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import type { RuntimeContainerRecord } from "#/modules/runtime/runtime.collection";
-import { asTestDouble } from "#/lib/test-double";
-import { chipWord, containerTrouble, deployChip, issuesLabel, nodeLabel, deployEffect, nodeIssues, notSetLabel, publicDomain, runningDeployment, runtimeLine, stagedChip, stagedSurface, statusWord, type DeployEffect, type RuntimeLens } from "./node-status";
+import { chipWord, containerTrouble, deployChip, issuesLabel, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord, type RuntimeLens } from "./node-status";
 
-const service: ServiceListing = { source: "image", change: null, template: null, id: "web", row: "web:node" as RowId, name: "web", private_dns: "web" };
+const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: null, id: "web", row: "web:node" as RowId, name: "web", private_dns: "web" };
+/** A Service no Deploy confirmed yet. */
+const fresh: ServiceListing = { ...service, change: "create", applied: false };
+const queued = (effect: Rollout["effect"]): Rollout => ({ stage: "queued", effect, started_at: null });
+const running = (effect: Rollout["effect"]): Rollout => ({ stage: "running", effect, started_at: 100 });
 const container = (state: string, health?: string): RuntimeContainerRecord =>
   ({ id: state, displayName: "web", machineId: "m", namespace: "n", kind: "service", runtime: health ? { state, health } : { state } });
 const runtime = (...containers: RuntimeContainerRecord[]) => ({ containers });
 const observed: RuntimeLens = { status: "observed", incomplete: false, observedAt: "2026-09-30T10:00:00Z", noServers: false, offline: new Set() };
-const seen = { lens: observed, desiredReplicas: null, deploy: "leaves" as DeployEffect };
+const seen = { lens: observed, desiredReplicas: null };
 /** The Runtime Watch saying something other than `observed`. */
 const watch = (lens: Partial<RuntimeLens>) => ({ ...seen, lens: { ...observed, ...lens } });
 
@@ -79,91 +82,61 @@ describe("runtimeLine", () => {
     expect(runtimeLine(service, null, watch({ status: "no_connection", noServers: true }))).toMatchObject({ word: "Needs a server", down: false });
   });
 
-  it("says Not deployed for a new Service and No source for an empty one, whatever runs", () => {
-    expect(runtimeLine({ ...service, change: "create" }, null, seen).word).toBe("Not deployed");
+  it("says Not deployed for a Service never deployed, and No source for an empty one, whatever runs", () => {
+    expect(runtimeLine(fresh, null, seen).word).toBe("Not deployed");
     expect(runtimeLine({ ...service, source: "empty" }, null, seen).word).toBe("No source");
-    expect(runtimeLine({ ...service, change: "create" }, null, watch({ status: "unreachable" })).word).toBe("Not deployed");
+    expect(runtimeLine(fresh, null, watch({ status: "unreachable" })).word).toBe("Not deployed");
+    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toBeNull();
   });
 
   it("says what runs for a new Service a failed Deploy still started", () => {
-    expect(runtimeLine({ ...service, change: "create" }, runtime(container("restarting")), seen)).toMatchObject({ word: "Crashed", down: true });
+    expect(runtimeLine(fresh, runtime(container("restarting")), seen)).toMatchObject({ word: "Crashed", down: true });
   });
 
-  it("says a grey Starting while a Deploy starts a Service none of whose containers runs yet, but keeps any down record", () => {
-    const deploying = { ...seen, deploy: "restarts" as const };
-    const exited = (code: number) => ({ ...container("exited"), runtime: { state: "exited", code } });
-    expect(runtimeLine(service, null, deploying)).toMatchObject({ word: "Starting", tone: "quiet", down: false });
-    expect(runtimeLine({ ...service, change: "create" }, null, deploying)).toMatchObject({ word: "Starting", tone: "quiet" });
-    expect(runtimeLine({ ...service, change: "delete" }, null, deploying)).toMatchObject({ word: "Not running", down: true });
-    expect(runtimeLine(service, null, { ...deploying, lens: { ...observed, status: "unavailable" } })).toMatchObject({ word: "Not running", tone: "quiet" });
-    expect(runtimeLine(service, runtime(), deploying)).toMatchObject({ word: "Starting", tone: "quiet", down: false });
-    expect(nodeIssues(runtimeLine(service, runtime(), deploying), [])).toBeNull();
-    expect(runtimeLine({ ...service, change: "delete" }, runtime(), deploying)).toMatchObject({ word: "Not running", down: true });
-    expect(runtimeLine(service, runtime(exited(0)), deploying)).toMatchObject({ word: "Stopped", tone: "bad", down: true });
-    expect(runtimeLine(service, runtime(exited(1)), deploying)).toMatchObject({ word: "Crashed", tone: "crashed", down: true });
-    expect(runtimeLine(service, runtime(container("restarting")), deploying)).toMatchObject({ word: "Crashed", down: true });
-  });
-
-  it("says a grey Starting while a first Deploy runs its pre-deploy command, and Not running for a leftover one outside a Deploy", () => {
+  it("never reads a first Deploy as an outage: Waiting to deploy while queued, Starting once it runs", () => {
+    for (const evidence of [null, runtime()]) {
+      for (const lens of [seen, watch({ status: "unreachable" })]) {
+        expect(runtimeLine({ ...fresh, rollout: queued("starts") }, evidence, lens)).toMatchObject({ word: "Waiting to deploy", tone: "quiet", down: false });
+      }
+      expect(runtimeLine({ ...fresh, rollout: running("starts") }, evidence, seen)).toMatchObject({ word: "Starting", tone: "quiet", down: false });
+    }
+    // Whatever the Watch says, and before a first upload's build gives it a source.
+    for (const lens of [watch({ incomplete: true }), watch({ status: "unreachable" })]) {
+      expect(runtimeLine({ ...fresh, rollout: running("starts") }, null, lens)).toMatchObject({ word: "Starting", down: false });
+    }
+    expect(runtimeLine({ ...fresh, source: "empty", rollout: running("starts") }, null, seen).word).toBe("Starting");
     const hook: RuntimeContainerRecord = { ...container("running"), kind: "hook" };
     const preDeploy = { containers: [], hookContainers: [hook] };
-    expect(runtimeLine({ ...service, change: "create" }, preDeploy, { ...seen, deploy: "restarts" as const })).toMatchObject({ word: "Starting", tone: "quiet", down: false });
-    expect(runtimeLine(service, preDeploy, seen)).toMatchObject({ word: "Not running", tone: "bad", down: true });
+    expect(runtimeLine({ ...fresh, rollout: running("starts") }, preDeploy, seen)).toMatchObject({ word: "Starting", down: false });
   });
 
-  describe("while the running Deploy's effect on it is undecided", () => {
-    const undecided = { ...seen, deploy: "undecided" as const };
+  it("says Not running, red, for a deployed Service with no container and no Deploy in flight, leftover hook or not", () => {
     const hook: RuntimeContainerRecord = { ...container("running"), kind: "hook" };
+    expect(runtimeLine(service, runtime(), seen)).toMatchObject({ word: "Not running", tone: "bad", down: true });
+    const leftover = { containers: [], hookContainers: [hook] };
+    expect(runtimeLine(service, leftover, seen)).toMatchObject({ word: "Not running", tone: "bad", down: true });
+  });
+
+  it("reads a deployed Service with no container by what the Deploy in flight does to it, and keeps any down record", () => {
     const exited = (code: number) => ({ ...container("exited"), runtime: { state: "exited", code } });
-    const empty = { "no record": null, "an empty record": runtime(), "a running pre-deploy hook": { containers: [], hookContainers: [hook] } };
-    const cases = ([null, "create", "update"] as const).flatMap((change) => Object.entries(empty).map(([record, evidence]) => ({ change, record, evidence })));
-
-    it.each(cases)("is never down for a Service with change $change and $record", ({ change, evidence }) => {
-      const status = runtimeLine({ ...service, change }, evidence, undecided);
-      expect(status.down).toBe(false);
+    const words = ([[queued("restarts"), "Waiting to deploy"], [running("restarts"), "Starting"], [running("stops"), "Stopping"], [running("deciding"), "Checking"]] as const);
+    for (const [rollout, word] of words) {
+      const status = runtimeLine({ ...service, rollout }, runtime(), seen);
+      expect(status).toMatchObject({ word, down: false });
       expect(nodeIssues(status, [])).toBeNull();
-      expect(status).toMatchObject(change === "create" && evidence === null ? { word: "Not deployed", tone: "idle" } : { word: "Checking", tone: "pending" });
-    });
-
-    it("keeps the evidence of a container it has, a Server it lost, the Watch's own state and a removal", () => {
-      const on = (machineId: string) => ({ ...container("running", "healthy"), id: machineId, machineId });
-      expect(runtimeLine(service, runtime(exited(1)), undecided)).toMatchObject({ word: "Crashed", tone: "crashed", down: true });
-      expect(runtimeLine(service, runtime(exited(0)), undecided)).toMatchObject({ word: "Stopped", tone: "bad", down: true });
-      expect(runtimeLine(service, runtime(on("m2")), { ...undecided, lens: { ...observed, offline: new Set(["m2"]) } })).toMatchObject({ word: "Server offline", down: true });
-      expect(runtimeLine(service, runtime(container("running", "healthy")), undecided)).toMatchObject({ word: "Online", tone: "ok" });
-      expect(runtimeLine(service, runtime(container("running", "healthy"), container("exited")), { ...undecided, desiredReplicas: 2 }).word).toBe("Degraded");
-      expect(runtimeLine(service, null, { ...undecided, lens: { ...observed, status: "unavailable" } })).toMatchObject({ word: "Not running", tone: "quiet", down: false });
-      expect(runtimeLine(service, null, { ...undecided, lens: { ...observed, incomplete: true } })).toMatchObject({ word: "Deployed", tone: "quiet" });
-      expect(runtimeLine({ ...service, change: "delete" }, null, undecided)).toMatchObject({ word: "Not running", tone: "bad", down: true });
-      expect(runtimeLine({ ...service, change: "delete" }, runtime(), undecided)).toMatchObject({ word: "Not running", down: true });
-    });
-
-    it("trades a red Not running for Checking on a Service that's really down, while a Deploy that ships it but may not start it has no plan", () => {
-      const reallyDown = runtime();
-      expect(runtimeLine(service, reallyDown, undecided)).toMatchObject({ word: "Checking", down: false });
-      expect(runtimeLine(service, reallyDown, { ...seen, deploy: "leaves" })).toMatchObject({ word: "Not running", tone: "bad", down: true });
-    });
-  });
-
-  it("says a grey Status unavailable, not a shimmer or Not running, when the running Deploy's view is refused or fails to read", () => {
-    const unreadable = { ...seen, deploy: "unreadable" as const };
-    expect(runtimeLine(service, null, unreadable)).toMatchObject({ word: "Status unavailable", tone: "quiet", down: false });
-    expect(runtimeLine({ ...service, change: "update" }, runtime(), unreadable)).toMatchObject({ word: "Status unavailable", tone: "quiet", down: false });
-    expect(nodeIssues(runtimeLine(service, null, unreadable), [])).toBeNull();
-    expect(runtimeLine({ ...service, change: "delete" }, null, unreadable)).toMatchObject({ word: "Not running", down: true });
-    expect(runtimeLine(service, runtime(container("restarting")), unreadable)).toMatchObject({ word: "Crashed", down: true });
-  });
-
-  it("says Not deployed for a new Service with no record until a running Deploy starts it", () => {
-    const create = { ...service, change: "create" as const };
-    expect((["leaves", "undecided", "unreadable"] as const).map((deploy) => runtimeLine(create, null, { ...seen, deploy }).word)).toEqual(["Not deployed", "Not deployed", "Not deployed"]);
-    expect(runtimeLine(create, null, { ...seen, deploy: "restarts" }).word).toBe("Starting");
+      expect(runtimeLine({ ...service, rollout }, runtime(exited(0)), seen)).toMatchObject({ word: "Stopped", tone: "bad", down: true });
+      expect(runtimeLine({ ...service, rollout }, runtime(container("restarting")), seen)).toMatchObject({ word: "Crashed", down: true });
+      expect(runtimeLine({ ...service, rollout }, runtime(container("running", "healthy")), seen)).toMatchObject({ word: "Online", tone: "ok" });
+      expect(runtimeLine({ ...service, rollout }, null, { ...watch({ status: "unavailable" }) })).toMatchObject({ word: "Not running", tone: "quiet", down: false });
+      expect(runtimeLine({ ...service, rollout }, null, watch({ incomplete: true }))).toMatchObject({ word: "Deployed", tone: "quiet" });
+    }
   });
 
   it("says Degraded when fewer replicas serve than it asks for, except while a Deploy rolls them or a Server didn't report", () => {
     const one = runtime(container("running", "healthy"), container("exited"));
     expect(runtimeLine(service, one, { ...seen, desiredReplicas: 2 }).word).toBe("Degraded");
-    expect(runtimeLine(service, one, { ...seen, desiredReplicas: 2, deploy: "restarts" as const }).word).toBe("Online");
+    expect(runtimeLine({ ...service, rollout: running("restarts") }, one, { ...seen, desiredReplicas: 2 }).word).toBe("Online");
+    expect(runtimeLine({ ...service, rollout: queued("restarts") }, one, { ...seen, desiredReplicas: 2 }).word).toBe("Degraded");
     expect(runtimeLine(service, one, { ...seen, desiredReplicas: 1 }).word).toBe("Online");
     expect(runtimeLine(service, one, { ...watch({ incomplete: true }), desiredReplicas: 2 }).word).toBe("Online");
   });
@@ -199,7 +172,7 @@ describe("nodeIssues", () => {
     expect(nodeIssues(runtimeLine(service, runtime(container("running", "not_configured")), seen), [domain("ready")])).toBeNull();
     expect(nodeIssues(runtimeLine(service, runtime(container("running", "starting")), seen), [])).toBeNull();
     expect(nodeIssues(runtimeLine(service, runtime(container("exited")), watch({ status: "unavailable" })), [])).toBeNull();
-    expect(nodeIssues(runtimeLine({ ...service, change: "create" }, null, seen), [])).toBeNull();
+    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toBeNull();
   });
 
   describe("with an open uptime incident", () => {
@@ -307,125 +280,21 @@ describe("publicDomain", () => {
 });
 
 describe("deployChip", () => {
-  const deployment = (status: "queued" | "running", services: string[], ships = services) => ({ status, services, ships, started_at: status === "running" ? 100 : null, admitted_at: 90 });
-
-  it("puts a Deploy in flight first: running, else queued, when it targets the Service or every Service", () => {
-    expect(deployChip({ ...service, change: "update" }, 2, [deployment("queued", []), deployment("running", ["web"])], "restarts")).toEqual({ kind: "deploying", since: 100 });
-    expect(deployChip(service, 0, [deployment("queued", ["web"])])).toEqual({ kind: "queued" });
-    expect(deployChip(service, 0, [deployment("running", ["api"])], "leaves")).toBeNull();
-  });
-
-  it("queues a Service a Deploy ships because a Service it names references it", () => {
-    expect(deployChip(service, 0, [deployment("queued", ["api"], ["api", "web"])])).toEqual({ kind: "queued" });
+  it("puts a Deploy in flight that changes the Service first: Deploying once it runs, Queued before", () => {
+    expect(deployChip({ ...service, change: "update", rollout: running("restarts") }, 2)).toEqual({ kind: "deploying", since: 100 });
+    expect(deployChip({ ...service, rollout: running("deciding") }, 0)).toEqual({ kind: "deploying", since: 100 });
+    expect(deployChip({ ...fresh, rollout: running("starts") }, 0)).toEqual({ kind: "deploying", since: 100 });
+    expect(deployChip({ ...fresh, rollout: queued("starts") }, 0)).toEqual({ kind: "queued" });
+    expect(deployChip({ ...service, change: "update", rollout: queued("restarts") }, 1)).toEqual({ kind: "queued" });
   });
 
   it("says what the next Deploy does otherwise", () => {
-    expect(deployChip({ ...service, change: "create" }, 0, [])).toEqual({ kind: "staged", label: "New", variant: "changed" });
-    expect(deployChip({ ...service, change: "update" }, 1, [])).toEqual({ kind: "staged", label: "1 change", variant: "changed" });
-    expect(deployChip({ ...service, change: "update" }, 3, [])).toEqual({ kind: "staged", label: "3 changes", variant: "changed" });
-    expect(deployChip({ ...service, change: "update" }, 0, [])).toEqual({ kind: "staged", label: "Changed", variant: "changed" });
-    expect(deployChip({ ...service, change: "delete" }, 0, [])).toEqual({ kind: "staged", label: "Removing", variant: "destructive" });
-  });
-
-  it("shows Deploying only on a Service the running Deploy restarts, once its plan is known", () => {
-    const running = [deployment("running", [])];
-    expect(deployChip(service, 0, running, "restarts")).toEqual({ kind: "deploying", since: 100 });
-    expect(deployChip(service, 0, running, "leaves")).toBeNull();
-    expect(deployChip({ ...service, change: "update" }, 1, running, "leaves")).toEqual({ kind: "staged", label: "1 change", variant: "changed" });
-    expect(deployChip(service, 0, [...running, deployment("queued", ["web"])], "leaves")).toEqual({ kind: "queued" });
-  });
-
-  it("waits for the running Deploy's plan before it shows Deploying, and never shows it when the view can't be read", () => {
-    const running = [deployment("running", [])];
-    expect(deployChip(service, 0, running, "undecided")).toBeNull();
-    expect(deployChip({ ...service, change: "update" }, 1, running, "undecided")).toEqual({ kind: "staged", label: "1 change", variant: "changed" });
-    expect(deployChip(service, 0, [...running, deployment("queued", ["web"])], "undecided")).toEqual({ kind: "queued" });
-    expect(deployChip(service, 0, running, "unreadable")).toBeNull();
-  });
-
-  it("never takes Deploying off a card to bring it back, from the running summary through its view, builds and plan", () => {
-    const running = [deployment("running", [])];
-    const node = (outcome: string) => asTestDouble<NodeOutcome>()({ type: "service", id: "web", name: "web", outcome, rows: [] });
-    const build = (status: string) => asTestDouble<BuildView>()({ service: "web", status });
-    const planned = asTestDouble<DeployPreview>()({ operations: [] });
-    const chip = (view: Pick<DeploymentView, "nodes" | "preview" | "builds"> | null) =>
-      deployChip({ ...service, change: "update" }, 1, running, deployEffect("web", running[0] ?? null, { result: view === null ? undefined : { ok: true, value: view }, failed: false }))?.kind === "deploying";
-    const built = [null, { nodes: [node("pending")], preview: null, builds: [build("building")] },
-      { nodes: [node("pending")], preview: null, builds: [build("built")] }, { nodes: [node("pending")], preview: planned, builds: [build("built")] }];
-    expect(built.map(chip)).toEqual([false, false, true, true]);
-    const configOnly = [null, { nodes: [node("pending")], preview: null, builds: [] }, { nodes: [node("pending")], preview: planned, builds: [] }];
-    expect(configOnly.map(chip)).toEqual([false, false, true]);
-  });
-
-  it("shows Deploying on a Service a narrowed Deploy restarts though it didn't select it", () => {
-    const narrowed = deployment("running", ["client"], ["client", "web"]);
-    const node = (name: string) => asTestDouble<NodeOutcome>()({ type: "service", id: name, name, outcome: "pending", rows: [] });
-    const view = { ok: true as const, value: { nodes: [node("client"), node("web")], preview: asTestDouble<DeployPreview>()({ operations: [] }), builds: [] } };
-    expect(deployChip(service, 0, [narrowed], deployEffect("web", narrowed, { result: view, failed: false }))).toEqual({ kind: "deploying", since: 100 });
-  });
-});
-
-describe("deployEffect", () => {
-  const node = (type: string, name: string, outcome: string) => asTestDouble<NodeOutcome>()({ type, id: name, name, outcome, rows: [] });
-  const build = (service: string, status: string) => asTestDouble<BuildView>()({ service, status });
-  const planned = asTestDouble<DeployPreview>()({ operations: [] });
-  const every = { services: [], ships: [] };
-  const read = (view: Pick<DeploymentView, "nodes" | "preview" | "builds">, failed = false) => ({ result: { ok: true as const, value: view }, failed });
-  const unread = { result: undefined, failed: false };
-
-  it("restarts the Service nodes the plan starts or stops, and leaves the unchanged ones, other kinds and those it doesn't name", () => {
-    const view = read({ nodes: [node("service", "web", "pending"), node("service", "api", "unchanged"), node("service", "worker", "deployed"), node("volume", "data", "pending")], preview: planned, builds: [] });
-    expect(["web", "api", "worker", "data", "redis"].map((name) => deployEffect(name, every, view))).toEqual(["restarts", "leaves", "restarts", "leaves", "leaves"]);
-  });
-
-  it("restarts only a Service it built a new image for until its plan is recorded; any other is undecided, a reused image included", () => {
-    const nodes = ["api", "web", "static", "dockerfile"].map((name) => node("service", name, "pending"));
-    const builds = [build("api", "built"), build("static", "reused"), build("dockerfile", "building")];
-    expect(["api", "web", "static", "dockerfile"].map((name) => deployEffect(name, every, read({ nodes, preview: null, builds }))))
-      .toEqual(["restarts", "undecided", "undecided", "undecided"]);
-  });
-
-  it("leaves every Service while no Deploy runs, a queued one included: it starts nothing yet", () => {
-    const queued = [{ status: "queued" as const }];
-    expect(runningDeployment(queued)).toBeNull();
-    expect(deployEffect("web", runningDeployment([{ ...every, status: "queued" as const }]), unread)).toBe("leaves");
-    expect(runtimeLine(service, runtime(), { ...seen, deploy: deployEffect("web", null, unread) })).toMatchObject({ word: "Not running", tone: "bad", down: true });
-    expect(runningDeployment([...queued, { status: "running" as const }])).toEqual({ status: "running" });
-  });
-
-  it("leaves a Service a narrowed Deploy doesn't ship, before its view is read", () => {
-    const narrowed = { services: ["api"], ships: ["api", "postgres"] };
-    expect(["web", "api", "postgres"].map((name) => deployEffect(name, narrowed, unread))).toEqual(["leaves", "undecided", "undecided"]);
-  });
-
-  it("is undecided until its view is read, and unreadable once the view is refused or its read fails", () => {
-    expect(deployEffect("web", every, unread)).toBe("undecided");
-    expect(deployEffect("web", every, { result: undefined, failed: true })).toBe("unreadable");
-    expect(deployEffect("web", every, { result: { ok: false, refusal: { code: "not_found", message: "No such Deployment", details: null } }, failed: false })).toBe("unreadable");
-  });
-
-  it("turns undecided into unreadable when a later read fails, and keeps what a recorded plan or built image already says", () => {
-    const pending = [node("service", "web", "pending"), node("service", "api", "pending")];
-    expect(deployEffect("web", every, read({ nodes: pending, preview: null, builds: [] }, true))).toBe("unreadable");
-    expect(deployEffect("api", every, read({ nodes: pending, preview: null, builds: [build("api", "built")] }, true))).toBe("restarts");
-    expect(deployEffect("web", every, read({ nodes: pending, preview: planned, builds: [] }, true))).toBe("restarts");
-  });
-
-  it("never takes a Service off and back on as its build and then its plan come in", () => {
-    const nodes = (outcome: (name: string) => string) => ["api", "web", "static"].map((name) => node("service", name, outcome(name)));
-    const pending = nodes(() => "pending");
-    const steps = [
-      unread,
-      read({ nodes: pending, preview: null, builds: [build("api", "pending"), build("web", "pending"), build("static", "pending")] }),
-      read({ nodes: pending, preview: null, builds: [build("api", "building"), build("web", "building"), build("static", "building")] }),
-      read({ nodes: pending, preview: null, builds: [build("api", "building"), build("web", "reused"), build("static", "reused")] }),
-      read({ nodes: pending, preview: null, builds: [build("api", "built"), build("web", "reused"), build("static", "reused")] }),
-      read({ nodes: nodes((name) => name === "static" ? "unchanged" : "pending"), preview: planned, builds: [] }),
-    ];
-    const shown = (name: string) => steps.map((step) => deployEffect(name, every, step));
-    expect(shown("api")).toEqual(["undecided", "undecided", "undecided", "undecided", "restarts", "restarts"]);
-    expect(shown("web")).toEqual(["undecided", "undecided", "undecided", "undecided", "undecided", "restarts"]);
-    expect(shown("static")).toEqual(["undecided", "undecided", "undecided", "undecided", "undecided", "leaves"]);
+    expect(deployChip(service, 0)).toBeNull();
+    expect(deployChip({ ...service, change: "create" }, 0)).toEqual({ kind: "staged", label: "New", variant: "changed" });
+    expect(deployChip({ ...service, change: "update" }, 1)).toEqual({ kind: "staged", label: "1 change", variant: "changed" });
+    expect(deployChip({ ...service, change: "update" }, 3)).toEqual({ kind: "staged", label: "3 changes", variant: "changed" });
+    expect(deployChip({ ...service, change: "update" }, 0)).toEqual({ kind: "staged", label: "Changed", variant: "changed" });
+    expect(deployChip({ ...service, change: "delete" }, 0)).toEqual({ kind: "staged", label: "Removing", variant: "destructive" });
   });
 });
 

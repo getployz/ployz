@@ -11,14 +11,14 @@ import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/envi
 import { ServiceContextMenu } from "./ServiceContextMenu";
 import { serviceIcon } from "./service-icon";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
-import { chipWord, deployChip, deployEffect, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runningDeployment, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
+import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ServiceTrays } from "./VolumeTray";
 import { CopyHang } from "./MirrorNode";
 import type { VolumeCopies } from "#/modules/volume-copies/volume-copies";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import type { StoreCanvasService } from "./types";
-import { deploymentQuery, domainsQuery, useCachedStoreRead, useCachedStoreView, useInFlightDeployments, useStoreView } from "#/modules/config-store/store-view.queries";
+import { domainsQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useRuntimeService } from "#/providers/runtime-provider";
 import { useUnreachableHost } from "#/modules/uptime/uptime.queries";
 import { useContainerTrouble } from "./use-container-trouble";
@@ -35,13 +35,9 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const remove = useRemoveStoreService(store, service);
   const { runtime } = useRuntimeService(runtimeIdentity ?? "");
   const runtimeLens = use(RuntimeLensContext);
-  const inFlight = useInFlightDeployments(params.organizationSlug, store);
   const { name, leaving } = usePendingNode("service", service.name);
-  const running = runningDeployment(inFlight);
-  const view = useCachedStoreRead(params.organizationSlug, running === null ? null : deploymentQuery(running.id));
-  const deploy = deployEffect(service.name, running, view);
-  const chip = deployChip(service, changeCount, inFlight, deploy);
-  const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas, deploy });
+  const chip = deployChip(service, changeCount);
+  const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas });
   const scope = { organizationSlug: params.organizationSlug, environmentId };
   // Uptime streams too: the server rendered this card before it landed, so the render that hydrates it shows none either.
   const hydrated = useHydrated();
