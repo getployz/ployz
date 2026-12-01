@@ -667,8 +667,10 @@ impl<'a> Spread<'a> {
             .collect::<Vec<_>>();
         nearest.sort_by_key(|(standing, _)| std::cmp::Reverse(*standing));
         let mut kept = BTreeSet::new();
-        let mut own = Vec::new();
-        for share in &self.waiting {
+        let mut own = vec![Vec::new(); self.waiting.len()];
+        let mut narrowest = self.waiting.iter().zip(&mut own).collect::<Vec<_>>();
+        narrowest.sort_by_key(|(share, _)| share.labelled.len());
+        for (share, own) in narrowest {
             let held = nearest
                 .iter()
                 .filter(|(standing, observation)| {
@@ -681,7 +683,7 @@ impl<'a> Spread<'a> {
                 .map(|(standing, observation)| (*standing, observation.container_id))
                 .collect::<Vec<_>>();
             kept.extend(held.iter().map(|(_, container_id)| *container_id));
-            own.push(held);
+            *own = held;
         }
         let mut spare = nearest
             .iter()

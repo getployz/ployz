@@ -4868,3 +4868,39 @@ fn two_waiting_rows_never_count_one_copy_twice() {
         "eu · without spot: 1 waiting (first takes no services)"
     );
 }
+
+/// While every row waits, the copies are counted narrowest row first, so a copy on the
+/// only NVMe Server fills the NVMe row and the one beside it fills the broad row.
+#[test]
+fn waiting_rows_keep_an_assignment_that_fills_them_all() {
+    let api = by_rows(
+        replicated("api", 1),
+        serde_json::json!([
+            {"count": 1},
+            {"labels": {"disk": "nvme"}, "count": 1},
+        ]),
+        "eu",
+    );
+    let mut nvme = with_label(in_region(machine('1', "first"), "eu"), "disk", "nvme");
+    nvme.machine.accepts_services = false;
+    let mut plain = in_region(machine('2', "second"), "eu");
+    plain.machine.accepts_services = false;
+    let snapshot = DeploySnapshot {
+        machines: vec![nvme, plain],
+        containers: vec![
+            container('a', '1', &api, &service_id('a')),
+            container('b', '2', &api, &service_id('a')),
+        ],
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
+    assert!(preview.blocked.is_empty(), "{:?}", preview.blocked);
+    assert!(
+        operations(&preview).is_empty(),
+        "{:?}",
+        operations(&preview)
+    );
+}
