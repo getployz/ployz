@@ -5252,6 +5252,33 @@ fn a_new_volume_is_anchored_where_its_service_would_rather_run() {
 }
 
 #[test]
+fn a_new_volume_skips_a_preferred_anchor_its_copy_and_hook_do_not_fit() {
+    let mut db = replicated("db", 1);
+    add_named_volume(&mut db, "data");
+    db.pre_deploy = Some(PreDeployHook {
+        command: vec!["migrate".into()].try_into().unwrap(),
+        environment: Default::default(),
+        privileged: None,
+        timeout_millis: None,
+        user: None,
+    });
+    let db = steered(db, serde_json::json!({"avoid": {"servers": ["n2"]}}));
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "n1"), machine('2', "n2")],
+        capacity: capacity([('1', 1), ('2', 2)]),
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&db], &snapshot, runner_options()).unwrap();
+
+    let [created] = preview.volumes_to_create.as_slice() else {
+        panic!("{:?}", preview.volumes_to_create)
+    };
+    assert_eq!(created.machine_id, machine_id('2'));
+    assert_eq!(copies_of(&preview, "db"), [machine_id('2')]);
+}
+
+#[test]
 fn avoiding_a_service_ignores_its_stopped_copies() {
     let web = steered(
         replicated("web", 2),

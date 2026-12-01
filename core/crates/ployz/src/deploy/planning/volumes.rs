@@ -64,9 +64,15 @@ pub(super) struct PlannedVolumes {
 pub(super) struct VolumePlacement<'placement> {
     requested: &'placement RequestedServiceSpec,
     machines: Vec<&'placement MachineObservation>,
+    anchor: Option<MachineId>,
 }
 
 impl<'placement> VolumePlacement<'placement> {
+    /// The Machine a new Volume of this Service is created on, when it has one.
+    pub(super) fn anchor(&self) -> Option<MachineId> {
+        self.anchor
+    }
+
     /// Consume the assigned specification and its eligible locations together.
     pub(super) fn into_parts(
         self,
@@ -1200,11 +1206,11 @@ impl<'snapshot> VolumePlan<'snapshot> {
     ///
     /// # Errors
     /// Returns incompatible definitions, unresolved locality, or no eligible Machine.
-    pub(super) fn place<'placement>(
+    pub(super) fn place<'placement, K: Ord>(
         &mut self,
         spec: &'placement RequestedServiceSpec,
         mut machines: Vec<&'placement MachineObservation>,
-        steer: &super::placement::Steer,
+        anchor_rank: impl Fn(&MachineId) -> K,
     ) -> Result<VolumePlacement<'placement>, PlanError> {
         let snapshot = self.snapshot;
         // TODO: preserve the placement ceiling: do not filter by memory, image platform, or local image presence.
@@ -1221,14 +1227,16 @@ impl<'snapshot> VolumePlan<'snapshot> {
                     .is_ok()
             });
         }
+        let mut anchor = None;
         if matches!(spec.mode, ServiceMode::Replicated { .. }) && !missing_volumes.is_empty() {
             let machine_id = machines
                 .iter()
-                .min_by_key(|machine| steer.rank(&machine.machine.id))
+                .min_by_key(|machine| anchor_rank(&machine.machine.id))
                 .expect("volume_constraints returns a Machine when it succeeds")
                 .machine
                 .id;
             machines.retain(|machine| machine.machine.id == machine_id);
+            anchor = Some(machine_id);
         }
         for machine in &machines {
             self.assign(machine.machine.id, spec);
@@ -1236,6 +1244,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
         Ok(VolumePlacement {
             requested: spec,
             machines,
+            anchor,
         })
     }
 }
