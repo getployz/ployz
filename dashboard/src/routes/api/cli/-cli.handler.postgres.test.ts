@@ -244,7 +244,7 @@ const Reply = Schema.Struct({
   run: Schema.optionalKey(Schema.Struct({ id: Schema.String, state: Schema.String })),
   organizations: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, slug: Schema.String, current: Schema.Boolean }))),
   via: Schema.optionalKey(Schema.String),
-  token: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.String, organization: Schema.String, kind: Schema.String })),
+  token: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.optionalKey(Schema.String), organization: Schema.String, kind: Schema.String })),
   tokens: Schema.optionalKey(Schema.Array(Schema.Struct({
     id: Schema.String, kind: Schema.String, current: Schema.Boolean, expired: Schema.Boolean,
   }))),
@@ -342,7 +342,16 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
 const ciToken = Effect.fn(function* (as: As, body: CliBody) {
   const secret = `ployz_${randomBytes(32).toString("base64url")}`;
   const made = yield* cli("POST", "tokens", as, { ...body, secret_hash: createHash("sha256").update(secret).digest("hex") });
-  return { ...made, json: { ...made.json, token: made.json.token === undefined ? undefined : { ...made.json.token, secret } } };
+  if (made.json.token === undefined) return { ...made, json: { ...made.json, token: undefined } };
+  return { ...made, json: { ...made.json, token: { ...made.json.token, secret } } };
+});
+
+/** An Organization Token made before CI keys, which acts as its maker in full. */
+const fullToken = Effect.fn(function* (as: As, body: CliBody) {
+  const made = yield* ciToken(as, body);
+  const id = made.json.token?.id ?? assert.fail(made.text);
+  yield* (yield* Database).drizzle.update(organizationToken).set({ permissions: null, environmentId: null }).where(eq(organizationToken.id, id));
+  return made;
 });
 
 /** `effect` as Cloud runs it `ms` later, for a memo that holds for a while. */
@@ -715,7 +724,7 @@ it.live(
         const later = ids.machineId("00000000000000000000000000001240");
         const alice = yield* signUp("alice");
         const device = (yield* cli("GET", "tokens", alice)).json.devices?.[0]?.id ?? assert.fail("no device");
-        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 30 })).json.token
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci = { bearer: token.secret };
 
@@ -770,10 +779,10 @@ it.live(
 
         // A token can't log out; revoking it clears only its own holder.
         assert.strictEqual((yield* cli("POST", "logout", ci)).status, 422);
-        const second = (yield* ciToken(alice, { name: "ci-2", expires_in_days: 30 })).json.token
+        const second = (yield* fullToken(alice, { name: "ci-2", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci2 = { bearer: second.secret };
-        const third = (yield* ciToken(alice, { name: "ci-3", expires_in_days: 30 })).json.token
+        const third = (yield* fullToken(alice, { name: "ci-3", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const revoked = (yield* cli("DELETE", `tokens/${token.id}`, alice)).json;
         assert.deepStrictEqual(revoked.servers, { confirmed: [first], unconfirmed: [] });
@@ -920,7 +929,7 @@ it.live(
         const holdSetReply = new Promise<void>((resolve) => { answerFirst = resolve; });
         const server = { online: true as const, slots: new Map<string, string>(), holdSetReply };
         fake.servers.set(machine, server);
-        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 30 })).json.token
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci = { bearer: token.secret };
 
@@ -2018,10 +2027,8 @@ it.live(
         const { id: organizationId, slug } = alice.organization;
         const machine = ids.machineId("00000000000000000000000000001271");
         yield* goneServer(organizationId, machine);
-        const tokens = yield* Effect.forEach(["cli", "agent"] as const, (kind) => (kind === "cli" ? ciToken(alice, { name: kind, expires_in_days: 1, kind }) : cli("POST", "tokens", alice, { name: kind, expires_in_days: 1, kind })).pipe(
-          Effect.map((made) => made.json.token ?? assert.fail("no token")),
-        ));
-        const [cliToken, agentToken] = tokens;
+        const cliToken = (yield* fullToken(alice, { name: "cli", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const agentToken = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
         // An agent never says yes, whatever it sends: it hears where a person does it.
         const agentBearer = agentToken?.secret ?? assert.fail("no agent token");
         for (const approval of [undefined, "d".repeat(64)]) {
@@ -2088,7 +2095,7 @@ it.live(
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
         const bob = yield* signUp("bob");
-        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const enroll = (as: As, body: Readonly<Record<string, string | boolean>>) => {
           const headers = new Headers();
           const bearer = as.session ?? as.bearer;

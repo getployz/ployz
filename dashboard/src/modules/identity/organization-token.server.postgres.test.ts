@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { asTestDouble } from "#/lib/test-double";
 import type { Caller } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { createOrganizationToken, hashOrganizationTokenSecret, listCredentials, mintOrganizationTokenUnchecked, revokeCredential } from "#/modules/identity/organization-token.server";
+import { listCredentials, mintOrganizationTokenUnchecked, revokeCredential } from "#/modules/identity/organization-token.server";
 import { organizationToken, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { Auth, type AuthService } from "#/modules/identity/auth.server";
@@ -32,7 +32,7 @@ const callerOf = (who: keyof typeof ids): Caller => ({
   via: "dashboard",
 });
 
-const tokenOf = async (who: keyof typeof ids) => (await run(createOrganizationToken(callerOf(who), { name: `${who}-ci`, expiresInDays: 1, kind: "cli", secretHash: hashOrganizationTokenSecret(`ployz_${crypto.randomUUID()}`) }))).id;
+const tokenOf = async (who: keyof typeof ids) => (await run(mintOrganizationTokenUnchecked({ organizationId: callerOf(who).organization.id, userId: callerOf(who).userId, name: `${who}-ci`, kind: "cli", expiresAt: new Date(Date.now() + 86_400_000) }))).id;
 
 const listedBy = async (who: keyof typeof ids) => (await run(listCredentials(callerOf(who)))).tokens.map((token) => token.name).sort();
 

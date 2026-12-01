@@ -147,14 +147,18 @@ export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(
  * Environment, or when it is Protected and the Caller can't protect it: the key would deploy where its maker only asks.
  */
 export const ciEnvironment = Effect.fn("OrganizationToken.ciEnvironment")(function* (caller: Caller, id: string) {
-  const place = (yield* placesOf(caller.organization.id, [id])).get(id);
-  if (place === undefined) return yield* new Validation({ message: "This Organization has no such Environment. No changes made.", userFacing: true });
-  const [project = "", name = ""] = place.split("/");
-  const { environments } = yield* readStore(caller.organization.id, { query: "environments", project });
-  if (environments.find((listed) => listed.name === name)?.protected === true && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
-    return yield* new Validation({ message: `${place} is Protected; only an owner or admin can make a CI key for it.`, userFacing: true });
+  const { projects } = yield* readStore(caller.organization.id, { query: "projects" });
+  for (const project of projects) {
+    const { environments } = yield* readStore(caller.organization.id, { query: "environments", project: project.name });
+    const environment = environments.find((listed) => listed.id === id);
+    if (environment === undefined) continue;
+    const place = `${project.name}/${environment.name}`;
+    if (environment.protected && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
+      return yield* new Validation({ message: `${place} is Protected; only an owner or admin can make a CI key for it.`, userFacing: true });
+    }
+    return { id, place };
   }
-  return { id, place };
+  return yield* new Validation({ message: "This Organization has no such Environment. No changes made.", userFacing: true });
 });
 
 /** Owners and admins reach every token in the Organization; anyone else only their own. */
