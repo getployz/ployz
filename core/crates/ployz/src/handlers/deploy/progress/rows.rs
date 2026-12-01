@@ -131,7 +131,7 @@ pub(crate) fn service_row<'a>(
     let switching = failed == 0 && ready == counted.len();
     let work = |replica: &Replica<'_>| match replica.state {
         RowState::Running { phase, serving } => Some((
-            if *phase == RowPhase::UpdatingContainer {
+            if matches!(phase, RowPhase::UpdatingContainer | RowPhase::Unrecognized) {
                 Phase::Start
             } else if *serving || (served && !replica.starts) {
                 Phase::Retire

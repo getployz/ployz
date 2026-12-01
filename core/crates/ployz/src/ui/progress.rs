@@ -143,6 +143,7 @@ impl GraphService {
                 RowPhase::WaitingForHealth => "waiting for health",
                 RowPhase::Compensating => "rolling back",
                 RowPhase::WaitingForSwitch => "switching",
+                RowPhase::Unrecognized => "working",
                 RowPhase::Starting
                 | RowPhase::CreatingContainer
                 | RowPhase::StartingContainer
@@ -245,6 +246,7 @@ impl State {
                 RowPhase::RemovingVolume => "removing volume",
                 RowPhase::UpdatingContainer => "updating",
                 RowPhase::Compensating => "compensating",
+                RowPhase::Unrecognized => "working",
             },
             Self::Completed => "completed",
             Self::ObservedRunning => "running",

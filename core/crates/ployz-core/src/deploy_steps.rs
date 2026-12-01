@@ -25,6 +25,9 @@ pub enum StepName {
     HealthCheck,
     SwitchingTraffic,
     StoppingOld,
+    /// A step introduced after this build.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl StepName {
@@ -58,6 +61,7 @@ impl StepName {
             Self::HealthCheck => "health_check",
             Self::SwitchingTraffic => "switching_traffic",
             Self::StoppingOld => "stopping_old",
+            Self::Unrecognized => "unrecognized",
         }
     }
 
@@ -81,7 +85,7 @@ impl StepName {
                 RowPhase::StoppingContainer
                 | RowPhase::RemovingContainer
                 | RowPhase::RemovingVolume => Some(Self::StoppingOld),
-                RowPhase::Compensating => None,
+                RowPhase::Compensating | RowPhase::Unrecognized => None,
             },
             RowState::Completed
             | RowState::Failed { .. }

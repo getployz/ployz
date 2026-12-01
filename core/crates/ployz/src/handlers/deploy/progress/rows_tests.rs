@@ -69,6 +69,10 @@ fn row_state(state: &str) -> RowState {
             phase: RowPhase::Compensating,
             serving: false,
         },
+        "future_serving" => RowState::Running {
+            phase: RowPhase::Unrecognized,
+            serving: true,
+        },
         "completed" => RowState::Completed,
         "failed" => RowState::Failed {
             reason: "health check failed".into(),
@@ -362,6 +366,17 @@ fn rollback_and_health_waits_read_their_own_words_with_the_count() {
     assert_eq!(
         lines(&graph_frame(&groups, &[("web", &["completed", "health"])])),
         ["depth 0", "  ◐ web  waiting for health 1/2"]
+    );
+}
+
+/// A phase from a newer Ployz never claims the switch, even on a copy that serves.
+#[test]
+fn a_phase_from_a_newer_ployz_reads_working_not_switched() {
+    let frame = graph_frame(&[group("web", &[])], &[("web", &["future_serving"])]);
+    assert!(frame.rows.first().unwrap().state.active());
+    assert_eq!(
+        lines(&frame),
+        ["depth 0", "  ⠋ web  working 1/1", "    draining old"]
     );
 }
 

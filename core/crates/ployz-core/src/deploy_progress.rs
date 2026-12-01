@@ -225,6 +225,9 @@ pub enum RowPhase {
     RemovingVolume,
     UpdatingContainer,
     Compensating,
+    /// A phase introduced after this build.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl RowPhase {
@@ -240,7 +243,8 @@ impl RowPhase {
             Self::Starting
             | Self::WaitingForSwitch
             | Self::UpdatingContainer
-            | Self::Compensating => None,
+            | Self::Compensating
+            | Self::Unrecognized => None,
         }
     }
 }
