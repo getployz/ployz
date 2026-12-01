@@ -28,9 +28,10 @@ export function previewGroups({ services, staged, deployedOf, keyOf, servers, ho
     const key = keyOf(service.id);
     const placement = staged[key];
     if (placement === undefined) return [];
-    const changes = placementChanges(deployedOf(key), placement);
+    const general = replicaRows(service.replicas, home);
+    const changes = placementChanges(deployedOf(key), placement, general);
     if (changes.length === 0) return [];
-    const rows = [...replicaRows(service.replicas, home).map((row) => ({ ...row, pool: "" })), ...placement.pooled];
+    const rows = [...(placement.noGeneral ? [] : general.map((row) => ({ ...row, pool: "" }))), ...placement.pooled];
     const steps = planCopies({ servers: plan, copies: service.copies, rows, placement, isNew: service.isNew, runsOn }).map(stepText);
     const row = (label: string, currentValue: string, newValue: string, extra: { steps?: readonly string[] } = {}) => ({
       changeKey: `${key}:${label}`, label, name: label, variable: false, kind: "update" as const, path: label, row: null,

@@ -8,14 +8,16 @@ import { SettingsRow } from "#/components/settings/settings-section";
 import { SettingsField, SettingsGroup } from "#/components/settings/settings-group";
 import { type ServicePlacement, type Spread } from "#/modules/service-placement/service-placement";
 import { SettingsDisclosure } from "./settings-disclosure";
+import { HintLabel } from "#/modules/service-placement/HintLabel";
 
 type Terms = "require" | "prefer" | "avoid";
 
-const TERMS: readonly { key: Terms; label: string }[] = [
-  { key: "require", label: "Require" },
-  { key: "prefer", label: "Prefer" },
-  { key: "avoid", label: "Avoid" },
+const TERMS: readonly { key: Terms; label: string; hint: string }[] = [
+  { key: "require", label: "Require", hint: "Only Servers with this label. Copies wait rather than run elsewhere." },
+  { key: "prefer", label: "Prefer", hint: "Servers with this label go first, when they have room." },
+  { key: "avoid", label: "Avoid", hint: "Stays off these Servers, or away from this service, unless nothing else has room." },
 ];
+const PLACEMENT_HINT = "Which Servers this service's copies run on, beyond its region.";
 
 const SPREADS = [{ key: "spread", label: "Spread" }, { key: "one", label: "One per server" }] as const satisfies readonly { key: Spread; label: string }[];
 const spreadLabel = (spread: Spread) => SPREADS.find(({ key }) => key === spread)?.label ?? spread;
@@ -28,19 +30,19 @@ export function StorePlacement({ placement, deployed, onChange }: {
 }) {
   const configured = placement.require.length + placement.prefer.length + placement.avoid.length > 0 || placement.spread !== "spread";
   return (
-    <SettingsDisclosure label="Placement" addLabel="Placement" configured={configured}>
+    <SettingsDisclosure label={<HintLabel label="Placement" hint={PLACEMENT_HINT} />} addLabel="Placement" configured={configured}>
       {(close) => (
-        <SettingsGroup label="Placement" hint="Require is strict. Prefer and Avoid give way when nothing else has room." commit="change" control={
+        <SettingsGroup label={<HintLabel label="Placement" hint={PLACEMENT_HINT} />} commit="change" control={
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove placement"
             onClick={() => (configured ? onChange({ ...placement, require: [], prefer: [], avoid: [], spread: "spread" }) : close())}>
             <XIcon />
           </Button>
         }>
-          {TERMS.map(({ key, label }) => (
-            <TermsField key={key} label={label} terms={placement[key]} changed={placement[key].join() !== deployed[key].join()}
+          {TERMS.map(({ key, label, hint }) => (
+            <TermsField key={key} label={label} hint={hint} terms={placement[key]} changed={placement[key].join() !== deployed[key].join()}
               onChange={(terms) => onChange({ ...placement, [key]: terms })} />
           ))}
-          <SettingsField label="Spread" commit="change" control={
+          <SettingsField label={<HintLabel label="Spread" hint="Spread puts copies on different Servers first. One per server never doubles up." />} commit="change" control={
             <Select value={placement.spread} onValueChange={(next) => { if (next === "spread" || next === "one") onChange({ ...placement, spread: next }); }}>
               <SelectTrigger aria-label="Spread" data-changed={placement.spread !== deployed.spread ? true : undefined}>
                 <SelectValue>{spreadLabel(placement.spread)}</SelectValue>
@@ -58,8 +60,9 @@ export function StorePlacement({ placement, deployed, onChange }: {
   );
 }
 
-function TermsField({ label, terms, changed, onChange }: {
+function TermsField({ label, hint, terms, changed, onChange }: {
   label: string;
+  hint: string;
   terms: readonly string[];
   changed: boolean;
   onChange: (terms: readonly string[]) => void;
@@ -71,7 +74,7 @@ function TermsField({ label, terms, changed, onChange }: {
     setAdding("");
   };
   return (
-    <SettingsField label={label} commit="confirm" control={
+    <SettingsField label={<HintLabel label={label} hint={hint} />} commit="confirm" control={
       <div className="flex items-center gap-2">
         <Input aria-label={`New ${label.toLowerCase()}`} placeholder={label === "Avoid" ? "service=postsell-mysql" : "zone=a"} value={adding}
           data-changed={changed ? true : undefined}
@@ -104,7 +107,7 @@ export function StoreStartOn({ servers, value, onChange }: {
   onChange: (server: string | null) => void;
 }) {
   return (
-    <SettingsRow label="Start on" hint="First deploy only." commit="change" control={
+    <SettingsRow label={<HintLabel label="Start on" hint="The Server the first deploy starts this service on. Later deploys place it as usual." />} commit="change" control={
       <Select value={value ?? "auto"} onValueChange={(next) => { if (next !== null) onChange(next === "auto" ? null : next); }}>
         <SelectTrigger aria-label="Start on" data-changed={value !== null ? true : undefined}><SelectValue>{value ?? "Auto"}</SelectValue></SelectTrigger>
         <SelectContent>

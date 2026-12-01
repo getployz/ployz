@@ -3,6 +3,7 @@ import { SettingsRow } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { SelectItem, SelectSeparator } from "#/components/ui/select";
 import { PoolSelect } from "#/modules/service-placement/PoolSelect";
+import { HintLabel } from "#/modules/service-placement/HintLabel";
 import { usePlacementPreview } from "#/modules/service-placement/service-placement.store";
 
 const NEW_POOL = "new pool";
@@ -26,7 +27,7 @@ export function ServerPoolRow({ organizationSlug, server, servers, disabled }: {
   };
   const name = draft.trim();
   return (
-    <SettingsRow label="Pool" hint={pool === "" ? "Runs services that name no pool." : `Runs only services that name ${pool}.`}
+    <SettingsRow label={<HintLabel label="Pool" hint="A pooled Server only runs services whose Replicas name its pool. General runs the rest." />}
       commit={naming ? "confirm" : "change"}
       control={naming ? (
         <ConfirmableInput aria-label="New pool" placeholder="burst" autoFocus commit="check" value={draft}

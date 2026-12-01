@@ -55,7 +55,8 @@ import { StoreServiceVariablesTab } from "./StoreServiceVariablesTab";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
 import { StorePlacement, StoreStartOn } from "./StorePlacement";
-import { PLACEMENT_PREVIEW, type PoolRow } from "#/modules/service-placement/service-placement";
+import { PLACEMENT_PREVIEW } from "#/modules/service-placement/service-placement";
+import { StorePooledReplicas } from "./StorePooledReplicas";
 import { placementKey, usePlacementPreview, type PlacementPreviewApi } from "#/modules/service-placement/service-placement.store";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
 import { useServiceAct } from "#/modules/service-act/service-act.hooks";
@@ -493,17 +494,27 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing, preview }: {
   const value = replicasValue(row);
   const deployedUnset = change?.before === null;
   const options = useRegionOptions(state.organizationSlug, replicaRows(value, home).map(({ region }) => region));
-  const placement = preview?.api.placementOf(preview.key);
-  const pool = preview === null || placement === undefined ? undefined : {
-    names: [...new Set(preview.servers.map(preview.api.poolOf).filter(Boolean))].sort(),
-    rows: placement.pooled,
-    changed: JSON.stringify(placement.pooled) !== JSON.stringify(preview.api.deployedOf(preview.key).pooled),
-    onRows: (pooled: readonly PoolRow[]) => preview.api.stage(preview.key, { ...placement, pooled }),
-  };
+  if (preview !== null && !oneRegion && sharing === null && preview.servers.some((server) => preview.api.poolOf(server) !== "")) {
+    const placement = preview.api.placementOf(preview.key);
+    const deployedPlacement = preview.api.deployedOf(preview.key);
+    const wheres = options.flatMap(({ key, name, servers }) => {
+      const pools = [...new Set(servers.map(preview.api.poolOf).filter(Boolean))].sort();
+      return [{ region: key, regionName: name, pool: "", servers: servers.filter((server) => preview.api.poolOf(server) === "") },
+        ...pools.map((pool) => ({ region: key, regionName: name, pool, servers: servers.filter((server) => preview.api.poolOf(server) === pool) }))];
+    });
+    return (
+      <StorePooledReplicas wheres={wheres} home={home} capped={capped}
+        value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
+        onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)}
+        placement={placement}
+        poolChanged={placement.noGeneral !== deployedPlacement.noGeneral || JSON.stringify(placement.pooled) !== JSON.stringify(deployedPlacement.pooled)}
+        onPlacement={(next) => preview.api.stage(preview.key, next)} />
+    );
+  }
   return (
     <StoreReplicasRows options={options} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
-      onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} pool={pool} />
+      onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} />
   );
 }
 

@@ -153,7 +153,7 @@ export function CappedHint({ params, volume }: {
   );
 }
 
-function Stepper({ label, count, canAdd, changed, disabled, onChange }: {
+export function Stepper({ label, count, canAdd, changed, disabled, onChange }: {
   label: string;
   count: number;
   /** Whether one more would stay within the most a Service runs. */

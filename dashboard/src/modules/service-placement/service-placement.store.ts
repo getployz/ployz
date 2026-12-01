@@ -21,6 +21,7 @@ const listeners = new Set<() => void>();
 const Terms = Schema.Array(Schema.String);
 const Placement = Schema.Struct({
   pooled: Schema.Array(Schema.Struct({ region: Schema.String, pool: Schema.String, count: Schema.Number })),
+  noGeneral: Schema.Boolean,
   require: Terms, prefer: Terms, avoid: Terms,
   spread: Schema.Literals(["spread", "one"]),
   startOn: Schema.NullOr(Schema.String),
@@ -81,7 +82,9 @@ export function usePlacementPreview(org: string) {
       if (staged === undefined) return prev;
       const deployed = prev.deployed[key] ?? NO_PLACEMENT;
       const field = PLACEMENT_FIELDS.get(label);
-      const next = field === undefined ? deployed : { ...staged, [field]: deployed[field] };
+      const next = field === undefined ? deployed
+        : field === "pooled" ? { ...staged, pooled: deployed.pooled, noGeneral: deployed.noGeneral }
+        : { ...staged, [field]: deployed[field] };
       const { [key]: _, ...rest } = prev.staged;
       return { ...prev, staged: JSON.stringify(next) === JSON.stringify(deployed) ? rest : { ...rest, [key]: next } };
     }),

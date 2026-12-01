@@ -14,6 +14,8 @@ export type PoolRow = { readonly region: string; readonly pool: string; readonly
 
 export type ServicePlacement = {
   readonly pooled: readonly PoolRow[];
+  /** Every replica runs in a pool: the Store's own `replicas` rows are set aside. */
+  readonly noGeneral: boolean;
   readonly require: readonly string[];
   readonly prefer: readonly string[];
   readonly avoid: readonly string[];
@@ -22,7 +24,7 @@ export type ServicePlacement = {
   readonly startOn: string | null;
 };
 
-export const NO_PLACEMENT: ServicePlacement = { pooled: [], require: [], prefer: [], avoid: [], spread: "spread", startOn: null };
+export const NO_PLACEMENT: ServicePlacement = { pooled: [], noGeneral: false, require: [], prefer: [], avoid: [], spread: "spread", startOn: null };
 
 /** What the preview knows of a Server beyond its runtime row: its labels and free memory, from the kin fixture. */
 type PreviewServer = { readonly pool?: string; readonly labels: readonly string[]; readonly freeGb: number };
@@ -150,17 +152,20 @@ const samePlacement = (a: ServicePlacement, b: ServicePlacement) => JSON.stringi
 
 /** Which field each Details row label stands for. */
 export const PLACEMENT_FIELDS = new Map<string, keyof ServicePlacement>([
-  ["Pools", "pooled"], ["Require", "require"], ["Prefer", "prefer"], ["Avoid", "avoid"], ["Spread", "spread"], ["Start on", "startOn"],
+  ["Replicas", "pooled"], ["Require", "require"], ["Prefer", "prefer"], ["Avoid", "avoid"], ["Spread", "spread"], ["Start on", "startOn"],
 ]);
 
-/** The settings a staged placement changes, as Details rows: label, before, after. */
-export function placementChanges(deployed: ServicePlacement, staged: ServicePlacement) {
+/** The settings a staged placement changes, as Details rows: label, before, after. `general` is the Store's rows. */
+export function placementChanges(deployed: ServicePlacement, staged: ServicePlacement, general: readonly { region: string; count: number }[]) {
   if (samePlacement(deployed, staged)) return [];
   const list = (terms: readonly string[]) => terms.join(", ");
-  const pools = (rows: readonly PoolRow[]) => rows.map(({ region, pool, count }) => `${region}@${pool} ${count}`).join(" · ");
+  const pools = ({ pooled, noGeneral }: ServicePlacement) => [
+    ...(noGeneral ? [] : general.map(({ region, count }) => `${region} ${count}`)),
+    ...pooled.map(({ region, pool, count }) => `${region} · ${pool} ${count}`),
+  ].join(", ");
   const spread = (value: Spread) => value === "one" ? "One per server" : "Spread";
   const fields: { label: string; before: string; after: string }[] = [
-    { label: "Pools", before: pools(deployed.pooled), after: pools(staged.pooled) },
+    { label: "Replicas", before: pools(deployed), after: pools(staged) },
     { label: "Require", before: list(deployed.require), after: list(staged.require) },
     { label: "Prefer", before: list(deployed.prefer), after: list(staged.prefer) },
     { label: "Avoid", before: list(deployed.avoid), after: list(staged.avoid) },
