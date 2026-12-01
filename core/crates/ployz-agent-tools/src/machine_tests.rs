@@ -106,7 +106,7 @@ fn a_local_call_that_needs_cloud_points_at_the_store_read_in_its_place() {
         ),
         (json!({}), json!({})),
     ] {
-        let (step, _) = start("environment_setup", input.clone(), &local, "call-1");
+        let (step, _) = start("environment_setup", input.clone(), &local, "call-1", &[]);
         let Step::Done {
             result: ToolResult::Refused(refusal),
         } = step
@@ -130,7 +130,7 @@ fn a_local_store_refuses_exactly_the_tools_declared_cloud_only_before_they_plan(
         store: StoreAt::Local,
     };
     for tool in crate::TOOLS {
-        let (step, _) = start(tool.name, (tool.example)(), &local, "call-1");
+        let (step, _) = start(tool.name, (tool.example)(), &local, "call-1", &[]);
         let refused_here = matches!(
             &step,
             Step::Done { result: ToolResult::Refused(refusal) } if refusal.code.as_str() == "not_here"
@@ -246,7 +246,7 @@ fn a_bad_argument_names_what_fits_and_an_example() {
 
 #[test]
 fn a_resume_must_answer_the_step_it_was_given() {
-    let (step, state) = start("environment_show", json!({}), &PLACE, "call-1");
+    let (step, state) = start("environment_show", json!({}), &PLACE, "call-1", &[]);
     let Step::Read { asks } = step else {
         panic!("environment_show reads first");
     };
@@ -309,7 +309,7 @@ fn a_number_outside_its_declared_range_is_refused() {
         (json!({ "wait_seconds": 100_000 }), "wait_seconds"),
         (json!({ "deployment": 0 }), "deployment"),
     ] {
-        let (step, _) = start("deployment_show", input.clone(), &PLACE, "call-1");
+        let (step, _) = start("deployment_show", input.clone(), &PLACE, "call-1", &[]);
         let Step::Done {
             result: ToolResult::Refused(refusal),
         } = step
@@ -324,6 +324,7 @@ fn a_number_outside_its_declared_range_is_refused() {
         json!({ "wait_seconds": 300 }),
         &PLACE,
         "call-1",
+        &[],
     );
     assert!(!matches!(step, Step::Done { .. }), "300 is in range");
 }

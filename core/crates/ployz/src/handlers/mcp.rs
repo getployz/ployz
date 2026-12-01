@@ -1,7 +1,7 @@
 //! `ployz mcp`: the agent tools over stdio. Each call steps the registry's plan,
 //! answering its reads and its one write from the Config Store and Ployz Cloud.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use futures_util::future::join_all;
 use ployz_agent_tools as tools;
 use ployz_agent_tools::{
-    Ask, Gate, INSTRUCTIONS, Place, RequestKey, State, Step, StoreAt, ToolResult, Write,
+    Ask, CommandRun, INSTRUCTIONS, Place, State, Step, StoreAt, ToolResult, Write,
 };
 use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
@@ -35,8 +35,9 @@ use crate::cloud;
 use crate::cloud::account::{CloudCall, Credential, StoreCallError, StoreClient};
 use crate::cloud::http::CALL_DEADLINE;
 use crate::cloud::login::{CredentialStore, LoginError};
+use crate::coded::Coded;
 use crate::failure::Failure;
-use crate::published::{self, Effect, Published, PublishedCommand, Setup};
+use crate::published::{self, Published, PublishedCommand, Setup};
 
 mod gated;
 
@@ -233,6 +234,7 @@ struct Local {
 struct Cloud {
     credential: Credential,
     organization: OrganizationId,
+    run_refusal: Option<Box<RpcError>>,
 }
 
 /// Where one call's Config Store is. Only Cloud answers Cloud asks and runs Acts.
@@ -270,6 +272,8 @@ impl Backend<'_> {
             (Self::Cloud(cloud), Ask::Cloud(query)) => called(
                 cloud::account::agent_call(&cloud.credential, &CloudCall::Ask(query.clone())).await,
             ),
+            (Self::Local(..), Ask::Command(_)) => Err(cloud_only()),
+            (Self::Cloud(cloud), Ask::Command(run)) => called(cloud.run(run).await),
         }
     }
 
@@ -280,7 +284,21 @@ impl Backend<'_> {
             (Self::Cloud(cloud), Write::Act(act)) => written(
                 cloud::account::agent_call(&cloud.credential, &CloudCall::Act(act.clone())).await,
             ),
+            (Self::Local(..), Write::Command(_)) => Err(cloud_only()),
+            (Self::Cloud(cloud), Write::Command(run)) => written(cloud.run(run).await),
         }
+    }
+}
+
+impl Cloud {
+    async fn run(&self, run: &CommandRun) -> Result<Value, StoreCallError> {
+        if let Some(refusal) = &self.run_refusal {
+            return Err(StoreCallError::Refused(*refusal.clone()));
+        }
+        let carried = crate::cloud::http::Carried::key(run.key.as_str());
+        published::run_on(&self.credential, &run.command, run.input.clone(), carried)
+            .await
+            .map(|ran| ran.output)
     }
 }
 
@@ -339,8 +357,6 @@ struct Server {
     deadline: Duration,
     session: String,
     keys: fn(&str, &RequestId, &str) -> String,
-    tools: Vec<Tool>,
-    gates: HashMap<&'static str, Gate>,
     /// The Cloud whose published commands are listed, when there is no `local` Store.
     setup: Option<Setup>,
     /// The published commands as last read, replaced when a reply names a newer revision.
@@ -408,8 +424,6 @@ impl Acting {
 
 impl Server {
     fn new(account: Account, local: Option<Local>, place: Locate) -> Self {
-        let catalog = tools::catalog();
-        let gates = catalog.iter().map(|def| (def.name, def.gate)).collect();
         Self {
             account,
             local,
@@ -417,8 +431,6 @@ impl Server {
             deadline: CALL_DEADLINE,
             session: uuid::Uuid::new_v4().to_string(),
             keys: call_key,
-            tools: catalog.into_iter().map(tool).collect(),
-            gates,
             setup: None,
             published: Mutex::new(None),
             unread: Mutex::new(BTreeSet::new()),
@@ -447,29 +459,26 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The compiled tools, then each agent-facing published command.
     fn tools(&self) -> Vec<Tool> {
-        let mut tools = self.tools.clone();
-        if let Some(published) = self.held().as_ref() {
-            tools.extend(
-                published
-                    .commands
-                    .iter()
-                    .filter(|command| command.agents)
-                    .map(published_tool),
-            );
-        }
+        let mut tools: Vec<Tool> = tools::catalog(&self.commands())
+            .into_iter()
+            .map(tool)
+            .collect();
         tools.push(agent_call::mcp::feedback_tool());
         tools
     }
 
-    fn published_named(&self, name: &str) -> Option<PublishedCommand> {
-        self.held()
-            .as_ref()?
-            .commands
-            .iter()
-            .find(|command| command.agents && command.name == name)
-            .cloned()
+    fn knows(&self, tool: &str) -> bool {
+        tools::facts(tool).is_some() || self.commands().iter().any(|command| command.name == tool)
+    }
+
+    fn commands(&self) -> Vec<tools::PublishedCommand> {
+        let held = self.held();
+        let commands = held.iter().flat_map(|published| &published.commands);
+        commands
+            .filter(|command| command.agents)
+            .map(PublishedCommand::tool)
+            .collect()
     }
 
     /// Reread the published commands when `revision` is not the one held, and tell the
@@ -518,61 +527,17 @@ impl Server {
         let _ = context.peer.notify_tool_list_changed().await;
     }
 
-    async fn call_published(
-        &self,
-        tool: &str,
-        arguments: Option<JsonObject>,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<CallToolResponse, McpError> {
-        let command = self
-            .published_named(tool)
-            .ok_or_else(|| McpError::invalid_params(format!("no tool named {tool}"), None))?;
-        let input = arguments.unwrap_or_default();
-        let credential = match self.agent().await {
-            Ok(credential) => credential,
-            Err(text) => return Ok(refused(text).into()),
-        };
-        if let Some(setup) = &self.setup
-            && let Err(error) = setup.acts_with(&credential)
-        {
-            return Ok(refused(error.to_string()).into());
-        }
-        let key = RequestKey::effective(None, &(self.keys)(&self.session, &context.id, tool));
-        let retry = tools::Call::new(tool, Value::Object(repeat(&command, &input)));
-        let run = published::run_on(
-            &credential,
-            tool,
-            Value::Object(input),
-            crate::cloud::http::Carried::key(key.as_str()),
-        );
-        let until = Instant::now() + self.deadline;
-        let (ran, revision) = match raced(context, until, run).await? {
-            Raced::Ran(ran) => ran,
-            Raced::Overdue => return Ok(refused(overdue(tool, self.deadline)).into()),
-        };
-        let result = match ran {
-            Ok(published::Ran { output, .. }) => CallToolResult::structured(output),
-            Err(StoreCallError::Refused(error)) => {
-                if error.code.as_str() == published::UNKNOWN_COMMAND {
-                    self.forget(tool, context).await;
-                }
-                CallToolResult::structured_error(json!(command_refusal(error, retry)))
-            }
-            Err(error @ (StoreCallError::Cloud(_) | StoreCallError::Stopped(_))) => {
-                refused(Error::from(error).to_string())
-            }
-        };
-        self.follow(revision, context).await;
-        Ok(result.into())
-    }
-
     async fn backend(&self) -> Result<Backend<'_>, String> {
         let Some(Local { store, who }) = &self.local else {
             let credential = self.agent().await?;
             let organization = self.organization(&credential).await?;
+            let run_refusal = (self.setup.as_ref())
+                .and_then(|setup| setup.acts_with(&credential).err())
+                .map(|error| Box::new(RpcError::new(error.code(), error.to_string())));
             return Ok(Backend::Cloud(Cloud {
                 credential,
                 organization,
+                run_refusal,
             }));
         };
         // The in-process Store sweeps as each call starts, as each CLI command does.
@@ -648,33 +613,6 @@ fn tool(def: tools::ToolDef) -> Tool {
                 .open_world(def.open_world),
         );
     tool.output_schema = Some(Arc::new(object(def.output_schema)));
-    tool
-}
-
-/// A published command as the host sees it: its input schema as published.
-fn published_tool(command: &PublishedCommand) -> Tool {
-    let mut input = object(command.input.clone());
-    agent_call::mcp::with_intent(&mut input);
-    // Cloud's `about` is the CLI's help; an agent also reads whether the call can wait on a human,
-    // in the words the catalog's own gated tools end with.
-    let about = if command.asks() {
-        format!(
-            "{}. {}",
-            command.about.trim_end_matches('.'),
-            Gate::Cloud.sentence()
-        )
-    } else {
-        command.about.clone()
-    };
-    let mut tool = Tool::new(command.name.clone(), about, Arc::new(input)).annotate(
-        ToolAnnotations::new()
-            .read_only(command.effect == Effect::Read)
-            .destructive(command.removes())
-            .idempotent(command.idempotent)
-            .open_world(command.open_world),
-    );
-    tool.title.clone_from(&command.title);
-    tool.output_schema = Some(Arc::new(object(command.output.clone())));
     tool
 }
 
@@ -776,7 +714,7 @@ impl ServerHandler for Server {
         }
         let mut request = request;
         let tool = request.name.to_string();
-        let known = self.gates.contains_key(tool.as_str()) || self.published_named(&tool).is_some();
+        let known = self.knows(&tool);
         let (intent, arguments) = match agent_call::mcp::take_intent(request.arguments.take()) {
             Ok(taken) => taken,
             Err(refusal) => {
@@ -800,19 +738,18 @@ impl Server {
         request: CallToolRequestParams,
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let tool: &str = &request.name;
-        if !self.gates.contains_key(tool) {
-            return self.call_published(tool, request.arguments, context).await;
+        if !self.knows(&request.name) {
+            let unknown = format!("no tool named {}", request.name);
+            return Err(McpError::invalid_params(unknown, None));
         }
-        let result = self.call_compiled(request, context).await;
-        // A compiled tool that reached Cloud kept the revision Cloud named.
+        let result = self.run(request, context).await;
         let revision =
             (self.setup.as_ref()).and_then(|setup| cloud::http::revision_seen(&setup.cloud));
         self.follow(revision, context).await;
         result
     }
 
-    async fn call_compiled(
+    async fn run(
         &self,
         request: CallToolRequestParams,
         context: &RequestContext<RoleServer>,
@@ -828,7 +765,7 @@ impl Server {
             Err(error) => return Ok(refused(error.to_string()).into()),
         };
         let key = (self.keys)(&self.session, &context.id, tool);
-        let (step, state) = tools::start(tool, input.clone(), &place, &key);
+        let (step, state) = tools::start(tool, input.clone(), &place, &key, &self.commands());
         let until = Instant::now() + self.deadline;
         let call = Call {
             tool,
@@ -836,10 +773,16 @@ impl Server {
             until,
         };
         let settled = self.settle(&call, step, state);
-        match raced(context, until, settled).await? {
+        let result = match raced(context, until, settled).await? {
             Raced::Ran(result) => result,
-            Raced::Overdue => Ok(refused(overdue(tool, self.deadline)).into()),
+            Raced::Overdue => return Ok(refused(overdue(tool, self.deadline)).into()),
+        };
+        if let ToolResult::Refused(refusal) = &result
+            && refusal.code.as_str() == published::UNKNOWN_COMMAND
+        {
+            self.forget(tool, context).await;
         }
+        Ok(rendered(result).into())
     }
 }
 
@@ -850,15 +793,10 @@ struct Call<'a> {
 }
 
 impl Server {
-    async fn settle(
-        &self,
-        call: &Call<'_>,
-        mut step: Step,
-        mut state: State,
-    ) -> Result<CallToolResponse, McpError> {
+    async fn settle(&self, call: &Call<'_>, mut step: Step, mut state: State) -> ToolResult {
         loop {
             let answers = match step {
-                Step::Done { result } => return Ok(rendered(result).into()),
+                Step::Done { result } => return result,
                 Step::Read { asks } => call.backend.asks(&asks).await,
                 Step::Wait { ms, then } => {
                     tokio::time::sleep(Duration::from_millis(ms.into())).await;
@@ -891,54 +829,6 @@ fn rendered(result: ToolResult) -> CallToolResult {
         ToolResult::Ok(value) => CallToolResult::structured(value),
         ToolResult::Held(held) => CallToolResult::structured_error(json!(held.fallback)),
         ToolResult::Refused(refusal) => CallToolResult::structured_error(json!(refusal)),
-    }
-}
-
-/// The call to repeat after `command` refused: the fields it takes, so a key the caller
-/// made up is not echoed.
-fn repeat(command: &PublishedCommand, input: &JsonObject) -> JsonObject {
-    let takes = command.input.get("properties").and_then(Value::as_object);
-    input
-        .iter()
-        .filter(|(key, _)| takes.is_some_and(|takes| takes.contains_key(*key)))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
-
-/// A Cloud command's refusal in the shape a compiled tool refuses, with the call to
-/// repeat. A Cloud that predates `writes` can't say what it wrote: `unknown`.
-fn command_refusal(mut error: RpcError, retry: tools::Call) -> tools::Refusal {
-    let mut told = |key: &str| {
-        error
-            .details
-            .as_object_mut()
-            .and_then(|details| details.remove(key))
-    };
-    let field = told("field").and_then(|field| field.as_str().map(str::to_owned));
-    let expected = told("expected");
-    let writes = told("writes")
-        .and_then(|writes| serde_json::from_value(writes).ok())
-        .unwrap_or(tools::Writes::Unknown);
-    if error
-        .details
-        .as_object()
-        .is_some_and(serde_json::Map::is_empty)
-    {
-        error.details = Value::Null;
-    }
-    tools::Refusal {
-        code: error.code,
-        message: error.message,
-        field,
-        expected,
-        example: None,
-        did_you_mean: None,
-        valid: Vec::new(),
-        retry,
-        writes,
-        next: Vec::new(),
-        details: error.details,
-        secret_sent: false,
     }
 }
 

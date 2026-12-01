@@ -79,14 +79,14 @@ fn place(store: StoreAt) -> Place {
 }
 
 /// What one call did on its way to its result.
-struct Run {
+struct CommandRun {
     result: ToolResult,
     reads: u8,
     writes: u8,
     waited_ms: u32,
 }
 
-impl Run {
+impl CommandRun {
     fn ok(self) -> Value {
         match self.result {
             ToolResult::Ok(value) => value,
@@ -136,6 +136,7 @@ fn answer(
             .read(who, &query)
             .map(|view| serde_json::to_value(view).unwrap()),
         Ask::Cloud(query) => cloud(Cloud::Ask(query)),
+        Ask::Command(run) => panic!("no published commands here: {run:?}"),
     }
 }
 
@@ -148,7 +149,7 @@ fn drive(
     input: Value,
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
-) -> Run {
+) -> CommandRun {
     drive_as(
         store,
         (&who(), &Trusted::default()),
@@ -169,8 +170,8 @@ fn drive_as(
     input: Value,
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
-) -> Run {
-    let (mut step, mut state) = start(tool, input, &place(at), call_key);
+) -> CommandRun {
+    let (mut step, mut state) = start(tool, input, &place(at), call_key, &[]);
     let (mut reads, mut writes, mut waited_ms) = (0, 0, 0);
     let result = loop {
         let answers = match step {
@@ -195,6 +196,7 @@ fn drive_as(
                             .map(|written| serde_json::to_value(written).unwrap()),
                     ],
                     Write::Act(act) => vec![cloud(Cloud::Act(act))],
+                    Write::Command(run) => panic!("no published commands here: {run:?}"),
                 }
             }
             Step::Done { result } => break result,
@@ -210,7 +212,7 @@ fn drive_as(
         waited_ms <= WAIT_CAP_SECONDS * 1_000,
         "{tool} waited {waited_ms} ms"
     );
-    Run {
+    CommandRun {
         result,
         reads,
         writes,
@@ -220,7 +222,7 @@ fn drive_as(
 
 /// Drive `tool` against the Store alone; a refusal retries the same tool, unless
 /// the call sent a secret's value.
-fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> Run {
+fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> CommandRun {
     let run = drive(
         store,
         in_org(),
@@ -243,7 +245,7 @@ fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> Run {
 
 #[test]
 fn the_store_and_cloud_decide_who_asks_a_human() {
-    let gated = catalog()
+    let gated = catalog(&[])
         .into_iter()
         .filter(|def| def.gate != Gate::Never)
         .map(|def| (def.name, def.gate))
@@ -251,30 +253,30 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
     assert_eq!(
         gated,
         BTreeMap::from([
-            ("deploy", Gate::Store),
-            ("deployment_retry", Gate::Store),
-            ("environment_protect", Gate::Cloud),
-            ("environment_remove", Gate::Store),
-            ("project_remove", Gate::Store),
-            ("server_clean", Gate::Cloud),
-            ("server_drain", Gate::Cloud),
-            ("server_forget", Gate::Cloud),
-            ("server_remove", Gate::Cloud),
-            ("server_set", Gate::Cloud),
-            ("service_restart", Gate::Cloud),
-            ("service_stop", Gate::Cloud),
-            ("volume_mirror", Gate::Cloud),
-            ("volume_mirror_remove", Gate::Cloud),
-            ("volume_move", Gate::Cloud),
-            ("volume_release", Gate::Cloud),
-            ("volume_restore", Gate::Cloud),
+            ("deploy".to_owned(), Gate::Store),
+            ("deployment_retry".to_owned(), Gate::Store),
+            ("environment_protect".to_owned(), Gate::Cloud),
+            ("environment_remove".to_owned(), Gate::Store),
+            ("project_remove".to_owned(), Gate::Store),
+            ("server_clean".to_owned(), Gate::Cloud),
+            ("server_drain".to_owned(), Gate::Cloud),
+            ("server_forget".to_owned(), Gate::Cloud),
+            ("server_remove".to_owned(), Gate::Cloud),
+            ("server_set".to_owned(), Gate::Cloud),
+            ("service_restart".to_owned(), Gate::Cloud),
+            ("service_stop".to_owned(), Gate::Cloud),
+            ("volume_mirror".to_owned(), Gate::Cloud),
+            ("volume_mirror_remove".to_owned(), Gate::Cloud),
+            ("volume_move".to_owned(), Gate::Cloud),
+            ("volume_release".to_owned(), Gate::Cloud),
+            ("volume_restore".to_owned(), Gate::Cloud),
         ])
     );
 }
 
 #[test]
 fn every_input_schema_is_portable() {
-    for def in catalog() {
+    for def in catalog(&[]) {
         assert_eq!(
             lint(&def.input_schema),
             Vec::<String>::new(),
@@ -286,8 +288,9 @@ fn every_input_schema_is_portable() {
 
 #[test]
 fn no_tool_text_names_the_cli() {
-    let text = serde_json::to_string(&json!({ "instructions": INSTRUCTIONS, "tools": catalog() }))
-        .unwrap();
+    let text =
+        serde_json::to_string(&json!({ "instructions": INSTRUCTIONS, "tools": catalog(&[]) }))
+            .unwrap();
     for marker in ["ployz ", "--"] {
         assert!(!text.contains(marker), "the catalog says {marker:?}");
     }
@@ -295,9 +298,9 @@ fn no_tool_text_names_the_cli() {
 
 #[test]
 fn every_example_decodes() {
-    for def in catalog() {
-        let input = example(def.name).unwrap();
-        let (step, _) = start(def.name, input, &place(in_org()), "call-1");
+    for def in catalog(&[]) {
+        let input = example(&def.name).unwrap();
+        let (step, _) = start(&def.name, input, &place(in_org()), "call-1", &[]);
         if let Step::Done {
             result: ToolResult::Refused(refusal),
         } = step
@@ -320,6 +323,7 @@ fn a_local_store_cannot_answer_for_github() {
         json!({ "repository": "acme/api" }),
         &place(StoreAt::Local),
         "call-1",
+        &[],
     );
     let Step::Done {
         result: ToolResult::Refused(refusal),
@@ -613,7 +617,7 @@ fn an_unknown_tool_names_the_closest() {
     let refusal = call(&shop(), "deploi", json!({}), "call-1").refused();
     assert_eq!(refusal.code, RpcErrorCode::NotFound);
     assert_eq!(refusal.did_you_mean.as_deref(), Some("deploy"));
-    assert_eq!(refusal.valid.len(), catalog().len());
+    assert_eq!(refusal.valid.len(), catalog(&[]).len());
 }
 
 #[test]
@@ -1245,7 +1249,7 @@ fn project_create_makes_a_project_once_per_key() {
 }
 
 /// `project_create` against a Cluster whose Servers pin no region.
-fn create_project(store: &ConfigStore, input: Value, call_key: &str) -> Run {
+fn create_project(store: &ConfigStore, input: Value, call_key: &str) -> CommandRun {
     drive(
         store,
         in_org(),
@@ -2852,6 +2856,7 @@ fn a_removal_whose_read_after_the_write_fails_says_the_write_committed() {
             json!({ "service": "web" }),
             &place(in_org()),
             "remove",
+            &[],
         );
         let mut wrote = false;
         let result = loop {
@@ -2914,6 +2919,7 @@ fn a_removal_resumed_with_the_wrong_number_of_answers_after_its_write_says_it_co
             json!({ "service": "web" }),
             &place(in_org()),
             "remove",
+            &[],
         );
         let mut wrote = false;
         let result = loop {
@@ -2958,6 +2964,7 @@ fn a_removal_resumed_with_the_wrong_number_of_answers_after_its_write_says_it_co
         json!({ "service": "web" }),
         &place(in_org()),
         "remove",
+        &[],
     );
     assert!(matches!(step, Step::Read { .. }));
     let (step, _) = resume(state, Vec::new());
@@ -3197,6 +3204,7 @@ fn a_keyed_retry_that_lands_between_its_replays_reads_is_the_replay() {
         retry.clone(),
         &place(in_org()),
         "retry-2",
+        &[],
     );
     let Step::Read { asks } = step else {
         panic!("reads first")
@@ -3866,7 +3874,7 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
         "{no_server:?}"
     );
 
-    let (mut step, mut state) = start("service_update", input, &place(in_org()), "secret-1");
+    let (mut step, mut state) = start("service_update", input, &place(in_org()), "secret-1", &[]);
     let mut seen = vec![serde_json::to_string(&state).unwrap()];
     let result = loop {
         seen.push(serde_json::to_string(&step).unwrap());
@@ -4366,14 +4374,14 @@ fn absence_explained(result: &ToolResult) -> Option<String> {
 #[test]
 fn every_read_tool_explains_what_it_cannot_find() {
     let probes = missing_targets();
-    let read_tools = catalog()
+    let read_tools = catalog(&[])
         .into_iter()
         .filter(|tool| tool.read_only)
         .map(|tool| tool.name)
         .collect::<Vec<_>>();
     for tool in &read_tools {
         let probed = probes.iter().any(|(name, _)| name == tool);
-        let exempt = NO_MISSING_TARGET.contains(tool);
+        let exempt = NO_MISSING_TARGET.contains(&tool.as_str());
         assert!(
             probed != exempt,
             "{tool} needs exactly one of a missing_targets row or a NO_MISSING_TARGET entry"
@@ -4384,7 +4392,10 @@ fn every_read_tool_explains_what_it_cannot_find() {
         .map(|(name, _)| *name)
         .chain(NO_MISSING_TARGET.iter().copied())
     {
-        assert!(read_tools.contains(&name), "{name} is not a read tool");
+        assert!(
+            read_tools.iter().any(|tool| tool == name),
+            "{name} is not a read tool"
+        );
     }
 
     let (store, _) = deploying();

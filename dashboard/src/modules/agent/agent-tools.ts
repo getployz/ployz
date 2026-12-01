@@ -1,17 +1,28 @@
-import { type AgentTurn, type Answer, agentResume, agentStart, agentTools, type Ask, type Step, type ToolResult, type Write } from "@ployz/sdk";
+import { type AgentTurn, type Answer, agentResume, agentStart as start, agentTools, type Ask, type JsonValue, type Place, type PublishedCommand, type Step, type ToolResult, type Write } from "@ployz/sdk";
 import { Effect } from "effect";
+import { inputSchema, jsonSchema } from "#/modules/commands/define";
 import { COMMANDS } from "#/modules/commands/registry.server";
 
-export const CATALOG = agentTools();
+const PUBLISHED: ReadonlyArray<PublishedCommand> = COMMANDS.filter((command) => command.agents).map((command) => ({
+  name: command.name,
+  title: command.title,
+  about: command.about,
+  input: inputSchema(command.input),
+  output: jsonSchema(command.output),
+  writes: command.kind === "write",
+  asks: command.gate === "ask",
+  removes: command.removes,
+  idempotent: command.idempotent,
+  open_world: command.openWorld,
+}));
 
-// The compiled tools' turn steps, for the runner, which imports only types from the SDK.
-export { agentResume, agentStart };
+export const CATALOG = agentTools(PUBLISHED);
+export const COMPILED_TOOLS = agentTools([]).tools;
 
-/** Every tool whose write may wait on a human: the compiled catalog's and Cloud's published commands'. */
-export const GATED = new Set([
-  ...CATALOG.tools.flatMap((tool) => tool.gate === "never" ? [] : [tool.name]),
-  ...COMMANDS.flatMap((command) => command.gate === "never" ? [] : [command.name]),
-]);
+export { agentResume };
+export const agentStart = (tool: string, input: JsonValue, place: Place, key: string): AgentTurn => start(tool, input, place, key, PUBLISHED);
+
+export const GATED = new Set(CATALOG.tools.flatMap((tool) => tool.gate === "never" ? [] : [tool.name]));
 
 type Paused = { step: Extract<Step, { step: "write" | "done" }>; state: AgentTurn["state"] };
 

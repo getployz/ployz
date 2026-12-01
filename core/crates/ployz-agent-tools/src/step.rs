@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::LineCap;
 use super::machine::Stop;
+use super::published::CommandRun;
 use super::refusal::{Refusal, ToolResult};
 use ployz_store::{Command, DeploymentId, EnvironmentId, Query, VolumeId, VolumeName};
 use ployz_store::{GithubFileQuery, GithubTreeQuery};
@@ -80,6 +81,8 @@ pub enum Ask {
     Store(Query),
     /// A question only Cloud answers.
     Cloud(CloudQuery),
+    /// A published command that changes nothing.
+    Command(CommandRun),
 }
 
 /// The one write a call may make.
@@ -90,6 +93,7 @@ pub enum Write {
     Store(Command),
     /// An operation Cloud runs on Servers.
     Act(Act),
+    Command(CommandRun),
 }
 
 /// A question Cloud answers from GitHub or from its Servers.
