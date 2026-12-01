@@ -24,7 +24,6 @@ const hostedMcp = Effect.gen(function* () {
   return { auth, mcp: auth.mcp };
 });
 
-/** Whether this Cloud takes remote agents: only on an HTTPS or loopback address. Otherwise /connect answers 404. */
 export const remoteAgentsEnabled = Effect.gen(function* () {
   const auth = yield* Auth;
   return auth.mcp !== null;

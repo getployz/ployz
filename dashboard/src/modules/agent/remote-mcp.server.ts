@@ -291,10 +291,7 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
   return withHeaders(response, key === undefined ? CORS : { ...CORS, [REQUEST_KEY_HEADER]: key });
 });
 
-/**
- * The OAuth metadata documents an MCP client discovers from `/mcp`, as APP_URL answers them whichever trusted host was
- * asked, so every endpoint sits under the issuer; the bare authorization-server path names `/api/auth`'s.
- */
+/** The OAuth metadata documents an MCP client discovers from `/mcp`; the bare authorization-server path names `/api/auth`'s. */
 export const serveMcpMetadata = Effect.fn("RemoteMcp.metadata")(function* (request: Request) {
   const auth = yield* Auth;
   if (auth.mcp === null) return notFound();
