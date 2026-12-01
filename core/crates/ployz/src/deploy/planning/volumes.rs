@@ -187,16 +187,25 @@ impl<'snapshot> VolumePlan<'snapshot> {
         })
     }
 
-    /// Refuse `spec` when a Volume it mounts is shared with a Service whose configuration
-    /// keeps it away from `spec`'s region. A Server joining, coming back or taking a label
-    /// changes none of that, so this is settled before anything asks whether its region has
-    /// one.
+    /// Refuse `spec` when a Volume it mounts is on a Server not every row of its replicas
+    /// matches, or is shared with a Service whose configuration keeps it away from `spec`'s
+    /// region. A Server joining or coming back changes neither, so this is settled before
+    /// anything asks whether its region or rows have one.
     ///
     /// # Errors
     /// Returns the Volume's refusal.
     pub(super) fn refuse_kept_apart(&self, spec: &RequestedServiceSpec) -> Result<(), PlanError> {
         if !matches!(spec.mode, ServiceMode::Replicated { .. }) {
             return Ok(());
+        }
+        for volume in mounted_managed_volumes(spec.volume_graph()) {
+            if let Ok(VolumeLocality::Located { first, others }) = self.locality(volume)
+                && let Some(refusal) = outside_rows(spec, self.snapshot, self, volume, |id| {
+                    id == first || others.contains(&id)
+                })
+            {
+                return Err(refusal);
+            }
         }
         let Some(region) = super::region(spec) else {
             return Ok(());
@@ -1019,8 +1028,13 @@ fn shared_component_anchor(
     let services = component.services();
     let mut eligible: Option<Vec<MachineId>> = None;
     for (name, service) in &services {
-        let machines = volume_eligible_machine_ids(service, snapshot, plan, options)
+        let mut machines = volume_eligible_machine_ids(service, snapshot, plan, options)
             .map_err(|source| super::service_error(true, name, source))?;
+        machines.retain(|id| {
+            snapshot
+                .machine(*id)
+                .is_some_and(|machine| service.rows.iter().all(|row| row.admits(&machine.machine)))
+        });
         match &mut eligible {
             Some(eligible) => eligible.retain(|machine_id| machines.contains(machine_id)),
             None => eligible = Some(machines),
@@ -1280,8 +1294,8 @@ fn volume_constraints<'spec>(
                 VolumeLocality::Located { first, others } => {
                     let located = |id: MachineId| id == first || others.contains(&id);
                     if let Some(error) = refused_location(spec, snapshot, plan, volume, located)
-                        .or_else(|| outside_region(spec, snapshot, plan, volume, located, machines))
                         .or_else(|| outside_rows(spec, snapshot, plan, volume, located))
+                        .or_else(|| outside_region(spec, snapshot, plan, volume, located, machines))
                     {
                         return Err(error);
                     }
@@ -1464,7 +1478,7 @@ fn outside_rows(
         .filter(|machine| located(machine.machine.id))
         .peekable();
     let holder = holders.peek()?.machine.name.clone();
-    if holders.any(|machine| spec.rows.iter().any(|row| row.admits(&machine.machine))) {
+    if holders.any(|machine| spec.rows.iter().all(|row| row.admits(&machine.machine))) {
         return None;
     }
     Some(PlanError::VolumeOutsideRows {

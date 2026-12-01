@@ -707,6 +707,7 @@ impl RegionPlacement {
                             capabilities: [
                                 ployz_core::UPDATE_CONTAINER_LIMITS_CAPABILITY.to_owned(),
                                 ployz_core::UPDATE_CONTAINER_PLACEMENT_CAPABILITY.to_owned(),
+                                ployz_core::PLACEMENT_ROWS_CAPABILITY.to_owned(),
                             ]
                             .into(),
                             ..ployz_core::MachineRuntime::default()

@@ -4724,3 +4724,147 @@ fn a_pooled_copy_stays_while_its_row_waits_on_a_repooled_server() {
         operations(&preview)
     );
 }
+
+fn advertising(mut machine: MachineObservation, capabilities: &[&str]) -> MachineObservation {
+    machine.machine.runtime.capabilities = capabilities
+        .iter()
+        .map(|capability| (*capability).to_owned())
+        .collect();
+    machine
+}
+
+/// An older daemon drops a Service's rows, so a row's copies go only to a Server that
+/// says it reads them. A row whose only Server doesn't waits for its upgrade, and a
+/// Service without rows still runs there.
+#[test]
+fn a_row_waits_for_its_server_to_read_rows_and_a_counted_service_does_not() {
+    let older = advertising(
+        in_pool(in_region(machine('2', "second"), "eu"), "boat"),
+        &["ployz.container.ensure.v1"],
+    );
+    let api = by_rows(
+        replicated("api", 1),
+        serde_json::json!([{"count": 1}, {"pool": "boat", "count": 1}]),
+        "eu",
+    );
+    let snapshot = DeploySnapshot {
+        machines: vec![in_region(machine('1', "first"), "eu"), older.clone()],
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert_eq!(copies_of(&preview, "api"), vec![machine_id('1')]);
+    let [waiting] = preview.waiting.as_slice() else {
+        panic!("{:?}", preview.waiting)
+    };
+    assert_eq!(
+        waiting.error.message,
+        "eu · pool boat: 1 waiting (second needs a newer Ployz)"
+    );
+
+    let mut upgraded = older;
+    upgraded
+        .machine
+        .runtime
+        .capabilities
+        .insert(ployz_core::PLACEMENT_ROWS_CAPABILITY.to_owned());
+    let snapshot = DeploySnapshot {
+        machines: vec![in_region(machine('1', "first"), "eu"), upgraded],
+        ..Default::default()
+    };
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+    let mut started = copies_of(&preview, "api");
+    started.sort();
+    assert_eq!(started, vec![machine_id('1'), machine_id('2')]);
+
+    let web = kept_in(replicated("web", 1), "eu");
+    let snapshot = DeploySnapshot {
+        machines: vec![advertising(
+            in_region(machine('1', "first"), "eu"),
+            &["ployz.container.ensure.v1"],
+        )],
+        ..Default::default()
+    };
+    let preview = plan_deploy([&web], &snapshot, runner_options()).unwrap();
+    assert_eq!(copies_of(&preview, "web"), vec![machine_id('1')]);
+}
+
+/// A Server two rows match is one place to spread to, whichever row comes first.
+#[test]
+fn a_server_two_rows_match_takes_one_copy_before_any_takes_a_second() {
+    let narrow = serde_json::json!({"labels": {"disk": "nvme"}, "count": 1});
+    let wide = serde_json::json!({"count": 1});
+    for rows in [
+        serde_json::json!([narrow, wide]),
+        serde_json::json!([wide, narrow]),
+    ] {
+        let api = by_rows(replicated("api", 1), rows.clone(), "eu");
+        for seed in 0..8 {
+            let snapshot = DeploySnapshot {
+                machines: vec![
+                    with_label(in_region(machine('1', "first"), "eu"), "disk", "nvme"),
+                    in_region(machine('2', "second"), "eu"),
+                ],
+                ..Default::default()
+            };
+
+            let preview = plan_deploy(
+                [&api],
+                &snapshot,
+                PlanOptions {
+                    placement_seed: seed,
+                    ..runner_options()
+                },
+            )
+            .unwrap();
+
+            let mut started = copies_of(&preview, "api");
+            started.sort();
+            assert_eq!(
+                started,
+                vec![machine_id('1'), machine_id('2')],
+                "{rows} seed {seed}"
+            );
+        }
+    }
+}
+
+/// Two waiting rows can't both count one copy. With the only copy in eu on a Server both
+/// rows match and a second copy elsewhere, the second stays in the other row's place.
+#[test]
+fn two_waiting_rows_never_count_one_copy_twice() {
+    let api = by_rows(
+        replicated("api", 1),
+        serde_json::json!([
+            {"labels": {"disk": "nvme"}, "count": 1},
+            {"without": ["spot"], "count": 1},
+        ]),
+        "eu",
+    );
+    let mut closed = with_label(in_region(machine('1', "first"), "eu"), "disk", "nvme");
+    closed.machine.accepts_services = false;
+    let snapshot = DeploySnapshot {
+        machines: vec![closed, in_region(machine('2', "second"), "syd")],
+        containers: vec![
+            container('a', '1', &api, &service_id('a')),
+            container('b', '2', &api, &service_id('a')),
+        ],
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert!(
+        operations(&preview).is_empty(),
+        "{:?}",
+        operations(&preview)
+    );
+    let [blocked] = preview.blocked.as_slice() else {
+        panic!("{:?}", preview.blocked)
+    };
+    assert_eq!(
+        blocked.error.message,
+        "eu · without spot: 1 waiting (first takes no services)"
+    );
+}

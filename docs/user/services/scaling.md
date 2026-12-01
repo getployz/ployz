@@ -71,7 +71,8 @@ count, or a row without `pool`, doesn't run on it, though global services still 
 the same server share it. When a row has no matching server, its replicas wait, and the deploy
 names the row, for example `eu · pool boat: 1 waiting (no matching Server)`. `ployz deploy --plan`
 shows each row first with the number of servers it matches, as in `web → eu · pool boat 3: on 2 Servers`. A service with a
-volume waits as a conflict while its volume is on a server none of its rows matches. A misspelled
+volume takes one row, and waits as a conflict while its volume is on a server that row doesn't match.
+A row whose only matching servers run an older Ployz waits until they're upgraded. A misspelled
 field is refused with its row, such as `replicas[1]: unknown field ...`.
 
 **CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz

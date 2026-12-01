@@ -2300,7 +2300,16 @@ fn spread_machines<'snapshot>(
     let mut unmatched = Vec::new();
     for share in spread.regions() {
         match eligible_machines(&share.spec, namespace, snapshot, options) {
-            Ok(eligible) => machines.extend(eligible),
+            Ok(eligible) => {
+                for machine in eligible {
+                    if !machines
+                        .iter()
+                        .any(|kept: &&MachineObservation| kept.machine.id == machine.machine.id)
+                    {
+                        machines.push(machine);
+                    }
+                }
+            }
             Err(PlanError::RegionUnmatched { regions }) => unmatched.extend(regions),
             Err(error) => return Err(error),
         }

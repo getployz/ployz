@@ -874,6 +874,8 @@ pub enum ServerAway {
     /// It did not answer this Deploy's Container listing.
     Silent,
     TakesNoServices,
+    /// Its daemon predates what the Service needs of it.
+    Outdated,
     /// Its membership is neither up nor down. A refusal doesn't name it.
     Unreached,
 }
@@ -993,6 +995,7 @@ fn servers_away(region: &str, servers: &[(MachineName, ServerAway)]) -> String {
                 ServerAway::Down => "is down",
                 ServerAway::Silent => "did not answer",
                 ServerAway::TakesNoServices => "takes no services",
+                ServerAway::Outdated => "needs a newer Ployz",
                 ServerAway::Unreached => return None,
             };
             Some(format!("{name} {why}"))
@@ -1141,7 +1144,7 @@ pub enum PlanError {
         replicas: Option<std::num::NonZeroU32>,
     },
     #[error(
-        "its Volume {volume} is on {machine}, which none of its rows of replicas match. Move it with ployz volume move {volume} --to <a server a row matches>, or add a row that matches {machine}"
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume move {volume} --to <a server the row matches>, or set the row to match {machine}"
     )]
     VolumeOutsideRows {
         volume: String,

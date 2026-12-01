@@ -674,6 +674,8 @@ impl<'a> Spread<'a> {
                 .filter(|(standing, observation)| {
                     *standing > Standing::NotServing
                         && share.labelled.contains(&observation.machine_id)
+                        && !placed.contains(&observation.container_id)
+                        && !kept.contains(&observation.container_id)
                 })
                 .take(share.count)
                 .map(|(standing, observation)| (*standing, observation.container_id))
