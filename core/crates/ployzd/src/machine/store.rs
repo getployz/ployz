@@ -20,7 +20,7 @@ use thiserror::Error;
 
 use super::{
     FoundingCluster, KeyChangeHeld, LiveSlot, LocalMachineBody, LocalMachineRecord,
-    ManagementClientSlot, ParticipationOrigin, RemovedMember,
+    ManagementClientSlot, ParticipationOrigin, RecordedEnrollment, RemovedMember,
 };
 use crate::management::ManagementSecret;
 use crate::network::{DiscoveredNetwork, WireGuardPrivateKey, allocate_machine_subnet};
@@ -67,7 +67,7 @@ pub(crate) struct Installation {
     removed: Removed,
     wireguard_mtu: Option<u32>,
     pinned: PinnedAddresses,
-    enrollment: EnrollRequest,
+    enrollment: RecordedEnrollment,
 }
 
 /// The keys and Members a joiner's admitting Machine had removed, which the joiner holds
@@ -448,7 +448,7 @@ impl LocalMachineStore {
             .record
             .enrollment
             .as_ref()
-            .is_some_and(|enrolled| same_enrollment(enrolled, &request))
+            .is_some_and(|enrolled| *enrolled == RecordedEnrollment::from(request.clone()))
         {
             return Ok(match (self.record.phase(), self.record.machine()) {
                 (LocalMachinePhase::Joining | LocalMachinePhase::Participating, Some(machine)) => {
@@ -457,7 +457,7 @@ impl LocalMachineStore {
                 _ => EnrollPlan::Conflict(self.record.now()),
             });
         }
-        let enrollment = without_peers(request.clone());
+        let enrollment = RecordedEnrollment::from(request.clone());
         let EnrollRequest {
             role,
             wireguard_mtu,
@@ -1802,23 +1802,6 @@ fn not_first_key(
         },
         _ => StoreError::JoinRefused(refusal),
     }
-}
-
-/// The keys a joiner trusts from the trust its admitting Machine sealed, and the ones it
-/// holds removed. A sealed list that trusts a key it also removed, or lists one key twice
-/// under two kinds, is refused whole.
-/// Whether `request` asks for the enrollment `enrolled` took.
-fn same_enrollment(enrolled: &EnrollRequest, request: &EnrollRequest) -> bool {
-    without_peers(enrolled.clone()) == without_peers(request.clone())
-}
-
-/// `request` as the record keeps it: without the peers an admitting Machine listed, which
-/// change as Members come and go and which nothing reads back.
-pub(super) fn without_peers(mut request: EnrollRequest) -> EnrollRequest {
-    if let EnrollAs::Member { registration, .. } = &mut request.role {
-        registration.visible_peers.clear();
-    }
-    request
 }
 
 /// The Members of `offered` a joiner peers with beside its approval's `bootstrap`: each

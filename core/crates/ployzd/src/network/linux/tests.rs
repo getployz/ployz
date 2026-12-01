@@ -405,7 +405,7 @@ async fn a_rebuild_adding_new_peers_writes_the_record_zero_times() {
     );
     assert!(peers.iter().all(|peer| peer.selected().is_some()));
 
-    for (peer, endpoint) in kept_selections(&peers, &persisted, &untried) {
+    for (peer, endpoint) in installed_selections_to_persist(&peers, &persisted, &untried) {
         memory.memory.remember(peer, endpoint);
     }
 

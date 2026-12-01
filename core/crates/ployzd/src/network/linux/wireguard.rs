@@ -347,7 +347,7 @@ pub(super) fn wireguard_peer(config: &MeshPeer, endpoint: Option<SelectedEndpoin
     peer
 }
 
-pub(super) fn kept_selections(
+pub(super) fn installed_selections_to_persist(
     peers: &[MeshPeer],
     persisted: &BTreeMap<MachineId, SelectedEndpoint>,
     untried: &[(MachineId, SelectedEndpoint)],
@@ -607,8 +607,9 @@ impl NetworkPlane {
         let (planned, untried) = attach_peer_selections(planned, previous, selected, now);
         let settled = self.apply_peers(&planned, &set, &record)?;
         self.endpoint_peers = planned;
-        // Only an installed selection is worth remembering across a restart.
-        for (peer, endpoint) in kept_selections(&self.endpoint_peers, selected, &untried) {
+        for (peer, endpoint) in
+            installed_selections_to_persist(&self.endpoint_peers, selected, &untried)
+        {
             memory.remember(peer, endpoint);
         }
         Ok(settled)

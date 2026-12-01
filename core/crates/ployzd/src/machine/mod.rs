@@ -42,6 +42,25 @@ pub use local_machine::{
 #[cfg(test)]
 pub(crate) use local_machine::{EnsurePause, EnsurePausePoint, STOP_WITHIN};
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ployz_core::EnrollRequest", into = "ployz_core::EnrollRequest")]
+pub(crate) struct RecordedEnrollment(ployz_core::EnrollRequest);
+
+impl From<ployz_core::EnrollRequest> for RecordedEnrollment {
+    fn from(mut request: ployz_core::EnrollRequest) -> Self {
+        if let ployz_core::EnrollAs::Member { registration, .. } = &mut request.role {
+            registration.visible_peers.clear();
+        }
+        Self(request)
+    }
+}
+
+impl From<RecordedEnrollment> for ployz_core::EnrollRequest {
+    fn from(recorded: RecordedEnrollment) -> Self {
+        recorded.0
+    }
+}
+
 /// [`LocalMachineRecord::has_cluster_identity`] for a phase read on its own.
 pub(crate) fn has_cluster_identity(phase: &LocalMachinePhase) -> bool {
     matches!(
@@ -220,7 +239,7 @@ pub struct LocalMachineRecord {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<ployz_core::EnrollRequest>,
+    enrollment: Option<RecordedEnrollment>,
     /// Keys this Machine stopped trusting. Never shrinks, so a removed key is never
     /// trusted here again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

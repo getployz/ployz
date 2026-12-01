@@ -46,7 +46,7 @@ pub(super) struct LocalMachineRecordWire {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<ployz_core::EnrollRequest>,
+    enrollment: Option<super::RecordedEnrollment>,
     #[serde(default)]
     removed_keys: Vec<ployz_core::authority::KeyRef>,
     #[serde(default)]
@@ -74,7 +74,7 @@ impl TryFrom<LocalMachineRecordWire> for LocalMachineRecord {
         record.passkeys = readable(wire.passkeys, "trusted passkey");
         record.grants = readable(wire.grants, "CI or agent key");
         record.membership_cluster = wire.membership_cluster;
-        record.enrollment = wire.enrollment.map(super::store::without_peers);
+        record.enrollment = wire.enrollment;
         record.removed_keys = wire.removed_keys;
         record.removed_grants = wire.removed_grants;
         record.removed_members = wire.removed_members;
