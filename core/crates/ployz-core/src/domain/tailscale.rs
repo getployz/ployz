@@ -97,6 +97,7 @@ pub fn private_access_service_spec(
         placement: Default::default(),
         regions: BTreeMap::new(),
         rows: Vec::new(),
+        preferences: None,
         ports: Vec::new(),
         mount_graph: ServiceMountGraph::parse(router_volume_graph(), Default::default())
             .expect("built-in router mounts are valid"),

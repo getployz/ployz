@@ -8,7 +8,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | --- | --- | --- |
 | [S1](#s1) | CLI plumbing and output | 26 |
 | [S2](#s2) | Service lifecycle and settings from the CLI | 23 |
-| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 20 |
+| [S3](#s3) | Service runtime: limits, health, restarts, regions, replicas | 21 |
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
@@ -107,6 +107,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SVC-62](services.md#svc-62-global-services-catch-up-on-a-new-server) Global services catch up on a new server
 - [SVC-63](services.md#svc-63-a-server-starts-a-container-only-from-a-deploy-a-trusted-key-still-signs) A server starts a container only from a deploy a trusted key still signs
 - [SVC-64](services.md#svc-64-run-replicas-on-the-servers-a-row-picks) Run replicas on the servers a row picks
+- [SVC-65](services.md#svc-65-steer-replicas-with-prefer-and-avoid) Steer replicas with prefer and avoid
 - [SVC-38](services.md#svc-38-sealed-values-open-only-on-the-servers) Sealed values open only on the servers
 - [ENV-25](environments.md#env-25-set-an-environments-region) Set an environment's region
 - [ENV-26](environments.md#env-26-a-new-environment-runs-in-the-first-servers-region) A new environment runs in the first server's region
