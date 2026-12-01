@@ -39,6 +39,7 @@ pub(super) fn frame(view: &DeploymentView) -> Frame {
                         DeployedNode::Config { name, .. } => format!("Config {name}"),
                         DeployedNode::Volume { name, .. } => format!("Volume {name}"),
                         DeployedNode::Service { name, .. } => name.to_string(),
+                        DeployedNode::Unrecognized => node.node.name().to_owned(),
                     },
                 },
                 state: node_state(node, None),
@@ -172,6 +173,7 @@ pub(super) fn notices(view: &DeploymentView) -> Vec<DeployWarning> {
                 .iter()
                 .filter_map(DeploymentWarning::as_deploy),
         )
+        .filter(|warning| !matches!(warning, DeployWarning::RetiredDiskDisclaimer))
         .map(|warning| by_service_name(view, warning.clone()))
         .fold(Vec::new(), |mut notices, warning| {
             if !notices.contains(&warning) {
@@ -190,6 +192,7 @@ pub(super) fn build_word(build: &ployz_store::BuildView) -> String {
         BuildStatus::Built => "built",
         BuildStatus::Reused => "build reused",
         BuildStatus::Failed => "build failed",
+        BuildStatus::Unrecognized => "building",
     };
     match (&build.server, build.status) {
         (Some(server), BuildStatus::Building | BuildStatus::Built | BuildStatus::Failed) => {
@@ -368,7 +371,7 @@ pub(super) fn node_state(node: &NodeOutcome, build: Option<&ployz_store::BuildVi
         NodeLabel::Failed => State::Failed,
         NodeLabel::NotAttempted => State::NotAttempted,
         NodeLabel::Unchanged => State::Unchanged,
-        NodeLabel::Unknown => State::Unknown,
+        NodeLabel::Unknown | NodeLabel::Unrecognized => State::Unknown,
     }
 }
 
@@ -416,6 +419,7 @@ pub(super) fn ingress_verb(action: IngressAction) -> &'static str {
     match action {
         IngressAction::Create => "create",
         IngressAction::Start => "start",
+        IngressAction::Unrecognized => "fix",
     }
 }
 
@@ -586,6 +590,7 @@ pub(super) fn value_warnings(view: &DeploymentView) -> Vec<String> {
                     file,
                     variable,
                 } => format!("{variable} may break {config}/{file}."),
+                DeploymentWarning::Unrecognized(_) => ployz_core::DeployWarning::Unrecognized.to_string(),
                 DeploymentWarning::IngressNotServing { .. }
                 | DeploymentWarning::IngressUnchecked { .. }
                 | DeploymentWarning::Deploy { .. } => return None,
@@ -607,6 +612,9 @@ pub(super) fn ingress_warnings(view: &DeploymentView) -> Vec<String> {
         .filter_map(|repair| {
             let server = &repair.server;
             Some(match repair.failure.as_ref()? {
+                IngressFailure::Unrecognized => {
+                    format!("Ingress isn't running on {server}. Deploy again to retry.")
+                }
                 IngressFailure::PortTaken { cause } => format!(
                     "Ingress isn't running on {server}: something else holds port 80 or 443 ({cause}). \
                      See what holds it with `sudo ss -ltnp '( sport = :80 or sport = :443 )'`. \
@@ -652,7 +660,10 @@ pub(super) fn completion(
     if view.deployment.status != DeploymentStatus::Applied {
         return Err(failure(view, again, command));
     }
-    if view.deployment.cleanup == Some(ployz_store::CleanupStatus::Unconfirmed) {
+    if matches!(
+        view.deployment.cleanup,
+        Some(ployz_store::CleanupStatus::Unconfirmed | ployz_store::CleanupStatus::Unrecognized)
+    ) {
         crate::ui::warn(
             "Could not confirm cleanup ended. Any requested removals may still complete.",
         );
@@ -819,6 +830,13 @@ pub(super) fn failed_because(deployment: &DeploymentSummary) -> Option<(&str, &[
 
 fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) -> Rerun) -> Failure {
     let (reason, cause) = match failed_because(&view.deployment) {
+        _ if view.deployment.status == DeploymentStatus::Unrecognized => (
+            format!(
+                "Deployment {} is in a state this version of Ployz can't read. Upgrade Ployz to see how it ends.",
+                view.deployment.label()
+            ),
+            Vec::new(),
+        ),
         Some((reason, cause)) => (reason.to_owned(), cause.to_vec()),
         _ if view.deployment.status == DeploymentStatus::Cancelled => (
             format!("Deployment {} was cancelled.", view.deployment.label()),
@@ -917,7 +935,7 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
                 // A pull whose answer was lost may have worked: nothing says the image is bad.
                 Some(FailedAt::Pull) => pulled |= !unanswered,
                 Some(FailedAt::Build) => build_failed = true,
-                Some(FailedAt::Create | FailedAt::Volume) => {}
+                Some(FailedAt::Create | FailedAt::Volume | FailedAt::Unrecognized) => {}
                 None => logs |= log.is_some(),
             }
         }
@@ -2342,6 +2360,15 @@ mod tests {
     }
 
     #[test]
+    fn an_applied_deployment_with_a_cleanup_state_from_a_newer_cloud_is_partial() {
+        let mut view = view();
+        view.deployment.status = DeploymentStatus::Applied;
+        view.deployment.cleanup = Some(ployz_store::CleanupStatus::Unrecognized);
+        let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
+        assert_eq!(crate::ui::after_result(&failure), 3);
+    }
+
+    #[test]
     fn unconfirmed_cleanup_reports_the_same_completion_before_and_after_its_copy_warning() {
         let mut view = view();
         view.deployment.status = DeploymentStatus::Applied;
@@ -2520,6 +2547,22 @@ mod tests {
         );
         let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
         assert_eq!(crate::ui::after_result(&failure), 3);
+    }
+
+    #[test]
+    fn an_older_deployments_disk_disclaimer_is_not_shown() {
+        let mut view = view();
+        view.preview = Some(
+            serde_json::from_value(json!({
+                "namespace": "shop-production", "operations": [],
+                "warnings": [{"type": "unbudgeted_disk_usage"}],
+            }))
+            .unwrap(),
+        );
+        view.deployment.warnings =
+            serde_json::from_value(json!([{"warning": {"type": "unbudgeted_disk_usage"}}]))
+                .unwrap();
+        assert_eq!(notices(&view), []);
     }
 
     /// The only copy of a removed Service may sit on a Server the Deploy could not
@@ -3182,6 +3225,128 @@ mod tests {
                 "web built on machine-2. GitHub skipped it: acme/web has no .github/workflows/ployz-build.yml on its default branch.",
                 "GitHub skipped api: GitHub couldn't take the build: rate limited.",
             ]
+        );
+    }
+
+    #[test]
+    fn a_deployment_from_a_newer_cloud_decodes_with_every_unknown_value() {
+        use ployz_core::{
+            BlockedKind, DeployWarning, ExecutionError, OperationPhase, OperationStatus,
+            PruneRefusal,
+        };
+        use ployz_store::{
+            CiVerdict, CleanupStatus, DeploymentStatus, FailedAt, IngressAction, IngressFailure,
+            NodeStatus, Outcome,
+        };
+
+        let machine = "a".repeat(32);
+        let container = "1".repeat(64);
+        let operation = |index: u32, status: serde_json::Value| {
+            json!({
+                "index": index, "machine_id": machine,
+                "operation": {"type": "stop_container", "machine_id": machine, "container_id": container},
+                "status": status,
+            })
+        };
+        let view: DeploymentView = serde_json::from_value(json!({
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "environment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "number": 7,
+            "status": "future_status", "ci": "future_verdict", "cleanup": "future_cleanup",
+            "saved": 1, "services": [], "remove": false, "admitted_at": 1, "in_flight": false,
+            "outcome": {"type": "future_outcome", "reason": "x"},
+            "warnings": [{"future_shape": {"a": 1}}, {"warning": {"type": "future_kind"}}],
+            "ingress": [{"machine": machine, "server": "edge", "action": "future_action", "failure": {"type": "future_failure", "cause": "x"}}],
+            "environment": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "project": "shop", "name": "production", "revision": 1},
+            "namespace": "shop-production", "runtime_names": {},
+            "builds": [{"service": "web", "commit": null, "status": "future_build", "message": null}],
+            "preview": {
+                "namespace": "shop-production", "warnings": [],
+                "operations": [
+                    operation(0, json!({"type": "future_status"})),
+                    operation(1, json!({"type": "running", "phase": {"type": "future_phase", "elapsed_ms": 1}})),
+                    operation(2, json!({"type": "failed", "error": {"type": "future_error", "detail": 1}})),
+                ],
+                "prune_refusal": "future_refusal",
+                "blocked": [{"service": "api", "error": {"code": "unavailable", "message": "x"}, "kind": "future_kind"}],
+            },
+            "nodes": [
+                {"type": "future_node", "id": "x", "name": "cache", "outcome": "future_outcome", "rows": []},
+                {"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "failed", "rows": [
+                    {"machine_id": machine, "server": "edge", "state": "future_state", "started_at": 1, "finished_at": null},
+                    {"machine_id": machine, "server": "edge", "state": "failed", "reason": "x", "cause": [], "step": "future_step", "started_at": 1, "finished_at": 2}
+                ]}
+            ]
+        }))
+        .unwrap();
+
+        let deployment = &view.deployment;
+        assert_eq!(deployment.status, DeploymentStatus::Unrecognized);
+        assert_eq!(deployment.ci, Some(CiVerdict::Unrecognized));
+        assert_eq!(deployment.cleanup, Some(CleanupStatus::Unrecognized));
+        assert_eq!(deployment.outcome, Some(Outcome::Unrecognized));
+        assert!(matches!(
+            deployment.warnings.as_slice(),
+            [
+                DeploymentWarning::Unrecognized(_),
+                DeploymentWarning::Deploy {
+                    warning: DeployWarning::Unrecognized
+                }
+            ]
+        ));
+        let repair = deployment.ingress.first().unwrap();
+        assert_eq!(repair.action, IngressAction::Unrecognized);
+        assert_eq!(repair.failure, Some(IngressFailure::Unrecognized));
+        assert_eq!(
+            view.builds.first().unwrap().status,
+            BuildStatus::Unrecognized
+        );
+        let preview = view.preview.as_ref().unwrap();
+        let statuses: Vec<_> = preview.operations.iter().map(|row| &row.status).collect();
+        assert_eq!(
+            statuses,
+            [
+                &OperationStatus::Unrecognized,
+                &OperationStatus::Running {
+                    phase: OperationPhase::Unrecognized
+                },
+                &OperationStatus::Failed {
+                    error: ExecutionError::Unrecognized
+                },
+            ]
+        );
+        assert_eq!(preview.prune_refusal, Some(PruneRefusal::Unrecognized));
+        assert_eq!(
+            preview.blocked.first().unwrap().kind,
+            BlockedKind::Unrecognized
+        );
+        let [future, web] = view.nodes.as_slice() else {
+            panic!("two nodes: {:?}", view.nodes);
+        };
+        assert_eq!(future.node, DeployedNode::Unrecognized);
+        assert_eq!(future.outcome, NodeStatus::Unrecognized);
+        let [running, failed] = web.rows.as_slice() else {
+            panic!("two rows: {:?}", web.rows);
+        };
+        assert_eq!(running.state, RowState::Unrecognized);
+        assert_eq!(State::from(&running.state).word(), "working");
+        assert!(matches!(
+            failed.state,
+            RowState::Failed {
+                step: Some(FailedAt::Unrecognized),
+                ..
+            }
+        ));
+
+        assert!(
+            value_warnings(&view).contains(&DeployWarning::Unrecognized.to_string()),
+            "{:?}",
+            value_warnings(&view)
+        );
+        let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains("is in a state this version of Ployz can't read. Upgrade Ployz"),
+            "{failure}"
         );
     }
 }

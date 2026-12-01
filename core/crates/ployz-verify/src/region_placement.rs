@@ -1408,7 +1408,7 @@ impl Verdict<'_> {
                     reached |= bit(&REACHED, WHOLE_WAIT);
                 }
                 match wait.kind {
-                    BlockedKind::Wait => {
+                    BlockedKind::Wait | BlockedKind::Unrecognized => {
                         if self.model.can_run(self.state, service) {
                             fail(WAITS_ON_THE_WORLD);
                         }

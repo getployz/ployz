@@ -783,7 +783,7 @@ impl Unfollowed {
                 IngressFailure::PortTaken { .. } => Some(StartFailure::PortTaken),
                 // Any other refusal, such as a bad mount, is no reason to take the role
                 // back: the role isn't what failed.
-                IngressFailure::Failed { .. } => None,
+                IngressFailure::Failed { .. } | IngressFailure::Unrecognized => None,
             },
         }
     }

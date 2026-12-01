@@ -138,6 +138,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
     kind: Schema.Literals(["device", "passkey"]),
     code: Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/u)),
   })),
+  /** The CLI enrolling approves the join itself, with its own Device. Cloud relays it in Register. */
+  approvesJoin: Schema.optionalKey(Schema.Boolean),
 });
 
 export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;

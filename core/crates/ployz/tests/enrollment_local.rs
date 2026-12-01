@@ -26,6 +26,7 @@ fn request(seed: u8) -> RegisterRequest {
         runtime: Default::default(),
         capabilities: Vec::new(),
         first_key: None,
+        adding_cli_approves: false,
     }
 }
 

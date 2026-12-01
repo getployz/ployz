@@ -539,6 +539,9 @@ pub enum ServiceResult {
     NotStarted,
     Unconfirmed,
     Newer,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Why a Deploy Operation did not complete.
@@ -959,6 +962,9 @@ pub enum BlockedKind {
     Wait,
     /// Its config can't be placed as written: only a config change deploys it.
     Refusal,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// One managed Docker Volume current observations indicate a container operation would create.
@@ -1009,6 +1015,9 @@ pub enum PruneRefusal {
     /// and reported as [`DeployWarning::NotInStore`]. A Config Store Deploy
     /// admitted with `no_prune`, or before it pruned by default.
     RemovalsOnly,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl Display for PruneRefusal {
@@ -1022,6 +1031,9 @@ impl Display for PruneRefusal {
             ),
             Self::RemovalsOnly => f.write_str(
                 "Pruning was off for this deploy: only the services this environment removed are removed; any other service running in it is kept and reported.",
+            ),
+            Self::Unrecognized => f.write_str(
+                "Pruning was off for this deploy, for a reason this version of Ployz can't show.",
             ),
         }
     }
@@ -1102,6 +1114,9 @@ impl DeployPreview {
 pub enum ObservationKind {
     Container,
     Volume,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl Display for ObservationKind {
@@ -1109,6 +1124,7 @@ impl Display for ObservationKind {
         match self {
             Self::Container => f.write_str("container"),
             Self::Volume => f.write_str("volume"),
+            Self::Unrecognized => f.write_str("observation"),
         }
     }
 }
@@ -1126,6 +1142,9 @@ pub struct ObservationGap {
 pub enum ObservationGapReason {
     Failed,
     Down,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A warning attached to a Deploy Preview. Display matches the CLI warning body.
@@ -1139,8 +1158,8 @@ pub enum DeployWarning {
         /// Bytes left after preparation and the OS reserve.
         remaining_bytes: u64,
     },
-    /// Unbounded image extraction and application writes cannot be guaranteed by volume admission.
-    UnbudgetedDiskUsage,
+    #[serde(rename = "unbudgeted_disk_usage")]
+    RetiredDiskDisclaimer,
 
     /// Listing containers or volumes on `machine_id` returned `message`.
     ObservationFailed {
@@ -1265,7 +1284,7 @@ impl DeployWarning {
                 reason,
             } => Some((service, container_id, machine, reason)),
             Self::StorageHeadroom { .. }
-            | Self::UnbudgetedDiskUsage
+            | Self::RetiredDiskDisclaimer
             | Self::ObservationFailed { .. }
             | Self::ObservationOmitted { .. }
             | Self::StorageObservationUnknown { .. }
@@ -1293,7 +1312,7 @@ impl DeployWarning {
                 machine_id, gap, ..
             } => gap.as_ref().map(|gap| (*machine_id, gap)),
             Self::StorageHeadroom { .. }
-            | Self::UnbudgetedDiskUsage
+            | Self::RetiredDiskDisclaimer
             | Self::StorageObservationUnknown { .. }
             | Self::IngressHostname { .. }
             | Self::ObserverRelativeHostnameConflict
@@ -1314,7 +1333,7 @@ impl Display for DeployWarning {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
-            Self::UnbudgetedDiskUsage => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
+            Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
                 (Some(gap), _) => write!(f, "Could not fully observe {kind}s on Server {}: {message}", gap.machine_name),
                 (None, Some(name)) => write!(f, "{kind} observation failed on Server {name}: {message}"),
@@ -1642,6 +1661,10 @@ pub enum ExecutionError {
     NewerServing { service: QualifiedService },
     #[error("deploy cancelled")]
     Cancelled,
+    /// Sent by a newer Ployz than this one.
+    #[error("a failure this version of Ployz can't show")]
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl ExecutionError {
@@ -1748,10 +1771,17 @@ pub struct OperationRow {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationStatus {
     Pending,
-    Running { phase: OperationPhase },
+    Running {
+        phase: OperationPhase,
+    },
     Completed,
-    Failed { error: ExecutionError },
+    Failed {
+        error: ExecutionError,
+    },
     Unexecuted,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Phase of a running operation. Wait phases carry clocks.
@@ -1787,6 +1817,9 @@ pub enum OperationPhase {
     /// Docker is changing the running Container's limits in place.
     UpdatingContainer,
     Compensating,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl OperationRow {
@@ -1912,6 +1945,56 @@ pub struct MachineStorageBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_values_from_a_newer_ployz_read_in_a_preview_and_an_outcome() {
+        use crate::scrub::excerpt::{LogText, Withheld};
+
+        let warning: DeployWarning = serde_json::from_value(serde_json::json!({
+            "type": "observation_failed", "kind": "future_kind", "machine_id": "a".repeat(32),
+            "message": "x", "gap": { "machine_name": "edge", "reason": "future_reason" },
+        }))
+        .unwrap();
+        let DeployWarning::ObservationFailed { kind, gap, .. } = warning else {
+            panic!("{warning:?}");
+        };
+        assert_eq!(kind, ObservationKind::Unrecognized);
+        assert_eq!(gap.unwrap().reason, ObservationGapReason::Unrecognized);
+        let outcome: ServiceOutcome =
+            serde_json::from_value(serde_json::json!({ "service": "web", "result": "future" }))
+                .unwrap();
+        assert_eq!(outcome.result, ServiceResult::Unrecognized);
+        let logs: [LogText; 2] = serde_json::from_value(serde_json::json!([
+            { "status": "future_status" },
+            { "status": "withheld", "why": "future_why" },
+        ]))
+        .unwrap();
+        assert_eq!(
+            logs,
+            [
+                LogText::Unrecognized,
+                LogText::Withheld {
+                    why: Withheld::Unrecognized
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_runtime_failure_kind_from_a_newer_ployz_reads() {
+        let summary: crate::config::RuntimeOutcomeSummary =
+            serde_json::from_value(serde_json::json!({
+                "type": "failed", "completed": 1, "unexecuted": 0, "reason": "future_reason",
+            }))
+            .unwrap();
+        assert!(matches!(
+            summary,
+            crate::config::RuntimeOutcomeSummary::Failed {
+                reason: crate::config::RuntimeFailureKind::Unrecognized,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn plan_options_a_runner_did_not_set_read_as_before() {
@@ -2060,7 +2143,7 @@ mod tests {
         let [known, unknown] = warnings.as_slice() else {
             panic!("expected both warnings: {warnings:?}");
         };
-        assert_eq!(known, &DeployWarning::UnbudgetedDiskUsage);
+        assert_eq!(known, &DeployWarning::RetiredDiskDisclaimer);
         assert_eq!(unknown, &DeployWarning::Unrecognized);
         assert_eq!(
             unknown.to_string(),

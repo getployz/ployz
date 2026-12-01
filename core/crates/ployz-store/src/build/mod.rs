@@ -53,6 +53,9 @@ pub enum BuildStatus {
     /// A matching image from an earlier build served it.
     Reused,
     Failed,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A runner's report on one build: where it is now, and its log output since the
@@ -203,6 +206,12 @@ pub(crate) fn record(
     report: &BuildReport,
 ) -> Result<(), RpcError> {
     let id = &stored.summary.id;
+    if report.status == BuildStatus::Unrecognized {
+        return Err(error::invalid(
+            "This build status comes from a newer Ployz than this Cloud",
+            json!({ "service": report.service }),
+        ));
+    }
     if uploads_of(tx, stored)?.contains_key(&report.service) {
         pending(tx, id, &report.service, None)?;
     }
@@ -261,6 +270,7 @@ fn clock(
             Some(crate::storage::now()),
         ),
         BuildStatus::Pending => ("started = NULL, finished = NULL", None),
+        BuildStatus::Unrecognized => return Ok(()),
     };
     let mut params: Vec<Param<'_>> = vec![id.as_str().into(), service.as_str().into()];
     params.extend(now.map(Param::from));

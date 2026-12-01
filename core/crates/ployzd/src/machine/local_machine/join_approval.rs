@@ -4,8 +4,8 @@ use ployz_core::authority::MismatchField;
 use std::collections::BTreeMap;
 
 use ployz_core::{
-    ApproveJoinRequest, ConfirmJoinRequest, DeviceKey, JoinApproved, JoinConfirmed, Machine,
-    MachineId, PendingJoins, WireGuardPublicKey,
+    ADDING_CLI_APPROVAL_MILLIS, ApproveJoinRequest, ConfirmJoinRequest, DeviceKey, JoinApproved,
+    JoinConfirmed, Machine, MachineId, PendingJoins, RegisterRequest, WireGuardPublicKey,
     authority::{AuthorityRefusal, JoinApproval, Purpose, Signed, SignerKey, Timestamp, join},
     first_key::FirstKeyHint,
 };
@@ -25,6 +25,8 @@ struct Proposal {
     /// The key the joiner said its First Key file waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_key: Option<FirstKeyHint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adding_cli_until: Option<Timestamp>,
 }
 
 /// What entering a join found for one Machine.
@@ -68,14 +70,9 @@ impl LocalMachine {
         .map_err(Error::JoinRecord)
     }
 
-    /// The joins waiting for a person's approval: drafted and not yet approved, or answered
-    /// under a key other than the one the joiner said it waits for, which that joiner refuses.
-    pub(crate) fn pending_joins(&self) -> Result<PendingJoins, Error> {
+    pub(crate) async fn pending_joins(&self) -> Result<PendingJoins, Error> {
         let now = Timestamp::now();
-        let mut pending = PendingJoins {
-            joins: Vec::new(),
-            first_keys: std::collections::BTreeMap::new(),
-        };
+        let mut pending = PendingJoins::default();
         for (machine, proposal) in self.read_joins()?.proposals {
             if proposal.body.expires_at < now || proposal.approval.is_some() {
                 continue;
@@ -85,12 +82,33 @@ impl LocalMachine {
             {
                 continue;
             }
+            if self
+                .member_under(machine, proposal.body.machine.public_key)
+                .await?
+            {
+                continue;
+            }
+            if proposal.adding_cli_until.is_some_and(|until| now < until) {
+                pending.cli_approving.insert(machine);
+            }
             if let Some(hint) = proposal.first_key {
                 pending.first_keys.insert(machine, hint);
             }
             pending.joins.push(proposal.body);
         }
         Ok(pending)
+    }
+
+    async fn member_under(
+        &self,
+        machine: MachineId,
+        public_key: WireGuardPublicKey,
+    ) -> Result<bool, Error> {
+        Ok(self
+            .replicated()?
+            .machine(machine.as_str())
+            .await?
+            .is_some_and(|row| row.public_key == public_key))
     }
 
     /// Whether `stored` answered a joiner that waits for `first_key` under an approval some
@@ -118,10 +136,9 @@ impl LocalMachine {
                 .await?;
             local.verify_join(&request.approval, &body.machine, body.network)?;
             let mut joins = local.read_joins()?;
-            let first_key = joins
-                .proposals
-                .get(&body.machine.id)
-                .and_then(|proposal| proposal.first_key);
+            let drafted = joins.proposals.get(&body.machine.id);
+            let first_key = drafted.and_then(|proposal| proposal.first_key);
+            let adding_cli_until = drafted.and_then(|proposal| proposal.adding_cli_until);
             if let Some(stored) = local.approvals.join_result(body.machine.id)? {
                 local
                     .require_replaceable(&stored, first_key, &request.approval)
@@ -133,6 +150,7 @@ impl LocalMachine {
                     body,
                     approval: Some(request.approval),
                     first_key,
+                    adding_cli_until,
                 },
             );
             local.save_joins(joins)?;
@@ -350,7 +368,10 @@ impl LocalMachine {
         // it refuses this answer it can still be approved with that key.
         let mut joins = self.read_joins()?;
         match joins.proposals.get_mut(&machine) {
-            Some(proposal) if proposal.first_key.is_some() => proposal.approval = None,
+            Some(proposal) if proposal.first_key.is_some() => {
+                proposal.approval = None;
+                proposal.adding_cli_until = None;
+            }
             _ => {
                 joins.proposals.remove(&machine);
             }
@@ -386,16 +407,15 @@ impl LocalMachine {
         fresh: &FreshJoin,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        approval: Option<Signed<JoinApproval>>,
+        request: &RegisterRequest,
         peers: &[Machine],
-        first_key: Option<FirstKeyHint>,
     ) -> Result<Signed<JoinApproval>, Error> {
         debug_assert_eq!(
             fresh.machine, machine.id,
             "a join is admitted as it was entered"
         );
         let joins = self.read_joins()?;
-        let approval = approval.or_else(|| {
+        let approval = request.join_approval.clone().or_else(|| {
             joins
                 .proposals
                 .get(&machine.id)
@@ -419,7 +439,17 @@ impl LocalMachine {
             }
             return Ok(approval);
         }
-        self.draft_join(joins, machine, network, peers, first_key)?;
+        let adding_cli_until = request
+            .adding_cli_approves
+            .then(|| Timestamp::now().plus(ADDING_CLI_APPROVAL_MILLIS));
+        self.draft_join(
+            joins,
+            machine,
+            network,
+            peers,
+            request.first_key,
+            adding_cli_until,
+        )?;
         Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Join,
         }))
@@ -451,7 +481,7 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.draft_join(joins, machine, network, peers, first_key)
+        self.draft_join(joins, machine, network, peers, first_key, None)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
@@ -463,6 +493,7 @@ impl LocalMachine {
         network: ipnet::Ipv4Net,
         peers: &[Machine],
         first_key: Option<FirstKeyHint>,
+        adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
         let record = self.record();
         let cluster = crate::sealing_key::SealingKey::load(self.owner.data_dir())
@@ -507,6 +538,7 @@ impl LocalMachine {
                 },
                 approval: None,
                 first_key,
+                adding_cli_until,
             },
         );
         self.save_joins(joins)

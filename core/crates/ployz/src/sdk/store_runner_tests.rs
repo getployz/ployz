@@ -1233,7 +1233,9 @@ async fn a_drained_copy_under_a_registry_rule_pulls_with_the_applied_login() {
 fn lines(log: &LogText) -> Vec<String> {
     match log {
         LogText::Shown(excerpt) => excerpt.lines().to_vec(),
-        withheld => panic!("a read tail is shown: {withheld:?}"),
+        withheld @ (LogText::Withheld { .. } | LogText::Unrecognized) => {
+            panic!("a read tail is shown: {withheld:?}")
+        }
     }
 }
 
