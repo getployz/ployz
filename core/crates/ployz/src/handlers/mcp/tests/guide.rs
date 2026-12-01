@@ -11,8 +11,6 @@ fn digest(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
-/// A host verifies every file it loads against the manifest, so each file read back must
-/// match the digest and size `skills/list` and `skills/get` promised.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_client_loads_each_skill_and_its_file_matches_the_manifest() {
@@ -154,8 +152,6 @@ async fn a_prompt_lists_its_arguments_and_renders_with_them() {
     }
 }
 
-/// Codex keeps a server's first 512 characters of instructions as the part that must stand
-/// alone, so the opening paragraph ends inside them.
 #[test]
 fn the_opening_paragraph_of_the_instructions_fits_in_512_characters() {
     let opening = INSTRUCTIONS.split("\n\n").next().unwrap_or_default();

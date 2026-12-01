@@ -1,6 +1,3 @@
-//! The registry's skills and prompts as MCP serves them: skills through the Skills
-//! extension, each file read through `resources/read`, and prompts as slash commands.
-
 use std::collections::BTreeMap;
 
 use ployz_agent_tools::guide::{self, PROMPTS, SKILLS};

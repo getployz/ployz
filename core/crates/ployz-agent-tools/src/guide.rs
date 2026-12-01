@@ -1,5 +1,5 @@
 //! What a host offers beside the tools: skills a model loads when the work calls for
-//! them, and prompts a person runs as slash commands. Both MCP servers serve these.
+//! them, and prompts a person runs as slash commands.
 
 use std::collections::BTreeMap;
 
@@ -113,7 +113,6 @@ pub const PROMPTS: &[Prompt] = &[
     },
 ];
 
-/// The prompt a host lists as `name`.
 #[must_use]
 pub fn prompt(name: &str) -> Option<&'static Prompt> {
     PROMPTS.iter().find(|prompt| prompt.name == name)

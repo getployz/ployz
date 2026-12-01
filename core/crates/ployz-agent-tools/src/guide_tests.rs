@@ -16,7 +16,6 @@ const TOOL_NOUNS: &[&str] = &[
     "github",
 ];
 
-/// What a skill or prompt tells a model to call, in backticks, that reads like a tool.
 fn named_tools(text: &str) -> Vec<&str> {
     text.split('`')
         .skip(1)

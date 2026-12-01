@@ -395,7 +395,6 @@ it.live("a connected agent lists the tools, reads Shop, and a refused call leave
 
 const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
-/** The JSON-RPC error a request fails with. */
 const refusedWith = (failing: Promise<unknown>, code: number) => Effect.promise(() => expect(failing).rejects.toMatchObject({ code }));
 
 it.live("a connected agent loads each skill, and every file it reads matches the manifest it was listed with", () =>
@@ -411,7 +410,6 @@ it.live("a connected agent loads each skill, and every file it reads matches the
       expect((yield* Effect.promise(() => skills.get(skill.uri))).skill).toEqual(skill);
       const { contents } = yield* Effect.promise(() => agent.client.readResource({ uri: skill.uri }));
       const text = contents[0] !== undefined && "text" in contents[0] ? contents[0].text : null;
-      // The same bytes, and so the same digest, as `ployz mcp` serves from the shared source.
       const source = GUIDE.skills.find((each) => skill.uri === `skill://${each.name}/SKILL.md`);
       expect(text).toBe(source?.text);
       expect(skill.resources).toEqual([{ uri: skill.uri, digest: sha256(text ?? ""), size: Buffer.byteLength(text ?? "") }]);

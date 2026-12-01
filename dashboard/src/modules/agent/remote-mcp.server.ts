@@ -124,13 +124,11 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
 
 const SERVER_VERSION = "1.0.0";
 
-/** The registry's skills, each served at `skill://<name>/SKILL.md` with the digest `ployz mcp` gives it. */
 const SKILLS: Promise<SkillCatalog> = SkillsExtension.load(
   memorySkillFiles(Object.fromEntries(GUIDE.skills.map((skill) => [`${skill.name}/SKILL.md`, skill.text]))),
   { strict: true },
 );
 
-/** The registry's prompts as slash commands; every argument is an optional string. */
 const registerPrompts = (server: McpServer) => {
   for (const prompt of GUIDE.prompts) {
     const properties = Object.fromEntries(prompt.arguments.map((argument) => [argument.name, { type: "string", description: argument.description }]));
