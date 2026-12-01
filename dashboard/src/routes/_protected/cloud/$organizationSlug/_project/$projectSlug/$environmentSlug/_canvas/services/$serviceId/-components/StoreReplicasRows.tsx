@@ -149,7 +149,7 @@ function WhereSelect({ label, wheres, row, taken, nameOf, matching, changed, dis
       <SelectTrigger aria-label={label} data-changed={changed ? true : undefined}>
         <SelectValue>{nameOfWhere(current)}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="w-auto">
         {regions.map((region) => (
           <SelectGroup key={region}>
             {regions.length > 1 ? <SelectLabel>{nameOf(region)}</SelectLabel> : null}
