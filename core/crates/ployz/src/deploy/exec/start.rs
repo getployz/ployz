@@ -103,8 +103,9 @@ pub(super) async fn discard_new<C: MachineOperations>(
 
 /// Remove a copy an ended run left Pending. The owner refuses Gone on a copy that is
 /// In or Held, which the run's runner may have made it after losing its claim: that
-/// copy serves, so it stays, named because it serves beside this Deploy's new copies.
-/// One that stays for any other reason is named too, and the Deploy goes on without it.
+/// copy serves, so it waits in [`LateStrays`] for this Deploy's Outcome, which takes it
+/// out once the new copies serve. One that stays for any other reason is named, and
+/// the Deploy goes on without it.
 pub(super) async fn remove_stray<C: MachineOperations>(
     client: &C,
     progress: &Progress,
@@ -136,14 +137,17 @@ pub(super) async fn remove_stray<C: MachineOperations>(
             stopping.done();
             return;
         }
-        Ok(cleanup::Gone::InRotation { .. }) => {
-            shared.report.name_left(
-                progress,
-                service,
-                *machine_id,
-                container_id,
-                "it came into routing after this deploy planned".into(),
-            );
+        Ok(cleanup::Gone::InRotation { now, .. }) => {
+            match now.present() {
+                Some(observed) => shared.late_strays.add(cleanup::Copy::observed(observed)),
+                None => shared.report.name_left(
+                    progress,
+                    service,
+                    *machine_id,
+                    container_id,
+                    LATE_STRAY.into(),
+                ),
+            }
             return;
         }
         Ok(cleanup::Gone::Refused(refusal)) => refusal.into_error(),
@@ -152,6 +156,61 @@ pub(super) async fn remove_stray<C: MachineOperations>(
     shared
         .report
         .leave_unrouted(progress, service, *machine_id, container_id, error);
+}
+
+const LATE_STRAY: &str = "it came into routing after this deploy planned";
+
+/// Copies an ended run brought In after this Deploy planned to remove them. They serve
+/// beside the new copies until the Deploy succeeds, then go out like any old copy.
+#[derive(Default)]
+pub(super) struct LateStrays(std::sync::Mutex<Vec<cleanup::Copy>>);
+
+impl LateStrays {
+    fn add(&self, copy: cleanup::Copy) {
+        self.0.lock().expect("late strays lock").push(copy);
+    }
+
+    /// Name each copy, left serving because the Deploy did not succeed.
+    pub(super) fn abandon(&self, progress: &Progress, shared: &Shared<'_>) {
+        for copy in std::mem::take(&mut *self.0.lock().expect("late strays lock")) {
+            shared.report.name_left(
+                progress,
+                &copy.service,
+                copy.machine_id,
+                copy.container_id,
+                LATE_STRAY.into(),
+            );
+        }
+    }
+
+    /// Take each copy out and remove it once another In copy of its Service serves
+    /// through every proxy, as a rollout removal does. One that stays is named.
+    pub(super) async fn retire<C: MachineOperations>(
+        &self,
+        client: &C,
+        progress: &Progress,
+        shared: &Shared<'_>,
+        cancellation: &CancellationToken,
+    ) {
+        let copies = std::mem::take(&mut *self.0.lock().expect("late strays lock"));
+        futures_util::future::join_all(copies.iter().map(|copy| async move {
+            let left = match cleanup::retire(
+                client,
+                copy,
+                EmptyPolicy::RequireOtherIn,
+                AnonymousVolumes::keep(),
+                cancellation,
+            )
+            .await
+            {
+                Ok(cleanup::Rotated::Done) => return,
+                Ok(rotated) => Option::<Left>::from(rotated).unwrap_or(Left::Interrupted),
+                Err(error) => Left::Failed(error),
+            };
+            shared.report.leave_running(progress, copy, left);
+        }))
+        .await;
+    }
 }
 
 /// Why a move's replacement never served, and whether none of it is left on its

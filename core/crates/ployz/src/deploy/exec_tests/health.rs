@@ -1020,36 +1020,63 @@ fn plan_web(client: &Scripted, ended: &[&str]) -> crate::deploy::DeployPlan {
 }
 
 /// A runner that lost its claim still acts until it next polls, so the copy it
-/// left Pending can come In after the next Deploy read it. That Deploy leaves the
-/// copy serving and names it, since it serves beside the Deploy's new copies.
+/// left Pending can come In after the next Deploy read it. That Deploy keeps it
+/// serving until its own copies serve, then takes it out like any old copy.
 #[tokio::test(start_paused = true)]
-async fn a_left_copy_that_came_in_before_its_removal_keeps_serving_and_is_named() {
+async fn a_left_copy_that_came_in_before_its_removal_goes_out_once_the_deploy_serves() {
     let machine = machine('1');
     let serving = container('b');
     let promoted = container('c');
     let new = container('d');
-    let client = Scripted::new(vec![created(
-        Call::Run(machine, ContainerKind::ServiceContainer),
-        &new,
-    )])
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        ok(Call::Remove(machine, promoted)),
+    ])
     .with_copy(&machine, &serving, CopyRotation::In)
     .with_copy(&machine, &promoted, CopyRotation::Pending)
     .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
     .with_key(&promoted, "superseded:0123456789abcdef:0");
     let plan = plan_web(&client, &["superseded"]);
-    client
-        .copies
-        .lock()
-        .unwrap()
-        .get_mut(&promoted)
-        .unwrap()
-        .rotation = CopyRotation::In;
+    promote(&client, &promoted);
 
     let (outcome, warnings) =
         super::flip::reported_warnings(&plan, &client, &CancellationToken::new()).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    client.assert_done();
+    assert_eq!(client.rotation(&promoted), None);
+}
+
+/// A Deploy that fails leaves a late left copy serving and names it: its own new
+/// copies may not serve.
+#[tokio::test(start_paused = true)]
+async fn a_left_copy_that_came_in_stays_serving_when_the_deploy_fails() {
+    let machine = machine('1');
+    let serving = container('b');
+    let promoted = container('c');
+    let client = Scripted::new(vec![
+        failed(
+            Call::Run(machine, ContainerKind::ServiceContainer),
+            "image not found",
+        ),
+        ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+    ])
+    .with_copy(&machine, &serving, CopyRotation::In)
+    .with_copy(&machine, &promoted, CopyRotation::Pending)
+    .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
+    .with_key(&promoted, "superseded:0123456789abcdef:0");
+    let plan = plan_web(&client, &["superseded"]);
+    promote(&client, &promoted);
+
+    let (outcome, warnings) =
+        super::flip::reported_warnings(&plan, &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Failed { .. }),
         "{outcome:?}"
     );
     assert_eq!(
@@ -1062,7 +1089,17 @@ async fn a_left_copy_that_came_in_before_its_removal_keeps_serving_and_is_named(
     );
     client.assert_done();
     assert_eq!(client.rotation(&promoted), Some(CopyRotation::In));
-    assert_eq!(client.rotation(&serving), Some(CopyRotation::In));
+}
+
+/// The left copy's runner brings it In once this Deploy has planned its removal.
+fn promote(client: &Scripted, copy: &ContainerId) {
+    client
+        .copies
+        .lock()
+        .unwrap()
+        .get_mut(copy)
+        .unwrap()
+        .rotation = CopyRotation::In;
 }
 
 /// A Deploy cancelled while a Server sits on the removal of a copy an ended run

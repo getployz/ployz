@@ -47,7 +47,7 @@ use publish::{
 };
 use report::Report;
 use start::{
-    Attempt, FailedStart, NewCopy, Row, SlotRun, Unstarted, answer_when, out_of_memory,
+    Attempt, FailedStart, LateStrays, NewCopy, Row, SlotRun, Unstarted, answer_when, out_of_memory,
     remove_stray, start,
 };
 pub(crate) use start::{MoveEnd, MoveError, move_container};
@@ -704,13 +704,23 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let outcome = outcome_from(operations, &completed, stop, schedule.services());
     if *switches.gate.borrow() == Some(Permission::Unavailable) {
         shared.retiring.abandon(progress, &shared.report);
+        shared.late_strays.abandon(progress, shared);
         return outcome;
+    }
+    if !matches!(outcome, DeployOutcome::Success { .. }) {
+        shared.late_strays.abandon(progress, shared);
     }
     let retiring = shared
         .retiring
         .retire(client, progress, &shared.report, cancellation);
     progress.outcome(outcome.clone(), live_at);
-    retiring.await;
+    futures_util::future::join(
+        retiring,
+        shared
+            .late_strays
+            .retire(client, progress, shared, cancellation),
+    )
+    .await;
     outcome
 }
 
@@ -1140,6 +1150,7 @@ struct Shared<'a> {
     gapped: GappedPublishes,
     listed: ListedPublishes,
     retiring: Retiring,
+    late_strays: LateStrays,
     stop_first: StopFirstSteps<'a>,
 }
 
@@ -1153,6 +1164,7 @@ impl<'a> Shared<'a> {
             gapped: GappedPublishes::default(),
             listed: ListedPublishes::default(),
             retiring: Retiring::default(),
+            late_strays: LateStrays::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
         }
     }
