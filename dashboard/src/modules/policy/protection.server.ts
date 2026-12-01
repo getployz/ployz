@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { ConfigCommand, ConfigTrusted } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { StoreRefused, type StoreRefusal } from "#/lib/refusal";
 import { gitSourceEnvironment } from "#/modules/config-store/git-evidence.server";
 import { matchesEnvironmentRef } from "#/modules/config-store/environment-ref";
@@ -56,13 +56,17 @@ export const storeProtection = Effect.fn("Policy.storeProtection")(function* (or
   return Object.fromEntries(rows.flatMap((row) => row.environment === null ? [] : [[row.environment, asks] as const]));
 });
 
+/** Store writes holding the shared fence at once, each with a Cloud connection; as many as the Store runs at once. */
+const writers = Semaphore.makeUnsafe(8);
+
 /**
- * Runs `write` while no protection of the Organization changes: a Store write holds it shared, each protect and
- * unprotect alone. The write reads the protection it sends inside, so a protection added first is what it sends, and
- * one added after it waits for it to commit.
+ * Runs `write` while no protection of the Organization changes: a Store write holds it shared, each protection change
+ * alone. A write reads the protection it sends inside, and the Store answers it only once it committed or rolled back,
+ * so a protection change lands wholly before or after it. `write` can't be interrupted, so it never lets the fence go
+ * while the Store still runs it.
  */
-export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: Effect.Effect<A, E, R>): Effect.Effect<A, E, Database | Exclude<R, Database>> =>
-  Effect.gen(function* () {
+export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: Effect.Effect<A, E, R>): Effect.Effect<A, E, Database | Exclude<R, Database>> => {
+  const held = Effect.gen(function* () {
     const database = yield* Database;
     const key = `protection\n${organizationId}`;
     return yield* database.transaction(Effect.gen(function* () {
@@ -72,7 +76,9 @@ export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: 
         : drizzle.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)).pipe(Effect.orDie);
       return yield* Effect.exit(write);
     })).pipe(Effect.catchTags({ SqlError: Effect.die, DatabasePostCommitFailure: Effect.die }), Effect.flatten);
-  });
+  }).pipe(Effect.uninterruptible);
+  return shared ? writers.withPermits(1)(held) : held;
+};
 
 /** Refuses unless `caller` may protect Environment `environmentId`: an owner or admin, signed in as themselves. */
 export const mayProtect = (caller: Caller, environmentId: string) => Effect.gen(function* () {
@@ -174,4 +180,11 @@ export const projectExists = (id: string) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.execute<{ id: string }>(sql`select id from config_project where id = ${id}`, "objects");
   return row !== undefined;
+}).pipe(Effect.orDie);
+
+/** Drop Environment `environmentId`'s protection rule as Cloud, inside a fence that holds it alone. */
+export const unprotectAs = (organizationId: string, environmentId: string) => Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  yield* drizzle.delete(organizationPolicy)
+    .where(and(eq(organizationPolicy.organizationId, organizationId), eq(organizationPolicy.effect, "protect"), eq(organizationPolicy.environmentId, environmentId)));
 }).pipe(Effect.orDie);

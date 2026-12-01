@@ -9,7 +9,7 @@ import { gatherRunning } from "#/modules/config-store/running-evidence.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
-import { fenced, guardSource, projectExists, protectAs, type ProtectionGate, storeProtection } from "#/modules/policy/protection.server";
+import { fenced, guardSource, projectExists, protectAs, type ProtectionGate, unprotectAs, storeProtection } from "#/modules/policy/protection.server";
 import { resolvePreferredBuilders } from "#/modules/config-store/preferred-builder.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
@@ -245,16 +245,19 @@ export const callStore = <C extends StoreCall>(
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);
-    // The protection sent is read inside the fence with the write, so no protect or unprotect lands between them. A new
-    // Project's Default Environment starts Protected, once its first creation commits.
+    // The protection sent is read inside the fence with the write, so no protection change lands between them. A new
+    // Project's Default Environment starts Protected: its rule commits with Cloud's side of the fence, which a first
+    // creation holds alone, and goes again when the Store refuses it.
     const commit = (command: ConfigCommand) => Effect.gen(function* () {
-      const created = command.command === "create_project" && !(yield* projectExists(command.id));
+      const created = command.command === "create_project" && !(yield* projectExists(command.id)) ? command.default_environment : null;
+      if (created !== null) yield* protectAs(organizationId, userId, created).pipe(Effect.orDie);
       const protecting = yield* protection;
-      const value = yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal));
-      if (created && command.command === "create_project") yield* protectAs(organizationId, userId, command.default_environment).pipe(Effect.orDie);
-      return value;
+      return yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal)).pipe(
+        Effect.tapError(() => created === null ? Effect.void : unprotectAs(organizationId, created)),
+      );
     });
-    const written = yield* writeAdmitted(organizationId, call.command, (command) => fenced(organizationId, true, commit(command)));
+    const written = yield* writeAdmitted(organizationId, call.command, (command) =>
+      fenced(organizationId, command.command !== "create_project", commit(command)));
     // The write committed: nothing after it may answer as its refusal. What failed is logged; sweeps redo it.
     yield* afterWrite(organizationId, call.command, written).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Cloud's follow-up to a committed Store write failed.", cause)),
