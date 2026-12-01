@@ -204,6 +204,18 @@ fn ci_token_name(code: DeviceCode, name: Option<&KeyName>) -> String {
     }
 }
 
+/// The one Environment a CI key's Cloud token is held to, as `register` binds it: `None`
+/// for a key with several, which Cloud holds to none.
+pub(super) fn cloud_environment(places: &KeyPlaces) -> Option<uuid::Uuid> {
+    match places {
+        KeyPlaces::Only(places) => match places.as_slice() {
+            [one] => Some(one.environment),
+            _ => None,
+        },
+        KeyPlaces::Unscoped => None,
+    }
+}
+
 /// Whether Cloud token `name` is CI key `code`'s.
 fn ci_token_of(name: &str, code: DeviceCode) -> bool {
     name == format!("ci {code}") || name.ends_with(&format!(" ({code})"))
@@ -271,8 +283,8 @@ pub(super) fn register(
 }
 
 /// Revoke CI key `code`'s Cloud tokens, when this computer is signed in to Cloud. Says
-/// so when it can't, and returns what it revoked.
-pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Vec<String> {
+/// so when it can't, and returns what it revoked: `None` when Cloud didn't confirm it.
+pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Option<Vec<String>> {
     let revoke = async {
         let Some(person) = person(leaf).await? else {
             return Ok(None);
@@ -288,18 +300,18 @@ pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Vec
         Ok::<_, Error>(Some(revoked))
     };
     match revoke.await {
-        Ok(Some(revoked)) => revoked,
+        Ok(Some(revoked)) => Some(revoked),
         Ok(None) => {
             ui::note(format_args!(
                 "This computer isn't signed in to Ployz Cloud, so if key {code} is a CI key, its Cloud token may still work. Revoke it with ployz token rm from a signed-in computer."
             ));
-            Vec::new()
+            Some(Vec::new())
         }
         Err(error) => {
             ui::warn(format!(
                 "Couldn't confirm Ployz Cloud revoked key {code}'s token ({error}), so it may still work in Cloud. Find it with ployz token ls and revoke it with ployz token rm."
             ));
-            Vec::new()
+            None
         }
     }
 }
@@ -502,13 +514,13 @@ pub(crate) fn scope(root: &ArgMatches) -> Result<(), Error> {
             let omitted: Vec<_> = roster.gaps.omitted.iter().copied().filter(unread).collect();
             gaps.extend(&failures, &omitted);
             let moves = |held: &Held| {
-                held.grant
-                    .as_ref()
-                    .is_some_and(|grant| grant.scope.places != after.scope.places)
+                held.grant.as_ref().is_some_and(|grant| {
+                    cloud_environment(&grant.scope.places) != cloud_environment(&after.scope.places)
+                })
             };
             if kind == GrantKind::Ci && before.iter().any(moves) {
                 ui::note(format_args!(
-                    "Its Ployz Cloud token still acts only where the key could before. Run ployz key rotate {code} to move that too."
+                    "This changes only what your servers trust. Key {code}'s Ployz Cloud token still acts where it did. Run ployz key rotate {code} to move that too."
                 ));
             }
             let scoped = scoped(code, before, after, &settled);
@@ -1059,10 +1071,14 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Erro
         let cloud_tokens = revoke_ci_tokens(leaf, code).await;
         ui::finish_fanout("servers", &servers, &gaps, || {
             ui::rows(&results(&servers));
-            if !cloud_tokens.is_empty() {
+            if cloud_tokens
+                .as_ref()
+                .is_some_and(|tokens| !tokens.is_empty())
+            {
                 ui::note("Revoked its Ployz Cloud token.");
             }
-        })
+        })?;
+        cloud_tokens.map(drop).ok_or_else(Error::partial)
     })
 }
 

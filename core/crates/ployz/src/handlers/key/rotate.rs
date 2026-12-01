@@ -229,9 +229,10 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
         deployments,
         removed: super::answered(&now.reach, removed),
     };
+    let mut revoked = Some(Vec::new());
     if gaps.is_complete() {
         forget_pending(&pending)?;
-        runtime.block_on(super::revoke_ci_tokens(leaf, code));
+        revoked = runtime.block_on(super::revoke_ci_tokens(leaf, code));
     }
     ui::finish_fanout("rotated", &rotated, &gaps, || {
         ui::stream(format_args!("Rotated key {code} to {}.", rotated.new));
@@ -245,7 +246,8 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
                 "The old key still works on those servers. Run ployz key rm {code} once they answer."
             ));
         }
-    })
+    })?;
+    revoked.map(drop).ok_or_else(Error::partial)
 }
 
 /// A rotation that left the old key trusted, since a deploy under it kept landing.
