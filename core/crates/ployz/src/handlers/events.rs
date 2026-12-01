@@ -35,7 +35,7 @@ pub(super) fn command(command: Command) -> Command {
 }
 
 /// Print Activity from Cloud. Servers keep none of it, so without Cloud it refuses.
-pub fn events(root: &ArgMatches) -> Result<(), Error> {
+pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let since = leaf
         .get_one::<String>("since")
@@ -107,7 +107,7 @@ pub fn events(root: &ArgMatches) -> Result<(), Error> {
         };
         table.row([at, kind.to_owned(), place, what]);
     }
-    ui::finish(&answer, || {
+    out.reply(&answer, || {
         ui::rows(&table);
         if answer.next.is_some() {
             ui::note(format_args!(

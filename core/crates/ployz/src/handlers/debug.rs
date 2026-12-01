@@ -100,20 +100,24 @@ fn rows_json(view: &RuntimeView) -> serde_json::Value {
     })
 }
 
-pub(super) fn volume_rpc(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn volume_rpc(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let selector = MachineTarget::parse(
         leaf_matches(root)
             .get_one::<String>("server")
             .ok_or_else(|| Error::usage("server is required"))?,
     )?;
-    send(root, Some(selector))
+    send(root, Some(selector), out)
 }
 
-pub(super) fn local_rpc(root: &ArgMatches) -> Result<(), Error> {
-    send(root, None)
+pub(super) fn local_rpc(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    send(root, None, out)
 }
 
-fn send(root: &ArgMatches, target: Option<MachineTarget>) -> Result<(), Error> {
+fn send(
+    root: &ArgMatches,
+    target: Option<MachineTarget>,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let body: RpcRequestBody = serde_json::from_str(
         leaf_matches(root)
             .get_one::<String>("request")
@@ -145,7 +149,7 @@ fn send(root: &ArgMatches, target: Option<MachineTarget>) -> Result<(), Error> {
             if let RpcResponseBody::Error(error) = response.body {
                 return Err(Error::from(error));
             }
-            ui::show(&json!({ "response": response }))
+            out.show(&json!({ "response": response }))
         })
     })
 }

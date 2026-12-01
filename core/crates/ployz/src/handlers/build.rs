@@ -65,10 +65,10 @@ impl From<BuildCommandError> for Failure {
     }
 }
 
-pub(super) fn build(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     if let Some(cloud) = matches.get_one::<String>("cloud") {
-        return build_under_rule(matches, cloud);
+        return build_under_rule(matches, cloud, out);
     }
     let grant = BuildGrant::parse(required(matches, "grant")?)?;
     let expected = required(matches, "fingerprint")?;
@@ -115,12 +115,16 @@ pub(super) fn build(root: &ArgMatches) -> Result<(), Error> {
         opened,
     )?;
     let pushed = runtime.block_on(run(captured.build, &grant, events, &cancellation))?;
-    pushed.print(None)
+    pushed.print(None, out)
 }
 
 /// A build under the automatic deploy rule Cloud relays, on the run GitHub started for
 /// `commit`. See [`rule`].
-fn build_under_rule(matches: &ArgMatches, cloud: &str) -> Result<(), Error> {
+fn build_under_rule(
+    matches: &ArgMatches,
+    cloud: &str,
+    out: crate::ui::Raw,
+) -> Result<crate::ui::Done, Error> {
     let commit = required(matches, "commit")?;
     let commit = ployz_core::authority::CommitSha::parse(&commit)
         .map_err(|_| Error::usage("--commit must be a full lowercase Git SHA"))?;
@@ -170,7 +174,7 @@ fn build_under_rule(matches: &ArgMatches, cloud: &str) -> Result<(), Error> {
     match built {
         Ok((pushed, token)) => {
             report(&pushed.platforms, Some(&token));
-            pushed.print(Some(&token))
+            pushed.print(Some(&token), out)
         }
         Err(error) => {
             report(&[], None);
@@ -318,7 +322,11 @@ struct Pushed {
 impl Pushed {
     /// The Cloud runner's fixed result line, on stdout in every mode. A rule build adds
     /// its image token, which names the image and the attest key its secrets opened with.
-    fn print(&self, image_token: Option<&ployz_core::GithubToken>) -> Result<(), Error> {
+    fn print(
+        &self,
+        image_token: Option<&ployz_core::GithubToken>,
+        out: crate::ui::Raw,
+    ) -> Result<crate::ui::Done, Error> {
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Line<'a> {
@@ -335,7 +343,7 @@ impl Pushed {
             image_token: image_token.map(ployz_core::GithubToken::as_str),
         };
         crate::ui::Json::stdout().write(&line, false)?;
-        Ok(())
+        Ok(out.end())
     }
 }
 
