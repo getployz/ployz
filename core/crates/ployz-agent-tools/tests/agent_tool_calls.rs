@@ -1823,6 +1823,7 @@ fn an_act_whose_proposal_was_already_decided_is_not_held() {
     .refused();
 
     assert_eq!(refusal.details["status"], "approved");
+    assert!(json!(refusal).get("retry").is_none(), "{refusal:?}");
 }
 
 #[test]

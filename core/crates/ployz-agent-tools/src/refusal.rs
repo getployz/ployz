@@ -269,6 +269,7 @@ impl Refusal {
     pub(crate) fn retries(&self) -> bool {
         !self.secret_sent
             && self.held_on().is_none()
+            && self.details.get("proposal_id").is_none()
             && self.code != RpcErrorCode::Ambiguous
             && self.details.get("settled") != Some(&Value::Bool(true))
     }
