@@ -9740,6 +9740,20 @@ fn a_plan_names_the_region_a_service_runs_in_once_it_leaves_its_counts_by_region
         [],
         "its counts kept it in the Environment's region"
     );
+
+    replicas(json!([{ "region": "fsn", "count": 2 }]));
+    deploy(4);
+    replicas(json!(2));
+    assert_eq!(
+        moves(),
+        [("web".to_owned(), syd())],
+        "its row kept it in fsn"
+    );
+
+    replicas(json!([{ "pool": "boat", "count": 2 }]));
+    deploy(5);
+    replicas(json!(2));
+    assert_eq!(moves(), [], "its row followed the Environment's region");
 }
 
 /// A region no Server is in and a Volume outside the region leave Services
