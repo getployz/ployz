@@ -155,9 +155,11 @@ pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>,
     for passkey in yours {
         ui::note(format_args!("  {}", passkey.described()));
     }
-    let trust = ui::agree("Trust them on the new Cluster too?", |_| {
-        unchosen(root, yours)
-    })?;
+    let trust = ui::agree(
+        "Trust them on the new Cluster too?",
+        |_| unchosen(root, yours),
+        "Nothing was enrolled.",
+    )?;
     Ok(if trust {
         yours.iter().map(|yours| yours.passkey.clone()).collect()
     } else {
@@ -399,11 +401,9 @@ pub(crate) fn nudge(root: &ArgMatches) {
         })
         .await
     });
-    let Ok(Some(account)) = looked else {
-        return;
-    };
     nudged.checked_at = now;
-    if account.entry_trusts_device == Some(true) {
+    let account = looked.ok().flatten();
+    if let Some(account) = account.filter(|account| account.entry_trusts_device == Some(true)) {
         for passkey in account
             .passkeys
             .iter()

@@ -153,7 +153,8 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const { organizationId } = yield* member(actor, organizationSlug);
   const rows = yield* ownPasskeys(actor.userId);
   const servers = rows.length === 0 ? [] : (yield* trustedPasskeys(organizationId)) ?? [];
-  const devices = [...new Set(servers.flatMap(({ keys }) => keys?.devices.map(deviceCode) ?? []))];
+  const answering = servers.flatMap(({ keys }) => keys === null ? [] : [keys.devices.map(deviceCode)]);
+  const devices = (answering[0] ?? []).filter((device) => answering.every((held) => held.includes(device)));
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   return {
     observed: servers.some((server) => server.passkeys !== null),
@@ -282,7 +283,7 @@ export const CliPasskeysInput = Schema.Struct({
 const rememberCallerDevice = Effect.fn("Passkeys.rememberCallerDevice")(function* (caller: Caller, device: string) {
   if (caller.credential.kind !== "session") return;
   const { drizzle } = yield* Database;
-  yield* drizzle.update(session).set({ deviceCode: device }).where(eq(session.id, caller.credential.id));
+  yield* drizzle.update(session).set({ deviceCode: device, updatedAt: new Date() }).where(eq(session.id, caller.credential.id));
 });
 
 export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, input: typeof CliPasskeysInput.Type) {
