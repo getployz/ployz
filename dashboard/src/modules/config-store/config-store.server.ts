@@ -17,6 +17,7 @@ import { githubMembers } from "#/modules/config-store/store-sources.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
+import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -277,6 +278,9 @@ const callStoreWith = <C extends StoreCall>(access: Access, actor: Actor, call: 
  */
 export const writeStoreAsMember = (actor: Actor, organizationSlug: string, command: ConfigCommand, shows: readonly ConfigQuery[] = []) => Effect.gen(function* () {
   const access = yield* requireAccess(actor, organizationSlug, writePermission(command), "store");
+  const who = { role: access.kind === "member" ? access.role : null, support: access.kind === "support" ? access.shows : null, credential: actor.credential, via: "dashboard" } as const;
+  const ruled = ruleRefusal(yield* changeDecision(access.organization.id, who, command));
+  if (ruled !== null) return { ok: false, refusal: ruled } satisfies StoreWriteResult;
   const result = yield* callStoreWith(access, actor, { operation: "write", command });
   if (!result.ok) return result satisfies StoreWriteResult;
   const keys = new Set(commandEnvironments(command).map(environmentKey));

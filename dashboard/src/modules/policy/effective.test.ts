@@ -8,8 +8,8 @@ const PRODUCTION = "00000000-0000-4000-8000-0000000000a1";
 const STAGING = "00000000-0000-4000-8000-0000000000a2";
 
 const person = (role: MemberRole, via: Who["via"] = "cli"): Who => ({ role, support: null, via, credential: { kind: "session", id: "session" } });
-const token = (grant: Parameters<typeof presetGrant>[0]): Who => ({ role: "owner", support: null, via: "cli", credential: { kind: "token", id: "t", grant: presetGrant(grant) } });
-const at = (environment: string, isProtected = false): Where => ({ lands: { environment }, protected: isProtected, approver: true });
+const token = (grant: Parameters<typeof presetGrant>[0]): Who => ({ role: "owner", support: null, via: "cli", credential: { kind: "token", id: "t", grant: presetGrant(grant), made: "cli" } });
+const at = (environment: string, isProtected = false): Where => ({ lands: { environment }, protected: isProtected, approver: true, rules: [] });
 
 describe("effective", () => {
   it("lets a Deploy token deploy only in its Environment, and refuses one that destroys something", () => {

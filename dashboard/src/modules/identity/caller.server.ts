@@ -126,7 +126,7 @@ const tokenCaller = Effect.fn("Identity.tokenCaller")(function* (secret: string)
   return {
     userId: row.userId,
     organization: { id: row.organizationId, slug: row.slug },
-    credential: { kind: "token", id: row.id, grant: { permissions: row.permissions, environment: row.environmentId } },
+    credential: { kind: "token", id: row.id, grant: { permissions: row.permissions, environment: row.environmentId }, made: row.kind },
     role: row.role,
     support: null,
     via: row.kind,

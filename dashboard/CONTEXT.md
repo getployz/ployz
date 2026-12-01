@@ -134,6 +134,10 @@ _Avoid_: device key, CLI capability
 Cloud's role after bootstrap is to host the Organization's Config Store and to observe, display, and request operations against the Organization Cluster. Cloud is not the source of runtime truth and must not be the only authority needed to recover the cluster.
 _Avoid_: Cloud control plane, cloud authority, hosted source of truth
 
+**Organization rule**:
+A permission rule an owner or admin sets for an Organization: allow, ask or deny, for one Config Store change (such as `deploy` or `remove`), in one Environment or all, for one kind of login (full, agent or ci) or all. `decide` weighs them after the built-in rules: deny beats ask beats allow, and an allow lifts only a built-in ask a person answers. An agent or a token never changes them. Every change shows in the Organization change log.
+_Avoid_: policy row, permission override
+
 **Organization change log**:
 Cloud's record of which rows of an Organization's organization-owned tables changed, written by database triggers and read by transaction horizon (xid) cursor. Open tabs follow it through one change stream per Organization and re-read only the changed rows; runtime sessions follow it to notice a removed pairing. It keeps 24 hours; a cursor older than the oldest retained change reads in full. It names changes, not their content, and is never a source of truth.
 _Avoid_: Event log, audit log, outbox, notification channel

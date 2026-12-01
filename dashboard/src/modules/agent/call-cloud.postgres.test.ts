@@ -637,7 +637,7 @@ describe("callCloud", () => {
           values (${ORGANIZATION}, 'shop-prod', ${ENVIRONMENT}), (${ORGANIZATION}, 'shop-staging', ${STAGING})`);
       }).pipe(Effect.provide(services), Effect.orDie);
       const [production, staging] = ["shop-prod", "shop-staging"];
-      const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant } });
+      const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant, made: "cli" } });
       const reader = token(presetGrant({ preset: "read" }));
       const deployer = token(presetGrant({ preset: "deploy", environmentId: STAGING }));
       const logs = (namespace: string): CloudQuery => ({ ...LOGS, namespace });
@@ -698,7 +698,7 @@ describe("callCloud", () => {
     Effect.gen(function* () {
       const services = yield* storeTestCloud();
       yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }) } };
+      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }), made: "cli" } };
       const to: ServerRef = { machine: MACHINE, name: "web-2" };
       const volume = (run: VolumeRun): Act => ({ attempt: "c".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run } });
       const lacking = (permission: string) =>

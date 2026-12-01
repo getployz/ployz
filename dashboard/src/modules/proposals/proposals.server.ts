@@ -22,6 +22,7 @@ import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
 import { refusal, refused, type StoreRefusal } from "#/lib/refusal";
 import { oauthCaller } from "#/modules/identity/caller.server";
+import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
@@ -145,6 +146,7 @@ export const createProposal = Effect.fn("Proposals.create")(function* (caller: A
     requestedByUserId: caller.userId,
     credentialKind: caller.credential.kind,
     credentialId: caller.credential.id,
+    via: caller.via,
     callerEnvironments: heldTo(caller),
   }).returning();
   if (row === undefined) return yield* Effect.die("an insert returned no row");
@@ -268,6 +270,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
       requestedByUserId: caller.userId,
       credentialKind: caller.credential.kind,
       credentialId: caller.credential.id,
+      via: caller.via,
       callerEnvironments: heldTo(caller),
       steps: [step],
       status: "presented",
@@ -434,12 +437,12 @@ const deniedDeploy = Effect.fn("Proposals.deniedDeploy")(function* (row: Proposa
 const liveCredential = Effect.fn("Proposals.liveCredential")(function* (row: ProposalRow, asker: string) {
   const { drizzle } = yield* Database;
   if (row.credentialKind === "token") {
-    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environmentId: organizationToken.environmentId })
+    const [token] = yield* drizzle.select({ permissions: organizationToken.permissions, environmentId: organizationToken.environmentId, kind: organizationToken.kind })
       .from(organizationToken)
       .innerJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
       .where(and(eq(organizationToken.id, row.credentialId), eq(organizationToken.organizationId, row.organizationId), eq(organizationToken.userId, asker), tokenRuns))
       .limit(1);
-    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environment: token.environmentId } } satisfies Credential;
+    return token === undefined ? null : { kind: "token", id: row.credentialId, grant: { permissions: token.permissions, environment: token.environmentId }, made: token.kind } satisfies Credential;
   }
   if (row.credentialKind === "oauth") {
     const [consent] = yield* drizzle.select({ clientId: oauthConsent.clientId }).from(oauthConsent)
@@ -459,12 +462,19 @@ const liveCredential = Effect.fn("Proposals.liveCredential")(function* (row: Pro
 const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, asker: string) {
   const credential = yield* liveCredential(row, asker);
   if (credential === null) return { refusal: "The sign-in or token that asked for it is gone." };
-  const access = yield* requireAccessById({ userId: asker, credential }, row.organizationId, "changes:deploy");
+  const access = yield* requireAccessById({ userId: asker, credential }, row.organizationId, "changes:deploy", "store");
   const beyond = beyondEnvironment(callerEnvironment({ credential }), row.environmentId === null ? "organization" : { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
   const caller = askerCaller(access, row.credentialId);
-  return { caller, gate: { permissions: access.permissions, environment: access.environment, protector: protector(caller) } satisfies AskerGate };
+  return { caller, credential, gate: { permissions: access.permissions, environment: access.environment, protector: protector(caller) } satisfies AskerGate };
 });
+
+/**
+ * Why an Organization rule refuses `command` by now to the asker as they asked, through the credential they asked
+ * with, or null: a person's yes answers an ask, never a deny.
+ */
+const ruledNow = (row: ProposalRow, now: { readonly caller: Caller; readonly credential: Credential }, command: ConfigCommand) =>
+  changeDecision(row.organizationId, { ...now.caller, credential: now.credential, via: row.via ?? "agent" }, command).pipe(Effect.map(ruleRefusal));
 
 /**
  * Admit a Deploy step's stored command as the asker, with what they hold now, through the credential they asked with,
@@ -476,6 +486,8 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { command, review } = step.deploy;
+  const ruled = yield* ruledNow(row, now, command);
+  if (ruled !== null) return { refusal: ruled.message };
   const result = yield* callStore(row.organizationId, asker, { operation: "write", command }, review === undefined ? { ...now.gate, approval: "required" } : { ...now.gate, approval: { approved: review.digest }, asks: "every_deploy" });
   return result.ok ? started : { refusal: result.refusal.message };
 });
@@ -490,6 +502,8 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
+  const ruled = "write" in call ? yield* ruledNow(row, now, call.write) : null;
+  if (ruled !== null) return { refusal: ruled.message };
   const key = stepKey(row, index);
   const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest)
     : "command" in call ? yield* runCommand(now.caller, call.command, call.input, { approved: digest, key })

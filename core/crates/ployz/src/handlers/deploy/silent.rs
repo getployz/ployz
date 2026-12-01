@@ -1,12 +1,13 @@
-//! A deploy signed with no person to ask: under a CI or agent key in `PLOYZ_KEY`, or
-//! with `--yes`. Cloud relays the plan, so a key that signs it unread would sign whatever
-//! Cloud planted. Instead the signer edits the last version a person approved of each
-//! Service `--image` names: it reads that version and the spec Cloud kept for it, checks
-//! the spec against the signed digest, changes only the image, and signs only when Cloud's
-//! plan comes to the same digest. Each Server then admits the edit only beside a version a
-//! person signed with the digest it names as its parent. Every other Service ships under
-//! the versions already kept for it, and signs nothing new, so the deploy refuses while
-//! anything else is staged.
+//! A deploy signed with no person to ask, under a CI or agent key in `PLOYZ_KEY`. Cloud
+//! relays the plan, so a key that signs it unread would sign whatever Cloud planted.
+//! Instead the signer edits the last version a person approved of each Service `--image`
+//! names: it reads that version and the spec Cloud kept for it, checks the spec against
+//! the signed digest, changes only the image, and signs only when Cloud's plan comes to
+//! the same digest. Each Server then admits the edit only beside a version a person
+//! signed with the digest it names as its parent. Every other Service ships under the
+//! versions already kept for it, and signs nothing new, so the deploy refuses while
+//! anything else is staged. A Device signs whole versions instead, as
+//! [`approve::sign`](super::approve::sign) says.
 
 use std::collections::BTreeMap;
 
@@ -107,14 +108,6 @@ pub(in crate::handlers) fn pinned(
         .collect()
 }
 
-/// Whether this deploy signs with no person to ask: the agent login, a key in `PLOYZ_KEY`, or `--yes`,
-/// which `PLOYZ_AUTO_CONFIRM` also answers, at a terminal or not.
-pub(in crate::handlers) fn silent(matches: &ArgMatches) -> bool {
-    crate::agent_login::acting()
-        || std::env::var_os(crate::env::KEY).is_some()
-        || super::approve::flag(matches, "yes")
-}
-
 /// The agent login's key when this process acts as the agent, else the CI key `PLOYZ_KEY`
 /// holds, or `None` when it is unset.
 ///
@@ -147,20 +140,19 @@ pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSign
     Ok(Some(DeviceSigning::from_seed(&seed)))
 }
 
-/// Refuse `--forget-older` before a silent deploy reads anything: only a person forgets.
+/// Refuse `--forget-older` before a CI or agent key reads anything: only a person forgets.
 ///
 /// # Errors
 /// Returns `confirmation_required` when `--forget-older` was given.
-pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches, again: Rerun) -> Result<(), Error> {
+pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Error> {
     if !super::approve::flag(matches, "forget-older") {
         return Ok(());
     }
     Err(Error::coded(
         RpcErrorCode::ConfirmationRequired,
-        "--forget-older needs a person's yes: --yes and CI or agent keys never forget. Run \
-         it without --yes on a Device, where you can answer y. Nothing signed or deployed.",
-    )
-    .hint(again.without("yes")))
+        "CI and agent keys can't use --forget-older. Run it on a Device. Nothing signed or \
+         deployed.",
+    ))
 }
 
 /// Check every Server can admit a CI or agent key's edit, as Cloud's list of them says.
@@ -346,7 +338,7 @@ pub(super) enum Refused {
 /// Refuse a deploy that ships any staged change beyond the images `edits` names, as
 /// `changes` lists them. A silent deploy signs only those images, so anything else staged,
 /// in any Service or node, would ship with no person approving it: `ployz set
-/// web.image=…` then `ployz deploy --yes`, or a staged command beside `--image api=…`.
+/// web.image=…` then a deploy with no `--image`, or a staged command beside `--image api=…`.
 /// Cloud can hide such a change, but never get it signed.
 ///
 /// # Errors
@@ -586,9 +578,9 @@ impl Refused {
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,
                     format!(
-                        "{node} has a staged change{at} that no person approved. --yes and CI \
-                         or agent keys ship only the images --image names. Deploy it without \
-                         --yes on a Device, where you can answer y. Nothing signed or deployed."
+                        "{node} has a staged change{at} that no person approved. CI and agent \
+                         keys ship only the images --image names. Deploy it on a Device. \
+                         Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),
                 )
@@ -600,8 +592,8 @@ impl Refused {
             } => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{service} has no version a person approved yet. Deploy it once without \
-                     --yes on a Device, where you can answer y. Nothing signed or deployed."
+                    "{service} has no version a person approved yet. Deploy it once on a \
+                     Device. Nothing signed or deployed."
                 ),
                 json!({ "service": service }),
             )
@@ -613,8 +605,8 @@ impl Refused {
                 RpcErrorCode::ConfirmationRequired,
                 format!(
                     "{service} runs a version no person approved, such as one built from \
-                     source. Switch it to an image and deploy it once without --yes on a \
-                     Device, where you can answer y. Nothing signed or deployed."
+                     source. Switch it to an image and deploy it once on a Device. Nothing \
+                     signed or deployed."
                 ),
                 json!({ "service": service }),
             )
@@ -633,8 +625,8 @@ impl Refused {
             Self::Mounts(service) => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "This deploy changes {service}'s volumes or mounts. Deploy it without --yes \
-                     on a Device, where you can answer y. Nothing signed or deployed."
+                    "This deploy changes {service}'s volumes or mounts. Deploy it on a \
+                     Device. Nothing signed or deployed."
                 ),
                 json!({ "service": service }),
             )
@@ -650,8 +642,8 @@ impl Refused {
             Self::Differs { service, field } => Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
                 format!(
-                    "{service} changes more than its image, at {field}. Deploy it without --yes \
-                     on a Device, where you can answer y. Nothing signed or deployed."
+                    "{service} changes more than its image, at {field}. Deploy it on a \
+                     Device. Nothing signed or deployed."
                 ),
                 json!({ "service": service, "field": field }),
             )

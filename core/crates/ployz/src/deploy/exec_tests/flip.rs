@@ -4196,8 +4196,8 @@ async fn a_removal_whose_owner_does_not_answer_names_the_copy_left_running() {
     assert!(client.moves().is_empty(), "{:?}", client.moves());
 }
 
-/// A sibling's failure aborts the run after `api` switched, so `api`'s old copy
-/// is never removed. `api` still reads as switched, not as not started (#3684).
+/// A sibling's failure aborts the run after `api` switched. `api` still reads as
+/// switched, not as not started (#3684), and its old copy is still removed.
 #[tokio::test(start_paused = true)]
 async fn a_service_that_switched_before_a_sibling_failed_reads_switched() {
     let machine = machine('1');
@@ -4223,6 +4223,8 @@ async fn a_service_that_switched_before_a_sibling_failed_reads_switched() {
             "start failed",
         ),
         ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+        observed(Call::Inspect(machine, container('e')), running()),
+        ok(Call::Remove(machine, container('e'))),
     ])
     .with_copy(&machine, &container('e'), CopyRotation::In);
     let api = ServiceName::parse("api").unwrap();
@@ -4277,8 +4279,8 @@ async fn a_service_that_switched_before_a_sibling_failed_reads_switched() {
     }
     assert_eq!(
         rows.last().map(|row| &row.status),
-        Some(&ployz_core::OperationStatus::Unexecuted),
-        "the abort left api's old copy unremoved"
+        Some(&ployz_core::OperationStatus::Completed),
+        "api serves its new copy, so web's failure still removes api's old one"
     );
     let recorded = ployz_core::config::project_runtime_outcome(
         plan.preview(),
