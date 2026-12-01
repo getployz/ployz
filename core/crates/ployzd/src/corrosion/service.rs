@@ -424,24 +424,45 @@ where
     R: Future<Output = Result<(), Error>>,
 {
     let kept_until = tokio::time::Instant::now() + KEPT_READY_TIMEOUT;
-    if kept && !wait_ready(&mut ready, &mut ensure, Some(kept_until)).await {
-        tracing::warn!("kept Corrosion container did not answer; replacing it");
-        replace.await?;
+    if kept {
+        match wait_ready(&mut ready, &mut ensure, Some(kept_until)).await {
+            Waited::Answered => return Ok(()),
+            // Slow, as a large replay on a slow disk is: replacing it would only restart
+            // the replay.
+            Waited::Silent { stayed_up: true } => {
+                tracing::warn!("kept Corrosion is running but not answering yet; waiting for it");
+            }
+            Waited::Silent { stayed_up: false } => {
+                tracing::warn!("kept Corrosion did not stay running or answer; replacing it");
+                replace.await?;
+            }
+        }
     }
     wait_ready(ready, ensure, None).await;
     Ok(())
 }
 
-/// Polls until Corrosion answers, or returns false once `until` passes. The keeper only
-/// starts once it answers, so until then this ensures the container every [`KEEP_EVERY`]
-/// itself: one stopped through Docker would otherwise hold the daemon until
-/// [`START_TIMEOUT`] (#3706). `until` is checked between steps, never cancelling an
-/// ensure, so a slow Docker can't cost a kept Corrosion its last probe.
+/// How a wait on Corrosion's readiness ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Waited {
+    Answered,
+    /// The wait's end passed first. `stayed_up` says every ensure found the container
+    /// running, so the process was alive throughout.
+    Silent {
+        stayed_up: bool,
+    },
+}
+
+/// Polls until Corrosion answers, or until `until` passes. The keeper only starts once it
+/// answers, so until then this ensures the container every [`KEEP_EVERY`] itself: one
+/// stopped through Docker would otherwise hold the daemon until [`START_TIMEOUT`]
+/// (#3706). `until` is checked between steps, never cancelling an ensure, so a slow
+/// Docker can't cost a kept Corrosion its last probe.
 async fn wait_ready<F, Fut, E, EFut>(
     mut ready: F,
     mut ensure: E,
     until: Option<tokio::time::Instant>,
-) -> bool
+) -> Waited
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -449,16 +470,19 @@ where
     EFut: Future<Output = Result<Ensure, Error>>,
 {
     let mut failing = false;
+    let mut stayed_up = true;
     let mut next_ensure = tokio::time::Instant::now() + KEEP_EVERY;
     loop {
         if ready().await {
-            return true;
+            return Waited::Answered;
         }
         if until.is_some_and(|until| tokio::time::Instant::now() >= until) {
-            return false;
+            return Waited::Silent { stayed_up };
         }
         if tokio::time::Instant::now() >= next_ensure {
-            report(ensure().await, &mut failing, KEEP_EVERY);
+            let ensured = ensure().await;
+            stayed_up &= matches!(ensured, Ok(Ensure::Keep));
+            report(ensured, &mut failing, KEEP_EVERY);
             next_ensure = tokio::time::Instant::now() + KEEP_EVERY;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -692,7 +716,11 @@ mod tests {
         );
     }
 
-    async fn start_with(kept: bool, ready_after: Option<Duration>) -> (bool, Duration) {
+    async fn start_with(
+        kept: bool,
+        ready_after: Option<Duration>,
+        ensured: Ensure,
+    ) -> (bool, Duration) {
         let started = Instant::now();
         let replaced = std::cell::Cell::new(false);
         bounded_start(wait_ready_or_replace(
@@ -702,7 +730,7 @@ mod tests {
                     replaced.get() || ready_after.is_some_and(|after| started.elapsed() >= after);
                 async move { ready }
             },
-            || async { Ok(Ensure::Keep) },
+            || async move { Ok(ensured) },
             async {
                 replaced.set(true);
                 Ok(())
@@ -714,8 +742,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn kept_corrosion_that_never_answers_is_replaced() {
-        let (replaced, elapsed) = start_with(true, None).await;
+    async fn kept_corrosion_that_keeps_dying_and_never_answers_is_replaced() {
+        let (replaced, elapsed) = start_with(true, None, Ensure::Start).await;
         assert!(replaced);
         assert!(
             elapsed >= KEPT_READY_TIMEOUT && elapsed < KEPT_READY_TIMEOUT + KEEP_EVERY,
@@ -724,13 +752,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn kept_corrosion_that_stays_running_is_waited_for_not_replaced() {
+        let answers_at = KEPT_READY_TIMEOUT * 3;
+        let (replaced, elapsed) = start_with(true, Some(answers_at), Ensure::Keep).await;
+        assert!(!replaced);
+        assert!(elapsed >= answers_at, "{elapsed:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn answering_kept_corrosion_is_not_replaced() {
-        assert!(!start_with(true, Some(Duration::from_secs(5))).await.0);
+        assert!(
+            !start_with(true, Some(Duration::from_secs(5)), Ensure::Keep)
+                .await
+                .0
+        );
     }
 
     #[tokio::test(start_paused = true)]
     async fn new_corrosion_gets_the_full_wait_without_replacement() {
-        let (replaced, elapsed) = start_with(false, Some(Duration::from_secs(120))).await;
+        let (replaced, elapsed) =
+            start_with(false, Some(Duration::from_secs(120)), Ensure::Keep).await;
         assert!(!replaced);
         assert!(elapsed >= Duration::from_secs(120), "{elapsed:?}");
     }

@@ -21,11 +21,13 @@ use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailu
 pub(in crate::deploy) const RESTART_WAIT: Duration = Duration::from_secs(60);
 pub(in crate::deploy) const RESTART_POLL: Duration = Duration::from_millis(250);
 
-// Wait out a target daemon restart on the same Machine. A new Container's
-// creation key makes a resent Running find the Container the lost reply made.
-// An entry daemon restart closes the session every call goes out on, so the
-// same connection is dialed again. Do not walk to another connection; that is
-// a different command-entry problem.
+// Wait out a target daemon restart on the same Machine: a send that never reached it,
+// lost its reply or met a closed session. A call that ran out its own deadline met a slow
+// Machine instead, and is not sent again. A new Container's creation key makes a
+// resent Running find the Container the lost reply made. An entry daemon restart
+// closes the session every call goes out on, so the same connection is dialed
+// again. Do not walk to another connection; that is a different command-entry
+// problem.
 pub(crate) struct RestartTolerant<'a, C> {
     inner: &'a C,
     cancellation: &'a CancellationToken,
@@ -226,6 +228,9 @@ where
         if error.never_reached() && error.code == RpcErrorCode::Unauthenticated {
             return Err(still_lost(error, lost.as_ref().or(silent.as_ref())));
         }
+        // A call that outlived its own deadline reached a Machine that is alive but slow, not
+        // one restarting: a resend only queues behind it, so the caller hears at once.
+        let timed_out = error.timed_out();
         let closed = crate::connect::on_closed_session(&error);
         // A send that never reached the Machine, or met a closed session, says nothing of
         // it, so it is never kept.
@@ -249,6 +254,7 @@ where
         let retry = if unreached { &error } else { &reported }.code.retry();
         let error = reported;
         let again = retry != Retry::Never
+            && !timed_out
             && Instant::now() < deadline
             && !cancellation.is_cancelled()
             // Nothing sent on a closed session reaches a daemon again.

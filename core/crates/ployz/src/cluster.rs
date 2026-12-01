@@ -1307,7 +1307,11 @@ pub(crate) fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcErr
     }
     // Named in the details too, as a lost reply is, so a refusal after it can still say
     // which Machine may have done the call.
+    let timed_out = error.timed_out();
     let mut silent = unanswered_by(machine_id, rpc_error(error));
+    if timed_out {
+        silent = silent.timed_out_call();
+    }
     if let serde_json::Value::Object(details) = &mut silent.details {
         details.insert("machine_id".into(), machine_id.to_string().into());
     }
@@ -1997,12 +2001,13 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     if !error.target_unanswered() {
         return rpc_error(error);
     }
-    let unreached = error.target_unreached();
+    let (unreached, timed_out) = (error.target_unreached(), error.timed_out());
     let error = rpc_error(error);
     let kept = RpcError::unanswered_target(error.code, error.message).with_causes(error.cause);
-    match unreached {
-        true => kept.undialed_target(),
-        false => kept,
+    match (unreached, timed_out) {
+        (true, _) => kept.undialed_target(),
+        (false, true) => kept.timed_out_call(),
+        (false, false) => kept,
     }
 }
 

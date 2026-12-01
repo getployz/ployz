@@ -48,6 +48,38 @@ async fn a_machine_that_answered_then_went_silent_keeps_its_answer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_call_that_ran_out_its_deadline_on_a_slow_machine_is_not_resent() {
+    let machine = machine('1');
+    let timed_out = crate::cluster::answered_by(
+        &machine,
+        crate::connect::ConnectError::Rpc(crate::connect::TransportError::budget_expired(
+            "target Machine RPC timed out",
+        )),
+    );
+    let read = crate::connect::rpc_error(crate::connect::ConnectError::Rpc(
+        crate::connect::TransportError::budget_expired("target Machine RPC timed out"),
+    ));
+    for error in [timed_out, read] {
+        let attempts = std::cell::Cell::new(0);
+        let started = tokio::time::Instant::now();
+        let reported = wait_out_restart(
+            &CancellationToken::new(),
+            || {
+                attempts.set(attempts.get() + 1);
+                let error = error.clone();
+                async move { Err::<(), _>(error) }
+            },
+            no_redial,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.get(), 1, "{error:?}");
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+        assert_eq!(reported, error);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_call_on_a_closed_session_is_not_resent() {
     let attempts = std::cell::Cell::new(0);
     let error = wait_out_restart(
@@ -448,8 +480,8 @@ async fn a_refusal_after_a_silence_still_says_the_create_may_have_happened() {
     let machine = machine('1');
     let silent = crate::cluster::answered_by(
         &machine,
-        crate::connect::ConnectError::Rpc(crate::connect::TransportError::budget_expired(
-            "target Machine RPC timed out",
+        crate::connect::ConnectError::from(ployz_core::rpc::target_unanswered_status(
+            &std::io::Error::other("connection reset"),
         )),
     );
     assert!(silent.target_unanswered(), "{silent:?}");
