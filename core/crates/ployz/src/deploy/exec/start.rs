@@ -101,11 +101,6 @@ pub(super) async fn discard_new<C: MachineOperations>(
     }
 }
 
-/// Remove a copy an ended run left Pending. The owner refuses Gone on a copy that is
-/// In or Held, which the run's runner may have made it after losing its claim: that
-/// copy serves, so it waits in [`LateStrays`] for this Deploy's Outcome, which takes it
-/// out once the new copies serve. One that stays for any other reason is named, and
-/// the Deploy goes on without it.
 pub(super) async fn remove_stray<C: MachineOperations>(
     client: &C,
     progress: &Progress,
@@ -166,9 +161,6 @@ pub(super) async fn remove_stray<C: MachineOperations>(
 
 const LATE_STRAY: &str = "it came into routing after this deploy planned";
 
-/// Copies an ended run brought In after this Deploy planned to remove them. They serve
-/// beside the new copies until the Deploy succeeds and its switch is recorded, then go
-/// out like any old copy.
 #[derive(Default)]
 pub(super) struct LateStrays(std::sync::Mutex<Vec<cleanup::Copy>>);
 
@@ -177,8 +169,6 @@ impl LateStrays {
         self.0.lock().expect("late strays lock").push(copy);
     }
 
-    /// Name each copy, left serving because the Deploy did not succeed or its switch
-    /// was not recorded.
     pub(super) fn abandon(&self, progress: &Progress, shared: &Shared<'_>) {
         for copy in std::mem::take(&mut *self.0.lock().expect("late strays lock")) {
             shared.report.name_left(
@@ -191,8 +181,6 @@ impl LateStrays {
         }
     }
 
-    /// Take each copy out and remove it once another In copy of its Service serves
-    /// through every proxy, as a rollout removal does. One that stays is named.
     pub(super) async fn retire<C: MachineOperations>(
         &self,
         client: &C,
