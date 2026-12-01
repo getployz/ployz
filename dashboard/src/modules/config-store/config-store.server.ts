@@ -245,21 +245,18 @@ export const callStore = <C extends StoreCall>(
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);
-    // The protection sent is read inside the fence with the write, so no protection change lands between them. A new
-    // Project's Default Environment starts Protected: a first creation holds the fence alone, and its rule commits before
-    // the Store's write, so no write ever sees the Project without it. A refusal drops the rule only if this call made it.
-    const outside = yield* Database;
-    const commit = (command: ConfigCommand) => Effect.gen(function* () {
-      const rule = command.command === "create_project" && !(yield* projectExists(command.id))
-        ? yield* protectAs(organizationId, userId, command.default_environment).pipe(Effect.orDie, Effect.provideService(Database, outside))
-        : null;
+    // A new Project's Default Environment starts Protected: its rule commits before the Project can, and goes again only
+    // when the Store surely refused the create and the rule is this call's own. A replay finds the Project and adds none.
+    const command = call.command;
+    const rule = command.command === "create_project" && !(yield* projectExists(command.id))
+      ? yield* protectAs(organizationId, userId, command.default_environment).pipe(Effect.orDie)
+      : null;
+    // The protection sent is read inside the fence with the write, so no protection change lands between them.
+    const written = yield* writeAdmitted(organizationId, call.command, (command) => fenced(organizationId, true, Effect.gen(function* () {
       const protecting = yield* protection;
-      return yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal)).pipe(
-        Effect.tapError(() => rule?.inserted === true ? dropProtection(organizationId, rule.id).pipe(Effect.provideService(Database, outside)) : Effect.void),
-      );
-    });
-    const written = yield* writeAdmitted(organizationId, call.command, (command) =>
-      fenced(organizationId, command.command !== "create_project", commit(command)));
+      return yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal));
+    }))).pipe(Effect.tapError((error) =>
+      rule?.inserted === true && error._tag === "StoreRefused" && error.refusal.code !== "unavailable" ? dropProtection(organizationId, rule.id) : Effect.void));
     // The write committed: nothing after it may answer as its refusal. What failed is logged; sweeps redo it.
     yield* afterWrite(organizationId, call.command, written).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Cloud's follow-up to a committed Store write failed.", cause)),
