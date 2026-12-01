@@ -67,8 +67,22 @@ pub(crate) fn retirements(
     saved: &SavedEnvironmentIntent,
     removed: &BTreeSet<ServiceLineageId>,
 ) -> Result<Vec<Retire>, RpcError> {
-    let applied = applied_state(tx, environment, saved)?;
+    if removed.is_empty() {
+        return Ok(Vec::new());
+    }
     let history = Ran::history(tx, environment)?;
+    retired(tx, environment, saved, removed, &history)
+}
+
+/// [`retirements`], weighed against `history`, the Environment's [`Ran::history`].
+fn retired(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    saved: &SavedEnvironmentIntent,
+    removed: &BTreeSet<ServiceLineageId>,
+    history: &[Ran],
+) -> Result<Vec<Retire>, RpcError> {
+    let applied = applied_state(tx, environment, saved)?;
     let gone = |id: &str| removed.iter().any(|removed| removed.as_str() == id);
     let kept: BTreeSet<&ServiceName> = saved
         .services
@@ -85,7 +99,7 @@ pub(crate) fn retirements(
         {
             continue;
         }
-        let (name, runtimes) = ran_as(&history, &applied, id)?;
+        let (name, runtimes) = ran_as(history, &applied, id)?;
         let runtimes = ServiceRemovals::from_names(
             runtimes.iter().filter(|name| !kept.contains(name)).cloned(),
         );
@@ -204,9 +218,9 @@ fn renamed(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     saved: &SavedEnvironmentIntent,
+    history: &[Ran],
 ) -> Result<Vec<Retire>, RpcError> {
     let applied = applied_state(tx, environment, saved)?;
-    let history = Ran::history(tx, environment)?;
     let runs: BTreeSet<&ServiceName> = saved
         .services
         .iter()
@@ -215,7 +229,7 @@ fn renamed(
     let mut retire = Vec::new();
     for service in &saved.services {
         let id = parse_stored(&service.id)?;
-        let (_, runtimes) = ran_as(&history, &applied, &id)?;
+        let (_, runtimes) = ran_as(history, &applied, &id)?;
         let runtimes = ServiceRemovals::from_names(
             runtimes.iter().filter(|name| !runs.contains(name)).cloned(),
         );
@@ -269,8 +283,9 @@ pub(crate) fn dropped(
             }
         }
     }
-    let mut retire = retirements(tx, environment, saved, &removed)?;
-    retire.extend(renamed(tx, environment, saved)?);
+    let history = Ran::history(tx, environment)?;
+    let mut retire = retired(tx, environment, saved, &removed, &history)?;
+    retire.extend(renamed(tx, environment, saved, &history)?);
     Ok(retire)
 }
 
