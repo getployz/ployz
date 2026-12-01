@@ -184,8 +184,8 @@ pub struct RegisterRequest {
 }
 
 /// How long `ployz server add` keeps approving the join it started. The admitting Machine
-/// counts it from its draft, and the CLI from Cloud's answer that the join waits, which
-/// comes later, so the Machine's window ends no later than the CLI gives up.
+/// counts it from its draft and the CLI from the refusal that follows, so the Machine's
+/// window ends no later than the CLI gives up.
 pub const ADDING_CLI_APPROVAL_MILLIS: u64 = 2 * 60 * 1000;
 
 /// Read the join requests waiting for a Device's approval on this Machine.

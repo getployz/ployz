@@ -154,6 +154,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                         return Err(Error::from(error)
                             .hint(Hint::Next(format!("ployz device approve --join {code}"))));
                     }
+                    assignment.request.adding_cli_approves = false;
                     crate::enrollment::publish_enrollment(&mut entry, &assignment).await?
                 }
                 result => result?,
