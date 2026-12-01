@@ -1,8 +1,6 @@
 //! Register: admit a joiner, assign its subnet, and publish it to the Cluster.
 
 use ployz_core::authority::MismatchField;
-use std::collections::BTreeMap;
-
 use ployz_core::{Machine, RegisterRequest, Registered};
 
 use crate::{
@@ -127,18 +125,18 @@ impl LocalMachine {
                 )?),
                 None => None,
             };
-        let registration = registered(
-            assignment.machine,
-            snapshot.machines,
-            snapshot.target_versions,
+        let registration = consumption::StoredRegistration {
+            assigned_machine: assignment.machine,
+            target_versions: snapshot.target_versions,
             sealing_key,
-            self.record().devices().collect(),
-            self.record()
+            devices: self.record().devices().collect(),
+            grants: self
+                .record()
                 .grants()
                 .iter()
                 .map(|held| held.grant.clone())
                 .collect(),
-        );
+        };
         self.consume_join(
             fresh,
             consumption::JoinResult {
@@ -147,7 +145,7 @@ impl LocalMachine {
                 sealed_trust: seals_trust,
             },
         )?;
-        Ok(registration)
+        Ok(registration.with_peers_except_joiner(snapshot.machines))
     }
 
     /// The capsule for a joiner: the Sealing Key and `approval`, then this Machine's floors
@@ -170,15 +168,6 @@ impl LocalMachine {
         Ok(key.seal_join(recipient, approval, floors.as_ref(), trust.as_ref())?)
     }
 
-    /// Answer a Register for a join this Machine already answered. A confirmation of the
-    /// capsule publishes the joiner's row, and the answer then carries this Machine's
-    /// restrictions as they stand now, read after the row went out, so a removal either
-    /// lands before them or finds the joiner listed. A stored answer from before
-    /// `join-trust.v1` is sealed again with current trust for a joiner that now claims it and
-    /// has not confirmed, so a refused legacy capsule never blocks the join for good. For a
-    /// joiner that claims `join.peers.v1` the answer lists the Members this Machine sees now,
-    /// `members`, so one that can't catch up through the peers it had learns the ones that
-    /// joined since. An older joiner replays its Enroll only on the answer it first took.
     async fn replay_join(
         &self,
         stored: consumption::JoinResult,
@@ -191,20 +180,13 @@ impl LocalMachine {
             return Err(Error::JoinConsumed(request.machine_id));
         };
         let mut registration = registration.as_ref().clone();
-        if claims(request, ployz_core::JOIN_PEERS_CAPABILITY) {
-            let joiner = registration.assigned_machine.id;
-            registration.visible_peers = members
-                .into_iter()
-                .filter(|machine| machine.id != joiner)
-                .collect();
-        }
         let Some(confirmation) = &request.join_confirmation else {
             if stored.sealed_trust || !claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
-                return Ok(registration);
+                return Ok(registration.with_peers_except_joiner(members));
             }
             let Some(key) = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?
             else {
-                return Ok(registration);
+                return Ok(registration.with_peers_except_joiner(members));
             };
             registration.sealing_key = Some(self.seal_capsule(
                 &key,
@@ -218,8 +200,9 @@ impl LocalMachine {
                     reply: consumption::JoinReply::Register(Box::new(registration.clone())),
                     sealed_trust: true,
                 })?;
-            return Ok(registration);
+            return Ok(registration.with_peers_except_joiner(members));
         };
+        let mut registration = registration.with_peers_except_joiner(members);
         let key = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?;
         let confirmed = key
             .as_ref()
@@ -322,28 +305,5 @@ fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
         removed_keys: record.removed_keys().to_vec(),
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
-    }
-}
-
-fn registered(
-    assigned_machine: Machine,
-    machines: Vec<Machine>,
-    target_versions: BTreeMap<String, i64>,
-    sealing_key: Option<ployz_core::SealedSealingKey>,
-    devices: Vec<ployz_core::DeviceKey>,
-    grants: Vec<ployz_core::authority::Grant>,
-) -> Registered {
-    let assigned_id = assigned_machine.id;
-    Registered {
-        assigned_machine,
-        visible_peers: machines
-            .into_iter()
-            .filter(|machine| machine.id != assigned_id)
-            .collect(),
-        target_versions,
-        sealing_key,
-        devices,
-        grants,
-        restrictions: None,
     }
 }
