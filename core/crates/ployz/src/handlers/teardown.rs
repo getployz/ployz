@@ -116,7 +116,8 @@ pub(super) fn remove(
     (project, environment): (&ProjectName, Option<&EnvironmentName>),
     shown: Option<&Shown>,
     mut events: Option<std::io::BufWriter<std::fs::File>>,
-) -> Result<Option<Removed>, Error> {
+    out: crate::ui::Follow,
+) -> Result<(Removed, crate::ui::Answer), Error> {
     deploy::refuse_local_detach(matches, store)?;
     let again = store.again();
     let members = members(store, project, environment)?;
@@ -153,7 +154,7 @@ pub(super) fn remove(
     let result = (|| {
         let (id, left, waiting_on) = match removal {
             Removal::Removed { residuals } => {
-                return Ok(Some((Removal::Removed { residuals }, Vec::new())));
+                return Ok((Removal::Removed { residuals }, Vec::new()));
             }
             Removal::Removing {
                 id,
@@ -165,7 +166,7 @@ pub(super) fn remove(
         // it, so the finished mark says what was left on old servers.
         let removed = |ran: &mut Vec<DeploymentSummary>| {
             let residuals = store.read(&RemovedQuery { id: id.clone() })?.residuals;
-            Ok::<_, Error>(Some((Removal::Removed { residuals }, std::mem::take(ran))))
+            Ok::<_, Error>((Removal::Removed { residuals }, std::mem::take(ran)))
         };
         let mut admitted: Vec<DeploymentSummary> = left
             .iter()
@@ -180,14 +181,7 @@ pub(super) fn remove(
                     .map(std::io::BufWriter::new);
                 let deploy::Shipped {
                     view, ran: outcome, ..
-                } = match deploy::execute(
-                    matches,
-                    store,
-                    &deployment,
-                    None,
-                    writer,
-                    &crate::ui::Follow::unmigrated(),
-                ) {
+                } = match deploy::execute(matches, store, &deployment, None, writer, &out) {
                     Err(error) if swept(&error, || gone(store, project, environment)) => {
                         return removed(&mut ran);
                     }
@@ -200,26 +194,26 @@ pub(super) fn remove(
                         ran: outcome,
                         again: again.clone(),
                     });
-                    return Ok(Some((
+                    return Ok((
                         Removal::Removing {
                             id,
                             left: applied(left, &ran),
                             waiting_on,
                         },
                         std::mem::take(&mut ran),
-                    )));
+                    ));
                 }
             }
             if store.local().is_none() {
                 if matches.get_flag("detach") {
-                    return Ok(Some((
+                    return Ok((
                         Removal::Removing {
                             id,
                             left,
                             waiting_on,
                         },
                         std::mem::take(&mut ran),
-                    )));
+                    ));
                 }
                 // The review is the only word on `waiting_on`, and it skips an
                 // Environment once its removal applied, so it stays the freshest.
@@ -230,14 +224,14 @@ pub(super) fn remove(
                     swept_by_cloud(store, project, environment)?;
                 } else if !gone(store, project, environment)? {
                     let left = applied(left, &ran);
-                    return Ok(Some((
+                    return Ok((
                         Removal::Removing {
                             id,
                             left,
                             waiting_on,
                         },
                         std::mem::take(&mut ran),
-                    )));
+                    ));
                 }
                 return removed(&mut ran);
             }
@@ -251,13 +245,15 @@ pub(super) fn remove(
         }
     })();
     match result {
-        Ok(Some((removal, ran))) => Ok(Some(Removed {
-            removal,
-            effects,
-            ran,
-            stopped,
-        })),
-        Ok(None) => Ok(None),
+        Ok((removal, ran)) => Ok((
+            Removed {
+                removal,
+                effects,
+                ran,
+                stopped,
+            },
+            out.answer(),
+        )),
         Err(error) if !ran.is_empty() => {
             for deployment in &ran {
                 crate::ui::stream(format_args!("Deployment {} applied", deployment.label()));
@@ -266,7 +262,7 @@ pub(super) fn remove(
             if let (false, Some(object)) = (effects.is_empty(), committed.as_object_mut()) {
                 object.insert("effects".to_owned(), json!(effects));
             }
-            crate::ui::emit_committed(committed, Err(error)).map(|()| None)
+            Err(out.answer().failed_after(committed, error))
         }
         Err(error) => Err(bound_to(error, &effects)),
     }

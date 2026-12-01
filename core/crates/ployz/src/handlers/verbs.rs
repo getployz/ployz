@@ -125,6 +125,18 @@ impl Verb {
         Self::new(path, Surface::Local, approval, command, run)
     }
 
+    const fn local_as(
+        path: &'static str,
+        approval: Approval,
+        command: fn(Command) -> Command,
+        run: Run,
+    ) -> Self {
+        Self {
+            run,
+            ..Self::local(path, approval, command, |_| Ok(()))
+        }
+    }
+
     const fn internal(
         path: &'static str,
         approval: Approval,
@@ -205,11 +217,11 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
-pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
+pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud_as(
     "approval wait",
     Never,
     deploy::approval_wait_command,
-    deploy::approval_wait,
+    Run::Events(deploy::approval_wait),
 )
 .docs("cli/overview.md");
 pub(crate) const BUILD: Verb =
@@ -328,22 +340,22 @@ pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud(
 .needs(Permission::ChangesDeploy);
 pub(crate) const DEPLOYMENT_LS: Verb =
     Verb::cloud("deployment ls", Never, deploy::ls_command, deploy::ls).docs("cli/overview.md");
-pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud(
+pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud_as(
     "deployment redeploy",
     Depends,
     deploy::redeploy_command,
-    deploy::redeploy,
+    Run::Events(deploy::redeploy),
 )
 .docs("cli/overview.md")
 .needs(Permission::ChangesDeploy);
 pub(crate) const DEPLOYMENT_SHOW: Verb =
     Verb::cloud("deployment show", Never, deploy::show_command, deploy::show)
         .docs("troubleshooting/deployments.md");
-pub(crate) const DEPLOYMENT_START: Verb = Verb::cloud(
+pub(crate) const DEPLOYMENT_START: Verb = Verb::cloud_as(
     "deployment start",
     Never,
     deploy::start_command,
-    deploy::start,
+    Run::Events(deploy::start),
 )
 .needs(Permission::ChangesDeploy);
 pub(crate) const DEVICE_APPROVE: Verb = Verb::local(
@@ -368,9 +380,13 @@ pub(crate) const KEY_LS: Verb =
     Verb::local("key ls", Never, key::list_command, key::list).docs("servers/manage-servers.md");
 pub(crate) const KEY_RM: Verb = Verb::local("key rm", Always, key::remove_command, key::remove)
     .docs("servers/manage-servers.md");
-pub(crate) const KEY_ROTATE: Verb =
-    Verb::local("key rotate", Always, key::rotate_command, key::rotate)
-        .docs("servers/manage-servers.md");
+pub(crate) const KEY_ROTATE: Verb = Verb::local_as(
+    "key rotate",
+    Always,
+    key::rotate_command,
+    Run::Events(key::rotate),
+)
+.docs("servers/manage-servers.md");
 pub(crate) const KEY_SCOPE: Verb = Verb::local("key scope", Always, key::scope_command, key::scope)
     .docs("servers/manage-servers.md");
 pub(crate) const DIFF: Verb =
@@ -408,14 +424,15 @@ pub(crate) const ENV_PROTECT: Verb =
         .needs(Permission::EnvironmentsProtect);
 pub(crate) const ENV_REGION: Verb =
     Verb::cloud("env region", Never, env::region_command, env::region).docs("services/regions.md");
-pub(crate) const ENV_RM: Verb = Verb::cloud("env rm", Always, env::rm_command, env::rm)
-    .docs("cli/overview.md")
-    .needs(Permission::EnvironmentDelete);
-pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
+pub(crate) const ENV_RM: Verb =
+    Verb::cloud_as("env rm", Always, env::rm_command, Run::Events(env::rm))
+        .docs("cli/overview.md")
+        .needs(Permission::EnvironmentDelete);
+pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud_as(
     "env shutdown",
     Always,
     env::shutdown_command,
-    env::pr::shutdown,
+    Run::Events(env::pr::shutdown),
 )
 .docs("account/organizations.md");
 pub(crate) const ENV_SYNC: Verb =
@@ -623,10 +640,14 @@ pub(crate) const PROJECT_RENAME: Verb = Verb::cloud(
     project::rename,
 )
 .needs(Permission::ProjectEdit);
-pub(crate) const PROJECT_RM: Verb =
-    Verb::cloud("project rm", Always, project::rm_command, project::rm)
-        .docs("cli/overview.md")
-        .needs(Permission::ProjectDelete);
+pub(crate) const PROJECT_RM: Verb = Verb::cloud_as(
+    "project rm",
+    Always,
+    project::rm_command,
+    Run::Events(project::rm),
+)
+.docs("cli/overview.md")
+.needs(Permission::ProjectDelete);
 pub(crate) const PS: Verb = Verb::cloud("ps", Never, operator::ps_command, service::processes)
     .docs("troubleshooting/deployments.md");
 pub(crate) const RECOVER: Verb = Verb::local(
@@ -812,7 +833,8 @@ pub(crate) const STATUS: Verb = Verb::cloud(
 .docs("cli/overview.md");
 pub(crate) const UNSET: Verb =
     Verb::cloud("unset", Never, config::unset_command, config::unset).docs("services/variables.md");
-pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, up::up).docs("cli/overview.md");
+pub(crate) const UP: Verb =
+    Verb::cloud_as("up", Depends, up::command, Run::Events(up::up)).docs("cli/overview.md");
 pub(crate) const VOLUME_ADD: Verb =
     Verb::cloud("volume add", Never, volume::add_command, volume::add);
 pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
