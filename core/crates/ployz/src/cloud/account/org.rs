@@ -33,10 +33,21 @@ pub(crate) async fn organizations(
     Ok(listed(credential).await?.organizations)
 }
 
-/// `GET organizations`: the Organizations.
+/// `GET organizations`: the Organizations, and how Cloud hears the caller.
 #[derive(Deserialize)]
 pub(super) struct Listed {
     pub(super) organizations: Vec<OrganizationEntry>,
+    #[serde(default)]
+    via: Option<String>,
+}
+
+/// Whether Cloud hears `credential` as an agent, as it hears an Agent sandbox's key.
+///
+/// # Errors
+///
+/// Returns a Cloud failure.
+pub(crate) async fn heard_as_agent(credential: &Credential) -> Result<bool, LoginError> {
+    Ok(listed(credential).await?.via.as_deref() == Some("agent"))
 }
 
 pub(super) async fn listed(credential: &Credential) -> Result<Listed, LoginError> {

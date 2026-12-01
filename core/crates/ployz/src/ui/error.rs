@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_command_hint_without_an_invisible_character_prints_as_built() {
         let hints = [
-            "unset PLOYZ_TOKEN && ployz login",
+            "unset PLOYZ_KEY && ployz login",
             "ployz config put app 'a b.txt' --from \"./x y\"",
             "ployz  env sync --undo $'a\\xe2\\x80\\xaeb'",
             "ployz logs web",

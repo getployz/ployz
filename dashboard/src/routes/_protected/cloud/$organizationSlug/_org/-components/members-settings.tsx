@@ -104,8 +104,8 @@ export function MembersSettings({ organizationSlug }: { organizationSlug: string
             <AlertDialogTitle>{confirming?.kind === "remove" ? `Remove ${confirming.name}?` : `Leave ${organizationName}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {confirming?.kind === "remove"
-                ? "They lose dashboard access, their organization tokens stop working, and their devices lose access to its servers."
-                : "You lose dashboard access, your organization tokens stop working, and your devices lose access to its servers. Someone must invite you to come back."}
+                ? "They lose dashboard access, their CI keys stop working, and their devices lose access to its servers."
+                : "You lose dashboard access, your CI keys stop working, and your devices lose access to its servers. Someone must invite you to come back."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {confirming?.kind === "leave" && leave.error ? (

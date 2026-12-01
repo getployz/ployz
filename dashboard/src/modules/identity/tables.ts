@@ -125,8 +125,8 @@ export const deviceCode = pgTable(
 );
 
 /**
- * Organization Tokens: `PLOYZ_TOKEN` credentials, each bound to one Organization and acting as the member who made it.
- * Only the SHA-256 of the secret is kept; the secret is shown once, when the token is made.
+ * Organization Tokens: Cloud tokens, each bound to one Organization and acting as the member who made it: a CI key's or an agent login's.
+ * Only the SHA-256 of the secret is kept. An agent login's secret is shown once; a CI key derives its own, which Cloud never sees.
  */
 export const organizationToken = pgTable(
   "organization_token",

@@ -3,9 +3,10 @@ import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
 import { oauthClient, oauthConsent } from "#/modules/identity/oauth-tables";
-import { isCliUserAgent, isNotCliSession } from "#/modules/identity/organization-token.server";
+import { isCliUserAgent } from "#/modules/identity/organization-token.server";
 import { endSession, grantStands, grantUsable, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { account, session } from "#/modules/identity/tables";
+import { retireServerAccess } from "#/modules/machines/server-access.server";
 import { member, organization } from "#/modules/organization/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
@@ -42,24 +43,22 @@ export const listLinkedAccounts = Effect.fn("Account.listLinked")(function* (act
 });
 
 /**
- * Ends one browser session of the user, disconnecting the agents connected from it as signing out there would. A CLI
- * session is skipped: `ployz logout` also retires its Server access, which deleting the row alone would not.
+ * Ends one session of the user, disconnecting the agents connected from it as signing out there would. A CLI session
+ * also loses its access to the user's Servers, as `ployz logout` retires it.
  */
 export const revokeAccountSession = Effect.fn("Account.revokeSession")(function* (actor: Actor, sessionId: string) {
-  yield* transactionWithAgentGrants(actor.userId, Effect.gen(function* () {
+  const cli = yield* transactionWithAgentGrants(actor.userId, Effect.gen(function* () {
     const { drizzle } = yield* Database;
     const [ending] = yield* drizzle
-      .select({ id: session.id })
+      .select({ id: session.id, userAgent: session.userAgent })
       .from(session)
-      .where(and(
-        eq(session.id, sessionId),
-        eq(session.userId, actor.userId),
-        isNotCliSession,
-      ))
+      .where(and(eq(session.id, sessionId), eq(session.userId, actor.userId)))
       .for("update");
-    if (ending === undefined) return;
+    if (ending === undefined) return false;
     yield* endSession(actor.userId, ending.id);
+    return isCliUserAgent(ending.userAgent);
   }));
+  if (cli) yield* retireServerAccess(sessionId);
 });
 
 /**

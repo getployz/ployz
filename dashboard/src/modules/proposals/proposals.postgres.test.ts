@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
 import type { JsonObject } from "#/db/tables";
 import { asTestDouble } from "#/lib/test-double";
-import type { AgentCaller } from "#/modules/identity/actor";
+import { type AgentCaller, ciGrant, FULL_GRANT, type TokenGrant } from "#/modules/identity/actor";
 import { runAsAgent } from "#/test/agent-call";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -40,7 +40,6 @@ import { envPath } from "#/modules/config-store/setting-paths";
 import { type DeployLink, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { createOrganizationToken, revokeCredential } from "#/modules/identity/organization-token.server";
-import { FULL_GRANT } from "#/modules/identity/token-grant";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { serviceAct } from "#/modules/service-act/tables";
@@ -619,6 +618,18 @@ it.live("a member's Deploy to a Protected Environment that only the page can fin
     expect(yield* admitted(id)).toBe(1);
   }));
 
+// Catches a CI key deploying to a Protected Environment unattended, even an owner's, where a full token of theirs would.
+it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, even an owner's", () =>
+  Effect.gen(function* () {
+    const { cluster, owner, protect } = yield* deployable();
+    yield* protect;
+    const asOwner = (grant: TokenGrant) => ({ ...owner, via: "cli", credential: { kind: "token", id: "ci-production", grant, made: "cli" } } satisfies Caller);
+    expect(yield* cluster(linkDeploy(asOwner(FULL_GRANT), admitDeploy(production, ASKED)))).toBeNull();
+    // As `deploy --image` sends it, with the versions the key signed.
+    const signed = { ...admitDeploy(production, ASKED), versions: [{ statement: { body: JSON.stringify({ service: "web" }), signatures: [] } }] };
+    linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), signed)));
+  }));
+
 // Catches a protected member's signed rule riding their proposal, so a protector's yes to the Deploy turns on every push.
 it.live("a member's CLI Deploy to a Protected Environment drops the automatic deploy rule it signed, and its approval keeps none", () =>
   Effect.gen(function* () {
@@ -760,7 +771,7 @@ it.live("a Deploy a Server on Ployz 0.3 would refuse unsigned gets no link, and 
 it.live("an agent token revoked before the tap gets nothing run, though its owner is still a member", () =>
   Effect.gen(function* () {
     const { cluster, provided, owner, admitted } = yield* deployable();
-    const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1 }));
+    const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1, kind: "agent" }));
     const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "cli" } }, admitDeploy(production, ASKED))));
     yield* provided(revokeCredential(owner, minted.id));
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });

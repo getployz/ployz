@@ -239,9 +239,14 @@ def pair_cloud(private, commands, owns):
         environment = {key: value for key, value in os.environ.items() if key != "SERVERS"}
         commands([DASHBOARD / "scripts" / "verify" / "up.sh"], env={**environment, "VERIFY_REAL_SERVERS": "1", "VERIFY_IDLE_TIMEOUT": "0"}, timeout=1800)
     url, seed = dashboard_state(DASHBOARD)
-    (private / "cloud-token").write_text(seed["cliToken"])
-    (private / "cloud-token").chmod(0o600)
-    return dict(dashboard=str(DASHBOARD), url=url, organization=seed["organizationSlug"], owns_dashboard=owns)
+    # down stops only the instance this run started, not one a later up.sh started in its place.
+    return dict(dashboard=str(DASHBOARD), url=url, organization=seed["organizationSlug"], owns_dashboard=owns,
+                instance=dashboard_instance(DASHBOARD))
+
+
+def dashboard_instance(dashboard):
+    """What tells one start of the dashboard from the next: its dev server's process id."""
+    return (dashboard / ".verify" / "run" / "vite.pid").read_text().strip()
 
 
 def device_config(run):
@@ -249,39 +254,34 @@ def device_config(run):
     return Path(run["manifest"]).parent / "private" / "device" / "config.yaml"
 
 
-def cli_environment(run, *, device=False, as_caller=False):
-    """The CLI that drives the run: on a --cloud run it holds the Organization Token, or with `device` the seeded
-    owner's signed-in, approved device, which exec and port-forward need. Its own commands run with agent detection
-    off, since no agent chose them and the CLI would demand a `--why` for each; `as_caller` keeps the caller's
-    environment for the commands the caller types."""
+def cli_environment(run, *, as_caller=False):
+    """The CLI that drives the run: on a --cloud run the seeded owner's signed-in device, approved on every Server
+    once `up` enrolls them. Its own commands run with agent detection off, since no agent chose them and the CLI
+    would demand a `--why` for each; `as_caller` keeps the caller's environment for the commands the caller types."""
     directory = Path(run["manifest"]).parent
     environment = {key: value for key, value in os.environ.items() if not key.startswith("PLOYZ_")}
     if not as_caller:
         environment["AI_AGENT"] = "off"
-    environment.update(PLOYZ_CONFIG=str(directory / "private" / "config.yaml"),
-                       PATH=str(directory / "private" / "bin") + os.pathsep + os.environ["PATH"])
-    if device and "cloud" not in run:
-        raise RuntimeError("--device needs a --cloud run; a standalone run's CLI already reaches every Machine")
-    if device:
+    environment["PATH"] = str(directory / "private" / "bin") + os.pathsep + os.environ["PATH"]
+    if "cloud" in run:
         environment.update(PLOYZ_CONFIG=str(device_config(run)), PLOYZ_CLOUD_URL=run["cloud"]["url"])
-    elif "cloud" in run:
-        environment.update(PLOYZ_TOKEN=(directory / "private" / "cloud-token").read_text(), PLOYZ_CLOUD_URL=run["cloud"]["url"])
     else:
-        environment.update(PLOYZ_CONTEXT="verify", PLOYZ_STORE="sqlite:" + str(directory / "private" / "store.sqlite"))
+        environment.update(PLOYZ_CONFIG=str(directory / "private" / "config.yaml"), PLOYZ_CONTEXT="verify",
+                           PLOYZ_STORE="sqlite:" + str(directory / "private" / "store.sqlite"))
     ployz = Path(directory, "artifacts", *(["runtime", run["cli"]] if run.get("cli") else []), "ployz")
     return str(ployz), environment, directory / "workspace"
 
 
-def cli(run, commands, args, *, device=False, as_caller=False, **kwargs):
-    ployz, environment, workspace = cli_environment(run, device=device, as_caller=as_caller)
+def cli(run, commands, args, *, as_caller=False, **kwargs):
+    ployz, environment, workspace = cli_environment(run, as_caller=as_caller)
     return commands([ployz, *args], cwd=workspace, env=environment, **kwargs)
 
 
-def approve_device(run, commands):
-    """Sign a second CLI in as the seeded owner and approve its device on every Server. An Organization Token can't
-    request a device, and exec and port-forward need an approved one. The login code and the owner's session cookie
-    go straight to Cloud, never to argv or evidence."""
-    ployz, environment, workspace = cli_environment(run, device=True)
+def sign_in(run, commands):
+    """Sign the run's CLI in as the seeded owner before the first Machine enrolls, so `server add` goes through Cloud
+    as this device and the founding Server takes its key as the first key. The login code and the owner's session
+    cookie go straight to Cloud, never to argv or evidence."""
+    ployz, environment, workspace = cli_environment(run)
     device_config(run).parent.mkdir(mode=0o700, exist_ok=True)
     started = subprocess.run([ployz, "--json", "login"], cwd=workspace, env=environment, capture_output=True,
                              stdin=subprocess.DEVNULL, timeout=60)
@@ -303,15 +303,21 @@ def approve_device(run, commands):
     organization = session["session"]["activeOrganizationId"]
     browser("/api/auth/device?user_code=" + urllib.parse.quote(code))
     browser("/api/auth/device/approve", {"userCode": code, "organizationId": organization})
-    # `--json login` again redeems the approved sign-in, files this computer's Device and returns without waiting for a
-    # passkey, which no Server here trusts.
-    code = json.loads(cli(run, commands, ["--json", "login"], device=True, timeout=120).stdout)["device"]["code"]
-    # A device is approved from an approved device or over SSH on a Server; this one is the first.
+    # `--json login` again redeems the approved sign-in and returns without waiting for a passkey.
+    cli(run, commands, ["--json", "login"], timeout=120)
+
+
+def approve_device(run, commands):
+    """Approve the signed-in device on every Member over SSH and pin the Cluster, which exec, port-forward and every
+    join need. A Server that already trusts it, as the founder does when it took the device as its first key,
+    answers "already approved"."""
+    # `--json login` files this computer's Device with Cloud, where `device approve` reads its key.
+    code = json.loads(cli(run, commands, ["--json", "login"], timeout=120).stdout)["device"]["code"]
     members = [machine for machine in run["machines"] if "machine_id" in machine]
     for machine in members:
-        cli(run, commands, ["device", "approve", code, "--yes", "--connect", "ssh://" + machine["ssh"]], device=True, timeout=120)
+        cli(run, commands, ["device", "approve", code, "--yes", "--connect", "ssh://" + machine["ssh"]], timeout=120)
     # A join relayed through Cloud is signed only for a Cluster this device pinned, read from a Server over SSH.
-    cli(run, commands, ["device", "pin", "--connect", "ssh://" + members[0]["ssh"]], device=True, timeout=120)
+    cli(run, commands, ["device", "pin", "--connect", "ssh://" + members[0]["ssh"]], timeout=120)
     run["device"] = code
     save(run)
 
@@ -691,11 +697,11 @@ def teardown(run, commands, backend):
         backend.destroy()
     private = Path(run["manifest"]).parent / "private"
     cloud = run.get("cloud", {})
-    if cloud.get("owns_dashboard") and (private / "cloud-token").exists():
-        # Only the instance this run started: a later up.sh reseeds with another token.
+    if cloud.get("owns_dashboard") and cloud.get("instance"):
+        # Only the instance this run started, not one a later up.sh started in its place.
         try:
-            started = dashboard_state(Path(cloud["dashboard"]))[1]["cliToken"] == (private / "cloud-token").read_text()
-        except (OSError, StopIteration, ValueError, KeyError):
+            started = dashboard_instance(Path(cloud["dashboard"])) == cloud["instance"]
+        except OSError:
             started = False
         if started:
             commands([Path(cloud["dashboard"]) / "scripts" / "verify" / "down.sh"], check=False)
@@ -902,6 +908,8 @@ def launch(args, run, private, total_started):
                 run["cloud"] = cloud.result()
         run["timings"]["boot_and_install"] = round(time.monotonic() - started, 3)
         save(run)
+        if paired:
+            sign_in(run, commands)
         if args.bare:
             if paired:
                 attach_bare(run, backend)
@@ -916,7 +924,8 @@ def launch(args, run, private, total_started):
             enroll(run, commands, node, private)
             save(run)
             if "cloud" in run and "device" not in run and len(run["machines"]) > 1:
-                # Every join needs a Device's approval, so the founder approves the device before the rest join.
+                # Every join needs a Device's approval and a pinned Cluster, so the founder approves the device and
+                # the device pins it before the rest join.
                 approve_device(run, commands)
         bridged = [node for node in run["machines"] if node["name"] in run["bridged"]]
         if bridged:
@@ -928,7 +937,7 @@ def launch(args, run, private, total_started):
             try:
                 approve_device(run, commands)
             except Exception as error:  # noqa: BLE001 - the run is ready either way
-                print(f"No approved device, so probe and cli --device won't work: {str(error).splitlines()[0]}", file=sys.stderr)
+                print(f"The device isn't approved on every Server, so probe, exec and port-forward won't work: {str(error).splitlines()[0]}", file=sys.stderr)
         run["timings"]["join_and_ready"] = round(time.monotonic() - started, 3)
         run["timings"]["total"] = round(time.monotonic() - total_started, 3)
         advance(run, (RunState.STARTING,), RunState.READY)
@@ -1054,8 +1063,6 @@ def enroll(run, commands, node, private, roles=None, region=None):
     public = public_ip(node["address"])
     # A standalone founder names its Cluster; a release CLI that predates Cluster Names takes no name.
     founder = "cloud" not in run and not run.get("cli") and run.get("machines", [node])[0] is node
-    # A joiner's approval is signed by the run's approved device, which pins the join to it.
-    joiner = "device" in run and run["machines"][0] is not node
     result = cli(run, commands, ["--json", "server", "add", node["ssh"],
                        *([] if "cloud" in run else ["--standalone"]), "--no-install", "--storage", "none", "--yes",
                        *(["--cluster-name", "verify"] if founder else []),
@@ -1065,7 +1072,7 @@ def enroll(run, commands, node, private, roles=None, region=None):
                        *([f"--accepts-{role}={str(role in roles).lower()}" for role in ROLES] if roles is not None else [])],
                  # Past the CLI's own 300s wait for the joiner to participate, which starts only after it enrolls,
                  # so a stuck join ends with ployz's error rather than this deadline.
-                 check=False, device=joiner, timeout=600)
+                 check=False, timeout=600)
     response = enrolled(node, result, commands.evidence)
     follow_up = response.get("follow_up_error", {})
     node["machine_id"] = response["server"]["machine"]["id"]
@@ -1191,9 +1198,8 @@ def main():
         if action == "exec":
             command.add_argument("machine", help="machine-1, machine-2, …")
         if action == "cli":
-            command.add_argument("--device", action="store_true",
-                                 help="Act as the seeded owner's approved device, not the Organization Token; "
-                                      "exec and port-forward need it on --cloud runs")
+            # A --cloud run's CLI is always the seeded owner's device; --device stays for older callers.
+            command.add_argument("--device", action="store_true", help=argparse.SUPPRESS)
         if action in ["exec", "cli"]:
             command.add_argument("--timeout", type=float, default=300, help="Command deadline in seconds")
             command.add_argument("command", nargs=argparse.REMAINDER)
@@ -1260,7 +1266,7 @@ def main():
     if (args.action == "probe" or getattr(args, "device", False)) and "cloud" in run and not run.get("device"):
         raise RuntimeError("This --cloud run has no approved device; `up` approves one for the seeded owner after enrollment")
     if args.action == "probe":
-        ployz, environment, workspace = cli_environment(run, device="cloud" in run)
+        ployz, environment, workspace = cli_environment(run)
         result = importlib.import_module("ackprobe").run(
             ployz, environment, workspace, commands.evidence, service=args.service,
             user=args.user, database=args.database, rate=args.rate, stall=args.stall)
@@ -1274,7 +1280,7 @@ def main():
             raise RuntimeError("Supply a command after --")
         # The passthroughs forward the caller's stdin, as the commands they wrap do.
         if args.action == "cli":
-            result = cli(run, commands, command, device=args.device, as_caller=True, check=False, timeout=args.timeout, stdin=None)
+            result = cli(run, commands, command, as_caller=True, check=False, timeout=args.timeout, stdin=None)
         else:
             result = backend.exec(machine, command, check=False, timeout=args.timeout, stdin=None)
         sys.stdout.buffer.write(result.stdout)

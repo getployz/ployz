@@ -1,3 +1,4 @@
+import { READ_GRANT } from "#/modules/identity/actor";
 import { eq } from "drizzle-orm";
 import { Cause, Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,7 +13,6 @@ import { session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { Auth, type AuthService, type AuthSession } from "#/modules/identity/auth.server";
 import { requireAccess, SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
-import { presetGrant } from "#/modules/identity/token-grant";
 import { removeOrganization, removeOrganizationAsMember } from "#/modules/organization-teardown/organization-removal.server";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { Ployz, type PloyzService } from "#/modules/runtime/ployz.server";
@@ -74,7 +74,7 @@ describe("removeOrganizationAsMember", () => {
       userId: ids.owner,
       organization: { id: LAB, slug: "lab" },
       role: "owner" as const,
-      credential: { kind: "token" as const, id: "00000000-0000-4000-8000-00000000c002", grant: presetGrant({ preset: "read" }), made: "cli" as const },
+      credential: { kind: "token" as const, id: "00000000-0000-4000-8000-00000000c002", grant: READ_GRANT, made: "cli" as const },
     };
     expect(await harness.runEffect(Effect.exit(removeOrganization(caller, LAB).pipe(
       Effect.provideService(CloudStore, { open: Effect.die(STORE_OPENED) }),

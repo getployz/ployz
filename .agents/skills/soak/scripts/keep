@@ -7,7 +7,7 @@
 # (strings keep a known token prefix), or a byte and line count. Use it for
 # anything that mints a secret, such as
 #   keep scratch/fleet.json -- ployz --json server token create --auto
-# then read one field at a time: PLOYZ_TOKEN=$(jq -r .token scratch/fleet.json).
+# then read one field at a time: PLOYZ_KEY=$(jq -r .token scratch/fleet.json).
 # Read <file>.err through redact. Exits with <command>'s status.
 set -euo pipefail
 

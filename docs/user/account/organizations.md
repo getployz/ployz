@@ -11,12 +11,9 @@ before anyone signs in, named Agent sandbox. Open its claim link within 24 hours
 ## Your organization
 
 You can invite people to work in your organization with you. See
-[Invite people](#invite-people). To let a CI job act for you, make an
-[organization token](../cli/overview.md#make-an-organization-token) under **Organization →
-Tokens**. Pick **Deploy** and an Environment for a token that can only deploy there, **Read only**
-for one that can't change anything, or **Full as you** for one that can do whatever you can.
-**Deploy** needs an Environment, so in an organization without one the dialog starts at **Read
-only**.
+[Invite people](#invite-people). To let a CI job act for you, make a
+[CI key](../cli/overview.md#deploy-from-ci) with `ployz key add --ci --env ENV`. Its token shows under
+**Organization → Tokens**, where you can revoke it.
 
 To make another organization, open the account menu and click **Switch organization → New
 organization**. Name it, change its URL if you like, and click **Create**. You land in the new
@@ -32,7 +29,7 @@ ployz org new "Acme Corp" --slug acme
 The slug comes from `--slug`, or from the name when you leave it out. If another organization
 already has that slug, Ployz adds a short suffix, and the command prints the slug it picked. The
 CLI then acts in the new organization. Your browser and your other signed-in CLIs stay where they
-were. An organization token can't make an organization, so sign in with `ployz login` first.
+were. A CI key can't make an organization, so sign in with `ployz login` first.
 
 In the sidebar, click **Organization** for its settings:
 
@@ -46,8 +43,8 @@ In the sidebar, click **Organization** for its settings:
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
-- **Tokens**: organization tokens. See
-  [Make an organization token](../cli/overview.md#make-an-organization-token).
+- **Tokens**: the Cloud tokens of CI keys and agent logins. See
+  [Deploy from CI](../cli/overview.md#deploy-from-ci).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Builds**: where builds run. See [Where builds run](../builds/where-builds-run.md).
 - **Billing** (when billing is on): your plan.
@@ -61,7 +58,7 @@ everything the role below it can, and more:
 
 | Role   | Can do |
 | ------ | ------ |
-| Member | See the organization, its members, projects, servers, volumes, variables, logs and metrics. Create projects and environments, edit projects, stage changes, deploy, destroy and merge them, restart and stop services, and make their own organization tokens. |
+| Member | See the organization, its members, projects, servers, volumes, variables, logs and metrics. Create projects and environments, edit projects, stage changes, deploy, destroy and merge them, restart and stop services, and make their own CI keys. |
 | Admin  | Also change the organization's settings and support access, invite people, change roles and remove members, manage everyone's tokens and agents, connect GitHub, delete projects and environments, protect and unprotect environments, delete volume copies, and add, operate, open a shell on and remove servers. |
 | Owner  | Also manage billing, delete the organization, and make or remove an owner. |
 
@@ -87,7 +84,7 @@ an owner. `ployz org member rm` refuses to remove the last owner, and `ployz org
 refuses to give them another role. Each refuses at once, before it asks for a yes.
 
 When someone leaves or is removed, they lose the organization at once: its dashboard, their
-organization tokens, and their signed-in CLIs' access to its servers. If they joined by invite and
+CI keys, and their signed-in CLIs' access to its servers. If they joined by invite and
 open it again, it says their membership ended.
 
 ## Let Ployz support in
@@ -133,9 +130,9 @@ How you say yes depends on where the change starts:
   `confirmation_required`, says which of these stopped the question, and names the command to run
   again with `--yes`.
 - **In the dashboard**, confirming a dialog is your yes.
-- **With a CI token** (`PLOYZ_TOKEN`), nothing that destroys something runs, even with `--yes`:
-  "This destroys something, so a person says yes to it first. Run it from your own ployz login, or
-  in Ployz Cloud."
+- **With a CI key** (`PLOYZ_KEY`), nothing that destroys something runs, even with `--yes`. A CI
+  key can't destroy at all, and a full token made before CI keys hears "This destroys something,
+  so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud."
 - **From an agent**, a change that destroys something waits for you as a link or a
   **Proposal** card that lists what it destroys. Approve it and it runs exactly as the card shows
   it; if what it would do changed since, nothing runs. An agent can't say yes itself. This holds

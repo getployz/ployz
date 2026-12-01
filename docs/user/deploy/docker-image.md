@@ -58,14 +58,13 @@ Give each release its own tag, like `1.5.0` or the Git commit, and change **Cont
 to it. Doing that from your CI after it pushes the image is CLI-only:
 
 ```sh
-# In CI, signed in with an organization token in PLOYZ_TOKEN
-ployz set 'web.image=ghcr.io/acme/web:1.5.0'
-ployz deploy web
+# In CI, with a CI key in PLOYZ_KEY
+ployz deploy web --image web=ghcr.io/acme/web:1.5.0
 ```
 
 With more than one project, or to deploy to an environment other than the default, add
 `--project` and `--env` to both commands. See
-[CLI and coding agents](../cli/overview.md#make-an-organization-token) to make the token.
+[Deploy from CI](../cli/overview.md#deploy-from-ci) to make the key.
 
 ### Deploy each new image without a prompt
 

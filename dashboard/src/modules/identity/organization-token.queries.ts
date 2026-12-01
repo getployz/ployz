@@ -31,9 +31,3 @@ export function useRevokeOrganizationToken(organizationSlug: string) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: tokensKey(organizationSlug) }),
   });
 }
-
-/** Refetches the tokens once this tab has made one. */
-export function useRefreshOrganizationTokens(organizationSlug: string) {
-  const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: tokensKey(organizationSlug) });
-}

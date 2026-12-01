@@ -34,7 +34,7 @@ Paste this into your coding agent.
 Set me up for Ployz: https://ployz.dev/agents.md
 ```
 
-It installs the CLI and the Ployz skill, signs you in and registers the Ployz MCP tools. From
+It installs the CLI, signs you in and registers the Ployz MCP tools. From
 then on it runs the same commands you would: it deploys, adds databases, reads logs and metrics,
 scales services and rolls back.
 

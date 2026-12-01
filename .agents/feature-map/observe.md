@@ -74,10 +74,10 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Compat:** none
 - **Docs:** troubleshooting/builds.md (`--deployment`/`--build` appear there and in troubleshooting/deployments.md; observe/logs.md doesn't describe the flags)
 
-### OBS-09 Members and tokens read logs through Cloud
+### OBS-09 Members and CI keys read logs through Cloud
 - **Surface:** CLI
-- **Reach:** with `linusToken` or a read token: `ployz logs web`, `ployz logs web --follow`, `ployz ps`, `ployz metrics web`; with a staging Deploy token: `ployz logs --env production`
-- **Proof:** prints each server's newest 200 lines at most, all on stdout, Sealed values scrubbed; `--follow`, `--until`, `--machine` and a container name are refused; a silent server is named and exit 3; the staging token fails `This token can deploy only to staging.`
+- **Reach:** as Linus (`PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`) or with a CI key (`ployz key add --ci --env production`, run as Ada via `scripts/verify/cli-as.sh ada`): `ployz logs web`, `ployz logs web --follow`, `ployz ps`, `ployz metrics web`; with a staging CI key: `ployz logs --env production`
+- **Proof:** prints each server's newest 200 lines at most, all on stdout, Sealed values scrubbed; `--follow`, `--until`, `--machine` and a container name are refused; a silent server is named and exit 3; the staging CI key fails `This token can deploy only to staging.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server

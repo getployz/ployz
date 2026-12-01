@@ -286,7 +286,7 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
         ),
         Entry::RemoveToken => shown_login(remove_token(credential, "t1").await),
         Entry::NewToken => shown_login(
-            new_token(credential, "ci", TokenKind::Cli, &TokenPreset::Read, 30)
+            new_token(credential, "ci", TokenKind::Agent, 30, None)
                 .await
                 .map(|made| (made.id, made.secret, made.scope)),
         ),
@@ -396,7 +396,7 @@ async fn cloud_answers_read_the_same_through_every_entry_point() {
         (transcript.lines().count(), digest.as_str()),
         (
             1357,
-            "53abb342e66aa0b8d1b981a6b56d16ced1c49a1622d83621a9d103bdc08273df"
+            "817ea0c9811fea300f1f3d5b0fdf3bb698edef674fca00eb9f92d4dcbdaa1de8"
         ),
         "the transcript changed"
     );

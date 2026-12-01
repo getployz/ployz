@@ -10,6 +10,7 @@ import { handleAgentSignup } from "#/routes/api/agent/-signup.handler";
 import { handleRunRequest } from "#/routes/api/cli/-handlers";
 import { cliRoute } from "#/server/api-route";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
+import { keyToken } from "#/modules/identity/organization-token.server";
 import { Database } from "#/server/database.server";
 import { publicErrorResponse } from "#/server/public-error";
 import * as run from "#/server/run.server";
@@ -21,11 +22,11 @@ const inCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* 
   return yield* body.pipe(Effect.provide(yield* storeTestCloudWith(AuthLive)));
 });
 
-/** A working Organization Token, from an agent signup. */
+/** A working Cloud token, from an agent signup's key. */
 const goodToken = Effect.gen(function* () {
   const response = yield* handleAgentSignup("198.51.100.1");
-  const body = yield* Effect.promise(() => response.json() as Promise<{ token: string }>);
-  return body.token;
+  const body = yield* Effect.promise(() => response.json() as Promise<{ key: string }>);
+  return keyToken(Buffer.from(body.key, "hex"));
 });
 
 /** What a `ployz` API route answers `token` from `address`: 200 once it is a Caller, else the public error boundary's reply. */

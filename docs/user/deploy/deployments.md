@@ -59,10 +59,10 @@ there. A prune that removes a service is destructive, like `ployz service rm`:
 
 - Where destructive actions ask first, and for every deploy an agent makes, what you review before
   you say yes lists each service the prune removes, such as **Removes service extra2**.
-- A [Deploy token](../account/permissions.md) can't remove one. Its deploy is refused with
+- A [CI key](../account/permissions.md#give-ci-one-job) can't remove one. Its deploy is refused with
   `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
   When nothing else runs, it deploys as usual.
-- When Cloud can't ask every server that should answer, a Deploy token's deploy is refused the same
+- When Cloud can't ask every server that should answer, a CI key's deploy is refused the same
   way. Any other deploy asks first where destructive actions do, and what it shows says it also
   removes any other service running in the environment. A server Ployz already knows is down isn't
   asked. When a server didn't answer because large packets to it are dropped, the refusal and the
@@ -70,7 +70,7 @@ there. A prune that removes a service is destructive, like `ployz service rm`:
   `Couldn't check every server: large packets to web-3 are dropped on the mesh path`. See
   [Large packets to a server are dropped](../troubleshooting/servers.md#large-packets-to-a-server-are-dropped).
 - A redeploy of a deploy that pruned prunes again, and asks or is refused the same way, by what runs
-  now. `ployz deployment redeploy` takes no `--no-prune`, so a Deploy token's refused redeploy says
+  now. `ployz deployment redeploy` takes no `--no-prune`, so a CI key's refused redeploy says
   `Redeploy #16 once every server answers, or have an owner or admin redeploy it.`, or, when it
   names a service it removes, `Have an owner or admin redeploy #16.`
 
@@ -356,16 +356,15 @@ with their passkey. Under a coding agent it names only the link, and with `--for
 ### Deploy from CI with a key
 
 A CI key ships a new image of a version a person approved, without a device. Make one from your
-approved device with `ployz key add --ci`; see
+approved device with `ployz key add --ci --env ENV`; see
 [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). It prints
-`PLOYZ_KEY=...` once. Store that value and a `PLOYZ_TOKEN` as secrets in your CI, and deploy with
-`--image`:
+`PLOYZ_KEY=...` once. Store that value as a secret in your CI, and deploy with `--image`. The key
+also acts in Ployz Cloud, so CI needs no other secret:
 
 ```yaml
 # GitHub Actions
 - run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }}
   env:
-    PLOYZ_TOKEN: ${{ secrets.PLOYZ_TOKEN }}
     PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
 ```
 

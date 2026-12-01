@@ -14,7 +14,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { startGithubConnect } from "#/modules/github/github-connect.server";
 import type { Caller } from "#/modules/identity/actor";
 import { type ClaimedAction, claimUrlFor, requireClaimed } from "#/modules/sandbox/claim-required.server";
-import { createOrganizationToken } from "#/modules/identity/organization-token.server";
+import { createOrganizationToken, mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { organizationToken, user } from "#/modules/identity/tables";
 import { invitation, member } from "#/modules/organization/tables";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
@@ -51,7 +51,7 @@ const shop = Effect.fn(function* (anonymous: boolean, env?: Readonly<Record<stri
     service: "00000000-0000-4000-8000-00000000c504",
   }));
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "cli" };
-  const { secret } = yield* provided(createOrganizationToken(caller, { name: "agent", expiresInDays: 1 }));
+  const { secret } = yield* provided(mintOrganizationTokenUnchecked({ organizationId: ORGANIZATION, userId, name: "agent", kind: "agent", expiresAt: new Date(Date.now() + 86_400_000) }));
   if (anonymous) {
     yield* provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -92,7 +92,7 @@ it.live("a person's Organization does every claimed action", () =>
   Effect.gen(function* () {
     const { provided, caller, send, domains } = yield* shop(false);
     for (const action of ACTIONS) yield* provided(requireClaimed(ORGANIZATION, action));
-    expect(yield* provided(createOrganizationToken(caller, { name: "ci", expiresInDays: 1 }))).toMatchObject({ name: "ci" });
+    expect(yield* provided(createOrganizationToken(caller, { name: "ci", expiresInDays: 1, kind: "agent" }))).toMatchObject({ name: "ci" });
     expect(yield* send("config/write", "POST", domain("shop.example.com")))
       .toMatchObject({ status: 200, json: { domain: { kind: "custom", hostname: "shop.example.com" } } });
     expect(yield* domains()).toEqual([{ kind: "custom", hostname: "shop.example.com" }]);

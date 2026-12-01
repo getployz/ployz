@@ -1,69 +1,18 @@
-//! `ployz token` and `ployz org`: acting in Cloud as this device's
-//! sign-in or `PLOYZ_TOKEN`. None of them needs a Server.
+//! `ployz org`: acting in Cloud as this device's sign-in or `PLOYZ_KEY`. None of them
+//! needs a Server.
 
 use crate::cloud;
 use crate::ui::Next;
 use clap::{ArgMatches, Command, builder::PossibleValuesParser};
-use serde::Serialize;
 
 use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::{Rerun, positional, switch, value};
 use ployz_core::RpcErrorCode;
 
-use crate::cloud::account::{Credential, PresetKind, ServerClears, TokenKind, TokenPreset};
+use crate::cloud::account::{Credential, ServerClears};
 use crate::cloud::login::{CredentialStore, LoginError};
 use crate::ui::{self, Cell, Table, Tone};
 use ployz_core::Hint;
-
-pub(super) fn token_group(command: Command) -> Command {
-    command.about("Manage Organization Tokens and signed-in devices")
-}
-
-pub(super) fn token_new_command(command: Command) -> Command {
-    command
-        .about("Make a token for PLOYZ_TOKEN; its secret is shown once")
-        .arg(positional("name", true).help("What the token is for, e.g. ci"))
-        .arg(
-            value("expires-in", None)
-                .value_name("DAYS")
-                .value_parser(clap::value_parser!(u16).range(1..=365))
-                .default_value("90")
-                .help("Days until the token stops working"),
-        )
-        .arg(
-            value("preset", None)
-                .value_parser(PossibleValuesParser::new(
-                    PresetKind::ALL.map(PresetKind::as_str),
-                ))
-                .default_value(PresetKind::Full.as_str())
-                .help("What it may do: full acts as you, read only reads, deploy stages and deploys one Environment"),
-        )
-        .arg(
-            value("env", None)
-                .value_name("ENVIRONMENT")
-                .required_if_eq("preset", PresetKind::Deploy.as_str())
-                .help("The one Environment a deploy token may change, by name"),
-        )
-        .arg(
-            value("project", None)
-                .value_name("PROJECT")
-                .help("The Project of --env, needed when several have an Environment by that name"),
-        )
-        .after_help("Examples:\n  ployz token new ci\n  ployz token new ci --preset deploy --env staging --project shop")
-}
-
-pub(super) fn token_list_command(command: Command) -> Command {
-    command.about("List the Organization's tokens and your signed-in devices")
-}
-
-pub(super) fn token_remove_command(command: Command) -> Command {
-    command
-        .about("Revoke a token or sign out a device, at once")
-        .arg(
-            positional("id", true)
-                .help("The token's name or ID, or the device's ID, from ployz token ls"),
-        )
-}
 
 pub(super) fn org_group(command: Command) -> Command {
     command.about("List, make or switch Organizations")
@@ -130,7 +79,7 @@ pub(super) fn org_remove_command(command: Command) -> Command {
         .arg(crate::cli::yes("Delete it without asking"))
 }
 
-/// Run `work` with `PLOYZ_TOKEN` or this device's sign-in.
+/// Run `work` with `PLOYZ_KEY` or this device's sign-in.
 pub(super) fn in_cloud<T>(
     root: &ArgMatches,
     work: impl AsyncFnOnce(&CredentialStore, &Credential) -> Result<T, LoginError>,
@@ -142,138 +91,6 @@ pub(super) fn in_cloud<T>(
     })
 }
 
-pub(super) fn token_new(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let name = matches.get_one::<String>("name").expect("name is required");
-    let days = *matches
-        .get_one::<u16>("expires-in")
-        .expect("expires-in has a default");
-    let kind = matches
-        .get_one::<String>("preset")
-        .map_or(Ok(PresetKind::Full), |name| name.parse())
-        .map_err(|()| Error::usage("unknown --preset"))?;
-    let preset = TokenPreset::of(
-        kind,
-        matches.get_one::<String>("env").cloned(),
-        matches.get_one::<String>("project").cloned(),
-    )
-    .ok_or_else(|| Error::usage("only --preset deploy takes --env and --project"))?;
-    let token = in_cloud(root, async |_, credential| {
-        cloud::account::new_token(credential, name, TokenKind::Cli, &preset, days).await
-    })?;
-    ui::finish(&serde_json::json!({ "token": token }), || {
-        ui::note(format_args!(
-            "Made token {} ({}) in Organization {}, expiring {}. Its secret is shown only now; set it as PLOYZ_TOKEN:",
-            token.name.escape_debug(),
-            token.scope,
-            token.organization,
-            token.expires_at
-        ));
-        ui::stream(&token.secret);
-    })
-}
-
-pub(super) fn token_list(root: &ArgMatches) -> Result<(), Error> {
-    let listed = in_cloud(root, async |_, credential| {
-        cloud::account::credentials(credential).await
-    })?;
-    let mut table = Table::new(
-        ["KIND", "ID", "NAME", "OWNER", "SCOPE", "EXPIRES", "STATE"],
-        "No tokens or signed-in devices.",
-    );
-    let current = |current| {
-        if current {
-            Cell::status("current", Tone::Good)
-        } else {
-            Cell::from("")
-        }
-    };
-    for token in &listed.tokens {
-        table.row([
-            Cell::from(token.kind.as_str()),
-            Cell::from(&token.id),
-            Cell::from(token.name.escape_debug().to_string()),
-            Cell::from(match &token.owner {
-                Some(owner) if owner.you => "you".to_owned(),
-                Some(owner) if owner.name.is_empty() => owner.email.escape_debug().to_string(),
-                Some(owner) => owner.name.escape_debug().to_string(),
-                None => String::new(),
-            }),
-            Cell::from(&token.scope),
-            Cell::from(token.expires_at.to_string()),
-            if token.expired {
-                Cell::status("expired", Tone::Bad)
-            } else {
-                current(token.current)
-            },
-        ]);
-    }
-    for device in &listed.devices {
-        table.row([
-            Cell::from("device"),
-            Cell::from(&device.id),
-            Cell::from(format!(
-                "ployz login {}",
-                device.created_at.get(..10).unwrap_or(&device.created_at)
-            )),
-            Cell::from("you"),
-            Cell::from("Full as you"),
-            Cell::from(device.expires_at.to_string()),
-            current(device.current),
-        ]);
-    }
-    for revoking in &listed.revoking {
-        table.row([
-            Cell::from(super::store::word(&revoking.kind)),
-            Cell::from(&revoking.id),
-            Cell::from(""),
-            Cell::from(""),
-            Cell::from(""),
-            Cell::from(""),
-            Cell::status(
-                format!(
-                    "revoked; not yet cleared on {}",
-                    super::joined(&revoking.unconfirmed)
-                ),
-                Tone::Change,
-            ),
-        ]);
-    }
-    ui::list(&listed, &table)
-}
-
-pub(super) fn token_remove(root: &ArgMatches) -> Result<(), Error> {
-    let target = leaf_matches(root)
-        .get_one::<String>("id")
-        .expect("id is required");
-    let (removed, servers) = in_cloud(root, async |_, credential| {
-        let id = cloud::account::credential_id(credential, target).await?;
-        cloud::account::remove_token(credential, &id).await
-    })?;
-    let next = retry_clears(&servers, || Rerun::again(root).set("id", &removed.id));
-    let line = next.as_ref().map(Rerun::line);
-    let report = TokenRemoved {
-        removed: &removed,
-        servers: &servers,
-        next: line.as_deref(),
-    };
-    ui::finish(&report, || {
-        match removed.kind {
-            cloud::account::CredentialKind::Device => {
-                ui::stream(format_args!("Signed out device {}.", removed.id));
-            }
-            cloud::account::CredentialKind::Token => {
-                ui::stream(format_args!("Revoked token {}.", removed.id));
-            }
-            cloud::account::CredentialKind::Unrecognized => {
-                ui::stream(format_args!("Revoked {}.", removed.id));
-            }
-        }
-        say_clears(&servers, next.as_ref());
-    })?;
-    unconfirmed(&servers)
-}
-
 /// Exit 3 while a Server hasn't confirmed its Clear: the result printed is partial.
 pub(super) fn unconfirmed(servers: &ServerClears) -> Result<(), Error> {
     if servers.unconfirmed.is_empty() {
@@ -283,32 +100,18 @@ pub(super) fn unconfirmed(servers: &ServerClears) -> Result<(), Error> {
     }
 }
 
-#[derive(Serialize)]
-struct TokenRemoved<'a> {
-    removed: &'a cloud::account::Removed,
-    servers: &'a ServerClears,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    next: Option<&'a str>,
-}
-
-/// `retry` while a Server hasn't confirmed clearing a credential's key.
-pub(super) fn retry_clears(servers: &ServerClears, retry: impl FnOnce() -> Rerun) -> Option<Rerun> {
-    (!servers.unconfirmed.is_empty()).then(retry)
-}
-
-pub(super) fn say_clears(servers: &ServerClears, retry: Option<&Rerun>) {
+pub(super) fn say_clears(servers: &ServerClears) {
     if !servers.confirmed.is_empty() {
         ui::note(format_args!(
             "Cleared its key on {} Server(s).",
             servers.confirmed.len()
         ));
     }
-    if let Some(retry) = retry {
+    if !servers.unconfirmed.is_empty() {
         ui::warn(format!(
-            "{} did not confirm; Cloud already refuses it.",
+            "{} did not confirm; Cloud already refuses it. To clear its key there, run ployz device rm from another device.",
             super::joined(&servers.unconfirmed)
         ));
-        ui::hint(&retry.clone().into());
     }
 }
 
