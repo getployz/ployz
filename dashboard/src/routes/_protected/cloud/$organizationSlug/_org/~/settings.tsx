@@ -16,6 +16,8 @@ import { NetworkSection } from "#/routes/_protected/cloud/$organizationSlug/_org
 import { buildOrderQuery, projectsQuery } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { organizationTokensQueryOptions } from "#/modules/identity/organization-token.queries";
+import { organizationRulesQueryOptions } from "#/modules/policy/rules.queries";
+import { PermissionsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/permissions-settings";
 import { TokensSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/tokens-settings";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { MembersSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/members-settings";
@@ -53,6 +55,10 @@ const SECTION_PAGES = {
   tokens: {
     prefetch: (context, organizationSlug) => prefetchRemote(context, organizationTokensQueryOptions(organizationSlug)),
     component: ({ organizationSlug }) => <TokensSettings organizationSlug={organizationSlug} />,
+  },
+  permissions: {
+    prefetch: (context, organizationSlug) => prefetchRemote(context, organizationRulesQueryOptions(organizationSlug)),
+    component: ({ organizationSlug }) => <PermissionsSettings organizationSlug={organizationSlug} />,
   },
   github: {
     prefetch: (context, organizationSlug, offer) => prefetchRemote(context, organizationGithubQueryOptions(organizationSlug),

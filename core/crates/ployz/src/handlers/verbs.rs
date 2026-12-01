@@ -438,6 +438,34 @@ pub(crate) const PERMISSIONS: Verb = Verb::cloud(
     permissions::show,
 )
 .docs("account/permissions.md");
+pub(crate) const PERMISSIONS_ALLOW: Verb = Verb::cloud(
+    "permissions allow",
+    Never,
+    permissions::allow_command,
+    permissions::allow,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_ASK: Verb = Verb::cloud(
+    "permissions ask",
+    Never,
+    permissions::ask_command,
+    permissions::ask_rule,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_DENY: Verb = Verb::cloud(
+    "permissions deny",
+    Never,
+    permissions::deny_command,
+    permissions::deny,
+)
+.docs("account/permissions.md");
+pub(crate) const PERMISSIONS_RM: Verb = Verb::cloud(
+    "permissions rm",
+    Never,
+    permissions::rm_command,
+    permissions::rm,
+)
+.docs("account/permissions.md");
 pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
     "permissions check",
     Never,
@@ -950,7 +978,11 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_RM,
     ORG_USE,
     PERMISSIONS,
+    PERMISSIONS_ALLOW,
+    PERMISSIONS_ASK,
     PERMISSIONS_CHECK,
+    PERMISSIONS_DENY,
+    PERMISSIONS_RM,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,
     PRIVATE_ACCESS_ON,

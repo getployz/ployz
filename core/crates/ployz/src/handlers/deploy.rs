@@ -81,17 +81,16 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 .hide(true),
         )
         .arg(crate::cli::yes(
-            "Sign without asking, and delete the data of any Volume this deploy deletes. \
-             Signs only --image changes to the last version a person approved, and prints \
-             what it signs",
+            "Sign every change without asking, and delete the data of any Volume this \
+             deploy deletes. Prints what it signs",
         ))
         .arg(
             crate::cli::repeated("image")
                 .value_name("SERVICE=IMAGE")
                 .conflicts_with_all(["plan", "skip-deploy", "upload"])
                 .help(
-                    "Run SERVICE from IMAGE and save it to its settings. The only change \
-                     --yes or a CI key signs",
+                    "Run SERVICE from IMAGE and save it to its settings. The only change a CI \
+                     key signs",
                 ),
         )
         .arg(

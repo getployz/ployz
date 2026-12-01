@@ -146,14 +146,14 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Compat:** Cloud→Server: 0.3.19 Servers ignore `versions` and run unsigned specs
 - **Docs:** deploy/deployments.md#deploy-from-the-dashboard
 
-### DEP-17 Ship a new image without a terminal
+### DEP-17 Deploy from a Device without a terminal
 - **Surface:** CLI
-- **Reach:** `ployz deploy web --image web=ghcr.io/acme/web:1.5 --yes`; repeat with another staged change such as `api.startCommand`
-- **Proof:** prints what it signs, deploys, and `ployz get web.image` shows the new image; with the extra change it stops with `error: api has a staged change at api.startCommand that no person approved. … Nothing signed or deployed.` and `next: ployz deploy api`
-- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Reach:** `ployz set web.env.GREETING=bonjour`, then `setsid ployz deploy --yes </dev/null` on an approved device; repeat without `--yes`
+- **Proof:** prints what it signs, deploys, and `ployz exec -T web -- printenv GREETING` shows the new value; without `--yes` it exits 4 with `retry: ployz deploy --yes` and `retry: ployz deploy --approve link`
+- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
-- **Compat:** CLI/Cloud→Server: a silent deploy needs `parent-versions.v1` on every Server, so a mixed cluster with a 0.3.19 Server refuses it
-- **Docs:** deploy/deployments.md#deploy-a-new-image-without-a-terminal
+- **Compat:** none: Servers check the same signed versions as an answered prompt
+- **Docs:** deploy/deployments.md#deploy-without-a-terminal
 
 ### DEP-18 Deploy from CI with a CI key
 - **Surface:** CLI

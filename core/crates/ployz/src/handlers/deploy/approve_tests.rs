@@ -5,12 +5,10 @@ use ployz_core::{Hint, Namespace, RequestedServiceSpec, ServiceName};
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Needs, Probe, Ruled, admit, consent, enforced, outdated, pin_tags, signable,
+    Behind, Enforcing, Probe, Ruled, admit, consent, enforced, outdated, pin_tags, signable,
     unclaimed, unpinnable,
 };
 use crate::image::PinError;
-
-const SIGNED: Needs = Needs::Person;
 
 const PINNED: &str =
     "nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -419,7 +417,6 @@ fn a_server_that_does_not_enforce_is_named_to_upgrade() {
             ),
         ],
         &BTreeMap::new(),
-        SIGNED,
     ) else {
         panic!("expected signing");
     };
@@ -429,7 +426,7 @@ fn a_server_that_does_not_enforce_is_named_to_upgrade() {
 #[test]
 fn an_enforcing_cluster_with_no_reported_key_is_named() {
     assert_eq!(
-        enforced(&[server(1, Some(true), None)], &BTreeMap::new(), SIGNED),
+        enforced(&[server(1, Some(true), None)], &BTreeMap::new()),
         Probe::NoClusterKey
     );
 }
@@ -441,7 +438,6 @@ fn an_enforcing_cluster_signs_for_every_server_listed() {
     }) = enforced(
         &[server(2, Some(true), None), server(1, Some(false), Some(9))],
         &BTreeMap::new(),
-        SIGNED,
     )
     else {
         panic!("expected signing");
@@ -485,7 +481,6 @@ fn an_enforcing_server_without_signed_versions_is_named_to_upgrade() {
             server(6, Some(true), Some(9)),
         ],
         &answered,
-        SIGNED,
     ) else {
         panic!("expected signing");
     };
@@ -509,23 +504,33 @@ fn a_server_that_doesnt_answer_holds_up_no_deploy_to_the_others() {
         serving(server(2, Some(true), Some(9)), &signed),
         server(3, None, None),
     ];
-    let Probe::Signing(enforcing) = enforced(&up, &BTreeMap::new(), SIGNED) else {
+    let Probe::Signing(enforcing) = enforced(&up, &BTreeMap::new()) else {
         panic!("expected signing");
     };
     assert_eq!(enforcing.behind.unverified, ["machine-3"]);
     assert_eq!(enforcing.machines.len(), 3);
-    admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap();
+    admit(
+        &matches(),
+        &enforcing.behind,
+        ployz_core::SIGNED_VERSION_CAPABILITY,
+    )
+    .unwrap();
     let mut down = server(3, None, None);
     down.membership = ployz_core::MembershipObservation::Down;
-    assert!(unclaimed(&[down], SIGNED).is_empty());
+    assert!(unclaimed(&[down]).is_empty());
 
     let old = ["ployz.container.deploy-approval.v1"];
     let mut behind = up;
     behind[1] = serving(server(2, Some(true), Some(9)), &old);
-    let Probe::Signing(enforcing) = enforced(&behind, &BTreeMap::new(), SIGNED) else {
+    let Probe::Signing(enforcing) = enforced(&behind, &BTreeMap::new()) else {
         panic!("expected signing");
     };
-    let refused = admit(&matches(), &enforcing.behind, SIGNED.named()).unwrap_err();
+    let refused = admit(
+        &matches(),
+        &enforcing.behind,
+        ployz_core::SIGNED_VERSION_CAPABILITY,
+    )
+    .unwrap_err();
     assert_eq!(refused.report().code, ployz_core::RpcErrorCode::Unsupported);
 }
 
@@ -568,38 +573,13 @@ fn deploying() -> crate::cli::Rerun {
     crate::cli::Rerun::again(&root)
 }
 
-/// Without a terminal a deploy ships only the images it names, with `--yes`; one that
-/// forgets has no such line, since `--yes` never forgets.
-#[test]
-fn without_a_terminal_a_deploy_ships_only_named_images_and_never_forgets() {
-    let line = |args: &[&str]| {
-        let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "deploy"].iter().chain(args))
-            .unwrap();
-        super::unasked_rerun(
-            crate::handlers::leaf_matches(&root),
-            crate::cli::Rerun::again(&root),
-        )
-        .map(|again| again.line())
-    };
-    assert_eq!(
-        line(&["--no-prune"]).as_deref(),
-        Some("ployz deploy --no-prune --image '<SERVICE=IMAGE>' --yes")
-    );
-    assert_eq!(
-        line(&["web", "--image", "web=nginx:1"]).as_deref(),
-        Some("ployz deploy web --image 'web=nginx:1' --yes")
-    );
-    assert_eq!(line(&["--no-prune", "--forget-older"]), None);
-}
-
 /// A run that can't ask signs nothing, and its refusal says why nothing asked.
 #[test]
 fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None),
-        Some(deploying()),
+        deploying(),
         |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
     .unwrap_err();
@@ -613,51 +593,6 @@ fn no_terminal_refuses_before_signing() {
     assert!(rpc.message.contains("Nothing deployed."), "{}", rpc.message);
 }
 
-/// A silent deploy signs an edit only a Server with scoped keys and parent versions
-/// admits, so every Server without them is named before anything is signed, and one that
-/// doesn't say whether it enforces. One that doesn't enforce is named whatever it holds.
-#[test]
-fn a_silent_deploy_names_every_server_that_cant_admit_an_edit() {
-    let signed = [ployz_core::SIGNED_VERSION_CAPABILITY];
-    let all = [
-        ployz_core::SIGNED_VERSION_CAPABILITY,
-        ployz_core::SCOPED_KEYS_CAPABILITY,
-        ployz_core::PARENT_VERSIONS_CAPABILITY,
-    ];
-    let servers = [
-        serving(server(1, Some(true), Some(9)), &signed),
-        serving(server(2, Some(true), Some(9)), &all),
-        serving(server(3, Some(false), Some(9)), &signed),
-        serving(server(4, None, Some(9)), &all),
-        serving(server(5, Some(false), Some(9)), &all),
-    ];
-
-    let Probe::Signing(interactive) = enforced(&servers, &BTreeMap::new(), SIGNED) else {
-        panic!("expected signing");
-    };
-    assert_eq!(
-        interactive.behind,
-        Behind {
-            outdated: vec!["machine-3".to_owned(), "machine-5".to_owned()],
-            unverified: vec!["machine-4".to_owned()],
-        }
-    );
-    let Probe::Signing(silent) = enforced(&servers, &BTreeMap::new(), Needs::Silent) else {
-        panic!("expected signing");
-    };
-    assert_eq!(
-        silent.behind,
-        Behind {
-            outdated: vec![
-                "machine-1".to_owned(),
-                "machine-3".to_owned(),
-                "machine-5".to_owned(),
-            ],
-            unverified: vec!["machine-4".to_owned()],
-        }
-    );
-}
-
 /// A person asked names each Service and the Namespace they sign for, and their no fails
 /// the deploy before it signs.
 #[test]
@@ -666,7 +601,7 @@ fn declining_signs_nothing_and_fails() {
     let mut asked = None;
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None),
-        Some(deploying()),
+        deploying(),
         |question, _, declined| {
             asked = Some((question.to_owned(), declined));
             Err(crate::handlers::Error::cancelled())
@@ -691,7 +626,7 @@ fn a_no_to_the_marked_data_signs_nothing() {
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &[change], None),
-        Some(deploying()),
+        deploying(),
         |question, _, _| match question {
             "Use the data marked above?" => Err(crate::handlers::Error::cancelled()),
             _ => Ok(()),

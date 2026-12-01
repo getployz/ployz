@@ -66,6 +66,7 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/-components/PendingEnrollmentResetSection.tsx": "reset in flight",
   "routes/_protected/cloud/$organizationSlug/_org/-components/integrations.tsx": "Connect starting a router on every Server",
   "routes/_protected/cloud/$organizationSlug/_org/-components/members-settings.tsx": "invite, remove or leave in flight",
+  "routes/_protected/cloud/$organizationSlug/_org/-components/permissions-settings.tsx": "a rule being set",
   "routes/_protected/cloud/$organizationSlug/_org/-components/tokens-settings.tsx": "token mint in flight",
   "routes/invite/$token.tsx": "joining in flight",
   "routes/claim/$secret.tsx": "keeping the Organization in flight",

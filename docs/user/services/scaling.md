@@ -51,6 +51,12 @@ doesn't check that a server has room for them, so leave some headroom.
    other than a region holds, and replicas of a service that updates stop-first or rolling
    restart on the server they ran on.
 
+   A deploy spreads each service's replicas over its servers and balances the services it
+   starts across them, so no server takes far more than its share. It balances only the
+   services it includes: `ployz deploy web --recreate` balances `web` and what it depends on,
+   so its replicas can land elsewhere than a full deploy would put them, and a later full
+   `--recreate` can place them differently again.
+
 To see what runs where, open a server on the **Servers** page. **Running here** lists its
 services.
 

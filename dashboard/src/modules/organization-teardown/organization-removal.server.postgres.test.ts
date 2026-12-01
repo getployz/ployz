@@ -74,7 +74,7 @@ describe("removeOrganizationAsMember", () => {
       userId: ids.owner,
       organization: { id: LAB, slug: "lab" },
       role: "owner" as const,
-      credential: { kind: "token" as const, id: "00000000-0000-4000-8000-00000000c002", grant: presetGrant({ preset: "read" }) },
+      credential: { kind: "token" as const, id: "00000000-0000-4000-8000-00000000c002", grant: presetGrant({ preset: "read" }), made: "cli" as const },
     };
     expect(await harness.runEffect(Effect.exit(removeOrganization(caller, LAB).pipe(
       Effect.provideService(CloudStore, { open: Effect.die(STORE_OPENED) }),

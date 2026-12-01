@@ -57,10 +57,9 @@ export function rowSpans(row: ServerRow, t0: number, now: number, live: boolean)
 }
 
 /** A step of the whole deploy: one row, however many Services and Servers it ran on. */
-export type StepKind = "build" | "plan" | "prepare" | "start" | "health" | "switch" | "remove";
+export type StepKind = "queued" | "build" | "plan" | "start" | "health" | "switch";
 export const stepNames = {
-  build: "Build", plan: "Plan", prepare: "Pull and prepare", start: "Start copies", health: "Health checks", switch: "Switch traffic",
-  remove: "Remove old",
+  queued: "Before the runner started", build: "Build", plan: "Plan", start: "Start copies", health: "Health checks", switch: "Switch traffic",
 } satisfies Record<StepKind, string>;
 
 /** One Service's part in a step on one Server, or one build. */
@@ -79,20 +78,20 @@ export type RunTimeline = {
 };
 
 const stepOf = {
-  waiting: null, create: "start", start: "start", health: "health", hook: "health", switch: null, stop: "remove", remove: "remove", rollback: null,
+  waiting: null, create: "start", start: "start", health: "health", hook: "health", switch: null, stop: null, remove: null, rollback: null,
 } satisfies Record<SpanKind, StepKind | null>;
 
 const rowsOf = (node: RunNode): ServerRow[] => node.type === "build" ? [] : node.type === "untargeted" ? node.rows : node.node.rows;
 
 /**
- * The Deployment as the steps of one deploy on one time axis from its claim: its builds, planning, pulling images and
- * preparing (from planning's end to the first row starting work, all of which the Store records only as Pending), then
- * starting copies, health checks, the one traffic switch and removing old copies, each from its first start to its last
- * end on any Server. `now` (Unix seconds) closes what still runs.
+ * The Deployment as the steps of one deploy on one time axis from its admission: the time before a runner claimed it,
+ * its builds, planning, starting copies, health checks and the one traffic switch, each from its first start to its last
+ * end on any Server. Removing old copies isn't a step: the Store stamps each row when it writes it, so a backlog of
+ * writes would read as stopping. `now` (Unix seconds) closes what still runs.
  */
 export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now: number): RunTimeline {
   const live = deployment.in_flight;
-  const t0 = deployment.started_at ?? deployment.admitted_at;
+  const t0 = deployment.admitted_at;
   const end = live ? now : deployment.ended_at ?? now;
   const elapsed = Math.max(end - t0, 0);
   const rows = new Map(graph.nodes.map((node) => [node.id, rowsOf(node).map((row) => ({
@@ -144,19 +143,16 @@ export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now
   });
 
   const steps: Step[] = [];
+  const claimed = deployment.started_at ?? null;
+  if (claimed === null ? live : claimed - t0 >= 1) {
+    steps.push({ kind: "queued", start: 0, end: (claimed ?? end) - t0, open: claimed === null, items: [] });
+  }
   const builds = items.get("build");
   if (builds?.length) steps.push(stepFrom("build", builds));
   const planning = deployment.steps.find((step) => step.name === "planning" && !step.service);
   const planEnd = planning ? (planning.ended_at ?? (live ? end * 1000 : null)) : null;
   if (planning && planEnd !== null) {
     steps.push({ kind: "plan", start: planning.started_at / 1000 - t0, end: planEnd / 1000 - t0, open: planning.ended_at === undefined && live, items: [] });
-  }
-  const working = [...rows.values()].flat().flatMap(({ spans }) => spans.filter((span) => !waits(span)));
-  if (planning?.ended_at !== undefined) {
-    const from = planning.ended_at / 1000 - t0;
-    const firstWork = working.length ? Math.min(...working.map((span) => span.start)) : null;
-    const until = firstWork ?? (live ? elapsed : null);
-    if (until !== null && until - from >= 1) steps.push({ kind: "prepare", start: from, end: until, open: firstWork === null && live, items: [] });
   }
   for (const kind of ["start", "health"] as const) {
     const list = items.get(kind);
@@ -166,8 +162,6 @@ export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now
     const at = deployment.live_at - t0;
     steps.push({ kind: "switch", start: at, end: at, open: false, items: [] });
   }
-  const removes = items.get("remove");
-  if (removes?.length) steps.push(stepFrom("remove", removes));
   return { span: Math.max(elapsed, 10), elapsed, live, steps, rows, work };
 }
 

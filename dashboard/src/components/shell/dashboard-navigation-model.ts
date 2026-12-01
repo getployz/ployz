@@ -34,6 +34,7 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "network", label: "Network" },
   { id: "members", label: "Members" },
   { id: "tokens", label: "Tokens" },
+  { id: "permissions", label: "Permissions" },
   { id: "github", label: "GitHub" },
   { id: "builds", label: "Builds" },
 ] as const;
