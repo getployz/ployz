@@ -35,6 +35,23 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   TYPE_DEF_TMP_PATH=$(mktemp)
   export TYPE_DEF_TMP_PATH
   trap 'rm -f "$TYPE_DEF_TMP_PATH"' EXIT
+  # The config WASM depends on fewer crates than the addon, so an addon edit often leaves it current. It builds
+  # beside the addon, in its own target directory so neither waits on the other's cargo lock.
+  wasm_key=
+  if [ -n "$key" ]; then
+    wasm_key=$(python3 scripts/artifacts.py key config-wasm)
+  fi
+  mkdir -p crates/ployz-sdk/generated
+  (
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/config-wasm"
+    if [ -z "$wasm_key" ]; then
+      bash scripts/build-config-wasm.sh
+    elif ! python3 scripts/artifacts.py fetch config-wasm crates/ployz-sdk; then
+      python3 scripts/artifacts.py build bash scripts/build-config-wasm.sh
+      python3 scripts/artifacts.py store config-wasm --expect "$wasm_key" crates/ployz-sdk
+    fi
+  ) &
+  config_wasm=$!
   # Images ship this SDK, so they build release. A dev build only serves tests, so it skips release's optimizations.
   if [ -n "$key" ] && [ "$extra" != "$release" ]; then
     python3 scripts/artifacts.py build cargo build -p ployz-sdk --locked ${features:+--features "$features"}
@@ -52,17 +69,7 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   rm -f "$node_out" && cp "$binding" "$node_out"
   "${CARGO_TARGET_DIR:-target}/$profile_dir/sdk-generated" crates/ployz-sdk/generated
   node crates/ployz-sdk/scripts/native-dts.mjs "$TYPE_DEF_TMP_PATH" crates/ployz-sdk/generated/native.d.ts
-  # The config WASM depends on fewer crates than the addon, so an addon edit often leaves it current.
-  wasm_key=
-  if [ -n "$key" ]; then
-    wasm_key=$(python3 scripts/artifacts.py key config-wasm)
-  fi
-  if [ -z "$wasm_key" ]; then
-    bash scripts/build-config-wasm.sh
-  elif ! python3 scripts/artifacts.py fetch config-wasm crates/ployz-sdk; then
-    python3 scripts/artifacts.py build bash scripts/build-config-wasm.sh
-    python3 scripts/artifacts.py store config-wasm --expect "$wasm_key" crates/ployz-sdk
-  fi
+  wait "$config_wasm"
   if [ -n "$key" ]; then
     python3 scripts/artifacts.py store sdk --extra "$extra" --expect "$key" crates/ployz-sdk
   fi

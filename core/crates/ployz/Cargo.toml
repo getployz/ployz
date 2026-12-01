@@ -5,6 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+# main.rs only hands off to the library and holds no tests, so skip building a test harness for it.
+[[bin]]
+name = "ployz"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 url = "2.5.8"
 anstream = "1.0.0"
