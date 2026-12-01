@@ -140,22 +140,18 @@ impl Collector {
         Ok(())
     }
 
-    /// Brings the Collector to the push target the record holds now, as a new target asks,
-    /// rather than at the next tick. A failure is logged, and the tick tries again.
-    pub(crate) async fn follow_push_target(&self) {
-        if let Some(inner) = &self.0 {
-            inner.converge_target().await;
-        }
-    }
-
-    /// Keeps the Collector converged until `shutdown`, leaving it running.
+    /// Keeps the Collector converged until `shutdown`, leaving it running. A tick still pulling
+    /// or starting the Collector ends at `shutdown`, so it never holds up the daemon's stop.
     pub(crate) async fn run(&self, shutdown: CancellationToken) -> io::Result<()> {
         let Some(inner) = &self.0 else {
             shutdown.cancelled().await;
             return Ok(());
         };
         loop {
-            let wait = inner.tick().await;
+            let wait = tokio::select! {
+                () = shutdown.cancelled() => return Ok(()),
+                wait = inner.tick() => wait,
+            };
             tokio::select! {
                 () = shutdown.cancelled() => return Ok(()),
                 () = tokio::time::sleep(wait) => {}
