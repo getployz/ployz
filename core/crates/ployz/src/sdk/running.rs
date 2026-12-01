@@ -117,11 +117,11 @@ impl<T: Send + 'static, E: Send + 'static> Running<T, E> {
         // dropped, and output is only replaced by a marker beyond the budget.
         let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
         let buffered = Arc::new(AtomicUsize::new(0));
-        let join = tokio::spawn(work(Reporter {
+        let join = tokio::spawn(tracing::Instrument::in_current_span(work(Reporter {
             events,
             buffered: Arc::clone(&buffered),
             budget: std::sync::Mutex::new(OutputBudget::default()),
-        }));
+        })));
         Self {
             cancel,
             events: Mutex::new(receiver),
