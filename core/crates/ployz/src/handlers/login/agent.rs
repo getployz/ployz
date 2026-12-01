@@ -25,7 +25,7 @@ struct Report<'a> {
     servers: &'a [key::Answer],
 }
 
-pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn login(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
     if let Some(held) = AgentLogin::load(&config)? {
@@ -107,7 +107,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
         token: &login.token_id,
         servers: &made.servers,
     };
-    ui::finish_fanout("agent_login", &report, &gaps, || {
+    out.fanout("agent_login", &report, &gaps, || {
         ui::rows(&key::results(&made.servers));
         ui::stream(format_args!(
             "Logged in as an agent in {}, with key {code}.",
@@ -190,8 +190,8 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
         Err(error) => return Err(error.into()),
     }
     ui::note(format_args!("Revoked the agent token {}.", login.token_id));
-    match key::remove_key(leaf, code) {
-        Ok(()) => {}
+    match key::remove_key(leaf, code, ui::Answer::granted()) {
+        Ok(_) => {}
         Err(error) if error.report().code == RpcErrorCode::NotFound => ui::warn(format!(
             "These servers don't trust agent key {code}. If another cluster does, run ployz key rm {code} there."
         )),

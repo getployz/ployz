@@ -118,7 +118,7 @@ async fn connection(credential: &Credential) -> Result<Connection, LoginError> {
     cloud::account::call(credential, Method::GET, "github", None).await
 }
 
-pub(super) fn connect(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let wait =
         leaf_matches(root).get_flag("wait") || !(crate::ui::json() || crate::ui::unattended());
     let (before, after) = in_cloud(root, async |_, credential| {
@@ -153,7 +153,7 @@ pub(super) fn connect(root: &ArgMatches) -> Result<(), Error> {
         }
         let pending =
             json!({ "status": "pending", "url": before.connect_url, "connection": before });
-        return crate::ui::emit(&Next::new(
+        return out.json_only(&Next::new(
             &pending,
             Some("ployz github connect --wait".to_owned()),
         ));
@@ -165,17 +165,18 @@ pub(super) fn connect(root: &ArgMatches) -> Result<(), Error> {
             Some("ployz service add NAME --repo OWNER/REPO".to_owned()),
         ),
         &after,
+        out,
     )
 }
 
-pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let Some(repository) = leaf_matches(root).get_one::<String>("repository") else {
         let listed = in_cloud(root, async |_, credential| connection(credential).await)?;
         let next = (!listed.ready).then(|| "ployz github connect".to_owned());
         let followed = Next::new(&listed, next);
-        repositories(&followed, &listed)?;
+        let done = repositories(&followed, &listed, out)?;
         followed.say();
-        return Ok(());
+        return Ok(done);
     };
     let repository = repository_name(repository)?;
     let branches: Branches =
@@ -198,10 +199,10 @@ pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
         "{} is {} to this Organization.",
         branches.repository, branches.access
     ));
-    crate::ui::list(&branches, &table)
+    out.list(&branches, &table)
 }
 
-pub(super) fn tree(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn tree(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = GithubTreeQuery {
         repository: required_repository(matches)?,
@@ -211,7 +212,7 @@ pub(super) fn tree(root: &ArgMatches) -> Result<(), Error> {
     };
     let tree: GithubTreeView = read_repository(root, "tree", &query)?;
     refuse_missing_path(&query, &tree)?;
-    crate::ui::finish(&tree, || {
+    out.reply(&tree, || {
         if tree.paths.is_empty() {
             crate::ui::note(format_args!(
                 "No files in {} at {}.",
@@ -226,8 +227,7 @@ pub(super) fn tree(root: &ArgMatches) -> Result<(), Error> {
                 "The listing is cut short: name a directory or a narrower --match to see the rest.",
             );
         }
-    })?;
-    Ok(())
+    })
 }
 
 /// A `--path` with nothing under it names nothing, as `github cat` says of a file.
@@ -248,7 +248,7 @@ fn refuse_missing_path(query: &GithubTreeQuery, tree: &GithubTreeView) -> Result
     }
 }
 
-pub(super) fn cat(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn cat(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = GithubFileQuery {
         repository: required_repository(matches)?,
@@ -259,7 +259,7 @@ pub(super) fn cat(root: &ArgMatches) -> Result<(), Error> {
         git_ref: matches.get_one::<String>("ref").cloned(),
     };
     let file: GithubFileView = read_repository(root, "file", &query)?;
-    crate::ui::finish(&file, || match &file.body {
+    out.reply(&file, || match &file.body {
         GithubFileBody::Text { content } => {
             #[expect(
                 clippy::disallowed_methods,
@@ -269,8 +269,7 @@ pub(super) fn cat(root: &ArgMatches) -> Result<(), Error> {
             let _ = std::io::Write::write_all(&mut stdout, content.as_bytes());
         }
         GithubFileBody::Withheld { note } => crate::ui::note(note),
-    })?;
-    Ok(())
+    })
 }
 
 fn required_repository(matches: &ArgMatches) -> Result<RepositoryName, Error> {
@@ -315,7 +314,10 @@ pub(super) fn read_repository<T: DeserializeOwned>(
     })?
 }
 
-pub(super) fn disconnect(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn disconnect(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let account = leaf_matches(root)
         .get_one::<String>("account")
         .expect("account is required");
@@ -332,7 +334,7 @@ pub(super) fn disconnect(root: &ArgMatches) -> Result<(), Error> {
         found(cloud::account::call(credential, Method::DELETE, &path, None).await)
     })?
     .ok_or_else(|| not_found("No GitHub account by that login in this Organization"))?;
-    crate::ui::done(
+    let done = out.done(
         &removed,
         format_args!(
             "Disconnected {} from this Organization.",
@@ -343,10 +345,14 @@ pub(super) fn disconnect(root: &ArgMatches) -> Result<(), Error> {
         "Uninstall the App on GitHub to revoke its access: {}",
         removed.uninstall_url
     ));
-    Ok(())
+    Ok(done)
 }
 
-fn repositories<T: serde::Serialize>(value: &T, connection: &Connection) -> Result<(), Error> {
+fn repositories<T: serde::Serialize>(
+    value: &T,
+    connection: &Connection,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     for installation in &connection.installations {
         let by = installation
             .connected_by
@@ -378,7 +384,7 @@ fn repositories<T: serde::Serialize>(value: &T, connection: &Connection) -> Resu
             Cell::from(repository.default_branch.to_string()),
         ]);
     }
-    crate::ui::list(value, &table)
+    out.list(value, &table)
 }
 
 /// Cloud's 404 as `None`.

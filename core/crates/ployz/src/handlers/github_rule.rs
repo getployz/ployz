@@ -34,7 +34,7 @@ pub(super) fn approve_command(command: Command) -> Command {
     )
 }
 
-pub(super) fn approve(_: &ArgMatches) -> Result<(), Error> {
+pub(super) fn approve(_: &ArgMatches, _: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     Err(Error::coded(
         RpcErrorCode::InvalidArgument,
         ployz_store::RULE_APPROVE_GONE,

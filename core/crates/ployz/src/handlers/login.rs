@@ -64,11 +64,11 @@ struct PendingReport<'a> {
     next: &'static str,
 }
 
-pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     own_login("login", matches.get_flag("agent"))?;
     if matches.get_flag("agent") {
-        return agent::login(root);
+        return agent::login(root, out.answer());
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let stored = readable_cloud(&store, "Replacing it.")?;
@@ -91,7 +91,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             Start::Pending { pending, resumed } => {
                 let url = page(&pending.url, key);
                 if !wait {
-                    return crate::ui::emit(&PendingReport {
+                    return out.answer().json_only(&PendingReport {
                         status: "pending",
                         url: &url,
                         code: &pending.code,
@@ -107,7 +107,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             "Signed in to {} as {} in Organization {}.",
             signed_in.cloud, signed_in.account.email, signed_in.organization.slug
         ));
-        let device = trust_this_device(matches, &signed_in, key, shown, wait).await?;
+        let device = trust_this_device(matches, &signed_in, key, shown, wait, &out).await?;
         let report = SignInReport {
             status: "signed_in",
             cloud: &signed_in.cloud,
@@ -115,8 +115,8 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
             organization: &signed_in.organization,
             device: &device,
         };
-        crate::ui::finish(&report, || device.say())?;
-        device.outcome()
+        let done = out.answer().reply(&report, || device.say())?;
+        device.outcome().map(|()| done)
     })
 }
 

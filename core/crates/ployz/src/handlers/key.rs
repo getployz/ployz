@@ -153,17 +153,17 @@ pub(super) fn scope_args(command: Command) -> Command {
         .arg(super::store::project_arg())
 }
 
-pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     if let Some(typed) = leaf.get_one::<String>("line") {
-        return line::add(leaf, typed);
+        return line::add(leaf, typed, out);
     }
     let (mut made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
     let seed = <[u8; 32]>::try_from(hex::decode(&made.ployz_key).expect("a made key is hex"))
         .expect("a made key is 32 bytes");
     made.cloud_token = register(leaf, &seed, made.name.as_ref(), &made.environments)?;
     let partial = !gaps.is_complete();
-    ui::finish_fanout("key", &made, &gaps, || {
+    out.fanout("key", &made, &gaps, || {
         ui::rows(&results(&made.servers));
         ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
         ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
@@ -442,7 +442,7 @@ fn own_signing(leaf: &ArgMatches) -> Result<DeviceSigning, Error> {
     })
 }
 
-pub(crate) fn scope(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let code = typed_code(leaf)?;
     let typed = Typed::of(leaf)?;
@@ -477,7 +477,7 @@ pub(crate) fn scope(root: &ArgMatches) -> Result<(), Error> {
         let changes = edits(kind, key, &wanted, &held);
         if changes.is_empty() {
             let scoped = scoped(code, before, after, &settled);
-            return finish_scope(&scoped, &roster.gaps);
+            return finish_scope(&scoped, &roster.gaps, out);
         }
         show_change(code, &before, &after, &roster);
         // Asked again each round: a grant that moved is a new change to read.
@@ -524,7 +524,7 @@ pub(crate) fn scope(root: &ArgMatches) -> Result<(), Error> {
                 ));
             }
             let scoped = scoped(code, before, after, &settled);
-            return finish_scope(&scoped, &gaps);
+            return finish_scope(&scoped, &gaps, out);
         }
         ui::note("A server's copy of the key changed while this ran. Reading it again.");
     }
@@ -826,9 +826,9 @@ fn scoped(
     }
 }
 
-fn finish_scope(scoped: &Scoped, gaps: &Gaps) -> Result<(), Error> {
+fn finish_scope(scoped: &Scoped, gaps: &Gaps, out: ui::Answer) -> Result<ui::Done, Error> {
     if scoped.servers.is_empty() && gaps.is_complete() {
-        return ui::done(
+        return out.done(
             scoped,
             format_args!(
                 "Key {} already holds that scope on every server.",
@@ -836,12 +836,12 @@ fn finish_scope(scoped: &Scoped, gaps: &Gaps) -> Result<(), Error> {
             ),
         );
     }
-    ui::finish_fanout("scope", scoped, gaps, || {
+    out.fanout("scope", scoped, gaps, || {
         ui::rows(&results(&scoped.servers));
     })
 }
 
-pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     runtime()?.block_on(async {
         let mut client = route::connect(leaf, context(leaf)).await?;
@@ -896,7 +896,7 @@ pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
                 Cell::from(missing),
             ]);
         }
-        ui::finish_fanout("keys", &rows, &reach.named(gaps), || ui::rows(&table))
+        out.fanout("keys", &rows, &reach.named(gaps), || ui::rows(&table))
     })
 }
 
@@ -1032,16 +1032,20 @@ fn typed_code(leaf: &ArgMatches) -> Result<DeviceCode, Error> {
 /// Stop trusting a CI or agent key on every Member, by its full key. A code that names a
 /// Device or passkey is refused: `ployz device rm` removes those. Each Member refuses
 /// the removal itself where the key is a Device.
-pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
-    remove_key(leaf, typed_code(leaf)?)
+    remove_key(leaf, typed_code(leaf)?, out)
 }
 
 /// Stop trusting the CI or agent key `code` on every Server, and print what each answered.
 ///
 /// # Errors
 /// Returns `not_found` when no Server holds it, and a partial result when one didn't answer.
-pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Error> {
+pub(super) fn remove_key(
+    leaf: &ArgMatches,
+    code: DeviceCode,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     runtime()?.block_on(async {
         let mut client = route::connect_full(leaf, context(leaf)).await?;
         let reach = Reach::every_member(&mut client).await?;
@@ -1056,7 +1060,7 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Erro
                 ))
                 .hint(Hint::Next("ployz key ls".to_owned())));
             }
-            return ui::finish_fanout("servers", &None::<Vec<Answer>>, &unread, || {
+            return out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
                 ui::note(format_args!(
                     "No server that answered holds a CI or agent key {code}. Nothing was removed."
                 ));
@@ -1069,7 +1073,7 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Erro
         }
         let servers = answered(&reach, removed);
         let cloud_tokens = revoke_ci_tokens(leaf, code).await;
-        ui::finish_fanout("servers", &servers, &gaps, || {
+        let done = out.fanout("servers", &servers, &gaps, || {
             ui::rows(&results(&servers));
             if cloud_tokens
                 .as_ref()
@@ -1078,7 +1082,7 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Erro
                 ui::note("Revoked its Ployz Cloud token.");
             }
         })?;
-        cloud_tokens.map(drop).ok_or_else(Error::partial)
+        cloud_tokens.map(|_| done).ok_or_else(Error::partial)
     })
 }
 
