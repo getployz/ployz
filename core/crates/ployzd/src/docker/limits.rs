@@ -50,6 +50,7 @@ impl ContainerRuntime {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerLimitsUpdated, Error> {
+        let _update = self.specs.update_turn().await;
         let stored = self
             .specs
             .get(container_id)

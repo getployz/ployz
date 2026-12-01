@@ -31,6 +31,7 @@ impl ContainerRuntime {
         spec: &ResolvedServiceSpec,
         storage: impl Future<Output = Option<MachineStorageObservation>>,
     ) -> Result<ContainerPlacementUpdated, Error> {
+        let _update = self.specs.update_turn().await;
         let inspected = self.observation().ensure_managed(container_id).await?;
         let labels = ServiceLabels::parse(inspected.labels().ok_or(Error::NotManaged)?)?;
         if labels.kind != ContainerKind::ServiceContainer {

@@ -151,6 +151,10 @@ pub(super) type SlotClaim = OwnedMutexGuard<()>;
 pub struct MachineSpecStore {
     path: PathBuf,
     floors: Arc<Mutex<()>>,
+    /// Held by an in-place update of a running Container (its limits or placement) from
+    /// its read of the stored spec through Docker's update and the spec's write, so two
+    /// updates never act on the same stale read.
+    updates: Arc<Mutex<()>>,
     /// Writes queue here, one at a time, rather than in SQLite's busy wait, which gives
     /// up after its timeout: on a slow disk, a few writes beside each other outlast it.
     writes: Arc<Mutex<()>>,
@@ -194,6 +198,7 @@ impl MachineSpecStore {
         Ok(Self {
             path,
             floors: Arc::new(Mutex::new(())),
+            updates: Arc::default(),
             writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
@@ -479,12 +484,12 @@ impl MachineSpecStore {
 
     /// Whether [`Self::record_creations`] would change nothing for `listed`: each slot
     /// already names the Container a reconcile leaves it with, and none looks restored.
-    /// Read only, so a listing that would change nothing writes nothing.
+    /// Read only, with no slot claimed, so a listing that would change nothing waits on
+    /// no create and writes nothing.
     pub(super) async fn creations_recorded(
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
-        let (listed, _claims) = self.settled(listed, None);
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let present = listed
@@ -650,31 +655,6 @@ impl MachineSpecStore {
         lock
     }
 
-    /// `listed` holding the claim of each slot it names, but `held`, which the caller
-    /// holds, with no slot for a Container whose slot someone else holds: a create of it
-    /// may be between Docker's create and its spec's write, so its records are neither
-    /// taken nor moved yet.
-    fn settled(
-        &self,
-        mut listed: Vec<(ContainerId, Option<CreationSlot>)>,
-        held: Option<&CreationSlot>,
-    ) -> (Vec<(ContainerId, Option<CreationSlot>)>, Vec<SlotClaim>) {
-        let mut claims = Vec::new();
-        for (_, slot) in &mut listed {
-            let Some(named) = slot.as_ref() else {
-                continue;
-            };
-            if Some(named) == held {
-                continue;
-            }
-            match self.try_claim_slot(named) {
-                Some(claim) => claims.push(claim),
-                None => *slot = None,
-            }
-        }
-        (listed, claims)
-    }
-
     /// Record `rotation` for a copy whose rotation still reads `read`, and republish
     /// observations at once, without a Docker event. The caller holds the copy's Service
     /// claim, which every other rotation write of the copy takes; only a listing's
@@ -793,6 +773,11 @@ impl MachineSpecStore {
         self.rotations.send_replace(());
     }
 
+    /// The in-place update turn, held until the guard drops.
+    pub(super) async fn update_turn(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.updates).lock_owned().await
+    }
+
     /// Replace the stored spec of `container_id`, in place: a Container whose records a
     /// removal took keeps none. Returns whether it had a spec.
     pub(super) async fn replace_spec(
@@ -831,7 +816,7 @@ impl MachineSpecStore {
         .await
     }
 
-    /// [`Self::put`] for a Container a create just made, recording in the same write that
+    /// Write the spec of a Container a create just made, recording in the same write that
     /// it takes `replaced`'s place when `replaced` is In or Held then: a copy that went Out
     /// or was removed meanwhile takes no record, and a copy another Container already took
     /// keeps its one replacement. The record goes when the replaced copy does.
@@ -876,13 +861,12 @@ impl MachineSpecStore {
 
     /// Point each listed slot with no holder at the listed Container holding its spec.
     /// Returns whether a listed Container looks restored, which [`Self::adopt_restored`]
-    /// then adopts. A slot someone holds is left alone, so none is recorded between a
-    /// half-made check's adoption and its decision.
+    /// then adopts. `listed` names only slots whose claim the caller holds, read after
+    /// it took them.
     pub(crate) async fn record_creations(
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<bool, Error> {
-        let (listed, _claims) = self.settled(listed, None);
         self.write(move |connection| {
             let mut restored = false;
             reconcile_creations(connection, &listed, |_, _| {
@@ -895,14 +879,12 @@ impl MachineSpecStore {
     }
 
     /// Move the records of each listed Container's restored-over ID onto it, so it is
-    /// observed as it was before the restore. `listed` is Docker's inventory, and `held`
-    /// a slot the caller holds. Returns each `(old, new)` pair moved.
+    /// observed as it was before the restore. `listed` names only slots whose claim the
+    /// caller holds, read after it took them. Returns each `(old, new)` pair moved.
     pub(crate) async fn adopt_restored(
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
-        held: Option<&CreationSlot>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
-        let (listed, _claims) = self.settled(listed, held);
         self.write(move |connection| {
             let mut moved = Vec::new();
             reconcile_creations(connection, &listed, |transaction, restored| {
@@ -1322,7 +1304,7 @@ pub(super) fn slotted(rotation: &CopyRotation) -> bool {
     matches!(rotation, CopyRotation::In | CopyRotation::Held(_))
 }
 
-/// A Container's spec as [`MachineSpecStore::put`] writes it.
+/// A Container's spec, its admission and its slot, as a create writes them.
 struct SpecRow {
     id: String,
     slot: Option<String>,
@@ -1495,8 +1477,8 @@ fn creation_change(
 /// Point each listed slot that has no holder with a spec at the listed Container
 /// holding its spec, and call `on_restored` for each [`Restored`] in the order found,
 /// inside the same transaction. A caller that adopts moves the old ID's records in it,
-/// so no slot in `listed` may be one a create holds: [`MachineSpecStore::settled`] takes
-/// each slot's claim, or leaves it out.
+/// so `listed` names only slots whose claim the caller holds, read after it took them:
+/// no create of one changes it in between.
 fn reconcile_creations(
     connection: &mut Connection,
     listed: &[(ContainerId, Option<CreationSlot>)],
@@ -2207,13 +2189,19 @@ mod tests {
             let runtime = copy.runtime.clone();
             async move { runtime.lifecycle().discard_half_made(&restored).await }
         });
-        // The check adopted nothing, since the slot has no row, and now inspects.
+        // The check read the restored copy's slot, and claims it next.
         inspected.wait().await;
+        let by_id = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        *copy.fake.answered_hold.lock().unwrap() = Some(std::sync::Arc::clone(&by_id));
+        inspected.wait().await;
+        // Under the claim, the check adopted nothing, since the slot has no row, and now
+        // inspects the copy.
+        by_id.wait().await;
         listed.wait().await;
         // The inventory, which listed the old ID in the slot, may record it now.
         let early =
             tokio::time::timeout(std::time::Duration::from_millis(500), &mut inventory).await;
-        inspected.wait().await;
+        by_id.wait().await;
 
         let removed = removal.await.unwrap().unwrap();
         match early {
@@ -2381,7 +2369,7 @@ mod tests {
 
         assert_eq!(
             store
-                .adopt_restored(vec![(restored, Some(slot))], None)
+                .adopt_restored(vec![(restored, Some(slot))])
                 .await
                 .unwrap(),
             vec![(live.to_string(), restored)]

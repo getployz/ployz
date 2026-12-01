@@ -1100,9 +1100,9 @@ impl Lifecycle {
         slot: &CreationSlot,
         container_id: &ContainerId,
     ) -> Result<bool, Error> {
-        let listed = self.observation.managed_slots().await?;
+        let (listed, _claims) = self.observation.claimed_slots(Some(slot)).await?;
         let present = listed.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        for (old, new) in self.specs.adopt_restored(listed, Some(slot)).await? {
+        for (old, new) in self.specs.adopt_restored(listed).await? {
             eprintln!("adopted restored container {new}, which replaces {old}");
         }
         if self.specs.get(container_id).await?.is_some() {
@@ -2279,6 +2279,55 @@ mod tests {
             created.container_id,
             fake,
         )
+    }
+
+    #[tokio::test]
+    async fn a_half_made_check_never_moves_a_slot_a_retry_refilled_onto_the_container_it_removed() {
+        let (runtime, containers, machine, spec, orphan, fake) =
+            specless(Some("plan:y"), "created").await;
+        let namespace = Namespace::parse("app").unwrap();
+        let request = |key| ContainerRequest {
+            creation_key: key,
+            ..container_request(
+                ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                std::future::ready(None),
+            )
+        };
+        let checked = runtime
+            .lifecycle()
+            .create_with_admission::<_, _, Error>(&machine, request("plan:x"))
+            .await
+            .unwrap()
+            .container_id;
+        runtime.specs.remove(&checked).await.unwrap();
+        for container in containers.lock().unwrap().values_mut() {
+            container["State"] = serde_json::json!({ "Status": "created" });
+        }
+        let listed = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        *fake.listed_hold.lock().unwrap() = Some(listed.clone());
+        let check = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.lifecycle().discard_half_made(&checked).await }
+        });
+        // The check has listed Docker's Containers, the orphan in plan:y among them.
+        listed.wait().await;
+        let retried = runtime
+            .lifecycle()
+            .create_with_admission::<_, _, Error>(&machine, request("plan:y"))
+            .await
+            .unwrap()
+            .container_id;
+        listed.wait().await;
+
+        assert!(check.await.unwrap().unwrap());
+        assert_ne!(retried, orphan);
+        assert!(
+            runtime.specs.get(&retried).await.unwrap().is_some(),
+            "the retry's Container keeps its spec"
+        );
+        assert!(runtime.specs.get(&orphan).await.unwrap().is_none());
     }
 
     #[tokio::test]

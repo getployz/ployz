@@ -674,14 +674,11 @@ impl Observation {
         if self.specs.creations_recorded(listed.clone()).await? {
             return Ok(listed.into_iter().map(|(id, _)| id).collect());
         }
-        // Each write leaves alone a slot someone holds: a create of it may be between
-        // Docker's create and its spec's write.
-        if !self.specs.record_creations(listed.clone()).await? {
-            return Ok(listed.into_iter().map(|(id, _)| id).collect());
-        }
-        let listed = self.managed_slots().await?;
-        for (old, new) in self.specs.adopt_restored(listed.clone(), None).await? {
-            eprintln!("adopted restored container {new}, which replaces {old}");
+        let (listed, _claims) = self.claimed_slots(None).await?;
+        if self.specs.record_creations(listed.clone()).await? {
+            for (old, new) in self.specs.adopt_restored(listed.clone()).await? {
+                eprintln!("adopted restored container {new}, which replaces {old}");
+            }
         }
         Ok(listed.into_iter().map(|(id, _)| id).collect())
     }
@@ -764,16 +761,46 @@ impl Observation {
         Ok(())
     }
 
-    async fn managed_slots(
+    /// Docker's managed Containers, each with its slot when the caller holds that slot's
+    /// claim: `held`, or one this takes for the returned claims' life. The list is read
+    /// once the claims are held, so no create of a slot it names is between Docker's
+    /// create and its spec's write, and none changes the slot before the claims drop. A
+    /// slot someone else holds, or that appeared since the claims were taken, reads as
+    /// none.
+    pub(super) async fn claimed_slots(
         &self,
-    ) -> Result<Vec<(ContainerId, Option<spec_store::CreationSlot>)>, Error> {
-        Ok(self
+        held: Option<&spec_store::CreationSlot>,
+    ) -> Result<
+        (
+            Vec<(ContainerId, Option<spec_store::CreationSlot>)>,
+            Vec<spec_store::SlotClaim>,
+        ),
+        Error,
+    > {
+        let mut claimed = std::collections::BTreeMap::new();
+        for (_, labels) in self.docker.managed_containers().await? {
+            let Some(slot) = creation_slot(&labels) else {
+                continue;
+            };
+            if Some(&slot) == held || claimed.contains_key(&slot) {
+                continue;
+            }
+            if let Some(claim) = self.specs.try_claim_slot(&slot) {
+                claimed.insert(slot, claim);
+            }
+        }
+        let listed = self
             .docker
             .managed_containers()
             .await?
             .into_iter()
-            .map(|(id, labels)| (id, creation_slot(&labels)))
-            .collect())
+            .map(|(id, labels)| {
+                let slot = creation_slot(&labels)
+                    .filter(|slot| Some(slot) == held || claimed.contains_key(slot));
+                (id, slot)
+            })
+            .collect();
+        Ok((listed, claimed.into_values().collect()))
     }
 
     /// This Machine's Service Containers of `service`, each with the gen its labels
