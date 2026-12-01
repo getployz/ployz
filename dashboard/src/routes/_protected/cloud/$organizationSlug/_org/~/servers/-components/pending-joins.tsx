@@ -92,7 +92,7 @@ function PendingJoin({ organizationSlug, pending }: { organizationSlug: string; 
         {approve.isError ? <span role="alert" className="text-destructive">{approve.error.message}</span> : null}
         {approve.isSuccess || refused !== null ? null : (
           <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
-            {approve.isPending ? "Waiting for your passkey…" : "Approve with passkey"}
+            {approve.isPending ? "Authenticating…" : "Approve"}
           </Button>
         )}
       </span>

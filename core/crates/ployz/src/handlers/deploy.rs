@@ -105,6 +105,11 @@ pub(super) fn deploy_command(command: Command) -> Command {
                      again",
                 ),
         )
+        .arg(
+            switch("show-signed", None)
+                .conflicts_with_all(["plan", "skip-deploy", "upload"])
+                .help("Print every detail and the exact text your key signs"),
+        )
         .arg(crate::cli::reviewed_version().hide(true))
         .arg(crate::cli::approve())
         .arg(crate::cli::no_wait())

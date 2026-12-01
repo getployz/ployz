@@ -257,6 +257,9 @@ pub struct RuleServiceSummary {
     /// The settings it pins: variables (Sealed ones by name only) and what reaches the
     /// host.
     pub settings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub host: Vec<String>,
     /// The mounts the person must say yes to: each one that holds existing data, since a
     /// rule has no verified version to compare with, and each external Docker volume or
     /// host path, which `settings` also lists among the spec's volumes.
@@ -669,6 +672,12 @@ impl AutoDeployRule {
                             None => Vec::new(),
                         },
                         confirm: mounted.confirm.iter().map(ToString::to_string).collect(),
+                        host: spec
+                            .map(super::deploy::host_sensitive)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(String::from)
+                            .collect(),
                         settings: spec
                             .map(|spec| settings(spec, mounted))
                             .unwrap_or_default()
@@ -794,7 +803,12 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     let mut container = object(fields.remove("container"));
     let mut hook = fields.remove("pre_deploy").map(|hook| object(Some(hook)));
     let mut lines = Vec::new();
-    variables(&mut lines, "variables ", container.remove("environment"));
+    variables(
+        &mut lines,
+        "variables ",
+        container.remove("environment"),
+        true,
+    );
     if let Some(hook) = &mut hook {
         if let Some(command) = hook.remove("command") {
             lines.push(Shown::words("pre-deploy ").and_value(&command));
@@ -803,6 +817,7 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
             &mut lines,
             "pre-deploy variables ",
             hook.remove("environment"),
+            true,
         );
     }
     lines.extend(mounted.lines);
@@ -823,6 +838,61 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     if let Some(hook) = hook {
         changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
     }
+    lines
+}
+
+pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool) -> Vec<Shown> {
+    let mut value =
+        serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
+    drop_nulls(&mut value);
+    hide_cleared_values(&mut value);
+    let Value::Object(mut fields) = value else {
+        return Vec::new();
+    };
+    let mut container = object(fields.remove("container"));
+    let defaults = defaults();
+    let mut lines = Vec::new();
+    if let Some(hook) = fields.remove("pre_deploy") {
+        let mut hook = object(Some(hook));
+        if let Some(command) = hook.remove("command") {
+            lines.push(Shown::words("pre-deploy ").and_value(&command));
+        }
+        variables(
+            &mut lines,
+            "pre-deploy variables ",
+            hook.remove("environment"),
+            scoped,
+        );
+        changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
+    }
+    leave_out_mounts(spec, &mut fields, lined);
+    if let Some(Value::Array(configs)) = fields.get_mut("configs") {
+        configs.iter_mut().for_each(config_text);
+    }
+    for field in ["name", "placement", "regions"] {
+        fields.remove(field);
+    }
+    changed(&mut lines, "", fields, &defaults.service);
+    for field in [
+        "image",
+        "sealed_identity",
+        "pull_policy",
+        "environment",
+        "healthcheck",
+        "command",
+        "entrypoint",
+    ] {
+        container.remove(field);
+    }
+    if let Some(Value::Object(labels)) = container.get_mut("labels") {
+        labels.retain(|key, _| !key.starts_with("cloud.ployz."));
+    }
+    if container.get("stop_timeout_secs")
+        == Some(&Value::from(crate::config::STOP_GRACE_PERIOD_DEFAULT))
+    {
+        container.remove("stop_timeout_secs");
+    }
+    changed(&mut lines, "", container, &defaults.container);
     lines
 }
 
@@ -952,7 +1022,12 @@ fn changed(
 
 /// `label` and each variable of `environment`: its text, a Sealed value by the name it
 /// was sealed as, and a template's parts joined by `+`.
-fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Value>) {
+fn variables(
+    lines: &mut Vec<Shown>,
+    label: &'static str,
+    environment: Option<Value>,
+    scoped: bool,
+) {
     let environment = object(environment);
     if environment.is_empty() {
         return;
@@ -964,7 +1039,7 @@ fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Va
             Ok(EnvValue::Sealed(sealed)) if sealed.key == name && plain_seal(&sealed) => {
                 shown.and_words(" (sealed)")
             }
-            Ok(EnvValue::Sealed(sealed)) => shown.and_words("=").and(sealed_part(&sealed)),
+            Ok(EnvValue::Sealed(sealed)) => shown.and_words("=").and(sealed_part(&sealed, scoped)),
             Ok(EnvValue::Template(template)) => {
                 let mut shown = shown.and_words("=");
                 for (index, part) in template.template.iter().enumerate() {
@@ -973,7 +1048,7 @@ fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Va
                     }
                     shown = match part {
                         EnvPart::Text(text) => shown.and_value(text),
-                        EnvPart::Sealed(sealed) => shown.and(sealed_part(sealed)),
+                        EnvPart::Sealed(sealed) => shown.and(sealed_part(sealed, scoped)),
                     };
                 }
                 shown
@@ -989,9 +1064,9 @@ fn plain_seal(sealed: &SealedValue) -> bool {
 }
 
 /// `(sealed KEY)`, with the Service it was authored on when that is not the Container's own.
-fn sealed_part(sealed: &SealedValue) -> Shown {
+fn sealed_part(sealed: &SealedValue, scoped: bool) -> Shown {
     let mut shown = Shown::words("(sealed ").and_value(&sealed.key);
-    if let SealedScope::Service(service) = sealed.scope {
+    if let (true, SealedScope::Service(service)) = (scoped, sealed.scope) {
         shown = shown
             .and_words(" of service ")
             .and_text(&service.to_string());

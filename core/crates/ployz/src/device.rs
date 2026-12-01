@@ -147,7 +147,7 @@ pub(crate) fn refuse_another_key(
     }
     let how = match expected {
         ployz_core::first_key::FirstKeyHint::Passkey { .. } => {
-            "Approve it with that passkey: choose Approve with passkey on the Servers page in Ployz Cloud."
+            "Approve it with that passkey: choose Approve on the Servers page in Ployz Cloud."
         }
         ployz_core::first_key::FirstKeyHint::Device { .. } => {
             "Run this command on the computer that holds that device."

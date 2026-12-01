@@ -50,7 +50,7 @@ export const refuse = (reason: keyof typeof ENROLLMENT_REFUSALS) =>
  */
 export const approveWith = (firstKey: EnrollmentIdentity["firstKey"], code: string) => {
   if (firstKey?.kind === "passkey") {
-    return `This Server needs your approval to join. Choose Approve with passkey on the Servers page in Ployz Cloud, using passkey ${firstKey.code}. Then run the join command again.`;
+    return `This Server needs your approval to join. Choose Approve on the Servers page in Ployz Cloud, using passkey ${firstKey.code}. Then run the join command again.`;
   }
   if (firstKey?.kind === "device") {
     return `This Server needs your approval to join. On the computer with device ${firstKey.code}, run \`ployz device approve --join ${code}\`. Then run the join command again.`;

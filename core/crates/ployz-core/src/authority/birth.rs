@@ -189,6 +189,16 @@ impl Approved {
     }
 }
 
+#[cfg(test)]
+impl Approved {
+    pub(crate) fn unchecked(spec: RequestedServiceSpec) -> Self {
+        Self {
+            spec,
+            signed_at: Timestamp::from_millis(0).expect("the epoch is a time"),
+        }
+    }
+}
+
 /// A Service's last approved version, as the signer could check it.
 #[derive(Clone, Debug)]
 pub enum Before {
@@ -349,6 +359,22 @@ pub struct MountLines {
     pub lines: Vec<Shown>,
     pub targets: Vec<String>,
     pub confirm: Vec<Shown>,
+    pub storage: Vec<StorageView>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct StorageView {
+    pub volume: String,
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subpath: Option<String>,
+    pub read_only: bool,
+    pub data: String,
+    /// A volume this approval made, which holds no data yet.
+    pub fresh: bool,
+    /// The person must say yes to the data it holds.
+    pub confirm: bool,
 }
 
 /// What one mount's line says after its settings.
@@ -465,10 +491,26 @@ impl Mounts<'_> {
             out.targets.push(mounted.mount.target.as_str().to_owned());
             let said = say(&mounted)?;
             let line = |data| self.prefix(&mounted).and(data);
+            let view = |data: &Shown, confirm| StorageView {
+                volume: (self.volumes.get(mounted.volume.name))
+                    .map(|planned| planned.name.clone())
+                    .or_else(|| mounted.volume.birth.map(|birth| birth.name.clone()))
+                    .unwrap_or_else(|| mounted.physical.to_string()),
+                target: mounted.mount.target.as_str().to_owned(),
+                subpath: mounted.mount.subpath.as_ref().map(ToString::to_string),
+                read_only: mounted.mount.read_only,
+                data: data.to_string(),
+                fresh: self.is_minted(&mounted),
+                confirm,
+            };
             match said {
                 Said::Kept(signed_at) => kept.push(signed_at),
-                Said::Told(data) => out.lines.push(line(data)),
+                Said::Told(data) => {
+                    out.storage.push(view(&data, false));
+                    out.lines.push(line(data));
+                }
                 Said::Asked(data) => {
+                    out.storage.push(view(&data, true));
                     out.confirm.push(line(data.clone()));
                     out.lines.push(line(data));
                 }

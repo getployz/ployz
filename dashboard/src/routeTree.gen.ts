@@ -25,6 +25,7 @@ import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as AuthGithubRouteImport } from './routes/auth/github'
 import { Route as ClaimSecretRouteImport } from './routes/claim/$secret'
+import { Route as DevApprovalDialogRouteImport } from './routes/dev.approval-dialog'
 import { Route as DevSettingsRowsRouteImport } from './routes/dev.settings-rows'
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as DotwellKnownOauthAuthorizationServerIndexRouteImport } from './routes/[.]well-known/oauth-authorization-server/index'
@@ -186,6 +187,11 @@ const AuthGithubRoute = AuthGithubRouteImport.update({
 const ClaimSecretRoute = ClaimSecretRouteImport.update({
   id: '/claim/$secret',
   path: '/claim/$secret',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevApprovalDialogRoute = DevApprovalDialogRouteImport.update({
+  id: '/dev/approval-dialog',
+  path: '/dev/approval-dialog',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevSettingsRowsRoute = DevSettingsRowsRouteImport.update({
@@ -720,6 +726,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -815,6 +822,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
@@ -910,6 +918,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/_protected/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -1011,6 +1020,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/cloud/$organizationSlug'
@@ -1106,6 +1116,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/.well-known/oauth-protected-resource/mcp'
@@ -1200,6 +1211,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/_protected/cloud/$organizationSlug'
@@ -1299,6 +1311,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   AuthGithubRoute: typeof AuthGithubRoute
   ClaimSecretRoute: typeof ClaimSecretRoute
+  DevApprovalDialogRoute: typeof DevApprovalDialogRoute
   DevSettingsRowsRoute: typeof DevSettingsRowsRoute
   InviteTokenRoute: typeof InviteTokenRoute
   DotwellKnownOauthProtectedResourceMcpRoute: typeof DotwellKnownOauthProtectedResourceMcpRoute
@@ -1457,6 +1470,13 @@ declare module '@tanstack/react-router' {
       path: '/claim/$secret'
       fullPath: '/claim/$secret'
       preLoaderRoute: typeof ClaimSecretRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dev/approval-dialog': {
+      id: '/dev/approval-dialog'
+      path: '/dev/approval-dialog'
+      fullPath: '/dev/approval-dialog'
+      preLoaderRoute: typeof DevApprovalDialogRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dev/settings-rows': {
@@ -2290,6 +2310,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   AuthGithubRoute: AuthGithubRoute,
   ClaimSecretRoute: ClaimSecretRoute,
+  DevApprovalDialogRoute: DevApprovalDialogRoute,
   DevSettingsRowsRoute: DevSettingsRowsRoute,
   InviteTokenRoute: InviteTokenRoute,
   DotwellKnownOauthProtectedResourceMcpRoute:

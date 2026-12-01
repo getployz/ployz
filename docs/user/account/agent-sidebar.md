@@ -100,8 +100,8 @@ CLI at once can leave it either running or stopped.
 
 Every deploy the agent starts waits for you, as a card like **Deploy shop/production** with
 **Review and approve**. A coding agent you connected gives you the same page as a link. The page
-shows what the deploy destroys and, when your servers need a signature, the lines your passkey
-signs. Click **Approve with passkey** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
+shows what the deploy destroys and, when your servers need a signature, each service it
+changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
 approve it. If the environment changed since the agent asked, the page says **This deploy changed
 since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
 servers don't answer, is refused with the reason instead. In a Protected environment, only an
@@ -116,7 +116,7 @@ unprotecting an environment, renaming the cluster, switching web traffic, and ch
 role or removing a member. The card lists what it destroys, like **Removes server fra-1**.
 
 1. Read what it destroys.
-2. Click **Approve with passkey** and tap once. It runs as whoever asked, exactly as the card
+2. Click **Approve** and tap once. It runs as whoever asked, exactly as the card
    shows it.
 3. Or click **Deny**, with a reason if you like. The agent gets it.
 
@@ -149,7 +149,7 @@ it has now follows in brackets, like **Stop web-old (web)**. Under the steps, it
 web until started again**, as a stop or restart card does.
 
 1. Read the steps in order, and what they take away.
-2. Click **Approve all with passkey** and tap once.
+2. Click **Approve all** and tap once.
 3. Or click **Deny**, with a reason if you like. The agent gets it.
 
 <!-- screenshot: a proposal card for 3 steps in shop/production -->
