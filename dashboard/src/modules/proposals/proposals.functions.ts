@@ -21,8 +21,7 @@ const Decision = Schema.Union([
   Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))) }) }),
 ]);
 
-/** `proposals` as `access` sees them: who asked and through which agent connection, whether they did, and whether they may approve. */
-const named = (access: { readonly userId: string; readonly organization: { readonly id: string } }, proposals: readonly ProposalView[]) =>
+const withAsker = (access: { readonly userId: string; readonly organization: { readonly id: string } }, proposals: readonly ProposalView[]) =>
   Effect.gen(function* () {
     const names = yield* askerNames(proposals);
     const connections = yield* askerConnections(access.organization.id, proposals.map((proposal) => proposal.id));
@@ -39,7 +38,7 @@ export const listPendingProposalsServerFn = createServerFn({ method: "GET" })
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String })))
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const access = yield* requireAccess(context.actor, data.organizationSlug, "org:read");
-    return yield* named(access, yield* pendingProposals(access.organization.id));
+    return yield* withAsker(access, yield* pendingProposals(access.organization.id));
   })));
 
 export const getProposalServerFn = createServerFn({ method: "GET" })
@@ -47,7 +46,7 @@ export const getProposalServerFn = createServerFn({ method: "GET" })
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, id: Schema.String })))
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const access = yield* requireAccess(context.actor, data.organizationSlug, "org:read");
-    const [proposal] = yield* named(access, [yield* getProposal(access.organization.id, data.id)]);
+    const [proposal] = yield* withAsker(access, [yield* getProposal(access.organization.id, data.id)]);
     return proposal ?? null;
   })));
 
@@ -61,7 +60,7 @@ export const decideProposalServerFn = createServerFn({ method: "POST" })
       Effect.catchTag("NotFound", (missing) => Effect.succeed({ ok: false as const, message: missing.message })),
     );
     if (!decided.ok) return decided;
-    const [proposal] = yield* named(access, [decided.proposal]);
+    const [proposal] = yield* withAsker(access, [decided.proposal]);
     return proposal === undefined ? { ok: false as const, message: "No such proposal." } : { ok: true as const, proposal };
   })));
 

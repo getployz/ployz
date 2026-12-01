@@ -125,15 +125,10 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
 
 const SERVER_VERSION = "1.0.0";
 
-/** The one input a held call asks a client for: the person opening the Proposal's approval page. */
-const APPROVE = "approve";
+const APPROVAL_PAGE = "approve";
 const REQUEST_STATE_PURPOSE = "mcp-request-state";
 const REQUEST_STATE_TTL_SECONDS = 600;
 
-/**
- * What an `input_required` answer seals for the client to echo on its retry: a handle on the Proposal and the call that
- * made it, never a yes. Only a person approving on the Proposal's page decides it.
- */
 const Waiting = Schema.Struct({ proposal_id: Schema.String, tool: Schema.String, input_digest: Schema.String, request_key: Schema.String });
 type Waiting = typeof Waiting.Type;
 const isWaiting = Schema.is(Waiting);
@@ -143,7 +138,6 @@ const inputDigest = (input: JsonValue) => createHash("sha256").update(canonicalJ
 const approvalMessage = (asked: { readonly title: string; readonly place: string | null }) =>
   `Approve "${asked.title}"${asked.place === null ? "" : ` in ${asked.place}`}. Nothing runs until you do.`;
 
-/** Requests sealed for one Organization's credential verify only for it. */
 const requestStateCodec = (secret: Redacted.Redacted<string>, caller: AgentCaller): RequestStateCodec<Waiting> =>
   createRequestStateCodec<Waiting>({
     key: keyFor(REQUEST_STATE_PURPOSE, Redacted.value(secret)),
@@ -151,7 +145,6 @@ const requestStateCodec = (secret: Redacted.Redacted<string>, caller: AgentCalle
     bind: () => `${caller.organization.id}\0${caller.credential.kind}\0${caller.credential.id}`,
   });
 
-/** The handle a retry of this same call echoed, sealed for this credential; null for a first call or any other state. */
 const echoed = async (codec: RequestStateCodec<Waiting>, ctx: ServerContext, tool: string, digest: string) => {
   const state = asString(ctx.mcpReq.requestState<JsonValue>());
   if (state === null) return null;
@@ -211,12 +204,7 @@ const originOf = (caller: AgentCaller, request: Request, hello: Hello): CallOrig
   protocolVersion: hello.protocolVersion,
 });
 
-/**
- * One MCP server for one request, acting as `caller`; every request key it uses lands in `keys`. A call held on a
- * Proposal asks a 2026-07-28 client that opens URLs to open its approval page, and each retry asks again until a person
- * decides it there. Every other client hears the Proposal's link in the answer.
- */
-const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>, modern: boolean, codec: RequestStateCodec<Waiting>) => {
+const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>, asking: { readonly modern: boolean; readonly codec: RequestStateCodec<Waiting> }) => {
   const server = new McpServer({
     name: "ployz",
     title: CATALOG.title,
@@ -244,10 +232,10 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       const sentKey = asString(fields["request_key"]);
       const given = sentKey === null ? headerKey : requestKeyOf(sentKey);
       if (!given.ok) return reject(given.refusal);
-      const elicits = modern && server.server.getClientCapabilities()?.elicitation?.url !== undefined;
+      const elicits = asking.modern && server.server.getClientCapabilities()?.elicitation?.url !== undefined;
       const digest = inputDigest(projectJsonValue(fields) ?? null);
-      const waiting = elicits ? await echoed(codec, ctx, tool.name, digest) : null;
-      const answered = inputResponse(ctx.mcpReq.inputResponses, APPROVE);
+      const waiting = elicits ? await echoed(asking.codec, ctx, tool.name, digest) : null;
+      const answered = inputResponse(ctx.mcpReq.inputResponses, APPROVAL_PAGE);
       const declined = waiting !== null && answered.kind === "elicit" && answered.action !== "accept";
       const key = waiting?.request_key ?? given.key ?? randomUUID();
       keys.push(key);
@@ -263,8 +251,8 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       const asked = elicits && !declined && result.held?.status === "presented" ? await run(askedProposal(caller, result.held.proposal_id)) : undefined;
       if (asked !== undefined && result.held !== undefined) {
         return inputRequired({
-          inputRequests: { [APPROVE]: inputRequired.elicitUrl({ url: result.held.url, message: approvalMessage(asked) }) },
-          requestState: await codec.mint({ proposal_id: result.held.proposal_id, tool: tool.name, input_digest: digest, request_key: key }, ctx),
+          inputRequests: { [APPROVAL_PAGE]: inputRequired.elicitUrl({ url: result.held.url, message: approvalMessage(asked) }) },
+          requestState: await asking.codec.mint({ proposal_id: result.held.proposal_id, tool: tool.name, input_digest: digest, request_key: key }, ctx),
         });
       }
       const refused = "refusal" in result.outcome ? result.outcome.refusal : null;
@@ -326,7 +314,7 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
     const hello = await helloOf(verified);
     const origin = originOf(caller, verified, hello);
     const codec = requestStateCodec(encryptionSecret, caller);
-    const handler = createMcpHandler(({ era }) => serverFor(caller, verified, origin, run, app.url, keys, era === "modern", codec), { legacy: "stateless", responseMode: "json" });
+    const handler = createMcpHandler(({ era }) => serverFor(caller, verified, origin, run, app.url, keys, { modern: era === "modern", codec }), { legacy: "stateless", responseMode: "json" });
     const startedAt = new Date();
     try {
       const answer = await handler.fetch(verified);

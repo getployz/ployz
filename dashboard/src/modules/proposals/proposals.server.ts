@@ -391,7 +391,6 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
     : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
 });
 
-/** A Proposal `caller` asked through this credential and no other: where it stands, what it does and where, and its link. */
 export const askedProposal = Effect.fn("Proposals.askedProposal")(function* (caller: Caller, id: string) {
   const row = yield* readRow(caller.organization.id, id);
   if (row === undefined || row.requestedByUserId !== caller.userId || row.credentialKind !== caller.credential.kind || row.credentialId !== caller.credential.id) return undefined;
@@ -406,7 +405,6 @@ export const askedProposal = Effect.fn("Proposals.askedProposal")(function* (cal
   };
 });
 
-/** The agent connection each proposal was asked through, by proposal id: the name its client registered under. */
 export const askerConnections = Effect.fn("Proposals.askerConnections")(function* (organizationId: string, ids: readonly string[]) {
   if (ids.length === 0) return new Map<string, string>();
   const { drizzle } = yield* Database;

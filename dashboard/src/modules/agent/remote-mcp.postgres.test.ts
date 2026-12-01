@@ -554,7 +554,6 @@ it.live("a remote agent reaches a restart through a proposal's link, alone or st
     expect(JSON.stringify(answers)).not.toMatch(SECRET_KEY);
   }).pipe(Effect.scoped), 30_000);
 
-/** A 2026-07-28 client on `/mcp`, declaring URL elicitation when `urls`; it hands every `input_required` answer back to the test. */
 const modernAgentWith = Effect.fn(function* (shop: Shop, token: string, urls: boolean) {
   const transport = new StreamableHTTPClientTransport(new URL(MCP), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
@@ -587,7 +586,6 @@ const Asked = Schema.Struct({
 });
 const SealedState = Schema.Struct({ p: Schema.Record(Schema.String, Schema.Unknown) });
 
-/** An `input_required` answer: the URL elicitation it holds, and the payload its request state seals, which the client can read. */
 const askedOf = (answer: CallToolResult) => {
   const asked = Schema.decodeUnknownSync(Asked)(answer);
   const [, body] = asked.requestState.split(".");

@@ -37,14 +37,9 @@ export type AgentCall = {
   readonly origin: CallOrigin;
   /** The surface ended the call itself, before it could run, with this error: it is recorded as the failed call it is, and does not run. */
   readonly ended?: CallError;
-  /**
-   * The Proposal an earlier round of this same call, from this same credential, was held on: the surface vouches for
-   * that. Once a person has decided it, the call answers where it stands instead of running again.
-   */
   readonly waitsOn?: string;
 };
 
-/** The Proposal a call's answer links to: while it is `presented`, the call waits on a person who opens `url`. */
 export type HeldProposal = { readonly proposal_id: string; readonly url: string; readonly status: ProposalStatus };
 
 export type AgentResult = { readonly outcome: ToolOutcome; readonly held?: HeldProposal };
