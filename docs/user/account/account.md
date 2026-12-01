@@ -21,12 +21,10 @@ owner. An unclaimed link more than 24 hours old says the sandbox expired. See
 Every place you're signed in, most recently active first: each browser, and each computer where you ran
 `ployz login`. The browser you're using says **This device**.
 
-To sign a browser out, click **Sign out** on its row. It's signed out at once, and the row
-goes away. Your agents that no remaining signed-in browser [connected](connect-an-agent.md#disconnect)
-are disconnected too.
-
-A CLI session shows **CLI** and has no button. To sign a computer's CLI out, run `ployz logout`
-on it (see [CLI and coding agents](../cli/overview.md)).
+To sign a browser or a computer's CLI out, click **Sign out** on its row. It's signed out at once,
+and the row goes away. A CLI signed out this way also loses its access to your servers, as
+`ployz logout` takes it away. Your agents that no remaining signed-in browser
+[connected](connect-an-agent.md#disconnect) are disconnected too.
 
 ## Connected agents
 

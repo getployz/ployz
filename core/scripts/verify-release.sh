@@ -79,7 +79,8 @@ smoke_cli() {
     grep -Fq '"value": 1' <<<"$setting" || fail "$archive read back the wrong Setting: $setting"
     unset PLOYZ_STORE
     set +e
-    cloud=$(PLOYZ_KEY=ployz_release_smoke ployz project ls)
+    # Any key's seed: Cloud refuses one it doesn't know, which it can only say over HTTPS.
+    cloud=$(PLOYZ_KEY=$(printf '5e%.0s' $(seq 32)) ployz project ls)
     set -e
     code=$(printf '%s' "$cloud" | sed -n 's/.*"code":"\([a-z_]*\)".*/\1/p')
     case "$code" in

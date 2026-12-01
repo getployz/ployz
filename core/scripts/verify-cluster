@@ -239,13 +239,14 @@ def pair_cloud(private, commands, owns):
         environment = {key: value for key, value in os.environ.items() if key != "SERVERS"}
         commands([DASHBOARD / "scripts" / "verify" / "up.sh"], env={**environment, "VERIFY_REAL_SERVERS": "1", "VERIFY_IDLE_TIMEOUT": "0"}, timeout=1800)
     url, seed = dashboard_state(DASHBOARD)
-    # down stops only the instance this run started, which a later up.sh reseeds with another session.
+    # down stops only the instance this run started, not one a later up.sh started in its place.
     return dict(dashboard=str(DASHBOARD), url=url, organization=seed["organizationSlug"], owns_dashboard=owns,
-                seed=fingerprint(seed["cookie"]))
+                instance=dashboard_instance(DASHBOARD))
 
 
-def fingerprint(cookie):
-    return hashlib.sha256(cookie.encode()).hexdigest()
+def dashboard_instance(dashboard):
+    """What tells one start of the dashboard from the next: its dev server's process id."""
+    return (dashboard / ".verify" / "run" / "vite.pid").read_text().strip()
 
 
 def device_config(run):
@@ -696,11 +697,11 @@ def teardown(run, commands, backend):
         backend.destroy()
     private = Path(run["manifest"]).parent / "private"
     cloud = run.get("cloud", {})
-    if cloud.get("owns_dashboard") and cloud.get("seed"):
-        # Only the instance this run started: a later up.sh reseeds with another session.
+    if cloud.get("owns_dashboard") and cloud.get("instance"):
+        # Only the instance this run started, not one a later up.sh started in its place.
         try:
-            started = fingerprint(dashboard_state(Path(cloud["dashboard"]))[1]["cookie"]) == cloud["seed"]
-        except (OSError, StopIteration, ValueError, KeyError):
+            started = dashboard_instance(Path(cloud["dashboard"])) == cloud["instance"]
+        except OSError:
             started = False
         if started:
             commands([Path(cloud["dashboard"]) / "scripts" / "verify" / "down.sh"], check=False)

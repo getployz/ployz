@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
-import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
+import { and, asc, eq, gt, like } from "drizzle-orm";
 import { Effect } from "effect";
 import { decide } from "#/modules/policy/decide";
 import { type Caller, ciGrant, FULL_GRANT, grantLabel, type TokenGrant, type TokenKind } from "#/modules/identity/actor";
@@ -23,10 +23,7 @@ export const CLI_USER_AGENT_PREFIX = "ployz-cli/";
 
 /** Session rows a `ployz login` started. */
 export const isCliSession = like(session.userAgent, `${CLI_USER_AGENT_PREFIX}%`);
-/** Every other session. SQL's NOT LIKE is never true for NULL, so a session with no user agent counts here outright. */
-export const isNotCliSession = or(isNull(session.userAgent), notLike(session.userAgent, `${CLI_USER_AGENT_PREFIX}%`));
 export const isCliUserAgent = (userAgent: string | null) => userAgent?.startsWith(CLI_USER_AGENT_PREFIX) ?? false;
-
 
 export function hashOrganizationTokenSecret(secret: string) {
   return sha256Hex(secret);
