@@ -3,13 +3,18 @@ import { createHash } from "node:crypto";
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
-import type { OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
+import { getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
-import { Option, Schema } from "effect";
+import { Context, Option, Schema } from "effect";
 
 export const MCP_SCOPES = ["ployz", "offline_access"] as const;
+
+/** Fetches an agent's Client ID Metadata Document: better-auth's pinned Node fetcher, unless a test provides another. */
+export const ClientMetadataFetch = Context.Reference<{ readonly fetch: typeof fetchClientMetadataResource }>("ployz/ClientMetadataFetch", {
+  defaultValue: () => ({ fetch: fetchClientMetadataResource }),
+});
 const CONNECT_PAGE = "/connect";
 
 export const mcpEndpoints = (appUrl: URL) => ({
@@ -108,7 +113,8 @@ const ClientScopes = Schema.Struct({ scopes: Schema.NullOr(Schema.Array(Schema.S
  * The MCP spec keeps `offline_access` out of the resource's challenge and metadata and leaves refresh tokens to the
  * authorization server, so a client that requests exactly the challenged scope (Glama does) never asks for one. A
  * connection lasts until it's disconnected or the browser it was made in signs out, so every client allowed `offline_access` is asked for
- * it and gets a refresh token rather than an hour of access.
+ * it and gets a refresh token rather than an hour of access. A client named by its metadata document's URL has no row
+ * on its first authorize, so the client is read the way the provider will read it, which fetches that document.
  *
  * Only the client's own authorize request is widened. Consent and sign-in re-run authorize with the query `/connect`
  * signed, and widening that would ask for more than the consent just given and send the person back to `/connect`.
@@ -125,7 +131,9 @@ const askForRefresh: BetterAuthPlugin = {
           if (Option.isNone(asked)) return;
           const scopes = asked.value.scope.split(" ").filter((scope) => scope !== "");
           if (scopes.includes(OFFLINE_ACCESS)) return;
-          const row = await ctx.context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: asked.value.client_id }] });
+          const provider = ctx.context.getPlugin("oauth-provider");
+          if (provider === null) return;
+          const row = await getOAuthProviderApi(ctx, provider.options).getClient(asked.value.client_id);
           const client = Schema.decodeUnknownOption(ClientScopes)(row);
           if (!Option.exists(client, ({ scopes: allowed }) => (allowed ?? MCP_SCOPES).includes(OFFLINE_ACCESS))) return;
           return { context: { [source]: { ...params, scope: [...scopes, OFFLINE_ACCESS].join(" ") } } };
@@ -186,7 +194,7 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
-export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
+export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
     jwt({ jwt: { issuer }, disableSettingJwtHeader: true }),
@@ -205,7 +213,7 @@ export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
       },
       extensions: [{ claims: { accessToken: grantClaims(signedIn) } }],
     }),
-    cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+    cimd({ fetchClientMetadataResource: metadataFetch, metadataProfile: "mcp-2026-07-28" }),
     bindCredentialsToGrant(resource),
     askForRefresh,
   ];

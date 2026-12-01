@@ -22,7 +22,10 @@ approve anything.
 
    In other apps, look for **Add custom connector** or **Remote MCP server** and paste the link.
 2. The app opens Ployz in your browser. Sign in if you aren't already.
-3. Pick the **Organization** the agent works in and click **Allow**. The one you're working in now
+3. Check the page names the app you added. Most apps also show the domain they come from under
+   their name. An app can pick any name, but not that domain, so don't allow one from a domain you
+   don't recognize.
+4. Pick the **Organization** the agent works in and click **Allow**. The one you're working in now
    is picked to start with.
 
 <!-- screenshot: the Connect an agent to Ployz page with the Organization picker -->
