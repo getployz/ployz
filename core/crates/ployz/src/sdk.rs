@@ -481,12 +481,13 @@ async fn dial(
 }
 
 impl Session {
-    /// Every call of this Session from now on joins `deployment`'s trace.
-    pub(crate) fn traced(self, deployment: &ployz_store::DeploymentId) -> Self {
+    /// Every call of this Session from now on joins the Deploy run whose root's
+    /// `traceparent` is `root`.
+    pub(crate) fn traced(self, root: &str) -> Self {
         if let Ok(mut client) = self.inner.client.lock()
             && let Some(client) = client.as_mut()
         {
-            client.trace(deployment);
+            client.trace(root.to_owned());
         }
         self
     }

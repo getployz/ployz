@@ -86,6 +86,10 @@ where
     Some(
         tracing_opentelemetry::layer()
             .with_tracer(tracer)
+            .with_location(false)
+            .with_threads(false)
+            .with_target(false)
+            .with_tracked_inactivity(false)
             .with_filter(filter_fn(|metadata| metadata.target() == TARGET)),
     )
 }

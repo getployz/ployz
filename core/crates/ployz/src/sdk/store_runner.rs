@@ -25,6 +25,7 @@ use ployz_store::{
 use serde::Deserialize as _;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use super::build::BuildOutcome;
 use super::preparation::{BuildReceipt, PreparationInput, UploadDigest, needs_upload};
@@ -189,47 +190,53 @@ async fn run_deployment_in(
     expect: Option<crate::connect::ClusterExpectation>,
     checkouts: Checkouts,
 ) -> Result<DeploymentSummary, RpcError> {
-    let claimed = run.claim(operator).await?;
-    let (targets, built) = match checkouts
-        .map_err(Unbuilt::Failed)
-        .and_then(|sources| targets(&claimed, sources))
-    {
-        Ok(targets) => targets,
-        Err(unbuilt) => return run.unbuilt(unbuilt).await,
-    };
-    if connections.is_empty() {
-        return run
-            .not_executed("No Server is enrolled in this Organization".into())
-            .await;
-    }
-    let session = match run
-        .connecting(async {
-            super::dial(connections, Arc::new(SystemConnector::default()), expect)
-                .await
-                .map(|session| session.traced(&run.deployment))
-        })
-        .await
-    {
-        Ok(Some(session)) => session,
-        // A run the store no longer holds stops here too. The store refuses this record
-        // from it, and that refusal is what the run returns.
-        Ok(None) => return run.not_executed("Cancelled before connecting".into()).await,
-        // Users read it on the Deployment: the connection's own sentence first, naming the
-        // Server where it knows which and saying whether a daemon answered, then what the
-        // connection said.
-        Err(error) => {
+    let root = crate::trace::run(&run.deployment.trace_id(), run.deployment.as_str());
+    let span = root.span.clone();
+    async move {
+        let claimed = run.claim(operator).await?;
+        let (targets, built) = match checkouts
+            .map_err(Unbuilt::Failed)
+            .and_then(|sources| targets(&claimed, sources))
+        {
+            Ok(targets) => targets,
+            Err(unbuilt) => return run.unbuilt(unbuilt).await,
+        };
+        if connections.is_empty() {
             return run
-                .not_executed(Failure {
-                    reason: error.to_string(),
-                    cause: ployz_core::error_chain::causes(&error),
-                    same_again: false,
-                })
+                .not_executed("No Server is enrolled in this Organization".into())
                 .await;
         }
-    };
-    let recorded = run.execute(&session, claimed, targets, built).await;
-    session.close().await;
-    recorded
+        let session = match run
+            .connecting(async {
+                super::dial(connections, Arc::new(SystemConnector::default()), expect)
+                    .await
+                    .map(|session| session.traced(&root.traceparent))
+            })
+            .await
+        {
+            Ok(Some(session)) => session,
+            // A run the store no longer holds stops here too. The store refuses this record
+            // from it, and that refusal is what the run returns.
+            Ok(None) => return run.not_executed("Cancelled before connecting".into()).await,
+            // Users read it on the Deployment: the connection's own sentence first, naming the
+            // Server where it knows which and saying whether a daemon answered, then what the
+            // connection said.
+            Err(error) => {
+                return run
+                    .not_executed(Failure {
+                        reason: error.to_string(),
+                        cause: ployz_core::error_chain::causes(&error),
+                        same_again: false,
+                    })
+                    .await;
+            }
+        };
+        let recorded = run.execute(&session, claimed, targets, built).await;
+        session.close().await;
+        recorded
+    }
+    .instrument(span)
+    .await
 }
 
 /// Every claim pair is kept, under its name: a name sealed after the claim

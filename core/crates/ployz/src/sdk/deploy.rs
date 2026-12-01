@@ -4,6 +4,7 @@ use crate::deploy::DeployPreview;
 use ployz_core::{DeployEvent, DeployOutcome, ExecutionError, RpcError};
 use std::ops::Deref;
 use tokio::sync::{Mutex, mpsc};
+use tracing::Instrument as _;
 
 /// Who runs Image Cleanup for a confirmed Deploy.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -161,7 +162,7 @@ impl PreparedDeploy {
                     .await;
             }
             Ok(outcome)
-        });
+        }.in_current_span());
         Ok(RunningDeploy {
             cancel,
             events: Mutex::new(Some(rx)),
