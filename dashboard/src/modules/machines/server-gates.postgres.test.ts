@@ -137,7 +137,7 @@ describe("Server management and copy deletion", () => {
   });
 
   it("refuses an owner's agent login Server access, so its reads go through Cloud", async () => {
-    const agent: Caller = { ...caller(ids.admin), role: "owner", credential: { kind: "token", id: "t", grant: { permissions: null, environment: null } }, via: "agent" };
+    const agent: Caller = { ...caller(ids.admin), role: "owner", credential: { kind: "token", id: "t", grant: { permissions: null, environment: null }, made: "agent" }, via: "agent" };
     const access = await outcomeOf(() => provideServerAccess(agent as never, { checkHolders: false }) as never, ids.admin);
     expect(JSON.parse(access).refusal.code).toEqual("forbidden");
   });
