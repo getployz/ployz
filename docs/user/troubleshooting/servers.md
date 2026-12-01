@@ -97,8 +97,8 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 - `The disk has ... free, and managed volumes need ...`
 
   Free disk space, give the server a bigger disk, or put managed volumes on a disk of their own
-  with `--storage zfs:/dev/...`. Ployz keeps a quarter of the main disk, at least 2 GiB, free for
-  the system. An 8 GiB disk fits a small volume; use 30 GiB or more for room to grow.
+  with `--storage zfs:/dev/...`. Ployz keeps a tenth of the main disk, between 1 GiB and 20 GiB,
+  free for the system. An 8 GiB disk fits a small volume; use 30 GiB or more for room to grow.
 
 - `Disk is ... GiB. Ployz needs 7 GiB.`
 
@@ -994,8 +994,8 @@ sudo docker system df
 
 You'll see `Not enough disk space: about ... more free space is needed`.
 
-A managed volume needs its whole storage limit free on the server, on top of the quarter of the
-disk Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
+A managed volume needs its whole storage limit free on the server, on top of the tenth of the
+disk, between 1 GiB and 20 GiB, that Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
 volume's storage limit before you deploy it. See [Volumes](../services/volumes.md).
 
 ## Related

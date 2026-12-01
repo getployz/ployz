@@ -307,8 +307,15 @@ fn unknown(message: &str) -> StorageCapacityError {
 /// fits on an 8 GiB disk.
 const MINIMUM_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The least root space kept for the operating system, its images and logs on a small disk.
-const MINIMUM_HOST_RESERVE_BYTES: u64 = 2 * STORAGE_GIB;
+/// The root space kept for the operating system, its images and logs: a tenth of the disk, at
+/// least this on a small one and at most [`MAXIMUM_HOST_RESERVE_BYTES`] on a large one.
+const MINIMUM_HOST_RESERVE_BYTES: u64 = STORAGE_GIB;
+const MAXIMUM_HOST_RESERVE_BYTES: u64 = 20 * STORAGE_GIB;
+
+/// What ZFS keeps of a new file-backed Pool's backing for itself: the space past its last whole
+/// metaslab, up to 256 MiB on a Pool of a few GiB, and its labels. A first Pool allocates it up
+/// front, so a small one doesn't grow by a whole GiB the moment it's created.
+pub const FIRST_POOL_ZFS_BYTES: u64 = 384 * 1024 * 1024;
 
 /// Pool headroom applied consistently when planning, creating, and growing.
 ///
@@ -323,7 +330,7 @@ pub fn storage_with_headroom(commitment: u64) -> Result<u64, StorageCapacityErro
 /// Root space preserved for the operating system.
 #[must_use]
 pub fn storage_host_reserve(total: u64) -> u64 {
-    (total / 4).max(MINIMUM_HOST_RESERVE_BYTES)
+    (total / 10).clamp(MINIMUM_HOST_RESERVE_BYTES, MAXIMUM_HOST_RESERVE_BYTES)
 }
 
 /// Rounded backing growth, preserving the difference between backing length and ZFS size.
@@ -450,7 +457,7 @@ impl StorageCapacity {
                         0
                     } else {
                         minimum
-                            .checked_add(STORAGE_GIB)
+                            .checked_add(FIRST_POOL_ZFS_BYTES)
                             .ok_or_else(|| unknown("initial Pool estimate overflows u64"))?
                     },
                     host_available_bytes,
@@ -600,7 +607,7 @@ mod tests {
             backing_length_bytes: 4 * STORAGE_GIB,
             backing_allocated_bytes: 4 * STORAGE_GIB,
             host_total_bytes: 80 * STORAGE_GIB,
-            host_available_bytes: 20 * STORAGE_GIB,
+            host_available_bytes: 8 * STORAGE_GIB,
         };
         capacity.unmanaged_used_bytes = 0;
         let error = capacity
@@ -636,7 +643,7 @@ mod tests {
             backing_length_bytes: 101 * STORAGE_GIB,
             backing_allocated_bytes: 101 * STORAGE_GIB,
             host_total_bytes: 200 * STORAGE_GIB,
-            host_available_bytes: 60 * STORAGE_GIB,
+            host_available_bytes: 30 * STORAGE_GIB,
         };
         assert!(matches!(
             capacity.budget(&volumes),
@@ -711,7 +718,7 @@ mod tests {
             ..
         } = &mut capacity.backing
         {
-            *host_available_bytes = 30 * STORAGE_GIB;
+            *host_available_bytes = 20 * STORAGE_GIB;
         }
         assert!(matches!(
             capacity.budget(&volumes),
@@ -812,13 +819,20 @@ mod tests {
     }
 
     #[test]
-    fn a_first_volume_fits_beside_the_system_on_an_8_gib_disk() {
-        // Each disk after install: about 3 GiB of system, Docker and Ployz.
-        for (disk_gib, hint_gib) in [(8, 1), (16, 7), (30, 16), (100, 64)] {
+    fn a_1_gib_volume_fits_on_an_aws_8_gib_root_and_a_large_disk_keeps_at_most_20_gib() {
+        let gib = |tenths: u64| tenths * STORAGE_GIB / 10;
+        // Each root after install: total, free, and the largest whole-GiB Volume it then takes.
+        // EC2's 8 GiB Ubuntu root is a 6.8 GiB filesystem with 3.1 GiB free.
+        for (total, available, hint_gib) in [
+            (gib(68), gib(31), 1),
+            (gib(160), gib(130), 9),
+            (gib(1000), gib(970), 78),
+            (gib(10240), gib(10200), 908),
+        ] {
             let capacity = StorageCapacity {
                 backing: StorageBacking::Unallocated {
-                    host_total_bytes: disk_gib * STORAGE_GIB,
-                    host_available_bytes: (disk_gib - 3) * STORAGE_GIB,
+                    host_total_bytes: total,
+                    host_available_bytes: available,
                 },
                 unmanaged_used_bytes: 0,
                 slot_bound_bytes: 0,
@@ -829,7 +843,7 @@ mod tests {
             assert_eq!(
                 capacity.committable_hint_bytes().unwrap(),
                 hint_gib * STORAGE_GIB,
-                "{disk_gib} GiB disk"
+                "{total} byte root"
             );
         }
     }
@@ -944,9 +958,9 @@ mod tests {
         assert_eq!(error.details.get("code").unwrap(), "insufficient_storage");
         assert_eq!(
             error.details.get("shortfall_bytes").unwrap(),
-            19_542_101_196u64
+            5_986_110_668u64
         );
-        assert!(error.message.contains("18.20 GiB"));
+        assert!(error.message.contains("5.58 GiB"));
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 60 * STORAGE_GIB,
         };

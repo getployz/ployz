@@ -2972,7 +2972,7 @@ async fn a_pull_onto_a_machine_without_a_pool_creates_the_pool_sized_for_the_wri
     assert_eq!(reply.pointer("/Ok/pull/target"), Some(&json!("w-1-1")));
     let log = commands(&test);
     assert_eq!(log.matches("zpool create").count(), 1, "{log}");
-    assert!(log.contains("fallocate -l 1342177280 "), "{log}");
+    assert!(log.contains("fallocate -l 1744830464 "), "{log}");
     assert_eq!(
         fs::read_to_string(test.0.join("slot")).unwrap(),
         format!("{BOUND}\n")

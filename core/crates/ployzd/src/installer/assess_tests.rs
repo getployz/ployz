@@ -404,7 +404,7 @@ fn zfs_validation_preserves_the_host_root_reserve() {
         reason,
         Blocker::new(
             BlockerCode::RootReserve,
-            "The disk has 25.1 GiB free, and managed volumes need 25.1 GiB, as Ployz keeps 25.0 GiB of it for the system. Free some space, use a bigger disk, or add `--storage none` to start without managed volumes."
+            "The disk has 10.1 GiB free, and managed volumes need 10.1 GiB, as Ployz keeps 10.0 GiB of it for the system. Free some space, use a bigger disk, or add `--storage none` to start without managed volumes."
         )
     );
     facts.root_filesystem.available_bytes = reserve + ZFS_SMOKE_BYTES;

@@ -47,13 +47,13 @@ fn complete_plan_reports_all_four_volumes_before_any_deployment() {
     assert_eq!(error.details.get("machine").unwrap(), "machine1");
     assert_eq!(
         error.details.get("required_growth_bytes").unwrap(),
-        62_491_774_156u64
+        61_820_685_516u64
     );
     assert_eq!(
         error.details.get("shortfall_bytes").unwrap(),
-        19_542_101_196u64
+        5_986_110_668u64
     );
-    assert!(error.message.contains("18.20 GiB"));
+    assert!(error.message.contains("5.58 GiB"));
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn placement_uses_an_alternative_and_unknown_capacity_holds() {
     second.storage = first.storage;
     let mut snapshot = DeploySnapshot {
         storage_capacity: BTreeMap::from([
-            (first.machine.id, Ok(capacity(20))),
+            (first.machine.id, Ok(capacity(12))),
             (second.machine.id, Ok(capacity(80))),
         ]),
         machines: vec![first, second],
