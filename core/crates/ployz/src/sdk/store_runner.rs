@@ -1173,14 +1173,16 @@ impl Run {
         // switch commit. A row waiting on its read is recorded once it lands.
         let mut reading = FuturesUnordered::new();
         let mut asked = BTreeSet::new();
-        let mut awaiting: BTreeMap<(ServiceName, MachineId), ployz_store::ServerProgress> =
-            BTreeMap::new();
+        // Each row recorded without its lines, with the Container whose read it waits on.
+        let mut awaiting: BTreeMap<
+            (ServiceName, MachineId),
+            (ContainerId, ployz_store::ServerProgress),
+        > = BTreeMap::new();
         let mut latest = (Vec::new(), 0);
         let mut ended = None;
         // The run's events, until its Outcome or its end. Reads still out then land after.
         let mut open = true;
         loop {
-            let mut landed = None;
             let event = tokio::select! {
                 biased;
                 event = running.next(), if open && ended.is_none() => match event {
@@ -1192,7 +1194,6 @@ impl Run {
                 },
                 Some((container, read)) = reading.next(), if !reading.is_empty() => {
                     stopped.insert(container, read);
-                    landed = Some(container);
                     None
                 }
                 else => break,
@@ -1290,29 +1291,41 @@ impl Run {
                 row.exec = Some(exec.clone());
                 row.seq = Some(seq);
                 awaiting.remove(&(row.service.clone(), row.machine));
-                if container.is_some_and(|container| !stopped.contains_key(&container))
-                    && matches!(row.state, RowState::Failed { log: Some(_), .. })
-                {
-                    awaiting.insert((row.service.clone(), row.machine), row.clone());
+                if let Some(container) = container.filter(|container| {
+                    !stopped.contains_key(container)
+                        && matches!(row.state, RowState::Failed { log: Some(_), .. })
+                }) {
+                    awaiting.insert((row.service.clone(), row.machine), (container, row.clone()));
                 }
                 pending.push(row);
             }
-            // A row still showing the Container whose read landed gets its lines now.
-            if let Some(container) = landed {
-                let rows: Vec<_> = awaiting
-                    .extract_if(.., |_, row| tracker.container(row) == Some(container))
-                    .map(|(_, row)| row)
-                    .collect();
-                for mut row in rows {
-                    if let (RowState::Failed { log: Some(log), .. }, Some((read, _))) =
-                        (&mut row.state, stopped.get(&container))
-                    {
-                        *log = read.clone();
-                    }
-                    seq += 1;
-                    row.seq = Some(seq);
-                    pending.push(row);
+            // A row whose failure moved to another Container with the same words waits on
+            // that one's read instead; one whose Container's read landed gets its lines now.
+            let mut filled = Vec::new();
+            for (key, (waits_on, row)) in &mut awaiting {
+                let Some(container) = tracker.container(row) else {
+                    continue;
+                };
+                if container != *waits_on {
+                    *waits_on = container;
+                    unread.push((key.1, container));
                 }
+                if stopped.contains_key(&container) {
+                    filled.push(key.clone());
+                }
+            }
+            for key in filled {
+                let Some((container, mut row)) = awaiting.remove(&key) else {
+                    continue;
+                };
+                if let (RowState::Failed { log: Some(log), .. }, Some((read, _))) =
+                    (&mut row.state, stopped.get(&container))
+                {
+                    *log = read.clone();
+                }
+                seq += 1;
+                row.seq = Some(seq);
+                pending.push(row);
             }
             if let Some(client) = &client {
                 for (machine, container) in unread {
@@ -1338,8 +1351,9 @@ impl Run {
                 .map(|(service, _)| service.clone())
                 .collect();
             // Each event is a full snapshot, so one already waiting carries this one's
-            // Services too: record once the run caught up, not once per event.
-            if !running.behind() {
+            // Services too: record once the run caught up, not once per event. After the
+            // Outcome this loop reads no more events, so it records at once.
+            if ended.is_some() || !running.behind() {
                 self.flush(&mut pending, &done, &mut confirmed).await;
             }
         }
