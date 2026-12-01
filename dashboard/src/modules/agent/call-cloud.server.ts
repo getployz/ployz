@@ -291,6 +291,8 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.accepts_ingress === false && { acceptsIngress: false }),
   ...(set.build_concurrency.action === "automatic" && { buildConcurrency: "automatic" }),
   ...(set.build_concurrency.action === "set" && { buildConcurrency: set.build_concurrency.value }),
+  ...(set.region !== undefined && { region: set.region.action === "set" ? set.region.value : null }),
+  ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
 const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action }: Act, approved: string | null) {

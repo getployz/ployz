@@ -12,6 +12,7 @@ import {
 } from "#/modules/runtime/runtime.collection";
 
 export const REGION_LABEL = "region";
+export const POOL_LABEL = "pool";
 
 /** A Server's region: its `region` label, or default with none, as placement reads it. */
 export const regionOfLabels = (labels: Readonly<Record<string, string>>): string => labels[REGION_LABEL] ?? DEFAULT_REGION;

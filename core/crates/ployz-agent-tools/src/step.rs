@@ -221,6 +221,14 @@ pub enum Subject {
     },
 }
 
+/// Set a Server's label to a value, or clear it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "action", content = "value")]
+pub enum LabelChange {
+    Set(String),
+    Clear,
+}
+
 /// A Server by ID, with the name it had when the call read it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -260,6 +268,14 @@ pub enum Action {
         accepts_services: Option<bool>,
         accepts_ingress: Option<bool>,
         build_concurrency: BuildConcurrencyUpdate,
+        /// Absent keeps the Server's region.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        region: Option<LabelChange>,
+        /// Absent keeps the Server's pool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pool: Option<LabelChange>,
     },
     Clean {
         leftover: Namespace,

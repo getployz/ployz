@@ -662,10 +662,21 @@
                       "type": "integer"
                     },
                     "type": "object"
+                  },
+                  {
+                    "items": {
+                      "description": "A row: count, and optional region, pool, labels {key: value} and without [key].",
+                      "required": [
+                        "count"
+                      ],
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
                   }
                 ],
                 "default": 1,
-                "description": "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+                "description": "How many copies of the Service run: a number, counts by region like {\"fsn\":2,\"syd\":1}, or rows like [{\"pool\":\"boat\",\"count\":2}].",
                 "examples": [
                   3,
                   {
@@ -2591,7 +2602,7 @@
       "title": "Stop a Service"
     },
     {
-      "description": "Change what a Server accepts right away: builds and how many at once, Services and web traffic. Turning web traffic off on the last Server serving your domains asks a human to approve. May need a person.",
+      "description": "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve. May need a person.",
       "destructive": false,
       "gate": "cloud",
       "idempotent": true,
@@ -2613,6 +2624,14 @@
           "build_concurrency": {
             "description": "How many builds run there at once: a count from 1 to 255, e.g. `4`, or `auto` to let Ployz choose.",
             "pattern": "^(auto|[0-9]+)$",
+            "type": "string"
+          },
+          "pool": {
+            "description": "Pool, e.g. `boat`; `\"\"` clears it.",
+            "type": "string"
+          },
+          "region": {
+            "description": "Region, e.g. `fsn`; `\"\"` clears it.",
             "type": "string"
           },
           "request_key": {

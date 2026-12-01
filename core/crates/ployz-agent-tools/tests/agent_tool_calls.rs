@@ -11,9 +11,10 @@ use std::time::Duration;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, INSTRUCTIONS, MetricsQuery,
-    MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step, StoreAt, Timestamp,
-    ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example, lint, resume, start,
+    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, INSTRUCTIONS, LabelChange,
+    MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step, StoreAt,
+    Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example, lint,
+    resume, start,
 };
 use ployz_core::{
     BuildConcurrencyUpdate, DeployOutcome, DeployPreview, MachineLogService, ServiceName,
@@ -1882,7 +1883,7 @@ fn server_set_sends_only_the_values_it_was_given() {
         &store,
         in_org(),
         "server_set",
-        json!({ "server": "db-1", "accepts_ingress": false, "build_concurrency": "auto" }),
+        json!({ "server": "db-1", "accepts_ingress": false, "build_concurrency": "auto", "region": "", "pool": "Boat" }),
         "set-1",
         &mut cloud,
     )
@@ -1896,12 +1897,15 @@ fn server_set_sends_only_the_values_it_was_given() {
             accepts_services: None,
             accepts_ingress: Some(false),
             build_concurrency: BuildConcurrencyUpdate::Automatic,
+            region: Some(LabelChange::Clear),
+            pool: Some(LabelChange::Set(pool)),
         },
     ] = acted.as_slice()
     else {
         panic!("set acts once, with the given values: {acted:?}");
     };
     assert_eq!(server.name.as_str(), "db-1");
+    assert_eq!(pool, "boat");
 }
 
 #[test]
@@ -2034,6 +2038,14 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
             json!({ "server": "db-1", "build_concurrency": "300" }),
             Some("build_concurrency"),
         ),
+        (
+            json!({ "server": "db-1", "region": "f s n" }),
+            Some("region"),
+        ),
+        (
+            json!({ "server": "db-1", "pool": " boat\u{7}" }),
+            Some("pool"),
+        ),
     ] {
         let refusal = drive(&store, in_org(), "server_set", input, "set-1", &mut cloud).refused();
         assert_eq!(refusal.code.as_str(), "invalid_argument");
@@ -2054,7 +2066,9 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
             "accepts_builds",
             "accepts_services",
             "accepts_ingress",
-            "build_concurrency"
+            "build_concurrency",
+            "region",
+            "pool"
         ]
     );
 }
