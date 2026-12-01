@@ -39,8 +39,8 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         command.arg("--json");
     }
     command
-        .args(args)
         .args(["--ployz-config", home.join("config.yaml").to_str().unwrap()])
+        .args(args)
         .current_dir(home)
         .env("HOME", home)
         .env("AI_AGENT", "off")
@@ -108,7 +108,13 @@ fn objects(command: &str, stdout: &[u8]) -> Vec<Value> {
 #[test]
 fn each_command_prints_what_its_kind_allows() {
     let kinds = kinds();
-    assert!(!kinds.is_empty(), "no command names its kind of output");
+    for call in CALLS {
+        assert!(
+            kinds.iter().any(|(command, _)| command == call.command),
+            "`{}` no longer names its kind of output",
+            call.command
+        );
+    }
     for (command, kind) in &kinds {
         let Call { setup, args, .. } = CALLS
             .iter()

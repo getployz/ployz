@@ -88,6 +88,16 @@ impl Follow {
     pub(crate) const fn answer(self) -> Answer {
         Answer(())
     }
+
+    /// The answer of a run that then fails: the caller returns the failure, so nothing
+    /// answers after it.
+    pub(crate) fn answer_before_failing<T: Serialize + ?Sized>(
+        &self,
+        value: &T,
+        human: impl FnOnce(),
+    ) -> Result<(), Failure> {
+        super::finish(value, human)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

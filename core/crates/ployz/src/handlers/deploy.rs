@@ -859,7 +859,7 @@ pub(super) fn execute(
                     Disposition::Settled
                 },
             );
-            ui::finish(&Next::new(&followed.view, Some(hint)), || {
+            out.answer_before_failing(&Next::new(&followed.view, Some(hint)), || {
                 say_unserved(&followed.view);
             })?;
             return Err(if interrupted {
