@@ -3,10 +3,7 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -24,7 +21,6 @@ use tonic::{Response, Status};
 
 const FRAME_EVERY: Duration = Duration::from_secs(1);
 const PROBE_AFTER: Duration = Duration::from_secs(2);
-pub(crate) const PROBE_WITHIN: Duration = Duration::from_secs(4);
 
 tokio::task_local! {
     static WORK: Option<Work>;
@@ -283,7 +279,7 @@ pub(crate) type Probe = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Liveness {
     running: Mutex<Option<WeakShared<BoxFuture<'static, bool>>>>,
-    syncing: Arc<AtomicBool>,
+    writing: Arc<Mutex<Option<Shared<BoxFuture<'static, bool>>>>>,
 }
 
 impl Liveness {
@@ -306,18 +302,25 @@ impl Liveness {
     }
 
     pub(crate) fn synced_write(&self, path: PathBuf) -> impl Future<Output = bool> + use<> {
-        let syncing = Arc::clone(&self.syncing);
+        let writing = Arc::clone(&self.writing);
         async move {
-            if syncing.swap(true, Ordering::SeqCst) {
-                return false;
-            }
-            tokio::task::spawn_blocking(move || {
-                let written = crate::host_facts::time_one_sync(&path).is_ok();
-                syncing.store(false, Ordering::SeqCst);
-                written
-            })
-            .await
-            .unwrap_or(false)
+            let write = {
+                let mut writing = writing.lock().expect("the synced write is never poisoned");
+                match writing.as_ref() {
+                    Some(write) if write.peek().is_none() => write.clone(),
+                    _ => {
+                        let write = tokio::task::spawn_blocking(move || {
+                            crate::host_facts::time_one_sync(&path).is_ok()
+                        })
+                        .map(|written| written.unwrap_or(false))
+                        .boxed()
+                        .shared();
+                        *writing = Some(write.clone());
+                        write
+                    }
+                }
+            };
+            write.await
         }
     }
 }
@@ -326,12 +329,8 @@ pub(crate) async fn answers(
     ping: impl Future<Output = bool>,
     sync: impl Future<Output = bool>,
 ) -> bool {
-    tokio::time::timeout(PROBE_WITHIN, async {
-        let (pinged, synced) = tokio::join!(ping, sync);
-        pinged && synced
-    })
-    .await
-    .unwrap_or(false)
+    let (pinged, synced) = tokio::join!(ping, sync);
+    pinged && synced
 }
 
 pub struct ProgressStream {

@@ -80,6 +80,31 @@ async fn a_hung_dockerd_or_a_dead_disk_is_no_progress() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_disk_is_progress_however_long_its_write_takes() {
+    let slow: Probe = Arc::new(|| {
+        let sync = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            true
+        };
+        answers(async { true }, sync).boxed()
+    });
+    let work = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), slow, true, work).into_inner();
+    let span = WINDOW * 6;
+    let frames = frames_during(&mut stream, span).await;
+    assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_that_never_returns_is_no_progress() {
+    let wedged: Probe =
+        Arc::new(|| answers(async { true }, std::future::pending::<bool>()).boxed());
+    let work = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), wedged, true, work).into_inner();
+    assert!(frames_during(&mut stream, WINDOW * 3).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_step_outside_docker_and_the_disk_never_moves_on_a_timer() {
     let work = std::future::pending::<()>().map(|()| never_answers());
     let mut stream = serve(Pulse::default(), probe(true, true), true, work).into_inner();
