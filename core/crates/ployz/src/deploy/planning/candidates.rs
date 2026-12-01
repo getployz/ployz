@@ -2,9 +2,8 @@
 //! snapshot.
 
 use ployz_core::{
-    Claim, MachineName, MachineObservation, MembershipObservation, Namespace, Region,
-    RequestedServiceSpec, ServicePlacementEligibility, ServicePlacementIneligibleReason,
-    VOLUME_ORIGIN_CAPABILITY,
+    Claim, MachineName, MachineObservation, MembershipObservation, Namespace, RequestedServiceSpec,
+    ServicePlacementEligibility, ServicePlacementIneligibleReason, VOLUME_ORIGIN_CAPABILITY,
 };
 
 use crate::deploy::{DeploySnapshot, ServerAway};
@@ -128,12 +127,16 @@ impl<'snapshot> Candidates<'snapshot> {
             .all(|(_, candidacy)| *candidacy == Candidacy::Excluded(Exclusion::PlacementMismatch))
     }
 
-    /// The Machines in `region`, each with why it can't take the Service. `None` when
-    /// one of them can, or is left out by another placement constraint.
-    pub(super) fn away_in(&self, region: &Region) -> Option<Vec<(MachineName, ServerAway)>> {
+    /// The Machines `of` holds, as of a region or a row, each with why it can't take the
+    /// Service. `None` when one of them can, or is left out by another placement
+    /// constraint.
+    pub(super) fn away_in(
+        &self,
+        of: impl Fn(&ployz_core::Machine) -> bool,
+    ) -> Option<Vec<(MachineName, ServerAway)>> {
         self.0
             .iter()
-            .filter(|(machine, _)| Region::of(&machine.machine) == *region)
+            .filter(|(machine, _)| of(&machine.machine))
             .map(|(machine, candidacy)| {
                 let away = match candidacy {
                     Candidacy::Excluded(Exclusion::Down) => ServerAway::Down,

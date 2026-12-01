@@ -626,8 +626,11 @@ pub struct RequestedServiceSpec {
     pub placement: Placement,
     /// How many replicas run in each region, for a Service that sets its replicas by
     /// region. It runs only on Servers in these regions, and `mode` holds their sum.
-    /// Empty for one count.
+    /// Empty for one count. For replicas set by rows, each region's sum of its rows.
     pub regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
+    /// The rows of a Service that sets its replicas by rows, in authored order. Each runs
+    /// its count on its own Servers, and `regions` holds their sums. Empty otherwise.
+    pub rows: Vec<crate::ReplicaRowSpec>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
@@ -646,6 +649,8 @@ pub struct ResolvedServiceSpec {
     pub placement: Placement,
     /// As [`RequestedServiceSpec::regions`], the same on every replica.
     pub regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
+    /// As [`RequestedServiceSpec::rows`], the same on every replica.
+    pub rows: Vec<crate::ReplicaRowSpec>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ResolvedServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
@@ -659,6 +664,34 @@ impl RequestedServiceSpec {
     pub fn held_to(&self, region: &crate::Region) -> Self {
         let mut held = self.clone();
         held.placement.constraints.insert(region.constraint());
+        held
+    }
+
+    /// This Service held to the share of its replicas `machine` is in: the first of its
+    /// rows that matches it, or its region's count. None when it is in none, or the
+    /// Service sets neither rows nor counts by region.
+    #[must_use]
+    pub fn held_on(&self, machine: &crate::Machine) -> Option<Self> {
+        if !self.rows.is_empty() {
+            return self
+                .rows
+                .iter()
+                .find(|row| row.admits(machine))
+                .map(|row| self.held_to_row(row));
+        }
+        let region = crate::Region::of(machine);
+        self.regions
+            .contains_key(&region)
+            .then(|| self.held_to(&region))
+    }
+
+    /// This Service on the Servers of `row` alone, to find the Servers that take one
+    /// row's replicas.
+    #[must_use]
+    pub fn held_to_row(&self, row: &crate::ReplicaRowSpec) -> Self {
+        let mut held = self.clone();
+        held.rows = vec![row.clone()];
+        held.regions = [(row.region.clone(), row.count)].into();
         held
     }
 
@@ -735,6 +768,7 @@ impl RequestedServiceSpec {
             container: self.container.clone(),
             placement: self.placement.clone(),
             regions: self.regions.clone(),
+            rows: self.rows.clone(),
             ports: self.ports.clone(),
             mount_graph: self.mount_graph.clone().try_into()?,
             pre_deploy: self.pre_deploy.clone(),
@@ -814,6 +848,7 @@ impl ResolvedServiceSpec {
             container: self.container.clone(),
             placement: self.placement.clone(),
             regions: self.regions.clone(),
+            rows: self.rows.clone(),
             ports: self.ports.clone(),
             mount_graph: self.mount_graph.to_requested(),
             pre_deploy: self.pre_deploy.clone(),

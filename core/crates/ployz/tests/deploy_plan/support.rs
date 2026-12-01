@@ -107,6 +107,7 @@ pub(super) fn requested(mode: ServiceMode) -> RequestedServiceSpec {
         },
         placement: Placement::default(),
         regions: Default::default(),
+        rows: Default::default(),
         ports: Vec::new(),
         mount_graph: Default::default(),
         pre_deploy: None,
@@ -316,6 +317,38 @@ pub(super) fn in_region(mut machine: MachineObservation, region: &str) -> Machin
         .labels
         .insert("region".parse().unwrap(), region.parse().unwrap());
     machine
+}
+
+pub(super) fn in_pool(machine: MachineObservation, pool: &str) -> MachineObservation {
+    with_label(machine, "pool", pool)
+}
+
+pub(super) fn with_label(
+    mut machine: MachineObservation,
+    key: &str,
+    value: &str,
+) -> MachineObservation {
+    machine
+        .machine
+        .labels
+        .insert(key.parse().unwrap(), value.parse().unwrap());
+    machine
+}
+
+/// `spec` with its replicas set by the authored `rows`, lowered as a Deploy lowers them in
+/// an Environment in `region`.
+pub(super) fn by_rows(
+    mut spec: RequestedServiceSpec,
+    rows: serde_json::Value,
+    region: &str,
+) -> RequestedServiceSpec {
+    let replicas: ployz_core::config::Replicas = serde_json::from_value(rows).unwrap();
+    (spec.placement, spec.regions, spec.rows) =
+        ployz_core::config::lower_placement(&replicas, &ployz_core::Region::parse(region).unwrap());
+    spec.mode = ServiceMode::Replicated {
+        replicas: NonZeroU32::new(replicas.total()).unwrap(),
+    };
+    spec
 }
 
 pub(super) fn kept_in(mut spec: RequestedServiceSpec, region: &str) -> RequestedServiceSpec {

@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerObservation, CopyRotation, HookContainer, HostBind,
-    MachineId, Namespace, PortPublication, Region, RegionWait, RequestedServiceSpec,
-    ResolvedServiceSpec, ResolvedUpdateConfig, ServiceContainer, ServiceId, ServiceMode,
-    ServiceName, ServiceObservation, SpecChange, UPDATE_CONTAINER_LIMITS_CAPABILITY,
+    MachineId, Namespace, PortPublication, Region, RegionWait, ReplicaRowSpec,
+    RequestedServiceSpec, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceContainer, ServiceId,
+    ServiceMode, ServiceName, ServiceObservation, SpecChange, UPDATE_CONTAINER_LIMITS_CAPABILITY,
     UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UpdateOrder, compare_observed,
 };
 
@@ -546,8 +546,9 @@ fn on_machine(
         .filter(move |container| container.as_observation().machine_id == machine_id)
 }
 
-/// What each waiting region is still short of on its own Servers.
-pub(super) type Shortfall = BTreeMap<Region, RegionWait>;
+/// What each waiting region, or row with its region, is still short of on its own
+/// Servers.
+pub(super) type Shortfall = BTreeMap<(Region, Option<ReplicaRowSpec>), RegionWait>;
 
 /// A replicated Service's counts by region: the regions that start replicas, and the ones
 /// `waiting` because no Server of theirs can take one now.
@@ -558,7 +559,8 @@ pub(super) type Shortfall = BTreeMap<Region, RegionWait>;
 /// none of the counted regions, those nearest this Deploy's version first. A replica that
 /// fills no count is removed. So a Server's label alone neither moves nor removes a replica
 /// while a region waits, and a replica kept in a waiting region's place goes once that
-/// region starts its own.
+/// region starts its own. A Service that sets its replicas by rows has a share for each
+/// row in place of each region, and the same rule holds row by row.
 pub(super) struct Spread<'a> {
     requested: &'a RequestedServiceSpec,
     /// Whether this Deploy signs the Service, so a copy admitted unsigned is outdated.
@@ -578,6 +580,8 @@ enum Standing {
 
 pub(super) struct RegionShare {
     pub(super) region: Region,
+    /// The row this share places, when the Service sets its replicas by rows.
+    pub(super) row: Option<ReplicaRowSpec>,
     pub(super) spec: RequestedServiceSpec,
     count: usize,
     labelled: BTreeSet<MachineId>,
@@ -589,22 +593,42 @@ impl<'a> Spread<'a> {
         snapshot: &super::DeploySnapshot,
         options: &PlanOptions,
     ) -> Self {
-        let regions = requested
-            .regions
-            .iter()
-            .filter(|_| matches!(requested.mode, ServiceMode::Replicated { .. }))
-            .map(|(region, count)| RegionShare {
-                region: region.clone(),
-                spec: requested.held_to(region),
-                count: count.get() as usize,
-                labelled: snapshot
-                    .machines
-                    .iter()
-                    .filter(|machine| Region::of(&machine.machine) == *region)
-                    .map(|machine| machine.machine.id)
-                    .collect(),
-            })
-            .collect();
+        let replicated = matches!(requested.mode, ServiceMode::Replicated { .. });
+        let labelled = |matches: &dyn Fn(&ployz_core::Machine) -> bool| {
+            snapshot
+                .machines
+                .iter()
+                .filter(|machine| matches(&machine.machine))
+                .map(|machine| machine.machine.id)
+                .collect()
+        };
+        let regions = if requested.rows.is_empty() {
+            requested
+                .regions
+                .iter()
+                .filter(|_| replicated)
+                .map(|(region, count)| RegionShare {
+                    region: region.clone(),
+                    row: None,
+                    spec: requested.held_to(region),
+                    count: count.get() as usize,
+                    labelled: labelled(&|machine| Region::of(machine) == *region),
+                })
+                .collect()
+        } else {
+            requested
+                .rows
+                .iter()
+                .filter(|_| replicated)
+                .map(|row| RegionShare {
+                    region: row.region.clone(),
+                    row: Some(row.clone()),
+                    spec: requested.held_to_row(row),
+                    count: row.count.get() as usize,
+                    labelled: labelled(&|machine| row.admits(machine)),
+                })
+                .collect()
+        };
         Self {
             requested,
             signed: options.signs(&requested.name),
@@ -625,7 +649,7 @@ impl<'a> Spread<'a> {
     pub(super) fn wait_for(&mut self, away: &[super::RegionAway]) {
         let (waiting, starting) = std::mem::take(&mut self.regions)
             .into_iter()
-            .partition(|share| away.iter().any(|away| away.region == share.region));
+            .partition(|share| away.iter().any(|away| share.is(away)));
         self.regions = starting;
         self.waiting = waiting;
     }
@@ -691,7 +715,7 @@ impl<'a> Spread<'a> {
                     waiting: count(share.count - settled - outdated),
                     outdated: count(outdated),
                 };
-                short.insert(share.region.clone(), wait);
+                short.insert((share.region.clone(), share.row.clone()), wait);
             }
         }
         (kept, short)
@@ -743,6 +767,16 @@ impl<'a> Spread<'a> {
     }
 }
 
+impl RegionShare {
+    /// Whether `away` names this share: its region, or its row.
+    pub(super) fn is(&self, away: &super::RegionAway) -> bool {
+        away.region == self.region && away.row.as_ref().map(|away| &away.row) == self.row.as_ref()
+    }
+}
+
+/// What each share still takes. A copy on a Server several open rows match counts toward
+/// the one that matches the fewest Servers, the first written of those, so a wide row
+/// doesn't use up the Servers a narrow one needs.
 struct Quota<'a> {
     spread: &'a Spread<'a>,
     left: Vec<usize>,
@@ -760,15 +794,17 @@ impl<'a> Quota<'a> {
         self.spread
             .regions
             .iter()
-            .position(|share| share.labelled.contains(machine))
+            .enumerate()
+            .filter(|(index, share)| {
+                share.labelled.contains(machine)
+                    && self.left.get(*index).is_some_and(|left| *left > 0)
+            })
+            .min_by_key(|(index, share)| (share.labelled.len(), *index))
+            .map(|(index, _)| index)
     }
 
     fn open(&self, machine: &MachineId) -> bool {
-        self.spread.regions.is_empty()
-            || self
-                .share(machine)
-                .and_then(|share| self.left.get(share))
-                .is_some_and(|left| *left > 0)
+        self.spread.regions.is_empty() || self.share(machine).is_some()
     }
 
     fn take(&mut self, machine: &MachineId) -> bool {
@@ -1427,6 +1463,7 @@ fn placed_spec(
         service_id,
         placement: requested.placement.clone(),
         regions: requested.regions.clone(),
+        rows: requested.rows.clone(),
         ..container.as_observation().resolved_spec.clone()
     }
 }

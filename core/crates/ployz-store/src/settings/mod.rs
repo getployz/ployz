@@ -346,7 +346,7 @@ impl ServiceSetting {
             Self::Replicas => Spec {
                 name: "replicas",
                 label: "Replicas",
-                description: "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+                description: "How many copies of the Service run: a number, counts by region like {\"fsn\":2,\"syd\":1}, or rows like [{\"pool\":\"boat\",\"count\":2}].",
                 field: "replicas",
                 access: Some(access!(replicas)),
                 core: Some(Setting::Replicas),
@@ -356,7 +356,16 @@ impl ServiceSetting {
                 unset: None,
                 expected: || {
                     let count = json!({ "type": "integer", "minimum": 1, "maximum": REPLICAS_MAX });
-                    json!({ "anyOf": [count, { "type": "object", "additionalProperties": count }] })
+                    let row = json!({
+                        "type": "object",
+                        "required": ["count"],
+                        "description": "A row: count, and optional region, pool, labels {key: value} and without [key].",
+                    });
+                    json!({ "anyOf": [
+                        count,
+                        { "type": "object", "additionalProperties": count },
+                        { "type": "array", "minItems": 1, "items": row },
+                    ] })
                 },
                 examples: || json!([3, { "fsn": 2, "syd": 1 }]),
             },
@@ -815,6 +824,7 @@ impl ServiceSetting {
             (Self::Replicas, Value::Object(counts)) => counts.iter().all(|(region, count)| {
                 crate::region::RegionName::parse(region.as_str()).is_ok() && count.is_number()
             }),
+            (Self::Replicas, Value::Array(_)) => self.decode::<Replicas>(value.clone()).is_ok(),
             (
                 Self::RestartPolicy | Self::UpdateOrder | Self::StopSignal | Self::Image,
                 Value::String(_),
@@ -869,10 +879,14 @@ impl ServiceSetting {
     }
 
     /// Text that spells a number becomes the number, for numeric Settings, and text
-    /// that spells an object becomes the object, for object Settings.
+    /// that spells an object becomes the object, for object Settings. Replicas take a list
+    /// of rows spelled as text too.
     pub(crate) fn coerce(self, value: Value) -> Value {
         if self == Self::Replicas {
-            return Self::coerce_object(self.coerce_number(value));
+            return match value.as_str().map(serde_json::from_str::<Value>) {
+                Some(Ok(rows @ Value::Array(_))) => rows,
+                _ => Self::coerce_object(self.coerce_number(value)),
+            };
         }
         if self == Self::StopSignal {
             return Self::signal_name(value);
@@ -926,8 +940,13 @@ impl ServiceSetting {
 
     /// A refused value: what this Setting expects and an example, never the value sent.
     pub(crate) fn invalid(self, message: &str) -> RpcError {
+        let message = if message.starts_with(&format!("{}[", self.name())) {
+            message.to_owned()
+        } else {
+            format!("{}: {message}", self.name())
+        };
         error::invalid(
-            format!("{}: {message}", self.name()),
+            message,
             json!({
                 "setting": self.name(),
                 "expected": self.expected(),

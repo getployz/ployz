@@ -20,7 +20,9 @@ pub fn compare_specs(
         return SpecChange::NeedsRecreate;
     }
     let resources = resource_change(&current.container.resources, &requested.container.resources);
-    if current.serving_shape() == requested.serving_shape() && current.regions == requested.regions
+    if current.serving_shape() == requested.serving_shape()
+        && current.regions == requested.regions
+        && current.rows == requested.rows
     {
         resources
     } else if resources == SpecChange::UpToDate && differs_in_placement_only(current, requested) {
@@ -62,7 +64,7 @@ pub fn compare_observed(
     compare_specs(&observation.resolved_spec, requested)
 }
 
-/// The counts by region are placement too: they say which Machines may hold a
+/// The counts by region and the rows are placement too: they say which Machines may hold a
 /// replica. A Global Container's Creation Key is fixed when it is created and
 /// carries its serving shape, placement included, so a Global Service's placement
 /// changes only with new Containers.

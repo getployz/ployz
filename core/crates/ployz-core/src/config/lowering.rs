@@ -418,7 +418,7 @@ fn lower_snapshot(
     let pre_deploy = lower_hook(config.pre_deploy_command, snapshot.setup_commands)?;
     let (entrypoint, command) =
         lower_start_command(config.start_command.as_deref(), snapshot.built_with)?;
-    let (placement, regions) = lower_placement(
+    let (placement, regions, rows) = lower_placement(
         &limits.replicas,
         &sources.region.cloned().unwrap_or_default(),
     );
@@ -477,6 +477,7 @@ fn lower_snapshot(
         },
         placement,
         regions,
+        rows,
         ports,
         mount_graph: Default::default(),
         pre_deploy,
@@ -504,27 +505,51 @@ fn lower_snapshot(
 
 /// Where a Service with `replicas` runs, as lowering writes it: counts by region set
 /// the per-region counts and no constraint; one count runs in the Environment's
-/// `region`.
+/// `region`. Rows set each row, a row with no region in `region`, and per region the sum
+/// of its rows, so a reader that knows no rows still runs the right number there.
 #[must_use]
 pub fn lower_placement(
     replicas: &super::Replicas,
     region: &Region,
-) -> (Placement, BTreeMap<Region, std::num::NonZeroU32>) {
+) -> (
+    Placement,
+    BTreeMap<Region, std::num::NonZeroU32>,
+    Vec<crate::ReplicaRowSpec>,
+) {
+    let rows = replicas
+        .rows()
+        .into_iter()
+        .flatten()
+        .map(|row| crate::ReplicaRowSpec {
+            region: row.region.clone().unwrap_or_else(|| region.clone()),
+            pool: row.pool.clone(),
+            labels: row.labels.clone(),
+            without: row.without.clone(),
+            count: row.count.into(),
+        })
+        .collect::<Vec<_>>();
     let placement = Placement {
-        constraints: match replicas.per_region() {
-            Some(_) => None,
-            None => Some(region.constraint()),
+        constraints: match replicas {
+            super::Replicas::Count(_) => Some(region.constraint()),
+            super::Replicas::PerRegion(_) | super::Replicas::Rows(_) => None,
         }
         .into_iter()
         .collect(),
     };
-    let regions = replicas
+    let mut regions = BTreeMap::<Region, std::num::NonZeroU32>::new();
+    let counts = replicas
         .per_region()
         .into_iter()
         .flatten()
         .map(|(region, count)| (region.clone(), (*count).into()))
-        .collect();
-    (placement, regions)
+        .chain(rows.iter().map(|row| (row.region.clone(), row.count)));
+    for (region, count) in counts {
+        regions
+            .entry(region)
+            .and_modify(|sum| *sum = sum.saturating_add(count.get()))
+            .or_insert(count);
+    }
+    (placement, regions, rows)
 }
 
 /// The authored variables with the PORT default, and who a Sealed value opens for when any is.

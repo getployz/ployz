@@ -339,3 +339,133 @@ impl std::fmt::Display for Region {
         self.0.fmt(f)
     }
 }
+
+/// A Server Pool: the value of a Server's `pool` Label, lowercase as a placement
+/// constraint compares it. A pooled Server takes a replicated Service's copies only from
+/// a row of its replicas that names its pool. It is not a Machine Pool.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(try_from = "String", into = "String")]
+pub struct Pool(String);
+
+impl Pool {
+    /// The Machine Label a pool is read from.
+    pub const LABEL: &'static str = "pool";
+
+    /// # Errors
+    /// Rejects what a Machine Label value can't be.
+    pub fn parse(value: impl Into<String>) -> Result<Self, crate::ValueError> {
+        let value = value.into();
+        match crate::MachineLabelValue::parse(value.as_str()) {
+            Ok(label) => Ok(Self(label.as_str().to_ascii_lowercase())),
+            Err(_) => Err(crate::ValueError::new(
+                "pool",
+                value,
+                "a Server label value, such as boat",
+            )),
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The pool `machine` is in, when its Labels name one.
+    #[must_use]
+    pub fn of(machine: &crate::Machine) -> Option<Self> {
+        machine
+            .labels
+            .get(Self::LABEL)
+            .map(|value| Self(value.as_str().to_ascii_lowercase()))
+    }
+}
+
+impl TryFrom<String> for Pool {
+    type Error = crate::ValueError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+impl From<Pool> for String {
+    fn from(value: Pool) -> Self {
+        value.0
+    }
+}
+impl std::str::FromStr for Pool {
+    type Err = crate::ValueError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+impl std::fmt::Display for Pool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// One row of a Service's replicas as lowering writes it: `count` copies on the Servers
+/// of `region` that match the rest of the row.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+pub struct ReplicaRowSpec {
+    pub region: Region,
+    /// None runs only on Servers in no pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pool: Option<Pool>,
+    /// Lowercase, compared as a placement constraint compares a value.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
+    pub labels: std::collections::BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>,
+    /// Labels a Server of this row must not carry at all.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub without: std::collections::BTreeSet<crate::MachineLabelKey>,
+    #[ts(type = "number")]
+    pub count: std::num::NonZeroU32,
+}
+
+impl ReplicaRowSpec {
+    /// Whether `machine` is one of this row's Servers: in its region and pool, carrying
+    /// each of its labels and none of the ones it runs without.
+    #[must_use]
+    pub fn admits(&self, machine: &crate::Machine) -> bool {
+        Region::of(machine) == self.region
+            && Pool::of(machine) == self.pool
+            && self.labels.iter().all(|(key, value)| {
+                machine
+                    .labels
+                    .get(key)
+                    .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(value.as_str()))
+            })
+            && self
+                .without
+                .iter()
+                .all(|key| !machine.labels.contains_key(key))
+    }
+
+    /// This row with `count`, the same where.
+    #[must_use]
+    pub fn with_count(&self, count: std::num::NonZeroU32) -> Self {
+        Self {
+            count,
+            ..self.clone()
+        }
+    }
+}
+
+/// Where a row runs, as a Wait names it: `eu · pool boat · disk=nvme · without spot`.
+impl std::fmt::Display for ReplicaRowSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.region)?;
+        if let Some(pool) = &self.pool {
+            write!(f, " · pool {pool}")?;
+        }
+        for (key, value) in &self.labels {
+            write!(f, " · {key}={value}")?;
+        }
+        for key in &self.without {
+            write!(f, " · without {key}")?;
+        }
+        Ok(())
+    }
+}

@@ -827,7 +827,8 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
 }
 
 /// Hide the fixed values clearing leaves that no person set: a Provisioned Volume's
-/// maximum, and the counts of the regions a host-data spec keeps, which show as names.
+/// maximum, the counts of the regions a host-data spec keeps, which show as names, and
+/// the counts of its rows.
 fn hide_cleared_values(spec: &mut Value) {
     let volumes = spec.get_mut("volumes").and_then(Value::as_array_mut);
     for volume in volumes.into_iter().flatten() {
@@ -840,6 +841,12 @@ fn hide_cleared_values(spec: &mut Value) {
             .as_object()
             .map(|counts| counts.keys().cloned().map(Value::String).collect());
         *regions = Value::Array(names.unwrap_or_default());
+    }
+    let rows = spec.get_mut("rows").and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten() {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("count");
+        }
     }
 }
 

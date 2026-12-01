@@ -105,8 +105,19 @@ pub fn parse_service_setting(input: Value) -> Result<Value, ConfigError> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let mut setting: ServiceSettingInput =
-        serde_json::from_value(input).map_err(|_| ConfigError::at("setting", expected(&field)))?;
+    let rows = input
+        .get("value")
+        .filter(|value| field == "replicas" && value.is_array())
+        .cloned();
+    let mut setting: ServiceSettingInput = serde_json::from_value(input).map_err(|_| match rows
+        .map(serde_json::from_value::<Replicas>)
+    {
+        Some(Err(error)) => ConfigError {
+            path: field.clone(),
+            message: error.to_string(),
+        },
+        _ => ConfigError::at("setting", expected(&field)),
+    })?;
     setting.normalize()?;
     Ok(serde_json::to_value(setting)
         .expect("setting is JSON")

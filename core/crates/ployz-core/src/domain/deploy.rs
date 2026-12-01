@@ -880,6 +880,11 @@ pub struct WaitingReplicas {
     /// Each region no Server can run the Service in now, with the replicas of its count
     /// there this Deploy did not bring to its version. Never empty.
     pub regions: BTreeMap<crate::Region, RegionWait>,
+    /// For a Service that sets its replicas by rows, each row that waits, in authored
+    /// order; `regions` holds their sums. Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RowWait>>")]
+    pub rows: Vec<RowWait>,
     /// Why, as the refusal a Service gets when every region of its counts waits, with
     /// `details.reason` naming it (`region_unmatched`).
     pub error: RpcError,
@@ -892,6 +897,15 @@ pub struct RegionWait {
     pub waiting: u32,
     /// Replicas that run what they ran before this Deploy.
     pub outdated: u32,
+}
+
+/// The replicas of one row a Deploy left as they were.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RowWait {
+    pub row: crate::ReplicaRowSpec,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub wait: RegionWait,
 }
 
 impl WaitingReplicas {

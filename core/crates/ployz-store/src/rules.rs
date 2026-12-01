@@ -214,7 +214,7 @@ enum Problem {
     /// A Service that updates start-first mounts a Volume without Shared Writes, both
     /// by lineage: its old and new replicas would write it at once.
     StartFirst { service: String, volume: String },
-    /// A Service counts its replicas in several regions and mounts a Volume, both by
+    /// A Service counts its replicas, or runs its rows, in several regions and mounts a Volume, both by
     /// lineage: the Volume is on one Server.
     Regions { service: String, volume: String },
     /// Variables, as (Service lineage, key), that reference each other in a cycle:
@@ -300,11 +300,21 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
             });
         }
     }
-    for service in working
-        .services
-        .iter()
-        .filter(|service| service.config.replicas.regions().nth(1).is_some())
-    {
+    for service in working.services.iter().filter(|service| {
+        let replicas = &service.config.replicas;
+        let unnamed = replicas
+            .rows()
+            .into_iter()
+            .flatten()
+            .any(|row| row.region.is_none())
+            .then(|| working.region.clone().unwrap_or_default());
+        let regions = replicas
+            .regions()
+            .cloned()
+            .chain(unnamed)
+            .collect::<BTreeSet<_>>();
+        regions.len() > 1
+    }) {
         for volume in working.volumes.iter().filter(|volume| {
             service
                 .volume_attachments
@@ -934,6 +944,37 @@ pub(crate) mod tests {
                 }),
             )
             .unwrap();
+    }
+
+    #[test]
+    fn rows_in_two_regions_on_a_shared_volume_are_refused_and_rows_in_one_are_not() {
+        let (store, who) = shop();
+        store
+            .write(
+                &who,
+                &crate::SetVolumeSharedWrites {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse("data").unwrap(),
+                    shared_writes: true,
+                },
+            )
+            .unwrap();
+        let rows = |rows: Value| set(&store, &who, &[("db.replicas", rows)]);
+        let refused = rows(json!([
+            { "region": "fsn", "count": 1 },
+            { "region": "syd", "pool": "boat", "count": 1 },
+        ]))
+        .unwrap_err();
+        assert_eq!(refused.code, RpcErrorCode::Conflict);
+        assert!(
+            refused.message.contains("set replicas in one region"),
+            "{refused:?}"
+        );
+        rows(json!([
+            { "region": "fsn", "count": 1 },
+            { "region": "fsn", "pool": "boat", "count": 1 },
+        ]))
+        .unwrap();
     }
 
     #[test]

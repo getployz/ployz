@@ -23,8 +23,7 @@ use ployz_core::{
     ContainerRefusalReason, ContainerRuntimeObservation, CopyRotation, CreationKey,
     ENSURE_PINNED_CONTAINER_CAPABILITY, HealthObservation, ImageDigest, InspectContainerRequest,
     Machine, MachineId, MachineName, MachineTarget, Namespace, QualifiedService, RawVolumeSource,
-    Region, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode, ServicePlacementEligibility,
-    op,
+    RequestedServiceSpec, ResolvedServiceSpec, ServiceMode, ServicePlacementEligibility, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -674,14 +673,11 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     })
 }
 
+/// The spec a move of a copy on `source` places: held to the region or row the copy
+/// counts toward, so it lands on a Server that same share takes.
 fn kept_in_region(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
     let requested = spec.to_requested();
-    let region = Region::of(source);
-    if requested.regions.contains_key(&region) {
-        requested.held_to(&region)
-    } else {
-        requested
-    }
+    requested.held_on(source).unwrap_or(requested)
 }
 
 fn in_rotation<'a>(
@@ -704,7 +700,7 @@ fn newest<'a>(
 }
 
 /// Whether the last Deploy left `copy` as it was: it runs an older Serving Shape in a region
-/// of the Service's counts where no Server can run the Service now. No Deploy replaces it
+/// of the Service's counts, or a row of it, where no Server can run the Service now. No Deploy replaces it
 /// and no move has a destination until one can, so it holds nothing else.
 fn left_behind(
     snapshot: &DeploySnapshot,
@@ -715,10 +711,10 @@ fn left_behind(
     if copy.resolved_spec.serving_shape() == newest.serving_shape() {
         return false;
     }
-    let requested = newest.to_requested();
-    let region = Region::of(machine(snapshot, &copy.machine_id));
-    requested.regions.contains_key(&region)
-        && region_waits(&requested, &region, &service.namespace, snapshot)
+    newest
+        .to_requested()
+        .held_on(machine(snapshot, &copy.machine_id))
+        .is_some_and(|held| region_waits(&held, &service.namespace, snapshot))
 }
 
 /// The first Server whose Containers the snapshot could not list, if any.
