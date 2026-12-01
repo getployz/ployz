@@ -1053,11 +1053,6 @@ fn select_replicated(
     if !capacity.can_supply_persistent(&machines, &requested.name, required) {
         return Err(capacity_error);
     }
-    // Copies go round the eligible Machines, one per Machine before any gets a second. A
-    // copy the Deploy keeps holds its Machine's place. A replacement goes where a new copy
-    // would, unless the Service's copies are bound to their Machine: they stay where they
-    // run. Among the rest, the Machine this Deploy has placed fewest copies on comes first,
-    // so Services balance across Machines, and the seeded order breaks what still ties.
     let bound = stays_put(requested);
     machines.sort_by_key(|id| {
         let containers = by_machine.get(id);
