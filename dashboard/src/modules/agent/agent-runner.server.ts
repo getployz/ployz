@@ -365,7 +365,8 @@ export const runAgentCall = Effect.fn("Agent.runCall")(function* (caller: AgentC
 const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call: AgentCall) {
   const { app } = yield* AppConfig;
   const waited = call.waitsOn === undefined ? null : yield* proposalStatus(caller, call.waitsOn);
-  if (waited?.ok === true) {
+  if (waited !== null) {
+    if (!waited.ok) return done(waited);
     const { id, status } = waited.value;
     const url = approvalUrl(app.url, caller.organization.slug, id);
     const message = status === "presented" ? `Waiting for approval at ${url}. Nothing ran yet.` : status === "approved" ? `Approved at ${url}. Follow proposal ${id}.` : `Not approved at ${url}. Nothing ran.`;

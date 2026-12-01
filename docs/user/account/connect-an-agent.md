@@ -81,8 +81,8 @@ an [Agent sandbox](try-without-an-account.md) nobody has claimed yet.
 
 ## Restart several services at once
 
-The agent can also plan several service restarts, stops and starts as one proposal. You approve it once in the dashboard with your passkey, and the steps run in order. The agent gets a link
-to the proposal and follows it with `proposal_status`. See
+The agent can also plan several service restarts, stops and starts as one proposal. You approve it once in the dashboard with your passkey, and the steps run in order. As with a deploy, the
+agent asks you to open the proposal, or passes you its link. See
 [Ployz agent](agent-sidebar.md#approve-several-steps-at-once) for the card.
 
 The agent never holds your approval. It can't approve a call or a proposal, and what you sign in

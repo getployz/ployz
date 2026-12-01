@@ -678,6 +678,11 @@ it.live("presenting a staged proposal asks to open its approval page, and the re
     const again = askedOf(yield* agent.call("proposal_present", { proposal }, { action: "accept", requestState: first.requestState }));
     expect(again.sealed).toEqual(first.sealed);
     expect(yield* proposalCount(shop)).toBe(1);
+
+    expect(yield* shop.provided(approveSigned(shop.ada, proposal))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    const approved = yield* agent.call("proposal_present", { proposal }, { action: "accept", requestState: again.requestState });
+    expect(linkedOf(approved)).toEqual({ proposal_id: proposal, status: "approved", url: first.elicitation.url });
+    expect(yield* proposalCount(shop)).toBe(1);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a client that doesn't open URLs hears the held deploy's link as today, on 2026-07-28 and 2025-11-25 alike", () =>

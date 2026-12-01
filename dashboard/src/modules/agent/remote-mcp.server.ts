@@ -111,7 +111,7 @@ const resultOf = (tool: string, result: AgentResult, key: string, link: () => st
       structuredContent: { ok: false, claim_required: claim, request_key: key },
     };
   }
-  const answer = tool === "proposal_present" ? withCard(outcome, link()) : outcome;
+  const answer = tool === "proposal_present" && result.held?.status === "presented" ? withCard(outcome, link()) : outcome;
   return text(asRecord({ ...answer, request_key: key }) ?? { ok: outcome.ok, request_key: key }, !outcome.ok);
 };
 
