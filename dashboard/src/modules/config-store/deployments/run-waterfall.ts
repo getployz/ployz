@@ -122,6 +122,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "observer_relative_hostname_conflict":
         return warn("ingress", text());
       case "unbudgeted_disk_usage":
+      case "unrecognized":
         return warn("deployment", text());
       default: {
         const unhandled: never = warning;

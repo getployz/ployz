@@ -2786,6 +2786,40 @@ mod tests {
         assert_eq!(read("running", false), ("running".to_owned(), Tone::Change));
     }
 
+    /// A newer Cloud's step or phase reads as a generic one, and a row in it still runs.
+    #[test]
+    fn a_running_deployment_with_a_step_and_phase_from_a_newer_ployz_reads() {
+        let view: ployz_store::DeploymentView = serde_json::from_value(serde_json::json!({
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "environment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "number": 7,
+            "status": "running", "saved": 1, "services": [], "remove": false, "admitted_at": 1, "in_flight": true,
+            "environment": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "project": "shop", "name": "production", "revision": 1},
+            "namespace": "shop-production", "preview": null, "builds": [], "runtime_names": {},
+            "nodes": [{"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "pending", "rows": [
+                {"machine_id": "a".repeat(32), "server": "edge", "state": "running", "phase": "future_phase", "started_at": 1, "finished_at": null}
+            ]}],
+            "steps": [
+                {"name": "planning", "started_at": 1_000, "ended_at": 1_500},
+                {"name": "future_step", "service": "web", "started_at": 1_500}
+            ]
+        }))
+        .unwrap();
+        let row = view
+            .nodes
+            .first()
+            .and_then(|node| node.rows.first())
+            .unwrap();
+        let state = super::State::from(&row.state);
+        assert!(state.active());
+        assert_eq!(state.word(), "working");
+        let lines = step_lines(&view);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("unrecognized web") && line.ends_with("running")),
+            "{lines:?}"
+        );
+    }
+
     /// Old copies retire after the Deploy applied: their step reads as still going, or
     /// as a copy left running, never as where the Deploy stopped.
     #[test]

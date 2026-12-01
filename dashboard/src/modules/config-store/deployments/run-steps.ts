@@ -31,6 +31,7 @@ function kindOf(transition: RowTransition): SpanKind | null {
     case "removing_container":
     case "removing_volume": return "remove";
     case "compensating": return "rollback";
+    case "unrecognized": return null;
     default: return transition.phase satisfies never;
   }
 }
