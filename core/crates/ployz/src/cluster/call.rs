@@ -391,6 +391,9 @@ impl Client {
             };
             // The entry's router made this failure, so the channel to the entry works.
             let entry_answered = error.routed_by_entry();
+            if error.timed_out() {
+                return Err(error);
+            }
             let error = keep_target_reply(&mut reply, error);
             if error.retry() != Retry::Now {
                 return Err(keep_lost_call(lost, error));

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use super::{DiskFull, RpcError, RpcErrorCode};
-use crate::{MachineId, PullPolicy};
+use crate::{MachineId, PullPolicy, ServerStep};
 
 /// A typed body of [`RpcError::details`]: the whole value when [`Self::KEY`] is `None`,
 /// else the value under that key.
@@ -194,6 +194,45 @@ impl Mark for TimedOut {
 
     fn read(details: &Value) -> Option<Self> {
         (details.get("timed_out").and_then(Value::as_bool) == Some(true)).then_some(Self)
+    }
+}
+
+/// The target stopped reporting progress on a progress row for the caller's whole idle
+/// window: its work is hung or gone, not slow. Names the step it stopped in, when known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stalled(pub Option<ServerStep>);
+
+impl Stalled {
+    #[must_use]
+    pub fn words(self) -> String {
+        match self.0 {
+            Some(step) => format!("stopped making progress while {}", step.doing()),
+            None => "stopped making progress".to_owned(),
+        }
+    }
+}
+
+impl Mark for Stalled {
+    const CREATES_OBJECT: bool = true;
+
+    fn insert(&self, fields: &mut Map<String, Value>) {
+        let value = self
+            .0
+            .and_then(|step| serde_json::to_value(step).ok())
+            .unwrap_or(Value::Bool(true));
+        fields.insert("stalled".into(), value);
+    }
+
+    fn read(details: &Value) -> Option<Self> {
+        match details.get("stalled")? {
+            Value::Bool(true) => Some(Self(None)),
+            step @ Value::String(_) => Some(Self(ServerStep::deserialize(step).ok())),
+            Value::Null
+            | Value::Bool(false)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_) => None,
+        }
     }
 }
 

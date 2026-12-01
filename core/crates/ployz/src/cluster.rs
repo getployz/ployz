@@ -32,7 +32,7 @@ use crate::{
     coded::Coded,
     connect::{
         BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ConnectError, Connector, TARGET_RPC_TIMEOUT,
-        TransportError, apply_timeout, rpc_error, target_request,
+        TransportError, rpc_error, target_request,
     },
     context::{Connection, ConnectionSource},
     deploy::{
@@ -46,6 +46,7 @@ mod capacity;
 mod container_health;
 mod fan_out;
 pub(crate) mod name;
+pub(crate) mod progress;
 #[cfg(test)]
 mod retry;
 mod routes;
@@ -465,7 +466,7 @@ impl Client {
             .as_ref()
             .unwrap_or(self)
             .session
-            .unary(path, payload, target)
+            .answered_once(path, payload, target)
             .await
     }
 
@@ -1139,7 +1140,6 @@ impl Client {
         machine_id: &MachineId,
         want: ContainerWant,
         carry: impl AsyncFnOnce(&ContainerWant) -> Carried,
-        timeout: Option<Duration>,
     ) -> Result<ployz_core::EnsuredContainer, RpcError>
     where
         R: ployz_core::Rpc<
@@ -1153,12 +1153,9 @@ impl Client {
         let payload = R::into_request(request)
             .encode()
             .map_err(|error| rpc_error(ConnectError::Codec(error)))?;
-        apply_timeout(
-            timeout,
-            self.send::<R>(payload, Some(&MachineTarget::from(machine_id))),
-        )
-        .await
-        .map_err(|error| answered_by(machine_id, error))
+        self.send::<R>(payload, Some(&MachineTarget::from(machine_id)))
+            .await
+            .map_err(|error| answered_by(machine_id, error))
     }
 
     /// The one place an `EnsureContainer` is built: it asks `carry` for what goes with
@@ -1212,12 +1209,6 @@ impl Client {
     ) -> PartialResult<ContainerId, ContainerOperationFailure> {
         let mut tasks = JoinSet::new();
         let mut task_targets = HashMap::new();
-        let mut queued = HashMap::<MachineId, u32>::new();
-        for container in service.containers_for(action) {
-            *queued
-                .entry(container.as_observation().machine_id)
-                .or_default() += 1;
-        }
         for container in service.containers_for(action) {
             let observation = container.as_observation();
             let machine_id = observation.machine_id;
@@ -1231,7 +1222,6 @@ impl Client {
                     signal: signal.clone(),
                     grace_period_seconds,
                 },
-                queued.get(&machine_id).copied().unwrap_or(1),
                 cancellation.clone(),
             ));
             task_targets.insert(handle.id(), (machine_id, container_id));
@@ -1307,11 +1297,20 @@ pub(crate) fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcErr
     }
     // Named in the details too, as a lost reply is, so a refusal after it can still say
     // which Machine may have done the call.
-    let timed_out = error.timed_out();
-    let mut silent = unanswered_by(machine_id, rpc_error(error));
-    if timed_out {
-        silent = silent.timed_out_call();
-    }
+    let (timed_out, stalled) = (error.timed_out(), error.stalled());
+    let mut silent = match stalled {
+        Some(stalled) => {
+            let error = rpc_error(error);
+            RpcError::unanswered_target(
+                error.code,
+                format!("Machine {machine_id} {}", stalled.words()),
+            )
+            .with_causes(error.cause)
+            .stalled_call(stalled.0)
+        }
+        None if timed_out => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
+        None => unanswered_by(machine_id, rpc_error(error)),
+    };
     if let serde_json::Value::Object(details) = &mut silent.details {
         details.insert("machine_id".into(), machine_id.to_string().into());
     }
@@ -1380,9 +1379,7 @@ async fn remove_volumes_on(
                         name: id.name.clone(),
                         force,
                     },
-                    Call::once()
-                        .to(&MachineTarget::from(&id.machine_id))
-                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                    Call::once().to(&MachineTarget::from(&id.machine_id)),
                 )
                 .await
                 .map_err(crate::connect::rpc_error)
@@ -2001,13 +1998,15 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     if !error.target_unanswered() {
         return rpc_error(error);
     }
-    let (unreached, timed_out) = (error.target_unreached(), error.timed_out());
+    let (unreached, timed_out, stalled) =
+        (error.target_unreached(), error.timed_out(), error.stalled());
     let error = rpc_error(error);
     let kept = RpcError::unanswered_target(error.code, error.message).with_causes(error.cause);
-    match (unreached, timed_out) {
-        (true, _) => kept.undialed_target(),
-        (false, true) => kept.timed_out_call(),
-        (false, false) => kept,
+    match (unreached, stalled, timed_out) {
+        (true, _, _) => kept.undialed_target(),
+        (false, Some(ployz_core::Stalled(step)), _) => kept.stalled_call(step),
+        (false, None, true) => kept.timed_out_call(),
+        (false, None, false) => kept,
     }
 }
 
@@ -2017,7 +2016,6 @@ async fn change_on_machine(
     container_id: ContainerId,
     action: ContainerAction,
     stop: StopOptions,
-    queued: u32,
     cancellation: CancellationToken,
 ) -> Result<MachineSuccess<ContainerId>, MachineFailure<ContainerOperationFailure>> {
     match change_container_rpc(
@@ -2026,7 +2024,6 @@ async fn change_on_machine(
         &container_id,
         action,
         stop,
-        queued,
         &cancellation,
     )
     .await
@@ -2051,7 +2048,6 @@ async fn change_container_rpc(
     container_id: &ContainerId,
     action: ContainerAction,
     stop: StopOptions,
-    queued: u32,
     cancellation: &CancellationToken,
 ) -> Result<(), RpcError> {
     match action {
@@ -2059,12 +2055,12 @@ async fn change_container_rpc(
             .await
             .and_then(admitted),
         ContainerAction::Restart => {
-            cleanup::user_restart(client, machine_id, container_id, stop, queued, cancellation)
+            cleanup::user_restart(client, machine_id, container_id, stop, cancellation)
                 .await
                 .and_then(admitted)
         }
         ContainerAction::Stop => {
-            cleanup::user_stop(client, machine_id, container_id, stop, queued, cancellation).await
+            cleanup::user_stop(client, machine_id, container_id, stop, cancellation).await
         }
         ContainerAction::Remove => {
             cleanup::user_remove(client, machine_id, container_id, cancellation).await

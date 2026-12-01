@@ -45,6 +45,12 @@ replaced by `ployz.runtime.changes.v1`. A 0.4 daemon no longer advertises it
 and refuses a call to it, naming `ployz.runtime.watch.v1` and asking for a newer
 CLI. It is not a precedent.
 
+**The 0.4 progress exception.** A 0.4 client asks for progress on a long call,
+such as a create, a pull or a Volume preparation, and gives up once the Machine
+reports none for 10 seconds. A Machine whose build has no progress support
+reports none, so the call fails if that Machine takes more than 10 seconds to
+answer it. Upgrade the Machines with the CLI. It is not a precedent.
+
 **The 0.4 sealing floor.** 0.4 drops the mixed-version handling Sealed values
 needed while 0.3.0 to 0.3.4 Machines ran beside newer ones: the CLI's capability
 checks before it sends or builds with one, ployzd's wait for an old Log Store,

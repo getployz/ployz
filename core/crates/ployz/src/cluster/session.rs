@@ -298,37 +298,49 @@ impl Session {
         tokio_stream::StreamExt::take_while(input, move |_| refused.check().is_ok())
     }
 
-    /// One unary RPC on `path` over this Session's own channel, answered by the daemon's own
-    /// error when it sent one.
-    pub(super) async fn unary(
+    pub(super) async fn answered_once(
         &self,
         path: &'static str,
         payload: OpaquePayload,
         target: Option<&MachineTarget>,
     ) -> Result<RpcResponse, ConnectError> {
         let mut grpc = self.grpc().await?;
-        let response = grpc
-            .unary(
-                self.traced(target_request(payload, target)),
-                PathAndQuery::from_static(path),
-                ProstCodec::<OpaquePayload, OpaquePayload>::default(),
-            )
-            .await
-            .map_err(|status| status_error(status, path, target))?
-            .into_inner()
-            .decode_response()?;
+        let progress = ployz_core::streams_progress(path);
+        let payload = if progress {
+            payload.asking_progress()?
+        } else {
+            payload
+        };
+        let request = self.traced(target_request(payload, target));
+        let codec = ProstCodec::<OpaquePayload, OpaquePayload>::default();
+        let response = if progress {
+            let opened = grpc.server_streaming(request, PathAndQuery::from_static(path), codec);
+            super::progress::answered(async {
+                opened
+                    .await
+                    .map(tonic::Response::into_inner)
+                    .map_err(|status| status_error(status, path, target))
+            })
+            .await?
+        } else {
+            grpc.unary(request, PathAndQuery::from_static(path), codec)
+                .await
+                .map_err(|status| status_error(status, path, target))?
+                .into_inner()
+                .decode_response()?
+        };
         if let RpcResponseBody::Error(error) = &response.body {
             return Err(ConnectError::Remote(error.clone()));
         }
         Ok(response)
     }
 
-    /// [`Self::unary`] for an RPC of the catalog, sent to the entry itself.
+    /// [`Self::answered_once`] for an RPC of the catalog, sent to the entry itself.
     pub(super) async fn call_once<T: Rpc>(
         &self,
         payload: OpaquePayload,
     ) -> Result<T::Response, ConnectError> {
-        self.unary(T::PATH, payload, None)
+        self.answered_once(T::PATH, payload, None)
             .await?
             .decode::<T>()
             .map_err(ConnectError::Codec)

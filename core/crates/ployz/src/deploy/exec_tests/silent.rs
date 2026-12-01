@@ -246,7 +246,7 @@ async fn a_machine_that_never_settles_a_container_is_named() {
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(
         error.message,
-        silence(machine('1'), "target Machine RPC timed out")
+        format!("Machine {} stopped making progress", machine('1'))
     );
     server.abort();
 }

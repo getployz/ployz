@@ -17,13 +17,16 @@ fn a_server_waits_for_the_switch_only_once_each_new_container_is_ready() {
         phase: OperationPhase::WaitingForSwitch {
             container_id: ContainerId::parse("a".repeat(64)).unwrap(),
         },
+        work: None,
     };
     let creating = OperationStatus::Running {
         phase: OperationPhase::CreatingContainer,
+        work: None,
     };
     let running = |phase| RowState::Running {
         phase,
         serving: false,
+        wait: None,
     };
     assert_eq!(
         server(&[switch.clone(), creating]),
@@ -377,6 +380,7 @@ fn a_container_updated_in_place_serves_throughout() {
         RowState::Running {
             phase: RowPhase::UpdatingContainer,
             serving: true,
+            wait: None,
         }
     );
     assert_eq!(
@@ -407,6 +411,7 @@ fn a_new_copy_retiring_the_one_it_replaced_already_serves() {
         RowState::Running {
             phase: RowPhase::StoppingContainer,
             serving: true,
+            wait: None,
         }
     );
 }

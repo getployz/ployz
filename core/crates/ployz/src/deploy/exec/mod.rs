@@ -330,7 +330,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pulling = pulls
         .iter()
         .enumerate()
-        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth, holders).await) })
+        .map(|(at, pull)| async move {
+            Done::Pulled(at, pull.run(client, progress, auth, holders).await)
+        })
         .collect::<FuturesUnordered<_>>();
 
     loop {
@@ -1020,18 +1022,34 @@ impl Pull<'_> {
     async fn run<C: DeployOperations>(
         &self,
         client: &C,
+        progress: &Progress,
         auth: &BTreeMap<ServiceName, SealedLogin>,
         holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
-        client
-            .ensure_image(
-                &self.machine,
-                self.spec,
-                auth.get(&self.spec.name).cloned(),
-                holders,
+        let rows: Vec<usize> = if self.spec.container.pull_policy == PullPolicy::Never {
+            Vec::new()
+        } else {
+            self.tasks.iter().copied().collect()
+        };
+        for index in &rows {
+            progress.set_running(*index, OperationPhase::PullingImage);
+        }
+        let pulled = progress
+            .showing(
+                rows.clone(),
+                client.ensure_image(
+                    &self.machine,
+                    self.spec,
+                    auth.get(&self.spec.name).cloned(),
+                    holders,
+                ),
             )
             .await
-            .map_err(|error| machine_error(MachineAction::PullImage, error))
+            .map_err(|error| machine_error(MachineAction::PullImage, error))?;
+        for index in &rows {
+            progress.set_pending_from(*index, &OperationPhase::PullingImage);
+        }
+        Ok(pulled)
     }
 }
 

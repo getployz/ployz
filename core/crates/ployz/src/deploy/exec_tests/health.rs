@@ -196,6 +196,7 @@ async fn a_dependency_wait_reports_its_elapsed_and_deadline_clocks() {
                         deadline_ms,
                         ..
                     },
+                ..
             } = row.status
             {
                 Some((elapsed_ms, deadline_ms))

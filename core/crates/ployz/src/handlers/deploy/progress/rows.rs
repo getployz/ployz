@@ -10,6 +10,7 @@ use std::time::Duration;
 
 pub(crate) struct Replica<'a> {
     pub machine: MachineId,
+    pub server: &'a str,
     pub state: &'a RowState,
     pub starts: bool,
     /// What the copy takes in place, when it keeps serving under its own id.
@@ -130,7 +131,7 @@ pub(crate) fn service_row<'a>(
         .unwrap_or_default();
     let switching = failed == 0 && ready == counted.len();
     let work = |replica: &Replica<'_>| match replica.state {
-        RowState::Running { phase, serving } => Some((
+        RowState::Running { phase, serving, .. } => Some((
             if matches!(phase, RowPhase::UpdatingContainer | RowPhase::Unrecognized) {
                 Phase::Start
             } else if *serving || (served && !replica.starts) {
@@ -273,6 +274,17 @@ pub(crate) fn service_row<'a>(
             } else {
                 Work::Start
             },
+            waiting: replicas.iter().find_map(|replica| match replica.state {
+                RowState::Running {
+                    wait: Some(wait), ..
+                } => Some((replica.server.to_owned(), *wait)),
+                RowState::Pending
+                | RowState::Running { .. }
+                | RowState::Completed
+                | RowState::Failed { .. }
+                | RowState::NotAttempted
+                | RowState::Unknown => None,
+            }),
             machines: match placed_on {
                 Some(placed_on) if state == State::Completed && !removal => placed_on.clone(),
                 _ => replicas.iter().map(|replica| replica.machine).collect(),

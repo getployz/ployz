@@ -3,10 +3,10 @@ import { rowTiming, type RunGraph, type RunNode } from "./run-graph";
 import { formatRunSpan } from "./run-waterfall";
 
 /** What a row was doing between two of its recorded states. */
-export type SpanKind = "waiting" | "create" | "start" | "health" | "hook" | "switch" | "stop" | "remove" | "rollback";
+export type SpanKind = "waiting" | "pull" | "create" | "start" | "health" | "hook" | "switch" | "stop" | "remove" | "rollback";
 
 export const spanNames = {
-  waiting: "Waiting", create: "Create", start: "Start", health: "Health check", hook: "Hook", switch: "Wait for switch",
+  waiting: "Waiting", pull: "Pull", create: "Create", start: "Start", health: "Health check", hook: "Hook", switch: "Wait for switch",
   stop: "Stop old", remove: "Remove", rollback: "Roll back",
 } satisfies Record<SpanKind, string>;
 
@@ -21,6 +21,7 @@ function kindOf(transition: RowTransition): SpanKind | null {
   if (transition.state !== "running") return null;
   switch (transition.phase) {
     case "starting": return "start";
+    case "pulling_image": return "pull";
     case "creating_container": return "create";
     case "starting_container":
     case "updating_container": return "start";

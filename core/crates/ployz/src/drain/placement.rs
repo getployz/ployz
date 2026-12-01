@@ -873,7 +873,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         container_id: started.container_id,
         rotation: CopyRotation::Pending,
     };
-    let not_in = match cleanup::bring_in(client, &new, spec, started.deploy.clone())
+    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
         .await
         .map(cleanup::BroughtIn::not_in)
     {

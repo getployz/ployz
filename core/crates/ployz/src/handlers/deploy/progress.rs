@@ -214,8 +214,8 @@ fn by_service_name(view: &DeploymentView, mut warning: DeployWarning) -> DeployW
 
 /// While the run is pulling its images, what it may be doing beside the pull. A
 /// Deploy starts its pulls and the plan's Volume preparation first, and a Service
-/// starts on a Server once its own image is there. The Store records neither step,
-/// so a running Deploy whose builds are done and whose every row still waits is
+/// starts on a Server once its own image is there. An older runner records neither
+/// step, so a running Deploy whose builds are done and whose every row still waits is
 /// pulling, or preparing Volumes when its plan does.
 fn pulling(view: &DeploymentView) -> Option<&'static str> {
     let preview = view.preview.as_ref()?;
@@ -266,6 +266,7 @@ fn runtime_row(
         preview.and_then(|preview| preview.placed_on.get(runtime)),
         rows.iter().map(|row| Replica {
             machine: row.machine_id,
+            server: &row.server,
             state: &row.state,
             starts: preview
                 .is_none_or(|preview| starts(&preview.operations, runtime, row.machine_id)),
@@ -1110,6 +1111,7 @@ mod tests {
         let waiting = RowState::Running {
             phase: ployz_store::RowPhase::WaitingForSwitch,
             serving: false,
+            wait: None,
         };
         let row = ServerProgress {
             service: runtime,
@@ -2974,6 +2976,35 @@ mod tests {
 
     fn details(view: &DeploymentView) -> Vec<Option<String>> {
         frame(view).rows.into_iter().map(|row| row.detail).collect()
+    }
+
+    #[test]
+    fn a_running_service_names_the_server_it_waits_on() {
+        let mut view = pulling_view("running", "pending", "missing");
+        view.nodes = serde_json::from_value(json!([
+            {"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "pending", "rows": [
+                {"machine_id": "a".repeat(32), "server": "edge", "state": "running", "phase": "creating_container", "serving": false,
+                 "wait": {"step": "creating", "slow_disk": true}}
+            ]}
+        ]))
+        .unwrap();
+        let waiting = frame(&view).rows.into_iter().find_map(|row| {
+            if let Subject::Service(graph) = row.subject {
+                graph.waiting
+            } else {
+                None
+            }
+        });
+        assert_eq!(
+            waiting,
+            Some((
+                "edge".to_owned(),
+                ployz_core::deploy_progress::RowWait {
+                    step: ployz_core::ServerStep::Creating,
+                    slow_disk: true,
+                }
+            ))
+        );
     }
 
     #[test]

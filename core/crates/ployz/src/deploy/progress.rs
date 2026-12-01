@@ -218,9 +218,62 @@ impl Progress {
 
     pub(super) fn set_running(&self, index: usize, phase: OperationPhase) {
         if let Some(row) = self.rows().get_mut(index) {
-            row.status = OperationStatus::Running { phase };
+            row.status = OperationStatus::Running { phase, work: None };
         }
         self.emit();
+    }
+
+    pub(super) fn showing<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+    ) -> impl Future<Output = T> {
+        let (heard, mut reports) = tokio::sync::watch::channel(None);
+        let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
+        async move {
+            loop {
+                tokio::select! {
+                    answer = &mut call => return answer,
+                    Ok(()) = reports.changed() => {
+                        if let Some(work) = reports.borrow_and_update().clone() {
+                            for index in &rows {
+                                self.set_work(*index, work.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn set_pending_from(&self, index: usize, phase: &OperationPhase) {
+        let changed = match self.rows().get_mut(index) {
+            Some(row) if matches!(&row.status, OperationStatus::Running { phase: now, .. } if now == phase) =>
+            {
+                row.status = OperationStatus::Pending;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
+    pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
+        let changed = match self.rows().get_mut(index) {
+            Some(OperationRow {
+                status: OperationStatus::Running { work, .. },
+                ..
+            }) if work.as_ref() != Some(&reported) => {
+                *work = Some(reported);
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit();
+        }
     }
 
     pub(super) fn set_display_name(&self, index: usize, display_name: String) {

@@ -902,6 +902,7 @@ async fn abort_during_health_wait_settles_a_cancelled_outcome() {
                             &row.status,
                             OperationStatus::Running {
                                 phase: OperationPhase::CreatingContainer,
+                                ..
                             }
                         )
                     })

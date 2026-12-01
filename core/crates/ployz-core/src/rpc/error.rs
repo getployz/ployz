@@ -6,7 +6,7 @@ use std::fmt;
 use thiserror::Error;
 use ts_rs::TS;
 
-use super::evidence::{Departure, MissingImage, ReplyLost, TimedOut, Undialed, Unreached};
+use super::evidence::{Departure, MissingImage, ReplyLost, Stalled, TimedOut, Undialed, Unreached};
 use crate::PullPolicy;
 
 #[derive(Debug, Error)]
@@ -235,6 +235,25 @@ impl RpcError {
     #[must_use]
     pub fn timed_out_call(self) -> Self {
         self.mark(&TimedOut)
+    }
+
+    /// `self` from a call on a progress row whose target sent no progress for the
+    /// caller's whole idle window, last seen at `step`. Such a call also
+    /// [`Self::timed_out`], so it is never sent again. Read back by [`Self::stalled`].
+    #[must_use]
+    pub fn stalled_call(self, step: Option<crate::ServerStep>) -> Self {
+        self.mark(&Stalled(step)).mark(&TimedOut)
+    }
+
+    /// Whether the target's work stopped making progress before it answered.
+    #[must_use]
+    pub fn stalled(&self) -> bool {
+        self.marked::<Stalled>().is_some()
+    }
+
+    #[must_use]
+    pub fn stalled_in(&self) -> Option<crate::ServerStep> {
+        self.marked::<Stalled>().and_then(|Stalled(step)| step)
     }
 
     /// Whether the caller's deadline ran out while the target held the call.

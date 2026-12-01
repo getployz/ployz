@@ -16,6 +16,9 @@ pub(crate) struct Claims {
     members: Arc<Mutex<()>>,
     stops: Arc<Semaphore>,
     services: std::sync::Mutex<BTreeMap<QualifiedService, Weak<RwLock<()>>>>,
+    pub(crate) creates_line: Arc<crate::progress::Line>,
+    pub(crate) pulse: crate::progress::Pulse,
+    pub(crate) liveness: crate::progress::Liveness,
 }
 
 impl Default for Claims {
@@ -25,6 +28,9 @@ impl Default for Claims {
             members: Arc::default(),
             stops: Arc::new(Semaphore::new(STOPS_AT_ONCE)),
             services: std::sync::Mutex::default(),
+            creates_line: Arc::default(),
+            pulse: crate::progress::Pulse::default(),
+            liveness: crate::progress::Liveness::default(),
         }
     }
 }

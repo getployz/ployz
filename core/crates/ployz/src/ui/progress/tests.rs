@@ -111,6 +111,7 @@ fn a_removed_service_counts_as_removed_in_the_summary() {
             None,
             [crate::handlers::deploy::progress::rows::Replica {
                 machine: MachineId::random(),
+                server: "s001",
                 state,
                 timing: Timing::Unavailable,
                 starts: false,
@@ -153,6 +154,7 @@ fn a_removal_that_has_begun_reads_as_removing_not_starting() {
             machines.iter().zip(states).map(|(machine, state)| {
                 crate::handlers::deploy::progress::rows::Replica {
                     machine: *machine,
+                    server: "s001",
                     state,
                     timing: Timing::Unavailable,
                     starts: false,
@@ -171,6 +173,7 @@ fn a_removal_that_has_begun_reads_as_removing_not_starting() {
     let removing = RowState::Running {
         phase: RowPhase::RemovingContainer,
         serving: false,
+        wait: None,
     };
     let text = plain(
         removal([&RowState::Pending, &RowState::Pending]),
@@ -1085,6 +1088,7 @@ fn service(name: &str, depth: u32, servers: usize, state: &ployz_store::RowState
         None,
         (0..servers).map(|_| crate::handlers::deploy::progress::rows::Replica {
             machine: MachineId::random(),
+            server: "s001",
             state,
             timing: Timing::Finished(Duration::from_secs(5)),
             starts: true,
@@ -1382,6 +1386,7 @@ fn a_service_taken_off_another_server_says_so_on_its_row() {
         None,
         [true, false].map(|starts| crate::handlers::deploy::progress::rows::Replica {
             machine: MachineId::random(),
+            server: "s001",
             state: &completed,
             timing: Timing::Finished(Duration::from_secs(5)),
             starts,

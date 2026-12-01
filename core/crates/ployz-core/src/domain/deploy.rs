@@ -1707,9 +1707,18 @@ pub struct OperationRow {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationStatus {
     Pending,
-    Running { phase: OperationPhase },
+    Running {
+        phase: OperationPhase,
+        /// What the Server last reported doing for the call under way, when that call
+        /// reports progress.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        work: Option<crate::ServerWork>,
+    },
     Completed,
-    Failed { error: ExecutionError },
+    Failed {
+        error: ExecutionError,
+    },
     Unexecuted,
 }
 
@@ -1718,6 +1727,7 @@ pub enum OperationStatus {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationPhase {
     Starting,
+    PullingImage,
     CreatingContainer,
     StartingContainer,
     WaitingForHealth {

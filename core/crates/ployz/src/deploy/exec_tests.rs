@@ -1372,7 +1372,6 @@ impl CopyLifecycle for Scripted {
         &self,
         machine_id: &MachineId,
         want: ContainerWant,
-        _timeout: Option<std::time::Duration>,
     ) -> Result<EnsuredContainer, RpcError> {
         match want {
             ContainerWant::Running {
@@ -2173,7 +2172,6 @@ async fn a_removal_whose_reply_a_restart_lost_is_sent_again() {
         ContainerLocator::Id(container('a')),
         Drain::DEFAULT,
         AnonymousVolumes::keep(),
-        None,
     )
     .await;
 

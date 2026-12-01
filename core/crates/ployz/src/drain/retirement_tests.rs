@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use ployz_core::service::proxy_routes;
 use ployz_core::{
@@ -149,7 +148,6 @@ impl CopyLifecycle for Cluster {
         &self,
         machine_id: &MachineId,
         want: ContainerWant,
-        _timeout: Option<Duration>,
     ) -> Result<EnsuredContainer, RpcError> {
         self.wants.lock().unwrap().push((*machine_id, want.clone()));
         let mut containers = self.containers.lock().unwrap();

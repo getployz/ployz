@@ -1181,6 +1181,51 @@ mod settled {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn a_registry_pull_whose_caller_left_frees_the_turn() {
+        let Settling {
+            local,
+            fake,
+            data_dir,
+        } = settling_with(FakeDocker::default(), None).await;
+        *fake.gated_pulls.lock().unwrap() = Some("example.test/big".to_owned());
+        let held = fake.pull_gate.write().await;
+        let caller = tokio::spawn({
+            let local = local.clone();
+            async move {
+                local
+                    .pull_image(ployz_core::PullImageRequest {
+                        image: "example.test/big:1".into(),
+                        policy: ployz_core::PullPolicy::Always,
+                        registry_auth: None,
+                        registry_login: None,
+                    })
+                    .await
+            }
+        });
+        let pulling = || {
+            fake.requests.lock().unwrap().iter().any(|(method, path)| {
+                *method == axum::http::Method::POST && path.ends_with("/images/create")
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !pulling() {
+                // real-wait: polls the fake Docker's request log, which emits no arrival event
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the pull reached Docker");
+
+        caller.abort();
+
+        tokio::time::timeout(Duration::from_secs(2), local.wait_for_admitted_work())
+            .await
+            .expect("a pull whose caller left still holds the turn");
+        drop(held);
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
     /// A sweep of staging names that never returns must not hold the turn: the pull
     /// answers once its tag is written, and the next Deployment's creates go ahead.
     #[tokio::test]
@@ -1569,6 +1614,47 @@ esac
         assert!(
             waited >= Duration::from_millis(6_400) && waited < Duration::from_millis(7_500),
             "waited {waited:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ensure_settled_says_the_server_stalled_when_docker_stops_answering_its_health_reads() {
+        let Settling {
+            local,
+            fake,
+            data_dir,
+        } = settling().await;
+        let ensure = tokio::spawn({
+            let local = local.clone();
+            async move { local.ensure_full_access(settled_run(6_500)).await }
+        });
+        let starting = json!({"Status":"running", "Health":{"Status":"starting"}});
+        report_once_started(&fake, starting).await;
+        let id = fake
+            .named_containers
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .values()
+            .find_map(|container| container.get("Id")?.as_str().map(str::to_owned))
+            .unwrap();
+        let id = ployz_core::ContainerId::parse(id).unwrap();
+        eventually(|| local.settles_for_test(&id) > 0).await;
+        fake.oom_answered.store(true, Ordering::SeqCst);
+        let reply = tokio::time::timeout(Duration::from_secs(10), ensure)
+            .await
+            .expect("a Settled ensure answers by its deadline")
+            .unwrap();
+        std::fs::remove_dir_all(data_dir).unwrap();
+
+        assert!(
+            matches!(
+                &reply,
+                Err(LocalMachineError::StoragePreparation(error))
+                    if error.stalled_in() == Some(ployz_core::ServerStep::Settling)
+            ),
+            "{reply:?}"
         );
     }
 

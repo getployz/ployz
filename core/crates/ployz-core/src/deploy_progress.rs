@@ -12,7 +12,7 @@ use crate::{
     ContainerId, ContainerRuntimeObservation, DependencyHealthFailure, DeployOperation,
     ExecutionError, HealthFailure, HookFailure, LimitsRefusal, MachineAction, MachineId,
     OperationPhase, OperationRow, OperationStatus, OutOfMemory, PlacementRefusal, PullPolicy,
-    RpcError, ServiceName,
+    RpcError, ServerStep, ServerWork, ServiceName,
 };
 
 /// What one Service's work on one Server is doing.
@@ -27,6 +27,9 @@ pub enum RowState {
         phase: RowPhase,
         #[serde(default)]
         serving: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        wait: Option<RowWait>,
     },
     Completed,
     /// `reason` is our sentence; `cause` lists what it came from, outermost first.
@@ -210,11 +213,33 @@ fn stored_log<'de, D: serde::Deserializer<'de>>(
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RowWait {
+    pub step: ServerStep,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub slow_disk: bool,
+}
+
+impl RowWait {
+    #[must_use]
+    pub const fn of(work: &ServerWork) -> Option<Self> {
+        if !work.waiting() {
+            return None;
+        }
+        Some(Self {
+            step: work.phase.step(),
+            slow_disk: work.slow_disk,
+        })
+    }
+}
+
 /// An [`OperationPhase`] without its clocks, which change on every tick.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RowPhase {
     Starting,
+    PullingImage,
     CreatingContainer,
     StartingContainer,
     WaitingForHealth,
@@ -233,6 +258,7 @@ pub enum RowPhase {
 impl RowPhase {
     const fn failed_at(self) -> Option<FailedAt> {
         match self {
+            Self::PullingImage => Some(FailedAt::Pull),
             Self::CreatingContainer => Some(FailedAt::Create),
             Self::StartingContainer => Some(FailedAt::Start),
             Self::WaitingForHealth => Some(FailedAt::Health),
@@ -253,6 +279,7 @@ impl From<&OperationPhase> for RowPhase {
     fn from(phase: &OperationPhase) -> Self {
         match phase {
             OperationPhase::Starting => Self::Starting,
+            OperationPhase::PullingImage => Self::PullingImage,
             OperationPhase::CreatingContainer => Self::CreatingContainer,
             OperationPhase::StartingContainer => Self::StartingContainer,
             OperationPhase::WaitingForHealth { .. } => Self::WaitingForHealth,
@@ -507,6 +534,17 @@ impl Failure {
                         "{} was removed while the deploy ran",
                         server_of(&id.to_string(), operations)
                     ),
+                    Vec::new(),
+                )
+            }
+            ExecutionError::Machine { error, .. }
+                if error.stalled()
+                    && let Some(server) = machine
+                        .map(|id| server_of(&id.to_string(), operations))
+                        .or_else(|| server_named(error, operations)) =>
+            {
+                (
+                    format!("{server} {}", crate::Stalled(error.stalled_in()).words()),
                     Vec::new(),
                 )
             }
@@ -812,7 +850,8 @@ impl RowTracker {
                         row.status,
                         OperationStatus::Completed
                             | OperationStatus::Running {
-                                phase: OperationPhase::RetiringOld { .. }
+                                phase: OperationPhase::RetiringOld { .. },
+                                ..
                             }
                     );
                 *serving = Some(serving.unwrap_or(true) && serves);
@@ -863,7 +902,7 @@ impl RowTracker {
 
 fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerId> {
     match &row.status {
-        OperationStatus::Running { phase } => match phase {
+        OperationStatus::Running { phase, .. } => match phase {
             OperationPhase::WaitingForHealth { container_id, .. }
             | OperationPhase::WaitingForHook { container_id, .. }
             | OperationPhase::WaitingForSwitch { container_id }
@@ -872,6 +911,7 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             | OperationPhase::RemovingContainer
             | OperationPhase::UpdatingContainer => row.operation.container_id(),
             OperationPhase::Starting
+            | OperationPhase::PullingImage
             | OperationPhase::CreatingContainer
             | OperationPhase::StartingContainer
             | OperationPhase::RemovingVolume => None,
@@ -923,8 +963,11 @@ fn state(
             OperationStatus::Failed { error } => failed = failed.or(Some(error)),
             OperationStatus::Running {
                 phase: phase @ OperationPhase::WaitingForSwitch { .. },
+                ..
             } => switching = switching.or(Some(phase)),
-            OperationStatus::Running { phase } => running = running.or(Some(phase)),
+            OperationStatus::Running { phase, work } => {
+                running = running.or(Some((phase, work.as_ref().and_then(RowWait::of))));
+            }
             OperationStatus::Pending => {
                 pending += 1;
                 unstarted += usize::from(*starts);
@@ -955,10 +998,11 @@ fn state(
             stopped_by: StoppedBy::Nothing,
         };
     }
-    if let Some(phase) = running {
+    if let Some((phase, wait)) = running {
         return RowState::Running {
             phase: phase.into(),
             serving,
+            wait,
         };
     }
     if let Some(phase) = switching {
@@ -970,6 +1014,7 @@ fn state(
                 RowPhase::Starting
             },
             serving,
+            wait: None,
         };
     }
     // A new copy completes only once its switch lands, and an in-place update once it
@@ -993,11 +1038,13 @@ fn state(
         RowState::Running {
             phase: *phase,
             serving,
+            wait: None,
         }
     } else {
         RowState::Running {
             phase: RowPhase::Starting,
             serving,
+            wait: None,
         }
     }
 }

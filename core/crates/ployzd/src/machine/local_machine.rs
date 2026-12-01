@@ -301,6 +301,8 @@ pub enum Error {
     PullRefused(RpcError),
     #[error("local operation task failed")]
     OperationTask(#[from] tokio::task::JoinError),
+    #[error("the caller stopped waiting")]
+    CallerLeft,
     #[error("Register requires a client-selected Machine Subnet")]
     MissingAssignment,
     /// The Cluster declares Doors the client running this joiner's catch-up can't

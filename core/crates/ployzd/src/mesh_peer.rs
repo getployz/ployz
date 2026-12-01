@@ -36,6 +36,10 @@ pub(crate) enum PeerError {
 pub(crate) async fn target_versions(
     address: SocketAddr,
 ) -> Result<BTreeMap<String, i64>, PeerError> {
+    crate::progress::remote(versions_on(address)).await
+}
+
+async fn versions_on(address: SocketAddr) -> Result<BTreeMap<String, i64>, PeerError> {
     let channel = Endpoint::from_shared(format!("http://{address}"))?
         .connect()
         .await?;
@@ -65,7 +69,8 @@ pub(crate) async fn inspect_peer(
         .iter()
         .find(|peer| peer.id == machine)?;
     let address = SocketAddr::new(IpAddr::V6(peer.management_address().0), MACHINE_API_PORT);
-    match tokio::time::timeout(bound, inspect_on(address, container)).await {
+    match crate::progress::remote(tokio::time::timeout(bound, inspect_on(address, container))).await
+    {
         Ok(Ok(copy)) => Some(copy),
         Ok(Err(error)) => {
             tracing::debug!(error = %ployz_core::error_chain::inline(&error), "could not inspect {container} on {}", peer.name);

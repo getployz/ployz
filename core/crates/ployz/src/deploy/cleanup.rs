@@ -5,14 +5,13 @@ use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, ResolvedServiceSpec, RoutesRead, RpcError, RpcErrorCode, RunRotation,
-    RunTarget, StopOptions, Unacked,
+    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, StopOptions,
+    Unacked,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::CopyLifecycle;
-use crate::connect::{TARGET_RPC_TIMEOUT, in_rpc_timeout, stop_rpc_timeout};
 use ployz_core::error_chain::{then_sentence, with_reason};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
@@ -23,8 +22,6 @@ pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 /// nobody. A gap keeps every old copy the silent proxy may still route.
 pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
-
-const DOCKER_STOP_GRACE_SECONDS: u16 = 10;
 
 pub(crate) fn fresh_run() -> DeploymentLogId {
     DeploymentLogId::parse(uuid::Uuid::new_v4().simple().to_string())
@@ -91,12 +88,9 @@ impl BroughtIn {
     }
 }
 
-/// An unanswered ask re-reads the copy: the owner may have written In after
-/// the deadline passed.
 pub(crate) async fn bring_in<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    spec: &ResolvedServiceSpec,
     run: Option<DeploymentLogId>,
 ) -> Result<BroughtIn, RpcError> {
     let want = ContainerWant::Running {
@@ -106,9 +100,7 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
             expect: Some(copy.rotation.clone()),
         },
     };
-    let answer = client
-        .ensure_unsettled(&copy.machine_id, want, Some(in_rpc_timeout(spec)))
-        .await;
+    let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
         Ok(EnsuredContainer::Ensured { now, health, .. }) => Ok(match now.present() {
             Some(observed) if *observed.rotation() == CopyRotation::In => BroughtIn::In,
@@ -417,9 +409,7 @@ pub(crate) async fn hold<C: CopyLifecycle>(
         run: run.clone(),
         expect: Some(copy.rotation.clone()),
     };
-    let answer = client
-        .ensure_unsettled(&copy.machine_id, want, Some(TARGET_RPC_TIMEOUT))
-        .await;
+    let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
         Ok(EnsuredContainer::Refused { refusal, .. }) => return Ok(Rotated::Refused(refusal)),
         Ok(EnsuredContainer::Ensured { .. }) => {}
@@ -495,9 +485,7 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
             allow_empty: empty == EmptyPolicy::MayEmpty,
             expect: Some(copy.rotation.clone()),
         };
-        let answer = client
-            .ensure_unsettled(&copy.machine_id, want, Some(TARGET_RPC_TIMEOUT))
-            .await?;
+        let answer = client.ensure_unsettled(&copy.machine_id, want).await?;
         if let EnsuredContainer::Refused { refusal, .. } = answer {
             return Ok(Some(refusal));
         }
@@ -609,7 +597,6 @@ pub(crate) async fn remove<C: CopyLifecycle>(
         copy.locator(),
         Drain::DEFAULT,
         anonymous_volumes,
-        None,
     )
     .await?
     {
@@ -636,7 +623,6 @@ pub(crate) async fn gone<C: CopyLifecycle>(
     container: ContainerLocator,
     drain: Drain,
     anonymous_volumes: AnonymousVolumes,
-    budget: Option<Duration>,
 ) -> Result<Gone, RpcError> {
     let want = ContainerWant::Gone {
         container,
@@ -647,11 +633,8 @@ pub(crate) async fn gone<C: CopyLifecycle>(
     // the restarted daemon finishes the removal instead of the copy staying Exited.
     let mut resent = false;
     let ensured = loop {
-        match client
-            .ensure_unsettled(machine_id, want.clone(), budget)
-            .await
-        {
-            Err(error) if error.reply_lost() && !resent => resent = true,
+        match client.ensure_unsettled(machine_id, want.clone()).await {
+            Err(error) if error.reply_lost() && !error.timed_out() && !resent => resent = true,
             ensured => break ensured,
         }
     };
@@ -687,7 +670,6 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
     machine_id: &MachineId,
     container_id: &ContainerId,
     stop: StopOptions,
-    queued: u32,
     cancellation: &CancellationToken,
 ) -> Result<(), RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
@@ -710,7 +692,7 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
                 Ok(Rotated::Done | Rotated::Refused(_) | Rotated::NotConfirmed(_)) => None,
             };
             if let Some(error) = failed {
-                return Err(not_stopped(client, &copy, &observed.resolved_spec, run, error).await);
+                return Err(not_stopped(client, &copy, run, error).await);
             }
         }
         // A proxy that never confirmed after the wait, such as one on a Server whose
@@ -723,7 +705,7 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
         };
         left_running(&copy, "Held", step)?;
     }
-    stopped(client, &copy, &observed.resolved_spec, stop, queued).await
+    stopped(client, &copy, stop).await
 }
 
 pub(crate) async fn user_start<C: CopyLifecycle>(
@@ -745,10 +727,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
         CopyRotation::Held(run) => Some(run.clone()),
         CopyRotation::Pending | CopyRotation::In => None,
     };
-    started(
-        &copy,
-        bring_in(client, &copy, &observed.resolved_spec, run).await?,
-    )
+    started(&copy, bring_in(client, &copy, run).await?)
 }
 
 pub(crate) async fn user_restart<C: CopyLifecycle>(
@@ -756,27 +735,22 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
     machine_id: &MachineId,
     container_id: &ContainerId,
     stop: StopOptions,
-    queued: u32,
     cancellation: &CancellationToken,
 ) -> Result<UserStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
     let copy = Copy::observed(&observed);
-    let spec = &observed.resolved_spec;
     if routable(&observed) && never_in(&observed) {
-        restart_pending(client, &copy, spec, stop, queued).await?;
+        restart_pending(client, &copy, stop).await?;
         return Err(not_admitted(&copy));
     }
     let run = match (routable(&observed), &copy.rotation) {
         (true, CopyRotation::Out) => return Err(deploy_again(&copy)),
         (true, CopyRotation::Held(run)) => {
-            return started(
-                &copy,
-                bring_in(client, &copy, spec, Some(run.clone())).await?,
-            );
+            return started(&copy, bring_in(client, &copy, Some(run.clone())).await?);
         }
         (true, CopyRotation::In) => fresh_run(),
         (false, _) | (true, CopyRotation::Pending) => {
-            return restart_pending(client, &copy, spec, stop, queued).await;
+            return restart_pending(client, &copy, stop).await;
         }
     };
     let held = Copy {
@@ -785,7 +759,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
     };
     let stopped = match hold(client, &copy, run.clone(), cancellation).await {
         Ok(rotated) => match rotated.failure() {
-            Ok(()) => stopped(client, &held, spec, stop, queued).await,
+            Ok(()) => stopped(client, &held, stop).await,
             // Answered before the Machine acted, so there is nothing to put back.
             Err(RotationFailure::Refused(refusal)) => return Err(refusal.into_error()),
             Err(failure) => Err(left_unrouted(
@@ -809,7 +783,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
             Err(error.with_message(message))
         }
     };
-    let brought = bring_in(client, &held, spec, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run)).await;
     if let Err(error) = stopped {
         return Err(say_restored(
             error,
@@ -904,29 +878,15 @@ fn routable(observed: &ContainerObservation) -> bool {
 async fn stopped<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    spec: &ResolvedServiceSpec,
     stop: StopOptions,
-    queued: u32,
 ) -> Result<(), RpcError> {
-    let grace = stop
-        .grace_period_seconds
-        .or_else(|| {
-            spec.container
-                .stop_timeout_secs
-                .and_then(|seconds| u16::try_from(seconds).ok())
-        })
-        .unwrap_or(DOCKER_STOP_GRACE_SECONDS);
     let want = ContainerWant::Stopped {
         container: copy.locator(),
         drain: Drain::DEFAULT,
         stop,
     };
     client
-        .ensure_unsettled(
-            &copy.machine_id,
-            want,
-            stop_rpc_timeout(Some(grace), queued),
-        )
+        .ensure_unsettled(&copy.machine_id, want)
         .await?
         .into_settled()
         .map(|_| ())
@@ -935,11 +895,9 @@ async fn stopped<C: CopyLifecycle>(
 async fn restart_pending<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    spec: &ResolvedServiceSpec,
     stop: StopOptions,
-    queued: u32,
 ) -> Result<UserStarted, RpcError> {
-    let stopped = stopped(client, copy, spec, stop, queued).await;
+    let stopped = stopped(client, copy, stop).await;
     let started = run_pending(client, copy).await;
     stopped?;
     started
@@ -951,7 +909,7 @@ async fn run_pending<C: CopyLifecycle>(client: &C, copy: &Copy) -> Result<UserSt
         rotation: RunRotation::Pending,
     };
     client
-        .ensure_unsettled(&copy.machine_id, want, Some(TARGET_RPC_TIMEOUT))
+        .ensure_unsettled(&copy.machine_id, want)
         .await?
         .into_settled()?;
     Ok(UserStarted::Running)
@@ -999,7 +957,6 @@ fn rotation_name(rotation: &CopyRotation) -> &'static str {
 async fn not_stopped<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
-    spec: &ResolvedServiceSpec,
     run: DeploymentLogId,
     mut error: RpcError,
 ) -> RpcError {
@@ -1014,7 +971,7 @@ async fn not_stopped<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let brought = bring_in(client, &held, spec, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run)).await;
     say_restored(error, &brought, "It is left running and Held.")
 }
 

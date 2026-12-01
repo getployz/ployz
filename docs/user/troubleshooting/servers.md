@@ -571,7 +571,9 @@ what the connection said in parentheses, and exits 3. A server that stopped answ
 before it stops answering (Ployz 0.3.4 or later on that server and on the server the CLI connects
 through). Any deploy step a server leaves
 unanswered reads `Server web-1 did not answer during create Container`, with what the connection
-said beneath it. A server that just joined or restarted
+said beneath it. A server that answered at first and then stopped making progress reads
+`Server web-1 stopped making progress while creating`; see
+[A slow Server](deployments.md#a-slow-server). A server that just joined or restarted
 answers within a minute; try again then. While your organization's first server is still
 enrolling, the page shows its enrollment progress instead: there's no server to reach until it
 joins.
