@@ -9,12 +9,19 @@ on:
   # Each night: the full model checks, which PRs run only when their inputs change, and the newest Docker's log format.
   schedule:
     - cron: '17 19 * * *'
-  # A manual run builds and publishes everything for its commit, to backfill a commit whose run failed.
+  # A manual run builds and publishes everything for its commit, to backfill a commit whose run failed. With a commit,
+  # it publishes only that main commit's Cloud and uptime images, for one a batched push left without them:
+  #   gh workflow run main.yml --repo getployz/ployz -f commit=<sha>
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Publish only the Cloud and uptime images for this main commit
+        type: string
+        default: ''
 
 concurrency:
   # Every main commit needs its images, so a run is never cancelled or replaced.
-  group: main-${{ github.event_name }}-${{ github.sha }}
+  group: main-${{ github.event_name }}-${{ inputs.commit || github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -40,8 +47,27 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  changes:
+  # The commit to publish images for, which must be on main: images under main's name are only ever main's code.
+  commit:
     if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: commit
+        env:
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          sha=$(git rev-parse --verify "$COMMIT^{commit}")
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA" || { echo "::error::$sha is not on $GITHUB_REF"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  changes:
+    if: github.event_name != 'schedule' && !inputs.commit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -63,11 +89,12 @@ jobs:
   # pushes ghcr.io/getployz/ployz-cloud:<sha>. A push the queue lands with several PRs gets images for its last
   # commit only; ops pins release tags for Cloud and a chosen commit for uptime.
   cloud:
-    if: github.event_name != 'schedule'
+    needs: commit
     uses: ./.github/workflows/cloud.yml
     with:
       publish: true
       image-only: true
+      commit: ${{ needs.commit.outputs.sha }}
     permissions:
       contents: read
       actions: write
@@ -75,7 +102,7 @@ jobs:
     secrets: inherit
 
   uptime-image:
-    if: github.event_name != 'schedule'
+    needs: commit
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -83,10 +110,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.commit.outputs.sha }}
       - name: Build and publish the Railway image
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE: ghcr.io/getployz/ployz-uptime:${{ github.sha }}
+          IMAGE: ghcr.io/getployz/ployz-uptime:${{ needs.commit.outputs.sha }}
         run: |
           docker build --file dashboard/uptime/Dockerfile --tag "$IMAGE" .
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -95,7 +124,7 @@ jobs:
   # The binaries the verify harness runs, so local runs download them. A failed run may upload none, so a commit's
   # nearest build can be several commits back.
   verify-binaries:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.commit
     defaults:
       run:
         working-directory: core
@@ -165,7 +194,7 @@ jobs:
     secrets: inherit
 
   models:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !inputs.commit
     defaults:
       run:
         working-directory: core
@@ -186,7 +215,7 @@ jobs:
 
   # Catches drift in the newest Docker release's local log format, which no PR changes.
   docker-logs:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !inputs.commit
     defaults:
       run:
         working-directory: core

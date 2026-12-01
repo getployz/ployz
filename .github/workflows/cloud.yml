@@ -15,6 +15,10 @@ on:
         description: Skip the test legs, which the commit's PR and merge queue runs already passed
         type: boolean
         default: false
+      commit:
+        description: The commit to build and publish, when not the run's own
+        type: string
+        default: ''
     secrets:
       KACHE_S3_ACCESS_KEY_ID:
         required: false
@@ -27,9 +31,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # A manual run on main groups by commit and is never cancelled once started. Fast CI calls this workflow; each
+  # A manual run on main, or a publish for a given commit, groups by commit and is never cancelled once started. Fast CI calls this workflow; each
   # merge queue entry has its own ref, so a queue run is never replaced by another entry's.
-  group: cloud-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: cloud-${{ github.event_name }}-${{ inputs.commit || (github.ref == 'refs/heads/main' && github.sha || github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -78,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.release-tag }}
+          ref: ${{ inputs.release-tag || inputs.commit }}
       - name: Find an earlier build of these sources
         id: lookup
         env:
@@ -217,7 +221,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE: ghcr.io/getployz/ployz-cloud:${{ inputs.release-tag || github.sha }}
+          IMAGE: ghcr.io/getployz/ployz-cloud:${{ inputs.release-tag || inputs.commit || github.sha }}
         run: |
           set -o pipefail
           zstd -dc ployz-cloud.tar.zst | docker load
