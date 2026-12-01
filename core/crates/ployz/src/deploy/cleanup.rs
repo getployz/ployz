@@ -634,7 +634,7 @@ pub(crate) async fn gone<C: CopyLifecycle>(
     let mut resent = false;
     let ensured = loop {
         match client.ensure_unsettled(machine_id, want.clone()).await {
-            Err(error) if error.reply_lost() && !resent => resent = true,
+            Err(error) if error.reply_lost() && !error.timed_out() && !resent => resent = true,
             ensured => break ensured,
         }
     };

@@ -1608,9 +1608,10 @@ impl ConnectError {
     }
 
     pub(crate) fn stalled(&self) -> Option<ployz_core::Stalled> {
-        match self {
-            Self::Rpc(error) => error.stalled,
-            _ => None,
+        if let Self::Rpc(error) = self {
+            error.stalled
+        } else {
+            None
         }
     }
 

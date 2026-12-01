@@ -253,7 +253,7 @@ async fn pull_image(
             layers.saw(&event);
             std::future::ready(Ok(()))
         });
-    crate::trace::docker("pull", pull).await
+    crate::progress::remote(crate::trace::docker("pull", pull)).await
 }
 
 #[derive(Default)]

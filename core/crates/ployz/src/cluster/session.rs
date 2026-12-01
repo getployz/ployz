@@ -305,9 +305,15 @@ impl Session {
         target: Option<&MachineTarget>,
     ) -> Result<RpcResponse, ConnectError> {
         let mut grpc = self.grpc().await?;
+        let progress = ployz_core::streams_progress(path);
+        let payload = if progress {
+            payload.asking_progress()?
+        } else {
+            payload
+        };
         let request = self.traced(target_request(payload, target));
         let codec = ProstCodec::<OpaquePayload, OpaquePayload>::default();
-        let response = if ployz_core::streams_progress(path) {
+        let response = if progress {
             let opened = grpc.server_streaming(request, PathAndQuery::from_static(path), codec);
             super::progress::answered(async {
                 opened

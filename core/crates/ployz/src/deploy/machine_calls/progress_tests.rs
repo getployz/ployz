@@ -87,7 +87,8 @@ async fn server(
 ) -> (Client, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let (client, server) = rpc_stream_client(move |_| {
+    let (client, server) = rpc_stream_client(move |request: tonic::Request<OpaquePayload>| {
+        assert!(request.get_ref().asks_progress());
         counted.fetch_add(1, Ordering::SeqCst);
         let answer = answer.clone();
         async move {
