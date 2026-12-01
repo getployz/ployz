@@ -78,6 +78,7 @@ pub(crate) fn requested(mode: ServiceMode) -> RequestedServiceSpec {
         },
         placement: Placement::default(),
         regions: Default::default(),
+        rows: Default::default(),
         ports: Vec::new(),
         mount_graph: Default::default(),
         pre_deploy: None,

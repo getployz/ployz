@@ -88,7 +88,9 @@ you deploy; see [Scaling](../services/scaling.md#add-a-server).
 An existing server admits a new one only under an approval from one of your approved devices.
 Until then it publishes nothing about the new server and doesn't share the cluster's key for
 sealed values. When you add a server from an approved computer with `ployz server add`, the CLI
-signs that approval with your device key.
+signs that approval with your device key. Meanwhile the **Servers** page lists the server as
+**Joining**. If the CLI stops before it approves, the server moves under **Waiting for approval**
+within a few minutes.
 
 A server that joins with the line from `ployz server add --command` or the dashboard has no
 approved device key, so its first join stops and waits for a person to approve it. The line
@@ -97,7 +99,7 @@ The line from `ployz server add --command` carries your computer's device. The d
 carries your passkey. The new server refuses an approval signed by any other key.
 
 With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. Choose **Approve with passkey** and
+server under **Waiting for approval**, with its join code. Choose **Approve** and
 answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
@@ -121,7 +123,7 @@ On a computer whose device isn't the one the line carries, the command stops bef
 names the key the server waits for:
 
 ```text
-Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve with passkey on the Servers page in Ployz Cloud. Nothing was approved.
+Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve on the Servers page in Ployz Cloud. Nothing was approved.
 ```
 
 If a join was approved with another key anyway, the server refuses it and the join stays open
@@ -262,6 +264,19 @@ approve one on the server itself, it refuses deploys and the other changes that
 `ployz server add --standalone root@HOST` approves this computer's device on the new server for
 you. Servers you add later trust the same devices and passkeys as the server that admits them.
 
+When `ployz server add USER@HOST` starts a new cluster through Ployz Cloud, it lists your passkeys
+and asks whether the cluster trusts them too, defaulting to yes. Your device signs that approval
+once the server trusts it, and every server you add later trusts the same passkeys. With
+`--json`, or when nothing can answer, such as a coding agent or CI, it stops before enrolling
+anything and lists each passkey with its code. Choose with one of these flags:
+
+- `--trust-passkey CODE` trusts that passkey. Repeat it for more.
+- `--no-passkeys` starts the cluster without them. Approve one later with
+  `ployz device approve CODE`; see [Add a passkey](manage-servers.md#add-a-passkey).
+
+`ployz key add pk1_…` acts on the server it runs on. It refuses `--connect`, and on a computer
+that isn't a server it prints the `ployz device approve` command instead.
+
 ## Add a server from the dashboard
 
 Each install line adds one server. Before your first server, the **Servers** page shows the card
@@ -311,8 +326,8 @@ approval to join: approve it under Waiting for approval on the Servers page, the
 again.**
 
 1. Run the line on the server. It stops and prints a join code.
-2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve
-   with passkey**. See [Approve a join](#approve-a-join).
+2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
+   See [Approve a join](#approve-a-join).
 3. Run the same line again on the server. The token still works, for 24 hours from when you made
    it.
 

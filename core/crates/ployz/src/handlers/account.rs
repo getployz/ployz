@@ -263,8 +263,7 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
             input,
             cloud::http::Carried::key(&key),
         )
-        .await
-        .0?;
+        .await?;
         let acting = move_to_first(&store, &credential, &others).await;
         Ok::<_, Error>((acting, organization.slug))
     })?;

@@ -25,6 +25,7 @@ import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as AuthGithubRouteImport } from './routes/auth/github'
 import { Route as ClaimSecretRouteImport } from './routes/claim/$secret'
+import { Route as DevApprovalDialogRouteImport } from './routes/dev.approval-dialog'
 import { Route as DevSettingsRowsRouteImport } from './routes/dev.settings-rows'
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as DotwellKnownOauthAuthorizationServerIndexRouteImport } from './routes/[.]well-known/oauth-authorization-server/index'
@@ -39,6 +40,7 @@ import { Route as ApiBuildsCheckInRouteImport } from './routes/api/builds/check-
 import { Route as ApiCheckinIndexRouteImport } from './routes/api/checkin/index'
 import { Route as ApiCliSplatRouteImport } from './routes/api/cli/$'
 import { Route as ApiCliManifestRouteImport } from './routes/api/cli/manifest'
+import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
 import { Route as ApiConfigSplatRouteImport } from './routes/api/config/$'
 import { Route as ApiEnrollIndexRouteImport } from './routes/api/enroll/index'
 import { Route as ApiEnrollCallbackRouteImport } from './routes/api/enroll/callback'
@@ -187,6 +189,11 @@ const ClaimSecretRoute = ClaimSecretRouteImport.update({
   path: '/claim/$secret',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DevApprovalDialogRoute = DevApprovalDialogRouteImport.update({
+  id: '/dev/approval-dialog',
+  path: '/dev/approval-dialog',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DevSettingsRowsRoute = DevSettingsRowsRouteImport.update({
   id: '/dev/settings-rows',
   path: '/dev/settings-rows',
@@ -259,6 +266,11 @@ const ApiCliSplatRoute = ApiCliSplatRouteImport.update({
 const ApiCliManifestRoute = ApiCliManifestRouteImport.update({
   id: '/api/cli/manifest',
   path: '/api/cli/manifest',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCliPasskeysRoute = ApiCliPasskeysRouteImport.update({
+  id: '/api/cli/passkeys',
+  path: '/api/cli/passkeys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiConfigSplatRoute = ApiConfigSplatRouteImport.update({
@@ -714,6 +726,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -724,6 +737,7 @@ export interface FileRoutesByFullPath {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -808,6 +822,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/.well-known/oauth-protected-resource/mcp': typeof DotwellKnownOauthProtectedResourceMcpRoute
@@ -817,6 +832,7 @@ export interface FileRoutesByTo {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -902,6 +918,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/auth/github': typeof AuthGithubRoute
   '/claim/$secret': typeof ClaimSecretRoute
+  '/dev/approval-dialog': typeof DevApprovalDialogRoute
   '/dev/settings-rows': typeof DevSettingsRowsRoute
   '/invite/$token': typeof InviteTokenRoute
   '/_protected/cloud/$organizationSlug': typeof ProtectedCloudOrganizationSlugRouteRouteWithChildren
@@ -912,6 +929,7 @@ export interface FileRoutesById {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -1002,6 +1020,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/cloud/$organizationSlug'
@@ -1012,6 +1031,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1096,6 +1116,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/.well-known/oauth-protected-resource/mcp'
@@ -1105,6 +1126,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1189,6 +1211,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/auth/github'
     | '/claim/$secret'
+    | '/dev/approval-dialog'
     | '/dev/settings-rows'
     | '/invite/$token'
     | '/_protected/cloud/$organizationSlug'
@@ -1199,6 +1222,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1287,6 +1311,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   AuthGithubRoute: typeof AuthGithubRoute
   ClaimSecretRoute: typeof ClaimSecretRoute
+  DevApprovalDialogRoute: typeof DevApprovalDialogRoute
   DevSettingsRowsRoute: typeof DevSettingsRowsRoute
   InviteTokenRoute: typeof InviteTokenRoute
   DotwellKnownOauthProtectedResourceMcpRoute: typeof DotwellKnownOauthProtectedResourceMcpRoute
@@ -1295,6 +1320,7 @@ export interface RootRouteChildren {
   ApiBuildsCheckInRoute: typeof ApiBuildsCheckInRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
   ApiCliManifestRoute: typeof ApiCliManifestRoute
+  ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
   ApiConfigSplatRoute: typeof ApiConfigSplatRoute
   ApiEnrollCallbackRoute: typeof ApiEnrollCallbackRoute
   ApiEnrollReportRoute: typeof ApiEnrollReportRoute
@@ -1446,6 +1472,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ClaimSecretRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dev/approval-dialog': {
+      id: '/dev/approval-dialog'
+      path: '/dev/approval-dialog'
+      fullPath: '/dev/approval-dialog'
+      preLoaderRoute: typeof DevApprovalDialogRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dev/settings-rows': {
       id: '/dev/settings-rows'
       path: '/dev/settings-rows'
@@ -1542,6 +1575,13 @@ declare module '@tanstack/react-router' {
       path: '/api/cli/manifest'
       fullPath: '/api/cli/manifest'
       preLoaderRoute: typeof ApiCliManifestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cli/passkeys': {
+      id: '/api/cli/passkeys'
+      path: '/api/cli/passkeys'
+      fullPath: '/api/cli/passkeys'
+      preLoaderRoute: typeof ApiCliPasskeysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/config/$': {
@@ -2270,6 +2310,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   AuthGithubRoute: AuthGithubRoute,
   ClaimSecretRoute: ClaimSecretRoute,
+  DevApprovalDialogRoute: DevApprovalDialogRoute,
   DevSettingsRowsRoute: DevSettingsRowsRoute,
   InviteTokenRoute: InviteTokenRoute,
   DotwellKnownOauthProtectedResourceMcpRoute:
@@ -2279,6 +2320,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBuildsCheckInRoute: ApiBuildsCheckInRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
   ApiCliManifestRoute: ApiCliManifestRoute,
+  ApiCliPasskeysRoute: ApiCliPasskeysRoute,
   ApiConfigSplatRoute: ApiConfigSplatRoute,
   ApiEnrollCallbackRoute: ApiEnrollCallbackRoute,
   ApiEnrollReportRoute: ApiEnrollReportRoute,

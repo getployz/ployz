@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write as _};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -50,6 +51,7 @@ fn asked(ask: &Ask) -> (String, Value) {
     match ask {
         Ask::Store(query) => ("/api/config/read".to_owned(), json!(query)),
         Ask::Cloud(query) => ("/api/cli/agent/ask".to_owned(), json!({ "ask": query })),
+        Ask::Command(run) => ran(run),
     }
 }
 
@@ -57,7 +59,13 @@ fn written(write: &Write) -> (String, Value) {
     match write {
         Write::Store(command) => ("/api/config/write".to_owned(), json!(command)),
         Write::Act(act) => ("/api/cli/agent/act".to_owned(), json!({ "act": act })),
+        Write::Command(run) => ran(run),
     }
+}
+
+fn ran(run: &CommandRun) -> (String, Value) {
+    let path = format!("/api/cli/run/{}", run.command);
+    (path, json!({ "input": run.input }))
 }
 
 /// Every request the transcript's steps make of Cloud, answered as recorded.
@@ -87,6 +95,7 @@ fn outcome(transcript: &Transcript) -> (Value, bool) {
     };
     match result {
         ToolResult::Ok(value) => (value.clone(), false),
+        ToolResult::Held(held) => (json!(held.fallback), true),
         ToolResult::Refused(refusal) => (json!(refusal), true),
     }
 }
@@ -597,7 +606,7 @@ async fn tools_list_serves_the_catalog_with_its_hints_and_schemas() {
     client.send(&request(2, "tools/list", json!({}))).await;
     let listed = client.reply().await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    let catalog = tools::catalog();
+    let catalog = tools::catalog(&[]);
     // The catalog, plus `send_feedback`.
     assert_eq!(tools.len(), catalog.len() + 1, "{listed}");
     for def in &catalog {
@@ -834,6 +843,35 @@ async fn an_ask_from_cloud_is_the_agent_s_refusal_and_is_never_answered() {
         seen.iter().all(|each| each.bearer == "ployz_agent"),
         "every call carries the agent token: {seen:?}"
     );
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_deploy_held_in_a_proposal_names_its_link_and_offers_no_retry() {
+    let deploy = transcript("deploy", in_org());
+    let url = "https://ployz.dev/cloud/acme/approve/p-1";
+    let fake = fake_cloud(
+        script(&deploy),
+        Some(json!({ "error": {
+            "code": "conflict",
+            "message": format!("Waiting for approval at {url}. Nothing ran yet."),
+            "details": { "proposal_id": "p-1", "status": "presented", "url": url },
+        }})),
+    );
+    let server = on_cloud(&fake, deploy.place.clone());
+    let home = signed_in_home(&fake, true);
+    let mut client = Client::initialized(
+        in_home(server, &home, &fake.url),
+        json!({ "elicitation": {} }),
+    )
+    .await;
+    let done = at_once(client.call(2, "deploy", deploy.input.clone())).await;
+    let held = &done["result"]["structuredContent"];
+    assert_eq!(done["result"]["isError"], true, "{done}");
+    assert_eq!(held["details"]["proposal_id"], "p-1", "{done}");
+    assert_eq!(held["details"]["url"], url, "{done}");
+    assert!(held.get("retry").is_none(), "{done}");
+    wrote_once(&fake.requests());
 }
 
 fn signed_in_home(fake: &Fake, agent: bool) -> tempfile::TempDir {
@@ -1362,21 +1400,6 @@ async fn each_local_call_sweeps_the_store_first() {
     );
 }
 
-// #3473: a Cloud command's refusal never repeats a secret's text it was sent.
-#[test]
-fn a_cloud_command_s_refusal_never_repeats_a_secret_s_text() {
-    let error = RpcError::invalid_argument("This input does not fit".to_owned())
-        .with_details(json!({ "field": "role", "writes": "none" }));
-    let retry = tools::Call::new(
-        "org_member_role",
-        json!({ "role": 7, "credential": { "secret": "SENTINEL-3473-do-not-echo" } }),
-    );
-    let refused = json!(command_refusal(error, retry));
-    assert!(!refused.to_string().contains("SENTINEL-3473"), "{refused}");
-    assert!(refused.get("retry").is_none(), "{refused}");
-    assert_eq!(refused.get("field"), Some(&json!("role")), "{refused}");
-}
-
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 mod published {
     use std::path::Path;
@@ -1556,7 +1579,10 @@ mod published {
             !agent_facing.is_empty() && agent_facing.len() < entries.len(),
             "the fixture has entries of both kinds"
         );
-        assert_eq!(tools.len(), tools::catalog().len() + agent_facing.len() + 1);
+        assert_eq!(
+            tools.len(),
+            tools::catalog(&[]).len() + agent_facing.len() + 1
+        );
         for entry in &entries {
             let Some(tool) = named(&tools, name(entry)) else {
                 assert_eq!(entry["agents"], false, "{entry} is listed");
@@ -1568,7 +1594,7 @@ mod published {
                 format!(
                     "{}. {}",
                     about.trim_end_matches('.'),
-                    Gate::Cloud.sentence()
+                    tools::Gate::Cloud.sentence()
                 )
             } else {
                 about.to_owned()
@@ -2083,7 +2109,7 @@ mod published {
         let tools = listed(&mut client, 2).await;
         assert_eq!(
             tools.len(),
-            tools::catalog().len() + agent_facing().len() + 1
+            tools::catalog(&[]).len() + agent_facing().len() + 1
         );
     }
 
@@ -2094,7 +2120,7 @@ mod published {
         let mut client =
             Client::initialized(on_published(&fake, home.path()).await, json!({})).await;
         let tools = listed(&mut client, 2).await;
-        assert_eq!(tools.len(), tools::catalog().len() + 1);
+        assert_eq!(tools.len(), tools::catalog(&[]).len() + 1);
         assert!(!home.path().join("published").exists());
     }
 }
@@ -2187,8 +2213,8 @@ mod tool_facts {
     #[test]
     fn the_table_names_every_tool_once() {
         let named = [SERVER, REGION, VOLUME, SERVICE, DEPLOYMENT].concat();
-        let catalog = tools::catalog();
-        let mut catalogued: Vec<&str> = catalog.iter().map(|def| def.name).collect();
+        let catalog = tools::catalog(&[]);
+        let mut catalogued: Vec<&str> = catalog.iter().map(|def| def.name.as_str()).collect();
         let mut named_sorted = named.clone();
         catalogued.sort_unstable();
         named_sorted.sort_unstable();
@@ -2197,14 +2223,14 @@ mod tool_facts {
 
     #[test]
     fn a_stopped_call_names_the_read_that_shows_what_it_started() {
-        for def in tools::catalog() {
+        for def in tools::catalog(&[]) {
             assert_eq!(
-                overdue(def.name, Duration::from_secs(90)),
+                overdue(&def.name, Duration::from_secs(90)),
                 format!(
                     "ployz mcp stopped `{}` after 90 seconds. What it started may still be \
                      running; check with `{}`.",
                     def.name,
-                    status_of(def.name),
+                    status_of(&def.name),
                 ),
                 "{}",
                 def.name

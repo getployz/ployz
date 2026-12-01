@@ -49,5 +49,6 @@ export function startFailure(check: IngressCheck, machineId: string): string | n
     const port = takenPort(repair.failure.cause);
     return `${port === null ? "The web port is" : `Port ${port} is`} in use on ${repair.server}. Free it, then try again.`;
   }
-  return `The web server didn't start on ${repair.server}: ${repair.failure.cause}`;
+  if (repair.failure.type === "failed") return `The web server didn't start on ${repair.server}: ${repair.failure.cause}`;
+  return `The web server didn't start on ${repair.server}.`;
 }

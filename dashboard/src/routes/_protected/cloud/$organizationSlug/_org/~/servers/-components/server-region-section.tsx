@@ -12,6 +12,7 @@ import { needsAttention, serverStatus } from "#/modules/machines/server-status";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { MoveServerDialog } from "./move-server-dialog";
+import { ServerPoolRow } from "./server-pool-row";
 
 const NEW_REGION = "new region";
 
@@ -143,6 +144,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
           </Select>
         )}
       />
+      <ServerPoolRow machine={machine} machines={machines} organizationSlug={organizationSlug} gate={gate} />
       <MoveServerDialog
         serverName={machine.name}
         regionName={moving === null ? "" : moving.created?.name ?? regionName(moving.region, regions) ?? moving.region}

@@ -36,7 +36,7 @@ pub use planning::{
     DeployPlan, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan, plan_deploy,
     plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
 };
-pub(crate) use planning::{destinations, place_one, region_waits};
+pub(crate) use planning::{destinations, match_copies_to_rows, place_one, share_waits};
 pub use ployz_core::{
     DeployEvent, DeployIntent, DeployOperation, DeployOutcome, DeployPreview, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, HookFailure, MachineAction, ObservationKind,
@@ -874,17 +874,23 @@ pub enum ServerAway {
     /// It did not answer this Deploy's Container listing.
     Silent,
     TakesNoServices,
+    /// Its daemon predates what the Service needs of it.
+    Outdated,
     /// Its membership is neither up nor down. A refusal doesn't name it.
     Unreached,
 }
 
-/// A region none of whose Servers can run a Service now.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegionAway {
     pub region: Region,
-    /// The Servers in the region, each with why it can't run the Service. Empty when
-    /// no Server is in the region.
+    pub row: Option<RowAway>,
     pub servers: Vec<(MachineName, ServerAway)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RowAway {
+    pub row: ployz_core::ReplicaRowSpec,
+    pub waiting: u32,
 }
 
 /// Where Services that share a Volume have to run.
@@ -950,23 +956,38 @@ fn all_of(each: impl Iterator<Item = String>) -> String {
 }
 
 fn region_unmatched(regions: &[RegionAway]) -> String {
-    let (empty, away): (Vec<_>, Vec<_>) =
-        regions.iter().partition(|region| region.servers.is_empty());
-    let mut clauses = Vec::new();
+    let (rows, regions): (Vec<&RegionAway>, Vec<&RegionAway>) =
+        regions.iter().partition(|away| away.row.is_some());
+    let (empty, away): (Vec<&RegionAway>, Vec<&RegionAway>) = regions
+        .into_iter()
+        .partition(|region| region.servers.is_empty());
+    let mut clauses = rows
+        .iter()
+        .filter_map(|away| {
+            let row = away.row.as_ref()?;
+            let why = if away.servers.is_empty() {
+                "no matching Server".to_owned()
+            } else {
+                servers_away("its rows", &away.servers)
+            };
+            Some(match row.waiting {
+                0 => format!("{}: {why}", row.row),
+                waiting => format!("{}: {waiting} waiting ({why})", row.row),
+            })
+        })
+        .collect::<Vec<_>>();
     if !empty.is_empty() {
         let empty = empty.iter().map(|away| &away.region).collect::<Vec<_>>();
         clauses.push(format!("no Server in {}", any_of(&empty)));
     }
     clauses.extend(
         away.iter()
-            .map(|away| servers_away(&away.region, &away.servers)),
+            .map(|away| servers_away(&away.region.to_string(), &away.servers)),
     );
     clauses.join("; ")
 }
 
-/// Each Server of `region` a refusal names, with why it can't run the Service. The
-/// Servers it doesn't name are covered by one closing clause.
-fn servers_away(region: &Region, servers: &[(MachineName, ServerAway)]) -> String {
+fn servers_away(region: &str, servers: &[(MachineName, ServerAway)]) -> String {
     let mut clauses = servers
         .iter()
         .filter_map(|(name, away)| {
@@ -974,6 +995,7 @@ fn servers_away(region: &Region, servers: &[(MachineName, ServerAway)]) -> Strin
                 ServerAway::Down => "is down",
                 ServerAway::Silent => "did not answer",
                 ServerAway::TakesNoServices => "takes no services",
+                ServerAway::Outdated => "needs a newer Ployz",
                 ServerAway::Unreached => return None,
             };
             Some(format!("{name} {why}"))
@@ -1120,6 +1142,13 @@ pub enum PlanError {
         volume_region: Region,
         /// The replicas the Service asks for, to run beside the Volume with.
         replicas: Option<std::num::NonZeroU32>,
+    },
+    #[error(
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume move {volume} --to <a server the row matches>, or set the row to match {machine}"
+    )]
+    VolumeOutsideRows {
+        volume: String,
+        machine: MachineName,
     },
     /// The Service mounts Volumes that no one region holds, one of them shared with a
     /// Service kept elsewhere, so it can run in none.
@@ -1470,6 +1499,7 @@ impl PlanError {
             }
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
+            | Self::VolumeOutsideRows { .. }
             | Self::VolumesApart { .. }
             | Self::VolumeSharedAcrossRegions { .. } => row(Conflict, Conflict, Invalid, false),
             Self::CopiesUnknown { .. } | Self::VolumeHolderUnknown { .. } => {
@@ -1536,6 +1566,7 @@ impl PlanError {
             | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
+            | Self::VolumeOutsideRows { .. }
             | Self::VolumesApart { .. }
             | Self::VolumeSharedAcrossRegions { .. }) => {
                 let rpc = RpcError::new(refusal.rpc, error.to_string());
@@ -1572,9 +1603,24 @@ impl PlanError {
                 "servers": names,
                 "capability": ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
             }),
-            Self::RegionUnmatched { regions } => serde_json::json!({
-                "reason": "region_unmatched",
-                "regions": regions.iter().map(|away| &away.region).collect::<Vec<_>>(),
+            Self::RegionUnmatched { regions } => {
+                let mut details = serde_json::json!({
+                    "reason": "region_unmatched",
+                    "regions": regions.iter().map(|away| &away.region).collect::<Vec<_>>(),
+                });
+                let rows = regions
+                    .iter()
+                    .filter_map(|away| Some(away.row.as_ref()?.row.to_string()))
+                    .collect::<Vec<_>>();
+                if let (false, Some(fields)) = (rows.is_empty(), details.as_object_mut()) {
+                    fields.insert("rows".to_owned(), serde_json::json!(rows));
+                }
+                details
+            }
+            Self::VolumeOutsideRows { volume, machine } => serde_json::json!({
+                "reason": "volume_outside_rows",
+                "volume": volume,
+                "server": machine,
             }),
             Self::VolumeOutsideRegion {
                 volume,

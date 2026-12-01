@@ -23,7 +23,7 @@ About 75 s warm on four threads, plus a few minutes to build `ployz` cold. CI ru
 
 It is green when all ten tests pass:
 
-- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 118,400, 38,500 and 11,450.
+- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 246,400, 36,400 and 11,100.
 - One test per finding replays a fixed schedule with `follow` and asserts that its last Deploy breaks the property. It prints the schedule as a story.
 - `nothing_applied_needs_the_partial_wait` sets `Broken::all_waiting_needs_unattempted`, the Store's `all_waiting` before R5's fix in 2e3364db24, and expects "a Deploy that changed nothing on the Servers and left a Wait reads nothing applied and does not move Live" to fail.
 
@@ -43,8 +43,9 @@ Three scenarios, each started by one Deploy of its start config:
 
 Between Deploys, any of these changes, each costing one from the path's budget (4 in Plain and Volume, 3 in Shared):
 
+- `Repool(server)` puts a Server in the pool `boat` or takes it out (its `pool` label, `Pool::of`), in Plain only.
 - `Relabel(server, label)`, `Add(server)` (joins with no region, taking new starts), `Remove(server)` (its Containers go with it; never `one` when it holds `data`), and `ToggleAccepts(server)`.
-- `Counts(service, replicas)` from `counts_menu`: 1 or 2, or counts by region up to `{"fsn":2,"syd":1}` and `{"fsn":1,"syd":2}`, in one region only for a Service with a Volume.
+- `Counts(service, replicas)` from `counts_menu`: 1 or 2, `Pooled(1)` in Plain (one Replica Row `[{"pool":"boat","count":1}]` in the Environment's region), or counts by region up to `{"fsn":2,"syd":1}` and `{"fsn":1,"syd":2}`, in one region only for a Service with a Volume.
 - `Region(label)`, the Environment's region, and `Bump(service)`, a new image version (once).
 
 `Deploy` is offered in every state and costs nothing.
@@ -67,8 +68,13 @@ Each property is a sentence about one Deploy, judged from the world before and a
 - "a Deploy never leaves a Service fewer running replicas, unless a count went down or a Server went away".
 - "a Deploy that leaves replicas on the old version says how many". Harm: replicas run an old release while the Deploy reads as done. Not checked on a refused Service.
 - "a Deploy repeated with nothing changed changes nothing on the Servers". Harm: a Deploy is not a fixed point. Any start, replacement, update in place or removal breaks it, including a restart on the same spec.
+- "a Deploy starts no copy on a pooled Server but a row's that names its pool". Harm: a Server kept for one workload runs another.
+- "a Deploy starts a pooled row's copies only on the pooled Servers of its region". Harm: a row's replicas land on Servers it didn't pick.
+- "with only pools changed, a Deploy removes no copy of a Service while a row of it waits". Harm: taking a Server out of a pool stops a running replica before its row has anywhere to go.
 
-The `sometimes` rows in `REACHED` show the model reaches what it claims to check: a partial wait, a whole wait, a Refusal, a spare kept for a waiting region, a Deploy held back from Live, a whole Deploy the planner refuses, and a Wait that counts a replica on the old version.
+A pooled Server counts toward no region of a Service whose pool rule it fails, and a pooled row's Server must be pooled (`in_pool`), so the older properties judge a row only by the Servers it may run on.
+
+The `sometimes` rows in `REACHED` show the model reaches what it claims to check: a partial wait, a whole wait, a Refusal, a spare kept for a waiting region, a Deploy held back from Live, a whole Deploy the planner refuses, a Wait that counts a replica on the old version, and a pooled row that waits for a Server of its pool (Plain only).
 
 ## Findings
 
@@ -153,7 +159,7 @@ When a change alters region placement on purpose:
 
 ## Bounds and blind spots
 
-Bounds: three Servers, two regions plus none, up to two Services, counts up to 2 in a region and 3 in all, one Volume with its writer fixed on `one`, one version bump per Service, and 4 changes (3 in Shared) per path. A bug that needs more of any of these is invisible.
+Bounds: three Servers, two regions plus none, one pool and at most one row (with only a pool, never labels or `without`), up to two Services, counts up to 2 in a region and 3 in all, one Volume with its writer fixed on `one`, one version bump per Service, and 4 changes (3 in Shared) per path. A bug that needs more of any of these is invisible.
 
 Out of scope: execution failures, health checks and rollbacks (every operation completes); Bridge endpoint capacity (unbounded) and host ports (none); Global Services; dependencies between Services; a Server that doesn't answer or is Down; Drains; Volume moves; a Deploy by name; Interactive (non-runner) previews; an Ingress or hostname; the CLI and dashboard wording of a Wait. A green model says nothing about them.
 
@@ -165,11 +171,13 @@ The model calls these as they are, so a change to them is checked as written. Re
 - `core/crates/ployz/src/deploy/planning/placement.rs`: `Spread` (`of`, `wait_for`, `hold`, `standing`, `replicas`, `supplied`), `Quota`, `select_replicated`, `plan_replicated`, `withdraw`, `remove_unused`.
 - `core/crates/ployz/src/deploy/planning/volumes.rs`: `refuse_kept_apart`, `shared_elsewhere`, `reserve_shared`, `place`, `constrain_candidates`, `planned_volume_constraints`.
 - `core/crates/ployz/src/deploy.rs`: `PlanError::blocked_kind`.
-- `core/crates/ployz-core/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`.
+- `core/crates/ployz-core/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`, `RowWait`.
+- `core/crates/ployz-core/src/domain/placement.rs`: `Pool`, `ReplicaRowSpec::admits`.
+- `core/crates/ployz-core/src/service/eligibility.rs`: `Where` (rows, and the pooled-Server skip).
 
 These the model copies, and they drift unless you keep them in step:
 
-- `core/crates/ployz-core/src/config/lowering.rs`: the `placement` and `regions` fields `lower_snapshot` builds (`RegionPlacement::requested`).
+- `core/crates/ployz-core/src/config/lowering.rs`: the `placement`, `regions` and `rows` fields `lower_snapshot` builds (`RegionPlacement::requested`, through `lower_placement`).
 - `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` in `problems` (`counts_menu`).
 - `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` (`Verdict::advanced`, `applied`, `all_waiting`, `live`).
 

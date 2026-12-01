@@ -77,7 +77,8 @@ test("RuntimeRows refuses a broken stream order and keeps its fold for the recon
   const entry = "a".repeat(32);
   const incomplete = { op: "incomplete", kind: "volume", key: `${entry}/pgdata` };
   assert.throws(() => apply({ t: "ready" }), error => error.code === "unavailable");
-  assert.throws(() => apply({ t: "nonsense" }), invalid("not a runtime change"));
+  assert.throws(() => apply("nonsense"), invalid("not a runtime change"));
+  assert.deepEqual(apply({ t: "from_a_newer_daemon" }), []);
   assert.deepEqual(apply({ t: "snapshot", entry }), []);
   assert.deepEqual(apply({ t: "rows", ops: [incomplete], at: "2026-11-30T07:01:00Z" }), []);
   assert.equal(rows.ready(), false);

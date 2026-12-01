@@ -143,8 +143,8 @@ function Settings({ view, params, repositoryId, edit }: { view: PreviewsView; pa
             hint={<>Deploy any pull request, and its later pushes redeploy it. To let a contributor deploy theirs, <Link to="/cloud/$organizationSlug/~/settings" params={{ organizationSlug: params.organizationSlug }} search={{ section: "members" }} className="underline underline-offset-4">invite them</Link>.</>}
             actions={<Badge variant="success">One click</Badge>} />
           <SettingsListItem media={<KeyRoundIcon />} label="Anyone else's pull request" commit="none"
-            hint="Coming soon: a member deploys one commit at a time with their passkey."
-            actions={<Badge variant="secondary">Passkey per commit</Badge>} />
+            hint="Coming soon: a member approves one commit at a time."
+            actions={<Badge variant="secondary">Approve each commit</Badge>} />
         </SettingsList>
       </SettingsSection>
       <SettingsSection id="servers" title="Where previews run">
@@ -157,7 +157,7 @@ function Settings({ view, params, repositoryId, edit }: { view: PreviewsView; pa
       ) : null}
       {draft !== null ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {resigns ? <span className="mr-auto text-sm text-muted-foreground">Your passkey confirms this once.</span> : null}
+          {resigns ? <span className="mr-auto text-sm text-muted-foreground">You authenticate once.</span> : null}
           <Button variant="outline" onClick={stopEditing}>Cancel</Button>
           <SaveButton view={view} params={params} draft={draft} servers={servers} ruleView={ruleView} resigns={resigns}
             settings={settings} onSign={() => setSigning("on")} onSaved={stopEditing} />
@@ -251,8 +251,7 @@ function SaveButton({ view, params, draft, servers, ruleView, resigns, settings,
   if (resigns) {
     return (
       <Button disabled={!ready} onClick={onSign}>
-        <KeyRoundIcon data-icon="inline-start" />
-        {settings === null ? "Turn on with passkey" : "Save with passkey"}
+        {settings === null ? "Turn on" : "Save"}
       </Button>
     );
   }
@@ -345,8 +344,8 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy} onClick={() => void sign()}>
-            {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
-            Use passkey
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            Authenticate
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -398,8 +397,8 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button variant="destructive" disabled={busy || ruleView === null} onClick={() => void off()}>
-            {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
-            Turn off with passkey
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            Turn off
           </Button>
         </DialogFooter>
       </DialogContent>

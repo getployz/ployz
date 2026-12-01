@@ -26,7 +26,7 @@ function stubAuthenticator() {
 
 /** `reads` answer the list's reads in turn; later ones find no passkeys. */
 async function renderAs(access: "member" | "support", ...reads: Promise<PasskeysView>[]) {
-  const list = vi.spyOn(passkeyFunctions, "listPasskeysServerFn").mockResolvedValue({ observed: true, passkeys: [] });
+  const list = vi.spyOn(passkeyFunctions, "listPasskeysServerFn").mockResolvedValue({ observed: true, approveFrom: null, passkeys: [] });
   for (const read of reads) list.mockReturnValueOnce(read);
   const root = createRootRoute();
   const signedIn = createRoute({ getParentRoute: () => root, id: "_protected" });
@@ -67,12 +67,12 @@ it.each([
     challenge: "AA", user: { id: "AA", name: "ada@example.com", displayName: "Ada" }, rp: { name: "Ployz" }, pubKeyCredParams: [],
   }));
   vi.spyOn(passkeyFunctions, "finishPasskeyServerFn").mockImplementation(finish);
-  const trusted = (code: string) => ({ code, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", servers: [{ server: "web-1", approval: { by: "server" as const } }] });
+  const trusted = (code: string) => ({ code, checkCode: `${code}xxxxxxxxxx`, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", servers: [{ server: "web-1", approval: { by: "server" as const } }] });
   let answerFirst = () => {};
   await renderAs("member",
     // The page's first read, still waiting on a Server when the new passkey is filed.
-    new Promise((resolve) => { answerFirst = () => resolve({ observed: true, passkeys: [trusted("aaaaaaaaaa")] }); }),
-    Promise.resolve({ observed: true, passkeys: [trusted("aaaaaaaaaa"), trusted("bbbbbbbbbb")] }));
+    new Promise((resolve) => { answerFirst = () => resolve({ observed: true, approveFrom: null, passkeys: [trusted("aaaaaaaaaa")] }); }),
+    Promise.resolve({ observed: true, approveFrom: null, passkeys: [trusted("aaaaaaaaaa"), trusted("bbbbbbbbbb")] }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
   await waitFor(() => expect(passkeyFunctions.finishPasskeyServerFn).toHaveBeenCalled());
@@ -87,20 +87,32 @@ it("hides passkeys from a support visit without asking for them", async () => {
   expect(list).not.toHaveBeenCalled();
 });
 
-it("names the servers that trust a passkey and the ones that don't yet", () => {
-  const passkey = { code: "q3x7mfk2pa", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z" };
-  render(<PasskeyList view={{ observed: true, passkeys: [{ ...passkey, servers: [
+it("gives one command that approves a passkey on every server, from the device of yours they trust", () => {
+  const passkey = { code: "q3x7mfk2pa", checkCode: "q3x7m-fk2pa-b4c5d-e6f7g", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z" };
+  const servers = Array.from({ length: 91 }, (_, index) => ({ server: `web-${index}`, approval: null }));
+  render(<PasskeyList view={{
+    observed: true,
+    approveFrom: { device: "dddddddddd", lastActiveAt: "2026-11-07T08:00:00.000Z" },
+    passkeys: [{ ...passkey, servers }],
+  }} />);
+  expect(screen.getByText("Not yet approved")).toBeDefined();
+  expect(screen.getByText("ployz device approve q3x7m-fk2pa-b4c5d-e6f7g")).toBeDefined();
+  expect(screen.getByText("dddddddddd")).toBeDefined();
+  expect(screen.queryByText("web-1")).toBeNull();
+  cleanup();
+
+  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: null },
   ] }] }} />);
   expect(screen.getByText("Trusted on 1 of 2 servers")).toBeDefined();
-  expect(screen.getByText("web-2").nextSibling?.textContent).toBe("Not yet approved");
+  expect(screen.getByText("Approve it from a device your servers trust:")).toBeDefined();
   cleanup();
 
-  render(<PasskeyList view={{ observed: true, passkeys: [{ ...passkey, servers: [
+  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: { by: "device", code: "dddddddddd" } },
   ] }] }} />);
   expect(screen.getByText("Trusted on every server")).toBeDefined();
-  expect(screen.getByText("web-1").nextSibling?.textContent).toBe("Trusted");
+  expect(screen.queryByText(/ployz device approve/)).toBeNull();
 });

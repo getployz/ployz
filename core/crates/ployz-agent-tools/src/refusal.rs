@@ -11,13 +11,43 @@ use super::step::{DashboardPage, Fix};
 use ployz_store::Confirmation;
 use ployz_store::followup::{FollowUp, Place};
 
-/// A tool's answer: a value, or a [`Refusal`] that says what to call instead.
+/// A tool's answer: a value, a call [`Held`] on a person, or a [`Refusal`] that says
+/// what to call instead.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(into = "Wire", try_from = "Wire")]
-#[ts(type = "{ ok: true, value: JsonValue } | { ok: false, refusal: Refusal }")]
+#[ts(type = "{ ok: true, value: JsonValue } | { ok: false, refusal: Refusal, held?: HeldOn }")]
 pub enum ToolResult {
     Ok(Value),
+    Held(Box<Held>),
     Refused(Box<Refusal>),
+}
+
+impl ToolResult {
+    pub(crate) fn from_refusal(refusal: Refusal) -> Self {
+        match refusal.held_on() {
+            Some(on) => Self::Held(Box::new(Held {
+                on,
+                fallback: refusal.with_retry(Call::same()),
+            })),
+            None => Self::Refused(Box::new(refusal)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub on: HeldOn,
+    pub fallback: Refusal,
+}
+
+/// What a held call waits on, and where a person acts on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum HeldOn {
+    /// A Proposal a person approves or denies at `url`.
+    Proposal { proposal_id: String, url: String },
+    /// An unclaimed Organization a person claims at `url`.
+    Claim { url: String },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -27,6 +57,8 @@ struct Wire {
     value: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refusal: Option<Box<Refusal>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held: Option<HeldOn>,
 }
 
 impl From<ToolResult> for Wire {
@@ -36,11 +68,19 @@ impl From<ToolResult> for Wire {
                 ok: true,
                 value: Some(value),
                 refusal: None,
+                held: None,
+            },
+            ToolResult::Held(held) => Self {
+                ok: false,
+                value: None,
+                refusal: Some(Box::new(held.fallback)),
+                held: Some(held.on),
             },
             ToolResult::Refused(refusal) => Self {
                 ok: false,
                 value: None,
                 refusal: Some(refusal),
+                held: None,
             },
         }
     }
@@ -50,9 +90,13 @@ impl TryFrom<Wire> for ToolResult {
     type Error = &'static str;
 
     fn try_from(wire: Wire) -> Result<Self, &'static str> {
-        match (wire.ok, wire.value, wire.refusal) {
-            (true, Some(value), None) => Ok(Self::Ok(value)),
-            (false, None, Some(refusal)) => Ok(Self::Refused(refusal)),
+        match (wire.ok, wire.value, wire.refusal, wire.held) {
+            (true, Some(value), None, None) => Ok(Self::Ok(value)),
+            (false, None, Some(refusal), Some(on)) => Ok(Self::Held(Box::new(Held {
+                on,
+                fallback: *refusal,
+            }))),
+            (false, None, Some(refusal), None) => Ok(Self::Refused(refusal)),
             _ => Err("a result holds a value when ok and a refusal otherwise"),
         }
     }
@@ -222,14 +266,26 @@ impl Refusal {
         self
     }
 
-    /// Whether the same call can succeed later: not after a claim, when the
-    /// agent must first pick one of `valid`, nor when what it asks already holds,
-    /// nor when it sent a secret's value.
     pub(crate) fn retries(&self) -> bool {
         !self.secret_sent
-            && !matches!(self.fix(), Some(Fix::Claim { .. }))
+            && self.held_on().is_none()
+            && self.details.get("proposal_id").is_none()
             && self.code != RpcErrorCode::Ambiguous
             && self.details.get("settled") != Some(&Value::Bool(true))
+    }
+
+    fn held_on(&self) -> Option<HeldOn> {
+        if let Some(Fix::Claim { url }) = self.fix() {
+            return Some(HeldOn::Claim { url });
+        }
+        let named = |key| self.details.get(key).and_then(Value::as_str);
+        if named("status").is_some_and(|status| status != "presented") {
+            return None;
+        }
+        Some(HeldOn::Proposal {
+            proposal_id: named("proposal_id")?.to_owned(),
+            url: named("url")?.to_owned(),
+        })
     }
 
     /// The structured fix, if a human must act.
@@ -284,6 +340,13 @@ pub(crate) fn from_store_with(
     }
     if let Some(url) = details.get("claim_url").and_then(Value::as_str) {
         refusal = refusal.with_fix(&Fix::Claim { url: url.into() });
+    }
+    if details.get("proposal_id").is_some() {
+        for key in ["proposal_id", "url", "status"] {
+            if let Some(value) = details.get(key) {
+                refusal = refusal.with_detail(key, value.clone());
+            }
+        }
     }
     if details.get("settled") == Some(&Value::Bool(true)) {
         refusal = refusal.with_detail("settled", Value::Bool(true));

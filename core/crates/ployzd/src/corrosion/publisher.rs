@@ -17,6 +17,7 @@ pub struct LiveRuntime {
     pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
+    memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
 }
 
 impl LiveRuntime {
@@ -26,12 +27,14 @@ impl LiveRuntime {
         pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
         disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
+        memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
     ) -> Self {
         Self {
             running_builds,
             pool_committable_bytes,
             storage,
             disk_sync,
+            memory_available_bytes,
         }
     }
 
@@ -39,6 +42,7 @@ impl LiveRuntime {
     pub(crate) fn unobserved() -> Self {
         Self::new(
             tokio::sync::watch::channel(0).1,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
@@ -51,6 +55,7 @@ impl LiveRuntime {
             pool_committable_bytes: *self.pool_committable_bytes.borrow_and_update(),
             storage: *self.storage.borrow_and_update(),
             disk_sync: *self.disk_sync.borrow_and_update(),
+            memory_available_bytes: *self.memory_available_bytes.borrow_and_update(),
             sealing,
         }
     }
@@ -61,6 +66,7 @@ impl LiveRuntime {
             pool_committable_bytes: *self.pool_committable_bytes.borrow(),
             storage: *self.storage.borrow(),
             disk_sync: *self.disk_sync.borrow(),
+            memory_available_bytes: *self.memory_available_bytes.borrow(),
             sealing,
         }
     }
@@ -72,6 +78,7 @@ impl LiveRuntime {
             Ok(()) = self.pool_committable_bytes.changed() => {}
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.disk_sync.changed() => {}
+            Ok(()) = self.memory_available_bytes.changed() => {}
             else => std::future::pending().await,
         }
     }

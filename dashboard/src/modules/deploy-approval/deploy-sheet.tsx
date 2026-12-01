@@ -1,10 +1,7 @@
 import { useRef, useState } from "react";
-import type { VersionsDraft } from "@ployz/sdk";
-import { KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import { Button } from "#/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
 import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
@@ -15,6 +12,7 @@ import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
+import { ChangeList } from "./change-summary";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
@@ -27,7 +25,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: string | null; again: boolean; stuck?: boolean; answer?: Answer;
+  problem: string | null; stuck?: boolean; answer?: Answer;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -80,7 +78,7 @@ export function useDeployTap(organizationSlug: string) {
       }
     },
     ask: async (ask, handles) => {
-      const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null, again: false }));
+      const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null }));
       if (failed !== null) throw failed;
     },
     stale: async (command) => {
@@ -142,7 +140,7 @@ export function useDeployTap(organizationSlug: string) {
   async function replan(current: Open, refusal: string) {
     // The reviewed version, so a plan that moved since takes the review path, never a direct admit.
     const prepared = await prepare(current.ask.command).catch(() => null);
-    if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal, again: true });
+    if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal });
     if (prepared?.kind === "stale") {
       await stale(current.ask.command);
       return close(current, new DeployNotSent());
@@ -163,56 +161,45 @@ export function useDeployTap(organizationSlug: string) {
     pending.current = null;
   }
 
-  const summary = open?.ask.draft.source?.summary;
   const sheet = open === null ? null : (
-    <Dialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new DeployNotSent()); }}>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>
-            {open.ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}?`
-              : `Approve ${open.ask.services.join(", ")} in ${open.ask.namespace}${summary === undefined ? "" : `, and deploy ${ruleTrigger(summary).every}`}?`}
-          </DialogTitle>
-          <DialogDescription>
-            {summary === undefined ? "Check each line. Your passkey signs exactly this." : `Check each line. Then ${ruleTrigger(summary).each} deploys these settings with no prompt.`}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-          {summary === undefined ? null : <RuleSummaryList summary={summary} />}
-          <SignedLines draft={open.ask.draft} />
-        </div>
-        {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
-          <Button disabled={busy !== null || open.stuck === true} onClick={() => void approve(open)}>
-            <KeyRoundIcon data-icon="inline-start" />
-            {busy === "passkey" ? "Waiting for your passkey…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : open.again ? "Sign and deploy again" : "Approve with passkey"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <DeployDialog
+      ask={open.ask}
+      problem={open.problem}
+      busy={busy !== null}
+      stuck={open.stuck === true}
+      action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Deploy"}
+      onApprove={() => void approve(open)}
+      onCancel={() => close(open, new DeployNotSent())}
+    />
   );
 
   return { admit, drop, sheet };
 }
 
-/** The lines a passkey signs for a Deploy, and the data it says yes to, as Rust renders them from the signed body. */
-export function SignedLines({ draft }: { draft: VersionsDraft }) {
+export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
+  ask: Pick<Ask, "draft" | "names" | "namespace" | "services">; problem: string | null; busy: boolean; stuck: boolean;
+  action: string; onApprove: () => void; onCancel: () => void;
+}) {
+  const approveButton = useRef<HTMLButtonElement>(null);
+  const summary = ask.draft.source?.summary;
   return (
-    <>
-      {draft.lines.length === 0 ? null : (
-        <ul aria-label="What your passkey signs" className="flex flex-col gap-1 font-mono text-xs whitespace-pre-wrap break-all">
-          {draft.lines.map((line, index) => <li key={index}>{line}</li>)}
-        </ul>
-      )}
-      {draft.confirm.length === 0 ? null : (
-        <div className="flex flex-col gap-1 text-sm">
-          <p className="font-medium">Needs your yes</p>
-          <ul aria-label="Data your passkey says yes to" className="flex flex-col gap-1 font-mono text-xs whitespace-pre-wrap break-all">
-            {draft.confirm.map((line, index) => <li key={index}>{line}</li>)}
-          </ul>
-          <p className="text-muted-foreground">Approving says yes to this data.</p>
-        </div>
-      )}
-    </>
+    <AlertDialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
+      <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md" initialFocus={approveButton}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {summary === undefined ? null : `${ruleTrigger(summary).then} `}
+            You're deploying to <span className="text-foreground">{ask.namespace}</span>:
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <ChangeList draft={ask.draft} names={ask.names}
+          rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
+        {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogAction ref={approveButton} disabled={busy || stuck} onClick={onApprove}>{action}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

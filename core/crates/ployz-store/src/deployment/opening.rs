@@ -122,7 +122,10 @@ impl Opening {
         });
         let namespace = self.preview.namespace();
         for service in &mut intent.services {
-            service.config.replicas = service.config.replicas.only(std::num::NonZeroU8::MIN);
+            service.config.replicas = service
+                .config
+                .replicas
+                .in_first_largest_share(std::num::NonZeroU8::MIN);
             service.config.routes.clear();
             for managed in &mut service.config.managed_hostnames {
                 managed.prefix = preview_prefix(&managed.prefix, namespace);
