@@ -69,7 +69,8 @@ pub(super) fn attention(
                         );
                         Ok(Some(Some((observed?, disks))))
                     }
-                    Some(Reach::Ask(_)) => Ok(Some(None)),
+                    Some(Reach::Ask(_)) if crate::agent_login::acting() => Ok(Some(None)),
+                    Some(Reach::Ask(_)) => Ok(None),
                     None => Ok(None),
                 }
             })
@@ -77,7 +78,7 @@ pub(super) fn attention(
     match observed {
         Ok(Some(None)) => {
             crate::ui::warn(
-                "This login reads through Ployz Cloud, so ployz status didn't check your servers.",
+                "An agent login reads through Ployz Cloud, so ployz status didn't check your servers.",
             );
             ServerCheck {
                 attention: Vec::new(),
