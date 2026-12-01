@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { ConfigCommand, ConfigTrusted } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
-import { Effect, Semaphore } from "effect";
+import { Effect } from "effect";
 import { StoreRefused, type StoreRefusal } from "#/lib/refusal";
 import { gitSourceEnvironment } from "#/modules/config-store/git-evidence.server";
 import { matchesEnvironmentRef } from "#/modules/config-store/environment-ref";
@@ -56,17 +56,14 @@ export const storeProtection = Effect.fn("Policy.storeProtection")(function* (or
   return Object.fromEntries(rows.flatMap((row) => row.environment === null ? [] : [[row.environment, asks] as const]));
 });
 
-/** Store writes holding the shared fence at once, each with a Cloud connection; as many as the Store runs at once. */
-const writers = Semaphore.makeUnsafe(8);
-
 /**
  * Runs `write` while no protection of the Organization changes: a Store write holds it shared, each protection change
  * alone. A write reads the protection it sends inside, and the Store answers it only once it committed or rolled back,
- * so a protection change lands wholly before or after it. `write` can't be interrupted, so it never lets the fence go
- * while the Store still runs it.
+ * so a protection change lands wholly before or after it. Waiting for the fence can be interrupted; once held, `write`
+ * can't, so the fence never goes while the Store still runs it.
  */
-export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: Effect.Effect<A, E, R>): Effect.Effect<A, E, Database | Exclude<R, Database>> => {
-  const held = Effect.gen(function* () {
+export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: Effect.Effect<A, E, R>): Effect.Effect<A, E, Database | Exclude<R, Database>> =>
+  Effect.gen(function* () {
     const database = yield* Database;
     const key = `protection\n${organizationId}`;
     return yield* database.transaction(Effect.gen(function* () {
@@ -74,11 +71,9 @@ export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: 
       yield* (shared
         ? drizzle.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${key}))`)
         : drizzle.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)).pipe(Effect.orDie);
-      return yield* Effect.exit(write);
+      return yield* Effect.exit(Effect.uninterruptible(write));
     })).pipe(Effect.catchTags({ SqlError: Effect.die, DatabasePostCommitFailure: Effect.die }), Effect.flatten);
-  }).pipe(Effect.uninterruptible);
-  return shared ? writers.withPermits(1)(held) : held;
-};
+  });
 
 /** Refuses unless `caller` may protect Environment `environmentId`: an owner or admin, signed in as themselves. */
 export const mayProtect = (caller: Caller, environmentId: string) => Effect.gen(function* () {
@@ -113,15 +108,16 @@ const protectChecked = (caller: Caller, environmentId: string) => Effect.gen(fun
 /** Write the rule that protects `environmentId`, as `userId` (null: Cloud itself), unless one already does. */
 export const protectAs = Effect.fn("Policy.protectAs")(function* (organizationId: string, userId: string | null, environmentId: string) {
   const { drizzle } = yield* Database;
-  yield* drizzle.insert(organizationPolicy)
+  const inserted = yield* drizzle.insert(organizationPolicy)
     .values({ organizationId, effect: "protect", action: null, environmentId, kind: null, createdByUserId: userId })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: organizationPolicy.id });
   const [row] = yield* drizzle.select({ id: organizationPolicy.id }).from(organizationPolicy).where(and(
     eq(organizationPolicy.organizationId, organizationId),
     eq(organizationPolicy.effect, "protect"),
     eq(organizationPolicy.environmentId, environmentId),
   ));
-  return { id: row?.id ?? (yield* Effect.die("a protect rule's upsert left no row")) };
+  return { id: row?.id ?? (yield* Effect.die("a protect rule's upsert left no row")), inserted: inserted.length > 0 };
 });
 
 /** Lift the protection of `environmentId`, as `caller` may; false when it wasn't Protected. */
@@ -182,9 +178,8 @@ export const projectExists = (id: string) => Effect.gen(function* () {
   return row !== undefined;
 }).pipe(Effect.orDie);
 
-/** Drop Environment `environmentId`'s protection rule as Cloud, inside a fence that holds it alone. */
-export const unprotectAs = (organizationId: string, environmentId: string) => Effect.gen(function* () {
+/** Drop protect rule `id` as Cloud. */
+export const dropProtection = (organizationId: string, id: string) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(organizationPolicy)
-    .where(and(eq(organizationPolicy.organizationId, organizationId), eq(organizationPolicy.effect, "protect"), eq(organizationPolicy.environmentId, environmentId)));
+  yield* drizzle.delete(organizationPolicy).where(and(eq(organizationPolicy.organizationId, organizationId), eq(organizationPolicy.id, id)));
 }).pipe(Effect.orDie);

@@ -9,7 +9,7 @@ import { gatherRunning } from "#/modules/config-store/running-evidence.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
-import { fenced, guardSource, projectExists, protectAs, type ProtectionGate, unprotectAs, storeProtection } from "#/modules/policy/protection.server";
+import { fenced, guardSource, dropProtection, projectExists, protectAs, type ProtectionGate, storeProtection } from "#/modules/policy/protection.server";
 import { resolvePreferredBuilders } from "#/modules/config-store/preferred-builder.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
@@ -246,14 +246,16 @@ export const callStore = <C extends StoreCall>(
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);
     // The protection sent is read inside the fence with the write, so no protection change lands between them. A new
-    // Project's Default Environment starts Protected: its rule commits with Cloud's side of the fence, which a first
-    // creation holds alone, and goes again when the Store refuses it.
+    // Project's Default Environment starts Protected: a first creation holds the fence alone, and its rule commits before
+    // the Store's write, so no write ever sees the Project without it. A refusal drops the rule only if this call made it.
+    const outside = yield* Database;
     const commit = (command: ConfigCommand) => Effect.gen(function* () {
-      const created = command.command === "create_project" && !(yield* projectExists(command.id)) ? command.default_environment : null;
-      if (created !== null) yield* protectAs(organizationId, userId, created).pipe(Effect.orDie);
+      const rule = command.command === "create_project" && !(yield* projectExists(command.id))
+        ? yield* protectAs(organizationId, userId, command.default_environment).pipe(Effect.orDie, Effect.provideService(Database, outside))
+        : null;
       const protecting = yield* protection;
       return yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal)).pipe(
-        Effect.tapError(() => created === null ? Effect.void : unprotectAs(organizationId, created)),
+        Effect.tapError(() => rule?.inserted === true ? dropProtection(organizationId, rule.id).pipe(Effect.provideService(Database, outside)) : Effect.void),
       );
     });
     const written = yield* writeAdmitted(organizationId, call.command, (command) =>
