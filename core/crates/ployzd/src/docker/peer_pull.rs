@@ -1111,11 +1111,7 @@ mod tests {
         );
         let pulls = pulls_in(&root, script);
         let work = async move {
-            crate::progress::busy(async move {
-                let _ = pull(&pulls.cli, "linux/amd64", "app", None).await;
-                std::future::pending::<()>().await;
-            })
-            .await;
+            let _ = crate::progress::busy(pull(&pulls.cli, "linux/amd64", "app", None)).await;
             never_answers()
         };
         let mut stream = crate::progress::serve(

@@ -265,6 +265,7 @@ pub(crate) struct Downloads {
     announced: std::collections::BTreeSet<String>,
     downloading: std::collections::BTreeSet<String>,
     done: std::collections::BTreeSet<String>,
+    downloaded_any: bool,
     away: crate::progress::Away,
 }
 
@@ -274,6 +275,7 @@ impl Downloads {
             announced: std::collections::BTreeSet::new(),
             downloading: std::collections::BTreeSet::new(),
             done: std::collections::BTreeSet::new(),
+            downloaded_any: false,
             away: crate::progress::Away::begin(),
         }
     }
@@ -285,15 +287,21 @@ impl Downloads {
             }
             "Download complete" | "Extracting" => {
                 self.downloading.remove(id);
+                self.downloaded_any = true;
             }
-            "Pull complete" | "Already exists" => {
+            "Pull complete" => {
+                self.downloading.remove(id);
+                self.done.insert(id.to_owned());
+                self.downloaded_any = true;
+            }
+            "Already exists" => {
                 self.downloading.remove(id);
                 self.done.insert(id.to_owned());
             }
             _ => return,
         }
         self.announced.insert(id.to_owned());
-        if self.downloading.is_empty() {
+        if self.downloading.is_empty() && self.downloaded_any {
             self.away.arrived();
         } else {
             self.away.left();
@@ -657,6 +665,30 @@ mod tests {
     use base64::Engine as _;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_whose_first_layer_is_cached_still_waits_on_the_registry() {
+        use crate::progress::tests::{WINDOW, frames_during, never_answers, probe};
+
+        let work = async move {
+            crate::progress::busy(async move {
+                let mut downloads = Downloads::begin();
+                downloads.saw("a", "Already exists");
+                std::future::pending::<()>().await;
+            })
+            .await;
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        let frames = frames_during(&mut stream, WINDOW * 3).await;
+        assert!(frames.is_empty(), "{frames:?}");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_pull_waits_on_the_registry_again_once_docker_names_more_to_download() {
