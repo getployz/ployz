@@ -71,6 +71,9 @@ export const stepNames = {
   checking_ingress: ["Check ingress", false], recording: ["Save results", true],
 } satisfies Record<StepName, readonly [string, boolean]>;
 
+/** Whether this build knows how to draw `name`: a newer runner's step reads as unrecognized, or as a name older code never saw. */
+const known = (name: string): name is StepName => Object.hasOwn(stepNames, name);
+
 /** One Service's part in a step. `stopped` when it never ended and nothing runs it any more. */
 export type StepItem = { name: string; start: number; end: number; open: boolean; stopped: boolean };
 /** A step of the whole deploy as its runner recorded it: one row, however many Services it ran for. `stopped` when it
@@ -126,7 +129,7 @@ export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now
   const tidying = deployment.cleanup === "pending";
   const byName = new Map<StepName, StepItem[]>();
   for (const step of deployment.steps) {
-    if (step.name === "unrecognized") continue;
+    if (!known(step.name)) continue;
     const unended = step.ended_at === undefined;
     const running = live || (tidying && step.name === "stopping_old");
     const item = {

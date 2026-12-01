@@ -2731,6 +2731,54 @@ async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_
 }
 
 #[tokio::test]
+async fn rows_held_behind_a_step_are_recorded_while_the_deploy_waits() {
+    use ployz_store::testing::backend;
+    let (run, _dir, url) = prepared_in_file().await;
+    let (session, server, _) = mock_machine().await;
+    let (send, queued) = tokio::sync::mpsc::unbounded_channel();
+    send.send(snapshot(&[completed()])).unwrap();
+    send.send(ployz_core::DeployEvent::Step {
+        name: ployz_core::deploy_steps::StepName::WaitingForNewRoutes,
+        service: None,
+        at: now_ms(),
+        ended: false,
+    })
+    .unwrap();
+    let running = crate::sdk::RunningDeploy {
+        cancel: CancellationToken::new(),
+        events: tokio::sync::Mutex::new(Some(queued)),
+        join: tokio::sync::Mutex::new(Some(tokio::spawn(async { success() }))),
+    };
+    let scrub = Scrub {
+        environment: environment(),
+        sealed_at_claim: BTreeSet::new(),
+        claim: BTreeSet::new(),
+    };
+    let executing = run.executing(&session, &running, &scrub, None);
+    let recorded = async {
+        loop {
+            let rows = backend::count(
+                &url,
+                "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%completed%'",
+            );
+            if rows == 1 {
+                break;
+            }
+            // real-wait: the runner records in a blocking store call this test can't await.
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = executing => panic!("the Deploy is still waiting, so executing can't end"),
+        waited = tokio::time::timeout(std::time::Duration::from_secs(10), recorded) => {
+            waited.expect("the finished copy is recorded while the Deploy waits");
+        }
+    }
+    drop(send);
+    server.abort();
+}
+
+#[tokio::test]
 async fn a_phase_queued_seconds_before_its_completion_keeps_its_own_span() {
     use ployz_store::testing::backend;
     let (run, _dir, url) = prepared_in_file().await;

@@ -1202,6 +1202,11 @@ impl Run {
                     ended,
                 } => {
                     self.step(name, service.as_ref(), at, ended);
+                    // A step can be the last event before a long wait: catch up on
+                    // the rows held while events were queued.
+                    if !running.behind() {
+                        self.flush(&mut pending, &done, &mut confirmed).await;
+                    }
                     continue;
                 }
                 ployz_core::DeployEvent::Warning { warning } => {
