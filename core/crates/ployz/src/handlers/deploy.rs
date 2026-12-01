@@ -1935,7 +1935,7 @@ fn uploaded_source(
     })
 }
 
-pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let page = store(root)?.read(&DeploymentsQuery {
         environment: environment(matches)?,
@@ -1965,9 +1965,9 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
         ]);
     }
     let followed = Next::new(&page, hint);
-    ui::list(&followed, &table)?;
+    let done = out.list(&followed, &table)?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 /// A Deployment's status in a word or two; a push waiting for CI says how its CI stands,
@@ -2192,7 +2192,7 @@ pub(super) fn start(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Erro
     ship(matches, &store, &queued, events, out)
 }
 
-pub(super) fn cancel(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn cancel(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let id = deployment_id(matches, &store, "id")?;
@@ -2205,19 +2205,20 @@ pub(super) fn cancel(root: &ArgMatches) -> Result<(), Error> {
         )
         .map_err(refused(matches, &store, &id))?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
-    finish_view(&view, Some(hint_for(matches, &view.deployment)))
+    out.reply(
+        &Next::new(&view, Some(hint_for(matches, &view.deployment))),
+        || {
+            say_view(&view);
+        },
+    )
 }
 
-pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let id = deployment_id(matches, &store, "id")?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
-    finish_view(&view, None)
-}
-
-pub(super) fn finish_view(view: &DeploymentView, hint: Option<String>) -> Result<(), Error> {
-    crate::ui::finish(&Next::new(view, hint), || say_view(view))
+    out.reply(&Next::new(&view, None), || say_view(&view))
 }
 
 /// A Deployment as human text.

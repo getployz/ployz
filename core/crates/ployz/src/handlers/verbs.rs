@@ -296,12 +296,26 @@ pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud(
     config_item::unmount,
 );
 pub(crate) const CTX: Verb =
-    Verb::local("ctx", Never, context::command, link::show).docs("cli/overview.md");
-pub(crate) const CTX_LS: Verb = Verb::local("ctx ls", Never, context::list_command, context::list);
-pub(crate) const CTX_RM: Verb =
-    Verb::local("ctx rm", Never, context::remove_command, context::remove);
-pub(crate) const CTX_USE: Verb =
-    Verb::local("ctx use", Never, context::select_command, context::select).docs("cli/overview.md");
+    Verb::local_as("ctx", Never, context::command, Run::Result(link::show)).docs("cli/overview.md");
+pub(crate) const CTX_LS: Verb = Verb::local_as(
+    "ctx ls",
+    Never,
+    context::list_command,
+    Run::Result(context::list),
+);
+pub(crate) const CTX_RM: Verb = Verb::local_as(
+    "ctx rm",
+    Never,
+    context::remove_command,
+    Run::Result(context::remove),
+);
+pub(crate) const CTX_USE: Verb = Verb::local_as(
+    "ctx use",
+    Never,
+    context::select_command,
+    Run::Result(context::select),
+)
+.docs("cli/overview.md");
 #[cfg(feature = "verify-faults")]
 pub(crate) const DEBUG_LOCAL_RPC: Verb = Verb::internal(
     "debug local-rpc",
@@ -331,15 +345,20 @@ pub(crate) const DEPLOY: Verb = Verb::cloud_as(
 )
 .docs("deploy/deployments.md")
 .needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud(
+pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud_as(
     "deployment cancel",
     Never,
     deploy::cancel_command,
-    deploy::cancel,
+    Run::Result(deploy::cancel),
 )
 .needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_LS: Verb =
-    Verb::cloud("deployment ls", Never, deploy::ls_command, deploy::ls).docs("cli/overview.md");
+pub(crate) const DEPLOYMENT_LS: Verb = Verb::cloud_as(
+    "deployment ls",
+    Never,
+    deploy::ls_command,
+    Run::Result(deploy::ls),
+)
+.docs("cli/overview.md");
 pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud_as(
     "deployment redeploy",
     Depends,
@@ -348,9 +367,13 @@ pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud_as(
 )
 .docs("cli/overview.md")
 .needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_SHOW: Verb =
-    Verb::cloud("deployment show", Never, deploy::show_command, deploy::show)
-        .docs("troubleshooting/deployments.md");
+pub(crate) const DEPLOYMENT_SHOW: Verb = Verb::cloud_as(
+    "deployment show",
+    Never,
+    deploy::show_command,
+    Run::Result(deploy::show),
+)
+.docs("troubleshooting/deployments.md");
 pub(crate) const DEPLOYMENT_START: Verb = Verb::cloud_as(
     "deployment start",
     Never,
@@ -574,7 +597,8 @@ pub(crate) const HISTORY_UNDO: Verb =
     Verb::cloud("history undo", Never, review::undo_command, review::history)
         .docs("cli/overview.md");
 pub(crate) const LINK: Verb =
-    Verb::local("link", Never, link::link_command, link::link).docs("cli/overview.md");
+    Verb::local_as("link", Never, link::link_command, Run::Result(link::link))
+        .docs("cli/overview.md");
 pub(crate) const LOGIN: Verb =
     Verb::local("login", Never, login::login_command, login::login).docs("account/account.md");
 pub(crate) const LOGOUT: Verb =
