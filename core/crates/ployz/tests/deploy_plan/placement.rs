@@ -5220,6 +5220,10 @@ fn a_new_volume_is_anchored_where_its_service_would_rather_run() {
             serde_json::json!({"avoid": {"labels": {"spot": "true"}}}),
             '2',
         ),
+        (
+            serde_json::json!({"prefer": {"servers": ["n1"]}, "avoid": {"labels": {"spot": "true"}}}),
+            '2',
+        ),
     ] {
         let mut db = replicated("db", 1);
         add_named_volume(&mut db, "data");

@@ -1094,7 +1094,7 @@ fn shared_component_anchor(
             .iter()
             .filter(|steer| steer.avoided.contains(id))
             .count();
-        (std::cmp::Reverse(preferred), avoided)
+        (avoided, std::cmp::Reverse(preferred))
     });
     for machine_id in eligible {
         match placement.reserve_on(machine_id, requested.clone(), observed_services, options) {

@@ -145,10 +145,10 @@ pub(crate) struct Steer {
 }
 
 impl Steer {
-    pub(crate) fn rank(&self, machine: &MachineId) -> (std::cmp::Reverse<bool>, bool) {
+    pub(crate) fn rank(&self, machine: &MachineId) -> (bool, std::cmp::Reverse<bool>) {
         (
-            std::cmp::Reverse(self.preferred.contains(machine)),
             self.avoided.contains(machine),
+            std::cmp::Reverse(self.preferred.contains(machine)),
         )
     }
 
