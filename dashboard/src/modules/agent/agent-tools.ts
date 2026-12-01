@@ -17,6 +17,8 @@ const PUBLISHED: ReadonlyArray<PublishedCommand> = COMMANDS.filter((command) => 
 }));
 
 export const CATALOG = agentTools(PUBLISHED);
+/** The tools that act at the page's place; a published command takes its place from its own input. */
+export const PLACED = agentTools([]).tools;
 
 export { agentResume };
 export const agentStart = (tool: string, input: JsonValue, place: Place, key: string): AgentTurn => start(tool, input, place, key, PUBLISHED);

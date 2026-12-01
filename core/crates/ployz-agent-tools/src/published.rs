@@ -27,8 +27,8 @@ pub struct PublishedCommand {
     pub open_world: bool,
 }
 
-/// One run of a published command: what Cloud's `run/{command}` takes. The same key
-/// lands it once.
+/// One run of a published command: what Cloud's `run/{command}` takes, with a key
+/// that stays the same across the call's retries.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct CommandRun {
     pub command: String,
