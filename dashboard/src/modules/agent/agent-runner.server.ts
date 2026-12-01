@@ -315,9 +315,9 @@ export const takeIntent = (input: JsonValue) => {
   return { intent: said === undefined || said === "" ? null : said, input: rest };
 };
 
-/** How a finished call went, for the record: null when it did what was asked. */
 const done = (outcome: ToolOutcome): AgentResult => ({ outcome });
 
+/** How a finished call went, for the record: null when it did what was asked. */
 const failureOf = (outcome: ToolOutcome): CallError | null => {
   if (outcome.ok) return null;
   if ("cancelled" in outcome) return { type: "cancelled", message: "The call was cancelled." };
