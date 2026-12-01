@@ -1005,8 +1005,23 @@ fn a_deployment_keeps_its_steps_in_order_and_the_one_it_stopped_in_open() {
         .read(&who, &ployz_store::DeploymentQuery { id: id(1) })
         .unwrap();
     assert_eq!(view.deployment.status, DeploymentStatus::Failed);
+    let summary = &view.deployment;
+    assert!(
+        view.steps.contains(&step(
+            StepName::Queued,
+            None,
+            summary.admitted_at * 1000,
+            summary.started_at.map(|claimed| claimed * 1000)
+        )),
+        "the claim records the wait for a runner: {:?}",
+        view.steps
+    );
     assert_eq!(
-        view.steps,
+        view.steps
+            .iter()
+            .filter(|step| step.name != StepName::Queued)
+            .cloned()
+            .collect::<Vec<_>>(),
         vec![
             step(StepName::Preparing, None, 1_000, Some(1_500)),
             step(StepName::Uploading, Some("web"), 1_500, Some(1_600)),

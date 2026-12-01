@@ -3633,7 +3633,8 @@ async fn an_unconfirmed_unlisting_leaves_every_old_copy_of_the_group_running() {
         }
         DeployEvent::Progress { live_at: None, .. }
         | DeployEvent::Retired { .. }
-        | DeployEvent::ImagesPruned { .. } => {}
+        | DeployEvent::ImagesPruned { .. }
+        | DeployEvent::Step { .. } => {}
     };
     let outcome = loop {
         tokio::select! {
@@ -4437,7 +4438,7 @@ async fn a_service_that_switched_before_a_sibling_failed_reads_switched() {
 }
 
 /// A gap proxy that still routes one old copy holds the whole group in its switch: the
-/// other old copy goes, but no row moves on to retiring while a copy is routed.
+/// other old copy goes, but the Service's stopping_old stays open while a copy is routed.
 #[tokio::test(start_paused = true)]
 async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
     let (first, second, gap) = (machine('1'), machine('3'), machine('2'));
@@ -4490,29 +4491,19 @@ async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
     assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
-    let (mut tracker, mut steps) = (
-        ployz_core::deploy_progress::RowTracker::default(),
-        ployz_core::deploy_steps::Steps::default(),
-    );
-    let mut at = 0;
-    while let Ok(event) = rx.try_recv() {
-        if let DeployEvent::Progress { rows, .. } = event {
-            at += 1;
-            steps.rows(&tracker.changes(&rows), at);
-        }
-    }
-    let names: Vec<_> = steps
-        .take_changed()
-        .into_iter()
-        .map(|step| step.name)
-        .collect();
+    let mut steps = recorded(&mut rx);
+    let steps = steps.take_changed();
+    let names: Vec<_> = steps.iter().map(|step| step.name).collect();
     assert!(
-        names.contains(&ployz_core::deploy_steps::StepName::SwitchingTraffic),
+        names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
         "{names:?}"
     );
     assert!(
-        !names.contains(&ployz_core::deploy_steps::StepName::StoppingOld),
-        "the gap proxy still routes {old_first:?}, yet the group moved on to stopping_old: {names:?}"
+        steps
+            .iter()
+            .filter(|step| step.name == ployz_core::deploy_steps::StepName::StoppingOld)
+            .all(|step| step.ended_at.is_none()),
+        "the gap proxy still routes {old_first:?}, yet the group finished stopping_old: {steps:?}"
     );
 }
 
@@ -4572,29 +4563,19 @@ async fn a_copy_its_owner_lost_that_a_gap_proxy_still_routes_keeps_its_group_swi
     assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
-    let (mut tracker, mut steps) = (
-        ployz_core::deploy_progress::RowTracker::default(),
-        ployz_core::deploy_steps::Steps::default(),
-    );
-    let mut at = 0;
-    while let Ok(event) = rx.try_recv() {
-        if let DeployEvent::Progress { rows, .. } = event {
-            at += 1;
-            steps.rows(&tracker.changes(&rows), at);
-        }
-    }
-    let names: Vec<_> = steps
-        .take_changed()
-        .into_iter()
-        .map(|step| step.name)
-        .collect();
+    let mut steps = recorded(&mut rx);
+    let steps = steps.take_changed();
+    let names: Vec<_> = steps.iter().map(|step| step.name).collect();
     assert!(
-        names.contains(&ployz_core::deploy_steps::StepName::SwitchingTraffic),
+        names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
         "{names:?}"
     );
     assert!(
-        !names.contains(&ployz_core::deploy_steps::StepName::StoppingOld),
-        "the gap proxy still routes {old_first:?}, yet the group moved on to stopping_old: {names:?}"
+        steps
+            .iter()
+            .filter(|step| step.name == ployz_core::deploy_steps::StepName::StoppingOld)
+            .all(|step| step.ended_at.is_none()),
+        "the gap proxy still routes {old_first:?}, yet the group finished stopping_old: {steps:?}"
     );
 }
 
@@ -4642,17 +4623,7 @@ async fn a_copy_its_owner_lost_that_no_proxy_routes_lets_its_group_retire() {
     assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
-    let (mut tracker, mut steps) = (
-        ployz_core::deploy_progress::RowTracker::default(),
-        ployz_core::deploy_steps::Steps::default(),
-    );
-    let mut at = 0;
-    while let Ok(event) = rx.try_recv() {
-        if let DeployEvent::Progress { rows, .. } = event {
-            at += 1;
-            steps.rows(&tracker.changes(&rows), at);
-        }
-    }
+    let mut steps = recorded(&mut rx);
     let names: Vec<_> = steps
         .take_changed()
         .into_iter()
@@ -4861,4 +4832,27 @@ async fn a_listed_dependency_keeps_its_old_copy_until_the_whole_switch_is_acknow
     assert!(matches!(outcome, DeployOutcome::Failed { .. }));
     assert_eq!(client.rotation(&old), Some(CopyRotation::Out));
     client.assert_done();
+}
+
+/// The steps a runner records from the Deploy's step events.
+fn recorded(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<DeployEvent>,
+) -> ployz_core::deploy_steps::Steps {
+    let mut steps = ployz_core::deploy_steps::Steps::default();
+    while let Ok(event) = events.try_recv() {
+        if let DeployEvent::Step {
+            name,
+            service,
+            at,
+            ended,
+        } = event
+        {
+            if ended {
+                steps.end(name, service.as_ref(), at);
+            } else {
+                steps.start(name, service.as_ref(), at);
+            }
+        }
+    }
+    steps
 }

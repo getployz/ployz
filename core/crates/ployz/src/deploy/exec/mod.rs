@@ -5,6 +5,7 @@ use futures_util::{
     future::{Either, join_all},
     stream::FuturesUnordered,
 };
+use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
@@ -62,6 +63,31 @@ struct Stop {
     index: usize,
     error: ExecutionError,
     compensation: Option<ReplacementCompensation<ExecutionError>>,
+}
+
+/// The step an operation's own work is in: starting a copy, or waiting on a
+/// dependency's health or a hook. A removal records its stop itself, open while a
+/// proxy still routes the copy, and a stop-first replacement records its stop and start. Route and switch waits are steps of their own,
+/// recorded where they wait.
+fn step_of(operation: &DeployOperation) -> Option<StepName> {
+    match operation {
+        DeployOperation::WaitHealthy { .. } | DeployOperation::RunHook { .. } => {
+            Some(StepName::HealthCheck)
+        }
+        DeployOperation::ReplaceContainer(replacement)
+            if replacement.spec.update.order.stops_first() =>
+        {
+            None
+        }
+        DeployOperation::RunContainer { .. }
+        | DeployOperation::ReplaceContainer(_)
+        | DeployOperation::UpdateContainer(_) => Some(StepName::Starting),
+        DeployOperation::PrepareVolumes { .. }
+        | DeployOperation::RemoveContainer { .. }
+        | DeployOperation::StopContainer { .. }
+        | DeployOperation::StopHook { .. }
+        | DeployOperation::RemoveVolume { .. } => None,
+    }
 }
 
 fn operation_at(operations: &[DeployOperation], index: usize) -> &DeployOperation {
@@ -300,6 +326,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut inflight = FuturesUnordered::new();
     let auth = plan.registry_logins();
     let holders = &ImageHolders::default();
+    let mut pulling_step =
+        (!pulls.is_empty()).then(|| progress.step(StepName::PullingImages, None));
+    let mut pull_failed = false;
     let mut pulling = pulls
         .iter()
         .enumerate()
@@ -312,13 +341,16 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 Action::Start(index) => {
                     let pull_failure = pull_failures.get(&index).cloned();
                     Either::Left(Either::Left(async move {
+                        let operation = operation_at(operations, index);
+                        let step = step_of(operation)
+                            .map(|name| progress.step(name, progress.service_of(index).as_ref()));
                         let result = if let Some(error) = pull_failure {
                             Err(error.into())
                         } else if cancellation.is_cancelled() {
                             Err(ExecutionError::Cancelled.into())
                         } else {
                             execute_operation(
-                                operation_at(operations, index),
+                                operation,
                                 Row { progress, index },
                                 client,
                                 cancellation,
@@ -327,6 +359,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             )
                             .await
                         };
+                        if let (Ok(_), Some(step)) = (&result, step) {
+                            step.done();
+                        }
                         Done::Task(index, result)
                     }))
                 }
@@ -442,6 +477,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                                 match route_new(
                                     client,
                                     operations,
+                                    progress,
                                     shared,
                                     &service,
                                     &new,
@@ -486,6 +522,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             );
                         }
                         Err(error) => {
+                            pull_failed = true;
                             for task in &pull.tasks {
                                 pull_failures.entry(*task).or_insert_with(|| error.clone());
                             }
@@ -504,6 +541,11 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     }
                 }
                 if pulling.is_empty() {
+                    if let Some(step) = pulling_step.take()
+                        && !pull_failed
+                    {
+                        step.done();
+                    }
                     for warning in port_mismatches(operations, &exposed) {
                         progress.warn(warning);
                     }
@@ -661,11 +703,11 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         shared.retiring.abandon(progress, &shared.report);
         return outcome;
     }
-    progress.outcome(outcome.clone(), live_at);
-    shared
+    let retiring = shared
         .retiring
-        .retire(client, progress, &shared.report, cancellation)
-        .await;
+        .retire(client, progress, &shared.report, cancellation);
+    progress.outcome(outcome.clone(), live_at);
+    retiring.await;
     outcome
 }
 
@@ -722,10 +764,12 @@ impl Switches {
             return Permission::WithoutCommit;
         }
         let _ = listed.send(service.clone());
+        let waiting = progress.step(StepName::WaitingForSwitch, Some(service));
         let mut gate = self.gate.subscribe();
         tokio::select! {
             biased;
             ready = gate.wait_for(Option::is_some) => {
+                waiting.done();
                 return ready.ok().and_then(|value| *value).unwrap_or(Permission::Unavailable);
             }
             () = cancellation.cancelled() => {}
@@ -737,11 +781,16 @@ impl Switches {
                 return Permission::Refused;
             }
         }
-        gate.wait_for(Option::is_some)
+        let permission = gate
+            .wait_for(Option::is_some)
             .await
             .ok()
             .and_then(|value| *value)
-            .unwrap_or(Permission::Unavailable)
+            .unwrap_or(Permission::Unavailable);
+        if permission == Permission::Committed {
+            waiting.done();
+        }
+        permission
     }
 
     fn block(&self) {
@@ -760,6 +809,7 @@ impl Switches {
 
     async fn commit(&self, at: i64, progress: &Progress) -> Permission {
         use crate::deploy::SwitchDecision;
+        let switching = progress.step(StepName::SwitchingTraffic, None);
         progress.emit_switch(Some(at));
         let commit = self.commit.lock().expect("commit lock").take();
         let permission = match commit {
@@ -770,6 +820,12 @@ impl Switches {
             },
             None => Permission::WithoutCommit,
         };
+        if matches!(
+            permission,
+            Permission::Committed | Permission::WithoutCommit
+        ) {
+            switching.done();
+        }
         self.gate.send_replace(Some(permission));
         permission
     }

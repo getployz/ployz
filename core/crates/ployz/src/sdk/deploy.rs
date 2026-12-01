@@ -148,6 +148,8 @@ impl PreparedDeploy {
             ImageCleanup::Auto => self.prune_targets.clone(),
             ImageCleanup::Manual => Vec::new(),
         };
+        // Only a Store-backed run records the Deployment after its work.
+        let recorded = switch_commit.is_some();
         let join = tokio::spawn(async move {
             let _retained = retained;
             let events = tx.clone();
@@ -160,6 +162,15 @@ impl PreparedDeploy {
                 token
                     .run_until_cancelled(clean_up(&client.client, &prune_targets, &events))
                     .await;
+            }
+            // The Deploy's own work is over: what follows is its runner recording it.
+            if recorded {
+                let _ = events.send(DeployEvent::Step {
+                    name: ployz_core::deploy_steps::StepName::Recording,
+                    service: None,
+                    at: ployz_core::deploy_steps::now_ms(),
+                    ended: false,
+                });
             }
             Ok(outcome)
         }.in_current_span());

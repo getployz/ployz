@@ -731,16 +731,22 @@ async fn a_stop_first_deploy_records_when_the_new_copy_switched() {
             .unwrap_or_default(),
     )
     .unwrap();
-    let end = |name| {
+    let started = |name| {
         view.steps
             .iter()
-            .find(|step| step.name == name)
+            .find(|step| {
+                step.name == name
+                    && step
+                        .service
+                        .as_ref()
+                        .is_none_or(|service| service.as_str() == "web")
+            })
             .unwrap()
-            .ended_at
-            .unwrap()
+            .started_at
     };
     use ployz_store::StepName;
-    assert!(end(StepName::StoppingOld) <= end(StepName::SwitchingTraffic));
+    assert!(started(StepName::StoppingOld) <= started(StepName::Starting));
+    assert!(started(StepName::Starting) <= started(StepName::SwitchingTraffic));
     assert!(view.deployment.live_at.unwrap() <= view.deployment.ended_at.unwrap());
 }
 

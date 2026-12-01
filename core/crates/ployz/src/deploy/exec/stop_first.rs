@@ -14,6 +14,7 @@ use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
+use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerLocator, ContainerObservation, ContainerRefusalReason,
     ContainerRuntimeObservation, ContainerWant, CopyRotation, Drain, ExecutionError, MachineAction,
@@ -221,7 +222,11 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
         row: Some(row),
         cancellation,
     };
+    let starting = progress.step(StepName::Starting, Some(&run.spec.name));
     let started = start(&attempt, run, FailedStart::Retain).await;
+    if started.is_ok() {
+        starting.done();
+    }
     match started {
         Ok(new_copy) => Ok(Ran {
             started: Some(new_copy),
@@ -331,6 +336,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
     };
     let running = crate::deploy::is_active_runtime(&observed.runtime);
     let copy = cleanup::Copy::observed(&observed);
+    // A copy a proxy still routes stays: its step stays open with it.
+    let stopping = progress.step(StepName::StoppingOld, Some(&copy.service.name));
     let gapped = copy
         .drains()
         .then(|| shared.gapped.get(&copy.service))
@@ -419,6 +426,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
     };
     match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => {
+            stopping.done();
             shared.report.leave_unreached(progress, unreached.copies());
             Ok(Ran::default())
         }
@@ -452,6 +460,22 @@ pub(super) async fn remove_container<C: MachineOperations>(
 }
 
 pub(super) async fn stop_old_copy<C: MachineOperations>(
+    client: &C,
+    index: usize,
+    progress: &Progress,
+    old: &ContainerObservation,
+    shared: &Shared<'_>,
+    cancellation: &CancellationToken,
+) -> Result<cleanup::Copy, ExecutionError> {
+    let stopping = progress.step(StepName::StoppingOld, Some(&old.resolved_spec.name));
+    let stopped = stop_old_copy_now(client, index, progress, old, shared, cancellation).await;
+    if stopped.is_ok() {
+        stopping.done();
+    }
+    stopped
+}
+
+async fn stop_old_copy_now<C: MachineOperations>(
     client: &C,
     index: usize,
     progress: &Progress,
