@@ -1151,6 +1151,9 @@ impl Run {
         let mut confirmed = std::collections::BTreeSet::new();
         let mut tracker = RowTracker::default();
         let mut pending = Vec::new();
+        // Numbers each row change as it is held, so a batch sent again is known as one.
+        // They start from this run's start, so a later run of the Deployment numbers above.
+        let mut seq = u64::try_from(now_ms()).unwrap_or(0).saturating_mul(1000);
         let mut done = Vec::new();
         let mut warnings = Vec::new();
         let mut stopped = BTreeMap::new();
@@ -1246,6 +1249,8 @@ impl Run {
                     };
                 }
                 row.at = Some(at);
+                row.seq = Some(seq);
+                seq += 1;
                 pending.push(row);
             }
             let mut completed: BTreeMap<&ServiceName, bool> = BTreeMap::new();

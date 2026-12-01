@@ -61,17 +61,27 @@ pub(super) fn record(
             Some(kept) => history(kept, 0)?,
         };
         // A batch recorded again, after its first write committed unacknowledged,
-        // carries changes the history already holds or is past.
-        let replayed = row.at.is_some_and(|at| {
-            history.as_ref().is_some_and(|history| {
-                history.last().is_some_and(|last| last.at > at)
-                    || history.contains(&RowTransition::new(at, state))
-            })
+        // carries changes numbered no higher than the history already holds.
+        let replayed = row.seq.is_some_and(|seq| {
+            history
+                .iter()
+                .flatten()
+                .filter_map(|transition| transition.seq)
+                .any(|kept| kept >= seq)
         });
         if replayed {
             continue;
         }
-        let history = history.map(|history| json_text(&entered(history, now, state)));
+        let history = history.map(|history| {
+            let kept = history.len();
+            let mut history = entered(history, now, state);
+            if history.len() > kept
+                && let Some(entered) = history.last_mut()
+            {
+                entered.seq = row.seq;
+            }
+            json_text(&history)
+        });
         tx.execute(
             "INSERT INTO config_deployment_row \
              (deployment_id, service, machine, organization_id, server, state, started, finished, history) \

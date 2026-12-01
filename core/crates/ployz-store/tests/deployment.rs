@@ -20,9 +20,9 @@ use ployz_store::{
     EnvironmentId, EnvironmentRef, FailedAt, IngressAction, IngressFailure, IngressRepair,
     NamespaceQuery, NodeStatus, OrganizationId, Permission, PlanQuery, Principal, ProjectId,
     ProjectName, Publish, PutConfigFile, Query, RemoveService, RenameConfig, RenameService, Retry,
-    Revision, RowPhase, RowState, RowTracker, RunEvidence, RunnerId, RunningObservation, ServerRow,
-    ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath, Start, StepName, StoppedBy,
-    Trusted, UploadBase, UploadedSource, View, Written,
+    Revision, RowPhase, RowState, RowTracker, RunEvidence, RunnerId, RunningObservation,
+    ServerProgress, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath, Start,
+    StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
 };
 use serde_json::{Value, json};
 
@@ -861,6 +861,7 @@ fn a_live_switch_does_not_complete_a_siblings_in_place_update() {
             },
             stopped: false,
             at: None,
+            seq: None,
         },
     )
     .collect();
@@ -2021,8 +2022,26 @@ fn rows(store: &ConfigStore, who: &Actor, n: u8) -> Vec<(String, Vec<ServerRow>)
         .collect()
 }
 
-#[test]
-fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
+/// Row `web` on Server alpha entering each of `states`, the runner's changes
+/// numbered from `first`, all in second 10.
+fn changes(states: &[RowState], first: u64) -> Vec<ServerProgress> {
+    states
+        .iter()
+        .zip(first..)
+        .map(|(state, seq)| ServerProgress {
+            service: ServiceName::parse("web").unwrap(),
+            machine: MachineId::parse("a".repeat(32)).unwrap(),
+            server: "alpha".into(),
+            state: state.clone(),
+            stopped: false,
+            at: Some(10),
+            seq: Some(seq),
+        })
+        .collect()
+}
+
+/// Deployment 1 of `web`, claimed by runner-a and prepared.
+fn running_web() -> (ConfigStore, Actor, RunnerId) {
     let (store, who) = shop();
     admit(&store, &who, 1, &["web"], None).unwrap();
     let a = runner("runner-a");
@@ -2030,19 +2049,17 @@ fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
     store
         .record(&id(1), &a, RunEvidence::Prepared(preview(&["web"])))
         .unwrap();
-    let change = |state, at| ployz_core::deploy_progress::ServerProgress {
-        service: ServiceName::parse("web").unwrap(),
-        machine: MachineId::parse("a".repeat(32)).unwrap(),
-        server: "alpha".into(),
-        state,
-        stopped: false,
-        at: Some(at),
-    };
+    (store, who, a)
+}
+
+#[test]
+fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
+    let (store, who, a) = running_web();
     let stopping = RowState::Running {
         phase: RowPhase::StoppingContainer,
         serving: true,
     };
-    let batch = vec![change(stopping, 10), change(RowState::Completed, 12)];
+    let batch = changes(&[stopping, RowState::Completed], 1);
     store
         .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
         .unwrap();
@@ -2053,6 +2070,31 @@ fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
         .unwrap();
     assert_eq!(rows(&store, &who, 1)[0].1[0].history, recorded);
     assert_eq!(recorded.map(|history| history.len()), Some(2));
+}
+
+#[test]
+fn a_row_back_in_a_state_within_the_same_second_keeps_every_change() {
+    let (store, who, a) = running_web();
+    let starting = RowState::Running {
+        phase: RowPhase::Starting,
+        serving: false,
+    };
+    let hook = RowState::Running {
+        phase: RowPhase::WaitingForHook,
+        serving: false,
+    };
+    // A fast pre-deploy hook on the same Server: starting, the hook, starting again.
+    let batch = changes(&[starting.clone(), hook, starting.clone()], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
+        .unwrap();
+    let row = rows(&store, &who, 1)[0].1[0].clone();
+    assert_eq!(row.state, starting);
+    assert_eq!(row.history.as_ref().map(Vec::len), Some(3));
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0], row);
 }
 
 #[test]

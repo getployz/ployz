@@ -1118,6 +1118,7 @@ mod tests {
             state: waiting,
             stopped: false,
             at: None,
+            seq: None,
         };
         store
             .record(&id, &runner, RunEvidence::Progress(vec![row.clone()]))
