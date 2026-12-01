@@ -92,14 +92,17 @@ const rowValue = (row: ReplicaRow): JsonValue => ({
 
 /**
  * The `replicas` value that says `rows`, from what is true now: `current` as the next Deploy has it, `deployed` as the
- * Service last ran with it. Rows that say what was deployed write the deployed value as it was, which stages nothing.
+ * Service last ran with it. Rows that say what was deployed write the deployed value as it was, which stages nothing,
+ * but a list goes back only to a list.
  * Otherwise a value that names its regions keeps naming them, so a later change of the Environment's region doesn't move
  * it. A bare count stays bare while its one row is in the Environment's region. A list stays a list, each row naming its
  * region only where it did.
  */
 export function replicaValue(rows: readonly ReplicaRow[], home: string, current: JsonValue, deployed: JsonValue): JsonValue {
-  if ((isCount(deployed) || namedRows(deployed) !== null || listRows(deployed, home) !== null) && sameRows(rows, replicaRows(deployed, home))) return deployed;
-  if (listRows(current, home) !== null || rows.some(narrowed) || new Set(rows.map(({ region }) => region)).size < rows.length) return rows.map(rowValue);
+  const listed = listRows(current, home) !== null;
+  const deployedListed = listRows(deployed, home) !== null;
+  if ((listed ? deployedListed : isCount(deployed) || namedRows(deployed) !== null || deployedListed) && sameRows(rows, replicaRows(deployed, home))) return deployed;
+  if (listed || rows.some(narrowed) || new Set(rows.map(({ region }) => region)).size < rows.length) return rows.map(rowValue);
   const [only] = rows;
   if (rows.length === 1 && only !== undefined && only.region === home && namedRows(current) === null) return only.count;
   return Object.fromEntries(rows.map(({ region, count }) => [region, count]));

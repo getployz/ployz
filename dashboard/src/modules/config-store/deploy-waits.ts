@@ -85,12 +85,6 @@ export function deployWaits(lens: Lens): DeployWait[] {
     const regions = keptIn.get(name) ?? [];
     const [region, ...others] = regions;
     const mounted = volumes.filter(({ mounts }) => mounts.some(({ service }) => service === name));
-    if (region !== undefined && others.length === 0) {
-      for (const volume of mounted) {
-        const refusal = splitRefusal(name, region, volume, seen);
-        if (refusal !== null) return [{ service: name, why: refusal.why, refused: true }];
-      }
-    }
     const rows = Array.isArray(replicas) ? replicaRows(replicas, home) : null;
     if (rows !== null) {
       for (const volume of mounted) {
@@ -98,6 +92,12 @@ export function deployWaits(lens: Lens): DeployWait[] {
         const [holder] = holders;
         if (holder === undefined || holders.some((server) => rows.every((row) => admits(row, server)))) continue;
         return [{ service: name, why: `its Volume ${volume.name} is on ${holder.name}, which its row of replicas doesn't match. Move it with ployz volume move ${volume.name} --to <a server the row matches>, or set the row to match ${holder.name}`, refused: false }];
+      }
+    }
+    if (region !== undefined && others.length === 0) {
+      for (const volume of mounted) {
+        const refusal = splitRefusal(name, region, volume, seen);
+        if (refusal !== null) return [{ service: name, why: refusal.why, refused: true }];
       }
     }
     const unmatched = replicaRows(replicas, home).filter((row) => row.count > 0 && !placed.some((server) => admits(row, server)));

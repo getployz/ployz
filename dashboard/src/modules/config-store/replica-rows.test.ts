@@ -69,6 +69,12 @@ describe("replica rows as a list", () => {
     }
   });
 
+  it("keeps a staged list a list when its count comes back to the bare count deployed", () => {
+    const current = [{ region: "fsn", count: 1 }];
+    const more = replicaRows(current, "fsn").map((row) => ({ ...row, count: 2 }));
+    expect(replicaValue(more, "fsn", current, 2)).toEqual([{ region: "fsn", count: 2 }]);
+  });
+
   it("lowers a row to one replica as authored", () => {
     expect(oneReplica([{ pool: "boat", count: 3 }])).toEqual([{ pool: "boat", count: 1 }]);
     expect(oneReplica([{ region: "syd", count: 2 }])).toEqual([{ region: "syd", count: 1 }]);

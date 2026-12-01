@@ -110,15 +110,21 @@ it("names a Service whose Volume is on a Server its row doesn't match, though an
   expect(deployWaits({ services: [boat], home: "fsn", volumes, copies: [copy("m3")], servers: pooled })).toEqual([]);
 });
 
-it("refuses a Service whose rows are all in one region when a Service sharing its Volume is kept apart", () => {
+it("refuses a Service whose rows are all in one region when a Service sharing its Volume not made yet is kept apart", () => {
   const shared = [{ id: "v1", name: "pg-data", mounts: [{ service: "postgres" }, { service: "reader" }] }];
   const [unpooled, boat] = [{ region: "fsn", count: 1 }, { region: "fsn", pool: "boat", count: 1 }] as const;
   const rows = { ...postgres, replicas: [unpooled, boat] };
-  const pooled = [...servers, { id: "m3", name: "boat-1", region: "fsn", labels: { pool: "boat" } }];
-  const waits = deployWaits({ services: [rows, { name: "reader", replicas: { syd: 1 } }], home: "fsn", volumes: shared, copies: [copy("m2")], servers: pooled });
+  const waits = deployWaits({ services: [rows, { name: "reader", replicas: { syd: 1 } }], home: "fsn", volumes: shared, copies: [], servers });
+  expect(waits.find(({ service }) => service === "postgres")?.refused).toBe(true);
+});
+
+it("names a Volume outside a Service's row before a sharer kept elsewhere, as the Deploy does", () => {
+  const shared = [{ id: "v1", name: "pg-data", mounts: [{ service: "postgres" }, { service: "reader" }] }];
+  const row = { ...postgres, replicas: [{ region: "fsn", count: 1 }] };
+  const waits = deployWaits({ services: [row, { name: "reader", replicas: { syd: 1 } }], home: "fsn", volumes: shared, copies: [copy("m2")], servers });
   expect(waits.find(({ service }) => service === "postgres")).toEqual({
     service: "postgres",
-    why: "postgres and reader share the Volume pg-data, so they have to run in the same region. pg-data is in syd and postgres is set to fsn. Set postgres to syd",
-    refused: true,
+    why: "its Volume pg-data is on machine-2, which its row of replicas doesn't match. Move it with ployz volume move pg-data --to <a server the row matches>, or set the row to match machine-2",
+    refused: false,
   });
 });
