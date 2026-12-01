@@ -63,7 +63,7 @@ pub(crate) fn off_command(command: Command) -> Command {
     ))
 }
 
-pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     with_client(root, |client| {
         Box::pin(async move {
             let observed = observe_access(client).await?;
@@ -75,7 +75,7 @@ pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
                     .map(|machine| (machine.id, &machine.name)),
             );
             let table = table(&rows);
-            ui::finish_fanout("machines", &rows, &gaps, || {
+            out.fanout("machines", &rows, &gaps, || {
                 if rows.iter().any(|row| row.router) {
                     ui::rows(&table);
                 } else if gaps.is_complete() {
@@ -87,7 +87,7 @@ pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(crate) fn on(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let key = if leaf_matches(root).get_flag("auth-key-stdin") {
         read_key(std::io::stdin())?
     } else {
@@ -124,7 +124,7 @@ pub(crate) fn on(root: &ArgMatches) -> Result<(), Error> {
             let any_ran = machines.iter().any(|machine| machine.router);
             let gaps = gaps_of(&addressed, failures);
             let table = table(&machines);
-            let outcome = ui::finish_fanout("machines", &machines, &gaps, || {
+            let outcome = out.fanout("machines", &machines, &gaps, || {
                 if machines.is_empty() && gaps.is_complete() {
                     ui::note("No Server answered.");
                     return;
@@ -145,7 +145,7 @@ pub(crate) fn on(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(crate) fn off(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     with_client(root, |client| {
         Box::pin(async move {
             let observed = observe_access(client).await?;
@@ -153,7 +153,7 @@ pub(crate) fn off(root: &ArgMatches) -> Result<(), Error> {
             let changed = turn_off(&*client, observed.machines, &CancellationToken::new()).await;
             let gaps = gaps_of(&addressed, changed.failures);
             let table = table(&changed.machines);
-            ui::finish_fanout("machines", &changed.machines, &gaps, || {
+            out.fanout("machines", &changed.machines, &gaps, || {
                 if changed.machines.is_empty() && gaps.is_complete() {
                     ui::note("No Server answered.");
                 } else {

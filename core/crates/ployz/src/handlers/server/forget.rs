@@ -38,17 +38,17 @@ pub(crate) fn command(command: Command) -> Command {
 }
 
 /// Forget the named Server, or without one, every Server of the Organization.
-pub(crate) fn forget(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn forget(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     if leaf_matches(root).contains_id("server") {
-        super::remove::forget(root)
+        super::remove::forget(root, out)
     } else {
-        forget_all(root)
+        forget_all(root, out)
     }
 }
 
 /// Forget the Organization's Servers, once the person says yes to what Cloud's check
 /// names; Cloud checks again before it forgets.
-fn forget_all(root: &ArgMatches) -> Result<(), Error> {
+fn forget_all(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -63,6 +63,7 @@ fn forget_all(root: &ArgMatches) -> Result<(), Error> {
         &credential,
         &organization,
         &Pins::beside(&config_path(matches)?),
+        out,
     )
 }
 
@@ -74,10 +75,11 @@ pub(super) fn forget_unanswered(
     root: &ArgMatches,
     credential: &Credential,
     selector: &str,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let organization = runtime.block_on(unanswered(credential, selector))?;
     let pins = Pins::beside(&config_path(leaf_matches(root))?);
-    forget_through_cloud(runtime, root, credential, &organization, &pins)
+    forget_through_cloud(runtime, root, credential, &organization, &pins, out)
 }
 
 /// Cloud's forget, which tries every Server again before it forgets them. The Cluster
@@ -88,7 +90,8 @@ fn forget_through_cloud(
     credential: &Credential,
     organization: &str,
     pins: &Pins,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let acting = runtime.block_on(cloud::account::acting_in(credential))?;
     if !crate::ui::json() {
         crate::ui::note("Asking Cloud to forget the Servers…");
@@ -106,7 +109,7 @@ fn forget_through_cloud(
              Cluster you found over SSH replaces it."
         ));
     }
-    finished(&forgotten)
+    finished(&forgotten, out)
 }
 
 /// The Organization whose last Server `selector` names, when no Server answers.
@@ -139,7 +142,8 @@ pub(super) async fn cloud_forgot(
     client: &mut Client,
     selected: &Machine,
     refused: RpcError,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let listed = client
         .machines()
         .await?
@@ -158,20 +162,22 @@ pub(super) async fn cloud_forgot(
         )
         .hint(Hint::Inspect("ployz server ls".into())));
     }
-    already_forgotten(selected)
+    already_forgotten(selected, out)
 }
 
 /// The result of a forget of a Server another forget already took out.
-pub(super) fn already_forgotten(selected: &Machine) -> Result<(), Error> {
+pub(super) fn already_forgotten(
+    selected: &Machine,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     crate::ui::stream(format_args!(
         "Server {} was already forgotten. Nothing to do.",
         selected.name
     ));
-    crate::ui::emit(&json!({
+    out.json_only(&json!({
         "server": crate::enrollment::output::server_json(selected),
         "already_forgotten": true,
-    }))?;
-    Ok(())
+    }))
 }
 
 /// Cloud's check, which waits on every Server before it answers.
@@ -182,9 +188,12 @@ async fn check(credential: &Credential) -> Result<ForgetCheck, Error> {
     Ok(cloud::account::check_forget_servers(credential).await?)
 }
 
-fn finished(forgotten: &ServersForgotten) -> Result<(), Error> {
+fn finished(
+    forgotten: &ServersForgotten,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let next = "ployz server add".to_owned();
-    crate::ui::finish(&Next::new(forgotten, Some(next)), || {
+    out.reply(&Next::new(forgotten, Some(next)), || {
         let check = &forgotten.check;
         crate::ui::stream(format_args!(
             "Forgot the Servers of Organization {}: {}. Cloud reached none of them.",
@@ -347,6 +356,7 @@ mod tests {
             &mut client,
             &selected,
             RpcError::not_found("No such Server."),
+            crate::ui::Answer::granted(),
         )
         .await;
 
@@ -368,6 +378,7 @@ mod tests {
             &mut client,
             &selected,
             RpcError::not_found("No such Server."),
+            crate::ui::Answer::granted(),
         )
         .await
         .unwrap_err()

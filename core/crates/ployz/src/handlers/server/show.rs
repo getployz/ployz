@@ -308,7 +308,7 @@ fn format_storage(storage: Option<MachineStorageObservation>) -> String {
 
 /// Print fresh targeted Machine telemetry, its round-trip times to peers, and its
 /// latest upgrade attempt; list/watch request only storage evidence.
-pub(in crate::handlers) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let selector = leaf
         .get_one::<String>("server")
@@ -322,7 +322,7 @@ pub(in crate::handlers) fn show(root: &ArgMatches) -> Result<(), Error> {
             context,
             held: held.as_deref(),
         };
-        inspect(&direct, &mut client, &selector).await
+        inspect(&direct, &mut client, &selector, out).await
     })
 }
 
@@ -330,7 +330,8 @@ async fn inspect(
     direct: &Direct<'_>,
     client: &mut crate::connect::Client,
     selector: &MachineTarget,
-) -> Result<(), Error> {
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let (details, kept) = tokio::join!(
         read_details(direct, client, selector),
         kept_volumes(client, selector)
@@ -390,7 +391,7 @@ async fn inspect(
         || details.id.to_string(),
         |machine| machine.name.to_string(),
     );
-    crate::ui::finish(
+    out.reply(
         &json!({ "server": server, "upgrade": details.upgrade, "kept_volumes": kept }),
         || {
             crate::ui::record(&record);

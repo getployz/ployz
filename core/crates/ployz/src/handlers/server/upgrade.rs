@@ -104,7 +104,10 @@ impl UpgradeRequests for Client {
     }
 }
 
-pub(in crate::handlers) fn upgrade(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn upgrade(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let release = matches
         .get_one::<MachineRelease>("version")
@@ -120,7 +123,15 @@ pub(in crate::handlers) fn upgrade(root: &ArgMatches) -> Result<(), Error> {
     let runtime = runtime()?;
     if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
         let direct = direct(root)?;
-        return through_cloud(&runtime, root, &credential, &release, &selectors, direct);
+        return through_cloud(
+            &runtime,
+            root,
+            &credential,
+            &release,
+            &selectors,
+            direct,
+            out,
+        );
     }
     drop(runtime);
     let recovery_matches = matches.clone();
@@ -137,8 +148,8 @@ pub(in crate::handlers) fn upgrade(root: &ArgMatches) -> Result<(), Error> {
                 })
             });
             match result {
-                Some(result) => crate::ui::emit_committed(result, outcome),
-                None => outcome,
+                Some(result) => out.committed(result, outcome),
+                None => Err(outcome.expect_err("a run with no result stopped on a failure")),
             }
         })
     })
@@ -229,7 +240,8 @@ fn through_cloud(
     release: &MachineRelease,
     selectors: &[String],
     direct: Option<Hint>,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let only_direct = |message: String| {
         let error = Error::usage(message);
         match direct.clone() {
@@ -275,14 +287,21 @@ fn through_cloud(
                     Some(hint) => Error::from(refused).hint(hint),
                     None => refused.into(),
                 };
-                return cut_short(attempts, unattempted(index), &skipped, name, error);
+                return cut_short(attempts, unattempted(index), &skipped, name, error, out);
             }
             Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::Unavailable => {
                 skipped.push(skip(machine, selector, refused.message));
                 continue;
             }
             Err(error) => {
-                return cut_short(attempts, unattempted(index), &skipped, name, error.into());
+                return cut_short(
+                    attempts,
+                    unattempted(index),
+                    &skipped,
+                    name,
+                    error.into(),
+                    out,
+                );
             }
         };
         crate::ui::stream(format_args!("Upgrading Server {name}."));
@@ -301,6 +320,7 @@ fn through_cloud(
                     &skipped,
                     name,
                     error.into(),
+                    out,
                 );
             }
         };
@@ -316,7 +336,7 @@ fn through_cloud(
         let upgrade = match finished {
             Ok(upgrade) => upgrade,
             Err(error) => {
-                return cut_short(attempts, unattempted(index + 1), &skipped, name, error);
+                return cut_short(attempts, unattempted(index + 1), &skipped, name, error, out);
             }
         };
         let stopped = stopped(name, &upgrade).map(|stopped| {
@@ -339,7 +359,14 @@ fn through_cloud(
             upgrade,
         });
         if let Some(stopped) = stopped {
-            return cut_short(attempts, unattempted(index + 1), &skipped, name, stopped);
+            return cut_short(
+                attempts,
+                unattempted(index + 1),
+                &skipped,
+                name,
+                stopped,
+                out,
+            );
         }
     }
     let result = Report {
@@ -354,7 +381,7 @@ fn through_cloud(
         .map(|(machine, _, _)| machine.name.as_str())
         .collect::<Vec<_>>();
     let message = match names.as_slice() {
-        [] => return crate::ui::emit(&result),
+        [] => return out.json_only(&result),
         [one] => format!("Skipped Server {one}; it took no Upgrade."),
         many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
     };
@@ -362,7 +389,7 @@ fn through_cloud(
         .set("version", channel.as_str())
         .set_all("server", skipped.iter().map(|(_, selector, _)| *selector));
     let skipped = Error::coded(RpcErrorCode::Unavailable, message).hint(retry);
-    crate::ui::emit_committed(result, Err(skipped))
+    out.committed(result, Err(skipped))
 }
 
 /// End the run on `error`, which Server `after` raised. Upgrades already attempted are
@@ -373,7 +400,8 @@ fn cut_short(
     skipped: &[Skipped<'_>],
     after: &str,
     error: Error,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     if attempts.is_empty() {
         return Err(error);
     }
@@ -387,7 +415,7 @@ fn cut_short(
         ingress: None,
     }
     .value();
-    crate::ui::emit_committed(result, Err(error))
+    out.committed(result, Err(error))
 }
 
 /// A Server that took no Upgrade, the selector that chose it, and why.
@@ -1574,6 +1602,7 @@ mod tests {
                 &skipped,
                 "a",
                 Error::coded(RpcErrorCode::Unavailable, "Could not reach Cloud."),
+                crate::ui::Answer::granted(),
             )
         });
         drop(mode);
@@ -1868,8 +1897,16 @@ mod tests {
         let attempts = vec![upgraded_on(&machines[0])];
         let error = Error::coded(RpcErrorCode::Unavailable, "Could not reach Cloud.");
         let mode = crate::ui::test_mode(true);
-        let (result, captured) =
-            crate::ui::captured(|| cut_short(attempts, &machines[2..], &[], "b", error));
+        let (result, captured) = crate::ui::captured(|| {
+            cut_short(
+                attempts,
+                &machines[2..],
+                &[],
+                "b",
+                error,
+                crate::ui::Answer::granted(),
+            )
+        });
         drop(mode);
         assert_eq!(
             result.unwrap_err().json().pointer("/message").unwrap(),
