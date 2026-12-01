@@ -59,8 +59,10 @@ pub(crate) struct Observed {
 }
 
 pub(crate) trait CatchUpClient {
-    /// What the Servers run, as soon as the answers hold `joiner`'s plan.
-    async fn live_services(&mut self, joiner: &MachineId) -> Result<Observed, Failure>;
+    async fn live_services_until_planned(
+        &mut self,
+        joiner: &MachineId,
+    ) -> Result<Observed, Failure>;
     /// Set `machine_id`'s Doors to the Cluster's for the Ingress Proxy `proxy_service`,
     /// or remove its Ingress Proxy when it doesn't hold the ingress role, answering `None`.
     async fn run_doors(
@@ -79,7 +81,10 @@ pub(crate) trait CatchUpClient {
 }
 
 impl CatchUpClient for Client {
-    async fn live_services(&mut self, joiner: &MachineId) -> Result<Observed, Failure> {
+    async fn live_services_until_planned(
+        &mut self,
+        joiner: &MachineId,
+    ) -> Result<Observed, Failure> {
         let list = self.machine_list().await.map_err(Failure::from)?;
         let declared = list.enrollment.and_then(|snapshot| snapshot.doors);
         let machines = list.machines;
@@ -243,10 +248,6 @@ fn missing(
     None
 }
 
-/// Whether the answers so far hold the plan, so the Servers yet to answer can't change
-/// it: [`missing`] lacks nothing, and another Server that answered shows a Global. A
-/// Server still joining answers before it runs any, so only a Global vouches for it: an
-/// ingress Server's Ingress Proxy when another Server takes ingress, else a router.
 fn planned(
     containers: &PartialResult<Vec<ContainerObservation>, RpcError>,
     servers: &[Machine],
@@ -259,21 +260,27 @@ fn planned(
         .iter()
         .filter(|server| server.id != *joiner)
         .collect();
-    let ingress = others.iter().any(|server| server.accepts_ingress);
-    let global = if ingress {
+    if others.is_empty() {
+        return true;
+    }
+    let ingress_taken = others.iter().any(|server| server.accepts_ingress);
+    let can_vouch = |server: &Machine| server.accepts_ingress || !ingress_taken;
+    let vouching_global = if ingress_taken {
         QualifiedService::system_ingress()
     } else {
         QualifiedService::system_tailscale()
     };
-    others.is_empty()
-        || containers.successes.iter().any(|success| {
-            others.iter().any(|server| {
-                server.id == success.machine_id && (server.accepts_ingress || !ingress)
-            }) && success
-                .value
-                .iter()
-                .any(|container| container.identity() == global)
-        })
+    let runs_vouching_global = |running: &[ContainerObservation]| {
+        running
+            .iter()
+            .any(|container| container.identity() == vouching_global)
+    };
+    containers.successes.iter().any(|success| {
+        others
+            .iter()
+            .any(|server| server.id == success.machine_id && can_vouch(server))
+            && runs_vouching_global(&success.value)
+    })
 }
 
 /// What fixes a partial listing. An answer this ployz can't read comes from a newer
@@ -334,7 +341,7 @@ async fn observe_enough<C: CatchUpClient>(
         let observed = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(cancelled()),
-            live = client.live_services(this_machine) => {
+            live = client.live_services_until_planned(this_machine) => {
                 live.map_err(|error| CatchUpError::new(error, Vec::new()))?
             }
         };

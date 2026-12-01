@@ -12,20 +12,15 @@ struct BesideDoors {
     took: std::time::Duration,
 }
 
-/// A third Server beside the joiner and the founder.
 #[derive(Clone, Copy)]
 enum Third {
-    /// It never answers its listing.
     Silent,
-    /// It is joining too, so it answers at once with nothing running, and the founder
-    /// answers a second later.
-    Joining,
+    Joining {
+        founder_answers_after: std::time::Duration,
+    },
 }
 
-/// Catch up a joiner holding the ingress role when `role`, beside a founder running
-/// both door Containers, against a daemon that sets the doors as asked, with `third`
-/// beside them.
-async fn catch_up_beside_doors(role: bool, third: Option<Third>) -> BesideDoors {
+async fn catch_up_beside_doors(joiner_takes_ingress: bool, third: Option<Third>) -> BesideDoors {
     use ployz_core::{
         ContainerList, DoorChange, DoorOutcome, IngressPorts, LocalMachinePhase, MachineDetails,
         MachineList, MachineObservation, MembershipObservation, OpaquePayload, RpcRequestBody,
@@ -35,7 +30,7 @@ async fn catch_up_beside_doors(role: bool, third: Option<Third>) -> BesideDoors 
     use tonic::{Request, Response};
 
     let mut joiner = machine('1', "joiner");
-    joiner.accepts_ingress = role;
+    joiner.accepts_ingress = joiner_takes_ingress;
     let founder = machine('f', "founder");
     let other = machine('e', "other");
     let door = |identity: QualifiedService, spec: RequestedServiceSpec, id, hex| {
@@ -108,8 +103,14 @@ async fn catch_up_beside_doors(role: bool, third: Option<Third>) -> BesideDoors 
                     RpcRequestBody::ListContainers(_)
                         if selected.as_deref() == Some(founder.id.as_str()) =>
                     {
-                        if matches!(third, Some((_, Third::Joining))) {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        if let Some((
+                            _,
+                            Third::Joining {
+                                founder_answers_after,
+                            },
+                        )) = third
+                        {
+                            tokio::time::sleep(founder_answers_after).await;
                         }
                         RpcResponse::from(ContainerList { containers: peers })
                     }
@@ -211,8 +212,6 @@ async fn a_joiner_with_the_role_sets_its_public_door_once() {
     );
 }
 
-// Catches a joiner's catch-up failing, or waiting out the real client's read budget,
-// because another Server, busy joining too, never answers its listing.
 #[tokio::test(start_paused = true)]
 async fn a_server_that_never_answers_does_not_stop_the_joiners_doors() {
     let caught_up = catch_up_beside_doors(true, Some(Third::Silent)).await;
@@ -226,11 +225,15 @@ async fn a_server_that_never_answers_does_not_stop_the_joiners_doors() {
     );
 }
 
-// Catches a joiner planning from another Server that is still joining, which answers
-// before it runs the Ingress Proxy, and minting its own Ingress Proxy id.
 #[tokio::test(start_paused = true)]
 async fn a_server_still_joining_does_not_stand_in_for_the_ingress_proxy() {
-    let caught_up = catch_up_beside_doors(true, Some(Third::Joining)).await;
+    let caught_up = catch_up_beside_doors(
+        true,
+        Some(Third::Joining {
+            founder_answers_after: std::time::Duration::from_secs(1),
+        }),
+    )
+    .await;
 
     caught_up.result.unwrap();
     assert_eq!(
