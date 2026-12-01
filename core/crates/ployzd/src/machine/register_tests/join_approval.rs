@@ -1625,3 +1625,150 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+fn request_on(name: &str, seed: u8) -> ployz_core::RegisterRequest {
+    ployz_core::RegisterRequest {
+        assigned_subnet: Some(format!("10.210.{seed}.0/24").parse().unwrap()),
+        ..request(name, WireGuardPublicKey([seed; 32]))
+    }
+}
+
+/// Approve `request` under `signer` at `entry` and confirm it with `entry`'s own Sealing
+/// Key, so its row is published.
+async fn publish_under(
+    entry: &LocalMachine,
+    request: &ployz_core::RegisterRequest,
+    signer: &Signer,
+) {
+    assert!(entry.register(request.clone()).await.is_err());
+    let mut body = entry
+        .pending_joins()
+        .await
+        .unwrap()
+        .joins
+        .into_iter()
+        .find(|join| join.machine.id == request.machine_id)
+        .unwrap();
+    body.signer = signer.public().into();
+    let approval = Signed::sign(&body, signer).unwrap();
+    entry
+        .approve_join(ApproveJoinRequest {
+            approval: approval.clone(),
+        })
+        .await
+        .unwrap();
+    entry.register(request.clone()).await.unwrap();
+    confirm(entry, request, &approval, entry.owner().data_dir()).await;
+}
+
+#[tokio::test]
+async fn a_join_approval_stays_one_size_however_many_members_joined() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let joiner = request_on("joiner", 9);
+    assert!(entry.register(joiner.clone()).await.is_err());
+    let alone = entry.pending_joins().await.unwrap().joins.pop().unwrap();
+    for (name, seed) in [("one", 2), ("two", 3), ("three", 4)] {
+        publish_under(&entry, &request_on(name, seed), &signer).await;
+    }
+    let members = entry.replicated().unwrap().machines().await.unwrap();
+    assert_eq!(members.observations.len(), 4);
+
+    let later = request_on("later", 10);
+    assert!(entry.register(later.clone()).await.is_err());
+    let body = entry
+        .pending_joins()
+        .await
+        .unwrap()
+        .joins
+        .into_iter()
+        .find(|join| join.machine.id == later.machine_id)
+        .unwrap();
+    assert_eq!(
+        body.bootstrap
+            .iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>(),
+        vec![founder.id]
+    );
+    assert_eq!(body.bootstrap, alone.bootstrap);
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_joiner_trusts_every_member_including_one_whose_device_was_removed() {
+    let (entry, _, founder, directory, server) = participating().await;
+    let removed = Signer::from_seed(&[1; 32]);
+    let current = Signer::from_seed(&[7; 32]);
+    enforce(&entry, &removed).await;
+    let kept = request_on("kept", 2);
+    publish_under(&entry, &kept, &removed).await;
+    entry.replicated().unwrap().machines().await.unwrap();
+    enforce(&entry, &current).await;
+    entry
+        .set_device(SetDeviceRequest::Remove {
+            code: DeviceKey::from(removed.public()).code(),
+        })
+        .await
+        .unwrap();
+    let later = request_on("later", 3);
+    publish_under(&entry, &later, &current).await;
+    let members = entry
+        .replicated()
+        .unwrap()
+        .machines()
+        .await
+        .unwrap()
+        .observations;
+    assert_eq!(members.len(), 3);
+
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let (_, registration) = approved_registration(&entry, &joiner, &current).await;
+    let body = registration
+        .assigned_machine
+        .join_approval
+        .as_ref()
+        .unwrap()
+        .open()
+        .unwrap();
+    let mut listed = body
+        .bootstrap
+        .iter()
+        .map(|peer| peer.id)
+        .collect::<Vec<_>>();
+    listed.sort();
+    let mut expected = vec![founder.id, kept.machine_id];
+    expected.sort();
+    assert_eq!(listed, expected);
+
+    joiner
+        .enroll(EnrollRequest {
+            role: EnrollAs::Member {
+                pin: Some(pinned(&current)),
+                registration,
+            },
+            wireguard_mtu: None,
+            pinned: Default::default(),
+        })
+        .unwrap();
+    for member in &members {
+        assert!(joiner.record().accepts_machine(member), "{}", member.name);
+    }
+    let mut peers = joiner
+        .record()
+        .bootstrap()
+        .iter()
+        .map(|peer| peer.id)
+        .collect::<Vec<_>>();
+    peers.sort();
+    let mut every = members.iter().map(|member| member.id).collect::<Vec<_>>();
+    every.sort();
+    assert_eq!(peers, every);
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}

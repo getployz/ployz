@@ -500,6 +500,14 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let trusted = record.trusted_keys();
+        let bootstrap = peers
+            .iter()
+            .filter(|peer| {
+                peer.id == record.id() || !join::admits_row(peer, &trusted, Some(cluster))
+            })
+            .map(Into::into)
+            .collect();
         let issued_at = Timestamp::now();
         joins
             .proposals
@@ -529,7 +537,7 @@ impl LocalMachine {
                         .map(|held| held.grant.clone())
                         .collect(),
                     admitting_machines: vec![record.id()],
-                    bootstrap: peers.iter().map(Into::into).collect(),
+                    bootstrap,
                     issued_at,
                     expires_at: issued_at
                         .plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
