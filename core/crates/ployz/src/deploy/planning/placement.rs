@@ -145,6 +145,13 @@ pub(crate) struct Steer {
 }
 
 impl Steer {
+    pub(crate) fn rank(&self, machine: &MachineId) -> (std::cmp::Reverse<bool>, bool) {
+        (
+            std::cmp::Reverse(self.preferred.contains(machine)),
+            self.avoided.contains(machine),
+        )
+    }
+
     fn is_empty(&self) -> bool {
         self.preferred.is_empty() && self.avoided.is_empty()
     }
@@ -254,6 +261,18 @@ impl PlacementState {
 
     pub(super) fn release_hooks(&mut self, service: &ServiceName, hooks: &[HookContainer]) {
         release_hooks(&mut self.capacity, service, hooks);
+    }
+
+    pub(super) fn steer(
+        &self,
+        requested: &RequestedServiceSpec,
+        machines: &[&ployz_core::MachineObservation],
+    ) -> Steer {
+        Steer::of(
+            requested,
+            machines.iter().map(|machine| &machine.machine),
+            &self.hosts,
+        )
     }
 
     /// Each slow-disk Machine that lost a copy to its rank, with the Services whose copies

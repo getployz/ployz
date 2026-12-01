@@ -2229,7 +2229,8 @@ fn place_service<'snapshot>(
             return Err(placement.capacity_error_for(&relevant, &requested.name));
         }
     }
-    let volumes = volume_plan.place(requested, machines)?;
+    let steer = placement.steer(requested, &machines);
+    let volumes = volume_plan.place(requested, machines, &steer)?;
     let (service_operations, hook_machine, short) = match requested.mode {
         ServiceMode::Replicated { .. } => plan_replicated(
             service_id,

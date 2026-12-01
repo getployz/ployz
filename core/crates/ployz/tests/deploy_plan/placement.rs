@@ -5205,6 +5205,49 @@ fn a_replacement_leaves_an_avoided_server_while_a_region_waits() {
 }
 
 #[test]
+fn a_new_volume_is_anchored_where_its_service_would_rather_run() {
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            with_label(machine('1', "n1"), "spot", "true"),
+            machine('2', "n2"),
+            with_label(machine('3', "n3"), "spot", "true"),
+        ],
+        ..Default::default()
+    };
+    for (preferences, on) in [
+        (serde_json::json!({"prefer": {"servers": ["n3"]}}), '3'),
+        (
+            serde_json::json!({"avoid": {"labels": {"spot": "true"}}}),
+            '2',
+        ),
+    ] {
+        let mut db = replicated("db", 1);
+        add_named_volume(&mut db, "data");
+        let db = steered(db, preferences.clone());
+        let mut worker = replicated("worker", 1);
+        add_named_volume(&mut worker, "data");
+        for seed in 0..8 {
+            let options = PlanOptions {
+                placement_seed: seed,
+                ..runner_options()
+            };
+            for services in [vec![&db], vec![&worker, &db]] {
+                let preview = plan_deploy(services, &snapshot, options.clone()).unwrap();
+                let [created] = preview.volumes_to_create.as_slice() else {
+                    panic!("{:?}", preview.volumes_to_create)
+                };
+                assert_eq!(
+                    created.machine_id,
+                    machine_id(on),
+                    "{preferences} seed {seed}"
+                );
+                assert_eq!(copies_of(&preview, "db"), [machine_id(on)], "seed {seed}");
+            }
+        }
+    }
+}
+
+#[test]
 fn avoiding_a_service_ignores_its_stopped_copies() {
     let web = steered(
         replicated("web", 2),
