@@ -76,7 +76,6 @@ const Structured = Schema.Struct({
   value: Schema.optional(Schema.Unknown),
 });
 
-/** Client ID Metadata Documents the tests publish, by URL; any other URL reaches the real pinned fetcher. */
 const documents = new Map<string, ReturnType<typeof clientDocument>>();
 const PublishedDocuments = Layer.succeed(ClientMetadataFetch, {
   fetch: async (input, init) => {
@@ -1411,7 +1410,6 @@ for (const path of ["/revoke-session", "/revoke-other-sessions"] as const) {
 
 const CIMD_CLIENT = "https://agent.example/oauth/client.json";
 
-/** A Client ID Metadata Document as an MCP client publishes one, naming `clientId` as its client. */
 function clientDocument(clientId: string) {
   return {
     client_id: clientId, client_name: "Example Agent", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none",
@@ -1419,7 +1417,6 @@ function clientDocument(clientId: string) {
   };
 }
 
-/** Where the authorize endpoint sends Bo's browser for `clientId` and `redirect`, unfollowed. */
 const authorizeAnswer = Effect.fn(function* (shop: Shop, clientId: string, redirect = REDIRECT, scope = "ployz offline_access") {
   const url = new URL("/api/auth/oauth2/authorize", origin);
   url.search = form({

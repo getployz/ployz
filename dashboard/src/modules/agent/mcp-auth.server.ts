@@ -11,7 +11,6 @@ import { Context, Option, Schema } from "effect";
 
 export const MCP_SCOPES = ["ployz", "offline_access"] as const;
 
-/** Fetches an agent's Client ID Metadata Document: better-auth's pinned Node fetcher, unless a test provides another. */
 export const ClientMetadataFetch = Context.Reference<{ readonly fetch: typeof fetchClientMetadataResource }>("ployz/ClientMetadataFetch", {
   defaultValue: () => ({ fetch: fetchClientMetadataResource }),
 });
@@ -113,8 +112,7 @@ const ClientScopes = Schema.Struct({ scopes: Schema.NullOr(Schema.Array(Schema.S
  * The MCP spec keeps `offline_access` out of the resource's challenge and metadata and leaves refresh tokens to the
  * authorization server, so a client that requests exactly the challenged scope (Glama does) never asks for one. A
  * connection lasts until it's disconnected or the browser it was made in signs out, so every client allowed `offline_access` is asked for
- * it and gets a refresh token rather than an hour of access. A client named by its metadata document's URL has no row
- * on its first authorize, so the client is read the way the provider will read it, which fetches that document.
+ * it and gets a refresh token rather than an hour of access.
  *
  * Only the client's own authorize request is widened. Consent and sign-in re-run authorize with the query `/connect`
  * signed, and widening that would ask for more than the consent just given and send the person back to `/connect`.

@@ -30,11 +30,6 @@ export const remoteAgentsEnabled = Effect.gen(function* () {
   return auth.mcp !== null;
 });
 
-/**
- * The agent asking: its registered name, if it gave one, the host its code goes to, and the host that publishes its
- * metadata document when its client ID is that document's URL, neither of which it can fake. Null when better-auth
- * didn't sign the query, it expired, or the agent is gone.
- */
 const askingAgent = Effect.fn("Connect.askingAgent")(function* (mcp: RemoteMcpAuth, pageQuery: string) {
   const oauthQuery = signedOAuthQuery(pageQuery);
   if (!(yield* mcp.signed(oauthQuery))) return null;
