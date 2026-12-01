@@ -300,7 +300,7 @@ pub(crate) fn remove(
                     environment: Some(name.clone()),
                 },
             )?;
-            guard(tx, &environment)?;
+            guard(tx, &environment, trusted)?;
             (
                 Target::Environment(environment.summary.id.clone()),
                 format!("{}/{}", project.name, name),
@@ -314,6 +314,7 @@ pub(crate) fn remove(
             for member in scope::members(tx, &project.id)? {
                 members.push(scope::lock_id(tx, who, &member.id)?);
             }
+            guard_project(tx, trusted, &project.id)?;
             (
                 Target::Project(project.id.clone()),
                 project.name.to_string(),
@@ -1023,6 +1024,43 @@ pub(crate) fn guard_removal(tx: &mut dyn Tx, environment: &Environment) -> Resul
     Ok(())
 }
 
+const PROTECTED: &str = "protected";
+const DEFAULT: &str = "default";
+
+/// What goes before an Environment the Store won't remove alone, as its refusal's
+/// `details` name it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GoesFirst {
+    /// The rule that protects it.
+    Protection(EnvironmentName),
+    /// Its place as the Default Environment, which another must take.
+    Default(EnvironmentName),
+}
+
+impl GoesFirst {
+    fn protection(environment: &EnvironmentName) -> Value {
+        json!({ PROTECTED: environment })
+    }
+
+    fn default(environment: &EnvironmentName) -> Value {
+        json!({ DEFAULT: environment })
+    }
+
+    /// What `details` name to go first, if they name one.
+    #[must_use]
+    pub fn of(details: &Value) -> Option<Self> {
+        let name = |key: &str| {
+            details
+                .get(key)
+                .and_then(Value::as_str)
+                .and_then(|name| EnvironmentName::parse(name).ok())
+        };
+        name(PROTECTED)
+            .map(Self::Protection)
+            .or_else(|| name(DEFAULT).map(Self::Default))
+    }
+}
+
 fn names(names: &[EnvironmentName]) -> String {
     names
         .iter()
@@ -1044,8 +1082,14 @@ fn still_running<'a>(
     Ok(running)
 }
 
-/// Refuse to remove the Default Environment on its own: it goes with its Project.
-pub(crate) fn guard(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
+/// Refuse to remove the Default Environment or a Protected one on its own: the
+/// Default goes with its Project, and a Protected one stays until a rule no longer
+/// protects it, as Cloud says in `trusted`.
+pub(crate) fn guard(
+    tx: &mut dyn Tx,
+    environment: &Environment,
+    trusted: &Trusted,
+) -> Result<(), RpcError> {
     let summary = &environment.summary;
     let default = tx.query(
         "SELECT name FROM config_project WHERE default_environment_id = ?1",
@@ -1057,10 +1101,47 @@ pub(crate) fn guard(tx: &mut dyn Tx, environment: &Environment) -> Result<(), Rp
                 "{} is the Default Environment: it goes only with Project {}",
                 summary.name, summary.project
             ),
-            show(&summary.project, &summary.name).details(),
+            show(&summary.project, &summary.name).within(GoesFirst::default(&summary.name)),
+        ));
+    }
+    if trusted.protects(&summary.id) {
+        return Err(error::unsupported(
+            format!("{} is Protected: unprotect it first", summary.name),
+            FollowUp::ShowPermissions {
+                place: Place::of(summary),
+            }
+            .within(GoesFirst::protection(&summary.name)),
         ));
     }
     Ok(())
+}
+
+/// Refuse a caller who may not protect from removing a Project that holds a
+/// Protected Environment: removing the Project removes it too.
+fn guard_project(tx: &mut dyn Tx, trusted: &Trusted, project: &ProjectId) -> Result<(), RpcError> {
+    trusted.admit_protect(|| protected_in(tx, trusted, project))
+}
+
+/// The Protected Environments in `project`, if it holds any.
+fn protected_in(
+    tx: &mut dyn Tx,
+    trusted: &Trusted,
+    project: &ProjectId,
+) -> Result<Option<Value>, RpcError> {
+    let rows = tx.query(
+        "SELECT id, name FROM config_environment WHERE project_id = ?1 ORDER BY name",
+        &[project.as_str().into()],
+    )?;
+    let mut protected = Vec::new();
+    for row in rows {
+        if trusted.protects(&row.parse::<EnvironmentId>(0, "Environment")?) {
+            protected.push(row.parse::<EnvironmentName>(1, "Environment")?);
+        }
+    }
+    if protected.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(json!({ "protected": protected })))
 }
 
 /// The order a Project's Environments come off the Servers: the Default after every

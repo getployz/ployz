@@ -238,8 +238,6 @@ describe("volume runs", () => {
   let storeRefuse: ((event: SystemEvent) => InstanceType<typeof RpcError> | null) | null;
   let storeInFlight: { id: string; number: number | null }[];
   let storeLatest: number | null;
-  /** Whether the Store reads production as Protected. */
-  let storeProtected: boolean;
   /** The nodes every Deployment the Store reads back targets. */
   let deployNodes: Array<{ type: "volume" | "service"; id: string; name: string; outcome: "pending"; rows: [] }>;
   /** The status the Store reports for every Deployment. */
@@ -601,7 +599,7 @@ describe("volume runs", () => {
               return answer;
             }
             if (query.query === "deployments") return { in_flight: storeInFlight, latest: storeLatest === null ? null : { number: storeLatest } };
-            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production", protected: storeProtected }] };
+            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production" }] };
             if (query.query === "deployment") {
               return { id: query.id, status: deployStatus, namespace: "shop-production", environment: { id: "env-1", project: storeProject, name: "production" }, nodes: deployNodes };
             }
@@ -721,7 +719,6 @@ describe("volume runs", () => {
     storeRefuse = null;
     storeInFlight = [];
     storeLatest = null;
-    storeProtected = false;
     deployNodes = [{ type: "service", id: "svc-web", name: "web", outcome: "pending", rows: [] }, { type: "volume", id: volumeId, name: "data", outcome: "pending", rows: [] }];
     deployStatus = "running";
     machines = [
@@ -4477,8 +4474,8 @@ describe("volume runs", () => {
     const as = (who: Caller, input: VolumeRunInput, approved: string | null = null) =>
       runEffect(runVolume(who, { volumeId, environment, ...input }, { key: null, approved }));
     const ownerOrAdmin = { ok: false, refusal: { code: "forbidden", message: "An owner or admin does this." } };
-    beforeEach(() => {
-      storeProtected = true;
+    beforeEach(async () => {
+      await harness.pool.query(`insert into organization_policy (organization_id, effect, environment_id) values ($1, 'protect', 'env-1')`, [organizationId]);
     });
 
     it.each(askers)("%s's Release is refused: an owner or admin does it", async (_, asker) => {

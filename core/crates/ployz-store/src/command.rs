@@ -529,7 +529,7 @@ commands! {
     ClosePreview(crate::ClosePreview) -> Automated(crate::Automated)
         needs ChangesDeploy
         agent none "No tool closes previews yet."
-        => crate::pull_request::close_preview(tx, who, c);
+        => crate::pull_request::close_preview(tx, who, c, trusted);
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage

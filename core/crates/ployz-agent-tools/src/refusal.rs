@@ -362,9 +362,10 @@ fn told(follow_up: FollowUp) -> Told {
         | FollowUp::SetStopFirst { .. }
         | FollowUp::RenameVariable { .. }
         | FollowUp::PatchHealthcheck { .. } => open(DashboardPage::Variables),
-        FollowUp::EnvironmentNew { .. } | FollowUp::EnvironmentSync { .. } => {
-            open(DashboardPage::Environments)
-        }
+        FollowUp::EnvironmentNew { .. }
+        | FollowUp::EnvironmentSync { .. }
+        // Protection is an Organization rule, which an agent never changes.
+        | FollowUp::ShowPermissions { .. } => open(DashboardPage::Environments),
         FollowUp::ProjectNew => Told::Call(Call::to(ToolId::ProjectCreate, json!({}))),
         FollowUp::ProjectList => Told::Call(Call::to(ToolId::EnvironmentShow, json!({}))),
         FollowUp::EnvironmentList { project } | FollowUp::ShowProject { project } => Told::Call(

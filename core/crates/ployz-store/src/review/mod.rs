@@ -43,7 +43,7 @@ use crate::id::{EnvironmentId, Hostname, Revision};
 use crate::scope::{Environment, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
 use crate::storage::Tx;
-use crate::{Actor, Permission, Trusted};
+use crate::{Actor, Trusted};
 use authored::public_setting;
 
 /// An Environment's staged changes, grouped by node, and the version to act on them.
@@ -1076,20 +1076,26 @@ pub(crate) fn guard_saving(
     guard_source(trusted, environment, before, &intent.services)
 }
 
-/// Refuse a caller whom `environment`'s protection reaches, as Cloud says in
-/// `trusted`, when `after` changes what a GitHub merge ships there: the repository or
-/// deploy branch of a Service in `before`, or a Git Service it adds. Removing a Service
-/// is removal's to approve. Staging and publishing both ask, so no command brings a
-/// source in.
+/// Refuse a caller who may not protect when `after` changes what a GitHub merge ships
+/// into Protected Environment `environment`: the repository or deploy branch of a
+/// Service in `before`, or a Git Service it adds. Removing a Service is removal's to
+/// approve. Staging and publishing both ask, so no command brings a source in.
 pub(crate) fn guard_source(
     trusted: &Trusted,
     environment: &EnvironmentId,
     before: &[SavedServiceIntent],
     after: &[SavedServiceIntent],
 ) -> Result<(), RpcError> {
-    if !trusted.protection.contains_key(environment) {
-        return Ok(());
-    }
+    trusted.admit_protect(|| Ok(touches_source(trusted, environment, before, after)))
+}
+
+/// The Services whose source `after` changes in `environment`, when it is Protected.
+fn touches_source(
+    trusted: &Trusted,
+    environment: &EnvironmentId,
+    before: &[SavedServiceIntent],
+    after: &[SavedServiceIntent],
+) -> Option<serde_json::Value> {
     let changed: Vec<&str> = after
         .iter()
         .filter(
@@ -1103,14 +1109,10 @@ pub(crate) fn guard_source(
         )
         .map(|service| service.slug.as_str())
         .collect();
-    if changed.is_empty() {
-        return Ok(());
+    if changed.is_empty() || !trusted.protects(environment) {
+        return None;
     }
-    let permission = Permission::EnvironmentsProtect;
-    Err(error::forbidden(
-        format!("Needs {permission}"),
-        json!({ "permission": permission, "services": changed }),
-    ))
+    Some(json!({ "services": changed }))
 }
 
 /// Replace the consent saved with `revision`, which an unchanged Save renews.

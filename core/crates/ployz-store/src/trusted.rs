@@ -71,11 +71,11 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub permissions: Option<BTreeSet<Permission>>,
-    /// What the Organization's protection rules ask of this caller in each Protected
-    /// Environment it may write, by ID, as Cloud read them: Cloud's evidence, never the
-    /// caller's testimony. An Environment not named asks nothing. Cloud fills it only for
-    /// a caller whose permissions leave `environments:protect` out; the Store holds no
-    /// protection of its own and enforces this.
+    /// Every Protected Environment of the Organization, by ID, as Cloud read its
+    /// Organization's rules: Cloud's evidence, never the caller's testimony. A key's
+    /// presence is what makes an Environment Protected; its value is what that
+    /// protection asks of this caller. Cloud sends it with every call, system events
+    /// included; the Store keeps no protection of its own.
     #[serde(default)]
     #[ts(as = "Option<BTreeMap<EnvironmentId, Protection>>", optional)]
     pub protection: BTreeMap<EnvironmentId, Protection>,
@@ -199,13 +199,15 @@ pub enum Asks {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Protection {
-    /// A protector, an owner or admin, must approve every write that ships, and a
-    /// change to what a GitHub merge ships is refused. An agent's every-Deploy ask is
-    /// this too, even from a protector's token, so only an admin answers it.
+    /// The caller may protect it: nothing asks.
+    Unasked,
+    /// A protector, an owner or admin, must approve every write that ships. An agent's
+    /// every-Deploy ask is this too, even from a protector's token, so only an admin
+    /// answers it.
     Asks,
     /// An owner's or admin's token whose grant leaves `environments:protect` out:
-    /// nothing asks, but its grant decides what it may destroy, a retry asks unless
-    /// it destroys nothing, and a change to what a GitHub merge ships is refused.
+    /// nothing asks, but its grant decides what it may destroy, and a retry asks unless
+    /// it destroys nothing.
     Exempt,
 }
 
@@ -300,6 +302,33 @@ impl Trusted {
         self.permissions
             .as_ref()
             .is_none_or(|held| held.contains(&permission))
+    }
+
+    /// Whether Environment `id` is Protected, as Cloud says.
+    pub(crate) fn protects(&self, id: &EnvironmentId) -> bool {
+        self.protection.contains_key(id)
+    }
+
+    /// The one Protected Environment fence: a caller without
+    /// [`EnvironmentsProtect`](Permission::EnvironmentsProtect) is refused when
+    /// `touches` says this write reaches into a Protected Environment, and the
+    /// refusal's details name what it reaches.
+    pub(crate) fn admit_protect(
+        &self,
+        touches: impl FnOnce() -> Result<Option<serde_json::Value>, RpcError>,
+    ) -> Result<(), RpcError> {
+        let Err(mut refused) = self.admit(Permission::EnvironmentsProtect) else {
+            return Ok(());
+        };
+        let Some(reached) = touches()? else {
+            return Ok(());
+        };
+        if let (serde_json::Value::Object(details), serde_json::Value::Object(reached)) =
+            (&mut refused.details, reached)
+        {
+            details.extend(reached);
+        }
+        Err(refused)
     }
 
     pub(crate) fn admit(&self, permission: Permission) -> Result<(), RpcError> {

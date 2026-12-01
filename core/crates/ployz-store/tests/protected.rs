@@ -169,15 +169,16 @@ fn production_id() -> EnvironmentId {
 }
 
 /// Cloud's evidence for `acme`, for a caller who holds `environments:protect` or not:
-/// production's protection asks one who doesn't.
+/// production is Protected, and its protection asks one who doesn't.
 fn acme_as(protects: bool) -> Trusted {
+    let asks = if protects {
+        Protection::Unasked
+    } else {
+        Protection::Asks
+    };
     Trusted {
         permissions: holding(protects),
-        protection: if protects {
-            BTreeMap::new()
-        } else {
-            [(production_id(), Protection::Asks)].into()
-        },
+        protection: [(production_id(), asks)].into(),
         ..acme()
     }
 }
@@ -740,6 +741,47 @@ fn cloud_itself_and_an_unprotected_environment_save_any_branch() {
             .unwrap()
             .created
     );
+}
+
+#[test]
+fn removing_a_project_with_a_protected_environment_needs_environments_protect() {
+    let remove = |store: &ConfigStore, who: &Actor, trusted: &Trusted| {
+        store.write_trusted(
+            who,
+            &ployz_store::Remove {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: None,
+                version: None,
+                accept_volume_loss: BTreeMap::new(),
+                every_copy: BTreeMap::new(),
+            },
+            trusted,
+        )
+    };
+    let (store, system) = shop();
+    let who = person(&system);
+
+    let refused = remove(&store, &who, &acme_as(false)).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::from("forbidden"));
+    assert_eq!(refused.message, "Needs environments:protect");
+    assert_eq!(
+        refused.details,
+        json!({"permission": "environments:protect", "protected": ["production"]})
+    );
+    let unprotected = remove(&store, &who, &unprotected(false));
+    assert!(passed(&unprotected), "{unprotected:?}");
+
+    let (store, system) = shop();
+    let admin = remove(&store, &person(&system), &acme_as(true));
+    assert!(passed(&admin), "{admin:?}");
+}
+
+/// Whether `result` got past the protection check, refused or not for another reason.
+fn passed<T>(result: &Result<T, RpcError>) -> bool {
+    result.as_ref().map_or_else(
+        |error| error.code != RpcErrorCode::from("forbidden"),
+        |_| true,
+    )
 }
 
 #[test]

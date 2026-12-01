@@ -412,7 +412,7 @@ impl<'a> Gate<'a> {
     /// The gate into `environment`, protected as Cloud says in `trusted`.
     pub(crate) fn new(trusted: &'a Trusted, environment: &EnvironmentId) -> Self {
         let fence = match trusted.protection.get(environment) {
-            None => Fence::Unasked,
+            None | Some(Protection::Unasked) => Fence::Unasked,
             Some(Protection::Asks) => Fence::Asks,
             Some(Protection::Exempt) => Fence::Exempt,
         };

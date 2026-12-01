@@ -157,14 +157,17 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
 }
 
 /// The terms of `rule` when it fits `plan` for `repository_id`: a preview rule of that
-/// repository whose Parent is the plan's start-from, in its Namespace, and that Parent
-/// isn't a preview. Cloud refuses a Parent that could be production by its Organization's
-/// protection rules before it calls.
+/// repository whose Parent is the plan's start-from, in its Namespace, and that Parent can't
+/// be production. Servers can't tell production, so the Store refuses here what could be:
+/// a Project without a Protected Environment, which hasn't said which one production is,
+/// and a Parent that is Protected or a Branch. Which are Protected is Cloud's word in
+/// `trusted`.
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,
-    (plan, repository_id): (&Stored, RepositoryId),
+    (project, plan, repository_id): (&crate::id::ProjectId, &Stored, RepositoryId),
     rule: &Signed<AutoDeployRule>,
+    trusted: &Trusted,
 ) -> Result<AutoDeployRule, RpcError> {
     let refuse = |message: &str| Err(error::invalid(message, json!({})));
     let Ok(terms) = rule.open() else {
@@ -187,6 +190,22 @@ pub(super) fn fit(
         return refuse(
             "The preview rule's Parent isn't the Environment previews start from: sign it again",
         );
+    }
+    let environments = tx.query(
+        "SELECT id FROM config_environment WHERE project_id = ?1",
+        &[project.as_str().into()],
+    )?;
+    let mut protects = false;
+    for row in &environments {
+        protects |= trusted.protects(&row.parse::<EnvironmentId>(0, "Environment")?);
+    }
+    if !protects {
+        return refuse(
+            "Protect production first: previews need a Project that has a Protected Environment",
+        );
+    }
+    if trusted.protects(parent) {
+        return refuse("Previews never start from a Protected Environment");
     }
     if crate::pr_environment::of(tx, parent)?.is_some() {
         return refuse("Previews never start from a preview");
@@ -444,7 +463,7 @@ pub(super) fn reconcile(
         };
         // Read first: a close of one that never ran deletes it at once.
         let pr = crate::pr_environment::of(tx, &open.environment)?;
-        crate::removal::close(tx, who, &open.environment, because, automated)?;
+        crate::removal::close(tx, who, &open.environment, because, (trusted, automated))?;
         if let (crate::removal::mark::Closed::Moved, Some(pr)) = (because, pr) {
             moved.push((open.project, pr));
         }
@@ -583,7 +602,13 @@ fn open_one(
     let Some(preview) = plan.preview.as_ref() else {
         return Err(off());
     };
-    let terms = fit(tx, who, (plan, repository_id), &preview.rule)?;
+    let terms = fit(
+        tx,
+        who,
+        (project, plan, repository_id),
+        &preview.rule,
+        trusted,
+    )?;
     if terms.ended {
         return Err(off());
     }
@@ -610,7 +635,7 @@ fn open_one(
         match (theirs, shown) {
             (true, Shown::Failed(_)) => {
                 let because = crate::removal::mark::Closed::Person;
-                crate::removal::close(tx, who, &open.environment, because, automated)?;
+                crate::removal::close(tx, who, &open.environment, because, (trusted, automated))?;
             }
             (true, Shown::Deploying(..) | Shown::Live) => {
                 let (Some(approval), Some(asked)) = (approval, &asked) else {
@@ -742,6 +767,7 @@ pub(crate) fn close(
     tx: &mut dyn Tx,
     who: &Actor,
     asked: &ClosePreview,
+    trusted: &Trusted,
 ) -> Result<Automated, RpcError> {
     let at = EnvironmentRef {
         project: asked.project.clone(),
@@ -767,7 +793,7 @@ pub(crate) fn close(
     let mut automated = Automated::default();
     if live(tx, who)?.iter().any(|open| open.environment == id) {
         let because = crate::removal::mark::Closed::Person;
-        crate::removal::close(tx, who, &id, because, &mut automated)?;
+        crate::removal::close(tx, who, &id, because, (trusted, &mut automated))?;
     }
     automated.checks.push(pr);
     Ok(automated)

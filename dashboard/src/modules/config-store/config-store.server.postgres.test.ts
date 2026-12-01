@@ -389,8 +389,6 @@ it.live(
         }
         assert.deepInclude(yield* failureOf(unprotect({ ...alice, userId: bob.userId, role: "member" }, ENVIRONMENT)), { _tag: "Forbidden", message: adminOnly });
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        const removal = yield* writeStoreAsMember(alice, slug, { command: "remove", project: "shop", environment: "production" });
-        assert.deepStrictEqual(refusalOf(removal), ["unsupported", "production is Protected: unprotect it first"], "not even an owner removes it");
 
         yield* role("admin");
         assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("dev"))).ok, "an admin changes the branch");
@@ -527,44 +525,13 @@ it.live(
           assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(staff, slug, branch("dev"))), ["forbidden", adminOnly]);
           assert.deepInclude(yield* failureOf(unprotect(staff, ENVIRONMENT)), { _tag: "Forbidden", message: adminOnly });
           const removal = yield* writeStoreAsMember(staff, slug, { command: "remove", project: "shop" });
-          assert.deepStrictEqual(refusalOf(removal), ["forbidden", adminOnly]);
+          assert.deepStrictEqual(refusalOf(removal), ["forbidden", "Needs environments:protect"]);
         }).pipe(Effect.provideService(SupportStaff, supportStaffOf([staff.userId])));
 
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
         assert.deepStrictEqual(yield* projects(), ["shop"]);
         const values = yield* callStoreAsMember(alice, slug, { operation: "read", query: get("web") });
         assert.deepInclude(values.ok && values.value.view === "environment" ? values.value.values : null, { branch: "main" });
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "while previews are on, the Environment they start from can't be protected, and the Project's last Protected Environment can't be unprotected",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, organizationId, slug, protection } = yield* protectedShop();
-        const [staging, qa] = ["00000000-0000-4000-8000-000000000006", "00000000-0000-4000-8000-000000000007"];
-        for (const [id, name] of [[staging, "staging"], [qa, "qa"]] as const) {
-          assert.isTrue((yield* writeStoreAsMember(alice, slug, { command: "create_environment", id, project: null, name })).ok);
-        }
-        const { drizzle } = yield* Database;
-        yield* drizzle.execute(sql`insert into config_pr_plan (project_id, repository_id, organization_id, repository, plan)
-          values (${PROJECT}, 11, ${organizationId}, 'acme/web', ${JSON.stringify({ start_from: staging, preview: {} })})`);
-
-        assert.deepInclude(yield* failureOf(protect(alice, staging)), {
-          _tag: "Validation", message: "Previews of acme/web start from this environment. Have them start from another, or turn them off, then protect it.",
-        });
-        assert.deepInclude(yield* failureOf(unprotect(alice, ENVIRONMENT)), {
-          _tag: "Validation", message: "Previews of acme/web need a Protected environment in this project. Turn them off, or protect another environment first.",
-        });
-        assert.deepStrictEqual(yield* protection(), [["production", true], ["qa", false], ["staging", false]]);
-
-        yield* protect(alice, qa);
-        assert.isTrue(yield* unprotect(alice, ENVIRONMENT), "production is unprotected once qa is Protected");
-        assert.deepStrictEqual(yield* protection(), [["production", false], ["qa", true], ["staging", false]]);
       }).pipe(Effect.provide(cloud));
     }),
   60_000,

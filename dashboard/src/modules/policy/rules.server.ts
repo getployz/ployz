@@ -9,7 +9,7 @@ import type { Caller } from "#/modules/identity/actor";
 import { placesOf } from "#/modules/config-store/environment-places.server";
 import { user } from "#/modules/identity/tables";
 import { ASKABLE, decide, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
-import { keepsPreviewsProduction, mayProtect, protections } from "#/modules/policy/protection.server";
+import { mayProtect, protections } from "#/modules/policy/protection.server";
 import { organizationPolicy } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden, Validation } from "#/server/public-error";
@@ -176,10 +176,7 @@ export const removeRule = Effect.fn("Policy.remove")(function* (caller: Caller, 
     .from(organizationPolicy)
     .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)));
   if (row === undefined) return false;
-  if (row.effect === "protect" && row.environment !== null) {
-    yield* mayProtect(caller, row.environment);
-    yield* keepsPreviewsProduction(caller.organization.id, row.environment);
-  }
+  if (row.effect === "protect" && row.environment !== null) yield* mayProtect(caller, row.environment);
   else yield* mayChangeRules(caller);
   const removed = yield* drizzle.delete(organizationPolicy)
     .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)))

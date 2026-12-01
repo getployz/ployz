@@ -154,6 +154,10 @@ pub enum FollowUp {
     ShowProject {
         project: ProjectName,
     },
+    /// The rules that apply in an Environment, each with the ID that removes it.
+    ShowPermissions {
+        place: Place,
+    },
     Remove {
         project: ProjectName,
         environment: Option<EnvironmentName>,
@@ -314,6 +318,10 @@ impl FollowUp {
             Self::ShowProject { project } => {
                 Cli::Tool("project_show", json!({ "project": project }))
             }
+            Self::ShowPermissions { place } => line(format!(
+                "ployz permissions --env {} --project {}",
+                place.environment, place.project
+            )),
             Self::Remove {
                 project,
                 environment,

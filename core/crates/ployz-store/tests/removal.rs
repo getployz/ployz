@@ -597,6 +597,56 @@ fn environments_list_and_an_undeployed_one_is_removed_without_servers() {
     );
 }
 
+/// Cloud's evidence that `environments` are Protected, for a caller who may protect
+/// them.
+fn protecting(environments: &[u8]) -> Trusted {
+    Trusted {
+        protection: environments
+            .iter()
+            .map(|n| {
+                (
+                    EnvironmentId::parse(uuid(*n)).unwrap(),
+                    ployz_store::Protection::Unasked,
+                )
+            })
+            .collect(),
+        ..Trusted::default()
+    }
+}
+
+#[test]
+fn a_protected_environment_refuses_removal_until_it_is_unprotected() {
+    let (store, who) = shop();
+    let staging = protecting(&[6]);
+
+    let refused = refusal(store.write_trusted(&who, &request(Some("staging")), &staging));
+    assert_eq!(refused.code, RpcErrorCode::Unsupported);
+    assert_eq!(refused.message, "staging is Protected: unprotect it first");
+    assert_eq!(refused.details["protected"], "staging");
+    assert_eq!(
+        refused.details["next"],
+        json!("ployz permissions --env staging --project shop")
+    );
+    assert_eq!(listed(&store, &who), ["production*", "staging"]);
+
+    store.write(&who, &request(Some("staging"))).unwrap();
+    assert_eq!(listed(&store, &who), ["production*"]);
+}
+
+#[test]
+fn a_protected_environment_goes_with_its_project() {
+    let (store, who) = shop();
+    let removed = store.write_trusted(&who, &request(None), &protecting(&[2, 6]));
+    assert!(residuals(removed.unwrap()).is_empty());
+    assert!(
+        store
+            .read(&who, &ployz_store::ProjectsQuery {})
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+}
+
 #[test]
 fn a_deployed_root_leaves_the_servers_before_the_store() {
     let (store, who) = shop();
@@ -1710,15 +1760,15 @@ fn calling(
         .copied()
         .filter(|held| protects || *held != ployz_store::Permission::EnvironmentsProtect)
         .collect();
-    let protection = if protects {
-        BTreeMap::new()
-    } else {
-        [(
-            EnvironmentId::parse(uuid(2)).unwrap(),
-            ployz_store::Protection::Asks,
-        )]
-        .into()
-    };
+    let protection = [(
+        EnvironmentId::parse(uuid(2)).unwrap(),
+        if protects {
+            ployz_store::Protection::Unasked
+        } else {
+            ployz_store::Protection::Asks
+        },
+    )]
+    .into();
     let trusted = Trusted {
         approval,
         asks,

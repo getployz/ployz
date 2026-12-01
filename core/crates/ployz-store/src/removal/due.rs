@@ -49,7 +49,12 @@ enum Standing {
     Due,
 }
 
-fn standing(tx: &mut dyn Tx, mark: &Mark, environment: &Environment) -> Result<Standing, RpcError> {
+fn standing(
+    tx: &mut dyn Tx,
+    mark: &Mark,
+    environment: &Environment,
+    trusted: &Trusted,
+) -> Result<Standing, RpcError> {
     let id = &environment.summary.id;
     if deployment::on_servers(tx, id)?.is_none() {
         return Ok(Standing::Gone);
@@ -63,7 +68,7 @@ fn standing(tx: &mut dyn Tx, mark: &Mark, environment: &Environment) -> Result<S
         return Ok(Standing::Unknown);
     }
     let structural = match mark.target {
-        Target::Environment(_) => guard(tx, environment),
+        Target::Environment(_) => guard(tx, environment, trusted),
         Target::Project(_) => Ok(()),
     };
     match structural.and_then(|()| guard_removal(tx, environment)) {
@@ -105,12 +110,12 @@ fn default_of(tx: &mut dyn Tx, project: &ProjectId) -> Result<EnvironmentId, Rpc
     .parse::<EnvironmentId>(0, "Project")
 }
 
-pub(crate) fn due(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Due>, RpcError> {
+pub(crate) fn due(tx: &mut dyn Tx, who: &Actor, trusted: &Trusted) -> Result<Vec<Due>, RpcError> {
     let mut due = Vec::new();
     for mark in mark::live(tx, who)? {
         for member in alive(tx, &mark)? {
             let environment = scope::load_by_id(tx, &member)?;
-            if !matches!(standing(tx, &mark, &environment)?, Standing::Due) {
+            if !matches!(standing(tx, &mark, &environment, trusted)?, Standing::Due) {
                 continue;
             }
             let failed_on = match deployment::latest_removal(tx, &member)? {
@@ -140,7 +145,7 @@ pub(super) fn go_on(
     let mut left = Vec::new();
     for member in alive(tx, mark)? {
         let environment = scope::lock_id(tx, who, &member)?;
-        let (deployment, status, why) = match standing(tx, mark, &environment)? {
+        let (deployment, status, why) = match standing(tx, mark, &environment, trusted)? {
             Standing::Gone => continue,
             Standing::InFlight(running) if running.remove => {
                 (Some(*running), LeftStatus::Removing, None)
@@ -248,6 +253,7 @@ fn settle(
     tx: &mut dyn Tx,
     who: &Actor,
     mark: &mut Mark,
+    trusted: &Trusted,
     automated: &mut Automated,
 ) -> Result<(), RpcError> {
     for member in alive(tx, mark)? {
@@ -258,7 +264,7 @@ fn settle(
                 reason,
             });
         };
-        match standing(tx, mark, &environment)? {
+        match standing(tx, mark, &environment, trusted)? {
             Standing::Gone | Standing::InFlight(_) => {}
             Standing::Unknown => skip(automated, unknown(&environment)),
             Standing::Blocked(error) => {
@@ -282,7 +288,7 @@ pub(crate) fn close(
     who: &Actor,
     id: &EnvironmentId,
     because: Closed,
-    automated: &mut Automated,
+    (trusted, automated): (&Trusted, &mut Automated),
 ) -> Result<(), RpcError> {
     let environment = scope::lock_id(tx, who, id)?;
     let target = Target::Environment(id.clone());
@@ -315,7 +321,7 @@ pub(crate) fn close(
     }
     // A push held for CI here would otherwise wait forever.
     deployment::cancel_held_in(tx, id)?;
-    settle(tx, who, &mut mark, automated)
+    settle(tx, who, &mut mark, trusted, automated)
 }
 
 /// The removals a [`sweep`] settles: those live before it locks anything. Settling a
@@ -371,10 +377,11 @@ pub(crate) fn sweep(
     tx: &mut dyn Tx,
     who: &Actor,
     settling: &Settling,
+    trusted: &Trusted,
 ) -> Result<Automated, RpcError> {
     let mut automated = Automated::default();
     for mut mark in settling.live(tx, who)? {
-        settle(tx, who, &mut mark, &mut automated)?;
+        settle(tx, who, &mut mark, trusted, &mut automated)?;
     }
     Ok(automated)
 }
@@ -424,11 +431,11 @@ pub(crate) fn admit(
             ));
         }
     }
-    if let Standing::Unknown = standing(tx, &mark, &environment)? {
+    if let Standing::Unknown = standing(tx, &mark, &environment, trusted)? {
         return Err(error::conflict(unknown(&environment), json!({})));
     }
     if let Target::Environment(_) = mark.target {
-        guard(tx, &environment)?;
+        guard(tx, &environment, trusted)?;
     }
     admit_member(
         tx,

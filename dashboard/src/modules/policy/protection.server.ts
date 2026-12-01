@@ -10,7 +10,7 @@ import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { can, type Permission, refusalFor } from "#/modules/organization/permissions";
 import { decide, kindOf } from "#/modules/policy/decide";
 import { organizationPolicy } from "#/modules/policy/tables";
-import type { StoreCall, StoreRead } from "#/modules/config-store/store.contract";
+import type { StoreRead } from "#/modules/config-store/store.contract";
 import { Database } from "#/server/database.server";
 import { Forbidden, Validation } from "#/server/public-error";
 import { RequestScope } from "#/server/request-scope.server";
@@ -41,49 +41,19 @@ export type ProtectionGate = {
 };
 
 /**
- * What each Protected Environment asks of a caller holding `gate`, for the Store's trusted envelope: nothing for Cloud
- * itself or anyone who holds `environments:protect`. Anyone else asks an owner or admin for every write that ships
- * there, except an owner's or admin's token, which asks no one unless an agent deploys with it.
+ * Every Protected Environment and what its protection asks of a caller holding `gate`, for the Store's trusted
+ * envelope: nothing for Cloud itself or anyone who holds `environments:protect`. Anyone else asks an owner or admin for
+ * every write that ships there, except an owner's or admin's token, which asks no one unless an agent deploys with it.
+ * Read fresh, as close to the write as Cloud can, so a protection added meanwhile holds.
  */
 export const storeProtection = Effect.fn("Policy.storeProtection")(function* (organizationId: string, gate: ProtectionGate) {
-  if (gate.permissions === undefined || gate.permissions.includes("environments:protect")) return {};
-  const asks = gate.protector === true && gate.asks !== "every_deploy" ? "exempt" : "asks";
-  const protecting = yield* protections(organizationId);
-  return Object.fromEntries([...protecting.keys()].map((environment) => [environment, asks] as const));
-});
-
-/**
- * Refuses a removal a Protected Environment holds up: the Environment itself, for anyone, until it is unprotected; a
- * Project holding one, for anyone whose permissions leave out `environments:protect`. Cloud itself names no permissions.
- */
-export const guardRemoval = Effect.fn("Policy.guardRemoval")(function* (
-  organizationId: string,
-  permissions: ReadonlyArray<Permission> | undefined,
-  command: ConfigCommand,
-  read: StoreRead,
-) {
-  if (command.command !== "remove") return;
-  const protecting = yield* protections(organizationId);
-  if (protecting.size === 0) return;
-  const listed = yield* Effect.tryPromise(() => read({ query: "environments", project: command.project })).pipe(Effect.orElseSucceed(() => null));
-  if (listed === null) return;
-  const held = listed.environments.filter((environment) => protecting.has(environment.id));
-  if (command.environment !== undefined && command.environment !== null) {
-    const named = held.find((environment) => environment.name === command.environment);
-    if (named === undefined) return;
-    const rule = protecting.get(named.id) ?? "";
-    return yield* new StoreRefused({
-      code: "unsupported",
-      message: `${named.name} is Protected: unprotect it first`,
-      details: { protected: named.name, rule, next: `ployz permissions rm ${rule}` },
-    });
-  }
-  if (held.length === 0 || permissions === undefined || permissions.includes("environments:protect")) return;
-  return yield* new StoreRefused({
-    code: "forbidden",
-    message: refusalFor("environments:protect"),
-    details: { permission: "environments:protect", protected: held.map((environment) => environment.name).sort() },
-  });
+  const asks = gate.permissions === undefined || gate.permissions.includes("environments:protect") ? "unasked"
+    : gate.protector === true && gate.asks !== "every_deploy" ? "exempt"
+    : "asks";
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ environment: organizationPolicy.environmentId }).from(organizationPolicy)
+    .where(and(eq(organizationPolicy.organizationId, organizationId), eq(organizationPolicy.effect, "protect"))).pipe(Effect.orDie);
+  return Object.fromEntries(rows.flatMap((row) => row.environment === null ? [] : [[row.environment, asks] as const]));
 });
 
 /** Refuses unless `caller` may protect Environment `environmentId`: an owner or admin, signed in as themselves. */
@@ -102,14 +72,13 @@ export const protect = Effect.fn("Policy.protect")(function* (caller: Caller, en
     from config_environment e where e.organization_id = ${caller.organization.id} and e.id = ${environmentId}`, "objects");
   if (found === undefined) return yield* new Validation({ message: "No such Environment here.", userFacing: true });
   if (found.preview) return yield* new Validation({ message: "Only a Project's own Environments can be Protected, not a PR Environment.", userFacing: true });
-  // Previews never start from a Protected Environment, so one previews start from stays unprotected while they do.
-  const [starts] = yield* drizzle.execute<{ repository: string }>(sql`
-    select repository from config_pr_plan
-    where organization_id = ${caller.organization.id} and plan::jsonb ->> 'start_from' = ${environmentId} and plan::jsonb ? 'preview'
+  // A removal under way never re-reads protection, so protecting what it takes off would promise what it can't keep.
+  const [removing] = yield* drizzle.execute<{ id: string }>(sql`
+    select m.id from config_removal_mark m
+    where m.state = 'removing' and (m.environment_id = ${environmentId}
+      or m.project_id = (select project_id from config_environment where id = ${environmentId}))
     limit 1`, "objects");
-  if (starts !== undefined) {
-    return yield* new Validation({ message: `Previews of ${starts.repository} start from this environment. Have them start from another, or turn them off, then protect it.`, userFacing: true });
-  }
+  if (removing !== undefined) return yield* new Validation({ message: "It's being removed, so it can't be Protected.", userFacing: true });
   return yield* protectAs(caller.organization.id, caller.userId, environmentId);
 });
 
@@ -127,29 +96,9 @@ export const protectAs = Effect.fn("Policy.protectAs")(function* (organizationId
   return { id: row?.id ?? (yield* Effect.die("a protect rule's upsert left no row")) };
 });
 
-/**
- * Refuses lifting the last protection in a Project whose previews are on: previews need a Project that has a Protected
- * Environment, so they know which one production is.
- */
-export const keepsPreviewsProduction = Effect.fn("Policy.keepsPreviewsProduction")(function* (organizationId: string, environmentId: string) {
-  const { drizzle } = yield* Database;
-  const [last] = yield* drizzle.execute<{ repository: string }>(sql`
-    select pr.repository from config_environment e
-    join config_pr_plan pr on pr.project_id = e.project_id and pr.plan::jsonb ? 'preview'
-    where e.organization_id = ${organizationId} and e.id = ${environmentId}
-      and not exists (
-        select 1 from organization_policy p join config_environment other on other.id = p.environment_id
-        where p.organization_id = ${organizationId}::uuid and p.effect = 'protect' and other.project_id = e.project_id and other.id <> e.id)
-    limit 1`, "objects");
-  if (last !== undefined) {
-    return yield* new Validation({ message: `Previews of ${last.repository} need a Protected environment in this project. Turn them off, or protect another environment first.`, userFacing: true });
-  }
-});
-
 /** Lift the protection of `environmentId`, as `caller` may; false when it wasn't Protected. */
 export const unprotect = Effect.fn("Policy.unprotect")(function* (caller: Caller, environmentId: string) {
   yield* mayProtect(caller, environmentId);
-  yield* keepsPreviewsProduction(caller.organization.id, environmentId);
   const { drizzle } = yield* Database;
   const removed = yield* drizzle.delete(organizationPolicy)
     .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.effect, "protect"), eq(organizationPolicy.environmentId, environmentId)))
@@ -196,32 +145,9 @@ export const guardSource = Effect.fn("Policy.guardSource")(function* (
   return yield* new StoreRefused({ code: "forbidden", message: refusalFor("environments:protect"), details: null });
 });
 
-const NEVER_FROM_PROTECTED = "Previews never start from a Protected Environment";
-
-/**
- * Refuses a preview that could start from production. Servers can't tell production, so Cloud refuses what could be: a
- * preview rule kept in a Project without a Protected Environment, which hasn't said which one production is, and a
- * Parent that is Protected, whether a rule is drafted from it or kept for it.
- */
-export const guardPreviews = Effect.fn("Policy.guardPreviews")(function* (organizationId: string, call: StoreCall, read: StoreRead) {
-  const asked = call.operation === "read" && call.query.query === "preview_rule" ? { project: call.query.project ?? null, startFrom: call.query.start_from, keeps: false }
-    : call.operation === "write" && call.command.command === "set_pr_plan" && call.command.preview_rule != null
-      ? { project: call.command.project ?? null, startFrom: call.command.start_from ?? null, keeps: true, repository: call.command.repository }
-      : null;
-  if (asked === null) return;
-  const protecting = yield* protections(organizationId);
-  const listed = yield* Effect.tryPromise(() => read({ query: "environments", project: asked.project })).pipe(Effect.orElseSucceed(() => null));
-  if (listed === null) return;
-  const held = listed.environments.filter((environment) => protecting.has(environment.id));
-  if (asked.keeps && held.length === 0) {
-    return yield* new StoreRefused({ code: "invalid_argument", message: "Protect production first: previews need a Project that has a Protected Environment", details: {} });
-  }
-  let parent = asked.startFrom;
-  if (parent === null && "repository" in asked) {
-    const plans = yield* Effect.tryPromise(() => read({ query: "pr_plans", project: asked.project })).pipe(Effect.orElseSucceed(() => null));
-    parent = plans?.plans.find((plan) => plan.repository === asked.repository)?.start_from ?? null;
-  }
-  if (parent !== null && held.some((environment) => environment.name === parent)) {
-    return yield* new StoreRefused({ code: "invalid_argument", message: NEVER_FROM_PROTECTED, details: asked.keeps ? {} : { start_from: parent } });
-  }
+/** Protect the Default Environment `create` makes, unless its Project already exists: a replay protects nothing again. */
+export const protectNewProject = Effect.fn("Policy.protectNewProject")(function* (organizationId: string, userId: string | null, create: { readonly id: string; readonly default_environment: string }) {
+  const { drizzle } = yield* Database;
+  const [exists] = yield* drizzle.execute<{ id: string }>(sql`select id from config_project where id = ${create.id}`, "objects");
+  if (exists === undefined) yield* protectAs(organizationId, userId, create.default_environment);
 });

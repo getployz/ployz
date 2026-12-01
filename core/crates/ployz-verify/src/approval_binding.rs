@@ -1062,7 +1062,8 @@ impl Model for ApprovalBinding {
             Command::Store(Write::Retry) => {
                 &[Protection::Unasked, Protection::Asks, Protection::Exempt]
             }
-            // Cloud refuses a Protected Environment's removal before the Store's gate.
+            // A Protected Environment's removal is refused before its gate ("unprotect it
+            // first", `removal::guard`, on Cloud's word in `Trusted::protection`).
             Command::Store(Write::Remove) | Command::Drain | Command::Machine(_) => {
                 &[Protection::Unasked]
             }

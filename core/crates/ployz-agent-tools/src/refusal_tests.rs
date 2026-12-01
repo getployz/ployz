@@ -219,6 +219,11 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
             call("environment_show", json!({ "project": "shop" })),
         ),
         (
+            FollowUp::ShowPermissions { place: staging() },
+            json!("ployz permissions --env staging --project shop"),
+            fix(DashboardPage::Environments),
+        ),
+        (
             FollowUp::Remove {
                 project: project(),
                 environment: Some(environment("staging")),
