@@ -108,8 +108,7 @@ fn members(
 /// (sweep, admit what is due, run it) until the Store deleted the target; over
 /// HTTPS, Cloud carries on after the first ones and this waits until it deleted the
 /// target, or stops at once when a Server didn't answer the review, or when a
-/// removal Deployment didn't apply (running the command again finishes it). `None`
-/// once a failure after applied removal Deployments was reported.
+/// removal Deployment didn't apply (running the command again finishes it).
 pub(super) fn remove(
     matches: &ArgMatches,
     store: &Store,

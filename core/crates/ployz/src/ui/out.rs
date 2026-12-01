@@ -98,8 +98,6 @@ impl Follow {
         Answer(())
     }
 
-    /// The answer of a run that then fails: the caller returns the failure, so nothing
-    /// answers after it.
     pub(crate) const fn failing(&self) -> Answer {
         Answer(())
     }
