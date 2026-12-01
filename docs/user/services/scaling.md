@@ -69,7 +69,8 @@ ployz set web.replicas='[{"region":"eu","pool":"boat","count":3},{"region":"eu",
 `ployz server set <server> --pool boat`, keeps it for the rows that name that pool: a service with a
 count, or a row without `pool`, doesn't run on it, though global services still do. Rows that fit
 the same server share it. When a row has no matching server, its replicas wait, and the deploy
-names the row, for example `eu · pool boat: 1 waiting (no matching Server)`. A service with a
+names the row, for example `eu · pool boat: 1 waiting (no matching Server)`. `ployz deploy --plan`
+shows each row first with the number of servers it matches, as in `web → eu · pool boat 3: on 2 Servers`. A service with a
 volume waits as a conflict while its volume is on a server none of its rows matches. A misspelled
 field is refused with its row, such as `replicas[1]: unknown field ...`.
 
