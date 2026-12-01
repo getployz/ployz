@@ -163,8 +163,8 @@ pub struct MachineSpecStore {
     /// with how many creates pin it. Config GC holds this across its read and its deletes.
     pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
     /// Each creation slot's claim. A create holds it from before it reads the slot until
-    /// its spec is written or it gives up, so a second create of the slot, a read of it
-    /// and an update of its Container wait for that create to end, and a listing that
+    /// its spec is written or it gives up, so a second create of the slot and a read of
+    /// it wait for that create to end, and a listing that
     /// finds it held leaves the slot's Container and records alone. A slot's claim lives
     /// while someone holds or waits for it.
     slots: Arc<std::sync::Mutex<BTreeMap<CreationSlot, Weak<Mutex<()>>>>>,
