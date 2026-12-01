@@ -57,8 +57,6 @@ pub(crate) fn run(
     print(command, ran.output, ran.message)
 }
 
-/// Post `input` to Cloud's run route for the entry named `name`, with what it
-/// `carried`: a key, so a retry runs it once, and a person's yes once Cloud asked.
 pub(crate) async fn run_on(
     credential: &cloud::account::Credential,
     name: &str,

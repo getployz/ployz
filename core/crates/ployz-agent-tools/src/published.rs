@@ -1,6 +1,3 @@
-//! Commands Ployz Cloud publishes as data. The catalog lists each one beside the
-//! compiled tools and runs it as one step Cloud answers, so a host never tells them apart.
-
 use ployz_core::RpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -63,7 +60,6 @@ impl PublishedCommand {
         }
     }
 
-    /// The one step that runs it: a read when it changes nothing, else the call's write.
     pub(crate) fn step(&self, input: &Value, call_key: &str) -> (Step, Kind) {
         let run = CommandRun {
             command: self.name.clone(),
@@ -78,8 +74,6 @@ impl PublishedCommand {
         }
     }
 
-    /// Cloud's answer as the call's result. A refusal's retry repeats only the fields
-    /// the command takes, so a key the caller made up is not echoed.
     pub(crate) fn answered(&self, input: &Value, answer: Result<Value, RpcError>) -> ToolResult {
         let mut error = match answer {
             Ok(output) => return ToolResult::Ok(output),
@@ -93,7 +87,6 @@ impl PublishedCommand {
         };
         let field = told("field").and_then(|field| field.as_str().map(str::to_owned));
         let expected = told("expected");
-        // A Cloud that predates `writes` can't say what it wrote.
         let writes = told("writes")
             .and_then(|writes| serde_json::from_value(writes).ok())
             .unwrap_or(Writes::Unknown);
@@ -101,14 +94,14 @@ impl PublishedCommand {
             error.details = Value::Null;
         }
         let takes = self.input.get("properties").and_then(Value::as_object);
-        let repeated = (input.as_object().into_iter().flatten())
+        let only_fields_it_takes = (input.as_object().into_iter().flatten())
             .filter(|(key, _)| takes.is_some_and(|takes| takes.contains_key(*key)))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         ToolResult::Refused(Box::new(Refusal {
             field,
             expected,
-            retry: Call::new(&self.name, Value::Object(repeated)),
+            retry: Call::new(&self.name, Value::Object(only_fields_it_takes)),
             writes,
             details: error.details,
             ..Refusal::new(error.code, error.message)

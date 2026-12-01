@@ -467,7 +467,6 @@ impl PublishedCommand {
         matches!(self.effect, Effect::Write { removes: true, .. })
     }
 
-    /// The command as the agent tools' catalog lists and runs it.
     pub(crate) fn tool(&self) -> ployz_agent_tools::PublishedCommand {
         ployz_agent_tools::PublishedCommand {
             name: self.name.clone(),

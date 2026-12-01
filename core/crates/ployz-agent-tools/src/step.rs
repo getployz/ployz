@@ -47,7 +47,7 @@ impl From<Answer> for Result<Value, RpcError> {
 pub enum Step {
     /// Answer every ask, in order, then resume.
     Read { asks: Vec<Ask> },
-    /// CommandRun the one write, then resume with its answer.
+    /// Run the one write, then resume with its answer.
     Write { write: Box<Write> },
     /// Sleep `ms`, answer every ask in `then`, then resume.
     Wait { ms: u32, then: Vec<Ask> },
@@ -93,7 +93,6 @@ pub enum Write {
     Store(Command),
     /// An operation Cloud runs on Servers.
     Act(Act),
-    /// A published command.
     Command(CommandRun),
 }
 

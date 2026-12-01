@@ -62,7 +62,6 @@ fn a_published_read_is_asked_not_written() {
     );
 }
 
-// #3473: a Cloud command's refusal never repeats a secret's text it was sent.
 #[test]
 fn a_published_command_s_refusal_never_repeats_a_secret_s_text() {
     let commands = [command(true)];

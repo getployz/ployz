@@ -127,7 +127,6 @@ const withIntent = (tool: AgentTool): AgentTool => {
   return { ...tool, inputSchema: { ...schema, properties: { ...properties, intent: { type: "string", description: INTENT_DESCRIPTION } }, required: [...required, "intent"] } };
 };
 
-/** Every tool an agent may call: the catalog, then proposals. */
 export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
   ...CATALOG.tools.map((tool) => {
     // SAFETY: the catalog writes each input schema as a JSON Schema object.
@@ -217,7 +216,6 @@ const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCalle
   return linked === null ? { result } : { linked };
 });
 
-/** A tool's result as the model hears it: the link to follow when its refusal names a proposal. */
 const heard = (result: ToolResult): ToolOutcome => {
   const linked = result.ok ? null : linkedOf(result.refusal);
   return linked === null ? result : linkedAnswer(linked);
@@ -238,7 +236,6 @@ const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: Json
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
 
-/** A published command's answer as the catalog reads it: a refusal's field, expected and writes ride in its details, as on the CLI's wire. */
 const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
   const called: Called<unknown> = yield* runCommand(caller, run.command, run.input, { approved: null, key: run.key });
   if (called.ok) return { value: projectJsonValue(called.output) ?? null } satisfies Answer;
@@ -372,7 +369,6 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   if (!GATED.has(call.tool)) return done(heard(yield* finish(started, read, agentWrite(caller))));
   const paused = yield* untilWrite(started, read);
   const { step, state } = paused;
-  // A published command gates itself in Cloud.
   if (step.step !== "write" || step.write.at === "command") return done(heard(yield* finish(paused, read, agentWrite(caller))));
   const { write } = step;
   // Protecting asks no one; unprotecting needs a person, so an agent is refused with where one does it.

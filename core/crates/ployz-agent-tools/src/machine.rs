@@ -75,7 +75,6 @@ pub struct State {
     call_key: String,
     rounds: Vec<Round>,
     pending: Option<Kind>,
-    /// The published command `tool` names, when it is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     published: Option<PublishedCommand>,
 }

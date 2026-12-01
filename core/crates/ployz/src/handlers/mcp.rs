@@ -234,9 +234,7 @@ struct Local {
 struct Cloud {
     credential: Credential,
     organization: OrganizationId,
-    /// Whether this credential may run the published commands listed: they came from
-    /// the Cloud it acts in.
-    publishes: Result<(), Box<RpcError>>,
+    run_refusal: Option<Box<RpcError>>,
 }
 
 /// Where one call's Config Store is. Only Cloud answers Cloud asks and runs Acts.
@@ -294,7 +292,9 @@ impl Backend<'_> {
 
 impl Cloud {
     async fn run(&self, run: &CommandRun) -> Result<Value, StoreCallError> {
-        (self.publishes.clone()).map_err(|refused| StoreCallError::Refused(*refused))?;
+        if let Some(refusal) = &self.run_refusal {
+            return Err(StoreCallError::Refused(*refusal.clone()));
+        }
         let carried = crate::cloud::http::Carried::key(run.key.as_str());
         published::run_on(&self.credential, &run.command, run.input.clone(), carried)
             .await
@@ -459,7 +459,6 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The catalog's tools, then feedback.
     fn tools(&self) -> Vec<Tool> {
         let mut tools: Vec<Tool> = tools::catalog(&self.commands())
             .into_iter()
@@ -473,7 +472,6 @@ impl Server {
         tools::facts(tool).is_some() || self.commands().iter().any(|command| command.name == tool)
     }
 
-    /// The published commands offered to agents.
     fn commands(&self) -> Vec<tools::PublishedCommand> {
         let held = self.held();
         let commands = held.iter().flat_map(|published| &published.commands);
@@ -533,13 +531,13 @@ impl Server {
         let Some(Local { store, who }) = &self.local else {
             let credential = self.agent().await?;
             let organization = self.organization(&credential).await?;
-            let publishes = (self.setup.as_ref())
-                .map_or(Ok(()), |setup| setup.acts_with(&credential))
-                .map_err(|error| Box::new(RpcError::new(error.code(), error.to_string())));
+            let run_refusal = (self.setup.as_ref())
+                .and_then(|setup| setup.acts_with(&credential).err())
+                .map(|error| Box::new(RpcError::new(error.code(), error.to_string())));
             return Ok(Backend::Cloud(Cloud {
                 credential,
                 organization,
-                publishes,
+                run_refusal,
             }));
         };
         // The in-process Store sweeps as each call starts, as each CLI command does.
@@ -745,7 +743,6 @@ impl Server {
             return Err(McpError::invalid_params(unknown, None));
         }
         let result = self.run(request, context).await;
-        // A call that reached Cloud kept the revision Cloud named.
         let revision =
             (self.setup.as_ref()).and_then(|setup| cloud::http::revision_seen(&setup.cloud));
         self.follow(revision, context).await;

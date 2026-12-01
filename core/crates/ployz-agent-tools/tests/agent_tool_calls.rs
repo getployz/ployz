@@ -2684,7 +2684,7 @@ fn a_removal_asks_approval_only_for_what_a_deploy_already_ran() {
         false
     );
 
-    // CommandRun by the Deploy: removing it loses something.
+    // Run by the Deploy: removing it loses something.
     assert_eq!(
         asks(
             "domain_remove",
