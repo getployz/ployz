@@ -517,6 +517,17 @@ systemctl enable --now ployz.socket ployz-volume-plugin.socket ployz.service $ob
 """, "install", *binaries])
 
 
+def install_host(run, backend, node, daemon):
+    """Prepare a bare host as a user's install does: the daemon under test runs `ployzd install --storage zfs`. A checkout
+    can't install itself, since only signed releases install, so it installs the newest beta and replaces its binaries."""
+    stage(run, backend, node, daemon)
+    local = daemon["source"] in LOCAL
+    backend.exec(node, ["env", *releases.mirror_environment(), "/opt/ployz-verify/ployzd", "install",
+                        "--version", "beta" if local else daemon["version"], "--storage", "zfs"], timeout=1200)
+    if local:
+        install(run, backend, node, daemon)
+
+
 def require_running(run, backend, nodes):
     """Raise when a Machine in `nodes` is not running: Infrastructure unless `power off` stopped it."""
     lines, deliberate = [], True
@@ -958,7 +969,10 @@ def provision(run, backend, node, daemon, wait_for_binaries):
     backend.exec(node, ["bash", "-ec", "chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys; systemctl stop ssh.service ssh.socket;"
                         f" pkill -f {listener} || true; for i in $(seq 50); do pgrep -f {listener} >/dev/null || break; sleep 0.1; done;"
                         " rm -f /etc/ssh/ssh_host_*; ssh-keygen -A; systemctl start ssh.socket ssh.service"])
-    if daemon["source"] in LOCAL or daemon["version"] != run["bootstrap_release"]:
+    if getattr(backend, "installs_per_run", False):
+        wait_for_binaries()
+        install_host(run, backend, node, daemon)
+    elif daemon["source"] in LOCAL or daemon["version"] != run["bootstrap_release"]:
         wait_for_binaries()
         install(run, backend, node, daemon)
     else:
