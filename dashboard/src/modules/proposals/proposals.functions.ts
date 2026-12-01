@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { Change, PostedVersion, SavedRule } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { requireAccess } from "#/modules/organization/access.server";
-import { askerNames, asSeenBy, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
+import { askerConnections, askerNames, asSeenBy, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 /** A version the passkey signed. The Store checks the rest of it: this only keeps what is not one out. */
@@ -21,14 +21,16 @@ const Decision = Schema.Union([
   Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))) }) }),
 ]);
 
-/** `proposals` as `access` sees them: who asked, whether they did, and whether they may approve. */
+/** `proposals` as `access` sees them: who asked and through which agent connection, whether they did, and whether they may approve. */
 const named = (access: { readonly userId: string; readonly organization: { readonly id: string } }, proposals: readonly ProposalView[]) =>
   Effect.gen(function* () {
     const names = yield* askerNames(proposals);
+    const connections = yield* askerConnections(access.organization.id, proposals.map((proposal) => proposal.id));
     const seen = yield* asSeenBy(access.organization.id, access.userId, proposals);
     return seen.map((proposal) => ({
       ...proposal,
       asker: proposal.requested_by === null ? null : names.get(proposal.requested_by) ?? null,
+      connection: connections.get(proposal.id) ?? null,
     }));
   });
 

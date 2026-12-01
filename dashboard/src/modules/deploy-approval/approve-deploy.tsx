@@ -143,7 +143,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       <CardHeader>
         <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}?</CardTitle>
         <CardDescription>
-          {proposal.asker ? `${proposal.asker} asked for this deploy.` : "Someone asked for this deploy."}
+          {proposal.asker ?? "Someone"} asked for this deploy{proposal.connection === null ? "" : ` from ${proposal.connection}`}.
           {prepared.kind === "ask" ? " Check each line. Your passkey signs exactly this." : ""}
           {summary === undefined ? "" : ` Then ${ruleTrigger(summary).each} deploys the services below without asking.`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
@@ -158,7 +158,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>
           <KeyRoundIcon data-icon="inline-start" />
-          {busy === "passkey" ? "Waiting for your passkey…" : busy === "sending" ? "Deploying…" : "Approve with passkey"}
+          {busy === "passkey" ? "Waiting for your passkey…" : busy === "sending" ? "Deploying…" : "Deploy"}
         </Button>
         <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
       </CardFooter>

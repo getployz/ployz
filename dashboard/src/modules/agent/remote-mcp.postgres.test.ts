@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { it } from "@effect/vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { type CallToolResult, Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PgAsyncSelectBuilder, PgTable, SelectedFields } from "drizzle-orm/pg-core";
@@ -552,6 +552,131 @@ it.live("a remote agent reaches a restart through a proposal's link, alone or st
     expect(yield* call("proposal_status", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
 
     expect(JSON.stringify(answers)).not.toMatch(SECRET_KEY);
+  }).pipe(Effect.scoped), 30_000);
+
+/** A 2026-07-28 client on `/mcp`, declaring URL elicitation when `urls`; it hands every `input_required` answer back to the test. */
+const modernAgentWith = Effect.fn(function* (shop: Shop, token: string, urls: boolean) {
+  const transport = new StreamableHTTPClientTransport(new URL(MCP), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    fetch: (url, init) => shop.run(serveRemoteMcp(new Request(url, init))),
+  });
+  const client = new Client({ name: "test-agent", version: "1.0.0" }, {
+    capabilities: urls ? { elicitation: { url: {} } } : {},
+    versionNegotiation: { mode: { pin: "2026-07-28" } },
+    inputRequired: { autoFulfill: false },
+  });
+  yield* Effect.acquireRelease(Effect.promise(() => client.connect(transport)), () => Effect.promise(() => client.close()));
+  const call = (name: string, args: JsonObject, retry: { readonly action: "accept" | "decline" | "cancel"; readonly requestState: string } | null = null) =>
+    Effect.promise(() => client.callTool({
+      name,
+      arguments: { intent: "Test the tool.", ...args },
+      ...(retry !== null && { inputResponses: { approve: { action: retry.action } }, requestState: retry.requestState }),
+    }, { allowInputRequired: true }));
+  return { client, call };
+});
+
+const Asked = Schema.Struct({
+  resultType: Schema.Literal("input_required"),
+  inputRequests: Schema.Struct({
+    approve: Schema.Struct({
+      method: Schema.Literal("elicitation/create"),
+      params: Schema.Struct({ mode: Schema.Literal("url"), url: Schema.String, message: Schema.String }),
+    }),
+  }),
+  requestState: Schema.String,
+});
+const SealedState = Schema.Struct({ p: Schema.Record(Schema.String, Schema.Unknown) });
+
+/** An `input_required` answer: the URL elicitation it holds, and the payload its request state seals, which the client can read. */
+const askedOf = (answer: CallToolResult) => {
+  const asked = Schema.decodeUnknownSync(Asked)(answer);
+  const [, body] = asked.requestState.split(".");
+  const sealed = Schema.decodeUnknownSync(SealedState)(JSON.parse(Buffer.from(body ?? "", "base64url").toString("utf8"))).p;
+  return { elicitation: asked.inputRequests.approve.params, requestState: asked.requestState, sealed };
+};
+
+const Linked = Schema.Struct({ structuredContent: Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String, status: Schema.String, url: Schema.String }) }) });
+const linkedOf = (answer: CallToolResult) => Schema.decodeUnknownSync(Linked)(answer).structuredContent.value;
+
+const proposalCount = (shop: Shop) => shop.provided(Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.execute<{ count: number }>(sql`select count(*)::int as count from operation_proposals where organization_id = ${ORGANIZATION}`, "objects");
+  return row?.count ?? 0;
+}));
+
+it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's approval page, and neither the ask nor a decline carries a yes", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const writes = vi.spyOn(shop.store, "write");
+
+    const answer = yield* agent.call("deploy", SHOP);
+    const asked = askedOf(answer);
+    expect(asked.elicitation).toEqual({ mode: "url", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\/[0-9a-f-]{36}$/), message: 'Approve "Deploy all services" in shop/production. Nothing runs until you do.' });
+    expect(Object.keys(asked.sealed).sort()).toEqual(["input_digest", "proposal_id", "request_key", "tool"]);
+    expect(asked.sealed).toMatchObject({ tool: "deploy", proposal_id: asked.elicitation.url.split("/").at(-1) });
+    expect(JSON.stringify(answer)).not.toMatch(SECRET_KEY);
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+
+    const declined = yield* agent.call("deploy", SHOP, { action: "decline", requestState: asked.requestState });
+    expect(linkedOf(declined)).toEqual({ proposal_id: asked.sealed["proposal_id"], status: "presented", url: asked.elicitation.url });
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("accepting the ask runs nothing: the retry asks again until the person approves, then answers the approval and deploys once", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const writes = vi.spyOn(shop.store, "write");
+
+    const first = askedOf(yield* agent.call("deploy", SHOP));
+    const again = askedOf(yield* agent.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    expect(again.sealed).toEqual(first.sealed);
+    expect(again.elicitation.url).toBe(first.elicitation.url);
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+    writes.mockClear();
+
+    const id = String(first.sealed["proposal_id"]);
+    expect(yield* shop.provided(approveSigned(shop.ada, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
+    writes.mockClear();
+
+    const approved = yield* agent.call("deploy", SHOP, { action: "accept", requestState: again.requestState });
+    expect(linkedOf(approved)).toMatchObject({ proposal_id: id, status: "approved" });
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a request state minted for another connection, or for other input, rides no Proposal: the call asks again for its own", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const clientId = yield* registerAgent(shop);
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, clientId), true);
+    const first = askedOf(yield* agent.call("deploy", SHOP));
+
+    const reworded = askedOf(yield* agent.call("deploy", { ...SHOP, intent: "Ship the change." }, { action: "accept", requestState: first.requestState }));
+    expect(reworded.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
+    expect(reworded.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
+
+    const other = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const borrowed = askedOf(yield* other.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    expect(borrowed.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
+    expect(borrowed.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
+    expect(yield* proposalCount(shop)).toBe(3);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a client that doesn't open URLs hears the held deploy's link as today, on 2026-07-28 and 2025-11-25 alike", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const token = yield* connect(shop, yield* registerAgent(shop));
+    const modern = yield* modernAgentWith(shop, token, false);
+    const today = linkedOf(yield* modern.call("deploy", SHOP));
+    expect(today).toMatchObject({ status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) });
+
+    const legacy = yield* agentWith(shop, token);
+    expect(yield* legacy.call("deploy", SHOP)).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented" } } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a keyed create replays under the same request key, which the result and the response header name", () =>
