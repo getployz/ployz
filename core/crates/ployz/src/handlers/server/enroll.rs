@@ -165,9 +165,8 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         .into_iter()
         .flatten();
     behind_the_cluster(env!("CARGO_PKG_VERSION"), releases)?;
-    // Before Cloud mints a token, so a run that hasn't chosen enrolls nothing. Only a
-    // Cluster founded over SSH starts out trusting this computer's Device, which signs.
-    let passkeys = if founds && matches.get_one::<String>("destination").is_some() {
+    let founds_over_ssh = founds && matches.get_one::<String>("destination").is_some();
+    let passkeys = if founds_over_ssh {
         let account = runtime.block_on(passkey::yours(
             &acting.credential,
             &acting.organization.id,

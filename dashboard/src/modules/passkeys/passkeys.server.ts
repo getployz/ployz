@@ -54,11 +54,9 @@ export const hasPasskey = Effect.fn("Passkeys.has")(function* (userId: string) {
   return row !== undefined;
 });
 
-/** One filed passkey as a Server takes it, signing in to the Cloud at `rp`. */
-const filedPasskey = (row: { credentialId: string; algorithm: string; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
+const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey["algorithm"]; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
   credential_id: row.credentialId,
-  // SAFETY: the passkey_algorithm check admits only the algorithms a Passkey names.
-  public_key: { algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey },
+  public_key: { algorithm: row.algorithm, key: row.publicKey },
   account: row.account,
   relying_party: rp,
 });
@@ -171,10 +169,6 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   };
 });
 
-/**
- * The device of yours your Servers trust that last reached Cloud: where `ployz device approve` runs. Null when none of
- * your sign-ins has said which device it is.
- */
 const approvingDevice = Effect.fn("Passkeys.approvingDevice")(function* (userId: string, trusted: readonly string[]) {
   if (trusted.length === 0) return null;
   const { drizzle } = yield* Database;
@@ -265,10 +259,6 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
   } satisfies InstallKey;
 });
 
-/**
- * What the first Server Cloud reaches trusts: the codes of its passkeys and its Devices. A Cluster's Servers trust the
- * same keys once a change reaches them all, so one is enough to say what to offer. Null when none answered.
- */
 const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizationId: string) {
   const loaded = yield* loadOrganizationConnections(organizationId);
   if (loaded.kind !== "ready" || loaded.connections.length === 0) return null;
@@ -289,18 +279,15 @@ export const CliPasskeysInput = Schema.Struct({
   device: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/))),
 });
 
-/**
- * `ployz`'s view of your passkeys: each as the key line a Device signs a trust for, and whether the first Server Cloud
- * reaches trusts it and the calling `device`. That answer only decides what the CLI offers; a Server trusts a passkey
- * only from a Device's signed step. A signed-in CLI that names its device is remembered on its session, so the Account
- * page can say where to approve from.
- */
+const rememberCallerDevice = Effect.fn("Passkeys.rememberCallerDevice")(function* (caller: Caller, device: string) {
+  if (caller.credential.kind !== "session") return;
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(session).set({ deviceCode: device }).where(eq(session.id, caller.credential.id));
+});
+
 export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, input: typeof CliPasskeysInput.Type) {
   const { organization } = yield* requireAccessById(caller, input.organizationId, "servers:read");
-  const { drizzle } = yield* Database;
-  if (input.device !== undefined && caller.credential.kind === "session") {
-    yield* drizzle.update(session).set({ deviceCode: input.device }).where(eq(session.id, caller.credential.id));
-  }
+  if (input.device !== undefined) yield* rememberCallerDevice(caller, input.device);
   const rows = yield* ownPasskeys(caller.userId);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const entry = yield* entryTrust(organization.id);
@@ -309,8 +296,8 @@ export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, 
       line: installKey(filedPasskey(row, rp)),
       account: row.account,
       createdAt: row.createdAt.toISOString(),
-      trusted: entry === null ? null : entry.passkeys.includes(row.code),
+      entryTrusts: entry === null ? null : entry.passkeys.includes(row.code),
     })),
-    deviceTrusted: entry === null || input.device === undefined ? null : entry.devices.includes(input.device),
+    entryTrustsDevice: entry === null || input.device === undefined ? null : entry.devices.includes(input.device),
   };
 });

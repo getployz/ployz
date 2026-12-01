@@ -134,7 +134,6 @@ pub(crate) fn confirm(
     }
 }
 
-/// Ask a yes/no question that defaults to yes, and say whether the answer was yes.
 pub(crate) fn agree(
     question: &str,
     refusal: impl FnOnce(Unasked) -> Failure,

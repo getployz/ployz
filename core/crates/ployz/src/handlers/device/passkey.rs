@@ -1,8 +1,3 @@
-//! Your own passkeys, as Ployz Cloud filed them, and the one Key step this computer's
-//! Device signs to trust them on every Server. Cloud names the keys and says which one
-//! Server lists, which only decides what to offer: a Server trusts a passkey only from a
-//! Device's signed step, and only once the person chose it.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -27,23 +22,17 @@ use crate::connect::Client;
 use crate::device::{DeviceSigning, key};
 use crate::ui;
 
-/// `server add`'s flags for the passkeys a new Cluster trusts.
 pub(crate) const TRUST_FLAG: &str = "trust-passkey";
 pub(crate) const SKIP_FLAG: &str = "no-passkeys";
 
-/// How often a command looks for passkeys of yours that your Servers don't trust yet.
 const NUDGE_EVERY: Duration = Duration::from_secs(60 * 60);
-/// How long a command's look may hold up its exit.
 const NUDGE_WITHIN: Duration = Duration::from_secs(3);
 
-/// One passkey of yours, as Cloud filed it.
 #[derive(Clone, Debug)]
 pub(crate) struct Yours {
     pub(crate) passkey: Passkey,
-    /// When you added it, as Cloud recorded it.
     pub(crate) added: String,
-    /// Whether the first Server Cloud reached trusts it; `None` when none answered.
-    trusted: Option<bool>,
+    entry_trusts: Option<bool>,
 }
 
 impl Yours {
@@ -61,17 +50,16 @@ impl Yours {
     }
 }
 
-/// Your passkeys, and whether this computer's Device is one your Servers trust.
 pub(crate) struct Account {
     pub(crate) passkeys: Vec<Yours>,
-    device_trusted: Option<bool>,
+    entry_trusts_device: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
     passkeys: Vec<Filed>,
-    device_trusted: Option<bool>,
+    entry_trusts_device: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -79,14 +67,9 @@ struct Listed {
 struct Filed {
     line: String,
     created_at: String,
-    trusted: Option<bool>,
+    entry_trusts: Option<bool>,
 }
 
-/// Your passkeys in `organization`, with this computer's `device` named so Cloud says
-/// whether your Servers trust it. A Cloud from before this list has none to give.
-///
-/// # Errors
-/// Returns Cloud's failure.
 pub(crate) async fn yours(
     credential: &Credential,
     organization: &str,
@@ -98,12 +81,10 @@ pub(crate) async fn yours(
     };
     let listed: Listed =
         match cloud::account::call(credential, Method::POST, "passkeys", Some(&body)).await {
-            Err(LoginError::Status { status: 404, body })
-                if cloud::account::refusal(body.as_bytes()).is_none() =>
-            {
+            Err(error) if predates_passkey_list(&error) => {
                 return Ok(Account {
                     passkeys: Vec::new(),
-                    device_trusted: None,
+                    entry_trusts_device: None,
                 });
             }
             listed => listed?,
@@ -116,19 +97,19 @@ pub(crate) async fn yours(
                 Ok(LineKey::Passkey { passkey }) => Some(Yours {
                     passkey,
                     added: filed.created_at,
-                    trusted: filed.trusted,
+                    entry_trusts: filed.entry_trusts,
                 }),
                 Ok(LineKey::Device { .. }) | Err(_) => None,
             })
             .collect(),
-        device_trusted: listed.device_trusted,
+        entry_trusts_device: listed.entry_trusts_device,
     })
 }
 
-/// The passkey of yours whose full code is `code`, if one is.
-///
-/// # Errors
-/// Returns Cloud's failure.
+fn predates_passkey_list(error: &LoginError) -> bool {
+    matches!(error, LoginError::Status { status: 404, body } if cloud::account::refusal(body.as_bytes()).is_none())
+}
+
 pub(super) async fn named(
     credential: &Credential,
     code: CheckCode,
@@ -141,14 +122,6 @@ pub(super) async fn named(
         .find(|yours| yours.check_code() == code))
 }
 
-/// The passkeys a Cluster this `server add` founds will trust: the ones `--trust-passkey`
-/// names, none with `--no-passkeys`, else every one once the person says yes. A run that
-/// can't ask stops before anything is enrolled, naming each passkey and both flags, so
-/// an agent chooses rather than skipping them unseen.
-///
-/// # Errors
-/// Refuses a named code that isn't one of yours, and a run that can't ask when neither
-/// flag chose.
 pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>, Error> {
     let leaf = leaf_matches(root);
     if leaf.get_flag(SKIP_FLAG) {
@@ -192,7 +165,6 @@ pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>,
     })
 }
 
-/// What a person sees of one passkey before choosing it.
 #[derive(Serialize)]
 struct Offered {
     check_code: String,
@@ -253,12 +225,6 @@ fn not_yours(code: CheckCode, yours: &[Yours]) -> Error {
     )
 }
 
-/// Trust `passkeys` on the Server `client` just founded, signed by this computer's Device
-/// as one bundle. Servers that join later take what it trusts.
-///
-/// # Errors
-/// Fails when this computer has no Device key, the Server holds no Cluster key, or the
-/// Server refuses the step.
 pub(crate) async fn trust_founded(
     client: &Client,
     config: &Path,
@@ -291,12 +257,6 @@ pub(crate) async fn trust_founded(
     Ok(())
 }
 
-/// Trust `passkey` on every Server `client` reaches that doesn't yet, as one bundle this
-/// computer's Device signs.
-///
-/// # Errors
-/// Fails when the Servers can't be read or name no single Cluster key, or the bundle
-/// can't be signed.
 pub(super) async fn trust_everywhere(
     client: &mut Client,
     signing: &DeviceSigning,
@@ -349,7 +309,6 @@ fn trust(passkey: &Passkey, members: Vec<ployz_core::authority::KeyMember>) -> K
     }
 }
 
-/// Say what approving passkey `yours` lets it do, and ask unless `--yes` said it.
 pub(super) fn confirm(root: &ArgMatches, yours: &Yours) -> Result<(), Error> {
     let code = yours.check_code();
     ui::note(format!(
@@ -373,12 +332,10 @@ pub(super) fn confirm(root: &ArgMatches, yours: &Yours) -> Result<(), Error> {
     )
 }
 
-/// The command that approves `code` on every Server, from a device they trust.
 pub(crate) fn approve_command(code: CheckCode) -> String {
     format!("ployz device approve {code}")
 }
 
-/// A time Cloud recorded, as a person reads it.
 fn shown_time(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at).map_or_else(
         |_| at.to_owned(),
@@ -390,8 +347,6 @@ fn shown_time(at: &str) -> String {
     )
 }
 
-/// What the nudge remembers beside the config: when it last looked, and the passkeys it
-/// already named, so each is named once.
 #[derive(Default, Deserialize, Serialize)]
 struct Nudged {
     checked_at: i64,
@@ -403,9 +358,6 @@ fn nudged_path(config: &Path) -> PathBuf {
     config.with_file_name("passkeys-nudged.json")
 }
 
-/// After a command, at most hourly: on a computer signed in with a Device your Servers
-/// trust, name once each passkey of yours they don't trust yet, with the command that
-/// approves it. Silent on any failure, and under `--json`.
 pub(crate) fn nudge(root: &ArgMatches) {
     if ui::json()
         || cloud::account::acts_with_token()
@@ -451,11 +403,11 @@ pub(crate) fn nudge(root: &ArgMatches) {
         return;
     };
     nudged.checked_at = now;
-    if account.device_trusted == Some(true) {
+    if account.entry_trusts_device == Some(true) {
         for passkey in account
             .passkeys
             .iter()
-            .filter(|passkey| passkey.trusted == Some(false))
+            .filter(|passkey| passkey.entry_trusts == Some(false))
         {
             let code = passkey.passkey.code();
             if nudged.named.contains(&code) {

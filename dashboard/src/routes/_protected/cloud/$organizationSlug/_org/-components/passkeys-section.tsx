@@ -16,10 +16,6 @@ import { RelativeTime } from "#/components/relative-time";
 
 const organizationRoute = getRouteApi("/_protected/cloud/$organizationSlug");
 
-/**
- * Passkeys that let you approve changes from this browser. Adding one here only files it; each row says whether your
- * Servers trust it, and how to approve it on all of them when some don't.
- */
 export function PasskeysSection() {
   const { organizationSlug } = organizationRoute.useParams();
   const { access } = organizationRoute.useLoaderData();
@@ -94,7 +90,6 @@ function TrustBadge({ passkey }: { passkey: PasskeyRow }) {
   return <Badge variant="warning">Trusted on {trusting.length} of {passkey.servers.length} servers</Badge>;
 }
 
-/** The one command that approves the passkey on every Server, and the trusted device of yours to run it on. */
 function ApproveFrom({ checkCode, from }: { checkCode: string; from: PasskeysView["approveFrom"] }) {
   return (
     <div className="flex flex-col gap-2 pt-2">

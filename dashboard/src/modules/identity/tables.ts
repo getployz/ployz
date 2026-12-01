@@ -43,7 +43,6 @@ export const session = pgTable(
     activeOrganizationSlug: text("active_organization_slug"),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
-    /** The Device code a signed-in `ployz` last said it holds, which the Account page names as where to approve from. */
     deviceCode: text("device_code"),
   },
   (table) => [

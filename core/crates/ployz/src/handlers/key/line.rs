@@ -15,9 +15,6 @@ use super::{Error, runtime};
 use crate::cluster::{Call, fan_out_entry_last};
 use crate::first_key_line;
 
-/// `key add` with a `line`: re-arm the First Key before this Server enrolls, or trust the
-/// key over the local socket after. It acts on the Server it runs on, so it refuses
-/// `--connect` and any host that isn't a Server, naming the command that does it there.
 pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
     let line = first_key_line::parse(line)?;
     let layout = MachineLayout::production();
@@ -42,8 +39,6 @@ pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
     runtime()?.block_on(add_here(&layout.socket(), line))
 }
 
-/// Refuse a `key add` aimed at another host, or run on a host Ployz hasn't set up as a
-/// Server: one with neither a data directory nor a First Key beside it.
 fn refuse_elsewhere(leaf: &ArgMatches, data_dir: &Path, line: &LineKey) -> Result<(), Error> {
     let server = data_dir.exists() || FirstKeyFile::beside(data_dir).path().exists();
     if crate::cli::connection(leaf).is_none() && server {

@@ -251,7 +251,6 @@ impl Bundle {
         Ok(Self { steps })
     }
 
-    /// The signed steps, in order, for a caller that hands them out itself.
     pub(in crate::handlers) fn into_steps(self) -> Vec<Signed<KeyStep>> {
         self.steps
     }

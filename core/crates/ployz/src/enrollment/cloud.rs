@@ -43,8 +43,6 @@ pub(crate) struct Enrollment<'a, Install> {
     /// The Organization this computer minted `token` in, when it did. A Cluster this
     /// founds over a connection the person chose is pinned for it.
     pub(crate) organization: Option<&'a str>,
-    /// The passkeys of yours a Cluster this founds trusts, signed by this computer's
-    /// Device once the Cluster trusts it.
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(EnrollStage),
@@ -448,9 +446,6 @@ where
         })
     }
 
-    /// Trust the passkeys the person chose on the founded Server, and the full codes of
-    /// the ones it trusts. A refusal leaves the Server founded and names the command that
-    /// approves each one later.
     async fn trust_passkeys(
         &self,
         ready: &Client,

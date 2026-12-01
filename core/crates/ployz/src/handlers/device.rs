@@ -114,7 +114,6 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-/// Approve passkey `yours` on every Server, in one bundle this computer's Device signs.
 async fn approve_passkey(root: &ArgMatches, yours: &passkey::Yours) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {

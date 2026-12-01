@@ -21,7 +21,7 @@ fn yours(key: u8) -> Yours {
     Yours {
         passkey: passkey(key),
         added: "2026-12-01T09:00:00.000Z".to_owned(),
-        trusted: None,
+        entry_trusts: None,
     }
 }
 
