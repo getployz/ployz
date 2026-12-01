@@ -186,12 +186,16 @@ pub(crate) enum Release {
     Released,
     /// Cloud kept its hold, for `reason`.
     Kept { reason: String },
+    #[serde(other)]
+    Unrecognized,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum RemovalRun {
     Succeeded(CloudRemoval),
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// How long `server rm` and `server forget` wait on Cloud's removal before it stops watching.
@@ -280,6 +284,13 @@ pub(crate) async fn follow_removal(
     };
     match followed {
         Ok(Some(RemovalRun::Succeeded(removal))) => Ok(removal),
+        Ok(Some(RemovalRun::Unrecognized)) => Err(StoreCallError::Refused(
+            RpcError::unavailable(format!(
+                "Cloud's removal of Server {name} ended in a way this version of Ployz can't \
+                 read. Upgrade Ployz, then check `ployz server ls`."
+            ))
+            .with_details(serde_json::json!({ "next": "ployz server ls" })),
+        )),
         Ok(None) => Err(StoreCallError::Refused(removal_unsettled(name))),
         Err(StoreCallError::Refused(refused))
             if refused.details.get("unfinished") == Some(&serde_json::Value::Bool(true)) =>
@@ -330,6 +341,24 @@ fn removal_unsettled(name: &MachineName) -> RpcError {
 mod tests {
     use super::*;
     use crate::cloud::account::testing::{fake_cloud, token};
+
+    #[test]
+    fn a_removal_or_release_from_a_newer_cloud_still_reads() {
+        let ended: RemovalRun =
+            serde_json::from_value(serde_json::json!({ "state": "future_state" })).unwrap();
+        assert!(matches!(ended, RemovalRun::Unrecognized));
+        let succeeded: RemovalRun = serde_json::from_value(serde_json::json!({
+            "state": "succeeded",
+            "release": { "kind": "future_release", "reason": "x" },
+        }))
+        .unwrap();
+        assert!(matches!(
+            succeeded,
+            RemovalRun::Succeeded(CloudRemoval {
+                release: Release::Unrecognized
+            })
+        ));
+    }
 
     #[test]
     fn a_removal_the_cli_stopped_waiting_on_says_when_to_forget_but_not_to_now() {

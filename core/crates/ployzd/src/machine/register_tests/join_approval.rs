@@ -46,7 +46,7 @@ async fn enforced_register_refuses_unsigned_and_unknown_signers_without_publicat
             .unwrap()
             .is_none()
     );
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     let attacker = Signer::from_seed(&[2; 32]);
     body.signer = attacker.public().into();
     request.join_approval = Some(Signed::sign(&body, &attacker).unwrap());
@@ -86,7 +86,7 @@ async fn a_pending_join_lists_the_passkeys_the_admitting_server_trusts() {
     let joiner = request("joiner", WireGuardPublicKey([3; 32]));
     assert!(entry.register(joiner).await.is_err());
 
-    let body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
 
     assert_eq!(body.passkeys, [passkey]);
     server.abort();
@@ -104,7 +104,7 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     let approval = Signed::sign(&body, &signer).unwrap();
     entry
@@ -187,13 +187,14 @@ async fn a_join_answered_under_another_key_heals_with_the_key_the_joiner_waits_f
     assert_eq!(
         entry
             .pending_joins()
+            .await
             .unwrap()
             .first_keys
             .get(&request.machine_id),
         Some(&waits_for)
     );
     let approve = async |signer: &Signer| {
-        let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+        let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
         body.signer = signer.public().into();
         let approval = Signed::sign(&body, signer).unwrap();
         entry
@@ -228,7 +229,7 @@ async fn a_join_answered_under_another_key_heals_with_the_key_the_joiner_waits_f
         })
         .await
         .unwrap();
-    assert!(entry.pending_joins().unwrap().joins.is_empty());
+    assert!(entry.pending_joins().await.unwrap().joins.is_empty());
     let mut body = fresh.open().unwrap();
     body.issued_at = body.issued_at.plus(1);
     assert!(matches!(
@@ -264,7 +265,13 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
     request.first_key = Some(waits_for);
     assert!(entry.register(request.clone()).await.is_err());
     let approve = async |signer: &Signer| {
-        let mut body = entry.pending_joins().unwrap().joins.pop().expect("offered");
+        let mut body = entry
+            .pending_joins()
+            .await
+            .unwrap()
+            .joins
+            .pop()
+            .expect("offered");
         body.signer = signer.public().into();
         let approval = Signed::sign(&body, signer).unwrap();
         entry
@@ -287,6 +294,7 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
     assert_eq!(
         entry
             .pending_joins()
+            .await
             .unwrap()
             .first_keys
             .get(&request.machine_id),
@@ -310,7 +318,7 @@ async fn a_forgotten_server_is_refused_on_every_join_route_even_with_its_old_app
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     let approval = Signed::sign(&body, &signer).unwrap();
     entry
@@ -380,7 +388,7 @@ async fn an_expired_join_still_raises_the_persisted_clock_floor() {
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.issued_at = Timestamp::from_millis(1_000).unwrap();
     body.expires_at = body.issued_at.plus(60_000);
@@ -409,7 +417,7 @@ async fn another_admitting_machine_or_changed_recipient_cannot_use_the_approval(
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.admitting_machines = vec![MachineId::random()];
     let approval = Signed::sign(&body, &signer).unwrap();
@@ -556,7 +564,7 @@ async fn join_approval_lifetime_and_issue_time_are_bounded_before_admission() {
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     let now = Timestamp::now();
     let intervals = [
         (now, now.plus(16 * 60 * 1000)),
@@ -606,7 +614,7 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
     )));
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     assert!(matches!(
         entry
@@ -638,7 +646,7 @@ async fn an_approval_naming_a_bootstrap_peer_this_machine_never_listed_is_refuse
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     let mut clouds = body.bootstrap.first().unwrap().clone();
     clouds.id = MachineId::random();
@@ -670,7 +678,7 @@ async fn approved_registration(
     let mut request = request("approved", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     entry
         .approve_join(ApproveJoinRequest {
@@ -713,7 +721,7 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
     let mut request = request("approved", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     entry
         .approve_join(ApproveJoinRequest {
@@ -1055,7 +1063,7 @@ async fn enrollment_replay_does_not_revalidate_an_expired_approval_or_change_sta
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
     assert!(entry.register(request.clone()).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.expires_at = Timestamp::now().plus(500);
     request.join_approval = Some(Signed::sign(&body, &signer).unwrap());
@@ -1098,7 +1106,7 @@ async fn enforcing_register_refuses_an_overlapping_allocation_before_proposing()
             field: MismatchField::UnusedSubnet
         }))
     ));
-    assert!(entry.pending_joins().unwrap().joins.is_empty());
+    assert!(entry.pending_joins().await.unwrap().joins.is_empty());
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
@@ -1150,7 +1158,7 @@ async fn every_join_of_a_large_wave_waits_for_approval() {
                 .is_err()
         );
     }
-    assert_eq!(entry.pending_joins().unwrap().joins.len(), 130);
+    assert_eq!(entry.pending_joins().await.unwrap().joins.len(), 130);
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
@@ -1230,7 +1238,7 @@ async fn share_refuses_an_approval_for_another_allocation_of_the_recipient() {
     let mut other = request("other", WireGuardPublicKey([5; 32]));
     other.assigned_subnet = Some("10.210.5.0/24".parse().unwrap());
     assert!(entry.register(other).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.sealing_recipient = existing.public_key;
     body.machine = (&existing).into();
@@ -1268,7 +1276,7 @@ async fn a_shared_key_is_replayed_for_its_own_approval_and_consumed_for_any_othe
     let mut other = request("other", WireGuardPublicKey([5; 32]));
     other.assigned_subnet = Some("10.210.5.0/24".parse().unwrap());
     assert!(entry.register(other).await.is_err());
-    let mut body = entry.pending_joins().unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.sealing_recipient = existing.public_key;
     body.machine = (&existing).into();
@@ -1558,6 +1566,55 @@ async fn an_approval_that_closes_before_the_install_commits_installs_nothing() {
         Err(StoreError::JoinRefused(AuthorityRefusal::Expired))
     ));
     assert_eq!(joiner.record().phase(), LocalMachinePhase::Uninitialized);
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_join_its_adding_cli_approves_reads_as_approving() {
+    let (entry, _, _, directory, server) = participating().await;
+    enforce(&entry, &Signer::from_seed(&[1; 32])).await;
+    let mut by_cli = request("by-cli", WireGuardPublicKey([2; 32]));
+    by_cli.adding_cli_approves = true;
+    let by_person = request("by-person", WireGuardPublicKey([3; 32]));
+    assert!(entry.register(by_cli.clone()).await.is_err());
+    assert!(entry.register(by_person.clone()).await.is_err());
+    let pending = entry.pending_joins().await.unwrap();
+    assert_eq!(pending.joins.len(), 2);
+    assert_eq!(
+        pending.cli_approving,
+        std::collections::BTreeSet::from([by_cli.machine_id])
+    );
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_draft_for_a_member_under_its_key_is_not_pending() {
+    let (entry, replicated, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let joiner = request("joined-elsewhere", WireGuardPublicKey([2; 32]));
+    assert!(entry.register(joiner.clone()).await.is_err());
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
+    body.signer = signer.public().into();
+    let approval = Signed::sign(&body, &signer).unwrap();
+    let mut member = founder.clone();
+    member.id = body.machine.id;
+    member.name = body.machine.name.clone();
+    member.subnet = body.machine.subnet;
+    member.public_key = body.machine.public_key;
+    member.advertised_endpoints = body.machine.advertised_endpoints.clone();
+    member.public_ip = body.machine.public_ip;
+    member.labels = body.machine.policy.labels.clone();
+    member.accepts_builds = body.machine.policy.accepts_builds;
+    member.accepts_services = body.machine.policy.accepts_services;
+    member.accepts_ingress = body.machine.policy.accepts_ingress;
+    member.join_approval = Some(approval);
+    replicated.publish_local_machine(&member).await.unwrap();
+    assert!(entry.pending_joins().await.unwrap().joins.is_empty());
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();

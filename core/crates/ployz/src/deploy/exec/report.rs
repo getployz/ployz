@@ -55,7 +55,8 @@ pub(super) fn left_by(error: ExecutionError) -> Left {
         | ExecutionError::DependencyHealth { .. }
         | ExecutionError::Hook { .. }
         | ExecutionError::NewerServing { .. }
-        | ExecutionError::Cancelled) => {
+        | ExecutionError::Cancelled
+        | ExecutionError::Unrecognized) => {
             Left::Failed(RpcError::caused(RpcErrorCode::Internal, &error))
         }
     }

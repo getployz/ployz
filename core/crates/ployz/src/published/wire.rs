@@ -50,6 +50,8 @@ pub(super) struct Entry {
 pub(super) enum Kind {
     Read,
     Write,
+    #[serde(other)]
+    Unrecognized,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +59,8 @@ pub(super) enum Kind {
 pub(super) enum Gate {
     Never,
     Ask,
+    #[serde(other)]
+    Unrecognized,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +69,8 @@ pub(super) enum Render {
     Table,
     Record,
     Message,
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// What the cache file beside the config holds: the manifest as served, and the

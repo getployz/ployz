@@ -176,6 +176,24 @@ pub(crate) fn refuse_unpinned(
     .hint(Hint::Next(crate::sealing_pin::PIN_COMMAND.to_owned())))
 }
 
+pub(crate) async fn within_approval_window(
+    started: tokio::time::Instant,
+    name: &ployz_core::MachineName,
+    code: &str,
+    approve: impl std::future::Future<Output = Result<bool, Error>>,
+) -> Result<bool, Error> {
+    let window = std::time::Duration::from_millis(ployz_core::ADDING_CLI_APPROVAL_MILLIS);
+    tokio::time::timeout_at(started + window, approve)
+        .await
+        .unwrap_or_else(|_| {
+            Err(Error::conflict(format!(
+                "{name}'s join wasn't approved within {} seconds. Nothing was enrolled.",
+                window.as_secs()
+            ))
+            .hint(Hint::Next(format!("ployz device approve --join {code}"))))
+        })
+}
+
 #[cfg(test)]
 #[path = "device_tests.rs"]
 mod tests;

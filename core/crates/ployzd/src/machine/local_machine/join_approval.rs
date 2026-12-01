@@ -2,8 +2,8 @@
 
 use ployz_core::authority::MismatchField;
 use ployz_core::{
-    ApproveJoinRequest, ConfirmJoinRequest, DeviceKey, JoinApproved, JoinConfirmed, Machine,
-    MachineId, PendingJoins, WireGuardPublicKey,
+    ADDING_CLI_APPROVAL_MILLIS, ApproveJoinRequest, ConfirmJoinRequest, DeviceKey, JoinApproved,
+    JoinConfirmed, Machine, MachineId, PendingJoins, RegisterRequest, WireGuardPublicKey,
     authority::{AuthorityRefusal, JoinApproval, Purpose, Signed, SignerKey, Timestamp, join},
     first_key::FirstKeyHint,
 };
@@ -27,16 +27,23 @@ pub(crate) struct FreshJoin {
 impl LocalMachine {
     /// The joins waiting for a person's approval: drafted and not yet approved, or answered
     /// under a key other than the one the joiner said it waits for, which that joiner refuses.
-    pub(crate) fn pending_joins(&self) -> Result<PendingJoins, Error> {
-        let mut pending = PendingJoins {
-            joins: Vec::new(),
-            first_keys: std::collections::BTreeMap::new(),
-        };
-        for draft in self.approvals.unapproved_joins(Timestamp::now())? {
+    pub(crate) async fn pending_joins(&self) -> Result<PendingJoins, Error> {
+        let now = Timestamp::now();
+        let mut pending = PendingJoins::default();
+        for draft in self.approvals.unapproved_joins(now)? {
             if let Some(stored) = &draft.stored
                 && !self.answered_with_another_key(stored, draft.first_key)
             {
                 continue;
+            }
+            if self
+                .member_under(draft.body.machine.id, draft.body.machine.public_key)
+                .await?
+            {
+                continue;
+            }
+            if draft.adding_cli_until.is_some_and(|until| now < until) {
+                pending.cli_approving.insert(draft.body.machine.id);
             }
             if let Some(hint) = draft.first_key {
                 pending.first_keys.insert(draft.body.machine.id, hint);
@@ -44,6 +51,18 @@ impl LocalMachine {
             pending.joins.push(draft.body);
         }
         Ok(pending)
+    }
+
+    async fn member_under(
+        &self,
+        machine: MachineId,
+        public_key: WireGuardPublicKey,
+    ) -> Result<bool, Error> {
+        Ok(self
+            .replicated()?
+            .machine(machine.as_str())
+            .await?
+            .is_some_and(|row| row.public_key == public_key))
     }
 
     /// Whether `stored` answered a joiner that waits for `first_key` under an approval some
@@ -312,15 +331,14 @@ impl LocalMachine {
         fresh: &FreshJoin,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        approval: Option<Signed<JoinApproval>>,
+        request: &RegisterRequest,
         peers: &[Machine],
-        first_key: Option<FirstKeyHint>,
     ) -> Result<Signed<JoinApproval>, Error> {
         debug_assert_eq!(
             fresh.machine, machine.id,
             "a join is admitted as it was entered"
         );
-        let approval = match approval {
+        let approval = match request.join_approval.clone() {
             Some(approval) => Some(approval),
             None => self
                 .approvals
@@ -346,7 +364,10 @@ impl LocalMachine {
             }
             return Ok(approval);
         }
-        self.draft_join(machine, network, peers, first_key)?;
+        let adding_cli_until = request
+            .adding_cli_approves
+            .then(|| Timestamp::now().plus(ADDING_CLI_APPROVAL_MILLIS));
+        self.draft_join(machine, network, peers, request.first_key, adding_cli_until)?;
         Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Join,
         }))
@@ -377,7 +398,7 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.draft_join(machine, network, peers, first_key)
+        self.draft_join(machine, network, peers, first_key, None)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
@@ -388,6 +409,7 @@ impl LocalMachine {
         network: ipnet::Ipv4Net,
         peers: &[Machine],
         first_key: Option<FirstKeyHint>,
+        adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
         let record = self.record();
         let cluster = crate::sealing_key::SealingKey::load(self.owner.data_dir())
@@ -420,6 +442,7 @@ impl LocalMachine {
                 proposal: None,
             },
             first_key,
+            adding_cli_until,
         )
     }
 }

@@ -102,7 +102,7 @@ pub(super) fn warnings(
                 gap,
             } => (*kind, *machine_id, gap, false),
             DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
@@ -205,7 +205,7 @@ pub(super) fn warnings(
 
 fn relevant_kind(kind: ObservationKind, spec: &RequestedServiceSpec) -> bool {
     match kind {
-        ObservationKind::Container => true,
+        ObservationKind::Container | ObservationKind::Unrecognized => true,
         ObservationKind::Volume => spec
             .volume_graph()
             .mounted_volumes()
@@ -231,7 +231,7 @@ fn affected_existing(
                     .iter()
                     .any(|service| service.name == container.resolved_spec.name))
             && match kind {
-                ObservationKind::Container => true,
+                ObservationKind::Container | ObservationKind::Unrecognized => true,
                 ObservationKind::Volume => container
                     .resolved_spec
                     .volume_graph()

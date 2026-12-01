@@ -26,7 +26,8 @@ pub(crate) fn start(
         DeploymentStatus::Applied
         | DeploymentStatus::Failed
         | DeploymentStatus::Unknown
-        | DeploymentStatus::Cancelled => Err(ended(id)),
+        | DeploymentStatus::Cancelled
+        | DeploymentStatus::Unrecognized => Err(ended(id)),
     }
 }
 
@@ -135,7 +136,8 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         DeploymentStatus::Applied
         | DeploymentStatus::Failed
         | DeploymentStatus::Unknown
-        | DeploymentStatus::Cancelled => {
+        | DeploymentStatus::Cancelled
+        | DeploymentStatus::Unrecognized => {
             return refuse(tx, stored, Refusal::Unclaimable(ended(&id)));
         }
         // A later worker attempt began: it runs this one.

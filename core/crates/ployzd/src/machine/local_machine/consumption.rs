@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS join_drafts (
     body TEXT NOT NULL,
     approval TEXT,
     first_key TEXT,
+    adding_cli_until INTEGER,
     expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rules (
@@ -199,6 +200,7 @@ pub(crate) struct JoinDraft {
 pub(crate) struct Unapproved {
     pub body: JoinApproval,
     pub first_key: Option<FirstKeyHint>,
+    pub adding_cli_until: Option<Timestamp>,
     pub stored: Option<JoinResult>,
 }
 
@@ -380,7 +382,7 @@ fn keep_keyed_draft_unapproved(tx: &Transaction<'_>, machine: MachineId) -> rusq
         [machine.as_str()],
     )?;
     tx.execute(
-        "UPDATE join_drafts SET approval = NULL WHERE machine = ?1",
+        "UPDATE join_drafts SET approval = NULL, adding_cli_until = NULL WHERE machine = ?1",
         [machine.as_str()],
     )?;
     Ok(())
@@ -754,7 +756,7 @@ impl ConsumptionLog {
     pub(crate) fn unapproved_joins(&self, now: Timestamp) -> Result<Vec<Unapproved>, Error> {
         self.read(Error::JoinRecord, |tx| {
             let mut statement = tx.prepare(
-                "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust
+                "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
                  FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
                  WHERE d.approval IS NULL AND d.expires_at >= ?1
                  ORDER BY d.machine",
@@ -766,11 +768,12 @@ impl ConsumptionLog {
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<bool>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             })?;
             let mut unapproved = Vec::new();
             for row in rows {
-                let (body, first_key, approval, reply, sealed_trust) = row?;
+                let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
                 let stored = match (approval, reply, sealed_trust) {
                     (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
                         approval: parsed(&approval)?,
@@ -782,6 +785,7 @@ impl ConsumptionLog {
                 unapproved.push(Unapproved {
                     body: parsed(&body)?,
                     first_key: first_key.as_deref().map(parsed).transpose()?,
+                    adding_cli_until: adding_cli_until.map(timestamp).transpose()?,
                     stored,
                 });
             }
@@ -793,21 +797,25 @@ impl ConsumptionLog {
         &self,
         body: &JoinApproval,
         first_key: Option<FirstKeyHint>,
+        adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
             prune_drafts(tx, body.issued_at)?;
             tx.execute(
-                "INSERT INTO join_drafts (machine, body, approval, first_key, expires_at)
-                 VALUES (?1, ?2, NULL, ?3, ?4)
+                "INSERT INTO join_drafts
+                     (machine, body, approval, first_key, adding_cli_until, expires_at)
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5)
                  ON CONFLICT (machine) DO UPDATE SET
                      body = excluded.body,
                      approval = NULL,
                      first_key = excluded.first_key,
+                     adding_cli_until = excluded.adding_cli_until,
                      expires_at = excluded.expires_at",
                 params![
                     body.machine.id.as_str(),
                     json(body)?,
                     first_key.as_ref().map(json).transpose()?,
+                    adding_cli_until.map(millis).transpose()?,
                     millis(body.expires_at)?,
                 ],
             )?;

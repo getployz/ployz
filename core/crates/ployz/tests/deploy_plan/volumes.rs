@@ -819,6 +819,8 @@ fn automatic_provisioned_volume_uses_a_storage_ready_machine() {
         [item] if item.machine_id == machine_id('2')
             && item.maximum_bytes.is_some()
     ));
+    assert!(!preview.storage.is_empty());
+    assert_eq!(preview.warnings, []);
 }
 
 #[test]

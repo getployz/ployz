@@ -391,7 +391,7 @@ impl MachineRpc for MachineService {
     async fn pending_joins(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         expect::<op::PendingJoins>(request)?;
-        finish(local.pending_joins())
+        finish(local.pending_joins().await)
     }
 
     async fn confirm_join(&self, request: Request<OpaquePayload>) -> Answer {
