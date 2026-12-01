@@ -308,8 +308,8 @@ const resolveGithubAuthority = Effect.fn("Config.resolveGithubAuthority")(functi
  */
 const resolveVerify = (input: Effect.Success<typeof loadRawConfig>) =>
   import.meta.env.DEV
-    ? { metrics: input.verifyMetrics === "1", runtime: input.verifyRuntime === "1", probeAllow: input.verifyProbeAllow ?? "" }
-    : { metrics: false, runtime: false, probeAllow: "" };
+    ? { metrics: input.verifyMetrics === "1", runtime: input.verifyRuntime === "1" || input.verifyRuntime === "kin", runtimeFixture: input.verifyRuntime === "kin" ? "kin" as const : "shop" as const, probeAllow: input.verifyProbeAllow ?? "" }
+    : { metrics: false, runtime: false, runtimeFixture: "shop" as const, probeAllow: "" };
 
 /** One dial in this many gets sampled timing; anything but a whole number from 1 to 10,000 is 100. */
 const resolveDialSampleRate = (value: string | undefined) => {

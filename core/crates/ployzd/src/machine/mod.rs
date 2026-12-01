@@ -42,6 +42,25 @@ pub use local_machine::{
 #[cfg(test)]
 pub(crate) use local_machine::{EnsurePause, EnsurePausePoint, STOP_WITHIN};
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ployz_core::EnrollRequest", into = "ployz_core::EnrollRequest")]
+pub(crate) struct RecordedEnrollment(ployz_core::EnrollRequest);
+
+impl From<ployz_core::EnrollRequest> for RecordedEnrollment {
+    fn from(mut request: ployz_core::EnrollRequest) -> Self {
+        if let ployz_core::EnrollAs::Member { registration, .. } = &mut request.role {
+            registration.visible_peers.clear();
+        }
+        Self(request)
+    }
+}
+
+impl From<RecordedEnrollment> for ployz_core::EnrollRequest {
+    fn from(recorded: RecordedEnrollment) -> Self {
+        recorded.0
+    }
+}
+
 /// [`LocalMachineRecord::has_cluster_identity`] for a phase read on its own.
 pub(crate) fn has_cluster_identity(phase: &LocalMachinePhase) -> bool {
     matches!(
@@ -220,7 +239,7 @@ pub struct LocalMachineRecord {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<ployz_core::EnrollRequest>,
+    enrollment: Option<RecordedEnrollment>,
     /// Keys this Machine stopped trusting. Never shrinks, so a removed key is never
     /// trusted here again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -979,14 +998,39 @@ mod tests {
 
         let prepared = store.prepare_reset().unwrap();
         store
-            .persist_selected_endpoint(
+            .persist_selected_endpoints([(
                 MachineId::random(),
                 SelectedEndpoint(std::net::SocketAddr::from(([192, 0, 2, 4], 51820))),
-            )
+            )])
             .unwrap();
         prepared.commit(&mut store).unwrap();
         assert_eq!(store.record().phase(), LocalMachinePhase::Resetting);
         drop(store);
+        fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn a_commit_recreates_a_missing_record_file() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "ployzd-commit-recreates-record-{}",
+            ployz_core::MachineId::random()
+        ));
+        let mut store = LocalMachineStore::open(&data_dir).unwrap();
+        let id = store.record().id();
+        let label = ManagementClientLabel::parse("cloud").unwrap();
+        let pending = ClientKey::from_bytes([5; 32]);
+        store
+            .stage_management_client(label.clone(), pending)
+            .unwrap();
+
+        fs::remove_file(data_dir.join(store::STATE_FILE_NAME)).unwrap();
+        store.stage_management_client(label, pending).unwrap();
+        drop(store);
+
+        assert_eq!(
+            LocalMachineStore::open(&data_dir).unwrap().record().id(),
+            id
+        );
         fs::remove_dir_all(data_dir).unwrap();
     }
 }

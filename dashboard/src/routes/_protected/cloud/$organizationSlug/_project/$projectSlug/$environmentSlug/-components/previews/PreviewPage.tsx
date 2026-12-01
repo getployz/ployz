@@ -121,7 +121,7 @@ function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSet
   const button = (
     <Button disabled={deploying || row.head === null || !deployable(row, view)} onClick={() => void deploy()}>
       {deploying ? <Spinner data-icon="inline-start" /> : null}
-      {needsApproval(row) ? "Deploy with passkey" : "Deploy"}
+      Deploy
     </Button>
   );
   return { button, refused };
@@ -144,7 +144,7 @@ function Confirm({ view, row, settings, params }: { view: PreviewsView; row: Pre
       </Fact>
       <Fact label="Server">{settings.servers.length === 1 ? serverName(settings.servers[0] ?? "") : `One of ${listNames(settings.servers.map(serverName))}`}</Fact>
       <SettingsRow label="Its databases start empty"
-        hint={refused ?? (needsApproval(row) ? "Your passkey approves this commit only." : undefined)}
+        hint={refused ?? (needsApproval(row) ? "Approves this commit only." : undefined)}
         commit="none" control={button} />
     </SettingsSection>
   );
@@ -156,7 +156,7 @@ function DeployAgain({ view, row, settings, params }: { view: PreviewsView; row:
   return (
     <SettingsSection id="again" title="New commits">
       <SettingsRow label={<>Latest commit <span className="font-mono">{row.head ? shortCommit(row.head) : ""}</span></>}
-        hint={refused ?? "Your passkey approves this commit only."} commit="none" control={button} />
+        hint={refused ?? "Approves this commit only."} commit="none" control={button} />
     </SettingsSection>
   );
 }

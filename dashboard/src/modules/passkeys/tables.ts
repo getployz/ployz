@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
 import { createdAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
+import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 
 /**
  * A passkey a person added in the browser, under the code they read out on a Server. It is theirs in every Organization
@@ -12,7 +13,7 @@ export const passkey = pgTable("passkey", {
   userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   code: text("code").notNull(),
   credentialId: text("credential_id").notNull(),
-  algorithm: text("algorithm").notNull(),
+  algorithm: text("algorithm").$type<PasskeyKey["algorithm"]>().notNull(),
   publicKey: text("public_key").notNull(),
   account: text("account").notNull(),
   createdAt,

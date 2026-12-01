@@ -93,7 +93,7 @@ class EnrollPublicIp(unittest.TestCase):
             calls.append(args)
             added = cluster.json.dumps(dict(server=dict(machine=dict(id="m1")))).encode()
             return cluster.subprocess.CompletedProcess(args, 0, added, b"")
-        run = dict(cloud=dict(url="http://localhost:3000")) if cloud else {}
+        run = dict(cloud=dict(url="http://localhost:3000"), passkey_choice=["--no-passkeys"]) if cloud else {}
         node = dict(name="machine-1", ssh="root@203.0.113.1:22", address=address, endpoint=cluster.endpoint(address))
         with unittest.mock.patch.object(cluster, "cli", cli):
             cluster.enroll(run, unittest.mock.Mock(evidence="/evidence"), node, Path("/private"))
@@ -111,6 +111,7 @@ class EnrollPublicIp(unittest.TestCase):
     def test_a_cloud_boat_server_sets_its_ipv6_after_enrolling(self):
         calls = self.enroll("2001:41d0:8:829c:100::30", cloud=True)
         self.assertEqual([args[1:3] for args in calls], [["server", "add"], ["server", "set"]])
+        self.assertIn("--no-passkeys", calls[0])
         self.assertEqual(calls[1], ["--json", "server", "set", "m1", "--public-ip", "2001:41d0:8:829c:100::30"])
 
     def test_a_private_address_enrolls_with_no_public_ip_and_sets_none(self):
@@ -318,6 +319,37 @@ class RunState(unittest.TestCase):
         rows = self.reap(self.found(broken, id="t0"), self.found(self.manifest), backend=backend)
         self.assertEqual(rows, {"t0": "failed", "t1": "removed"})
         self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
+
+
+class AwsLaunch(unittest.TestCase):
+    def test_a_spot_quota_spills_the_rest_to_on_demand_without_asking_every_zone(self):
+        aws = sys.modules["aws"] if "aws" in sys.modules else __import__("aws")
+        spot_left, calls, ids = [5], [], iter(range(100))
+
+        def run(argv, **kwargs):
+            if "run-instances" not in argv:
+                found = [dict(InstanceId=item, NetworkInterfaces=[dict(Ipv6Addresses=[dict(Ipv6Address=f"2001:db8::{item[2:]}")])])
+                         for item in argv[argv.index("--instance-ids") + 1:]] if "describe-instances" in argv else []
+                return cluster.subprocess.CompletedProcess(argv, 0, json.dumps(dict(Reservations=[dict(Instances=found)])).encode(), b"")
+            spot, want = "MarketType=spot" in argv, int(argv[argv.index("--count") + 1].split(":")[1])
+            calls.append(("spot" if spot else "on-demand", argv[argv.index("--subnet-id") + 1], want))
+            if spot and want > spot_left[0]:
+                return cluster.subprocess.CompletedProcess(argv, 254, b"", b"(MaxSpotInstanceCountExceeded) Max spot instance count exceeded")
+            spot_left[0] -= want if spot else 0
+            return cluster.subprocess.CompletedProcess(argv, 0, json.dumps(dict(Instances=[
+                dict(InstanceId=f"i-{next(ids)}") for _ in range(want)])).encode(), b"")
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        run_ = dict(id="r", image="ami-1", manifest=str(Path(directory.name) / "cluster.json"),
+                    provider_state=dict(region="eu-north-1", ipv4=False, network=dict(subnets=["a"], v6=["x", "y", "z"], group="g")),
+                    machines=[dict(name=f"machine-{index}", daemon=dict(source="checkout")) for index in range(1, 8)])
+        with unittest.mock.patch.object(aws, "cli", return_value=["aws"]), unittest.mock.patch.object(aws, "bootstrap", return_value="key"):
+            aws.Provider(run_, run, scripts).launch(run_["machines"])
+        self.assertEqual([node["market"] for node in run_["machines"]], ["spot"] * 5 + ["on-demand"] * 2)
+        self.assertEqual(calls, [("spot", "x", 7), ("spot", "x", 3), ("spot", "x", 4), ("spot", "x", 2), ("spot", "x", 2),
+                                 ("spot", "x", 1), ("on-demand", "x", 2)])
+        self.assertTrue(all(node["host"].startswith("2001:db8::") for node in run_["machines"]))
 
 
 if __name__ == "__main__":

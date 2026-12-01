@@ -43,32 +43,27 @@ pub(crate) fn run(
     let key = uuid::Uuid::new_v4().to_string();
     let input = Value::Object(input);
     let ran = crate::yes::answered(leaf, &retry(root, setup), |approval| {
-        runtime
-            .block_on(run_on(
-                &credential,
-                &command.name,
-                input.clone(),
-                Carried {
-                    key: Some(&key),
-                    approval,
-                },
-            ))
-            .0
+        runtime.block_on(run_on(
+            &credential,
+            &command.name,
+            input.clone(),
+            Carried {
+                key: Some(&key),
+                approval,
+            },
+        ))
     })
     .map_err(|failure| refused(failure, command, setup))?;
     print(command, ran.output, ran.message)
 }
 
-/// Post `input` to Cloud's run route for the entry named `name`, with what it
-/// `carried`: a key, so a retry runs it once, and a person's yes once Cloud asked. The
-/// second half is the manifest revision the reply named.
 pub(crate) async fn run_on(
     credential: &cloud::account::Credential,
     name: &str,
     input: Value,
     carried: Carried<'_>,
-) -> (Result<Ran, StoreCallError>, Option<String>) {
-    cloud::account::keyed_reply(
+) -> Result<Ran, StoreCallError> {
+    cloud::account::keyed_answer(
         credential,
         Method::POST,
         &format!("run/{name}"),

@@ -59,6 +59,9 @@ pub enum RowState {
     NotAttempted,
     /// Reporting stopped before this row's outcome was confirmed.
     Unknown,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl RowState {
@@ -155,6 +158,9 @@ pub enum FailedAt {
     Stop,
     Remove,
     Volume,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl FailedAt {
@@ -166,7 +172,8 @@ impl FailedAt {
                 RowState::Pending
                 | RowState::Completed
                 | RowState::NotAttempted
-                | RowState::Unknown,
+                | RowState::Unknown
+                | RowState::Unrecognized,
             )
             | None => None,
         };
@@ -192,7 +199,7 @@ impl FailedAt {
                 Some(Self::Health)
             }
             ExecutionError::Hook { .. } => Some(Self::Hook),
-            ExecutionError::NewerServing { .. } => None,
+            ExecutionError::NewerServing { .. } | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
     }
@@ -312,6 +319,7 @@ impl From<&OperationPhase> for RowPhase {
             OperationPhase::RemovingVolume => Self::RemovingVolume,
             OperationPhase::UpdatingContainer => Self::UpdatingContainer,
             OperationPhase::Compensating => Self::Compensating,
+            OperationPhase::Unrecognized => Self::Unrecognized,
         }
     }
 }
@@ -813,6 +821,11 @@ impl Failure {
                 Vec::new(),
             ),
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
+            ExecutionError::Unrecognized => (
+                "It failed in a way this version of Ployz can't show. Upgrade Ployz to see why"
+                    .to_owned(),
+                Vec::new(),
+            ),
         };
         Self {
             reason,
@@ -934,7 +947,8 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             | OperationPhase::PullingImage
             | OperationPhase::CreatingContainer
             | OperationPhase::StartingContainer
-            | OperationPhase::RemovingVolume => None,
+            | OperationPhase::RemovingVolume
+            | OperationPhase::Unrecognized => None,
             OperationPhase::Compensating => last,
         },
         OperationStatus::Failed { error } => match error {
@@ -956,10 +970,13 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             },
             ExecutionError::DependencyHealth { .. }
             | ExecutionError::NewerServing { .. }
-            | ExecutionError::Cancelled => None,
+            | ExecutionError::Cancelled
+            | ExecutionError::Unrecognized => None,
         },
         OperationStatus::Completed => last,
-        OperationStatus::Pending | OperationStatus::Unexecuted => None,
+        OperationStatus::Pending | OperationStatus::Unexecuted | OperationStatus::Unrecognized => {
+            None
+        }
     }
 }
 
@@ -988,6 +1005,9 @@ fn state(
             OperationStatus::Running { phase, work } => {
                 running = running.or(Some((phase, work.as_ref().and_then(RowWait::of))));
             }
+            OperationStatus::Unrecognized => {
+                running = running.or(Some((&OperationPhase::Unrecognized, None)));
+            }
             OperationStatus::Pending => {
                 pending += 1;
                 unstarted += usize::from(*starts);
@@ -1013,7 +1033,8 @@ fn state(
                 | ExecutionError::DependencyHealth { .. }
                 | ExecutionError::Hook { .. }
                 | ExecutionError::NewerServing { .. }
-                | ExecutionError::Cancelled => None,
+                | ExecutionError::Cancelled
+                | ExecutionError::Unrecognized => None,
             },
             stopped_by: StoppedBy::Nothing,
         };
@@ -1046,7 +1067,8 @@ fn state(
             OperationStatus::Unexecuted => !starts,
             OperationStatus::Pending
             | OperationStatus::Running { .. }
-            | OperationStatus::Failed { .. } => false,
+            | OperationStatus::Failed { .. }
+            | OperationStatus::Unrecognized => false,
         });
     if completed == statuses.len() || switched {
         RowState::Completed

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, BirthError, Births, Held,
-    HeldContainer, Mounts, PlannedVolumes, RuleBasis, RuleDraft, RuleDraftError, RuleTerms,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, BirthError, Births, ChangeSummary,
+    Held, HeldContainer, Mounts, PlannedVolumes, RuleBasis, RuleDraft, RuleDraftError, RuleTerms,
     ServiceVersion, SignerKey, TrustedGrant, TrustedKeys, TrustedPasskey, Unknown, birth,
     canonical::{CanonicalError, Timestamp, to_canonical},
     deploy::{content_addressed, placement_signed},
@@ -408,6 +408,8 @@ pub struct VersionsDraft {
     pub bundle: String,
     pub steps: Vec<VersionStep>,
     pub lines: Vec<String>,
+    /// Each Service's change in words, from the specs `lines` show.
+    pub summaries: Vec<ChangeSummary>,
     /// The lines that use data the person must say yes to, each after its Service. The
     /// passkey's answer is the yes.
     pub confirm: Vec<String>,
@@ -602,6 +604,10 @@ impl VersionsAsked {
                 confirm.push(format!("builder {builder}, not Ployz's own release"));
             }
         }
+        let summaries = approved
+            .iter()
+            .map(|change| change.summary.clone())
+            .collect();
         // Cloud chose each pin, so the person reads the whole signed reference, never a
         // short prefix of it.
         let lines = approved
@@ -618,6 +624,7 @@ impl VersionsAsked {
             bundle,
             steps,
             lines,
+            summaries,
             confirm,
             source,
         }))

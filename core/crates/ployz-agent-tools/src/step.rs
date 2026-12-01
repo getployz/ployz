@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::LineCap;
 use super::machine::Stop;
+use super::published::CommandRun;
 use super::refusal::{Refusal, ToolResult};
 use ployz_store::{Command, DeploymentId, EnvironmentId, Query, VolumeId, VolumeName};
 use ployz_store::{GithubFileQuery, GithubTreeQuery};
@@ -80,6 +81,8 @@ pub enum Ask {
     Store(Query),
     /// A question only Cloud answers.
     Cloud(CloudQuery),
+    /// A published command that changes nothing.
+    Command(CommandRun),
 }
 
 /// The one write a call may make.
@@ -90,6 +93,7 @@ pub enum Write {
     Store(Command),
     /// An operation Cloud runs on Servers.
     Act(Act),
+    Command(CommandRun),
 }
 
 /// A question Cloud answers from GitHub or from its Servers.
@@ -221,6 +225,13 @@ pub enum Subject {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "action", content = "value")]
+pub enum LabelChange {
+    Set(String),
+    Clear,
+}
+
 /// A Server by ID, with the name it had when the call read it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -260,6 +271,14 @@ pub enum Action {
         accepts_services: Option<bool>,
         accepts_ingress: Option<bool>,
         build_concurrency: BuildConcurrencyUpdate,
+        /// Absent keeps the Server's region.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        region: Option<LabelChange>,
+        /// Absent keeps the Server's pool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pool: Option<LabelChange>,
     },
     Clean {
         leftover: Namespace,

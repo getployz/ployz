@@ -11,9 +11,10 @@ use std::time::Duration;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, INSTRUCTIONS, MetricsQuery,
-    MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step, StoreAt, Timestamp,
-    ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example, lint, resume, start,
+    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn, INSTRUCTIONS,
+    LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step,
+    StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example,
+    lint, resume, start,
 };
 use ployz_core::{
     BuildConcurrencyUpdate, DeployOutcome, DeployPreview, MachineLogService, ServiceName,
@@ -78,17 +79,18 @@ fn place(store: StoreAt) -> Place {
 }
 
 /// What one call did on its way to its result.
-struct Run {
+struct CommandRun {
     result: ToolResult,
     reads: u8,
     writes: u8,
     waited_ms: u32,
 }
 
-impl Run {
+impl CommandRun {
     fn ok(self) -> Value {
         match self.result {
             ToolResult::Ok(value) => value,
+            ToolResult::Held(held) => panic!("held: {held:?}"),
             ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
         }
     }
@@ -96,6 +98,15 @@ impl Run {
     fn refused(self) -> Refusal {
         match self.result {
             ToolResult::Refused(refusal) => *refusal,
+            ToolResult::Held(held) => panic!("held: {held:?}"),
+            ToolResult::Ok(value) => panic!("answered: {value}"),
+        }
+    }
+
+    fn held(self) -> Held {
+        match self.result {
+            ToolResult::Held(held) => *held,
+            ToolResult::Refused(refusal) => panic!("refused: {refusal:?}"),
             ToolResult::Ok(value) => panic!("answered: {value}"),
         }
     }
@@ -125,6 +136,7 @@ fn answer(
             .read(who, &query)
             .map(|view| serde_json::to_value(view).unwrap()),
         Ask::Cloud(query) => cloud(Cloud::Ask(query)),
+        Ask::Command(run) => panic!("no published commands here: {run:?}"),
     }
 }
 
@@ -137,7 +149,7 @@ fn drive(
     input: Value,
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
-) -> Run {
+) -> CommandRun {
     drive_as(
         store,
         (&who(), &Trusted::default()),
@@ -158,8 +170,8 @@ fn drive_as(
     input: Value,
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
-) -> Run {
-    let (mut step, mut state) = start(tool, input, &place(at), call_key);
+) -> CommandRun {
+    let (mut step, mut state) = start(tool, input, &place(at), call_key, &[]);
     let (mut reads, mut writes, mut waited_ms) = (0, 0, 0);
     let result = loop {
         let answers = match step {
@@ -184,6 +196,7 @@ fn drive_as(
                             .map(|written| serde_json::to_value(written).unwrap()),
                     ],
                     Write::Act(act) => vec![cloud(Cloud::Act(act))],
+                    Write::Command(run) => panic!("no published commands here: {run:?}"),
                 }
             }
             Step::Done { result } => break result,
@@ -199,7 +212,7 @@ fn drive_as(
         waited_ms <= WAIT_CAP_SECONDS * 1_000,
         "{tool} waited {waited_ms} ms"
     );
-    Run {
+    CommandRun {
         result,
         reads,
         writes,
@@ -209,7 +222,7 @@ fn drive_as(
 
 /// Drive `tool` against the Store alone; a refusal retries the same tool, unless
 /// the call sent a secret's value.
-fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> Run {
+fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> CommandRun {
     let run = drive(
         store,
         in_org(),
@@ -232,7 +245,7 @@ fn call(store: &ConfigStore, tool: &str, input: Value, call_key: &str) -> Run {
 
 #[test]
 fn the_store_and_cloud_decide_who_asks_a_human() {
-    let gated = catalog()
+    let gated = catalog(&[])
         .into_iter()
         .filter(|def| def.gate != Gate::Never)
         .map(|def| (def.name, def.gate))
@@ -240,30 +253,30 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
     assert_eq!(
         gated,
         BTreeMap::from([
-            ("deploy", Gate::Store),
-            ("deployment_retry", Gate::Store),
-            ("environment_protect", Gate::Cloud),
-            ("environment_remove", Gate::Store),
-            ("project_remove", Gate::Store),
-            ("server_clean", Gate::Cloud),
-            ("server_drain", Gate::Cloud),
-            ("server_forget", Gate::Cloud),
-            ("server_remove", Gate::Cloud),
-            ("server_set", Gate::Cloud),
-            ("service_restart", Gate::Cloud),
-            ("service_stop", Gate::Cloud),
-            ("volume_mirror", Gate::Cloud),
-            ("volume_mirror_remove", Gate::Cloud),
-            ("volume_move", Gate::Cloud),
-            ("volume_release", Gate::Cloud),
-            ("volume_restore", Gate::Cloud),
+            ("deploy".to_owned(), Gate::Store),
+            ("deployment_retry".to_owned(), Gate::Store),
+            ("environment_protect".to_owned(), Gate::Cloud),
+            ("environment_remove".to_owned(), Gate::Store),
+            ("project_remove".to_owned(), Gate::Store),
+            ("server_clean".to_owned(), Gate::Cloud),
+            ("server_drain".to_owned(), Gate::Cloud),
+            ("server_forget".to_owned(), Gate::Cloud),
+            ("server_remove".to_owned(), Gate::Cloud),
+            ("server_set".to_owned(), Gate::Cloud),
+            ("service_restart".to_owned(), Gate::Cloud),
+            ("service_stop".to_owned(), Gate::Cloud),
+            ("volume_mirror".to_owned(), Gate::Cloud),
+            ("volume_mirror_remove".to_owned(), Gate::Cloud),
+            ("volume_move".to_owned(), Gate::Cloud),
+            ("volume_release".to_owned(), Gate::Cloud),
+            ("volume_restore".to_owned(), Gate::Cloud),
         ])
     );
 }
 
 #[test]
 fn every_input_schema_is_portable() {
-    for def in catalog() {
+    for def in catalog(&[]) {
         assert_eq!(
             lint(&def.input_schema),
             Vec::<String>::new(),
@@ -275,8 +288,9 @@ fn every_input_schema_is_portable() {
 
 #[test]
 fn no_tool_text_names_the_cli() {
-    let text = serde_json::to_string(&json!({ "instructions": INSTRUCTIONS, "tools": catalog() }))
-        .unwrap();
+    let text =
+        serde_json::to_string(&json!({ "instructions": INSTRUCTIONS, "tools": catalog(&[]) }))
+            .unwrap();
     for marker in ["ployz ", "--"] {
         assert!(!text.contains(marker), "the catalog says {marker:?}");
     }
@@ -284,9 +298,9 @@ fn no_tool_text_names_the_cli() {
 
 #[test]
 fn every_example_decodes() {
-    for def in catalog() {
-        let input = example(def.name).unwrap();
-        let (step, _) = start(def.name, input, &place(in_org()), "call-1");
+    for def in catalog(&[]) {
+        let input = example(&def.name).unwrap();
+        let (step, _) = start(&def.name, input, &place(in_org()), "call-1", &[]);
         if let Step::Done {
             result: ToolResult::Refused(refusal),
         } = step
@@ -309,6 +323,7 @@ fn a_local_store_cannot_answer_for_github() {
         json!({ "repository": "acme/api" }),
         &place(StoreAt::Local),
         "call-1",
+        &[],
     );
     let Step::Done {
         result: ToolResult::Refused(refusal),
@@ -338,7 +353,10 @@ fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
 
 #[test]
 fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
-    let refusal = drive(
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
         &shop(),
         in_org(),
         "github_connect",
@@ -346,7 +364,13 @@ fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
         "call-1",
         &mut unclaimed,
     )
-    .refused();
+    .held();
+    assert_eq!(
+        on,
+        HeldOn::Claim {
+            url: "https://ployz.app/claim/abc".into()
+        }
+    );
     assert_eq!(refusal.code.as_str(), "claim_required");
     assert_eq!(
         refusal.fix(),
@@ -593,7 +617,7 @@ fn an_unknown_tool_names_the_closest() {
     let refusal = call(&shop(), "deploi", json!({}), "call-1").refused();
     assert_eq!(refusal.code, RpcErrorCode::NotFound);
     assert_eq!(refusal.did_you_mean.as_deref(), Some("deploy"));
-    assert_eq!(refusal.valid.len(), catalog().len());
+    assert_eq!(refusal.valid.len(), catalog(&[]).len());
 }
 
 #[test]
@@ -1225,7 +1249,7 @@ fn project_create_makes_a_project_once_per_key() {
 }
 
 /// `project_create` against a Cluster whose Servers pin no region.
-fn create_project(store: &ConfigStore, input: Value, call_key: &str) -> Run {
+fn create_project(store: &ConfigStore, input: Value, call_key: &str) -> CommandRun {
     drive(
         store,
         in_org(),
@@ -1734,6 +1758,79 @@ fn a_lost_reply_retries_with_the_key_that_names_the_same_attempt() {
 }
 
 #[test]
+fn an_act_cloud_holds_for_a_person_waits_on_its_proposal_and_is_never_retried() {
+    let store = shop();
+    let mut acts = 0;
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(_) => {
+            acts += 1;
+            Err(rpc_error(
+                "conflict",
+                json!({ "proposal_id": "p-1", "status": "presented", "url": "https://ployz.dev/cloud/acme/approve/p-1" }),
+            ))
+        }
+    };
+
+    let Held {
+        on,
+        fallback: refusal,
+    } = drive(
+        &store,
+        in_org(),
+        "server_drain",
+        json!({ "server": "web-2" }),
+        "act-1",
+        &mut cloud,
+    )
+    .held();
+
+    assert_eq!(
+        on,
+        HeldOn::Proposal {
+            proposal_id: "p-1".into(),
+            url: "https://ployz.dev/cloud/acme/approve/p-1".into()
+        }
+    );
+    assert_eq!(acts, 1);
+    assert_eq!(refusal.writes, Writes::None);
+    let shown = json!(refusal);
+    assert!(shown.get("retry").is_none(), "{shown}");
+    assert_eq!(shown["details"]["proposal_id"], "p-1");
+    assert_eq!(
+        shown["details"]["url"],
+        "https://ployz.dev/cloud/acme/approve/p-1"
+    );
+}
+
+#[test]
+fn an_act_whose_proposal_was_already_decided_is_not_held() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(_) => Err(rpc_error(
+            "conflict",
+            json!({ "proposal_id": "p-1", "status": "approved", "url": "https://ployz.dev/cloud/acme/approve/p-1" }),
+        )),
+    };
+
+    let refusal = drive(
+        &store,
+        in_org(),
+        "server_drain",
+        json!({ "server": "web-2" }),
+        "act-1",
+        &mut cloud,
+    )
+    .refused();
+
+    assert_eq!(refusal.details["status"], "approved");
+    assert!(json!(refusal).get("retry").is_none(), "{refusal:?}");
+}
+
+#[test]
 fn a_server_that_does_not_answer_is_forgotten_without_a_reset() {
     let store = shop();
     let mut acted = Vec::new();
@@ -1882,7 +1979,7 @@ fn server_set_sends_only_the_values_it_was_given() {
         &store,
         in_org(),
         "server_set",
-        json!({ "server": "db-1", "accepts_ingress": false, "build_concurrency": "auto" }),
+        json!({ "server": "db-1", "accepts_ingress": false, "build_concurrency": "auto", "region": "", "pool": "Boat" }),
         "set-1",
         &mut cloud,
     )
@@ -1896,12 +1993,15 @@ fn server_set_sends_only_the_values_it_was_given() {
             accepts_services: None,
             accepts_ingress: Some(false),
             build_concurrency: BuildConcurrencyUpdate::Automatic,
+            region: Some(LabelChange::Clear),
+            pool: Some(LabelChange::Set(pool)),
         },
     ] = acted.as_slice()
     else {
         panic!("set acts once, with the given values: {acted:?}");
     };
     assert_eq!(server.name.as_str(), "db-1");
+    assert_eq!(pool, "boat");
 }
 
 #[test]
@@ -2034,6 +2134,14 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
             json!({ "server": "db-1", "build_concurrency": "300" }),
             Some("build_concurrency"),
         ),
+        (
+            json!({ "server": "db-1", "region": "f s n" }),
+            Some("region"),
+        ),
+        (
+            json!({ "server": "db-1", "pool": " boat\u{7}" }),
+            Some("pool"),
+        ),
     ] {
         let refusal = drive(&store, in_org(), "server_set", input, "set-1", &mut cloud).refused();
         assert_eq!(refusal.code.as_str(), "invalid_argument");
@@ -2054,7 +2162,9 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
             "accepts_builds",
             "accepts_services",
             "accepts_ingress",
-            "build_concurrency"
+            "build_concurrency",
+            "region",
+            "pool"
         ]
     );
 }
@@ -2759,6 +2869,7 @@ fn a_removal_whose_read_after_the_write_fails_says_the_write_committed() {
             json!({ "service": "web" }),
             &place(in_org()),
             "remove",
+            &[],
         );
         let mut wrote = false;
         let result = loop {
@@ -2821,6 +2932,7 @@ fn a_removal_resumed_with_the_wrong_number_of_answers_after_its_write_says_it_co
             json!({ "service": "web" }),
             &place(in_org()),
             "remove",
+            &[],
         );
         let mut wrote = false;
         let result = loop {
@@ -2865,6 +2977,7 @@ fn a_removal_resumed_with_the_wrong_number_of_answers_after_its_write_says_it_co
         json!({ "service": "web" }),
         &place(in_org()),
         "remove",
+        &[],
     );
     assert!(matches!(step, Step::Read { .. }));
     let (step, _) = resume(state, Vec::new());
@@ -3104,6 +3217,7 @@ fn a_keyed_retry_that_lands_between_its_replays_reads_is_the_replay() {
         retry.clone(),
         &place(in_org()),
         "retry-2",
+        &[],
     );
     let Step::Read { asks } = step else {
         panic!("reads first")
@@ -3773,7 +3887,7 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
         "{no_server:?}"
     );
 
-    let (mut step, mut state) = start("service_update", input, &place(in_org()), "secret-1");
+    let (mut step, mut state) = start("service_update", input, &place(in_org()), "secret-1", &[]);
     let mut seen = vec![serde_json::to_string(&state).unwrap()];
     let result = loop {
         seen.push(serde_json::to_string(&step).unwrap());
@@ -4258,6 +4372,7 @@ fn absence_explained(result: &ToolResult) -> Option<String> {
         ToolResult::Refused(refusal) => (refusal.code == RpcErrorCode::NotFound
             && !refusal.message.is_empty())
         .then(|| refusal.message.clone()),
+        ToolResult::Held(_) => None,
         ToolResult::Ok(value) => {
             let note = value["note"].as_str().filter(|note| !note.is_empty());
             let notes = value["notes"].as_array().and_then(|notes| notes.first());
@@ -4272,14 +4387,14 @@ fn absence_explained(result: &ToolResult) -> Option<String> {
 #[test]
 fn every_read_tool_explains_what_it_cannot_find() {
     let probes = missing_targets();
-    let read_tools = catalog()
+    let read_tools = catalog(&[])
         .into_iter()
         .filter(|tool| tool.read_only)
         .map(|tool| tool.name)
         .collect::<Vec<_>>();
     for tool in &read_tools {
         let probed = probes.iter().any(|(name, _)| name == tool);
-        let exempt = NO_MISSING_TARGET.contains(tool);
+        let exempt = NO_MISSING_TARGET.contains(&tool.as_str());
         assert!(
             probed != exempt,
             "{tool} needs exactly one of a missing_targets row or a NO_MISSING_TARGET entry"
@@ -4290,7 +4405,10 @@ fn every_read_tool_explains_what_it_cannot_find() {
         .map(|(name, _)| *name)
         .chain(NO_MISSING_TARGET.iter().copied())
     {
-        assert!(read_tools.contains(&name), "{name} is not a read tool");
+        assert!(
+            read_tools.iter().any(|tool| tool == name),
+            "{name} is not a read tool"
+        );
     }
 
     let (store, _) = deploying();

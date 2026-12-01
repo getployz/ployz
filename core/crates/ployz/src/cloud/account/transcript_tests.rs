@@ -10,6 +10,7 @@ use reqwest::Method;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
+use super::calls::keyed_reply;
 use super::*;
 use crate::cloud::http::revision_seen;
 use crate::cloud::login::{CredentialStore, LoginError, Secret};

@@ -103,7 +103,7 @@ ployz login
 
 It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
 same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
-**Approve with passkey**. Your passkey approves this computer on every server that doesn't trust
+**Approve**. Your passkey approves this computer on every server that doesn't trust
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
@@ -231,10 +231,26 @@ asks for a fingerprint, face or security key. That files the passkey with Ployz 
 approves nothing by itself: a passkey counts on a server only once that server trusts it, and
 **Account** shows which servers do.
 
+To approve a passkey on every server at once, run this on a computer whose device your servers
+trust, with the passkey's code from **Account**:
+
+```sh
+ployz device approve 3dcgu-crdnx-p3w7d-xa5re
+```
+
+It says what the passkey can do and asks first; `--yes` answers for you. Your device signs one
+approval, and each server checks it before it trusts the passkey. **Account** shows this command
+beside a passkey your servers don't trust yet, with the device of yours to run it on, and a
+signed-in `ployz` on a trusted device names such a passkey once, after a command.
+
 A server you add trusts the passkeys of the server that admits it; see
-[Approve a join](add-a-server.md#approve-a-join). While your servers trust no passkey of yours,
-the dashboard shows no install line when you add a server. It shows the command that makes a
-server trust your passkey instead. Run it as root on the server:
+[Approve a join](add-a-server.md#approve-a-join). When you start a cluster with
+`ployz server add USER@HOST`, it asks whether the new cluster trusts your passkeys too; see
+[Your first server's first key](add-a-server.md#your-first-servers-first-key).
+
+While your servers trust no passkey of yours and no device of yours can approve one, the
+dashboard shows no install line when you add a server. It shows the command that makes a server
+trust your passkey instead. Run it as root on the server:
 
 ```sh
 sudo ployz key add pk1_…
@@ -660,6 +676,11 @@ ployz server set web-1 --label-add region=fsn
 ```
 
 `ployz server ls` shows each server's region in its **REGION** column, `-` for a server with none.
+
+To keep a server for the services that ask for it, put it in a pool with
+`ployz server set web-1 --pool boat`, and `--pool ''` takes it out. Only replica rows that name the
+pool place replicas there (see [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers)),
+and the list shows it in its **POOL** column.
 
 Cloud can't set or clear a label other than `region`, and the
 [Ployz agent](../account/agent-sidebar.md) can't set a region yet.

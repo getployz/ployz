@@ -219,7 +219,7 @@ impl RecordOwner {
         reply.blocking_recv().map_err(|_| RecordOwnerStopped)
     }
 
-    fn enqueue<R>(
+    pub(crate) fn enqueue<R>(
         &self,
         mutation: impl FnOnce(&mut LocalMachineStore) -> R + Send + 'static,
     ) -> Result<oneshot::Receiver<R>, RecordOwnerStopped>

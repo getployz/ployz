@@ -107,13 +107,64 @@ pub const fn default_replicas() -> Replicas {
 }
 
 /// How many replicas a Service runs. A count runs in the Environment's region, or on
-/// any Server when it has none. Counts by region run in those regions instead.
-/// A count is written as a bare number, so documents from before regions hash the same.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+/// any Server when it has none. Counts by region run in those regions instead, and rows
+/// each on the Servers they match.
+///
+/// Read by the JSON type of the value, so each form refuses in its own words, a row's
+/// prefixed with its index.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(untagged)]
 pub enum Replicas {
     Count(u8),
     PerRegion(RegionReplicas),
+    Rows(ReplicaRows),
+}
+
+impl<'de> Deserialize<'de> for Replicas {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{self, Error as _};
+
+        struct Form;
+        impl<'de> de::Visitor<'de> for Form {
+            type Value = Replicas;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a count, a count for each region, or a list of rows")
+            }
+
+            fn visit_u64<E: de::Error>(self, count: u64) -> Result<Replicas, E> {
+                u8::try_from(count)
+                    .map(Replicas::Count)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Unsigned(count), &self))
+            }
+
+            fn visit_i64<E: de::Error>(self, count: i64) -> Result<Replicas, E> {
+                u64::try_from(count)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Signed(count), &self))
+                    .and_then(|count| self.visit_u64(count))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Replicas, A::Error> {
+                RegionReplicas::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(Replicas::PerRegion)
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Replicas, A::Error> {
+                let mut rows = Vec::new();
+                while let Some(row) = seq.next_element::<serde_json::Value>()? {
+                    let row = ReplicaRow::deserialize(row).map_err(|error| {
+                        A::Error::custom(format_args!("replicas[{}]: {error}", rows.len()))
+                    })?;
+                    rows.push(row);
+                }
+                ReplicaRows::new(rows)
+                    .map(Replicas::Rows)
+                    .map_err(A::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_any(Form)
+    }
 }
 
 impl Replicas {
@@ -125,27 +176,41 @@ impl Replicas {
             Self::PerRegion(regions) => {
                 regions.0.values().map(|count| u32::from(count.get())).sum()
             }
+            Self::Rows(rows) => rows.0.iter().map(|row| u32::from(row.count.get())).sum(),
         }
     }
 
     #[must_use]
     pub fn per_region(&self) -> Option<&BTreeMap<Region, NonZeroU8>> {
         match self {
-            Self::Count(_) => None,
+            Self::Count(_) | Self::Rows(_) => None,
             Self::PerRegion(regions) => Some(&regions.0),
         }
     }
 
-    /// The regions its counts are by. Empty for one count.
+    /// The regions its counts or rows name. Empty for one count, and a row that names
+    /// none runs in the Environment's region.
     pub fn regions(&self) -> impl Iterator<Item = &Region> {
-        self.per_region().into_iter().flat_map(BTreeMap::keys)
+        let rows = match self {
+            Self::Rows(rows) => rows.0.as_slice(),
+            Self::Count(_) | Self::PerRegion(_) => &[],
+        };
+        self.per_region()
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .chain(rows.iter().filter_map(|row| row.region.as_ref()))
     }
 
-    /// `count` replicas where one count goes: when the counts are by region, in the
-    /// region with the most, the first by name of several, so a PR Environment's one
-    /// replica runs where most of the Service does.
     #[must_use]
-    pub fn only(&self, count: NonZeroU8) -> Self {
+    pub fn rows(&self) -> Option<&[ReplicaRow]> {
+        match self {
+            Self::Rows(rows) => Some(&rows.0),
+            Self::Count(_) | Self::PerRegion(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn in_first_largest_share(&self, count: NonZeroU8) -> Self {
         match self {
             Self::Count(_) => Self::Count(count.get()),
             Self::PerRegion(regions) => Self::PerRegion(RegionReplicas(
@@ -157,7 +222,143 @@ impl Replicas {
                     .into_iter()
                     .collect(),
             )),
+            Self::Rows(rows) => Self::Rows(ReplicaRows(
+                rows.0
+                    .iter()
+                    .rev()
+                    .max_by_key(|row| row.count)
+                    .map(|row| ReplicaRow {
+                        count,
+                        ..row.clone()
+                    })
+                    .into_iter()
+                    .collect(),
+            )),
         }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplicaRow {
+    /// The Servers' `region` label. None is the Environment's region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub region: Option<Region>,
+    /// The Servers' `pool` label. None runs only on Servers in no pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pool: Option<crate::Pool>,
+    /// Labels each Server carries with these values, compared without case.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, String>>")]
+    pub labels: BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>,
+    /// Labels no Server of the row carries.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub without: std::collections::BTreeSet<crate::MachineLabelKey>,
+    #[serde(deserialize_with = "row_count")]
+    #[ts(type = "number")]
+    pub count: NonZeroU8,
+}
+
+impl ReplicaRow {
+    fn place(
+        &self,
+    ) -> (
+        Option<&Region>,
+        Option<&crate::Pool>,
+        &BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>,
+        &std::collections::BTreeSet<crate::MachineLabelKey>,
+    ) {
+        (
+            self.region.as_ref(),
+            self.pool.as_ref(),
+            &self.labels,
+            &self.without,
+        )
+    }
+}
+
+fn row_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NonZeroU8, D::Error> {
+    use serde::de::Error as _;
+    let count = u64::deserialize(deserializer)
+        .map_err(|_| D::Error::custom("`count` is the replicas this row runs: 1 or more"))?;
+    u8::try_from(count)
+        .ok()
+        .and_then(NonZeroU8::new)
+        .ok_or_else(|| D::Error::custom("`count` is the replicas this row runs: 1 or more"))
+}
+
+/// A Service's replicas as rows, in the order they were written. Never empty, no two rows
+/// with the same where, and label values lowercase.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(transparent)]
+pub struct ReplicaRows(Vec<ReplicaRow>);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReplicaRowsError {
+    #[error("replicas: a list of rows names at least one row, such as [{{\"count\": 2}}]")]
+    Empty,
+    #[error(
+        "replicas[{row}]: `{key}` can't be a key of `labels` or `without`; use the `{key}` field"
+    )]
+    Reserved { row: usize, key: &'static str },
+    #[error("replicas[{row}]: `{key}` is in both `labels` and `without`; keep it in one")]
+    Both {
+        row: usize,
+        key: crate::MachineLabelKey,
+    },
+    #[error(
+        "replicas[{row}]: runs on the same Servers as replicas[{first}]; add its `count` to that row"
+    )]
+    Repeated { row: usize, first: usize },
+}
+
+impl ReplicaRows {
+    /// # Errors
+    /// Refuses no rows, `region` or `pool` as a label key, one key both required and
+    /// refused, and two rows with the same where.
+    pub fn new(rows: impl IntoIterator<Item = ReplicaRow>) -> Result<Self, ReplicaRowsError> {
+        let mut checked = Vec::<ReplicaRow>::new();
+        for (index, mut row) in rows.into_iter().enumerate() {
+            for key in [Region::LABEL, crate::Pool::LABEL] {
+                if row.labels.contains_key(key) || row.without.contains(key) {
+                    return Err(ReplicaRowsError::Reserved { row: index, key });
+                }
+            }
+            if let Some(key) = row.labels.keys().find(|key| row.without.contains(*key)) {
+                return Err(ReplicaRowsError::Both {
+                    row: index,
+                    key: key.clone(),
+                });
+            }
+            row.labels = std::mem::take(&mut row.labels)
+                .into_iter()
+                .map(|(key, value)| {
+                    let lower =
+                        crate::MachineLabelValue::parse(value.as_str().to_ascii_lowercase())
+                            .expect("a label value stays one in lowercase");
+                    (key, lower)
+                })
+                .collect();
+            if let Some(first) = checked
+                .iter()
+                .position(|other| other.place() == row.place())
+            {
+                return Err(ReplicaRowsError::Repeated { row: index, first });
+            }
+            checked.push(row);
+        }
+        if checked.is_empty() {
+            return Err(ReplicaRowsError::Empty);
+        }
+        Ok(Self(checked))
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[ReplicaRow] {
+        &self.0
     }
 }
 
@@ -635,14 +836,100 @@ mod tests {
     }
 
     #[test]
+    fn replicas_as_rows_round_trip_and_lower_to_rows_and_region_sums() {
+        let written = r#"[{"region":"eu","pool":"boat","count":3},{"region":"eu","labels":{"disk":"NVMe"},"without":["spot"],"count":2},{"count":1}]"#;
+        let rows: Replicas = serde_json::from_str(written).unwrap();
+        assert_eq!(
+            json!(rows).to_string(),
+            r#"[{"count":3,"pool":"boat","region":"eu"},{"count":2,"labels":{"disk":"nvme"},"region":"eu","without":["spot"]},{"count":1}]"#
+        );
+        assert_eq!(rows.total(), 6);
+        let (placement, regions, lowered) =
+            crate::config::lower_placement(&rows, &Region::parse("fsn").unwrap());
+        assert!(placement.constraints.is_empty());
+        assert_eq!(json!(regions), json!({"eu": 5, "fsn": 1}));
+        assert_eq!(
+            lowered.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["eu · pool boat", "eu · disk=nvme · without spot", "fsn"]
+        );
+    }
+
+    #[test]
+    fn a_refused_row_names_its_index_and_the_field() {
+        let refusal = |rows: Value| {
+            serde_json::from_value::<Replicas>(rows)
+                .unwrap_err()
+                .to_string()
+        };
+        for (rows, says) in [
+            (
+                json!([{"count": 1}, {"regoin": "eu", "count": 1}]),
+                "replicas[1]: unknown field `regoin`, expected one of `region`, `pool`, `labels`, `without`, `count`",
+            ),
+            (json!([]), "replicas: a list of rows names at least one row"),
+            (
+                json!([{"region": "eu", "count": 0}]),
+                "replicas[0]: `count` is the replicas this row runs: 1 or more",
+            ),
+            (
+                json!([{"region": "eu"}]),
+                "replicas[0]: missing field `count`",
+            ),
+            (
+                json!([{"labels": {"region": "eu"}, "count": 1}]),
+                "replicas[0]: `region` can't be a key of `labels` or `without`; use the `region` field",
+            ),
+            (
+                json!([{"count": 1}, {"without": ["pool"], "count": 1}]),
+                "replicas[1]: `pool` can't be a key of `labels` or `without`; use the `pool` field",
+            ),
+            (
+                json!([{"labels": {"disk": "nvme"}, "without": ["disk"], "count": 1}]),
+                "replicas[0]: `disk` is in both `labels` and `without`",
+            ),
+            (
+                json!([{"labels": {"disk": "nvme"}, "count": 1}, {"labels": {"disk": "NVME"}, "count": 2}]),
+                "replicas[1]: runs on the same Servers as replicas[0]",
+            ),
+            (
+                json!([{"labels": {"bad key": "x"}, "count": 1}]),
+                "replicas[0]: invalid Machine Label key",
+            ),
+        ] {
+            let refused = refusal(rows.clone());
+            assert!(refused.starts_with(says), "{rows}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_refused_row_set_through_a_setting_keeps_its_own_words() {
+        let refused = crate::config::parse_service_setting(
+            json!({"field": "replicas", "value": [{"count": 1, "pool": "boat", "regoin": "eu"}]}),
+        )
+        .unwrap_err();
+        assert_eq!(refused.path, "replicas");
+        assert!(
+            refused
+                .message
+                .starts_with("replicas[0]: unknown field `regoin`"),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
     fn one_replica_of_counts_by_region_runs_in_the_region_with_the_most() {
         let one = |counts: &str| {
             let counts: Replicas = serde_json::from_str(counts).unwrap();
-            json!(counts.only(NonZeroU8::MIN)).to_string()
+            json!(counts.in_first_largest_share(NonZeroU8::MIN)).to_string()
         };
         assert_eq!(one(r#"{"fsn":1,"syd":3}"#), r#"{"syd":1}"#);
         assert_eq!(one(r#"{"lhr":2,"fsn":2,"syd":1}"#), r#"{"fsn":1}"#);
         assert_eq!(one("4"), "1");
+        assert_eq!(
+            one(r#"[{"pool":"a","count":1},{"pool":"b","count":3},{"pool":"c","count":3}]"#),
+            r#"[{"count":1,"pool":"b"}]"#
+        );
     }
 
     #[test]

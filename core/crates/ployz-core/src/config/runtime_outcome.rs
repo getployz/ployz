@@ -37,6 +37,9 @@ pub enum RuntimeFailureKind {
     NewerServing,
     /// Another runner took over the environment.
     Interrupted,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Public counts contain no operation inputs or provider error messages.
@@ -197,6 +200,7 @@ pub fn project_runtime_outcome(
                 ExecutionError::Hook { .. } => RuntimeFailureKind::Hook,
                 ExecutionError::NewerServing { .. } => RuntimeFailureKind::NewerServing,
                 ExecutionError::Cancelled => RuntimeFailureKind::Cancelled,
+                ExecutionError::Unrecognized => RuntimeFailureKind::Unrecognized,
             };
             let summary = RuntimeOutcomeSummary::Failed {
                 completed: completed.len(),

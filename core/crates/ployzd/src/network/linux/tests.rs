@@ -270,7 +270,7 @@ fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
                 snapshot_peers(&observer.id, &snapshot, &bootstrap, joining, true).unwrap();
             let mut previous = Vec::new();
             seed_retained_selections(&planned, &mut previous, &installed, now);
-            let (mut planned, _) = attach_peer_selections(planned, previous, &saved, now);
+            let mut planned = attach_peer_selections(planned, previous, &saved, now);
             let peer = planned.first_mut().unwrap();
             assert_eq!(peer.selected(), Some(selected));
             assert_eq!(peer.selection.status(now, Some(now)), PeerStatus::Up);
@@ -299,6 +299,237 @@ fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
     }
 }
 
+struct RecordWrites(std::os::fd::OwnedFd);
+
+impl RecordWrites {
+    fn watch(data_dir: &std::path::Path) -> Self {
+        use rustix::fs::inotify;
+        let fd =
+            inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+        inotify::add_watch(&fd, data_dir, inotify::WatchFlags::MOVED_TO).unwrap();
+        Self(fd)
+    }
+
+    fn take(&self) -> usize {
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = rustix::fs::inotify::Reader::new(&self.0, &mut buf);
+        let mut writes = 0;
+        loop {
+            match events.next() {
+                Ok(event) => {
+                    writes += usize::from(
+                        event
+                            .file_name()
+                            .is_some_and(|name| name.to_bytes() == b"machine.json"),
+                    );
+                }
+                Err(rustix::io::Errno::AGAIN) => return writes,
+                Err(error) => panic!("reading record writes: {error}"),
+            }
+        }
+    }
+}
+
+struct Memory {
+    _dir: tempfile::TempDir,
+    data_dir: std::path::PathBuf,
+    local: crate::machine::RecordOwner,
+    memory: crate::network::endpoint_memory::EndpointMemory,
+    writes: RecordWrites,
+}
+
+impl Memory {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_owned();
+        let local = crate::machine::RecordOwner::spawn(
+            crate::machine::LocalMachineStore::open(&data_dir).unwrap(),
+        )
+        .unwrap();
+        Self {
+            memory: crate::network::endpoint_memory::EndpointMemory::new(local.clone()),
+            writes: RecordWrites::watch(&data_dir),
+            _dir: dir,
+            data_dir,
+            local,
+        }
+    }
+
+    async fn settled_writes(&self) -> usize {
+        self.local.mutate(|_| ()).await.unwrap();
+        self.writes.take()
+    }
+
+    fn on_disk(&self, peer: MachineId) -> Option<SelectedEndpoint> {
+        let stored: crate::machine::LocalMachineRecord =
+            serde_json::from_slice(&std::fs::read(self.data_dir.join("machine.json")).unwrap())
+                .unwrap();
+        stored.selected_endpoints.get(&peer).copied()
+    }
+
+    fn stall(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (wrote, written) = std::sync::mpsc::channel::<()>();
+        let elsewhere = (MachineId::random(), endpoint_at(1));
+        drop(
+            self.local
+                .enqueue(move |store| {
+                    store.persist_selected_endpoints([elsewhere]).unwrap();
+                    wrote.send(()).unwrap();
+                    let _ = released.recv();
+                })
+                .unwrap(),
+        );
+        written.recv().unwrap();
+        release
+    }
+}
+
+fn endpoint_at(seed: u8) -> SelectedEndpoint {
+    SelectedEndpoint(SocketAddr::from(([198, 51, 100, seed], WIREGUARD_PORT)))
+}
+
+fn device_holding(peers: &[MeshPeer]) -> HashMap<Key, Peer> {
+    peers
+        .iter()
+        .map(|peer| {
+            let installed = wireguard_peer(peer, peer.selected());
+            (installed.public_key.clone(), installed)
+        })
+        .collect()
+}
+
+#[test]
+fn join_snapshots_and_a_restart_before_any_handshake_keep_no_endpoint() {
+    let observer = machine(100, WireGuardPublicKey([100; 32]));
+    let joined = (1..=20)
+        .map(|seed| machine(seed, WireGuardPublicKey([seed; 32])))
+        .collect::<Vec<_>>();
+    let persisted = std::collections::BTreeMap::new();
+    let now = SystemTime::UNIX_EPOCH;
+
+    let (first, roamed) = rebuild_selections(
+        peers_for(&observer.id, joined.get(..10).unwrap()),
+        Vec::new(),
+        &HashMap::new(),
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    let (second, roamed) = rebuild_selections(
+        peers_for(&observer.id, &joined),
+        first.clone(),
+        &device_holding(&first),
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    assert!(second.iter().all(|peer| peer.selected().is_some()));
+
+    let (restarted, roamed) = rebuild_selections(
+        peers_for(&observer.id, &joined),
+        Vec::new(),
+        &device_holding(&second),
+        &persisted,
+        now,
+    );
+    assert!(roamed.is_empty());
+    assert_eq!(
+        restarted.iter().map(MeshPeer::selected).collect::<Vec<_>>(),
+        second.iter().map(MeshPeer::selected).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_restart_keeps_an_endpoint_the_device_roamed_to_and_handshook_on() {
+    let observer = machine(100, WireGuardPublicKey([100; 32]));
+    let peer = machine(1, WireGuardPublicKey([1; 32]));
+    let mut roamed = installed_peer(1);
+    roamed.endpoint = Some(endpoint_at(9).0);
+    roamed.last_handshake = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1000));
+
+    let (_, kept) = rebuild_selections(
+        peers_for(&observer.id, std::slice::from_ref(&peer)),
+        Vec::new(),
+        &HashMap::from([(roamed.public_key.clone(), roamed)]),
+        &std::collections::BTreeMap::new(),
+        SystemTime::UNIX_EPOCH,
+    );
+
+    assert_eq!(kept, vec![(peer.id, endpoint_at(9))]);
+}
+
+#[tokio::test]
+async fn a_rotation_writes_once() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+
+    memory.memory.remember(peer, endpoint_at(2));
+
+    assert_eq!(memory.settled_writes().await, 1);
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+}
+
+#[tokio::test]
+async fn picks_during_a_stalled_write_wait_and_end_in_one_write_carrying_the_last() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    let release = memory.stall();
+    assert_eq!(memory.writes.take(), 1);
+
+    for seed in 2..12 {
+        memory.memory.remember(peer, endpoint_at(seed));
+    }
+    assert_eq!(memory.on_disk(peer), None);
+    drop(release);
+
+    assert_eq!(memory.settled_writes().await, 1);
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(11)));
+}
+
+#[tokio::test]
+async fn an_unchanged_pick_writes_nothing() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    memory.memory.commit(peer, endpoint_at(2)).await.unwrap();
+    memory.writes.take();
+
+    memory.memory.remember(peer, endpoint_at(2));
+
+    assert_eq!(memory.settled_writes().await, 0);
+}
+
+#[tokio::test]
+async fn an_operator_choice_is_on_disk_once_commit_returns_and_beats_an_older_pick() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    let release = memory.stall();
+    memory.memory.remember(peer, endpoint_at(3));
+
+    let (committed, ()) = tokio::join!(memory.memory.commit(peer, endpoint_at(2)), async {
+        drop(release)
+    });
+    committed.unwrap();
+
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+    memory.settled_writes().await;
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+}
+
+#[tokio::test]
+async fn an_operator_choice_the_record_cannot_take_is_an_error() {
+    let memory = Memory::new();
+    memory.local.close().await.unwrap();
+
+    assert!(
+        memory
+            .memory
+            .commit(MachineId::random(), endpoint_at(2))
+            .await
+            .is_err()
+    );
+}
+
 #[test]
 fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
     let now = SystemTime::UNIX_EPOCH;
@@ -316,7 +547,7 @@ fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
     );
     assert!(previous.is_empty());
     let endpoint = SelectedEndpoint(SocketAddr::from(([203, 0, 113, 9], WIREGUARD_PORT)));
-    let (chosen, _) = attach_peer_selections(
+    let chosen = attach_peer_selections(
         planned.clone(),
         Vec::new(),
         &std::collections::BTreeMap::from([(peer.id, endpoint)]),
@@ -329,7 +560,7 @@ fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
         &HashMap::from([(live.public_key.clone(), live)]),
         now,
     );
-    let (planned, _) = attach_peer_selections(planned, previous, &Default::default(), now);
+    let planned = attach_peer_selections(planned, previous, &Default::default(), now);
     assert_eq!(planned.first().unwrap().selected(), Some(endpoint));
 }
 

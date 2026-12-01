@@ -235,7 +235,7 @@ impl MachineService {
             Ok(Err(refused @ ChoiceRefused::UnknownPeer(_))) => {
                 Err(RpcError::caused(RpcErrorCode::NotFound, &refused))
             }
-            Ok(Err(refused @ ChoiceRefused::WireGuard)) => {
+            Ok(Err(refused @ (ChoiceRefused::WireGuard | ChoiceRefused::NotSaved))) => {
                 Err(RpcError::caused(RpcErrorCode::Internal, &refused))
             }
             Err(_) => Err(RpcError::unavailable(
@@ -410,7 +410,7 @@ impl MachineRpc for MachineService {
     async fn pending_joins(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         expect::<op::PendingJoins>(request)?;
-        finish(local.pending_joins())
+        finish(local.pending_joins().await)
     }
 
     async fn confirm_join(&self, request: Request<OpaquePayload>) -> Answer {

@@ -302,6 +302,9 @@ impl From<&ployz_store::RowState> for State {
             ployz_store::RowState::Failed { .. } => Self::Failed,
             ployz_store::RowState::NotAttempted => Self::NotAttempted,
             ployz_store::RowState::Unknown => Self::Unknown,
+            ployz_store::RowState::Unrecognized => {
+                Self::Running(ployz_store::RowPhase::Unrecognized)
+            }
         }
     }
 }
@@ -857,7 +860,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ObservationOmitted { .. }
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
@@ -1401,7 +1404,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     }
                     DeployWarning::ObservationOmitted { gap: None, .. }
                     | DeployWarning::StorageHeadroom { .. }
-                    | DeployWarning::UnbudgetedDiskUsage
+                    | DeployWarning::RetiredDiskDisclaimer
                     | DeployWarning::StorageObservationUnknown { .. }
                     | DeployWarning::IngressHostname { .. }
                     | DeployWarning::ObserverRelativeHostnameConflict

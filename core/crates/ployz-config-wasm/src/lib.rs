@@ -420,3 +420,15 @@ pub fn passkey_code(key: &str) -> Result<String, JsError> {
         serde_json::from_str(key).map_err(|error| JsError::new(&error.to_string()))?;
     Ok(key.code().to_string())
 }
+
+/// The full code a person compares for a passkey's public key, as
+/// [`PasskeyPublicKey::check_code`] computes it.
+///
+/// # Errors
+/// Rejects a malformed key.
+#[wasm_bindgen]
+pub fn passkey_check_code(key: &str) -> Result<String, JsError> {
+    let key: PasskeyPublicKey =
+        serde_json::from_str(key).map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(key.check_code().to_string())
+}

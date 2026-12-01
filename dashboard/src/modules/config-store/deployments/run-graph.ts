@@ -23,7 +23,7 @@ export type RunEdge = { id: string; source: string; target: string; animated: bo
 export type RunGraph = { nodes: RunNode[]; edges: RunEdge[]; done: number; total: number };
 
 const buildStatusLabels = {
-  pending: "Pending", building: "Building", built: "Built", reused: "Reused", failed: "Failed",
+  pending: "Pending", building: "Building", built: "Built", reused: "Reused", failed: "Failed", unrecognized: "Working",
 } satisfies Record<BuildStatus, string>;
 
 /** A build's status in words: one its Deployment ended under before it reported its end reads Interrupted, as a row does. */
@@ -60,7 +60,7 @@ const waitLabel = (wait: RowWait) =>
 
 export const failedAtLabels = {
   build: "build", pull: "pull", create: "create", start: "start", health: "health check", hook: "hook", stop: "stop", remove: "remove",
-  volume: "volume",
+  volume: "volume", unrecognized: "another step",
 } satisfies Record<FailedAt, string>;
 
 /** Work Ployz stopped rather than work that failed: the Deployment's cancel, or the Deployment losing its runner. */
@@ -77,6 +77,7 @@ export function rowLabel(row: ServerRow): string {
       return row.step ? `Failed at ${failedAtLabels[row.step]}` : "Failed";
     case "not_attempted": return "Not attempted";
     case "unknown": return "Unknown";
+    case "unrecognized": return "Working";
     default:
       return row satisfies never;
   }
@@ -90,6 +91,7 @@ export function rowLight(row: ServerRow): NodeLight {
     case "failed": return rowStopped(row) ? "not_applied" : "failed";
     case "not_attempted": return "not_applied";
     case "unknown": return "unknown";
+    case "unrecognized": return "deploying";
     default:
       return row satisfies never;
   }
@@ -109,7 +111,7 @@ function buildTiming(build: BuildView, inFlight: boolean): RunTiming | undefined
 }
 
 const buildOutcome = {
-  pending: "pending", building: "pending", built: "deployed", reused: "deployed", failed: "failed",
+  pending: "pending", building: "pending", built: "deployed", reused: "deployed", failed: "failed", unrecognized: "pending",
 } satisfies Record<BuildStatus, NodeStatus>;
 
 /** A build's outcome as its light shows it: an interrupted one never said how it ended, as an interrupted row reads. */

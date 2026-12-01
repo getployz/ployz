@@ -46,7 +46,7 @@ pub(super) struct LocalMachineRecordWire {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<ployz_core::EnrollRequest>,
+    enrollment: Option<super::RecordedEnrollment>,
     #[serde(default)]
     removed_keys: Vec<ployz_core::authority::KeyRef>,
     #[serde(default)]

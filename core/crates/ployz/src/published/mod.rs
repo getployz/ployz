@@ -9,7 +9,6 @@ mod wire;
 
 pub(crate) use graft::attach;
 pub(crate) use run::{check_scope_env, run, run_on};
-pub(crate) use wire::Ran;
 
 use std::collections::BTreeSet;
 use std::io;
@@ -431,8 +430,8 @@ impl Published {
     }
 
     fn from_wire(manifest: wire::Manifest) -> Self {
-        let compiled: BTreeSet<&str> = ployz_agent_tools::catalog()
-            .iter()
+        let compiled: BTreeSet<String> = ployz_agent_tools::catalog(&[])
+            .into_iter()
             .map(|def| def.name)
             .collect();
         let mut seen = BTreeSet::new();
@@ -468,6 +467,21 @@ impl PublishedCommand {
         matches!(self.effect, Effect::Write { removes: true, .. })
     }
 
+    pub(crate) fn tool(&self) -> ployz_agent_tools::PublishedCommand {
+        ployz_agent_tools::PublishedCommand {
+            name: self.name.clone(),
+            title: self.title.clone(),
+            about: self.about.clone(),
+            input: self.input.clone(),
+            output: self.output.clone(),
+            writes: self.effect != Effect::Read,
+            asks: self.asks(),
+            removes: self.removes(),
+            idempotent: self.idempotent,
+            open_world: self.open_world,
+        }
+    }
+
     fn from_wire(entry: wire::Entry) -> Option<Self> {
         if !tool_name(&entry.name)
             || entry.path.is_empty()
@@ -478,8 +492,9 @@ impl PublishedCommand {
         let args = args(&entry.input, &entry.positional)?;
         let effect = match entry.kind {
             wire::Kind::Read => Effect::Read,
+            wire::Kind::Unrecognized => return None,
             wire::Kind::Write => {
-                let ask = entry.gate == wire::Gate::Ask;
+                let ask = matches!(entry.gate, wire::Gate::Ask | wire::Gate::Unrecognized);
                 Effect::Write {
                     ask,
                     removes: entry.removes.unwrap_or(ask),
@@ -502,7 +517,7 @@ impl PublishedCommand {
             output: entry.output,
             render: match entry.render {
                 wire::Render::Table => Render::Table,
-                wire::Render::Record => Render::Record,
+                wire::Render::Record | wire::Render::Unrecognized => Render::Record,
                 wire::Render::Message => Render::Message,
             },
         })
@@ -598,6 +613,37 @@ mod tests {
             .iter()
             .map(|command| command.name.as_str())
             .collect()
+    }
+
+    #[test]
+    fn a_manifest_with_values_from_a_newer_cloud_keeps_every_other_command() {
+        let mut raw: serde_json::Value = serde_json::from_slice(FIXTURE).unwrap();
+        let commands = raw["commands"].as_array_mut().unwrap();
+        let total = commands.len();
+        commands[0]["kind"] = "future_kind".into();
+        commands[1]["gate"] = "future_gate".into();
+        commands[2]["render"] = "future_render".into();
+        let (hidden, gated, rendered) = (
+            commands[0]["name"].as_str().unwrap().to_owned(),
+            commands[1]["name"].as_str().unwrap().to_owned(),
+            commands[2]["name"].as_str().unwrap().to_owned(),
+        );
+        let manifest: wire::Manifest = serde_json::from_value(raw).unwrap();
+        let published = Published::from_wire(manifest);
+        assert_eq!(published.commands.len(), total - 1);
+        assert!(!names(&published).contains(&hidden.as_str()));
+        let named = |name: &str| {
+            published
+                .commands
+                .iter()
+                .find(|command| command.name == name)
+                .unwrap()
+        };
+        assert!(matches!(
+            named(&gated).effect,
+            Effect::Write { ask: true, .. }
+        ));
+        assert!(matches!(named(&rendered).render, Render::Record));
     }
 
     #[test]

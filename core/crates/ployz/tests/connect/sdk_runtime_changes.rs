@@ -413,7 +413,9 @@ fn changes_description() -> ContractDescription {
 fn frozen_ops() -> Vec<RowOp> {
     match serde_json::from_str(FROZEN_ROWS).unwrap() {
         RuntimeChange::Rows { ops, .. } => ops,
-        other @ (RuntimeChange::Snapshot { .. } | RuntimeChange::Ready) => {
+        other @ (RuntimeChange::Snapshot { .. }
+        | RuntimeChange::Ready
+        | RuntimeChange::Unrecognized) => {
             panic!("the frozen fixture is one Rows message: {other:?}")
         }
     }

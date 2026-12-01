@@ -82,7 +82,7 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   if (row === undefined) return NOT_YOUR_PASSKEY;
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   // SAFETY: the passkey_algorithm check admits only these two names.
-  if (!answers({ algorithm: row.algorithm as PasskeyKey["algorithm"], key: row.publicKey }, assertion, challenge, rp)) return mismatch;
+  if (!answers({ algorithm: row.algorithm, key: row.publicKey }, assertion, challenge, rp)) return mismatch;
   const servers = yield* (yield* PasskeyTrust).trusted(organizationId);
   if (servers === null) return UNREACHED_PASSKEY;
   if (servers.length === 0) return null;

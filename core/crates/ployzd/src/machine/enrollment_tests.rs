@@ -504,6 +504,40 @@ fn later_member(cluster: &ApprovingCluster) -> ployz_core::Machine {
 }
 
 #[test]
+fn a_join_keeps_its_enrollment_without_the_listed_peers_and_still_replays() {
+    let cluster = ApprovingCluster::new(3);
+    let (_dir, mut joiner) = fresh();
+    let mut registration = cluster.registration(joiner.record());
+    registration.visible_peers.push(later_member(&cluster));
+    let request = member(registration, Some(cluster.pin()));
+    assert_eq!(
+        joiner.enroll(request.clone()).unwrap(),
+        EnrollPlan::Fresh(())
+    );
+    let record = joiner.data_dir().join("machine.json");
+    let data_dir = joiner.data_dir().to_owned();
+    drop(joiner);
+    let peers = "/enrollment/as/registration/visible_peers";
+    let mut stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    assert_eq!(stored.pointer(peers), Some(&serde_json::json!([])));
+
+    let EnrollAs::Member { registration, .. } = &request.role else {
+        unreachable!()
+    };
+    *stored.pointer_mut(peers).unwrap() =
+        serde_json::to_value(&registration.visible_peers).unwrap();
+    std::fs::write(&record, serde_json::to_vec(&stored).unwrap()).unwrap();
+    assert!(matches!(
+        LocalMachineStore::open(&data_dir)
+            .unwrap()
+            .enroll(request)
+            .unwrap(),
+        EnrollPlan::Replay(_)
+    ));
+}
+
+#[test]
 fn a_joiner_peers_with_members_admitted_by_their_own_approval_and_pins_only_its_approvals() {
     let cluster = ApprovingCluster::new(3);
     let (_dir, mut joiner) = fresh();

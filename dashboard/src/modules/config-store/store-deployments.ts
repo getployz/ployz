@@ -1,5 +1,5 @@
 import type {
-  BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
+  BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
   ServiceListing,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
@@ -247,7 +247,7 @@ export const showCancelling = <D extends Pick<DeploymentSummary, "status" | "in_
 
 const deploymentStatusLabels = {
   waiting_for_ci: "Waiting for CI", queued: "Queued", running: "Deploying", cancelling: "Cancelling", applied: "Deployed", failed: "Failed",
-  unknown: "Unknown", cancelled: "Cancelled", superseded: "Superseded",
+  unknown: "Unknown", cancelled: "Cancelled", superseded: "Superseded", unrecognized: "Unknown",
 } satisfies Record<DeploymentStatus, string>;
 
 /**
@@ -264,7 +264,7 @@ export type NodeLight = "queued" | "deploying" | "deployed" | "failed" | "unknow
 
 const deploymentStatusIcons = {
   waiting_for_ci: "queued", queued: "queued", running: "deploying", cancelling: "deploying", applied: "deployed", failed: "failed",
-  unknown: "unknown", cancelled: "cancelled", superseded: "cancelled",
+  unknown: "unknown", cancelled: "cancelled", superseded: "cancelled", unrecognized: "unknown",
 } satisfies Record<DeploymentStatus, DeploymentLight>;
 
 /** What a Deployment's CI says while it waits for it; a summary the Store wrote before it said so has none. */
@@ -288,7 +288,7 @@ export const shownNodeStatus = ({ outcome, cancelled }: Pick<NodeOutcome, "outco
 
 export const nodeStatusLabels = {
   pending: "Pending", deployed: "Deployed", removed: "Removed", failed: "Failed", cancelled: "Cancelled",
-  not_attempted: "Not attempted", unchanged: "Unchanged", unknown: "Unknown",
+  not_attempted: "Not attempted", unchanged: "Unchanged", unknown: "Unknown", unrecognized: "Unknown",
 } satisfies Record<ShownNodeStatus, string>;
 
 /**
@@ -425,6 +425,10 @@ function syncMillis(micros: number) {
   return micros < 10_000 ? `${(micros / 1000).toFixed(1)} ms` : `${Math.floor(micros / 1000)} ms`;
 }
 
+type ShownDeploymentWarning =
+  | Exclude<DeploymentWarning, { warning: DeployWarning }>
+  | { warning: Exclude<DeployWarning, { type: "unbudgeted_disk_usage" }> };
+
 /**
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken
  * reference left out, where a Config file left one empty, a Server left without ingress, ingress it couldn't check, an
@@ -432,7 +436,7 @@ function syncMillis(micros: number) {
  * Server's replaced copies may do once it is back, and every other finding the Engine reports. `name` is the shown
  * name of the Service or Server it is about, when the caller knows it.
  */
-export function deploymentWarningText(warning: DeploymentWarning, name?: string) {
+export function deploymentWarningText(warning: ShownDeploymentWarning, name?: string) {
   if ("warning" in warning) {
     const found = warning.warning;
     switch (found.type) {
@@ -456,8 +460,6 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
       // The planner warns only below 1 GiB.
       case "storage_headroom":
         return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
-      case "unbudgeted_disk_usage":
-        return "Volumes have their disk set aside, but image pulls and app writes may need more";
       case "storage_observation_unknown":
         return `${found.machine_name ?? found.machine_id} didn't report its storage, so this deployment put no Managed volume on it`;
       case "ingress_hostname":
@@ -490,7 +492,9 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
   if ("ingress" in warning) {
     return warning.ingress.type === "port_taken"
       ? `Ingress isn't running on ${warning.server}: something else holds port 80 or 443`
-      : `Ingress isn't running on ${warning.server}: ${warning.ingress.cause}`;
+      : warning.ingress.type === "failed"
+        ? `Ingress isn't running on ${warning.server}: ${warning.ingress.cause}`
+        : `Ingress isn't running on ${warning.server}`;
   }
   if ("service" in warning) {
     if (warning.broken) return `Broken reference: ${warning.variable} in ${warning.service}`;

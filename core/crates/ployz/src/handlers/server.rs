@@ -723,6 +723,19 @@ pub(super) fn parse_policy(matches: &ArgMatches) -> Result<MachineUpdate, Error>
         };
         label_changes.insert(key, Some(value));
     }
+    if let Some(pool) = matches.try_get_one::<String>("pool").ok().flatten() {
+        let key = ployz_core::MachineLabelKey::parse(ployz_core::Pool::LABEL)?;
+        if label_changes.contains_key(&key) {
+            return Err(Error::usage(
+                "--pool and --label-add pool=... both set the pool; pass one",
+            ));
+        }
+        let pool = match pool.trim() {
+            "" => None,
+            pool => Some(ployz_core::Pool::parse(pool)?.as_str().parse()?),
+        };
+        label_changes.insert(key, pool);
+    }
     for key in string_values(matches, "label-rm") {
         let key = ployz_core::MachineLabelKey::parse(key)?;
         match label_changes.entry(key) {
@@ -814,10 +827,11 @@ pub(super) fn remove_command(command: Command) -> Command {
 }
 
 pub(super) fn set_command(command: Command) -> Command {
-    machine_policy_flags(base(command, "Change a Server's name, labels, roles, public IP or build concurrency")
-                .long_about("Change a Server's name, labels, roles, public IP or build concurrency. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync, but its Ingress Proxy keeps serving until `ployz server rm`. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
+    machine_policy_flags(base(command, "Change a Server's name, labels, pool, roles, public IP or build concurrency")
+                .long_about("Change a Server's name, labels, pool, roles, public IP or build concurrency. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync, but its Ingress Proxy keeps serving until `ployz server rm`. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
                 .arg(many("label-rm", None).value_name("KEY").help("Remove the label KEY; repeat for more"))
                 .arg(value("name", None).help("Its new name"))
+                .arg(value("pool", None).value_name("NAME").help("Put the Server in pool NAME, so only replicas set to that pool run on it; '' takes it out"))
                 .arg(value("public-ip", None).value_name("IP|none").help("The public IP it advertises; none advertises none"))
                 .arg(
                     value("build-concurrency", None)

@@ -2,7 +2,7 @@ import type { MachineUpdate } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { RegionSchema } from "#/modules/machines/server-regions";
-import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
+import { POOL_LABEL, REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 
 /** Builds a Server runs at once, as the Engine's `BuildConcurrency` bounds it. */
 export const BuildConcurrencySchema = Schema.Int.check(
@@ -27,6 +27,7 @@ export const ServerPolicyChangeSchema = Schema.Struct({
   acceptsIngress: Schema.optionalKey(Schema.Literal(false)),
   /** Null clears the Server's region. */
   region: Schema.optionalKey(Schema.NullOr(RegionSchema)),
+  pool: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
 });
 
 export type ServerPolicyChange = typeof ServerPolicyChangeSchema.Type;
@@ -43,7 +44,7 @@ export type RequestServerPolicyChangeInput =
 /** A change that sets nothing changes nothing; the request refuses it. */
 export const isEmptyPolicyChange = (change: ServerPolicyChange) =>
   change.acceptsBuilds === undefined && change.buildConcurrency === undefined && change.acceptsServices === undefined &&
-  change.acceptsIngress === undefined && change.region === undefined;
+  change.acceptsIngress === undefined && change.region === undefined && change.pool === undefined;
 
 /** The Engine's partial MachineUpdate for one Server Policy change. */
 export function machineUpdateForPolicyChange(
@@ -64,8 +65,11 @@ export function machineUpdateForPolicyChange(
   } else if (change.buildConcurrency !== undefined) {
     update.build_concurrency = { action: "set", value: change.buildConcurrency };
   }
-  if (change.region !== undefined) {
-    update.label_changes = { [REGION_LABEL]: change.region };
+  if (change.region !== undefined || change.pool !== undefined) {
+    update.label_changes = {
+      ...(change.region !== undefined && { [REGION_LABEL]: change.region }),
+      ...(change.pool !== undefined && { [POOL_LABEL]: change.pool }),
+    };
   }
   return update;
 }
@@ -78,6 +82,7 @@ export function policyChangeObserved(
     acceptsIngress: boolean;
     buildConcurrency: number | null;
     region: string | null;
+    pool?: string | null;
   },
   change: ServerPolicyChange,
 ): boolean {
@@ -90,6 +95,7 @@ export function policyChangeObserved(
       change.acceptsIngress === observed.acceptsIngress) &&
     (change.buildConcurrency === undefined ||
       change.buildConcurrency === (observed.buildConcurrency ?? "automatic")) &&
-    (change.region === undefined || change.region === observed.region)
+    (change.region === undefined || change.region === observed.region) &&
+    (change.pool === undefined || change.pool === (observed.pool ?? null))
   );
 }

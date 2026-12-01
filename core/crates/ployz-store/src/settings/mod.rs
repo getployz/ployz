@@ -346,7 +346,7 @@ impl ServiceSetting {
             Self::Replicas => Spec {
                 name: "replicas",
                 label: "Replicas",
-                description: "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+                description: "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
                 field: "replicas",
                 access: Some(access!(replicas)),
                 core: Some(Setting::Replicas),
@@ -356,7 +356,24 @@ impl ServiceSetting {
                 unset: None,
                 expected: || {
                     let count = json!({ "type": "integer", "minimum": 1, "maximum": REPLICAS_MAX });
-                    json!({ "anyOf": [count, { "type": "object", "additionalProperties": count }] })
+                    let name = json!({ "type": "string" });
+                    let row = json!({
+                        "type": "object",
+                        "required": ["count"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "count": { "type": "integer", "minimum": 1, "maximum": REPLICAS_MAX, "description": "Replicas." },
+                            "region": { "type": "string", "description": "Default: the Environment's." },
+                            "pool": { "type": "string", "description": "Server pool." },
+                            "labels": { "type": "object", "additionalProperties": name, "description": "Labels a Server must have." },
+                            "without": { "type": "array", "items": name, "description": "Labels a Server must not have." },
+                        },
+                    });
+                    json!({ "anyOf": [
+                        count,
+                        { "type": "object", "additionalProperties": count },
+                        { "type": "array", "minItems": 1, "items": row },
+                    ] })
                 },
                 examples: || json!([3, { "fsn": 2, "syd": 1 }]),
             },
@@ -815,6 +832,7 @@ impl ServiceSetting {
             (Self::Replicas, Value::Object(counts)) => counts.iter().all(|(region, count)| {
                 crate::region::RegionName::parse(region.as_str()).is_ok() && count.is_number()
             }),
+            (Self::Replicas, Value::Array(_)) => self.decode::<Replicas>(value.clone()).is_ok(),
             (
                 Self::RestartPolicy | Self::UpdateOrder | Self::StopSignal | Self::Image,
                 Value::String(_),
@@ -872,7 +890,7 @@ impl ServiceSetting {
     /// that spells an object becomes the object, for object Settings.
     pub(crate) fn coerce(self, value: Value) -> Value {
         if self == Self::Replicas {
-            return Self::coerce_object(self.coerce_number(value));
+            return self.coerce_replicas(value);
         }
         if self == Self::StopSignal {
             return Self::signal_name(value);
@@ -881,6 +899,13 @@ impl ServiceSetting {
             Some("integer" | "number") => self.coerce_number(value),
             Some("object") => Self::coerce_object(value),
             _ => value,
+        }
+    }
+
+    fn coerce_replicas(self, value: Value) -> Value {
+        match value.as_str().map(serde_json::from_str::<Value>) {
+            Some(Ok(rows @ Value::Array(_))) => rows,
+            _ => Self::coerce_object(self.coerce_number(value)),
         }
     }
 
@@ -926,8 +951,13 @@ impl ServiceSetting {
 
     /// A refused value: what this Setting expects and an example, never the value sent.
     pub(crate) fn invalid(self, message: &str) -> RpcError {
+        let message = if message.starts_with(&format!("{}[", self.name())) {
+            message.to_owned()
+        } else {
+            format!("{}: {message}", self.name())
+        };
         error::invalid(
-            format!("{}: {message}", self.name()),
+            message,
             json!({
                 "setting": self.name(),
                 "expected": self.expected(),
