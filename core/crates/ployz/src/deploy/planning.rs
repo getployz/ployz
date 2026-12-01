@@ -27,6 +27,7 @@ mod storage;
 mod volumes;
 
 use candidates::{Candidates, Exclusion};
+pub(crate) use placement::match_copies_to_rows;
 use placement::{
     CapacityAdmission, GlobalPlacement, Landing, PlacementReservations, PlacementState,
     ReplicatedPlacement, ReplicatedReservation, Shortfall, Spread, TrialStep, plan_global,
@@ -2079,7 +2080,7 @@ fn plan_one_service<'snapshot>(
     options: &PlanOptions,
 ) -> Result<(Vec<DeployOperation>, Option<WaitingReplicas>), PlanError> {
     refuse_volume_in_several_regions(requested)?;
-    budget.volumes.refuse_kept_apart(requested)?;
+    budget.volumes.refuse_volume_conflicts(requested)?;
     let mut spread = Spread::of(requested, snapshot, options);
     let (mut machines, away) = spread_machines(&spread, namespace, snapshot, options)?;
     spread.wait_for(&away);

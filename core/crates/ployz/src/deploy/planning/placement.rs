@@ -699,7 +699,9 @@ impl<'a> Spread<'a> {
             .collect::<Vec<_>>();
         let mut kept = BTreeSet::new();
         let mut own = vec![Vec::new(); self.waiting.len()];
-        for ((standing, observation), share) in candidates.iter().zip(match_rows(&fits, &room)) {
+        for ((standing, observation), share) in
+            candidates.iter().zip(match_copies_to_rows(&fits, &room))
+        {
             if let Some(own) = share.and_then(|share| own.get_mut(share)) {
                 own.push((*standing, observation.container_id));
                 kept.insert(observation.container_id);
@@ -787,11 +789,7 @@ impl<'a> Spread<'a> {
     }
 }
 
-/// The waiting row each copy fills, `fits` naming the rows each may fill in the order it
-/// tries them and `room` each row's count. As many copies fill a row as can, and an earlier
-/// copy never loses its row to a later one: a later copy takes a row only by moving an
-/// earlier one to another it fits.
-fn match_rows(fits: &[Vec<usize>], room: &[usize]) -> Vec<Option<usize>> {
+pub(crate) fn match_copies_to_rows(fits: &[Vec<usize>], room: &[usize]) -> Vec<Option<usize>> {
     let mut row_of = vec![None; fits.len()];
     for copy in 0..fits.len() {
         let mut seen = vec![false; room.len()];

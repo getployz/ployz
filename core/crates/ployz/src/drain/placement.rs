@@ -35,7 +35,8 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
-    destinations, health_error, is_active_runtime, move_container, place_one, share_waits,
+    destinations, health_error, is_active_runtime, match_copies_to_rows, move_container, place_one,
+    share_waits,
 };
 
 /// A Server as a move names it.
@@ -681,11 +682,6 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     })
 }
 
-/// `spec` held to each share of its replicas a move of `copy` may fill, the first to try
-/// first. Of its rows, those the Service's other copies leave short, each copy counted in
-/// the narrowest row that matches its Server, as a Deploy fills them: only the ones
-/// `copy`'s Server still matches when there are any, narrowest first. None when they leave
-/// no row short.
 fn shares(
     spec: &ResolvedServiceSpec,
     snapshot: &DeploySnapshot,
@@ -703,26 +699,33 @@ fn shares(
             .filter(|observed| row.admits(&observed.machine))
             .count()
     };
-    let mut left = requested
+    let mut narrowest = (0..requested.rows.len()).collect::<Vec<_>>();
+    narrowest.sort_by_key(|row| requested.rows.get(*row).map_or(0, matched));
+    let service = QualifiedService::new(copy.namespace.clone(), copy.resolved_spec.name.clone());
+    let fits = in_rotation(snapshot, &service)
+        .filter(|other| other.container_id != copy.container_id)
+        .filter_map(|other| snapshot.machine(other.machine_id))
+        .map(|on| {
+            narrowest
+                .iter()
+                .copied()
+                .filter(|row| {
+                    requested
+                        .rows
+                        .get(*row)
+                        .is_some_and(|row| row.admits(&on.machine))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let room = requested
         .rows
         .iter()
-        .map(|row| row.count.get())
+        .map(|row| row.count.get() as usize)
         .collect::<Vec<_>>();
-    let service = QualifiedService::new(copy.namespace.clone(), copy.resolved_spec.name.clone());
-    for other in in_rotation(snapshot, &service) {
-        let Some(on) = snapshot.machine(other.machine_id) else {
-            continue;
-        };
-        if other.container_id == copy.container_id {
-            continue;
-        }
-        if let Some((_, left)) = requested
-            .rows
-            .iter()
-            .zip(&mut left)
-            .filter(|(row, left)| **left > 0 && row.admits(&on.machine))
-            .min_by_key(|(row, _)| matched(row))
-        {
+    let mut left = room.clone();
+    for row in match_copies_to_rows(&fits, &room).into_iter().flatten() {
+        if let Some(left) = left.get_mut(row) {
             *left -= 1;
         }
     }
@@ -744,8 +747,6 @@ fn shares(
         .collect()
 }
 
-/// The Server for `spec`'s moved copy: [`destination`] for the first of `shares` that has
-/// one.
 fn destination_in(
     spec: &ResolvedServiceSpec,
     shares: &[RequestedServiceSpec],

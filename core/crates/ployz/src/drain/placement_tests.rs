@@ -363,9 +363,6 @@ fn copy_of(hex: char, on: &MachineObservation, spec: &ResolvedServiceSpec) -> Co
     .unwrap()
 }
 
-/// A drained copy fills the row the Service's other copies leave short. With an
-/// unfiltered row first and an NVMe row second, the copy on the only NVMe Server fills the
-/// NVMe row, so it stays rather than move to an ordinary Server.
 #[test]
 fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
     let nvme = labelled('a', &[("region", "fsn"), ("disk", "nvme")], false);
@@ -394,8 +391,6 @@ fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
     ));
 }
 
-/// A copy whose Server left its row still goes where that row is short, never to a row
-/// the other copies already fill.
 #[test]
 fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
     let left_pool = labelled('a', &[("region", "fsn")], false);
@@ -423,8 +418,6 @@ fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
     );
 }
 
-/// A copy whose Server still matches its row refills that row, though another row was
-/// already short and narrower, and stays put when that row has no other Server.
 #[test]
 fn a_drained_copy_refills_the_row_its_server_still_matches() {
     let drained = labelled('a', &[("region", "fsn"), ("pool", "red")], false);
@@ -457,4 +450,32 @@ fn a_drained_copy_refills_the_row_its_server_still_matches() {
         to(&snapshot),
         Err(StayReason::NoDestination { .. })
     ));
+}
+
+#[test]
+fn a_drain_counts_the_other_copies_into_rows_as_a_deploy_does() {
+    let both = labelled(
+        '1',
+        &[("region", "fsn"), ("rack", "r1"), ("disk", "nvme")],
+        true,
+    );
+    let rack = labelled('2', &[("region", "fsn"), ("rack", "r1")], true);
+    let nvme = labelled('3', &[("region", "fsn"), ("disk", "nvme")], true);
+    let other_nvme = labelled('4', &[("region", "fsn"), ("disk", "nvme")], true);
+    let drained = labelled('5', &[("region", "fsn")], false);
+    let spec = by_rows(json!([
+        {"region": "fsn", "labels": {"rack": "r1"}, "count": 1},
+        {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
+    ]));
+    let moved = copy_of('3', &drained, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![
+            copy_of('1', &both, &spec),
+            copy_of('2', &rack, &spec),
+            moved.clone(),
+        ],
+        machines: vec![both, rack, nvme, other_nvme, drained],
+        ..Default::default()
+    };
+    assert!(shares(&spec, &snapshot, &moved).is_empty());
 }
