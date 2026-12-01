@@ -152,21 +152,15 @@ for each service, and asks before it signs with your device key:
 
 ```text
 web  Image 1.27-alpine → 1.29-alpine, 1 variable added
-  Image      nginx:1.29-alpine (3f1c2a9b8e7d), was 1.27-alpine
-  Variables  URL=postgres://app:[sealed DB_PASSWORD from db]@db.internal/app (added)
 worker  New service
-  Image      ghcr.io/acme/worker (9a0b1c2d3e4f)
-  Variables  QUEUE=default
-  Command    node worker.js
-  Host       adds NET_ADMIN
-             host port 9000
-Add --show-signed to see the exact text your key signs.
-Approve web, worker in namespace shop-production? [y/N]
+  Host       adds NET_ADMIN, host port 9000
+Add --show-signed to see every detail and the exact text your key signs.
+Deploy web, worker to shop-production? [y/N]
 ```
 
-Each service opens with what changes since the version you last approved, or `New service`. Under
-it come its image, variables, storage, placement, start command and health check in words, and
-against an approved version only what differs. A sealed value shows by the name it was sealed as
+Each service shows what changes since the version you last approved, or `New service`, and
+anything it asks of the server. `--show-signed` adds its image, variables, storage, placement,
+start command and health check in words, against an approved version only what differs. A sealed value shows by the name it was sealed as
 and the service it comes from, never its value. Since the approval shows a sealed value's name and
 not its contents, Ployz Cloud could replace a sealed value before a deploy you approve. `Host`
 lists anything the service asks of the server: privileged mode, devices and GPUs, added
@@ -176,8 +170,7 @@ Labels Ployz Cloud sets for itself and the default stop timeout don't show.
 
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
 isn't Ployz's default, by its name in the spec, with an image's whole digest. A setting added to
-Ployz later shows there too. The dashboard shows the same summary, with the exact text under
-**Exact text your passkey signs**.
+Ployz later shows there too. The dashboard shows the same summary under **See all details**.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
@@ -510,9 +503,9 @@ deploys.
 ### Deploy from the dashboard
 
 **Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A sheet lists what your passkey
-signs for each one, with its image by digest. Ployz Cloud looks up the digest of each tag, so
-check it. **Approve with passkey** signs them all in one prompt, and the deploy starts.
+server runs only signed. A sheet says what changes, and **See all details** shows each service's
+image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
+tag, so check it. **Authenticate** signs them all in one prompt, and the deploy starts.
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt

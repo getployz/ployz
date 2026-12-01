@@ -103,7 +103,7 @@ ployz login
 
 It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
 same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
-**Approve with passkey**. Your passkey approves this computer on every server that doesn't trust
+**Approve**. Your passkey approves this computer on every server that doesn't trust
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run

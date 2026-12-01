@@ -1,7 +1,6 @@
 import type { PasskeyAssertion, PostedVersion, SavedRule } from "@ployz/sdk";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRoundIcon } from "lucide-react";
 import { DestroyedItem, DestroysList } from "#/components/agent-sidebar/decision-parts";
 import { ProposalCard } from "#/components/agent-sidebar/proposal-card";
 import { Button } from "#/components/ui/button";
@@ -18,7 +17,7 @@ import { decideProposal, landProposal, proposalOptions } from "#/modules/proposa
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { type Prepared, prepareDeploy, signVersions } from "./deploy-tap";
-import { ChangeSummaryList, changeLine } from "./change-summary";
+import { ChangeDetails, changeLine } from "./change-summary";
 import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
@@ -142,24 +141,25 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   return (
     <Card aria-label="Approve this deploy">
       <CardHeader>
-        <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}?</CardTitle>
+        <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}</CardTitle>
         <CardDescription>
-          {proposal.asker ? `${proposal.asker} asked for this deploy.` : "Someone asked for this deploy."}
+          {proposal.asker ? `Asked by ${proposal.asker}.` : ""}
           {prepared.kind === "ask" ? ` ${changeLine(prepared.ask.draft)}.` : ""}
-          {summary === undefined ? "" : ` Then ${ruleTrigger(summary).each} deploys the services below without asking.`}
+          {summary === undefined ? "" : ` Then ${ruleTrigger(summary).each} deploys with no prompt.`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {summary !== undefined && <RuleSummaryList summary={summary} />}
-        {prepared.kind === "ask" && <ChangeSummaryList draft={prepared.ask.draft} names={prepared.ask.names} named />}
         {review !== undefined && <ReviewDestroys review={review} />}
+        {prepared.kind === "ask" && (
+          <ChangeDetails draft={prepared.ask.draft} names={prepared.ask.names} named
+            rule={summary === undefined ? undefined : <RuleSummaryList summary={summary} />} />
+        )}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>
-          <KeyRoundIcon data-icon="inline-start" />
-          {busy === "passkey" ? "Waiting for your passkey…" : busy === "sending" ? "Deploying…" : "Approve with passkey"}
+          {busy === "passkey" ? "Authenticating…" : busy === "sending" ? "Deploying…" : "Authenticate"}
         </Button>
         <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
       </CardFooter>

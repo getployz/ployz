@@ -28,7 +28,7 @@ function ApprovalDialogGallery() {
       problem={null}
       busy={false}
       stuck={false}
-      action="Approve with passkey"
+      action="Authenticate"
       onApprove={() => undefined}
       onCancel={() => undefined}
     />

@@ -510,6 +510,12 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
             false => format!("{}  {}", summary.service, summary.changes.join(", ")),
         });
         let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
+        if !exact {
+            if !summary.host.is_empty() {
+                row("Host", summary.host.join(", "));
+            }
+            continue;
+        }
         let image = &summary.image;
         let mut shown = image.repository.clone();
         if let Some(tag) = &image.tag {
@@ -598,7 +604,7 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
             crate::ui::note(format_args!("{line}"));
         }
     } else if !approved.is_empty() {
-        crate::ui::note("Add --show-signed to see the exact text your key signs.");
+        crate::ui::note("Add --show-signed to see every detail and the exact text your key signs.");
     }
 }
 
@@ -690,17 +696,14 @@ fn consent(
     };
     let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
         ployz_core::authority::SourceSummary::Github { branch, .. } => {
-            format!(", and deploy every push to {branch}")
+            format!(", then every push to {branch}")
         }
         ployz_core::authority::SourceSummary::Registry { repository } => {
-            format!(", and deploy every image pushed to {repository}")
+            format!(", then every image pushed to {repository}")
         }
     });
     confirm(
-        &format!(
-            "Approve {} in namespace {namespace}{pushes}?",
-            services.join(", ")
-        ),
+        &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
         &refusal,
         "Cancelled. Nothing signed or deployed.",
     )?;

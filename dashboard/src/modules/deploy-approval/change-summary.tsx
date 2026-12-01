@@ -21,36 +21,46 @@ export function changeLine({ summaries }: VersionsDraft) {
     .filter((part) => !part.startsWith("0 ")).join(" · ");
 }
 
-export function ChangeSummaryList({ draft, names, named = false }: { draft: VersionsDraft; names: ServiceNames; named?: boolean }) {
+export function ChangeDetails({ draft, names, named = false, rule }: { draft: VersionsDraft; names: ServiceNames; named?: boolean; rule?: ReactNode }) {
   const rows = named || draft.summaries.length > 1;
+  const notable = [
+    ...draft.confirm,
+    ...draft.summaries.flatMap((summary) => summary.host.length === 0 ? [] : [`${summary.service}: ${summary.host.join(", ")}`]),
+  ];
   return (
     <div className="flex flex-col gap-4">
-      {draft.summaries.map((summary) => rows ? (
-        <Collapsible key={summary.service} className="rounded-lg border" defaultOpen={draft.summaries.length === 1}>
-          <CollapsibleTrigger className="group flex w-full items-center gap-2 p-3 text-left text-sm">
-            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
-            <span className="font-medium">{summary.service}</span>
-            <span className="truncate text-muted-foreground">{summary.changes.join(" · ")}</span>
+      {notable.length === 0 ? null : (
+        <ul aria-label="Needs your attention" className="flex flex-col gap-1 text-sm">
+          {notable.map((line, index) => <li key={index} className="break-all">{line}</li>)}
+        </ul>
+      )}
+      {draft.summaries.length === 0 && rule === undefined ? null : (
+        <Collapsible>
+          <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+            <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+            See all details
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <div className="border-t p-3">
-              <ServiceSummary summary={summary} names={names} />
+            <div className="mt-4 flex flex-col gap-4">
+              {rule}
+              {draft.summaries.map((summary) => rows ? (
+                <Collapsible key={summary.service} className="rounded-lg border" defaultOpen={draft.summaries.length === 1}>
+                  <CollapsibleTrigger className="group flex w-full items-center gap-2 p-3 text-left text-sm">
+                    <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
+                    <span className="font-medium">{summary.service}</span>
+                    <span className="truncate text-muted-foreground">{summary.changes.join(" · ")}</span>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="border-t p-3">
+                      <ServiceSummary summary={summary} names={names} />
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              ) : <ServiceSummary key={summary.service} summary={summary} names={names} />)}
             </div>
           </CollapsibleContent>
         </Collapsible>
-      ) : <ServiceSummary key={summary.service} summary={summary} names={names} />)}
-      <NeedsYes draft={draft} />
-      {draft.lines.length === 0 ? null : <Collapsible>
-        <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
-          Exact text your passkey signs
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul aria-label="What your passkey signs" className="mt-3 flex flex-col gap-1 rounded-lg bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-all">
-            {draft.lines.map((line, index) => <li key={index}>{line}</li>)}
-          </ul>
-        </CollapsibleContent>
-      </Collapsible>}
+      )}
     </div>
   );
 }
@@ -141,18 +151,5 @@ function ValuePart({ part, name, service, names }: { part: Part; name: string; s
       <LockIcon data-icon="inline-start" />
       {label === "" ? "Sealed" : label}
     </Badge>
-  );
-}
-
-function NeedsYes({ draft }: { draft: VersionsDraft }) {
-  if (draft.confirm.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-1 text-sm">
-      <p className="font-medium">Needs your yes</p>
-      <ul aria-label="Data your passkey says yes to" className="flex flex-col gap-1 font-mono text-xs whitespace-pre-wrap break-all">
-        {draft.confirm.map((line, index) => <li key={index}>{line}</li>)}
-      </ul>
-      <p className="text-muted-foreground">Approving says yes to this data.</p>
-    </div>
   );
 }

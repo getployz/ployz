@@ -97,7 +97,7 @@ The line from `ployz server add --command` carries your computer's device. The d
 carries your passkey. The new server refuses an approval signed by any other key.
 
 With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. Choose **Approve with passkey** and
+server under **Waiting for approval**, with its join code. Choose **Approve** and
 answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
@@ -121,7 +121,7 @@ On a computer whose device isn't the one the line carries, the command stops bef
 names the key the server waits for:
 
 ```text
-Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve with passkey on the Servers page in Ployz Cloud. Nothing was approved.
+Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve on the Servers page in Ployz Cloud. Nothing was approved.
 ```
 
 If a join was approved with another key anyway, the server refuses it and the join stays open

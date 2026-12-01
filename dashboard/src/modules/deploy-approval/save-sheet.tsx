@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import type { SavedRule } from "@ployz/sdk";
-import { KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Button } from "#/components/ui/button";
@@ -8,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { StoreRefused } from "#/lib/refusal";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
-import { ChangeSummaryList } from "./change-summary";
+import { ChangeDetails } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
@@ -89,22 +88,20 @@ export function useSaveTap(organizationSlug: string) {
     <Dialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new SaveNotSent()); }}>
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Deploy {ruleTrigger(summary).every}?</DialogTitle>
+          <DialogTitle>Deploy {ruleTrigger(summary).every}</DialogTitle>
           <DialogDescription>
-            Once you approve, {ruleTrigger(summary).each} deploys these settings with no prompt.
-            {open.ask.stops === null ? null : ` This moves the approval off ${open.ask.stops}. Services keep their Auto-deploy settings.`}
+            Then {ruleTrigger(summary).each} deploys with no prompt.
+            {open.ask.stops === null ? null : ` Moves it off ${open.ask.stops}.`}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-          <RuleSummaryList summary={summary} />
-          <ChangeSummaryList draft={open.ask.draft} names={new Map()} />
+          <ChangeDetails draft={open.ask.draft} names={new Map()} rule={<RuleSummaryList summary={summary} />} />
         </div>
         {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
           <Button disabled={busy !== null} onClick={() => void approve(open)}>
-            <KeyRoundIcon data-icon="inline-start" />
-            {busy === "passkey" ? "Waiting for your passkey…" : busy === "saving" ? "Saving…" : open.rule !== undefined ? "Try again" : "Save with passkey"}
+            {busy === "passkey" ? "Authenticating…" : busy === "saving" ? "Saving…" : open.rule !== undefined ? "Try again" : "Authenticate"}
           </Button>
         </DialogFooter>
       </DialogContent>

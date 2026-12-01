@@ -77,7 +77,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-09 Add a passkey on the Account page
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~/account` → **Passkeys** → add one (agent-browser virtual authenticator)
-- **Proof:** the passkey shows in the list after reload; a deploy page then offers **Approve with passkey** instead of `Your servers don't trust your passkey`
+- **Proof:** the passkey shows in the list after reload; a deploy page then offers **Authenticate** instead of `Your servers don't trust your passkey`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1 (servers must trust the passkey)
 - **Compat:** Cloud→Server: a Server on an older ployz refuses with `Upgrade web-1 first. Its ployz can't check your passkey.`

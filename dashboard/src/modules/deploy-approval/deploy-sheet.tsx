@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Button } from "#/components/ui/button";
@@ -14,7 +13,7 @@ import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
-import { ChangeSummaryList, changeLine } from "./change-summary";
+import { ChangeDetails, changeLine } from "./change-summary";
 import { RuleSummaryList, ruleTrigger } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
@@ -27,7 +26,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: string | null; again: boolean; stuck?: boolean; answer?: Answer;
+  problem: string | null; stuck?: boolean; answer?: Answer;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -80,7 +79,7 @@ export function useDeployTap(organizationSlug: string) {
       }
     },
     ask: async (ask, handles) => {
-      const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null, again: false }));
+      const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null }));
       if (failed !== null) throw failed;
     },
     stale: async (command) => {
@@ -142,7 +141,7 @@ export function useDeployTap(organizationSlug: string) {
   async function replan(current: Open, refusal: string) {
     // The reviewed version, so a plan that moved since takes the review path, never a direct admit.
     const prepared = await prepare(current.ask.command).catch(() => null);
-    if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal, again: true });
+    if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal });
     if (prepared?.kind === "stale") {
       await stale(current.ask.command);
       return close(current, new DeployNotSent());
@@ -169,7 +168,7 @@ export function useDeployTap(organizationSlug: string) {
       problem={open.problem}
       busy={busy !== null}
       stuck={open.stuck === true}
-      action={busy === "passkey" ? "Waiting for your passkey…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : open.again ? "Sign and deploy again" : "Approve with passkey"}
+      action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Authenticate"}
       onApprove={() => void approve(open)}
       onCancel={() => close(open, new DeployNotSent())}
     />
@@ -190,22 +189,20 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl" initialFocus={approveButton}>
         <DialogHeader>
           <DialogTitle>
-            {ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}?`
-              : `Approve ${services} in ${ask.namespace}${summary === undefined ? "" : `, and deploy ${ruleTrigger(summary).every}`}?`}
+            {ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}`
+              : `Deploy ${services} to ${ask.namespace}`}
           </DialogTitle>
           <DialogDescription>
-            {summary !== undefined ? `Then ${ruleTrigger(summary).each} deploys these settings with no prompt.` : changeLine(ask.draft)}
+            {summary === undefined ? changeLine(ask.draft) : `Then ${ruleTrigger(summary).each} deploys with no prompt.`}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-          {summary === undefined ? null : <RuleSummaryList summary={summary} />}
-          <ChangeSummaryList draft={ask.draft} names={ask.names} />
+          <ChangeDetails draft={ask.draft} names={ask.names} rule={summary === undefined ? undefined : <RuleSummaryList summary={summary} />} />
         </div>
         {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button ref={approveButton} disabled={busy || stuck} onClick={onApprove}>
-            <KeyRoundIcon data-icon="inline-start" />
             {action}
           </Button>
         </DialogFooter>

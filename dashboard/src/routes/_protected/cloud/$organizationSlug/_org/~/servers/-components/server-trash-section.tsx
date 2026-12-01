@@ -89,7 +89,7 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         <>
           <Button variant="outline" size="sm" disabled={idle} title={gate.reason} onClick={() => restore.mutate()}>
             <ArchiveRestoreIcon data-icon="inline-start" />
-            {restore.isPending ? "Waiting for your passkey…" : "Restore"}
+            {restore.isPending ? "Authenticating…" : "Restore"}
           </Button>
           <Button variant="destructive" size="sm" disabled={idle} title={gate.reason} onClick={() => setEmptying(true)}>
             <Trash2Icon data-icon="inline-start" />
@@ -137,7 +137,7 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         title={`Delete ${nameOf(trash, ids)}?`}
         place={server.name}
         confirmLabel="Delete"
-        pendingLabel="Waiting for your passkey"
+        pendingLabel="Authenticating"
         callbacks={{
           load: async () => ({ items: chosen.map((entry) => ({ kind: "volume" as const, name: entry.name, detail: bytesText(entry.used_bytes) })), evidence: ids }),
           confirm: async (named) => {
