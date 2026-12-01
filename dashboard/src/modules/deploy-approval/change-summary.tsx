@@ -25,7 +25,8 @@ export function ChangeDetails({ draft, names, named = false, rule }: { draft: Ve
   const rows = named || draft.summaries.length > 1;
   const notable = [
     ...draft.confirm,
-    ...draft.summaries.flatMap((summary) => summary.host.length === 0 ? [] : [`${summary.service}: ${summary.host.join(", ")}`]),
+    ...[...draft.summaries.map(({ service, host }) => ({ name: service, host })), ...draft.source?.summary.services ?? []]
+      .flatMap(({ name, host }) => host === undefined || host.length === 0 ? [] : [`${name}: ${host.join(", ")}`]),
   ];
   return (
     <div className="flex flex-col gap-4">

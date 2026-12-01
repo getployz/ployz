@@ -115,13 +115,10 @@ pub enum VariableChange {
 }
 
 impl ChangeSummary {
-    /// The summary of `spec`, signed with `image`, the tag Cloud pinned it from and what
-    /// its mounts' lines say, against `before`. `names` names each Service signed beside it
-    /// by its Ployz Cloud ID.
     #[must_use]
     pub fn of(
         spec: &RequestedServiceSpec,
-        (image, tag): (&str, Option<&str>),
+        pinned_tag: Option<&str>,
         mounted: &MountLines,
         before: Option<&Before>,
         names: &BTreeMap<Uuid, ServiceName>,
@@ -136,12 +133,12 @@ impl ChangeSummary {
             _ => SummaryBase::Unknown,
         };
         let (image, imaged) = image_view(
-            image,
-            tag,
+            &spec.container.image,
+            pinned_tag,
             prior.map(|prior| prior.container.image.as_str()),
         );
         let variables = variables(spec, prior, names);
-        let storage: Vec<StorageView> = mounted.mounts.clone();
+        let storage: Vec<StorageView> = mounted.storage.clone();
         let lines = |spec: &RequestedServiceSpec, scoped: bool| -> Vec<String> {
             (others(spec, &mounted.targets, scoped).into_iter())
                 .map(String::from)
@@ -210,7 +207,7 @@ impl ChangeSummary {
             .collect();
         let changes = match base {
             SummaryBase::New => vec!["New service".to_owned()],
-            SummaryBase::Unknown => Vec::new(),
+            SummaryBase::Unknown => vec!["No approved version to compare".to_owned()],
             SummaryBase::Update => changes(
                 imaged,
                 &variables,

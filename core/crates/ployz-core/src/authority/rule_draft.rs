@@ -257,6 +257,9 @@ pub struct RuleServiceSummary {
     /// The settings it pins: variables (Sealed ones by name only) and what reaches the
     /// host.
     pub settings: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub host: Vec<String>,
     /// The mounts the person must say yes to: each one that holds existing data, since a
     /// rule has no verified version to compare with, and each external Docker volume or
     /// host path, which `settings` also lists among the spec's volumes.
@@ -669,6 +672,12 @@ impl AutoDeployRule {
                             None => Vec::new(),
                         },
                         confirm: mounted.confirm.iter().map(ToString::to_string).collect(),
+                        host: spec
+                            .map(super::deploy::host_sensitive)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(String::from)
+                            .collect(),
                         settings: spec
                             .map(|spec| settings(spec, mounted))
                             .unwrap_or_default()

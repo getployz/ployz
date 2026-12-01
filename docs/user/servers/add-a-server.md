@@ -311,8 +311,8 @@ approval to join: approve it under Waiting for approval on the Servers page, the
 again.**
 
 1. Run the line on the server. It stops and prints a join code.
-2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve
-   with passkey**. See [Approve a join](#approve-a-join).
+2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
+   See [Approve a join](#approve-a-join).
 3. Run the same line again on the server. The token still works, for 24 hours from when you made
    it.
 

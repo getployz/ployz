@@ -359,8 +359,7 @@ pub struct MountLines {
     pub lines: Vec<Shown>,
     pub targets: Vec<String>,
     pub confirm: Vec<Shown>,
-    /// Each mount that has a line, as the summary shows it.
-    pub mounts: Vec<StorageView>,
+    pub storage: Vec<StorageView>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -507,11 +506,11 @@ impl Mounts<'_> {
             match said {
                 Said::Kept(signed_at) => kept.push(signed_at),
                 Said::Told(data) => {
-                    out.mounts.push(view(&data, false));
+                    out.storage.push(view(&data, false));
                     out.lines.push(line(data));
                 }
                 Said::Asked(data) => {
-                    out.mounts.push(view(&data, true));
+                    out.storage.push(view(&data, true));
                     out.confirm.push(line(data.clone()));
                     out.lines.push(line(data));
                 }

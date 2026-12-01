@@ -189,11 +189,10 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl" initialFocus={approveButton}>
         <DialogHeader>
           <DialogTitle>
-            {ask.services.length === 0 ? `Deploy ${summary === undefined ? "on push" : ruleTrigger(summary).every}`
-              : `Deploy ${services} to ${ask.namespace}`}
+            {`Deploy ${ask.services.length > 0 ? services : summary?.services.map((service) => service.name).join(", ") ?? "on push"} to ${ask.namespace}`}
           </DialogTitle>
           <DialogDescription>
-            {summary === undefined ? changeLine(ask.draft) : `Then ${ruleTrigger(summary).each} deploys with no prompt.`}
+            {[ask.services.length > 0 ? changeLine(ask.draft) : "", summary === undefined ? "" : ruleTrigger(summary).then].filter(Boolean).join(". ")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">

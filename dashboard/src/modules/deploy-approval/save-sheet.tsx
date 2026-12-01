@@ -90,7 +90,7 @@ export function useSaveTap(organizationSlug: string) {
         <DialogHeader>
           <DialogTitle>Deploy {ruleTrigger(summary).every}</DialogTitle>
           <DialogDescription>
-            Then {ruleTrigger(summary).each} deploys with no prompt.
+            {ruleTrigger(summary).then}
             {open.ask.stops === null ? null : ` Moves it off ${open.ask.stops}.`}
           </DialogDescription>
         </DialogHeader>

@@ -4,10 +4,12 @@ import { Badge } from "#/components/ui/badge";
 type Summary = RuleDraft["summary"];
 
 /** What deploys under the rule with no prompt: each push to its branch, or each image pushed to its repository. */
-export function ruleTrigger(summary: Summary): { every: string; each: string } {
-  return summary.source.kind === "github"
-    ? { every: `every push to ${summary.source.branch}`, each: `each push to ${summary.source.branch}` }
-    : { every: `every image pushed to ${summary.source.repository}`, each: `each image pushed to ${summary.source.repository}` };
+export function ruleTrigger(summary: Summary) {
+  const each = summary.source.kind === "github"
+    ? `push to ${summary.source.branch} in ${summary.source.repository}`
+    : `image pushed to ${summary.source.repository}`;
+  const services = summary.services.map((service) => service.name).join(", ");
+  return { every: `every ${each}`, then: `Then each ${each} deploys ${services} with no prompt.` };
 }
 
 /** What the passkey approves, line by line, as the CLI prints it before it signs. */

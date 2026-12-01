@@ -144,8 +144,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}</CardTitle>
         <CardDescription>
           {proposal.asker ? `Asked by ${proposal.asker}.` : ""}
-          {prepared.kind === "ask" ? ` ${changeLine(prepared.ask.draft)}.` : ""}
-          {summary === undefined ? "" : ` Then ${ruleTrigger(summary).each} deploys with no prompt.`}
+          {prepared.kind === "ask" && changeLine(prepared.ask.draft) !== "" ? ` ${changeLine(prepared.ask.draft)}.` : ""}
+          {summary === undefined ? "" : ` ${ruleTrigger(summary).then}`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>

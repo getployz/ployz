@@ -291,13 +291,7 @@ impl ApprovedChange {
                 let confirm = mounted.confirm.iter().map(ToString::to_string).collect();
                 let region = mounts.region(spec);
                 let before = (mounts.against).and_then(|against| against.before.get(&spec.name));
-                let summary = ChangeSummary::of(
-                    &pinned,
-                    (&pinned.container.image, tag.as_deref()),
-                    &mounted,
-                    before,
-                    &names,
-                );
+                let summary = ChangeSummary::of(&pinned, tag.as_deref(), &mounted, before, &names);
                 Ok(Self {
                     summary,
                     service: spec.name.clone(),
