@@ -65,12 +65,13 @@ in your organization.
 
 ## Approve a deploy
 
-Every deploy the agent asks for waits for you, even one that destroys nothing. The agent gets a
-link to the deploy and passes it to you.
+Every deploy the agent asks for waits for you, even one that destroys nothing. An agent app that
+can open links for you, such as a recent Claude Code, asks you to open the approval page itself.
+Otherwise the agent gets a link to the deploy and passes it to you.
 
 1. Open the link.
 2. Read what the deploy does, and approve it with your passkey, or deny it.
-3. The agent follows the deploy with `proposal_status` and carries on.
+3. The agent picks up where the deploy stands and carries on.
 
 A service stop or restart waits on a link the same way. Anything else that removes something,
 such as a save that removes a service, a redeploy, removing or draining a server, removing a
@@ -80,8 +81,8 @@ an [Agent sandbox](try-without-an-account.md) nobody has claimed yet.
 
 ## Restart several services at once
 
-The agent can also plan several service restarts, stops and starts as one proposal. You approve it once in the dashboard with your passkey, and the steps run in order. The agent gets a link
-to the proposal and follows it with `proposal_status`. See
+The agent can also plan several service restarts, stops and starts as one proposal. You approve it once in the dashboard with your passkey, and the steps run in order. As with a deploy, the
+agent asks you to open the proposal, or passes you its link. See
 [Ployz agent](agent-sidebar.md#approve-several-steps-at-once) for the card.
 
 The agent never holds your approval. It can't approve a call or a proposal, and what you sign in

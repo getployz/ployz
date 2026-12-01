@@ -65,7 +65,7 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
         <div className="flex min-w-0 flex-col gap-0.5">
           <CardTitle>{titleOf(proposal)}</CardTitle>
           <CardDescription className="truncate">
-            {proposal.asker && <>Asked by {proposal.asker} · </>}<RelativeTime date={new Date(proposal.created_at)} />
+            {proposal.asker && <>Asked by {proposal.asker}{proposal.connection !== null && <> from {proposal.connection}</>} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
         </div>
         <div className="flex items-center gap-1">
@@ -138,7 +138,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         <div className="flex min-w-0 flex-col gap-0.5">
           <CardTitle>{titleOf(proposal)}</CardTitle>
           <CardDescription className="truncate">
-            {proposal.asker && <>Asked by {proposal.asker} · </>}<RelativeTime date={new Date(proposal.created_at)} />
+            {proposal.asker && <>Asked by {proposal.asker}{proposal.connection !== null && <> from {proposal.connection}</>} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
         </div>
         <Badge variant={destroys ? "destructive" : "secondary"}>Proposal</Badge>
