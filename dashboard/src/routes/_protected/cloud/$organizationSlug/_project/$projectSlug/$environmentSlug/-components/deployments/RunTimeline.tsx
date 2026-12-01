@@ -95,6 +95,14 @@ function Bar({ start, end, open, timeline, strong, failed }: { start: number; en
   );
 }
 
+/** Time spent waiting: a dashed line where work is a bar. */
+function Wait({ start, end, timeline }: { start: number; end: number; timeline: Timeline }) {
+  return (
+    <span className="absolute top-1/2 h-px -translate-y-1/2 border-t border-dashed border-muted-foreground/60"
+      style={{ left: at(start, timeline.span), width: at(end - start, timeline.span) }} />
+  );
+}
+
 function Took({ seconds, open, muted }: { seconds: number; open?: boolean; muted?: boolean }) {
   return <span className={cn("text-right text-sm tabular-nums", (muted || open) && "text-muted-foreground")}>{formatTook(seconds)}</span>;
 }
@@ -116,6 +124,7 @@ function Steps({ timeline }: { timeline: Timeline }) {
 function StepRow({ step, timeline, open, onToggle }: { step: Step; timeline: Timeline; open: boolean; onToggle: () => void }) {
   const [all, setAll] = useState(false);
   const expandable = step.items.length > 1;
+  const waiting = step.kind === "queued";
   const items = all ? step.items : step.items.slice(0, 5);
   return (
     <li className="border-b">
@@ -123,10 +132,10 @@ function StepRow({ step, timeline, open, onToggle }: { step: Step; timeline: Tim
         className={cn(ROW, "w-full text-left enabled:hover:bg-muted/50")}>
         <span className="flex min-w-0 items-center gap-1.5 text-sm [&_svg]:size-3.5 [&_svg]:shrink-0">
           <ChevronRightIcon className={cn("text-muted-foreground transition-transform", open && "rotate-90", !expandable && "invisible")} />
-          <span className="truncate">{stepNames[step.kind]}</span>
+          <span className={cn("min-w-0 break-words", waiting && "text-muted-foreground")}>{stepNames[step.kind]}</span>
         </span>
-        <Track timeline={timeline}><Bar start={step.start} end={step.end} open={step.open} timeline={timeline} strong /></Track>
-        <Took seconds={step.end - step.start} open={step.open} />
+        <Track timeline={timeline}>{waiting ? <Wait start={step.start} end={step.end} timeline={timeline} /> : <Bar start={step.start} end={step.end} open={step.open} timeline={timeline} strong />}</Track>
+        <Took seconds={step.end - step.start} open={step.open} muted={waiting} />
       </button>
       {open ? (
         <ul aria-label={stepNames[step.kind]} className="pb-1">
@@ -276,10 +285,7 @@ function ServerSteps({ id, outcome, timeline }: { id: string; outcome: Extract<N
           {spans.filter((span) => span.open || span.end - span.start >= 1).map((span) => (
             <li key={`${span.kind}-${span.start}`} className={cn(ROW, "border-b")}>
               <span className={cn("truncate text-sm", waits(span) && "text-muted-foreground")}>{spanNames[span.kind]}</span>
-              <Track timeline={timeline}>{waits(span) ? (
-                <span className="absolute top-1/2 h-px -translate-y-1/2 border-t border-dashed border-muted-foreground/60"
-                  style={{ left: at(span.start, timeline.span), width: at(span.end - span.start, timeline.span) }} />
-              ) : <Bar {...span} timeline={timeline} strong />}</Track>
+              <Track timeline={timeline}>{waits(span) ? <Wait {...span} timeline={timeline} /> : <Bar {...span} timeline={timeline} strong />}</Track>
               <Took seconds={span.end - span.start} open={span.open} muted={waits(span)} />
             </li>
           ))}
