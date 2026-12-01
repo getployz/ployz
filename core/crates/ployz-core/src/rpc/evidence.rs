@@ -198,7 +198,7 @@ impl Mark for TimedOut {
 }
 
 /// The target stopped reporting progress on a progress row for the caller's whole idle
-/// window: its work is hung or gone, not slow. Names the step it stopped in, when known.
+/// window: its work is hung or gone, not slow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stalled(pub Option<ServerStep>);
 
