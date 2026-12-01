@@ -12,9 +12,9 @@ use tokio::time::Instant;
 
 use super::*;
 
-const WINDOW: Duration = Duration::from_secs(10);
+pub(crate) const WINDOW: Duration = Duration::from_secs(10);
 
-fn probe(ping: bool, sync: bool) -> Probe {
+pub(crate) fn probe(ping: bool, sync: bool) -> Probe {
     Arc::new(move || {
         let ping = async move {
             if !ping {
@@ -27,11 +27,14 @@ fn probe(ping: bool, sync: bool) -> Probe {
     })
 }
 
-fn never_answers() -> Result<tonic::Response<OpaquePayload>, Status> {
+pub(crate) fn never_answers() -> Result<tonic::Response<OpaquePayload>, Status> {
     unreachable!("the work never ends")
 }
 
-async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Duration, ServerWork)> {
+pub(crate) async fn frames_during(
+    stream: &mut ProgressStream,
+    span: Duration,
+) -> Vec<(Duration, ServerWork)> {
     let start = Instant::now();
     let mut frames = Vec::new();
     while let Ok(Some(frame)) = tokio::time::timeout_at(start + span, stream.next()).await {
@@ -43,7 +46,7 @@ async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Dura
     frames
 }
 
-fn longest_silence(frames: &[(Duration, ServerWork)], span: Duration) -> Duration {
+pub(crate) fn longest_silence(frames: &[(Duration, ServerWork)], span: Duration) -> Duration {
     let mut last = Duration::ZERO;
     let mut longest = Duration::ZERO;
     for (at, _) in frames {

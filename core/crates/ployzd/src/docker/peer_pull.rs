@@ -870,10 +870,13 @@ async fn pull(
     from: &str,
     mut sent: Option<Sent>,
 ) -> Result<(), Failed> {
-    let mut away = crate::progress::Away::begin();
+    let mut downloads = crate::docker_image::Downloads::begin();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
             crate::progress::moved();
+            if let Some((id, status)) = line.split_once(": ") {
+                downloads.saw(id, status.trim_end());
+            }
             if let Some(sent) = &mut sent
                 && sent.layers.received(line)
             {
@@ -881,12 +884,11 @@ async fn pull(
                     image = from,
                     "a peer pull received every layer from its source; Docker may still be writing them"
                 );
-                away.arrived();
                 sent.report.sent();
             }
         })
         .await;
-    drop(away);
+    drop(downloads);
     crate::progress::moved();
     let output = output.map_err(Failed::Unpulled)?;
     match output.status.code() {
@@ -1086,6 +1088,50 @@ mod tests {
         assert!(Layers::new(std::iter::empty()).is_none());
     }
     use ployz_core::UNREGISTRY_PORT;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unnamed_delivery_whose_layers_arrived_moves_while_docker_and_the_disk_answer() {
+        use crate::progress::tests::{
+            WINDOW, frames_during, longest_silence, never_answers, probe,
+        };
+        use futures_util::StreamExt as _;
+
+        let root = std::env::temp_dir().join(format!(
+            "ployz-quiet-write-{}",
+            ployz_core::MachineId::random()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let script = root.join("docker");
+        crate::docker::test_support::write_script(
+            &script,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' '{a}: Pulling fs layer' '{a}: Download complete' '{a}: Extracting'\nexec sleep 600\n",
+                a = "a".repeat(12)
+            ),
+        );
+        let pulls = pulls_in(&root, script);
+        let work = async move {
+            crate::progress::busy(async move {
+                let _ = pull(&pulls.cli, "linux/amd64", "app", None).await;
+                std::future::pending::<()>().await;
+            })
+            .await;
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        stream.next().await.unwrap().unwrap();
+        let span = WINDOW * 6;
+        let frames = frames_during(&mut stream, span).await;
+        drop(stream);
+        assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn source() -> ImageIngestDestination {
         ImageIngestDestination {
