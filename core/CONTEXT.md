@@ -415,6 +415,10 @@ _Avoid_: Request (one command makes many), session (a session groups calls)
 Why an agent made a call: `--why` on the CLI, `intent` on MCP. It is required only when an AI agent is detected. `AI_AGENT` names the agent, else the `is-ai-agent` crate reads the environment, and `AI_AGENT=off` turns detection off. People, scripts and CI with no agent marker are neither asked for a Reason nor recorded. An agent marker set together with `CI` is still an agent, so the Reason is still required. Signed out, or run with `--connect` or `--context`, the Reason is still required and nothing is reported. On MCP every tool takes a required `intent`, and a call without one is refused. `ployz mcp` itself, help, `--version`, `completion` and Internal verbs need no Reason.
 _Avoid_: Intent and why as separate concepts, justification
 
+**Held call**:
+An agent tool call that waits on a person: Cloud presented it as a Proposal for someone to approve, or the Organization must be claimed first. The tool catalog answers it as held, with the link where the person acts, rather than as a refusal to retry. Nothing the agent sends answers it: the person acts at the link. Data Loss Confirmation and a person's own y/N are not held calls.
+_Avoid_: Pending call, approval request (Approval and Proposal name what the person decides, not the call)
+
 **Deploy Progress**:
 Live evidence of one in-flight Deploy: the current operation, the completed prefix, and health/hook waits. It is not Cluster Watch, not a workflow status, and not persisted.
 _Avoid_: Watch frame, durable Deploy status, workflow state
