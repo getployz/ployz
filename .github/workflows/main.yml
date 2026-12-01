@@ -63,7 +63,7 @@ jobs:
           COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           sha=$(git rev-parse --verify "$COMMIT^{commit}")
-          git merge-base --is-ancestor "$sha" "$GITHUB_SHA" || { echo "::error::$sha is not on $GITHUB_REF"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   changes:
