@@ -946,6 +946,9 @@ pub enum BlockedKind {
     Wait,
     /// Its config can't be placed as written: only a config change deploys it.
     Refusal,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// One managed Docker Volume current observations indicate a container operation would create.
@@ -996,6 +999,9 @@ pub enum PruneRefusal {
     /// and reported as [`DeployWarning::NotInStore`]. A Config Store Deploy
     /// admitted with `no_prune`, or before it pruned by default.
     RemovalsOnly,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl Display for PruneRefusal {
@@ -1009,6 +1015,9 @@ impl Display for PruneRefusal {
             ),
             Self::RemovalsOnly => f.write_str(
                 "Pruning was off for this deploy: only the services this environment removed are removed; any other service running in it is kept and reported.",
+            ),
+            Self::Unrecognized => f.write_str(
+                "Pruning was off for this deploy, for a reason this version of Ployz can't show.",
             ),
         }
     }
@@ -1629,6 +1638,10 @@ pub enum ExecutionError {
     NewerServing { service: QualifiedService },
     #[error("deploy cancelled")]
     Cancelled,
+    /// Sent by a newer Ployz than this one.
+    #[error("a failure this version of Ployz can't show")]
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl ExecutionError {
@@ -1735,10 +1748,17 @@ pub struct OperationRow {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationStatus {
     Pending,
-    Running { phase: OperationPhase },
+    Running {
+        phase: OperationPhase,
+    },
     Completed,
-    Failed { error: ExecutionError },
+    Failed {
+        error: ExecutionError,
+    },
     Unexecuted,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Phase of a running operation. Wait phases carry clocks.
@@ -1774,6 +1794,9 @@ pub enum OperationPhase {
     /// Docker is changing the running Container's limits in place.
     UpdatingContainer,
     Compensating,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl OperationRow {
@@ -1899,6 +1922,22 @@ pub struct MachineStorageBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runtime_failure_kind_from_a_newer_ployz_reads() {
+        let summary: crate::config::RuntimeOutcomeSummary =
+            serde_json::from_value(serde_json::json!({
+                "type": "failed", "completed": 1, "unexecuted": 0, "reason": "future_reason",
+            }))
+            .unwrap();
+        assert!(matches!(
+            summary,
+            crate::config::RuntimeOutcomeSummary::Failed {
+                reason: crate::config::RuntimeFailureKind::Unrecognized,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn plan_options_a_runner_did_not_set_read_as_before() {

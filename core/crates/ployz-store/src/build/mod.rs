@@ -53,6 +53,9 @@ pub enum BuildStatus {
     /// A matching image from an earlier build served it.
     Reused,
     Failed,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A runner's report on one build: where it is now, and its log output since the
@@ -261,6 +264,7 @@ fn clock(
             Some(crate::storage::now()),
         ),
         BuildStatus::Pending => ("started = NULL, finished = NULL", None),
+        BuildStatus::Unrecognized => return Ok(()),
     };
     let mut params: Vec<Param<'_>> = vec![id.as_str().into(), service.as_str().into()];
     params.extend(now.map(Param::from));

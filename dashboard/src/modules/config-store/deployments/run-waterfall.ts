@@ -137,7 +137,8 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     else if ("ingress" in warning) {
       serverRow(warning.server, false);
       warn(`server:${warning.server}`, warning.ingress.type === "port_taken"
-        ? "Ingress isn't running: something else holds port 80 or 443" : `Ingress isn't running: ${warning.ingress.cause}`);
+        ? "Ingress isn't running: something else holds port 80 or 443"
+        : warning.ingress.type === "failed" ? `Ingress isn't running: ${warning.ingress.cause}` : "Ingress isn't running");
     } else if ("service" in warning) {
       warn(services.find((candidate) => candidate.name === warning.service)?.id ?? "deployment", deploymentWarningText(warning));
     } else {

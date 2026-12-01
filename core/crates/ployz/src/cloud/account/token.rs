@@ -105,6 +105,9 @@ pub(crate) enum TokenKind {
     #[default]
     Cli,
     Agent,
+    /// A kind from a newer Cloud than this Ployz.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl TokenKind {
@@ -112,6 +115,7 @@ impl TokenKind {
         match self {
             Self::Cli => "cli",
             Self::Agent => "agent",
+            Self::Unrecognized => "other",
         }
     }
 }
@@ -140,6 +144,9 @@ pub(crate) enum CredentialKind {
     /// An Organization Token (`PLOYZ_TOKEN`).
     Token,
     Device,
+    /// A kind from a newer Cloud than this Ployz.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// The Organization's tokens, the caller's signed-in devices, and revocations still to confirm.
@@ -298,6 +305,29 @@ mod tests {
         credential, organizations,
         testing::{fake_cloud, signed_in_store, token},
     };
+
+    #[test]
+    fn a_token_or_credential_kind_from_a_newer_cloud_still_lists() {
+        let listed: Credentials = serde_json::from_value(serde_json::json!({
+            "tokens": [{
+                "id": "00000000-0000-4000-8000-00000000000a", "name": "ci",
+                "created_at": "2026-11-01", "expires_at": "2027-01-30",
+                "expired": false, "current": false, "kind": "future_kind", "scope": "full",
+            }],
+            "devices": [],
+            "revoking": [{ "id": "x", "kind": "future_kind", "unconfirmed": [] }],
+        }))
+        .unwrap();
+        let [token] = listed.tokens.as_slice() else {
+            panic!("one token");
+        };
+        assert_eq!(token.kind, TokenKind::Unrecognized);
+        assert_eq!(token.kind.as_str(), "other");
+        let [revoking] = listed.revoking.as_slice() else {
+            panic!("one revocation");
+        };
+        assert_eq!(revoking.kind, CredentialKind::Unrecognized);
+    }
 
     #[tokio::test]
     async fn token_rm_finds_a_token_by_its_exact_name_and_refuses_a_shared_one() {

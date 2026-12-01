@@ -249,9 +249,11 @@ fn effect(
     match build.map(|build| build.status) {
         Some(build::BuildStatus::Built) => Some(RolloutEffect::Restarts),
         Some(build::BuildStatus::Reused | build::BuildStatus::Failed) => None,
-        Some(build::BuildStatus::Pending | build::BuildStatus::Building) => {
-            Some(RolloutEffect::Deciding)
-        }
+        Some(
+            build::BuildStatus::Pending
+            | build::BuildStatus::Building
+            | build::BuildStatus::Unrecognized,
+        ) => Some(RolloutEffect::Deciding),
         None => (uploaded || matches!(service.config.source, ServiceSource::Git { .. }))
             .then_some(RolloutEffect::Deciding),
     }
@@ -362,7 +364,7 @@ fn in_doubt(
                 continue;
             }
             let doubtful = match run.nodes.get(node.id()) {
-                Some(NodeStatus::Failed | NodeStatus::Unknown) => true,
+                Some(NodeStatus::Failed | NodeStatus::Unknown | NodeStatus::Unrecognized) => true,
                 Some(NodeStatus::Deployed | NodeStatus::Removed | NodeStatus::Unchanged) => false,
                 Some(NodeStatus::Pending | NodeStatus::NotAttempted) | None => node
                     .runtimes()
@@ -784,7 +786,9 @@ pub(crate) fn view(
                 && stored.run.cancelled.contains(node.id()),
             outcome: match (stored.run.nodes.get(node.id()), stored.summary.status) {
                 (Some(status), _) => *status,
-                (None, DeploymentStatus::Unknown) => NodeStatus::Unknown,
+                (None, DeploymentStatus::Unknown | DeploymentStatus::Unrecognized) => {
+                    NodeStatus::Unknown
+                }
                 (
                     None,
                     DeploymentStatus::Queued

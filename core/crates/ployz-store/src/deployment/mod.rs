@@ -117,6 +117,9 @@ pub enum DeploymentStatus {
     Cancelling,
     /// Cancelled. Node Outcomes confirmed before it stopped still count.
     Cancelled,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl DeploymentStatus {
@@ -131,7 +134,9 @@ impl DeploymentStatus {
     #[must_use]
     pub const fn ended(self) -> bool {
         match self {
-            Self::Applied | Self::Failed | Self::Unknown | Self::Cancelled => true,
+            Self::Applied | Self::Failed | Self::Unknown | Self::Cancelled | Self::Unrecognized => {
+                true
+            }
             Self::WaitingForCi
             | Self::Queued
             | Self::Superseded
@@ -157,6 +162,9 @@ pub enum CiVerdict {
     Pending,
     /// One completed without passing. A rerun that passes still queues it.
     Failed,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A Deployment as lists show it.
@@ -336,6 +344,10 @@ pub enum DeploymentWarning {
     /// Something the Deploy found while executing, such as an image that exposes a
     /// port none of a Service's domains send to.
     Deploy { warning: DeployWarning },
+    /// A warning in a shape from a newer Ployz than this one, kept as sent. Cloud
+    /// writes every shape it reads, so its own code never meets one.
+    #[ts(skip)]
+    Unrecognized(Value),
 }
 
 impl DeploymentWarning {
@@ -348,7 +360,8 @@ impl DeploymentWarning {
             | Self::NotSet { .. }
             | Self::NotSetInFile { .. }
             | Self::IngressNotServing { .. }
-            | Self::IngressUnchecked { .. } => None,
+            | Self::IngressUnchecked { .. }
+            | Self::Unrecognized(_) => None,
         }
     }
 
@@ -361,7 +374,8 @@ impl DeploymentWarning {
             | Self::NotSet { .. }
             | Self::NotSetInFile { .. }
             | Self::IngressNotServing { .. }
-            | Self::Deploy { .. } => None,
+            | Self::Deploy { .. }
+            | Self::Unrecognized(_) => None,
         }
     }
 
@@ -373,7 +387,8 @@ impl DeploymentWarning {
             Self::Fragile { .. } | Self::NotSet { .. } | Self::NotSetInFile { .. } => true,
             Self::IngressNotServing { .. }
             | Self::IngressUnchecked { .. }
-            | Self::Deploy { .. } => false,
+            | Self::Deploy { .. }
+            | Self::Unrecognized(_) => false,
         }
     }
 }
@@ -394,6 +409,9 @@ pub struct IngressRepair {
 pub enum IngressAction {
     Create,
     Start,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Why a Server's Ingress Proxy didn't start. Users read `cause`.
@@ -407,6 +425,9 @@ pub enum IngressFailure {
     Failed {
         cause: String,
     },
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl IngressFailure {
@@ -414,6 +435,7 @@ impl IngressFailure {
     pub fn cause(&self) -> &str {
         match self {
             Self::PortTaken { cause } | Self::Failed { cause } => cause,
+            Self::Unrecognized => "This version of Ployz can't show why. Upgrade Ployz to see it",
         }
     }
 }
@@ -480,6 +502,9 @@ pub struct UploadBase {
 pub enum CleanupStatus {
     Pending,
     Unconfirmed,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// A Deployment with its recorded Deploy Preview and every Node Outcome.
@@ -548,6 +573,7 @@ impl NodeOutcome {
             NodeStatus::NotAttempted => NodeLabel::NotAttempted,
             NodeStatus::Unchanged => NodeLabel::Unchanged,
             NodeStatus::Unknown => NodeLabel::Unknown,
+            NodeStatus::Unrecognized => NodeLabel::Unrecognized,
         }
     }
 }
@@ -564,6 +590,7 @@ pub enum NodeLabel {
     NotAttempted,
     Unchanged,
     Unknown,
+    Unrecognized,
 }
 
 /// A Node Outcome, or why a node has none.
@@ -585,6 +612,9 @@ pub enum NodeStatus {
     Unchanged,
     /// Its runner was lost before recording what ran.
     Unknown,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl NodeStatus {
@@ -671,6 +701,9 @@ pub enum Outcome {
     /// so whatever the Servers that ran it still run was left there. Its nodes read
     /// Unknown.
     Forgotten,
+    /// Sent by a newer Ployz than this one.
+    #[serde(other)]
+    Unrecognized,
 }
 
 /// Evidence a runner records about the Deployment it claimed.
@@ -1073,6 +1106,10 @@ pub enum DeployedNode {
         id: ConfigId,
         name: ConfigName,
     },
+    /// Sent by a newer Ployz than this one. Cloud names every node it stores.
+    #[serde(other)]
+    #[ts(skip)]
+    Unrecognized,
 }
 
 impl DeployedNode {
@@ -1083,6 +1120,7 @@ impl DeployedNode {
             Self::Service { name, .. } => name.as_str(),
             Self::Volume { name, .. } => name.as_str(),
             Self::Config { name, .. } => name.as_str(),
+            Self::Unrecognized => "unrecognized",
         }
     }
 
@@ -1093,6 +1131,7 @@ impl DeployedNode {
             Self::Service { id, .. } => id.as_str(),
             Self::Volume { id, .. } => id.as_str(),
             Self::Config { id, .. } => id.as_str(),
+            Self::Unrecognized => "",
         }
     }
 }
@@ -2339,9 +2378,10 @@ fn running(stored: &Stored) -> Result<(), RpcError> {
              its outcome stays unknown. Start a new Deployment",
             json!({ "deployment": stored.summary.id }),
         )),
-        DeploymentStatus::Applied | DeploymentStatus::Failed | DeploymentStatus::Cancelled => {
-            Err(ended(&stored.summary.id))
-        }
+        DeploymentStatus::Applied
+        | DeploymentStatus::Failed
+        | DeploymentStatus::Cancelled
+        | DeploymentStatus::Unrecognized => Err(ended(&stored.summary.id)),
         DeploymentStatus::WaitingForCi
         | DeploymentStatus::Queued
         | DeploymentStatus::Superseded => Err(error::conflict(

@@ -265,6 +265,9 @@ pub(super) fn token_remove(root: &ArgMatches) -> Result<(), Error> {
             cloud::account::CredentialKind::Token => {
                 ui::stream(format_args!("Revoked token {}.", removed.id));
             }
+            cloud::account::CredentialKind::Unrecognized => {
+                ui::stream(format_args!("Revoked {}.", removed.id));
+            }
         }
         say_clears(&servers, next.as_ref());
     })?;

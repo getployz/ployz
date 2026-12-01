@@ -247,7 +247,7 @@ export const showCancelling = <D extends Pick<DeploymentSummary, "status" | "in_
 
 const deploymentStatusLabels = {
   waiting_for_ci: "Waiting for CI", queued: "Queued", running: "Deploying", cancelling: "Cancelling", applied: "Deployed", failed: "Failed",
-  unknown: "Unknown", cancelled: "Cancelled", superseded: "Superseded",
+  unknown: "Unknown", cancelled: "Cancelled", superseded: "Superseded", unrecognized: "Unknown",
 } satisfies Record<DeploymentStatus, string>;
 
 /**
@@ -264,7 +264,7 @@ export type NodeLight = "queued" | "deploying" | "deployed" | "failed" | "unknow
 
 const deploymentStatusIcons = {
   waiting_for_ci: "queued", queued: "queued", running: "deploying", cancelling: "deploying", applied: "deployed", failed: "failed",
-  unknown: "unknown", cancelled: "cancelled", superseded: "cancelled",
+  unknown: "unknown", cancelled: "cancelled", superseded: "cancelled", unrecognized: "unknown",
 } satisfies Record<DeploymentStatus, DeploymentLight>;
 
 /** What a Deployment's CI says while it waits for it; a summary the Store wrote before it said so has none. */
@@ -288,7 +288,7 @@ export const shownNodeStatus = ({ outcome, cancelled }: Pick<NodeOutcome, "outco
 
 export const nodeStatusLabels = {
   pending: "Pending", deployed: "Deployed", removed: "Removed", failed: "Failed", cancelled: "Cancelled",
-  not_attempted: "Not attempted", unchanged: "Unchanged", unknown: "Unknown",
+  not_attempted: "Not attempted", unchanged: "Unchanged", unknown: "Unknown", unrecognized: "Unknown",
 } satisfies Record<ShownNodeStatus, string>;
 
 /**
@@ -490,7 +490,9 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
   if ("ingress" in warning) {
     return warning.ingress.type === "port_taken"
       ? `Ingress isn't running on ${warning.server}: something else holds port 80 or 443`
-      : `Ingress isn't running on ${warning.server}: ${warning.ingress.cause}`;
+      : warning.ingress.type === "failed"
+        ? `Ingress isn't running on ${warning.server}: ${warning.ingress.cause}`
+        : `Ingress isn't running on ${warning.server}`;
   }
   if ("service" in warning) {
     if (warning.broken) return `Broken reference: ${warning.variable} in ${warning.service}`;

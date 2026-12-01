@@ -2,9 +2,10 @@ use super::*;
 use crate::storage::Storage;
 
 /// A match with no wildcard, so a new status stops this compiling until
-/// [`DeploymentStatus::ALL`] lists it.
+/// [`DeploymentStatus::ALL`] lists it. A status from a newer Ployz is never stored.
 fn listed(status: DeploymentStatus) -> bool {
     match status {
+        DeploymentStatus::Unrecognized => !DeploymentStatus::ALL.contains(&status),
         DeploymentStatus::WaitingForCi
         | DeploymentStatus::Queued
         | DeploymentStatus::Superseded
