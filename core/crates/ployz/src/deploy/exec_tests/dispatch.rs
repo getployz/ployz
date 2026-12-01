@@ -593,7 +593,7 @@ async fn a_private_image_is_pulled_with_its_services_credentials_only() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its_first_frame() {
+async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it_waits_or_pulls() {
     use ployz_core::{OpaquePayload, ProgressFrame, ServerPhase, ServerWork};
     use std::sync::Arc;
     use tonic::{Request, Response};
@@ -615,7 +615,9 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its
                     .unwrap()
                 };
                 let frames = [
+                    work(ServerPhase::Admitting, false),
                     work(ServerPhase::Queued { ahead: None }, false),
+                    work(ServerPhase::Admitting, false),
                     work(
                         ServerPhase::Pulling {
                             layers_done: 0,
@@ -629,7 +631,7 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its
                 ];
                 tokio::spawn(async move {
                     for (at, frame) in frames.into_iter().enumerate() {
-                        if at > 0 {
+                        if at > 1 {
                             next_after.notified().await;
                         }
                         let _ = sender.send(Ok(frame)).await;
@@ -687,20 +689,21 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its
             run_rows.push(run.status.clone());
             stop_rows.push(stop.status.clone());
             if let OperationStatus::Running { phase, .. } = &run.status {
-                return Some(phase.clone());
+                return Some(Some(phase.clone()));
             }
+            return Some(None);
         }
         None
     };
     let watching = async {
-        let mut shown = Vec::new();
+        let mut shown = None;
         while let Some(event) = rx.recv().await {
             if let Some(phase) = record(event)
-                && shown.last() != Some(&phase)
+                && phase != shown
             {
-                shown.push(phase.clone());
+                shown.clone_from(&phase);
                 release.notify_one();
-                if phase == OperationPhase::PullingImage {
+                if phase == Some(OperationPhase::PullingImage) {
                     return;
                 }
             }
@@ -727,6 +730,7 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its
             phase: OperationPhase::Starting,
             work: Some(queued),
         },
+        OperationStatus::Pending,
         OperationStatus::Running {
             phase: OperationPhase::PullingImage,
             work: Some(pulling),

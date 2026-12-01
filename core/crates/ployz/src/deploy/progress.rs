@@ -228,8 +228,25 @@ impl Progress {
         rows: Vec<usize>,
         call: impl Future<Output = T>,
     ) -> impl Future<Output = T> {
-        let (heard, mut reports) = tokio::sync::watch::channel(None);
-        let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
+        self.hearing(rows, call, Self::set_work)
+    }
+
+    pub(super) fn showing_pull<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+    ) -> impl Future<Output = T> {
+        self.hearing(rows, call, Self::set_pull_work)
+    }
+
+    fn hearing<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+        heard: fn(&Self, usize, ployz_core::ServerWork),
+    ) -> impl Future<Output = T> {
+        let (sent, mut reports) = tokio::sync::watch::channel(None);
+        let mut call = Box::pin(crate::cluster::progress::reporting(sent, call));
         async move {
             loop {
                 tokio::select! {
@@ -237,7 +254,7 @@ impl Progress {
                     Ok(()) = reports.changed() => {
                         if let Some(work) = reports.borrow_and_update().clone() {
                             for index in &rows {
-                                self.set_work(*index, work.clone());
+                                heard(self, *index, work.clone());
                             }
                         }
                     }
@@ -268,30 +285,51 @@ impl Progress {
     }
 
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
-        let pulling = matches!(reported.phase, ployz_core::ServerPhase::Pulling { .. });
         let changed = match self.rows().get_mut(index) {
-            Some(OperationRow { status, .. }) if *status == OperationStatus::Pending => {
-                *status = OperationStatus::Running {
-                    phase: if pulling {
-                        OperationPhase::PullingImage
-                    } else {
-                        OperationPhase::Starting
-                    },
-                    work: Some(reported),
-                };
-                true
-            }
             Some(OperationRow {
-                status: OperationStatus::Running { phase, work },
+                status: OperationStatus::Running { work, .. },
                 ..
             }) if work.as_ref() != Some(&reported) => {
-                if pulling && *phase == OperationPhase::Starting {
-                    *phase = OperationPhase::PullingImage;
-                }
                 *work = Some(reported);
                 true
             }
             _ => false,
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
+    fn set_pull_work(&self, index: usize, reported: ployz_core::ServerWork) {
+        let changed = match self.rows().get_mut(index) {
+            Some(OperationRow { status, .. }) => {
+                let pulling = matches!(
+                    status,
+                    OperationStatus::Running {
+                        phase: OperationPhase::PullingImage,
+                        ..
+                    }
+                );
+                let now = if pulling
+                    || matches!(reported.phase, ployz_core::ServerPhase::Pulling { .. })
+                {
+                    OperationStatus::Running {
+                        phase: OperationPhase::PullingImage,
+                        work: Some(reported),
+                    }
+                } else if reported.waiting() {
+                    OperationStatus::Running {
+                        phase: OperationPhase::Starting,
+                        work: Some(reported),
+                    }
+                } else {
+                    OperationStatus::Pending
+                };
+                let changed = *status != now;
+                *status = now;
+                changed
+            }
+            None => false,
         };
         if changed {
             self.emit();
