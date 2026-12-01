@@ -312,24 +312,18 @@ fn a_needs_upgrade_report_reads_in_the_0_3_18_cli() {
     assert!(detail.contains("server-a"), "{detail}");
 }
 
-/// A drained copy fills the row the Service's other copies leave short. With an
-/// unfiltered row first and an NVMe row second, the copy on the only NVMe Server fills the
-/// NVMe row, so it stays rather than move to an ordinary Server.
-#[test]
-fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
-    let labelled = |hex: char, labels: &[(&str, &str)], accepts_services: bool| {
-        let mut observed = server(hex, None);
-        observed.machine.accepts_services = accepts_services;
-        observed.machine.labels = labels
-            .iter()
-            .map(|(key, value)| (key.parse().unwrap(), value.parse().unwrap()))
-            .collect();
-        observed
-    };
-    let nvme = labelled('a', &[("region", "fsn"), ("disk", "nvme")], false);
-    let plain = labelled('b', &[("region", "fsn")], true);
-    let spare = labelled('c', &[("region", "fsn")], true);
-    let spec: ResolvedServiceSpec = serde_json::from_value(json!({
+fn labelled(hex: char, labels: &[(&str, &str)], accepts_services: bool) -> MachineObservation {
+    let mut observed = server(hex, None);
+    observed.machine.accepts_services = accepts_services;
+    observed.machine.labels = labels
+        .iter()
+        .map(|(key, value)| (key.parse().unwrap(), value.parse().unwrap()))
+        .collect();
+    observed
+}
+
+fn by_rows(rows: serde_json::Value) -> ResolvedServiceSpec {
+    serde_json::from_value(json!({
         "service_id": ServiceId::random(),
         "name": "api",
         "mode": {"mode": "replicated", "replicas": 2},
@@ -338,47 +332,93 @@ fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
             "pull_policy": "missing",
         },
         "regions": {"fsn": 2},
-        "rows": [
-            {"region": "fsn", "count": 1},
-            {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
-        ],
+        "rows": rows,
     }))
-    .unwrap();
-    let copy = |hex: char, on: &MachineObservation| {
-        ContainerObservation::try_from(ployz_core::ContainerObservationParts {
-            rotation: None,
-            r#gen: None,
-            container_id: ployz_core::ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
-            display_name: "api".into(),
-            created_at_unix_nanos: 0,
-            machine_id: on.machine.id,
-            namespace: Namespace::parse("app").unwrap(),
-            kind: ployz_core::ContainerKind::ServiceContainer,
-            runtime: ContainerRuntimeObservation::Running {
-                health: HealthObservation::Healthy,
-            },
-            effective_healthcheck: None,
-            resolved_spec: spec.clone(),
-            address: None,
-            labels: Default::default(),
-            stopped: false,
-            run: None,
-            log_driver: None,
-            admission: None,
-            replaced_by: None,
-        })
-        .unwrap()
-    };
-    let moved = copy('1', &nvme);
+    .unwrap()
+}
+
+fn copy_of(hex: char, on: &MachineObservation, spec: &ResolvedServiceSpec) -> ContainerObservation {
+    ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+        rotation: None,
+        r#gen: None,
+        container_id: ployz_core::ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
+        display_name: "api".into(),
+        created_at_unix_nanos: 0,
+        machine_id: on.machine.id,
+        namespace: Namespace::parse("app").unwrap(),
+        kind: ployz_core::ContainerKind::ServiceContainer,
+        runtime: ContainerRuntimeObservation::Running {
+            health: HealthObservation::Healthy,
+        },
+        effective_healthcheck: None,
+        resolved_spec: spec.clone(),
+        address: None,
+        labels: Default::default(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+    })
+    .unwrap()
+}
+
+/// A drained copy fills the row the Service's other copies leave short. With an
+/// unfiltered row first and an NVMe row second, the copy on the only NVMe Server fills the
+/// NVMe row, so it stays rather than move to an ordinary Server.
+#[test]
+fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
+    let nvme = labelled('a', &[("region", "fsn"), ("disk", "nvme")], false);
+    let plain = labelled('b', &[("region", "fsn")], true);
+    let spare = labelled('c', &[("region", "fsn")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "count": 1},
+        {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
+    ]));
+    let moved = copy_of('1', &nvme, &spec);
     let snapshot = DeploySnapshot {
-        machines: vec![nvme, plain.clone(), spare],
-        containers: vec![moved.clone(), copy('2', &plain)],
+        containers: vec![moved.clone(), copy_of('2', &plain, &spec)],
+        machines: vec![nvme, plain, spare],
         ..Default::default()
     };
-    let held = kept_in_share(&spec, &snapshot, &moved);
-    assert_eq!(held.rows.as_slice(), spec.rows.get(1..).unwrap());
+    let held = shares(&spec, &snapshot, &moved);
+    assert_eq!(
+        held.iter()
+            .map(|held| held.rows.clone())
+            .collect::<Vec<_>>(),
+        vec![spec.rows.get(1..).unwrap().to_vec()]
+    );
     assert!(matches!(
-        destination(&spec, &held, &moved.namespace, &snapshot, false),
+        destination_in(&spec, &held, &moved.namespace, &snapshot, false),
         Err(StayReason::NoDestination { .. })
     ));
+}
+
+/// A copy whose Server left its row still goes where that row is short, never to a row
+/// the other copies already fill.
+#[test]
+fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
+    let left_pool = labelled('a', &[("region", "fsn")], false);
+    let boat = labelled('b', &[("region", "fsn"), ("pool", "boat")], true);
+    let plain = labelled('c', &[("region", "fsn")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "pool": "boat", "count": 1},
+        {"region": "fsn", "count": 1},
+    ]));
+    let moved = copy_of('1', &left_pool, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![moved.clone(), copy_of('2', &plain, &spec)],
+        machines: vec![left_pool, boat.clone(), plain],
+        ..Default::default()
+    };
+    assert_eq!(
+        destination_in(
+            &spec,
+            &shares(&spec, &snapshot, &moved),
+            &moved.namespace,
+            &snapshot,
+            false
+        ),
+        Ok(boat.machine.id)
+    );
 }

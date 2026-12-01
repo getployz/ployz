@@ -543,10 +543,16 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    let moved = kept_in_share(spec, snapshot, placed);
     // Whether the copy carries a Free receipt is the Config Store's to say, which this
     // plan doesn't read; the move asks before it picks a Server.
-    destination(spec, &moved, &service.namespace, snapshot, false).err()
+    destination_in(
+        spec,
+        &shares(spec, snapshot, placed),
+        &service.namespace,
+        snapshot,
+        false,
+    )
+    .err()
 }
 
 /// The copy an earlier drain's move of `old` brought In on a Server that can keep it, if
@@ -661,28 +667,33 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
         return false;
     }
     stranded.iter().any(|container| {
-        destinations(
-            &kept_in_share(&container.resolved_spec, snapshot, container),
-            &container.namespace,
-            snapshot,
-            &PlanOptions::default(),
-        )
-        .is_ok_and(|machines| !machines.is_empty())
+        shares(&container.resolved_spec, snapshot, container)
+            .iter()
+            .any(|held| {
+                destinations(
+                    held,
+                    &container.namespace,
+                    snapshot,
+                    &PlanOptions::default(),
+                )
+                .is_ok_and(|machines| !machines.is_empty())
+            })
     })
 }
 
-/// `spec` held to the share of its replicas a move of `copy` has to fill. Of its rows,
-/// that is the one the Service's other copies leave short, each counted in the narrowest
-/// row that matches its Server, as a Deploy fills them.
-fn kept_in_share(
+/// `spec` held to each share of its replicas a move of `copy` may fill, the first to try
+/// first. Of its rows, those the Service's other copies leave short, narrowest first, each
+/// copy counted in the narrowest row that matches its Server, as a Deploy fills them. None
+/// when they leave no row short.
+fn shares(
     spec: &ResolvedServiceSpec,
     snapshot: &DeploySnapshot,
     copy: &ContainerObservation,
-) -> RequestedServiceSpec {
+) -> Vec<RequestedServiceSpec> {
     let requested = spec.to_requested();
-    let source = machine(snapshot, &copy.machine_id);
     if requested.rows.is_empty() {
-        return requested.held_on(source).unwrap_or(requested);
+        let source = machine(snapshot, &copy.machine_id);
+        return vec![requested.held_on(source).unwrap_or(requested)];
     }
     let matched = |row: &ReplicaRowSpec| {
         snapshot
@@ -714,15 +725,40 @@ fn kept_in_share(
             *left -= 1;
         }
     }
-    requested
+    let mut short = requested
         .rows
         .iter()
         .zip(&left)
-        .filter(|(row, left)| **left > 0 && row.admits(source))
-        .min_by_key(|(row, _)| matched(row))
+        .filter(|(_, left)| **left > 0)
         .map(|(row, _)| row)
-        .or_else(|| requested.rows.iter().find(|row| row.admits(source)))
-        .map_or_else(|| requested.clone(), |row| requested.held_to_row(row))
+        .collect::<Vec<_>>();
+    short.sort_by_key(|row| matched(row));
+    short
+        .into_iter()
+        .map(|row| requested.held_to_row(row))
+        .collect()
+}
+
+/// The Server for `spec`'s moved copy: [`destination`] for the first of `shares` that has
+/// one.
+fn destination_in(
+    spec: &ResolvedServiceSpec,
+    shares: &[RequestedServiceSpec],
+    namespace: &Namespace,
+    snapshot: &DeploySnapshot,
+    free: bool,
+) -> Result<MachineId, StayReason> {
+    let mut refused = StayReason::NoDestination {
+        detail: "every row of its replicas has its copies".to_owned(),
+        upgrade: Vec::new(),
+    };
+    for held in shares {
+        match destination(spec, held, namespace, snapshot, free) {
+            Ok(id) => return Ok(id),
+            Err(reason) => refused = reason,
+        }
+    }
+    Err(refused)
 }
 
 fn in_rotation<'a>(
@@ -1055,9 +1091,9 @@ async fn move_one(
     let from = MachineRef::from(source);
     let spec = &container.resolved_spec;
     let free = client.carries_free(&container.namespace, spec).await;
-    let dest = destination(
+    let dest = destination_in(
         spec,
-        &kept_in_share(spec, snapshot, container),
+        &shares(spec, snapshot, container),
         &container.namespace,
         snapshot,
         free,
