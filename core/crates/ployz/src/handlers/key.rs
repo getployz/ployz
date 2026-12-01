@@ -1038,7 +1038,6 @@ pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     remove_key(leaf, code)?.answer(code, out)
 }
 
-/// What the Servers answered to removing a CI or agent key, before it is printed.
 pub(super) enum Removing {
     Unread(Gaps),
     Removed {
@@ -1049,8 +1048,6 @@ pub(super) enum Removing {
 }
 
 impl Removing {
-    /// # Errors
-    /// Returns a partial result when a Server didn't answer.
     pub(super) fn answer(self, code: DeviceCode, out: ui::Answer) -> Result<ui::Done, Error> {
         match self {
             Self::Unread(unread) => out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
@@ -1078,10 +1075,6 @@ impl Removing {
     }
 }
 
-/// Stop trusting the CI or agent key `code` on every Server.
-///
-/// # Errors
-/// Returns `not_found` when no Server holds it.
 pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<Removing, Error> {
     runtime()?.block_on(async {
         let mut client = route::connect_full(leaf, context(leaf)).await?;

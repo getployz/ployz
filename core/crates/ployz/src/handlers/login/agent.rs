@@ -190,13 +190,13 @@ pub(super) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         Err(error) => return Err(error.into()),
     }
     ui::note(format_args!("Revoked the agent token {}.", login.token_id));
-    let done = match key::remove_key(leaf, code) {
-        Ok(removing) => removing.answer(code, out)?,
+    let answered = match key::remove_key(leaf, code) {
+        Ok(removing) => Ok(removing.answer(code, out)?),
         Err(error) if error.report().code == RpcErrorCode::NotFound => {
             ui::warn(format!(
                 "These servers don't trust agent key {code}. If another cluster does, run ployz key rm {code} there."
             ));
-            out.json_only(&serde_json::json!({ "servers": [] }))?
+            Err(out)
         }
         Err(error) => return Err(error),
     };
@@ -205,7 +205,10 @@ pub(super) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         source,
     })?;
     ui::note("Logged the agent out.");
-    Ok(done)
+    match answered {
+        Ok(done) => Ok(done),
+        Err(out) => out.json_only(&serde_json::json!({ "servers": [] })),
+    }
 }
 
 #[cfg(test)]
