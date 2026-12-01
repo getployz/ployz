@@ -238,8 +238,8 @@ impl RpcError {
     }
 
     /// `self` from a call on a progress row whose target sent no progress for the
-    /// caller's whole idle window, last seen at `step`. Such a call also
-    /// [`Self::timed_out`], so it is never sent again. Read back by [`Self::stalled`].
+    /// caller's whole idle window. Such a call also [`Self::timed_out`], so it is never
+    /// sent again. Read back by [`Self::stalled`].
     #[must_use]
     pub fn stalled_call(self, step: Option<crate::ServerStep>) -> Self {
         self.mark(&Stalled(step)).mark(&TimedOut)

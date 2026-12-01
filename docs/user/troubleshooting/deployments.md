@@ -14,9 +14,8 @@ shows one row per Service, grouped under the depth at which it starts. The count
 row is Servers, not replicas. A deploy downloads each image only onto the Servers that run it,
 and a Service starts on a Server as soon as its own image is there, so one large image holds
 up only the Services that run it. A Service whose image is downloading reads `pulling 0/3`.
-Before any Service starts, a deploy with Volumes to create reads
-`waiting 0/3 (pulling <image> or preparing Volumes)`. A Service
-whose pull policy is Never has nothing to pull and reads `waiting` until it starts. When a Server is
+A Service whose pull policy is Never has nothing to pull and reads `waiting` until it starts.
+When a Server is
 the one holding a row up, the row names it and what it's doing, as in
 `booting 0/3 · waiting on web-2 · creating`. It adds `(slow disk)`, as in
 `waiting on web-2 (slow disk) · creating`, when that Server's disk is the slow part. `--json`
