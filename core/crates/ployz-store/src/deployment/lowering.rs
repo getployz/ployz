@@ -68,6 +68,7 @@ pub(crate) fn retirements(
     removed: &BTreeSet<ServiceLineageId>,
 ) -> Result<Vec<Retire>, RpcError> {
     let applied = applied_state(tx, environment, saved)?;
+    let history = Ran::history(tx, environment)?;
     let gone = |id: &str| removed.iter().any(|removed| removed.as_str() == id);
     let kept: BTreeSet<&ServiceName> = saved
         .services
@@ -84,7 +85,7 @@ pub(crate) fn retirements(
         {
             continue;
         }
-        let (name, runtimes) = ran_as(tx, environment, &applied, id)?;
+        let (name, runtimes) = ran_as(&history, &applied, id)?;
         let runtimes = ServiceRemovals::from_names(
             runtimes.iter().filter(|name| !kept.contains(name)).cloned(),
         );
@@ -99,13 +100,47 @@ pub(crate) fn retirements(
     Ok(retire)
 }
 
+/// One started or queued Deployment of an Environment, as [`ran_as`] reads it.
+struct Ran {
+    text: String,
+    nodes: Vec<TargetNode>,
+    run: Run,
+    applied: bool,
+}
+
+impl Ran {
+    /// Every started or queued Deployment of `environment`, newest first. Read once
+    /// per write: each row's Run is large, and a full Deployment asks after every
+    /// Service it ships.
+    fn history(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Vec<Self>, RpcError> {
+        let rows = tx.query(
+            &format!(
+                "SELECT nodes, run, status FROM config_deployment \
+             WHERE environment_id = ?1 AND number IS NOT NULL \
+             AND (started IS NOT NULL OR status = '{QUEUED}') \
+             ORDER BY number DESC"
+            ),
+            &[environment.as_str().into()],
+        )?;
+        rows.iter()
+            .map(|row| {
+                Ok(Self {
+                    text: row.text(0)?.to_owned(),
+                    nodes: row.json(0, "Deployment")?,
+                    run: row.json(1, "Deployment")?,
+                    applied: row.text(2)? == "applied",
+                })
+            })
+            .collect()
+    }
+}
+
 /// The name of Service lineage `id` and every runtime Service it may run as: by
-/// `applied`, and by each started or queued Deployment since the last one that
-/// removed it, less each runtime an Applied Deployment that reached it since tore
-/// down beside it.
+/// `applied`, and by each started or queued Deployment of `history` since the last
+/// one that removed it, less each runtime an Applied Deployment that reached it
+/// since tore down beside it.
 fn ran_as(
-    tx: &mut dyn Tx,
-    environment: &EnvironmentId,
+    history: &[Ran],
     applied: &SavedEnvironmentIntent,
     id: &ServiceLineageId,
 ) -> Result<(Option<ServiceName>, ServiceRemovals), RpcError> {
@@ -119,35 +154,22 @@ fn ran_as(
         name = Some(crate::scope::service_name(service)?);
         runtimes.extend([service.config.private_dns.clone()]);
     }
-    let rows = tx.query(
-        &format!(
-            "SELECT nodes, run, status FROM config_deployment \
-         WHERE environment_id = ?1 AND number IS NOT NULL \
-         AND (started IS NOT NULL OR status = '{QUEUED}') \
-         AND nodes LIKE ?2 \
-         ORDER BY number DESC"
-        ),
-        &[
-            environment.as_str().into(),
-            node_pattern(id.as_str()).as_str().into(),
-        ],
-    )?;
+    let named = node_pattern(id.as_str());
+    let named = named.trim_matches('%');
     let mut torn_down = BTreeSet::new();
-    for row in &rows {
-        let run: Run = row.json(1, "Deployment")?;
+    for ran in history.iter().filter(|ran| ran.text.contains(named)) {
         // What ran it before a Deployment removed it is gone.
-        if run.nodes.get(id.as_str()) == Some(&NodeStatus::Removed) {
+        if ran.run.nodes.get(id.as_str()) == Some(&NodeStatus::Removed) {
             break;
         }
-        let nodes: Vec<TargetNode> = row.json(0, "Deployment")?;
         // Applied means every operation the preview planned completed, so the
         // Deployment tore down what it shipped beside on every Machine it reached.
         // A copy on a Machine it could not check is the next full Deploy's prune,
         // not a removal to name again. What any other Deployment shipped or tried
         // to tear down may run still, and so may what an Applied one left waiting:
         // it planned nothing for that Service.
-        let torn = row.text(2)? == "applied" && run.unreached().all(|left| left != id.as_str());
-        for node in nodes.iter().filter(|node| node.id() == id.as_str()) {
+        let torn = ran.applied && ran.run.unreached().all(|left| left != id.as_str());
+        for node in ran.nodes.iter().filter(|node| node.id() == id.as_str()) {
             if let TargetNode::Service {
                 name: then,
                 removals,
@@ -184,6 +206,7 @@ fn renamed(
     saved: &SavedEnvironmentIntent,
 ) -> Result<Vec<Retire>, RpcError> {
     let applied = applied_state(tx, environment, saved)?;
+    let history = Ran::history(tx, environment)?;
     let runs: BTreeSet<&ServiceName> = saved
         .services
         .iter()
@@ -192,7 +215,7 @@ fn renamed(
     let mut retire = Vec::new();
     for service in &saved.services {
         let id = parse_stored(&service.id)?;
-        let (_, runtimes) = ran_as(tx, environment, &applied, &id)?;
+        let (_, runtimes) = ran_as(&history, &applied, &id)?;
         let runtimes = ServiceRemovals::from_names(
             runtimes.iter().filter(|name| !runs.contains(name)).cloned(),
         );
