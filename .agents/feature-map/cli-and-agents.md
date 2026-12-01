@@ -249,7 +249,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Reach:** through `ployz mcp` or `/mcp`: stage a change and call `deploy`; open the returned `/cloud/ada/approve/<id>`; **Approve with passkey** (or **Approve and deploy** when nothing needs signing) or **Deny**; poll `proposal_status`
 - **Proof:** the tool returns a link, not a deployment; the page lists what it destroys and, with enforcing Servers, the lines the passkey signs; after approve `proposal_status` turns approved and a deployment runs as the agent's user; deny passes the reason; if the Environment changed first the page says **This deploy changed since it was asked for. Ask again.**; in an unclaimed sandbox nothing waits
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server (`--cloud`; `verify-cluster approve`); verify-dashboard SERVERS=1 for the page; verify-approval-binding
+- **Drive:** verify-server (`--cloud`); verify-dashboard SERVERS=1 for the page; verify-approval-binding
 - **Compat:** Cloud→Server: an all-0.3.19 Cluster deploys unsigned, so no passkey lines show
 - **Docs:** account/connect-an-agent.md#approve-a-deploy
 

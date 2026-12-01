@@ -316,20 +316,6 @@ def approve_device(run, commands):
     save(run)
 
 
-def answer(run, commands, approval, *, approve, reason=None):
-    """Approve or deny a pending approval with the Organization Token. Approving asks for the Organization's slug at
-    a terminal, which `cli` doesn't give, so it runs under `script` with the slug typed."""
-    if "cloud" not in run:
-        raise RuntimeError("approve and deny need a --cloud run")
-    if not approve:
-        return cli(run, commands, ["org", "approval", "deny", approval, *(["--reason", reason] if reason else [])],
-                   check=False, timeout=60)
-    ployz, environment, workspace = cli_environment(run)
-    return commands(["script", "-qfec", shlex.join([ployz, "org", "approval", "approve", approval]), "/dev/null"],
-                    cwd=workspace, env=environment, input=(run["cloud"]["organization"] + "\r").encode(),
-                    check=False, timeout=60)
-
-
 PARTITION = """
 tables=
 for peer in "$@"; do
@@ -1155,7 +1141,7 @@ def main():
     reaping.add_argument("--older-than", type=float, default=24, metavar="HOURS", help="Age that makes a run removable; 24 by default")
     reaping.add_argument("--force", action="store_true", help="Also remove runs whose owner process is still alive")
     reaping.add_argument("--yes", action="store_true", help="Remove the runs marked remove")
-    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak", "approve", "deny"]:
+    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak"]:
         command = actions.add_parser(action)
         if action == "add":
             command.description = ("Boot one more Machine on machine-1's daemon, enroll it into the run's Cluster, "
@@ -1188,11 +1174,6 @@ def main():
                                  help=daemon_help + "; Machines not named keep their source")
         if action == "exec":
             command.add_argument("machine", help="machine-1, machine-2, …")
-        if action in ["approve", "deny"]:
-            command.description = f"{action.capitalize()} a pending approval with the Organization Token; --cloud runs only"
-            command.add_argument("approval", help="The approval id, from: cli RUN -- org approval ls")
-        if action == "deny":
-            command.add_argument("--reason", help="Why not, passed back to whoever asked")
         if action == "cli":
             command.add_argument("--device", action="store_true",
                                  help="Act as the seeded owner's approved device, not the Organization Token; "
@@ -1260,11 +1241,6 @@ def main():
             dns_soak_start(commands, backend, machine, args.name, args.workload)
             return 0
         return dns_soak_stop(commands, backend, machine)
-    if args.action in ["approve", "deny"]:
-        result = answer(run, commands, args.approval, approve=args.action == "approve", reason=getattr(args, "reason", None))
-        sys.stdout.buffer.write(result.stdout)
-        sys.stderr.buffer.write(result.stderr)
-        return result.returncode
     if (args.action == "probe" or getattr(args, "device", False)) and "cloud" in run and not run.get("device"):
         raise RuntimeError("This --cloud run has no approved device; `up` approves one for the seeded owner after enrollment")
     if args.action == "probe":

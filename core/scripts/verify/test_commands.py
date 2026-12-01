@@ -191,14 +191,6 @@ class CloudCredentials(unittest.TestCase):
         _, environment, _ = cluster.cli_environment(self.run_)
         self.assertEqual(environment["PLOYZ_TOKEN"], "token")
 
-    def test_approving_types_the_organization_at_a_terminal(self):
-        commands = unittest.mock.Mock()
-        cluster.answer(self.run_, commands, "id-1", approve=True)
-        args, kwargs = commands.call_args
-        self.assertEqual(args[0][:2], ["script", "-qfec"])
-        self.assertTrue(args[0][2].endswith("org approval approve id-1"))
-        self.assertEqual(kwargs["input"], b"ada\r")
-
 
 class RunState(unittest.TestCase):
     """A run that up never finished, or down never finished, accepts only down."""
