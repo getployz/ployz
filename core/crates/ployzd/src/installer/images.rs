@@ -38,16 +38,20 @@ impl FirstImages {
             .clone();
         let started = Instant::now();
         let pulls = tokio::spawn(tokio::time::timeout(BUDGET, async move {
+            let mut failed = Ok(());
             for image in crate::images::FIRST {
-                crate::docker_image::prepare_image(
+                if let Err(error) = crate::docker_image::prepare_image(
                     &docker,
                     image,
                     ployz_core::PullPolicy::Missing,
                     None,
                 )
-                .await?;
+                .await
+                {
+                    failed = Err(error);
+                }
             }
-            Ok(())
+            failed
         }));
         Some(Self { pulls, started })
     }
@@ -58,7 +62,7 @@ impl FirstImages {
         match self.pulls.await {
             Ok(Ok(Ok(()))) => super::finished("Pulled Ployz's images", self.started),
             Ok(Ok(Err(error))) => println!(
-                "Left Ployz's images to the daemon, which pulls them when it starts: {}",
+                "Left some of Ployz's images to the daemon, which pulls them when it starts: {}",
                 ployz_core::error_chain::inline(&error)
             ),
             Ok(Err(_)) => println!(

@@ -492,6 +492,9 @@ impl Daemon {
                 if let Some(prefetch) = before_other_pulls.clone() {
                     prefetch.await;
                 }
+                if shutdown.is_cancelled() {
+                    return Ok(());
+                }
                 optional_plane(containers.clone(), &shutdown, |runtime| {
                     let shutdown = shutdown.clone();
                     async move { runtime.collector().run(shutdown).await }
