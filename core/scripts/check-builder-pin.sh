@@ -21,7 +21,7 @@ if [ $# -gt 0 ]; then
 else
     sha=$(sed -n 's/^pub const BUILDER_SHA: &str = "\([0-9a-f]\{40\}\)";$/\1/p' "$root/crates/ployz-core/src/authority/rule.rs")
     [ -n "$sha" ] || fail "no BUILDER_SHA in crates/ployz-core/src/authority/rule.rs"
-    curl -fsSL --proto '=https' --retry 3 -o "$work/build.yml" \
+    curl -fsSL --proto '=https' --retry 5 --retry-all-errors --retry-max-time 120 --max-time 30 -o "$work/build.yml" \
         "https://raw.githubusercontent.com/getployz/build/$sha/.github/workflows/build.yml"
 fi
 
@@ -45,7 +45,7 @@ masked=$(sed -e "s/^      PLOYZ_RELEASE: $release\$/      PLOYZ_RELEASE: RELEASE
 [ "$masked" = "$reviewed" ] || fail "build.yml differs from the builder Ployz reviewed (digest $masked)"
 
 for file in checksums.txt checksums.txt.minisig; do
-    curl -fsSL --proto '=https' --retry 3 -o "$work/$file" \
+    curl -fsSL --proto '=https' --retry 5 --retry-all-errors --retry-max-time 120 --max-time 30 -o "$work/$file" \
         "https://github.com/getployz/ployz/releases/download/$release/$file"
 done
 trusted=$(minisign -V -Q -P "$(sed -n 2p "$root/crates/ployz-core/release.pub")" \
