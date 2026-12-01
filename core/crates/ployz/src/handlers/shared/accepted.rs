@@ -42,7 +42,7 @@ pub(in crate::handlers) fn take_off(
         &admitted,
         None,
         events,
-        crate::ui::Follow::unmigrated(),
+        &crate::ui::Follow::unmigrated(),
     )?;
     Ok((view, ran))
 }

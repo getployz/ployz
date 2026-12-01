@@ -92,7 +92,7 @@ fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
             None,
             Some(&owned),
             &signal,
-            crate::ui::Follow::granted(),
+            &crate::ui::Follow::granted(),
         );
         release.send(()).unwrap();
         assert!(followed.is_err());
@@ -199,7 +199,7 @@ fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
         Some(events),
         Some(&owned),
         &tokio_util::sync::CancellationToken::new(),
-        crate::ui::Follow::granted(),
+        &crate::ui::Follow::granted(),
     )
     .unwrap();
     let since_end = runner_ended_at.recv().unwrap().elapsed();
@@ -386,7 +386,7 @@ fn a_follower_returns_after_a_late_renewal_of_expired_cleanup() {
         None,
         None,
         &signal,
-        crate::ui::Follow::granted(),
+        &crate::ui::Follow::granted(),
     );
     let _ = done.send(());
     watchdog.join().unwrap();

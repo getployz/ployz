@@ -23,7 +23,7 @@ pub use exit::{PARTIAL_EXIT, exit, exit_code};
 pub(crate) use exit::{after_result, plain};
 pub(crate) use mode::unattended;
 pub use mode::{Mode, Surroundings, mode};
-pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw};
+pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Std};
 pub(crate) use prompt::{Unasked, agree, can_prompt, confirm, input, secret, select};
 pub use result::json;
 pub(crate) use result::{

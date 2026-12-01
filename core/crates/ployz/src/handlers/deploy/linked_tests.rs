@@ -386,9 +386,13 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
         no_prune: false,
     };
     let _json = crate::ui::test_mode(true);
-    let Err(failure) =
-        super::super::upload_and_ship(matches, &store, request, None, crate::ui::Follow::granted())
-    else {
+    let Err(failure) = super::super::upload_and_ship(
+        matches,
+        &store,
+        request,
+        None,
+        &crate::ui::Follow::granted(),
+    ) else {
         panic!("a denied link admitted a Deployment");
     };
     assert_eq!(

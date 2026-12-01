@@ -1342,7 +1342,6 @@ fn docker_tail(matches: &ArgMatches, options: &LogsOptions) -> i32 {
     }
 }
 
-/// A line Ployz Cloud stored.
 struct Stored<'a> {
     line: &'a StoredLine,
     utc: bool,
@@ -1387,11 +1386,15 @@ impl crate::ui::Item for Stored<'_> {
         }))
     }
 
-    fn text(&self) -> Option<(Vec<u8>, bool)> {
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
         let prefix = self.with(|view| view.prefix(self.utc));
         Some((
             format!("{prefix}{}\n", self.message()).into_bytes(),
-            self.stderr(),
+            if self.stderr() {
+                crate::ui::Std::Err
+            } else {
+                crate::ui::Std::Out
+            },
         ))
     }
 }
@@ -1446,7 +1449,7 @@ async fn print_logs(
             Err(crate::operator::LogFault::Error(error)) => return Err(Error::unavailable(error)),
             Err(crate::operator::LogFault::Stalled(machine_id)) => {
                 gaps.stopped(machine_id);
-                out.aside(&*gaps)?;
+                out.stopped(gaps)?;
                 continue;
             }
         };
@@ -1478,7 +1481,6 @@ async fn print_logs(
     })
 }
 
-/// A line a container wrote, read from its Server as it arrives.
 struct Live<'a> {
     entry: &'a LogEntry,
     utc: bool,
@@ -1490,13 +1492,18 @@ impl crate::ui::Item for Live<'_> {
         log_line(self.entry, self.deployments)
     }
 
-    fn text(&self) -> Option<(Vec<u8>, bool)> {
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
         let (message, stderr) = printable_log_bytes(&self.entry.body)?;
         let mut text = LogLine::from_live(self.entry, self.deployments)
             .prefix(self.utc)
             .into_bytes();
         text.extend_from_slice(message);
-        Some((text, stderr))
+        let onto = if stderr {
+            crate::ui::Std::Err
+        } else {
+            crate::ui::Std::Out
+        };
+        Some((text, onto))
     }
 }
 

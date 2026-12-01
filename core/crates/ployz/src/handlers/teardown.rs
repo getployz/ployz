@@ -186,7 +186,7 @@ pub(super) fn remove(
                     &deployment,
                     None,
                     writer,
-                    crate::ui::Follow::unmigrated(),
+                    &crate::ui::Follow::unmigrated(),
                 ) {
                     Err(error) if swept(&error, || gone(store, project, environment)) => {
                         return removed(&mut ran);

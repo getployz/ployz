@@ -1,33 +1,36 @@
-//! Every command that names its kind of output in `ployz schema --json` prints what that
-//! kind allows, as a program reads it and as a pipe reads it. A command joins this check
-//! the day it names its kind.
 #![cfg(unix)]
 
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-/// One way to call each command that names its kind, after the commands that set it up.
-/// None of them reaches a Server, so most end in a refusal, which the kinds cover too.
-type Call = (
-    &'static str,
-    &'static [&'static [&'static str]],
-    &'static [&'static str],
-);
+struct Call {
+    command: &'static str,
+    setup: &'static [&'static [&'static str]],
+    args: &'static [&'static str],
+}
+
+const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
+    Call {
+        command,
+        setup: &[],
+        args,
+    }
+}
 
 const CALLS: &[Call] = &[
-    ("server ls", &[], &["server", "ls"]),
-    (
-        "deploy",
-        &[
+    call("server ls", &["server", "ls"]),
+    Call {
+        command: "deploy",
+        setup: &[
             &["project", "new", "shop"],
             &["service", "add", "web", "--image", "alpine:3.23.3"],
         ],
-        &["deploy", "--plan"],
-    ),
-    ("logs", &[], &["logs", "web"]),
-    ("server logs", &[], &["server", "logs"]),
-    ("exec", &[], &["exec", "web", "--", "true"]),
+        args: &["deploy", "--plan"],
+    },
+    call("logs", &["logs", "web"]),
+    call("server logs", &["server", "logs"]),
+    call("exec", &["exec", "web", "--", "true"]),
 ];
 
 fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
@@ -63,7 +66,6 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
     command.output().unwrap()
 }
 
-/// The commands that name their kind, with the kind.
 fn kinds() -> Vec<(String, String)> {
     let home = tempfile::tempdir().unwrap();
     let schema = ployz(home.path(), &["schema"], true);
@@ -88,7 +90,6 @@ fn is_error(value: &Value) -> bool {
         .all(|field| value.pointer(field).is_some_and(Value::is_string))
 }
 
-/// stdout as a program reads it: one object, or one object per line.
 fn objects(command: &str, stdout: &[u8]) -> Vec<Value> {
     let stdout = std::str::from_utf8(stdout).unwrap();
     if let Ok(one) = serde_json::from_str::<Value>(stdout) {
@@ -109,9 +110,9 @@ fn each_command_prints_what_its_kind_allows() {
     let kinds = kinds();
     assert!(!kinds.is_empty(), "no command names its kind of output");
     for (command, kind) in &kinds {
-        let (_, setup, args) = CALLS
+        let Call { setup, args, .. } = CALLS
             .iter()
-            .find(|(named, ..)| named == command)
+            .find(|call| call.command == command)
             .unwrap_or_else(|| panic!("`{command}` names its kind; add a call for it to CALLS"));
         let home = tempfile::tempdir().unwrap();
         for step in *setup {

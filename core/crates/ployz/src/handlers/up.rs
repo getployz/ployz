@@ -104,7 +104,7 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
             no_prune: matches.get_flag("no-prune"),
         },
         events,
-        crate::ui::Follow::unmigrated(),
+        &crate::ui::Follow::unmigrated(),
     )?;
     let view = &shipped.view;
     // ponytail: the Deployment already ran, so a failed read only leaves the URLs out.

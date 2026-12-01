@@ -840,7 +840,7 @@ fn redeploy(
         &admitted,
         None,
         events,
-        crate::ui::Follow::unmigrated(),
+        &crate::ui::Follow::unmigrated(),
     )?;
     if shipped.ran.is_ok() {
         return Ok(shipped.view.deployment.number);

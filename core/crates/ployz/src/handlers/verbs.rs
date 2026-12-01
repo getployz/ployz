@@ -61,11 +61,8 @@ pub(crate) enum KeepsRunning {
     With(&'static str),
 }
 
-/// A command's handler, by the kind of output it has. A kind hands the handler the one
-/// writer it may print through; see `ui::out`.
 #[derive(Clone, Copy)]
 pub(crate) enum Run {
-    /// Prints for itself, as every command did before the kinds. Each is left to move.
     Unmigrated(Handler),
     Result(fn(&ArgMatches, ui::Answer) -> Result<ui::Done, Error>),
     Events(fn(&ArgMatches, ui::Follow) -> Result<ui::Done, Error>),
@@ -137,7 +134,6 @@ impl Verb {
         Self::new(path, Surface::Internal, approval, command, run)
     }
 
-    /// A Cloud command whose handler has moved to its kind.
     const fn cloud_as(
         path: &'static str,
         approval: Approval,
@@ -150,7 +146,6 @@ impl Verb {
         }
     }
 
-    /// The kind of output it has, once it has moved to one.
     pub(crate) const fn output(&self) -> Option<ui::Output> {
         match self.run {
             Run::Unmigrated(_) => None,
@@ -161,7 +156,6 @@ impl Verb {
         }
     }
 
-    /// Run it, handing its handler the writer of its kind.
     pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Error> {
         match self.run {
             Run::Unmigrated(run) => run(matches),

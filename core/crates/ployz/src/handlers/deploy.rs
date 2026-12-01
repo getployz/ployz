@@ -270,7 +270,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         message: matches.get_one::<String>("message").cloned(),
         no_prune,
     };
-    upload_and_ship(matches, &store, request, events, out)?.finish(out.answer())
+    upload_and_ship(matches, &store, request, events, &out)?.finish(out.answer())
 }
 
 /// The Services whose running Containers `deploy --recreate` replaces: those it names,
@@ -358,7 +358,7 @@ pub(super) fn upload_and_ship(
     store: &Store,
     request: Request,
     events: Option<std::io::BufWriter<std::fs::File>>,
-    out: ui::Follow,
+    out: &ui::Follow,
 ) -> Result<Shipped, Error> {
     let Request {
         environment,
@@ -473,7 +473,7 @@ fn wants_a_person(matches: &ArgMatches, error: &Error) -> bool {
 }
 
 /// The plan event: the nodes `view`'s Deployment targets, as Cloud admitted it.
-fn stream_plan(out: ui::Follow, view: &DeploymentView) {
+fn stream_plan(out: &ui::Follow, view: &DeploymentView) {
     let nodes: Vec<_> = view.nodes.iter().map(|node| &node.node).collect();
     out.event(
         "plan",
@@ -486,7 +486,7 @@ fn stream_plan(out: ui::Follow, view: &DeploymentView) {
 }
 
 /// The event that says this command follows `deployment`.
-fn stream_started(out: ui::Follow, deployment: &DeploymentSummary) {
+fn stream_started(out: &ui::Follow, deployment: &DeploymentSummary) {
     out.event(
         "deployment",
         serde_json::json!({
@@ -682,7 +682,7 @@ fn ship(
     events: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Result<(), Error> {
     let out = ui::Follow::unmigrated();
-    let shipped = execute(matches, store, admitted, None, events, out)?;
+    let shipped = execute(matches, store, admitted, None, events, &out)?;
     let again = progress::removal_retry(&shipped.view, |words| Rerun::then(matches, words));
     shipped
         .finish(out.answer())
@@ -772,7 +772,7 @@ pub(super) fn execute(
     admitted: &DeploymentSummary,
     source: Option<&Path>,
     events: Option<std::io::BufWriter<std::fs::File>>,
-    out: ui::Follow,
+    out: &ui::Follow,
 ) -> Result<Shipped, Error> {
     let hint = hint_for(matches, admitted);
     stream_started(out, admitted);
@@ -1209,7 +1209,7 @@ fn follow(
     mut events: Option<std::io::BufWriter<std::fs::File>>,
     runner: Option<&OwnedRunner<'_, '_>>,
     signal: &tokio_util::sync::CancellationToken,
-    out: ui::Follow,
+    out: &ui::Follow,
 ) -> Result<Followed, Error> {
     let wait_runtime = runtime()?;
     let mut last = None;

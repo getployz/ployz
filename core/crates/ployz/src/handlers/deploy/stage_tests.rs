@@ -69,7 +69,16 @@ fn staged_after_refusal(image: Option<&str>) -> Vec<serde_json::Value> {
         no_prune: false,
     };
 
-    assert!(upload_and_ship(matches, &store, request, None, crate::ui::Follow::granted()).is_err());
+    assert!(
+        upload_and_ship(
+            matches,
+            &store,
+            request,
+            None,
+            &crate::ui::Follow::granted()
+        )
+        .is_err()
+    );
     local
         .read(
             &owner,

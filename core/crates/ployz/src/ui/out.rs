@@ -18,7 +18,6 @@ use serde::Serialize;
 use super::Gaps;
 use crate::failure::Failure;
 
-/// Which of the four kinds a command is, as `ployz schema` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Output {
@@ -28,27 +27,21 @@ pub(crate) enum Output {
     Raw,
 }
 
-/// Proof that a handler answered through its kind's writer.
 #[derive(Debug)]
 pub(crate) struct Done(());
 
-/// Where a `Result` command answers, once.
 #[derive(Debug)]
 pub(crate) struct Answer(());
 
 impl Answer {
-    /// For dispatch, which hands one to a `Result` handler.
     pub(crate) const fn granted() -> Self {
         Self(())
     }
 
-    /// For a caller whose own command still prints for itself. Each use is a command
-    /// left to move to its kind.
     pub(crate) const fn unmigrated() -> Self {
         Self(())
     }
 
-    /// `value` under `--json`, else what `human` prints.
     pub(crate) fn reply<T: Serialize + ?Sized>(
         self,
         value: &T,
@@ -57,7 +50,6 @@ impl Answer {
         super::finish(value, human).map(|()| Done(()))
     }
 
-    /// What the command did: `value` under `--json`, else `sentence`.
     pub(crate) fn done<T: Serialize + ?Sized>(
         self,
         value: &T,
@@ -66,8 +58,6 @@ impl Answer {
         self.reply(value, || super::stream(sentence))
     }
 
-    /// A fan-out: `{key: value, failures, omitted}` or `human`, then one warning per
-    /// Machine that didn't answer, and the partial exit if any gap.
     pub(crate) fn fanout(
         self,
         key: &str,
@@ -79,8 +69,7 @@ impl Answer {
     }
 }
 
-/// Where an `Events` command says what happens as it happens, then answers once.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Follow(());
 
 impl Follow {
@@ -88,32 +77,30 @@ impl Follow {
         Self(())
     }
 
-    /// As [`Answer::unmigrated`].
     pub(crate) const fn unmigrated() -> Self {
         Self(())
     }
 
-    /// Under `--json`, one `{"event": name, "at": now, ..fields}` line. A person sees the
-    /// progress the command draws instead.
-    pub(crate) fn event(self, name: &str, fields: serde_json::Value) {
+    pub(crate) fn event(&self, name: &str, fields: serde_json::Value) {
         super::event(name, fields);
     }
 
-    /// The command's one answer, after its last event.
     pub(crate) const fn answer(self) -> Answer {
         Answer(())
     }
 }
 
-/// One item of a `Lines` command: a log line, a forwarded port.
-pub(crate) trait Item {
-    /// The item under `--json`, or `None` when it carries nothing to show.
-    fn value(&self) -> Option<serde_json::Value>;
-    /// The item as a person reads it, newline included, and whether it goes to stderr.
-    fn text(&self) -> Option<(Vec<u8>, bool)>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Std {
+    Out,
+    Err,
 }
 
-/// Where a `Lines` command prints its items, one per line, for as long as it runs.
+pub(crate) trait Item {
+    fn value(&self) -> Option<serde_json::Value>;
+    fn text(&self) -> Option<(Vec<u8>, Std)>;
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Lines(());
 
@@ -122,8 +109,6 @@ impl Lines {
         Self(())
     }
 
-    /// Print `item`: an object on stdout under `--json`, else its text on the stream
-    /// the item names.
     pub(crate) fn put(self, item: &impl Item) -> Result<(), Failure> {
         if super::json() {
             if let Some(value) = item.value() {
@@ -131,40 +116,33 @@ impl Lines {
             }
             return Ok(());
         }
-        let Some((text, stderr)) = item.text() else {
+        let Some((text, onto)) = item.text() else {
             return Ok(());
         };
-        if stderr {
-            super::stderr_bytes().write_all(&text)?;
-        } else {
-            super::stdout_bytes().write_all(&text)?;
+        match onto {
+            Std::Out => super::stdout_bytes().write_all(&text)?,
+            Std::Err => super::stderr_bytes().write_all(&text)?,
         }
         super::printed();
         Ok(())
     }
 
-    /// Under `--json`, one line that isn't an item: the Servers that stopped answering.
-    /// A person gets the warning at the end instead.
-    pub(crate) fn aside(self, value: &impl Serialize) -> Result<(), Failure> {
+    pub(crate) fn stopped(self, gaps: &Gaps) -> Result<(), Failure> {
         if super::json() {
-            super::emit_line(value)?;
+            super::emit_line(gaps)?;
         }
         Ok(())
     }
 
-    /// The stream ended.
     pub(crate) const fn end(self) -> Done {
         Done(())
     }
 
-    /// The command answers one object here instead of lines. Each use is a place the
-    /// command breaks its kind, named by `why`.
     pub(crate) const fn breach(self, _why: &'static str) -> Answer {
         Answer(())
     }
 }
 
-/// Where a `Raw` command passes on bytes another program wrote, unmasked.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Raw(());
 
@@ -189,12 +167,10 @@ impl Raw {
         super::relayed_stderr()
     }
 
-    /// The other program ended.
     pub(crate) const fn end(self) -> Done {
         Done(())
     }
 
-    /// As [`Lines::breach`].
     pub(crate) const fn breach(self, _why: &'static str) -> Answer {
         Answer(())
     }
