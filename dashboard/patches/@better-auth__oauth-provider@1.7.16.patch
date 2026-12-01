@@ -1,0 +1,12 @@
+diff --git a/dist/authorize-BnSO_Slc.mjs b/dist/authorize-BnSO_Slc.mjs
+index ad180217ca750e4dcba1992ebc9a588b1d80a196..119c2a693fe10f0904c8b6e9c54afdffe4a14b34 100644
+--- a/dist/authorize-BnSO_Slc.mjs
++++ b/dist/authorize-BnSO_Slc.mjs
+@@ -7129,7 +7129,6 @@ const oauthProvider = (options) => {
+ 				const gap = ctx.adapter.id === "memory" ? "the memory adapter" : ctx.options.advanced?.database?.generateId === "serial" ? "`advanced.database.generateId: \"serial\"`" : void 0;
+ 				if (gap) throw new BetterAuthError(`\`allowClientKeyRotation\` requires single-use client assertions, which ${gap} does not enforce`);
+ 			}
+-			await seedResourcesOnce(ctx, opts).catch((error) => logStartupSeedFailure(ctx, error));
+ 			logEnforcePerClientResourcesResolution(opts);
+ 			if (!opts.disableJwtPlugin) {
+ 				const jwtPluginOptions = getJwtPlugin(ctx)?.options;
