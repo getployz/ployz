@@ -5,6 +5,7 @@ use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
+use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
@@ -96,14 +97,15 @@ impl Retiring {
 
     /// Stop and remove every copy, each Machine's at once, and say when each
     /// Service's are done. A copy that stays is a warning, never a failure: the
-    /// Outcome is already out.
-    pub(super) async fn retire<C: MachineOperations>(
+    /// Outcome is already out. Each Service's stopping_old step opens when this is
+    /// called, so it is recorded before the Outcome that follows.
+    pub(super) fn retire<'a, C: MachineOperations>(
         &self,
-        client: &C,
-        progress: &Progress,
-        report: &super::report::Report<'_>,
-        cancellation: &CancellationToken,
-    ) {
+        client: &'a C,
+        progress: &'a Progress,
+        report: &'a super::report::Report<'_>,
+        cancellation: &'a CancellationToken,
+    ) -> impl std::future::Future<Output = ()> + 'a {
         let mut services: BTreeMap<ServiceName, Vec<Retirement>> = BTreeMap::new();
         for retirement in std::mem::take(&mut *self.0.lock().expect("retiring lock")) {
             services
@@ -111,8 +113,14 @@ impl Retiring {
                 .or_default()
                 .push(retirement);
         }
-        join_all(services.into_iter().map(|(service, copies)| async move {
-            let stopping = progress.step(StepName::StoppingOld, Some(&service));
+        let services: Vec<_> = services
+            .into_iter()
+            .map(|(service, copies)| {
+                let stopping = progress.step(StepName::StoppingOld, Some(&service));
+                (service, copies, stopping)
+            })
+            .collect();
+        join_all(services.into_iter().map(move |(service, copies, stopping)| async move {
             let left_any = std::sync::atomic::AtomicBool::new(false);
             join_all(
                 copies
@@ -143,7 +151,7 @@ impl Retiring {
                 progress.retired(service);
             }
         }))
-        .await;
+        .map(|_| ())
     }
 }
 
@@ -313,6 +321,8 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     OldCopy::Missing(container_id) => {
                         if unrouted(client, &machine_id, service, &container_id).await {
                             checked.missing += 1;
+                        } else {
+                            drop(progress.step(StepName::StoppingOld, Some(&service.name)));
                         }
                         continue;
                     }
@@ -329,6 +339,8 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     && let Some(routing) =
                         gaps_still_routing(client, &copy, gapped.machines.iter().copied()).await
                 {
+                    // The copy stays, so its Service's stopping_old never ends.
+                    drop(progress.step(StepName::StoppingOld, Some(&service.name)));
                     shared
                         .report
                         .leave_running(progress, &copy, Left::NotConfirmed(routing));

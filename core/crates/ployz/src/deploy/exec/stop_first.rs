@@ -231,7 +231,6 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
         Ok(new_copy) => Ok(Ran {
             started: Some(new_copy),
             held_old: held_old.map(Box::new),
-            kept: false,
         }),
         Err(unstarted) => Err(compensate(
             client,
@@ -337,6 +336,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
     };
     let running = crate::deploy::is_active_runtime(&observed.runtime);
     let copy = cleanup::Copy::observed(&observed);
+    // A copy a proxy still routes stays: its step stays open with it.
+    let stopping = progress.step(StepName::StoppingOld, Some(&copy.service.name));
     let gapped = copy
         .drains()
         .then(|| shared.gapped.get(&copy.service))
@@ -348,7 +349,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         shared
             .report
             .leave_running(progress, &copy, Left::NotConfirmed(routing));
-        return Ok(Ran::kept());
+        return Ok(Ran::default());
     }
     // A copy an earlier gapped Deploy left may still be routed by a gap Server's
     // proxy, which never acks its drain (#3676).
@@ -360,7 +361,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         shared
             .report
             .leave_running(progress, &copy, Left::NotConfirmed(gaps));
-        return Ok(Ran::kept());
+        return Ok(Ran::default());
     }
     let empty = EmptyPolicy::from(purpose);
     let unreached = shared
@@ -425,6 +426,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
     };
     match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => {
+            stopping.done();
             shared.report.leave_unreached(progress, unreached.copies());
             Ok(Ran::default())
         }
@@ -437,7 +439,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
             shared
                 .report
                 .leave_running(progress, &copy, Left::Refused(refusal));
-            Ok(Ran::kept())
+            Ok(Ran::default())
         }
         Ok(Err(failure)) => {
             let (left, error) = shared

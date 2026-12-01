@@ -4438,7 +4438,7 @@ async fn a_service_that_switched_before_a_sibling_failed_reads_switched() {
 }
 
 /// A gap proxy that still routes one old copy holds the whole group in its switch: the
-/// other old copy goes, but no row moves on to retiring while a copy is routed.
+/// other old copy goes, but the Service's stopping_old stays open while a copy is routed.
 #[tokio::test(start_paused = true)]
 async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
     let (first, second, gap) = (machine('1'), machine('3'), machine('2'));
@@ -4492,18 +4492,18 @@ async fn a_copy_a_gap_proxy_still_routes_keeps_its_group_switching() {
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);
-    let names: Vec<_> = steps
-        .take_changed()
-        .into_iter()
-        .map(|step| step.name)
-        .collect();
+    let steps = steps.take_changed();
+    let names: Vec<_> = steps.iter().map(|step| step.name).collect();
     assert!(
-        names.contains(&ployz_core::deploy_steps::StepName::SwitchingTraffic),
+        names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
         "{names:?}"
     );
     assert!(
-        !names.contains(&ployz_core::deploy_steps::StepName::StoppingOld),
-        "the gap proxy still routes {old_first:?}, yet the group moved on to stopping_old: {names:?}"
+        steps
+            .iter()
+            .filter(|step| step.name == ployz_core::deploy_steps::StepName::StoppingOld)
+            .all(|step| step.ended_at.is_none()),
+        "the gap proxy still routes {old_first:?}, yet the group finished stopping_old: {steps:?}"
     );
 }
 
@@ -4564,18 +4564,18 @@ async fn a_copy_its_owner_lost_that_a_gap_proxy_still_routes_keeps_its_group_swi
     assert_eq!(client.rotation(&old_second), None);
     client.assert_done();
     let mut steps = recorded(&mut rx);
-    let names: Vec<_> = steps
-        .take_changed()
-        .into_iter()
-        .map(|step| step.name)
-        .collect();
+    let steps = steps.take_changed();
+    let names: Vec<_> = steps.iter().map(|step| step.name).collect();
     assert!(
-        names.contains(&ployz_core::deploy_steps::StepName::SwitchingTraffic),
+        names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
         "{names:?}"
     );
     assert!(
-        !names.contains(&ployz_core::deploy_steps::StepName::StoppingOld),
-        "the gap proxy still routes {old_first:?}, yet the group moved on to stopping_old: {names:?}"
+        steps
+            .iter()
+            .filter(|step| step.name == ployz_core::deploy_steps::StepName::StoppingOld)
+            .all(|step| step.ended_at.is_none()),
+        "the gap proxy still routes {old_first:?}, yet the group finished stopping_old: {steps:?}"
     );
 }
 

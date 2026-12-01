@@ -65,16 +65,15 @@ struct Stop {
     compensation: Option<ReplacementCompensation<ExecutionError>>,
 }
 
-/// The step an operation's own work is in: starting a copy, waiting on a dependency's
-/// health or a hook, or removing a copy. A stop-first replacement records its stop
-/// itself, before it starts anything. Route and switch waits are steps of their own,
+/// The step an operation's own work is in: starting a copy, or waiting on a
+/// dependency's health or a hook. A removal records its stop itself, open while a
+/// proxy still routes the copy, and a stop-first replacement records its stop and start. Route and switch waits are steps of their own,
 /// recorded where they wait.
 fn step_of(operation: &DeployOperation) -> Option<StepName> {
     match operation {
         DeployOperation::WaitHealthy { .. } | DeployOperation::RunHook { .. } => {
             Some(StepName::HealthCheck)
         }
-        DeployOperation::RemoveContainer { .. } => Some(StepName::StoppingOld),
         DeployOperation::ReplaceContainer(replacement)
             if replacement.spec.update.order.stops_first() =>
         {
@@ -84,6 +83,7 @@ fn step_of(operation: &DeployOperation) -> Option<StepName> {
         | DeployOperation::ReplaceContainer(_)
         | DeployOperation::UpdateContainer(_) => Some(StepName::Starting),
         DeployOperation::PrepareVolumes { .. }
+        | DeployOperation::RemoveContainer { .. }
         | DeployOperation::StopContainer { .. }
         | DeployOperation::StopHook { .. }
         | DeployOperation::RemoveVolume { .. } => None,
@@ -165,21 +165,12 @@ struct Ran {
     started: Option<NewCopy>,
     /// The old copy it withdrew and stopped, which a failed Service restores.
     held_old: Option<Box<(ResolvedServiceSpec, cleanup::Copy)>>,
-    /// The old copy it was to remove still runs, left for a later Deploy.
-    kept: bool,
 }
 
 impl Ran {
     fn started(copy: NewCopy) -> Self {
         Self {
             started: Some(copy),
-            ..Self::default()
-        }
-    }
-
-    fn kept() -> Self {
-        Self {
-            kept: true,
             ..Self::default()
         }
     }
@@ -368,9 +359,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             )
                             .await
                         };
-                        if let (Ok(ran), Some(step)) = (&result, step)
-                            && !ran.kept
-                        {
+                        if let (Ok(_), Some(step)) = (&result, step) {
                             step.done();
                         }
                         Done::Task(index, result)
@@ -714,11 +703,11 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         shared.retiring.abandon(progress, &shared.report);
         return outcome;
     }
-    progress.outcome(outcome.clone(), live_at);
-    shared
+    let retiring = shared
         .retiring
-        .retire(client, progress, &shared.report, cancellation)
-        .await;
+        .retire(client, progress, &shared.report, cancellation);
+    progress.outcome(outcome.clone(), live_at);
+    retiring.await;
     outcome
 }
 

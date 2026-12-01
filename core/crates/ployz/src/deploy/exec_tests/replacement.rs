@@ -1817,6 +1817,17 @@ async fn a_start_first_replace_stops_its_old_copy_once_traffic_switched() {
     let steps =
         spans(&steps_of(vec![swap(&machine, &old, UpdateOrder::StartFirst)], &client).await);
 
+    let steps: Vec<_> = steps
+        .into_iter()
+        .filter(|(name, _, _)| {
+            [
+                StepName::Starting,
+                StepName::SwitchingTraffic,
+                StepName::StoppingOld,
+            ]
+            .contains(name)
+        })
+        .collect();
     let names: Vec<_> = steps.iter().map(|(name, _, _)| *name).collect();
     assert_eq!(
         names,
