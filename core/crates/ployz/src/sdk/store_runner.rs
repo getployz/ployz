@@ -1231,6 +1231,11 @@ impl Run {
                 }
                 pending.insert((row.service.clone(), row.machine), row);
             }
+            // Each event is a full snapshot, so one already waiting carries this one's
+            // work too: record once the run caught up, not once per event.
+            if running.behind() {
+                continue;
+            }
             if !pending.is_empty()
                 && self
                     .record(RunEvidence::Progress(pending.values().cloned().collect()))

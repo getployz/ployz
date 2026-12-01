@@ -2551,3 +2551,84 @@ async fn a_join_failure_records_pending_live_at_after_the_store_recovers() {
         Some(ployz_store::CleanupStatus::Pending)
     );
 }
+
+#[tokio::test]
+async fn a_runner_behind_its_events_records_them_together() {
+    use ployz_store::testing::backend;
+    const SERVICES: usize = 10;
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite:{}", dir.path().join("store.db").display());
+    let (run, _) = admitted_in(
+        Arc::new(ConfigStore::open(&url, backend::key()).unwrap()),
+        None,
+    );
+    prepared(&run).await;
+    let (session, server, _) = mock_machine().await;
+    backend::execute(&url, "CREATE TABLE deployment_writes (at INTEGER)");
+    backend::execute(
+        &url,
+        "CREATE TRIGGER count_deployment_writes AFTER UPDATE ON config_deployment \
+         BEGIN INSERT INTO deployment_writes VALUES (1); END",
+    );
+    // Every Service finishes before the runner reads the first event, as when the
+    // Servers run ahead of the Store.
+    let (send, events) = tokio::sync::mpsc::unbounded_channel();
+    for done in 1..=SERVICES {
+        let rows = (0..SERVICES)
+            .map(|n| {
+                let status = if n < done {
+                    serde_json::json!({"type": "completed"})
+                } else {
+                    serde_json::json!({"type": "pending"})
+                };
+                serde_json::from_value(serde_json::json!({
+                    "index": n, "machine_id": "a".repeat(32), "machine_name": "one",
+                    "service_name": format!("s{n}"), "status": status,
+                    "operation": {"type": "remove_container", "machine_id": "a".repeat(32),
+                                  "container_id": format!("{n:064x}")},
+                }))
+                .unwrap()
+            })
+            .collect();
+        send.send(ployz_core::DeployEvent::Progress {
+            completed: u32::try_from(done).unwrap(),
+            total: u32::try_from(SERVICES).unwrap(),
+            rows,
+            live_at: None,
+        })
+        .unwrap();
+    }
+    drop(send);
+    let outcome = DeployOutcome::Success {
+        completed: vec![],
+        services: vec![],
+    };
+    let running = crate::sdk::RunningDeploy {
+        cancel: CancellationToken::new(),
+        events: tokio::sync::Mutex::new(Some(events)),
+        join: tokio::sync::Mutex::new(Some(tokio::spawn(async move { Ok(outcome) }))),
+    };
+    let scrub = Scrub {
+        environment: environment(),
+        sealed_at_claim: BTreeSet::new(),
+        claim: BTreeSet::new(),
+    };
+    let (_, unrecorded, _) = run
+        .executing(&session, &running, &scrub, None)
+        .await
+        .unwrap();
+    assert!(unrecorded.is_empty());
+    assert_eq!(
+        backend::count(
+            &url,
+            "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%completed%'"
+        ),
+        i64::try_from(SERVICES).unwrap()
+    );
+    // One confirmation for every Service, not one per event.
+    assert_eq!(
+        backend::count(&url, "SELECT COUNT(*) FROM deployment_writes"),
+        1
+    );
+    server.abort();
+}
