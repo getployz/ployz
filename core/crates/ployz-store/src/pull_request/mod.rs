@@ -1176,7 +1176,10 @@ fn free_name(
 fn derive(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvironmentIntent {
     intent = track(intent, event);
     for service in &mut intent.services {
-        service.config.replicas = service.config.replicas.only(NonZeroU8::MIN);
+        service.config.replicas = service
+            .config
+            .replicas
+            .in_first_largest_share(NonZeroU8::MIN);
     }
     intent
 }

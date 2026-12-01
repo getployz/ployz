@@ -237,9 +237,7 @@ pub(in crate::handlers) fn sign(
     };
     let approved =
         ApprovedChange::of(&shown, &plan.namespace, &pins, &mounts).map_err(Error::command)?;
-    for line in approved.iter().flat_map(ApprovedChange::lines) {
-        crate::ui::note(format_args!("{line}"));
-    }
+    super::approve::show(&approved, super::approve::flag(matches, "show-signed"));
     let versions = posted(children, signing, now)?;
     // Only a person signs a rule: it stands for every future push.
     Ok(DeviceApproval {

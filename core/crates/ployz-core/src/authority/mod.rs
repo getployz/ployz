@@ -26,6 +26,7 @@ pub mod rule;
 pub mod rule_draft;
 pub mod scope;
 pub mod shown;
+pub mod summary;
 pub mod trash;
 pub mod trusted_key;
 pub mod validity;
@@ -35,7 +36,7 @@ pub mod version_draft;
 pub use admission::{DataReach, needs_signature, reach};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
-    PlannedVolume, PlannedVolumes, Unknown,
+    PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
 pub use copy::{CopyFacts, CopyStep, CopyVerified, CopyWindow};
@@ -69,6 +70,9 @@ pub use rule_draft::{
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
+};
+pub use summary::{
+    ChangeSummary, ImageView, SummaryBase, VariableChange, VariablePart, VariableView,
 };
 pub use trash::{TrashAction, TrashApproval, TrashAsk, TrashFacts, TrashTerms};
 pub use trusted_key::{

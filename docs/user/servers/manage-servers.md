@@ -103,7 +103,7 @@ ployz login
 
 It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
 same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
-**Approve with passkey**. Your passkey approves this computer on every server that doesn't trust
+**Approve**. Your passkey approves this computer on every server that doesn't trust
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
@@ -676,6 +676,11 @@ ployz server set web-1 --label-add region=fsn
 ```
 
 `ployz server ls` shows each server's region in its **REGION** column, `-` for a server with none.
+
+To keep a server for the services that ask for it, put it in a pool with
+`ployz server set web-1 --pool boat`, and `--pool ''` takes it out. Only replica rows that name the
+pool place replicas there (see [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers)),
+and the list shows it in its **POOL** column.
 
 Cloud can't set or clear a label other than `region`, and the
 [Ployz agent](../account/agent-sidebar.md) can't set a region yet.

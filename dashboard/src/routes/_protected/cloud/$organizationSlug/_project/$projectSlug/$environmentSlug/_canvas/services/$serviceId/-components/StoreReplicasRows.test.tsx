@@ -9,7 +9,7 @@ import type { SharedRegion } from "#/modules/config-store/deploy-waits";
 import { regionOptions } from "#/modules/machines/server-regions";
 import { StoreReplicasRows } from "./StoreReplicasRows";
 
-let servers: { name: string; region: string }[] = [];
+let servers: { name: string; region: string; labels?: Record<string, string> }[] = [];
 
 const two = [{ name: "server-1", region: "fsn" }, { name: "server-2", region: "syd" }];
 
@@ -37,7 +37,7 @@ function staged(start: JsonValue, home: string, held: Held = {}) {
     elsewhere.set = setValue;
     const kept = replicaRows(value, home).map(({ region }) => region);
     return (
-      <StoreReplicasRows options={regionOptions(servers, [], kept)} value={value} deployed={held.deployed ?? start} home={home}
+      <StoreReplicasRows options={regionOptions(servers, [], kept)} servers={servers.map((server) => ({ labels: {}, ...server }))} value={value} deployed={held.deployed ?? start} home={home}
         capped={held.capped} oneRegion={held.attached ?? (held.capped !== undefined || held.sharing !== undefined)}
         sharing={held.sharing ?? null} changed={false}
         onChange={(next) => { setValue(next); return onChange(next); }} />
@@ -189,4 +189,17 @@ it("keeps every control disabled until the page hydrates, then takes One more an
   more("Replicas in fsn");
   click("Add region");
   expect(onChange.mock.calls.map(([value]) => value)).toEqual([{ fsn: 1 }, { fsn: 2 }, { fsn: 2, syd: 1 }]);
+});
+
+it("runs a row on a pool, writing rows, and says how many Servers it matches", async () => {
+  servers = [...two, { name: "server-3", region: "fsn", labels: { region: "fsn", pool: "boat" } }];
+  const onChange = rows(2, "fsn");
+  expect(screen.getByText("1 Server")).not.toBeNull();
+  await pick(1, "fsn · boat · server-3");
+  expect(onChange).toHaveBeenLastCalledWith([{ region: "fsn", pool: "boat", count: 2 }]);
+});
+
+it("says a row that no Server matches matches none", () => {
+  rows([{ region: "fsn", labels: { disk: "nvme" }, count: 1 }], "fsn");
+  expect(screen.getByText("0 Servers")).not.toBeNull();
 });

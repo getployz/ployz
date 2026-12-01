@@ -99,7 +99,7 @@ The line from `ployz server add --command` carries your computer's device. The d
 carries your passkey. The new server refuses an approval signed by any other key.
 
 With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. Choose **Approve with passkey** and
+server under **Waiting for approval**, with its join code. Choose **Approve** and
 answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
@@ -123,7 +123,7 @@ On a computer whose device isn't the one the line carries, the command stops bef
 names the key the server waits for:
 
 ```text
-Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve with passkey on the Servers page in Ployz Cloud. Nothing was approved.
+Server web-2 trusts only passkey tbpigkmhxf, not this computer's device vgu6xrfgwt. Approve it with that passkey: choose Approve on the Servers page in Ployz Cloud. Nothing was approved.
 ```
 
 If a join was approved with another key anyway, the server refuses it and the join stays open
@@ -326,8 +326,8 @@ approval to join: approve it under Waiting for approval on the Servers page, the
 again.**
 
 1. Run the line on the server. It stops and prints a join code.
-2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve
-   with passkey**. See [Approve a join](#approve-a-join).
+2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
+   See [Approve a join](#approve-a-join).
 3. Run the same line again on the server. The token still works, for 24 hours from when you made
    it.
 

@@ -20,7 +20,9 @@ pub fn compare_specs(
         return SpecChange::NeedsRecreate;
     }
     let resources = resource_change(&current.container.resources, &requested.container.resources);
-    if current.serving_shape() == requested.serving_shape() && current.regions == requested.regions
+    if current.serving_shape() == requested.serving_shape()
+        && current.regions == requested.regions
+        && current.rows == requested.rows
     {
         resources
     } else if resources == SpecChange::UpToDate && differs_in_placement_only(current, requested) {

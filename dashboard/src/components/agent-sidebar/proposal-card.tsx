@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { KeyRoundIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -182,7 +182,6 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
           </Button>
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
-            <KeyRoundIcon data-icon="inline-start" />
             {call === null ? "Approve all" : "Approve"}
           </Button>
         )}

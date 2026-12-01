@@ -187,16 +187,21 @@ impl<'snapshot> VolumePlan<'snapshot> {
         })
     }
 
-    /// Refuse `spec` when a Volume it mounts is shared with a Service whose configuration
-    /// keeps it away from `spec`'s region. A Server joining, coming back or taking a label
-    /// changes none of that, so this is settled before anything asks whether its region has
-    /// one.
-    ///
-    /// # Errors
-    /// Returns the Volume's refusal.
-    pub(super) fn refuse_kept_apart(&self, spec: &RequestedServiceSpec) -> Result<(), PlanError> {
+    pub(super) fn refuse_volume_conflicts(
+        &self,
+        spec: &RequestedServiceSpec,
+    ) -> Result<(), PlanError> {
         if !matches!(spec.mode, ServiceMode::Replicated { .. }) {
             return Ok(());
+        }
+        for volume in mounted_managed_volumes(spec.volume_graph()) {
+            if let Ok(VolumeLocality::Located { first, others }) = self.locality(volume)
+                && let Some(refusal) = outside_rows(spec, self.snapshot, self, volume, |id| {
+                    id == first || others.contains(&id)
+                })
+            {
+                return Err(refusal);
+            }
         }
         let Some(region) = super::region(spec) else {
             return Ok(());
@@ -575,6 +580,7 @@ impl VolumePlan<'_> {
                     | PlanError::FirstCopyUnfit { .. }
                     | PlanError::RegionUnmatched { .. }
                     | PlanError::VolumeOutsideRegion { .. }
+                    | PlanError::VolumeOutsideRows { .. }
                     | PlanError::VolumesApart { .. }
                     | PlanError::VolumeSharedAcrossRegions { .. },
                 ) => {}
@@ -947,6 +953,7 @@ fn unmountable(
             | PlanError::FirstCopyUnfit { .. }
             | PlanError::RegionUnmatched { .. }
             | PlanError::VolumeOutsideRegion { .. }
+            | PlanError::VolumeOutsideRows { .. }
             | PlanError::VolumesApart { .. }
             | PlanError::VolumeSharedAcrossRegions { .. }
     ) || requested
@@ -990,6 +997,7 @@ fn left_out(
                     error,
                     PlanError::RegionUnmatched { .. }
                         | PlanError::VolumeOutsideRegion { .. }
+                        | PlanError::VolumeOutsideRows { .. }
                         | PlanError::VolumesApart { .. }
                         | PlanError::VolumeSharedAcrossRegions { .. }
                 )
@@ -1016,8 +1024,13 @@ fn shared_component_anchor(
     let services = component.services();
     let mut eligible: Option<Vec<MachineId>> = None;
     for (name, service) in &services {
-        let machines = volume_eligible_machine_ids(service, snapshot, plan, options)
+        let mut machines = volume_eligible_machine_ids(service, snapshot, plan, options)
             .map_err(|source| super::service_error(true, name, source))?;
+        machines.retain(|id| {
+            snapshot
+                .machine(*id)
+                .is_some_and(|machine| service.rows.iter().all(|row| row.admits(&machine.machine)))
+        });
         match &mut eligible {
             Some(eligible) => eligible.retain(|machine_id| machines.contains(machine_id)),
             None => eligible = Some(machines),
@@ -1148,7 +1161,7 @@ fn volume_eligible_machine_ids(
     plan: &VolumePlan<'_>,
     options: &PlanOptions,
 ) -> Result<Vec<MachineId>, PlanError> {
-    plan.refuse_kept_apart(spec)?;
+    plan.refuse_volume_conflicts(spec)?;
     let mut machines = super::eligible_machines(spec, &plan.namespace, snapshot, options)?;
     planned_volume_constraints(spec, snapshot, plan, &mut machines)?;
     Ok(machines
@@ -1277,6 +1290,7 @@ fn volume_constraints<'spec>(
                 VolumeLocality::Located { first, others } => {
                     let located = |id: MachineId| id == first || others.contains(&id);
                     if let Some(error) = refused_location(spec, snapshot, plan, volume, located)
+                        .or_else(|| outside_rows(spec, snapshot, plan, volume, located))
                         .or_else(|| outside_region(spec, snapshot, plan, volume, located, machines))
                     {
                         return Err(error);
@@ -1441,6 +1455,31 @@ fn outside_region(
             ServiceMode::Global => None,
         },
         region,
+    })
+}
+
+fn outside_rows(
+    spec: &RequestedServiceSpec,
+    snapshot: &DeploySnapshot,
+    plan: &VolumePlan<'_>,
+    volume: &ServiceVolume,
+    located: impl Fn(MachineId) -> bool,
+) -> Option<PlanError> {
+    if spec.rows.is_empty() {
+        return None;
+    }
+    let mut holders = snapshot
+        .machines
+        .iter()
+        .filter(|machine| located(machine.machine.id))
+        .peekable();
+    let holder = holders.peek()?.machine.name.clone();
+    if holders.any(|machine| spec.rows.iter().all(|row| row.admits(&machine.machine))) {
+        return None;
+    }
+    Some(PlanError::VolumeOutsideRows {
+        volume: plan.authored(managed_volume_name(volume)?).to_owned(),
+        machine: holder,
     })
 }
 

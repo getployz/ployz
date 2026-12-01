@@ -147,37 +147,36 @@ A server runs a service that reaches your data only from a spec an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). A service reaches data
 when it opens a sealed value, mounts a volume, pulls its image with a login, or asks for more of
 its server than a plain container gets: a host port, a host path, added privileges or devices.
-Run `ployz deploy` on that device. It works out what each service will run, prints what it signs for each service,
-and asks before it signs with your device key:
+Run `ployz deploy` on that device. It works out what each service will run, prints what changes
+for each service, and asks before it signs with your device key:
 
 ```text
-Approved web: nginx:1.29-alpine → @sha256:3f1c2a9b8e7d…
-  variables DATABASE_HOST=db.internal, DATABASE_URL (sealed), URL="postgres://app:" + (sealed "DB_PASSWORD") + "@db.internal/app"
-  command ["nginx","-g","daemon off;"]
-  ports [{"container_port":80,"hostname":"web.example.com","http_protocol":"http","load_balancer_port":443,"mode":"ingress"}]
-Approved worker: ghcr.io/acme/worker@sha256:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b (adds NET_ADMIN, host port 9000)
-  cap_add ["NET_ADMIN"]
-  ...
-Approve web, worker in namespace shop-production? [y/N]
+web  Image 1.27-alpine → 1.29-alpine, 1 variable added
+worker  New service
+  Host       adds NET_ADMIN, host port 9000
+Add --show-signed to see every detail and the exact text your key signs.
+Deploy web, worker to shop-production? [y/N]
 ```
 
-The first line of each service names the image and anything the service asks of the server:
-privileged mode, devices and GPUs, added capabilities, PID mode, sysctls, host ports, bind mounts,
-Docker volumes it names itself or gives a driver or options beyond a plain or tmpfs volume, the
-ingress network and its pre-deploy hook. An image you wrote by digest
-shows its whole digest. The lines under it list every setting the signature covers that isn't Ployz's default, by its name in the spec:
-variables, the start command and entrypoint, user, mounts, config files, ports, privileges, the
-hook and the rest. A setting added to Ployz later shows there too, and so does a `false` or empty
-value that overrides one the hook would inherit. A text value with anything but letters, digits
-and `-_./:@+` shows in double quotes. A sealed value shows by the name it was sealed as, never
-its value, and a value built from text and sealed parts shows its text, quoted. Since the
-approval shows a sealed value's name and not its contents, Ployz Cloud could replace a sealed
-value before a deploy you approve.
+Each service shows what changes since the version you last approved, or `New service`, and
+anything it asks of the server. `--show-signed` adds its image, variables, storage, placement,
+start command and health check in words, against an approved version only what differs. A sealed value shows by the name it was sealed as
+and the service it comes from, never its value. Since the approval shows a sealed value's name and
+not its contents, Ployz Cloud could replace a sealed value before a deploy you approve. `Host`
+lists anything the service asks of the server: privileged mode, devices and GPUs, added
+capabilities, PID mode, sysctls, host ports, bind mounts, Docker volumes it names itself or gives a
+driver or options beyond a plain or tmpfs volume, the ingress network and its pre-deploy hook.
+Labels Ployz Cloud sets for itself and the default stop timeout don't show.
+
+`--show-signed` also prints the exact text your key signs: every setting the signature covers that
+isn't Ployz's default, by its name in the spec. An image named by digest shows its whole digest,
+and a tag your CLI resolved itself shows the tag and the start of its digest. A setting added to
+Ployz later shows there too. The dashboard shows the same summary under **Show** on each service.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
 
-A volume Ployz manages shows as one line for each place a service mounts it, saying whether it's a
+In the exact text, a volume Ployz manages shows as one line for each place a service mounts it, saying whether it's a
 managed or a Docker volume and whose data it holds, with its subpath, labels and the rest of what
 the mount signs:
 
@@ -409,7 +408,7 @@ a person deploys on a device again.
 
 A deploy from a computer with no device key or `PLOYZ_KEY` doesn't queue unsigned. When your passkey can sign every service it leaves unsigned,
 `ployz deploy` and `ployz up` print a link to an approval page, and so does a coding agent's
-deploy. Open it, check what it destroys and the lines your passkey signs, and tap once. The
+deploy. Open it, check what it destroys and what changes, and tap once. The
 deploy then starts as whoever asked. See [Deploy without a key](../cli/overview.md#deploy-without-a-key)
 for how the CLI waits.
 
@@ -505,9 +504,9 @@ deploys.
 ### Deploy from the dashboard
 
 **Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A sheet lists what your passkey
-signs for each one, with its image by digest. Ployz Cloud looks up the digest of each tag, so
-check it. **Approve with passkey** signs them all in one prompt, and the deploy starts.
+server runs only signed. A dialog lists each service with what changes, and **Show** opens its
+image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
+tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
