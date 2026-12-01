@@ -19,6 +19,7 @@ export const waits = (span: Span) => span.kind === "waiting" || span.kind === "s
 function kindOf(transition: RowTransition): SpanKind | null {
   if (transition.state === "pending") return "waiting";
   if (transition.state !== "running") return null;
+  if (transition.wait?.step === "queued") return "waiting";
   switch (transition.phase) {
     case "starting": return "start";
     case "pulling_image": return "pull";

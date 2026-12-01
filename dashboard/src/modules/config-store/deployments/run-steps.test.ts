@@ -41,6 +41,14 @@ describe("run timeline", () => {
     expect(timeline.elapsed).toBe(65);
   });
 
+  it("charts a row queued on its Server as waiting, not as work", () => {
+    const queued: RowTransition = { at: T0 + 6, state: "running", phase: "starting", serving: false, wait: { step: "queued" } };
+    const view = deployment({
+      nodes: [service("api", [row("fra-1", "1", [{ at: T0 + 4, state: "pending" }, queued, running(10, "creating_container"), { at: T0 + 20, state: "completed" }], 20)])],
+    });
+    expect(makeRunTimeline(view, makeRunGraph(view), T0 + 100).work.get("api-id")?.seconds).toBe(10);
+  });
+
   it("keeps a step that hasn't ended open up to now while the Deployment runs", () => {
     const view = deployment({ status: "running", in_flight: true, ended_at: null, steps: [step("queued", -5, 0), step("starting", 10, null, "api")] });
     const starting = makeRunTimeline(view, makeRunGraph(view), T0 + 25).steps.find((item) => item.name === "starting");

@@ -1028,7 +1028,7 @@ impl Pull<'_> {
         holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
         let pulled = progress
-            .showing(
+            .showing_pull(
                 self.consumers.clone(),
                 client.ensure_image(
                     &self.machine,
