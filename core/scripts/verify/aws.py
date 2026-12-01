@@ -1,6 +1,7 @@
 """AWS EC2 backend for verify-cluster: spot instances in one region, booted from an AMI baked once per recipe."""
 
 import boat
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import fcntl
 import hashlib
@@ -28,6 +29,8 @@ DISK_GIB = os.environ.get("PLOYZ_VERIFY_AWS_DISK_GIB")
 BAKE_DISK_GIB = SMALL_DISK_GIB
 # Each instance powers itself off after this long, and powering off terminates it, so a run whose host died still ends.
 TTL_MINUTES = int(os.environ.get("PLOYZ_VERIFY_AWS_TTL_MINUTES", 240))
+IPV4 = os.environ.get("PLOYZ_VERIFY_AWS_IPV4")
+V6_ONLY_SUBNETS_FROM = 16
 BASE_IMAGE = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 NAME = "ployz-verify"
 RUN_TAG, MACHINE_TAG, OWNER_TAG = "ployz-verify-run", "ployz-verify-machine", "ployz-verify-owner-"
@@ -38,8 +41,9 @@ CIDR = "10.77.0.0/16"
 STATE = Path.home() / ".cache" / "ployz" / "verify" / "aws"
 KEPT_IMAGES = 4
 # Spot and on-demand answers that mean "not here, not now", so the next subnet or on-demand may still launch.
-NO_CAPACITY = ("InsufficientInstanceCapacity", "SpotMaxPriceTooLow", "MaxSpotInstanceCountExceeded", "Unsupported",
-               "InsufficientFreeAddressesInSubnet", "capacity-not-available")
+NO_CAPACITY = ("InsufficientInstanceCapacity", "SpotMaxPriceTooLow", "Unsupported", "InsufficientFreeAddressesInSubnet",
+               "capacity-not-available")
+OVER_QUOTA = ("MaxSpotInstanceCountExceeded", "VcpuLimitExceeded")
 
 
 def cli(region=REGION):
@@ -112,7 +116,6 @@ def bootstrap():
 
 
 def network(region=REGION):
-    """The verify VPC: a dual-stack subnet per zone with public IPv4 and IPv6, and one security group. Made on first use."""
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (STATE / f"network-{region}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -148,22 +151,26 @@ def network(region=REGION):
             ec2("create-route", "--route-table-id", table["RouteTableId"], "--destination-cidr-block", "0.0.0.0/0", "--gateway-id", gateway, region=region)
         if "::/0" not in routes:
             ec2("create-route", "--route-table-id", table["RouteTableId"], "--destination-ipv6-cidr-block", "::/0", "--gateway-id", gateway, region=region)
-        subnets = ec2("describe-subnets", "--filters", f"Name=vpc-id,Values={vpc_id}", region=region)["Subnets"]
         zones = [zone["ZoneName"] for zone in ec2("describe-availability-zones", "--filters", "Name=zone-type,Values=availability-zone",
                                                   "Name=state,Values=available", region=region)["AvailabilityZones"]]
-        have = {subnet["AvailabilityZone"] for subnet in subnets}
         prefix = v6.split("::")[0].rsplit(":", 1)
-        for index, zone in enumerate(zones):
-            if zone in have:
-                continue
-            # The VPC's /56 ends in 00; subnet `index` takes the /64 whose last hextet byte is its index.
-            subnet_v6 = f"{prefix[0]}:{int(prefix[1], 16) + index:x}::/64"
-            subnet = ec2("create-subnet", "--vpc-id", vpc_id, "--availability-zone", zone, "--cidr-block", f"10.77.{index}.0/24",
-                         "--ipv6-cidr-block", subnet_v6, "--tag-specifications",
-                         json.dumps([dict(ResourceType="subnet", Tags=tags({"Name": NAME}))]), region=region)["Subnet"]
-            ec2("modify-subnet-attribute", "--subnet-id", subnet["SubnetId"], "--map-public-ip-on-launch", region=region)
-            ec2("modify-subnet-attribute", "--subnet-id", subnet["SubnetId"], "--assign-ipv6-address-on-creation", region=region)
-            subnets.append(subnet)
+        found = {}
+        for named, v6_only in [(NAME, False), (NAME + "-v6", True)]:
+            subnets = ec2("describe-subnets", "--filters", f"Name=vpc-id,Values={vpc_id}", f"Name=tag:Name,Values={named}", region=region)["Subnets"]
+            have = {subnet["AvailabilityZone"] for subnet in subnets}
+            for index, zone in enumerate(zones):
+                if zone in have:
+                    continue
+                subnet_v6 = f"{prefix[0]}:{int(prefix[1], 16) + (V6_ONLY_SUBNETS_FROM if v6_only else 0) + index:x}::/64"
+                addressing = ["--ipv6-native"] if v6_only else ["--cidr-block", f"10.77.{index}.0/24"]
+                subnet = ec2("create-subnet", "--vpc-id", vpc_id, "--availability-zone", zone, *addressing,
+                             "--ipv6-cidr-block", subnet_v6, "--tag-specifications",
+                             json.dumps([dict(ResourceType="subnet", Tags=tags({"Name": named}))]), region=region)["Subnet"]
+                if not v6_only:
+                    ec2("modify-subnet-attribute", "--subnet-id", subnet["SubnetId"], "--map-public-ip-on-launch", region=region)
+                ec2("modify-subnet-attribute", "--subnet-id", subnet["SubnetId"], "--assign-ipv6-address-on-creation", region=region)
+                subnets.append(subnet)
+            found[named] = sorted(subnet["SubnetId"] for subnet in subnets)
         groups = ec2("describe-security-groups", "--filters", f"Name=vpc-id,Values={vpc_id}", f"Name=group-name,Values={NAME}", region=region)["SecurityGroups"]
         if groups:
             group = groups[0]["GroupId"]
@@ -177,7 +184,7 @@ def network(region=REGION):
                       dict(IpProtocol="icmpv6", FromPort=-1, ToPort=-1, Ipv6Ranges=[dict(CidrIpv6="::/0")]),
                       dict(IpProtocol="-1", IpRanges=[dict(CidrIp=CIDR)], Ipv6Ranges=[dict(CidrIpv6=v6)])]
             ec2("authorize-security-group-ingress", "--group-id", group, "--ip-permissions", json.dumps(rules), region=region)
-        return dict(subnets=sorted(subnet["SubnetId"] for subnet in subnets), group=group)
+        return dict(subnets=found[NAME], v6=found[NAME + "-v6"], group=group)
 
 
 class Provider:
@@ -206,9 +213,16 @@ class Provider:
     def create(self):
         bootstrap()
         self.state_["network"] = network(self.region)
+        self.launch(self.run["machines"])
 
-    def start(self, node, image=None):
+    def start(self, node):
+        if not node.get("instance"):
+            self.launch([node])
+        self.wait_agent(node)
+
+    def launch(self, nodes, image=None, ipv4=None):
         net = self.state_.get("network") or network(self.region)
+        ipv4 = self.state_.get("ipv4", True) if ipv4 is None else ipv4
         # A unit, not a one-off runcmd, so the deadline comes back after power_off's reboot; powering off terminates.
         ttl = (f"[Unit]\nAfter=systemd-logind.service\n[Service]\nType=oneshot\nExecStart=/sbin/shutdown -h +{TTL_MINUTES}\n"
                "[Install]\nWantedBy=multi-user.target\n")
@@ -217,7 +231,7 @@ class Provider:
             write_files=[dict(path="/etc/systemd/system/ployz-verify-ttl.service", content=ttl)],
             runcmd=[["systemctl", "daemon-reload"], ["systemctl", "enable", "ployz-verify-ttl.service"],
                     ["systemctl", "restart", "ployz-verify-ttl.service"]]))
-        labels = {RUN_TAG: self.run["id"], MACHINE_TAG: node["name"], HOST_TAG: HOST, "Name": f"{NAME}-{self.run['id']}-{node['name']}",
+        labels = {RUN_TAG: self.run["id"], HOST_TAG: HOST, "Name": f"{NAME}-{self.run['id']}",
                   **{OWNER_TAG + key: value for key, value in self.run.get("owner", {}).items()}}
         specification = json.dumps([dict(ResourceType=kind, Tags=tags(labels)) for kind in ["instance", "volume"]])
         common = ["run-instances", "--image-id", image or self.run["image"], "--instance-type", INSTANCE_TYPE,
@@ -225,40 +239,62 @@ class Provider:
                   "--instance-initiated-shutdown-behavior", "terminate",
                   "--block-device-mappings", json.dumps([dict(DeviceName="/dev/sda1", Ebs=dict(
                       VolumeSize=BAKE_DISK_GIB if image else self.disk_gib(), VolumeType="gp3", DeleteOnTermination=True))])]
-        refusals = []
+        if not ipv4:
+            common += ["--ipv6-address-count", "1", "--metadata-options", "HttpEndpoint=enabled,HttpProtocolIpv6=enabled"]
+        waiting, refusals, launched = list(nodes), [], []
         for market in [["--instance-market-options", "MarketType=spot"], []]:
-            for subnet in net["subnets"]:
-                result = self.ec2(*common, "--subnet-id", subnet, *market, check=False)
-                if isinstance(result, dict):
-                    node["instance"] = result["Instances"][0]["InstanceId"]
-                    node["market"] = "spot" if market else "on-demand"
-                    break
-                refusal = result.stderr.decode(errors="replace").strip()
-                if not any(code in refusal for code in NO_CAPACITY):
-                    raise RuntimeError(f"{node['name']}: run-instances failed: {refusal}")
-                refusals.append(refusal)
-            if "instance" in node:
-                break
-        else:
-            raise RuntimeError(f"{node['name']}: no subnet had {INSTANCE_TYPE} capacity, spot or on-demand:\n" + "\n".join(refusals))
-        self.ec2("wait", "instance-running", "--instance-ids", node["instance"], timeout=600)
-        instance = self.ec2("describe-instances", "--instance-ids", node["instance"])["Reservations"][0]["Instances"][0]
-        node["public"] = instance.get("PublicIpAddress")
-        node["ipv6"] = next((address["Ipv6Address"] for interface in instance["NetworkInterfaces"]
-                             for address in interface.get("Ipv6Addresses", [])), None)
-        if not node["public"] or not node["ipv6"]:
-            raise RuntimeError(f"{node['name']}: {node['instance']} has no public IPv4 or IPv6 address")
-        self.wait_agent(node)
+            quota_may_fit = True
+            for subnet in net["subnets"] if ipv4 else net["v6"]:
+                count = len(waiting) if quota_may_fit else 0
+                while count:
+                    result = self.ec2(*common, "--subnet-id", subnet, *market, "--count", f"1:{count}", check=False)
+                    if isinstance(result, dict):
+                        for node, instance in zip(waiting, result["Instances"]):
+                            node.update(instance=instance["InstanceId"], market="spot" if market else "on-demand")
+                            launched.append(node)
+                        waiting = waiting[len(result["Instances"]):]
+                        count = len(waiting)
+                        continue
+                    refusal = result.stderr.decode(errors="replace").strip()
+                    if not any(code in refusal for code in NO_CAPACITY + OVER_QUOTA):
+                        raise RuntimeError(f"run-instances failed: {refusal}")
+                    refusals.append(refusal)
+                    # EC2 refuses a whole call over the spot quota, where short of capacity it launches what it can.
+                    over = any(code in refusal for code in OVER_QUOTA)
+                    quota_may_fit = not over or count > 1
+                    count = count // 2 if over else 0
+        if waiting:
+            raise RuntimeError(f"{', '.join(node['name'] for node in waiting)}: no subnet had {INSTANCE_TYPE} capacity "
+                               "or quota, spot or on-demand:\n" + "\n".join(refusals))
+        names = {node["instance"]: node for node in launched}
+        self.ec2("wait", "instance-running", "--instance-ids", *names, timeout=600)
+        with ThreadPoolExecutor(max_workers=16) as workers:
+            list(workers.map(lambda node: self.ec2("create-tags", "--resources", node["instance"], "--tags", json.dumps(tags(
+                {MACHINE_TAG: node["name"], "Name": f"{NAME}-{self.run['id']}-{node['name']}"}))), launched))
+        found = self.ec2("describe-instances", "--instance-ids", *names)
+        for instance in (instance for reservation in found["Reservations"] for instance in reservation["Instances"]):
+            node = names[instance["InstanceId"]]
+            node["ipv6"] = next((address["Ipv6Address"] for interface in instance["NetworkInterfaces"]
+                                 for address in interface.get("Ipv6Addresses", [])), None)
+            node["host"] = instance.get("PublicIpAddress") if ipv4 else node["ipv6"]
+            if not node["host"] or not node["ipv6"]:
+                raise RuntimeError(f"{node['name']}: {node['instance']} has no " + ("public IPv4 or " if ipv4 else "") + "IPv6 address")
+
+    def checkout(self):
+        return all(node.get("daemon", {}).get("source") == "checkout" for node in self.run["machines"])
+
+    def public_ipv4(self):
+        return IPV4 != "0" if IPV4 else not self.checkout()
 
     def disk_gib(self):
         if DISK_GIB:
             return int(DISK_GIB)
-        local = all(node.get("daemon", {}).get("source") == "checkout" for node in self.run["machines"])
-        return SMALL_DISK_GIB if local else RELEASE_DISK_GIB
+        return SMALL_DISK_GIB if self.checkout() else RELEASE_DISK_GIB
 
     def discard(self, name, why):
         print(f"{name}: terminating its instance: {why}", file=sys.stderr)
-        ids = [instance["InstanceId"] for instance in self.owned(f"Name=tag:{MACHINE_TAG},Values={name}")]
+        ids = {instance["InstanceId"] for instance in self.owned(f"Name=tag:{MACHINE_TAG},Values={name}")}
+        ids |= {node["instance"] for node in self.run["machines"] if node["name"] == name and node.get("instance")}
         if ids:
             self.ec2("terminate-instances", "--instance-ids", *ids)
 
@@ -273,7 +309,7 @@ sync /etc/systemd/system /etc/systemd/system/*.wants
 setsid sh -c 'sleep 1; echo b > /proc/sysrq-trigger' >/dev/null 2>&1 < /dev/null &
 """])
         time.sleep(5)
-        self.commands(["ssh", *self.options(), "-O", "exit", self.ssh(node)], check=False)
+        self.commands(["ssh", *self.options(), "-O", "exit", "root@" + node["host"]], check=False)
 
     def power_on(self, node):
         self.wait_agent(node)
@@ -310,7 +346,7 @@ systemctl start docker ployz.service $observe
         if now - last < TTL_MINUTES * 30:
             return
         results = [self.exec(node, ["shutdown", "-h", f"+{TTL_MINUTES}"], check=False, timeout=30).returncode
-                   for node in self.run["machines"] if node.get("public")]
+                   for node in self.run["machines"] if node.get("host")]
         if any(results):
             print("Could not push out every instance's power-off; some stop on their earlier deadline.", file=sys.stderr)
             return
@@ -340,10 +376,10 @@ systemctl start docker ployz.service $observe
                 "-o", "ControlPath=" + str(self.control / (hashlib.sha1(self.run["id"].encode()).hexdigest()[:8] + "-%C"))]
 
     def exec(self, node, args, **kwargs):
-        if not node.get("public"):
+        if not node.get("host"):
             # Teardown collects evidence from every Machine, including ones a failed up never launched.
             return subprocess.CompletedProcess(args, 255, b"", f"{node['name']} has no instance\n".encode())
-        return self.commands(["ssh", *self.options(), self.ssh(node), shlex.join(args)], **kwargs)
+        return self.commands(["ssh", *self.options(), "root@" + node["host"], shlex.join(args)], **kwargs)
 
     def push(self, node, source, destination):
         directory = os.path.dirname(destination)
@@ -356,16 +392,20 @@ systemctl start docker ployz.service $observe
                          "push", directory, destination], input=boat.compressed(source), timeout=600)
 
     def address(self, node):
-        # The public IPv6 is on the interface and reaches the internet, as a Boat sandbox's does; the IPv4 is NAT.
         return node["ipv6"]
 
     def ssh(self, node):
-        return "root@" + node["public"]
+        return f"root@[{node['host']}]" if ":" in node["host"] else "root@" + node["host"]
 
     def destroy(self):
         ids = [instance["InstanceId"] for instance in self.owned()]
         if ids:
             self.ec2("terminate-instances", "--instance-ids", *ids)
+
+    def choose_addressing(self):
+        self.state_["ipv4"] = self.public_ipv4()
+        if not self.state_["ipv4"] and subprocess.run(["ip", "-6", "route", "get", "2600::"], capture_output=True).returncode:
+            raise RuntimeError("This host has no IPv6 route, so it can't reach IPv6-only Machines; set PLOYZ_VERIFY_AWS_IPV4=1")
 
     def prepare(self):
         guest = self.core / "scripts" / "verify" / "prepare-aws.sh"
@@ -386,8 +426,9 @@ systemctl start docker ployz.service $observe
             bake.private = STATE
             node = bake.run["machines"][0]
             try:
-                bake.create()
-                bake.start(node, image=base)
+                bootstrap()
+                bake.launch([node], image=base, ipv4=True)
+                bake.wait_agent(node)
                 bake.push(node, guest, "/opt/ployz-verify/prepare-aws.sh")
                 bake.exec(node, ["bash", "/opt/ployz-verify/prepare-aws.sh"], timeout=1800)
                 # A clone's cloud-init runs again for its own instance id; the bake's run must not leave a scheduled power-off.
