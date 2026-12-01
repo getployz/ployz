@@ -905,6 +905,7 @@ impl FakeMachine for JoinDaemon {
                 machines: self.inner.registration.visible_peers.clone(),
                 target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
+                private_access: None,
             },
             &[],
         )
@@ -938,6 +939,7 @@ impl FakeMachine for JoinDaemon {
                 machines: self.inner.registration.visible_peers.clone(),
                 target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
+                private_access: None,
             }),
             machines,
         })

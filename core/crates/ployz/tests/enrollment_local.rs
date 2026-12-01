@@ -35,6 +35,7 @@ fn snapshot(seed: u8) -> EnrollmentSnapshot {
         machines: vec![],
         target_versions: Default::default(),
         doors: None,
+        private_access: None,
     };
     snapshot.machines.push(
         allocate_enrollment(&request(seed), &snapshot, &[])

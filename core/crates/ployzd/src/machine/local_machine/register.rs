@@ -50,6 +50,7 @@ impl LocalMachine {
             machines: replicated.machines().await?.observations,
             target_versions: replicated.version().await?,
             doors: declared.followed(),
+            private_access: self.recorded_private_access().await,
         };
         let mut assignment = ployz_core::allocate_enrollment(
             &request,

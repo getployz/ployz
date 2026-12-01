@@ -2452,6 +2452,41 @@ mod private_access {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn on_and_off_record_the_setting_a_joiner_reads() {
+        use ployz_core::PrivateAccessSetting;
+        let (data_dir, _store, mut service, _fake, _runtime, cluster) =
+            fake_docker_service_sealing("ployzd-access-recorded").await;
+        let (replicated, server) = crate::corrosion::fake_cluster::store().await;
+        service.local = service.local.with_cluster(Some((
+            replicated.clone(),
+            crate::corrosion::AdminClient::new("/no/such/admin.sock"),
+        )));
+        let sealed = cluster.seal_platform(PlatformPurpose::PrivateAccess, b"tskey-auth-test");
+
+        set_access(
+            &service,
+            json!({"enabled": true, "sealed_auth_key": sealed}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            replicated.private_access().await.unwrap(),
+            Some(PrivateAccessSetting::On)
+        );
+        set_access(&service, json!({"enabled": false}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            replicated.private_access().await.unwrap(),
+            Some(PrivateAccessSetting::Off)
+        );
+        server.abort();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
     /// A Device's turn on, sent at Full access with no approval, whose Device slot goes
     /// while it waits for its turn. The key keeps Cloud's slot, an Operator's, so the turn
     /// on needs the approval an Operator's does: no router is placed and the unapproved key

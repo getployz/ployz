@@ -360,6 +360,7 @@ mod tests {
             machines: vec![survivor.clone()],
             target_versions: Default::default(),
             doors: None,
+            private_access: None,
         };
         let returning = assigned_machine("machine-3", 'c');
         let saved = crate::enrollment::local::save_assignment(
@@ -426,6 +427,7 @@ mod tests {
             machines: vec![live.clone(), joining.clone()],
             target_versions: Default::default(),
             doors: None,
+            private_access: None,
         };
         let refusal =
             require_free_name(&snapshot, joining.id, &live.name, "root@machine-3").unwrap_err();

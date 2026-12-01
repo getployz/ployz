@@ -179,6 +179,36 @@ fn mount(volume: &ServiceVolumeReference, target: &str, read_only: bool) -> Serv
     }
 }
 
+pub const PRIVATE_ACCESS_CLUSTER_KEY: &str = "private_access";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
+pub enum PrivateAccessSetting {
+    On,
+    Off,
+}
+
+impl PrivateAccessSetting {
+    #[must_use]
+    pub fn of(enabled: bool) -> Self {
+        if enabled { Self::On } else { Self::Off }
+    }
+
+    #[must_use]
+    pub fn recorded(stored: &str) -> Option<Self> {
+        serde_json::from_str(stored).ok()
+    }
+}
+
+pub(crate) fn optional_setting<'de, D>(decoder: D) -> Result<Option<PrivateAccessSetting>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(decoder)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

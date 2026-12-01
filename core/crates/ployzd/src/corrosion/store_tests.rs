@@ -529,6 +529,37 @@ async fn the_declared_doors_read_back_as_written_and_a_bad_value_reads_unreadabl
 }
 
 #[tokio::test]
+async fn only_a_founder_whose_cluster_has_no_network_yet_records_private_access_off() {
+    use ployz_core::PrivateAccessSetting;
+
+    let (founded, task) = identity_store(corrosion_db()).await;
+    founded.record_founding_private_access().await.unwrap();
+    assert_eq!(
+        founded.private_access().await.unwrap(),
+        Some(PrivateAccessSetting::Off)
+    );
+    founded
+        .publish_private_access(PrivateAccessSetting::On)
+        .await
+        .unwrap();
+    founded.record_founding_private_access().await.unwrap();
+    assert_eq!(
+        founded.private_access().await.unwrap(),
+        Some(PrivateAccessSetting::On)
+    );
+    task.abort();
+
+    let (existing, task) = identity_store(corrosion_db()).await;
+    existing
+        .publish_cluster_network("10.210.0.0/16".parse().unwrap())
+        .await
+        .unwrap();
+    existing.record_founding_private_access().await.unwrap();
+    assert_eq!(existing.private_access().await.unwrap(), None);
+    task.abort();
+}
+
+#[tokio::test]
 async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
     let (store, task) = identity_store(corrosion_db()).await;
     let first = ployz_core::SealingPublicKey::from_bytes([1; 32]);

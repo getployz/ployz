@@ -231,6 +231,11 @@ impl LocalMachine {
         } else {
             None
         };
+        if let Ok(replicated) = self.replicated() {
+            replicated
+                .publish_private_access(ployz_core::PrivateAccessSetting::of(request.enabled))
+                .await?;
+        }
         self.reserved_effect(Gate::Router)?;
         self.finish_installed(move |local| async move {
             let _doors = containers.doors().hold().await;

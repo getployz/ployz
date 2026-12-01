@@ -797,6 +797,7 @@ impl FakeMachine for DiscoveryService {
                         .collect(),
                     target_versions: BTreeMap::new(),
                     doors: None,
+                    private_access: None,
                 }),
             machines,
         })

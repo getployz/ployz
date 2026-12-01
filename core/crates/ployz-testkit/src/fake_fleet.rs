@@ -890,6 +890,7 @@ impl Fleet {
                         .collect(),
                     target_versions: BTreeMap::new(),
                     doors: Some(doors),
+                    private_access: None,
                 });
                 unary(
                     MachineList {

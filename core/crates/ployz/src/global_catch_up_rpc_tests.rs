@@ -82,7 +82,13 @@ async fn catch_up_beside_doors(joiner_takes_ingress: bool, third: Option<Third>)
                 )]
                 let response = match rpc.into_inner().decode_request().unwrap().body {
                     RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                        enrollment: None,
+                        enrollment: Some(ployz_core::EnrollmentSnapshot {
+                            network: "10.210.0.0/16".parse().unwrap(),
+                            machines: Vec::new(),
+                            target_versions: Default::default(),
+                            doors: None,
+                            private_access: Some(ployz_core::PrivateAccessSetting::Off),
+                        }),
                         machines: [target.clone(), founder.clone()]
                             .into_iter()
                             .chain(third.map(|(other, _)| other))

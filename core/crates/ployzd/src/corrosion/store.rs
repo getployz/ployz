@@ -20,8 +20,9 @@ use ipnet::Ipv4Net;
 use ployz_core::{
     CERTIFICATE_POLICY_CLUSTER_KEY, CertificateHost, ClusterName, ClusterRoute, ContainerId,
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
-    IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
-    RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey, signed_service_key,
+    IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId,
+    PRIVATE_ACCESS_CLUSTER_KEY, PrivateAccessSetting, QualifiedService, RecoverySeed,
+    SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey, signed_service_key,
 };
 use serde_json::json;
 
@@ -546,6 +547,47 @@ impl ReplicatedStore {
             )])
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn publish_private_access(
+        &self,
+        setting: PrivateAccessSetting,
+    ) -> Result<(), Error> {
+        let stored = serde_json::to_string(&setting).expect("a setting serializes");
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [json!(PRIVATE_ACCESS_CLUSTER_KEY), json!(stored)],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_founding_private_access(&self) -> Result<(), Error> {
+        let stored =
+            serde_json::to_string(&PrivateAccessSetting::Off).expect("a setting serializes");
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM cluster WHERE key = 'network') ON CONFLICT (key) DO NOTHING",
+                [json!(PRIVATE_ACCESS_CLUSTER_KEY), json!(stored)],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn private_access(&self) -> Result<Option<PrivateAccessSetting>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key = ?",
+                [json!(PRIVATE_ACCESS_CLUSTER_KEY)],
+            ))
+            .await?;
+        let rows = query.rows(["value"])?;
+        Ok(rows
+            .first()
+            .and_then(|[value]| value.as_str())
+            .and_then(PrivateAccessSetting::recorded))
     }
 
     pub async fn publish_sealing_public_key(&self, key: SealingPublicKey) -> Result<(), Error> {

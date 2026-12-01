@@ -253,6 +253,7 @@ mod tests {
             machines: Vec::new(),
             target_versions: Default::default(),
             doors: None,
+            private_access: None,
         };
         let request = assignment(Vec::new()).request;
         let mut saved = ployz_core::allocate_enrollment(&request, &snapshot, &[]).unwrap();
@@ -277,6 +278,7 @@ mod tests {
             machines: Vec::new(),
             target_versions: Default::default(),
             doors: None,
+            private_access: None,
         };
         let request = assignment(Vec::new()).request;
         let saved = ployz_core::allocate_enrollment(&request, &empty, &[]).unwrap();

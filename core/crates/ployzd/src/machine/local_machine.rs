@@ -626,6 +626,20 @@ impl LocalMachine {
         }
     }
 
+    pub(crate) async fn recorded_private_access(&self) -> Option<ployz_core::PrivateAccessSetting> {
+        let replicated = self.replicated().ok()?;
+        match replicated.private_access().await {
+            Ok(setting) => setting,
+            Err(error) => {
+                tracing::warn!(
+                    error = %ployz_core::error_chain::inline(&error),
+                    "could not read the Cluster's Private Access setting"
+                );
+                None
+            }
+        }
+    }
+
     /// Live Observation of this Machine's identity, Local Machine Phase, and
     /// advertised reachability.
     ///

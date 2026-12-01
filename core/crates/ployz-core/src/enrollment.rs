@@ -26,6 +26,13 @@ pub struct EnrollmentSnapshot {
     )]
     #[ts(optional)]
     pub doors: Option<crate::IngressDoors>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::domain::optional_setting"
+    )]
+    #[ts(optional)]
+    pub private_access: Option<crate::PrivateAccessSetting>,
 }
 
 /// Durable operator claim retained across failed publication and Join attempts.
@@ -271,6 +278,7 @@ mod tests {
             machines: vec![],
             target_versions: BTreeMap::new(),
             doors: None,
+            private_access: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
         assert_eq!(first.machine.id, request(1).machine_id);
@@ -300,6 +308,7 @@ mod tests {
             machines: vec![],
             target_versions: BTreeMap::new(),
             doors: None,
+            private_access: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
         for change in 0..5 {
@@ -340,6 +349,7 @@ mod tests {
             machines: vec![],
             target_versions: BTreeMap::new(),
             doors: None,
+            private_access: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
         assert_eq!(
@@ -364,6 +374,7 @@ mod tests {
             machines: vec![],
             target_versions: BTreeMap::new(),
             doors: None,
+            private_access: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
         let mut upgraded = request(1);
@@ -419,6 +430,7 @@ mod tests {
             machines: vec![],
             target_versions: BTreeMap::new(),
             doors: Some(crate::IngressDoors::closed()),
+            private_access: None,
         };
         assert_eq!(
             serde_json::to_value(&closed).unwrap().get("doors"),

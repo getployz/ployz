@@ -618,84 +618,137 @@ async fn interruption_stops_before_the_next_global_and_reports_it_unresolved() {
     .unwrap_err();
 
     assert!(error.cause.is_interrupted());
-    assert_eq!(error.unresolved, [QualifiedService::system_ingress()]);
-    assert_eq!(client.private_access_calls.len(), 1);
-    assert!(client.door_calls.is_empty());
+    assert_eq!(error.unresolved, [QualifiedService::system_tailscale()]);
+    assert_eq!(client.door_calls.len(), 1);
+    assert!(client.private_access_calls.is_empty());
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_router_is_placed_before_the_ingress_proxy() {
+fn answers(
+    answered: &[(&Machine, Vec<ServiceObservation>)],
+) -> ployz_core::PartialResult<Vec<ContainerObservation>, RpcError> {
+    ployz_core::PartialResult {
+        successes: answered
+            .iter()
+            .map(|(server, runs)| ployz_core::MachineSuccess {
+                machine_id: server.id,
+                value: flatten(runs),
+            })
+            .collect(),
+        failures: Vec::new(),
+        omissions: Vec::new(),
+    }
+}
+
+const OFF: Option<ployz_core::PrivateAccessSetting> = Some(ployz_core::PrivateAccessSetting::Off);
+
+#[test]
+fn the_plan_waits_for_the_joiners_own_answer() {
     let joiner = machine('1', "joiner");
     let founder = machine('f', "founder");
-    let mut client = fake(
-        &joiner,
-        vec![
-            ingress_on(&founder),
-            router_service(&founder, &Ciphertext::from_bytes(vec![5; 48])),
-        ],
-    );
-    let mut creating = Vec::new();
-    catch_up_globals(
-        &mut client,
-        &joiner,
-        &tokio_util::sync::CancellationToken::new(),
-        |fact| {
-            if let CatchUpFact::Creating(identity) = fact {
-                creating.push(identity);
-            }
-        },
-    )
-    .await
-    .unwrap();
+    let servers = [joiner.clone(), founder.clone()];
 
-    assert_eq!(
-        creating,
-        [
-            QualifiedService::system_tailscale(),
-            QualifiedService::system_ingress()
-        ]
-    );
+    assert!(!planned(
+        &answers(&[(&founder, vec![ingress_on(&founder)])]),
+        &servers,
+        &joiner.id,
+        None,
+        OFF,
+    ));
+    assert!(planned(
+        &answers(&[
+            (&joiner, Vec::new()),
+            (&founder, vec![ingress_on(&founder)])
+        ]),
+        &servers,
+        &joiner.id,
+        None,
+        OFF,
+    ));
 }
 
 #[test]
-fn an_ingress_server_without_its_tunnel_connector_does_not_vouch_for_a_tunnel() {
+fn the_plan_waits_for_an_ingress_server_that_shows_the_ingress_proxy() {
     let joiner = machine('1', "joiner");
     let founder = machine('f', "founder");
-    let tunnel = global_service(
-        QualifiedService::system_tunnel(),
-        'b',
-        Placement::default(),
-        running_on(&founder, 'b'),
-    );
-    let answers = |founder_runs: Vec<ServiceObservation>| ployz_core::PartialResult {
-        successes: vec![
-            ployz_core::MachineSuccess {
-                machine_id: joiner.id,
-                value: Vec::new(),
-            },
-            ployz_core::MachineSuccess {
-                machine_id: founder.id,
-                value: flatten(&founder_runs),
-            },
-        ],
-        failures: Vec::new(),
-        omissions: Vec::new(),
-    };
-    let servers = [joiner.clone(), founder.clone()];
+    let still_joining = machine('e', "still-joining");
+    let servers = [joiner.clone(), founder.clone(), still_joining.clone()];
+
+    assert!(!planned(
+        &answers(&[(&joiner, Vec::new()), (&still_joining, Vec::new())]),
+        &servers,
+        &joiner.id,
+        None,
+        OFF,
+    ));
+    assert!(planned(
+        &answers(&[
+            (&joiner, Vec::new()),
+            (&still_joining, Vec::new()),
+            (&founder, vec![ingress_on(&founder)]),
+        ]),
+        &servers,
+        &joiner.id,
+        None,
+        OFF,
+    ));
+}
+
+#[test]
+fn a_joiner_opening_a_declared_tunnel_door_waits_for_a_sealed_tunnel_token() {
+    let joiner = machine('1', "joiner");
+    let founder = machine('f', "founder");
+    let tunneled = machine('e', "tunneled");
+    let servers = [joiner.clone(), founder.clone(), tunneled.clone()];
     let declared = ployz_core::IngressDoors::both();
 
     assert!(!planned(
-        &answers(vec![ingress_on(&founder)]),
+        &answers(&[
+            (&joiner, Vec::new()),
+            (&founder, vec![ingress_on(&founder)])
+        ]),
         &servers,
         &joiner.id,
         Some(&declared),
+        OFF,
     ));
     assert!(planned(
-        &answers(vec![ingress_on(&founder), tunnel]),
+        &answers(&[
+            (&joiner, Vec::new()),
+            (&founder, vec![ingress_on(&founder)]),
+            (&tunneled, cluster_on_the_tunnel(&tunneled)),
+        ]),
         &servers,
         &joiner.id,
         Some(&declared),
+        OFF,
     ));
+}
+
+#[test]
+fn the_plan_waits_for_a_router_key_unless_private_access_is_recorded_off() {
+    let joiner = machine('1', "joiner");
+    let founder = machine('f', "founder");
+    let servers = [joiner.clone(), founder.clone()];
+    let without_router = answers(&[
+        (&joiner, Vec::new()),
+        (&founder, vec![ingress_on(&founder)]),
+    ]);
+    let with_router = answers(&[
+        (&joiner, Vec::new()),
+        (
+            &founder,
+            vec![
+                ingress_on(&founder),
+                router_service(&founder, &Ciphertext::from_bytes(vec![5; 48])),
+            ],
+        ),
+    ]);
+    let on = Some(ployz_core::PrivateAccessSetting::On);
+
+    assert!(!planned(&without_router, &servers, &joiner.id, None, None));
+    assert!(!planned(&without_router, &servers, &joiner.id, None, on));
+    assert!(planned(&without_router, &servers, &joiner.id, None, OFF));
+    assert!(planned(&with_router, &servers, &joiner.id, None, None));
 }
 
 struct FakeCatchUpClient {

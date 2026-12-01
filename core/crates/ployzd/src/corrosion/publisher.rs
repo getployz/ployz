@@ -200,6 +200,14 @@ pub async fn run_machine_publisher(
             && awaited_sealing_key_published(replicated, &local.record()).await
         {
             let record = local.record();
+            if record.cluster_network().is_some()
+                && let Err(error) = replicated.record_founding_private_access().await
+            {
+                eprintln!(
+                    "failed to record the founded Cluster's Private Access: {error}",
+                    error = ployz_core::error_chain::inline(&error),
+                );
+            }
             if let Some(network) = record.cluster_network()
                 && let Err(error) = replicated.publish_cluster_network(network).await
             {

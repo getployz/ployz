@@ -87,6 +87,7 @@ impl LocalMachine {
                 machines: machines.clone(),
                 target_versions: replicated.version().await?,
                 doors,
+                private_access: self.recorded_private_access().await,
             }),
             machines: telemetry.overlay(machines, &entry_id),
         })
