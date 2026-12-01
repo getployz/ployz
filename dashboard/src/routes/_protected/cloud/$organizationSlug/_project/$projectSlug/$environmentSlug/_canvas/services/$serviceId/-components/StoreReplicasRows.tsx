@@ -14,6 +14,8 @@ import type { SharedRegion } from "#/modules/config-store/deploy-waits";
 import { RegionSelect } from "#/modules/machines/RegionSelect";
 import type { RegionOption } from "#/modules/machines/server-regions";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
+import { PoolSelect } from "#/modules/service-placement/PoolSelect";
+import type { PoolRow } from "#/modules/service-placement/service-placement";
 
 /**
  * A Service's replicas as a row per region: how many run where. A bare count is one row in the Environment's region. A Volume that doesn't allow shared writes fixes the count at 1 and leaves the region to
@@ -21,7 +23,7 @@ import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
  * follows the value as it is now, wherever it was set. Until the page can act on a click, every control shows disabled,
  * so none is lost.
  */
-export function StoreReplicasRows({ options, value, deployed, home, capped, oneRegion, sharing, changed, onChange }: {
+export function StoreReplicasRows({ options, value, deployed, home, capped, oneRegion, sharing, changed, onChange, pool }: {
   options: readonly RegionOption[];
   /** The `replicas` value as the next Deploy has it. */
   value: JsonValue;
@@ -37,19 +39,38 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
   sharing: SharedRegion | null;
   changed: boolean;
   onChange: (value: JsonValue) => Write;
+  /** The pools there are and the rows that name one, once a Server has a pool. */
+  pool?: { names: readonly string[]; rows: readonly PoolRow[]; changed: boolean; onRows: (rows: readonly PoolRow[]) => void };
 }) {
   const live = useHydrated();
   const [rows, hold, commit] = useCommitHold<readonly ReplicaRow[]>(replicaRows(value, home));
   const save = (next: readonly ReplicaRow[]) => hold(next, onChange(replicaValue(next, home, value, deployed)));
   const update = (index: number, change: Partial<ReplicaRow>) => save(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const unused = options.find(({ key, servers }) => servers.length > 0 && !rows.some(({ region }) => region === key));
-  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const pooled = pool !== undefined && pool.names.length > 0 ? pool : null;
+  const poolRows = pooled?.rows ?? [];
+  const total = rows.reduce((sum, { count }) => sum + count, 0) + poolRows.reduce((sum, { count }) => sum + count, 0);
   const full = total >= REPLICAS_MAX;
   const canAdd = !oneRegion && !full && unused !== undefined;
   const taken = rows.map(({ region }) => region);
   const nameOf = (region: string) => options.find(({ key }) => key === region)?.name ?? region;
   const offered = sharing === null ? options : options.filter(({ key }) => key === sharing.region);
-  const hint = sharing === null ? capped : (
+  const toPool = (index: number, name: string) => {
+    const row = rows[index];
+    if (pooled === null || row === undefined) return;
+    save(rows.filter((_, at) => at !== index));
+    pooled.onRows([...poolRows, { region: row.region, pool: name, count: row.count }]);
+  };
+  const updatePool = (index: number, change: Partial<PoolRow>) =>
+    pooled?.onRows(poolRows.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const toGeneral = (index: number) => {
+    const row = poolRows[index];
+    if (pooled === null || row === undefined) return;
+    pooled.onRows(poolRows.filter((_, at) => at !== index));
+    const same = rows.findIndex(({ region }) => region === row.region);
+    save(same < 0 ? [...rows, { region: row.region, count: row.count }] : rows.map((entry, at) => (at === same ? { ...entry, count: entry.count + row.count } : entry)));
+  };
+  const hint = sharing === null ? capped ?? (pooled === null ? undefined : "General skips pooled Servers.") : (
     <>
       Must run in {nameOf(sharing.region)}. It shares the Volume <strong>{sharing.volume}</strong> with {allOf(sharing.sharers)}
       {sharing.located ? <>, and <strong>{sharing.volume}</strong> is in {nameOf(sharing.region)}.</> : <>, so they have to run in one region.</>}
@@ -67,6 +88,10 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
                 <RegionSelect label={`Region of row ${index + 1}`} options={offered} value={row.region} taken={taken} changed={changed}
                   disabled={!live || (sharing !== null && row.region === sharing.region)}
                   onChange={(region) => update(index, { region })} />
+                {pooled === null ? null : (
+                  <PoolSelect label={`Pool of row ${index + 1}`} pools={pooled.names} value="" changed={changed}
+                    disabled={!live || rows.length < 2} onChange={(name) => toPool(index, name)} />
+                )}
                 <Stepper label={`Replicas in ${where}`} count={row.count} changed={changed}
                   canAdd={!full} disabled={!live || capped !== undefined}
                   onChange={(count) => update(index, { count })} />
@@ -75,10 +100,31 @@ export function StoreReplicasRows({ options, value, deployed, home, capped, oneR
                     onClick={() => save(rows.filter((_, at) => at !== index))}>
                     <XIcon />
                   </Button>
-                ) : null}
+                ) : poolRows.length > 0 ? <span aria-hidden="true" className="size-8" /> : null}
               </div>
             );
           })}
+          {poolRows.map((row, index) => (
+            <div key={`pool-${index}`} className="flex items-center gap-2">
+              <RegionSelect label={`Region of ${row.pool} row`} options={offered} value={row.region} changed={pooled?.changed}
+                disabled={!live} onChange={(region) => updatePool(index, { region })} />
+              <PoolSelect label={`Pool of ${row.pool} row`} pools={pooled?.names ?? []} value={row.pool} changed={pooled?.changed}
+                disabled={!live} onChange={(name) => (name === "" ? toGeneral(index) : updatePool(index, { pool: name }))} />
+              <Stepper label={`Replicas in ${row.region}@${row.pool}`} count={row.count} changed={pooled?.changed ?? false}
+                canAdd={!full} disabled={!live} onChange={(count) => updatePool(index, { count })} />
+              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${row.pool}`} disabled={!live}
+                onClick={() => pooled?.onRows(poolRows.filter((_, at) => at !== index))}>
+                <XIcon />
+              </Button>
+            </div>
+          ))}
+          {pooled !== null && !full && poolRows.length < pooled.names.length ? (
+            <Button type="button" variant="outline" size="sm" disabled={!live}
+              onClick={() => pooled.onRows([...poolRows, { region: rows[0]?.region ?? home, pool: pooled.names.find((name) => !poolRows.some((row) => row.pool === name)) ?? "", count: 1 }])}>
+              <PlusIcon data-icon="inline-start" />
+              Add pool
+            </Button>
+          ) : null}
           {canAdd ? (
             <Button type="button" variant="outline" size="sm" disabled={!live} onClick={() => save([...rows, { region: unused.key, count: 1 }])}>
               <PlusIcon data-icon="inline-start" />

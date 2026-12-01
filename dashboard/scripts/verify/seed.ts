@@ -225,6 +225,43 @@ const seed = Effect.gen(function* () {
       where d.id = ${deployment}`);
   }
 
+  // kin: the placement scenario `FAKE_SERVERS=kin` runs beside, deployed as if it had finished, in region eu.
+  if (process.env["PLOYZ_VERIFY_RUNTIME"] === "kin" && process.env["VERIFY_REAL_SERVERS"] !== "1") {
+    const kin = (environment: string | null) => ({ project: "kin", environment });
+    yield* write("project kin", { command: "create_project", id: randomUUID(), name: "kin", default_environment: randomUUID() });
+    for (const [name, image] of [["kin-web", "nginx:1.27-alpine"], ["kin-queue", "traefik/whoami:v1.10.3"], ["postsell-mysql", "mysql:8.4"]] as const) {
+      yield* write(`kin service ${name}`, { command: "create_service", id: randomUUID(), environment: kin(null), name, image });
+    }
+    yield* write("kin volume mysql-data", {
+      command: "create_volume", id: randomUUID(), environment: kin(null), name: "mysql-data",
+      storage: { kind: "provisioned", maximumBytes: 20_000_000_000 }, mounts: [{ service: "postsell-mysql", path: "/var/lib/mysql" }],
+    });
+    yield* write("kin production edits", { command: "edit", environment: kin("production"), expect: null, changes: [
+      { op: "set", path: "@environment.region", value: "eu" },
+      { op: "set", path: "kin-web.replicas", value: 2 },
+      { op: "set", path: "kin-queue.replicas", value: 2 },
+    ] });
+    const kinDeployment = randomUUID();
+    yield* write("kin deploy", {
+      command: "admit", admit: "deploy", id: kinDeployment, environment: kin("production"),
+      services: [], version: null, accept_volume_loss: [], message: "Ship kin",
+    });
+    yield* drizzle.execute(sql`
+      insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)
+      select d.environment_id, target->>'id', d.organization_id, d.id, target->>'type', saved.node::text
+      from config_deployment d
+      join config_saved s on s.environment_id = d.environment_id and s.revision = d.saved_revision
+      cross join jsonb_array_elements(d.nodes::jsonb) target
+      cross join lateral (
+        select node from jsonb_array_elements(s.intent::jsonb->(target->>'type' || 's')) node
+        where node->>(case target->>'type' when 'service' then 'id' else 'resourceId' end) = target->>'id'
+      ) saved
+      where d.id = ${kinDeployment}`);
+    yield* drizzle.execute(sql`update config_deployment set status = 'applied', started = admitted, ended = admitted where id = ${kinDeployment}`);
+    yield* drizzle.execute(sql`update config_applied set region = 'eu' where deployment_id = ${kinDeployment} and node_type = 'service'`);
+    yield* write("kin service kin-mailer", { command: "create_service", id: randomUUID(), environment: kin("production"), name: "kin-mailer", image: "traefik/whoami:v1.10.3" });
+  }
+
   // A staged, undeployed Copy of production with its own edits; production then moves on, leaving unpublished edits on its canvas.
   yield* write("copy fix-api", {
     command: "create_environment", id: randomUUID(), project: "shop", name: "fix-api", from: "production",

@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { BoxIcon, ChevronRightIcon } from "lucide-react";
+import { BoxIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { toast } from "sonner";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
+import { PLACEMENT_PREVIEW } from "#/modules/service-placement/service-placement";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsFoot, SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
@@ -33,7 +36,8 @@ export function RunningHere({ organizationSlug, server, servers, stale }: {
   const { up, onlyHere } = offlineCover(server, servers);
   const count = server.services.length;
   const row = (service: Server["services"][number]) => (
-    <ServiceRow key={service.identity} organizationSlug={organizationSlug} server={server} service={service} up={up} stale={stale} />
+    <ServiceRow key={service.identity} organizationSlug={organizationSlug} server={server} service={service} up={up} stale={stale}
+      targets={servers.filter((other) => other.machine.id !== server.machine.id && other.machine.acceptsServices && other.status !== "offline")} />
   );
 
   return (
@@ -95,8 +99,10 @@ function ServiceList({ services, row }: {
   );
 }
 
-function ServiceRow({ organizationSlug, server, service, up, stale }: {
+function ServiceRow({ organizationSlug, server, service, up, stale, targets }: {
   organizationSlug: string;
+  /** The Servers a copy here could move to. */
+  targets: readonly Server[];
   server: Server;
   service: Server["services"][number];
   up: readonly Server[];
@@ -110,14 +116,34 @@ function ServiceRow({ organizationSlug, server, service, up, stale }: {
       hint={service.namespace ? <span className="line-clamp-1">{service.namespace}</span> : undefined}
       commit="none"
       actions={server.status !== "offline" ? (
-        service.namespace ? (
-          <ServiceUsage
-            organizationSlug={organizationSlug}
-            server={{ id: server.machine.id, name: server.name }}
-            namespace={service.namespace}
-            name={service.name}
-          />
-        ) : null
+        <>
+          {service.namespace ? (
+            <ServiceUsage
+              organizationSlug={organizationSlug}
+              server={{ id: server.machine.id, name: server.name }}
+              namespace={service.namespace}
+              name={service.name}
+            />
+          ) : null}
+          {PLACEMENT_PREVIEW && targets.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${service.name}`} />}>
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Move to server</DropdownMenuLabel>
+                  {targets.map((target) => (
+                    <DropdownMenuItem key={target.machine.id}
+                      onClick={() => toast(`Move ${service.name} to ${target.name}`, { description: "Preview only. Nothing moved." })}>
+                      {target.name}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </>
       ) : elsewhere ? (
         <span className="text-sm text-muted-foreground">Still on {elsewhere.name}</span>
       ) : (

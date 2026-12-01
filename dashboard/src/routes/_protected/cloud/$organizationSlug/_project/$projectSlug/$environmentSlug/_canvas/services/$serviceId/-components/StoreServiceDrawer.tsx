@@ -54,6 +54,9 @@ import { ConfirmDialog } from "#/components/confirm-dialog";
 import { StoreServiceVariablesTab } from "./StoreServiceVariablesTab";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
+import { StorePlacement, StoreStartOn } from "./StorePlacement";
+import { PLACEMENT_PREVIEW, type PoolRow } from "#/modules/service-placement/service-placement";
+import { placementKey, usePlacementPreview, type PlacementPreviewApi } from "#/modules/service-placement/service-placement.store";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
 import { useServiceAct } from "#/modules/service-act/service-act.hooks";
 import { ServiceActAlert, ServiceActions } from "./ServiceActions";
@@ -141,6 +144,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "", asks });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === params.serviceId);
+  const preview = usePlacementPreview(organizationSlug);
   // A stale link, or removed while open (from the CLI; the drawer's own Delete closes it).
   if (!service) return arriving ? <CanvasInspectorPending /> : <CanvasInspectorNotFound noun="Service" />;
 
@@ -188,9 +192,12 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     storage: database && !hasVolume ? <SettingsRow label="Volume" commit="none"><RowWarning>No volume. Data is lost on redeploy.</RowWarning></SettingsRow> : null,
     scale: <>
       <StoreReplicas state={state} home={home} oneRegion={hasVolume}
+        preview={PLACEMENT_PREVIEW ? { api: preview, key: placementKey(environmentId, service.id), servers: machines.map(({ name }) => name) } : null}
         sharing={sharedRegion(service.name, { home, volumes, copies: volumeCopies, servers: machines,
           services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })) })}
         capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
+      {PLACEMENT_PREVIEW ? <PreviewPlacement api={preview} placement={placementKey(environmentId, service.id)}
+        isNew={service.change === "create"} servers={machines.filter((machine) => machine.acceptsServices).map(({ name }) => name)} /> : null}
       <StoreResourceLimits state={state} />
     </>,
     build: state.source === "git" ? <>
@@ -471,8 +478,10 @@ function StoreOptionalField({ state, name, addLabel, unset }: { state: StoreServ
 
 const replicasValue = (row: SettingRow | undefined): JsonValue => row?.value ?? row?.default ?? 1;
 
-function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
+function StoreReplicas({ state, home, capped, oneRegion, sharing, preview }: {
   state: StoreService;
+  /** The pools there are as this browser previews them, for development builds. */
+  preview: { api: PlacementPreviewApi; key: string; servers: readonly string[] } | null;
   home: string;
   capped: ReactNode;
   oneRegion: boolean;
@@ -484,11 +493,27 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
   const value = replicasValue(row);
   const deployedUnset = change?.before === null;
   const options = useRegionOptions(state.organizationSlug, replicaRows(value, home).map(({ region }) => region));
+  const placement = preview?.api.placementOf(preview.key);
+  const pool = preview === null || placement === undefined ? undefined : {
+    names: [...new Set(preview.servers.map(preview.api.poolOf).filter(Boolean))].sort(),
+    rows: placement.pooled,
+    changed: JSON.stringify(placement.pooled) !== JSON.stringify(preview.api.deployedOf(preview.key).pooled),
+    onRows: (pooled: readonly PoolRow[]) => preview.api.stage(preview.key, { ...placement, pooled }),
+  };
   return (
     <StoreReplicasRows options={options} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
-      onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} />
+      onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} pool={pool} />
   );
+}
+
+/** Placement and, before a first deploy, Start on, kept in this browser for the preview. */
+function PreviewPlacement({ api, placement: key, isNew, servers }: { api: PlacementPreviewApi; placement: string; isNew: boolean; servers: readonly string[] }) {
+  const placement = api.placementOf(key);
+  return <>
+    {isNew ? <StoreStartOn servers={servers} value={placement.startOn} onChange={(startOn) => api.stage(key, { ...placement, startOn })} /> : null}
+    <StorePlacement placement={placement} deployed={api.deployedOf(key)} onChange={(next) => api.stage(key, next)} />
+  </>;
 }
 
 /** CPU and memory limits: one setting most Services never set, both off by one X. */

@@ -163,7 +163,7 @@ INNGEST_EVENT_API_BASE_URL=http://127.0.0.1:9"
   fi
   # Without real Servers, metric reads answer from src/modules/metrics/metrics.verify-fixture.ts.
   if [ -n "${SERVERS:-}" ]; then verify_metrics=0; else verify_metrics=1; fi
-  if [ -z "${SERVERS:-}" ] && [ "${FAKE_SERVERS:-}" = 1 ]; then verify_runtime=1; else verify_runtime=0; fi
+  if [ -z "${SERVERS:-}" ] && { [ "${FAKE_SERVERS:-}" = 1 ] || [ "${FAKE_SERVERS:-}" = kin ]; }; then verify_runtime=$FAKE_SERVERS; else verify_runtime=0; fi
   (umask 077; cat > "$run/env") <<EOF
 NODE_ENV=development
 PORT=$port

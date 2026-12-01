@@ -12,6 +12,8 @@ import { needsAttention, serverStatus } from "#/modules/machines/server-status";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { MoveServerDialog } from "./move-server-dialog";
+import { ServerPoolRow } from "./server-pool-row";
+import { PLACEMENT_PREVIEW } from "#/modules/service-placement/service-placement";
 
 const NEW_REGION = "new region";
 
@@ -143,6 +145,9 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
           </Select>
         )}
       />
+      {PLACEMENT_PREVIEW ? (
+        <ServerPoolRow organizationSlug={organizationSlug} server={machine.name} servers={machines.map(({ name }) => name)} disabled={!gate.allowed} />
+      ) : null}
       <MoveServerDialog
         serverName={machine.name}
         regionName={moving === null ? "" : moving.created?.name ?? regionName(moving.region, regions) ?? moving.region}

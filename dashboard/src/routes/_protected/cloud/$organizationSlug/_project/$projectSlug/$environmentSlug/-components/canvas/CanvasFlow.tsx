@@ -34,7 +34,11 @@ import { useStoreChangeActions } from "./useStoreChangeActions";
 import { useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
-import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
+import { useRuntimeLens, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
+import { toast } from "sonner";
+import { PLACEMENT_PREVIEW } from "#/modules/service-placement/service-placement";
+import { placementKey, usePlacementPreview } from "#/modules/service-placement/service-placement.store";
+import { previewGroups } from "#/modules/service-placement/service-placement.review";
 import { mergeRestoreGroups } from "#/modules/volume-placement/volume-placement.review";
 import { useStagedPlacements, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
@@ -234,8 +238,31 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,
   });
-  const groups = mergeRestoreGroups(storeGroups, placements.groups);
-  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
+  const preview = usePlacementPreview(params.organizationSlug);
+  const records = useRuntimeServiceRecords(params.organizationSlug);
+  const environmentId = diff.environment.id;
+  const runsOn = (name: string) => {
+    const identity = store.services.find(({ service }) => service.name === name)?.runtimeIdentity;
+    const record = records.find((entry) => entry.identity === identity);
+    return record?.containers.flatMap(({ machineId }) => machines.find(({ id }) => id === machineId)?.name ?? []) ?? [];
+  };
+  const pending = PLACEMENT_PREVIEW ? previewGroups({
+    services: store.services.map(({ service, replicas }) => ({ id: service.id, name: service.name, isNew: service.change === "create", replicas, copies: runsOn(service.name) })),
+    staged: preview.state.staged, deployedOf: preview.deployedOf, keyOf: (id) => placementKey(environmentId, id),
+    servers: machines.map((machine) => ({ ...machine, pool: preview.poolOf(machine.name) })), home: store.region, runsOn,
+  }) : [];
+  const groups = [...mergeRestoreGroups(storeGroups, placements.groups), ...pending];
+  const previewed = pending.reduce((count, group) => count + group.changeCount, 0);
+  const discardNode = (group: ChangeGroup) => group.owner === "preview" ? preview.discard(group.discardPath)
+    : group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
+  const deploy: typeof actions.deploy = (message, choice) => {
+    if (previewed > 0) preview.commit(environmentId);
+    if (previewed > 0 && groups.length === pending.length && draftCount === 0) {
+      toast.success("Placement saved in this browser. Servers don't read it yet.");
+      return;
+    }
+    actions.deploy(message, choice);
+  };
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
   const busy = useStoreBusy(params.organizationSlug, ref);
@@ -246,19 +273,23 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
       <BottomBar
         groups={groups}
         totalChanges={groups.reduce((count, group) => count + group.changeCount, 0)}
-        stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
+        stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount + previewed)}
         waits={waits}
         undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
         notSet={store.services.reduce((count, service) => count + service.notSet.length, 0)}
-        canSave={hasSomethingToSave}
-        onDeploy={actions.deploy}
-        onSave={actions.save}
+        canSave={hasSomethingToSave || previewed > 0}
+        onDeploy={deploy}
+        onSave={(message) => (hasSomethingToSave ? actions.save(message) : Promise.resolve(true))}
         // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
-        onDiscardAll={() => placements.discardAll(() =>
-          storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))}
+        onDiscardAll={() => {
+          for (const group of pending) preview.discard(group.discardPath);
+          return placements.discardAll(() =>
+            storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined));
+        }}
         onDiscardNode={discardNode}
-        onDiscardRow={(group, path) => group.owner === "placement" ? placements.undo(group.nodeId, path)
+        onDiscardRow={(group, path) => group.owner === "preview" ? preview.revert(group.discardPath, path)
+          : group.owner === "placement" ? placements.undo(group.nodeId, path)
           : actions.discard(path, group.rows.find((row) => row.path === path)?.discardTarget)}
         active={deployments?.in_flight ?? []}
         latest={deployments?.latest}

@@ -41,8 +41,8 @@ export type ChangeRow = {
 
 /** One changed node in Details, with its changed Settings; the Environment itself for its region. */
 export type ChangeGroup = {
-  /** Who keeps the change and takes its Discard: the Config Store, or the dashboard's Volume placement. */
-  owner: "store" | "placement";
+  /** Who keeps the change and takes its Discard: the Config Store, the dashboard's Volume placement, or the Service placement preview. */
+  owner: "store" | "placement" | "preview";
   nodeType: NodeChange["type"] | "environment";
   nodeId: string;
   nodeName: string;

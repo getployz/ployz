@@ -9,6 +9,8 @@ import type { Server } from "#/modules/machines/use-servers";
 import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
 import { runsHere, serviceNames } from "./runs-here";
 import { ServerMeters } from "./server-meters";
+import { PLACEMENT_PREVIEW } from "#/modules/service-placement/service-placement";
+import { usePlacementPreview } from "#/modules/service-placement/service-placement.store";
 
 /** What a Server row says about itself: a dot always, a visible word only when someone should look. */
 export type ServerRowState = "online" | "building" | "offline" | "unknown" | "upgrading" | "upgrade-failed";
@@ -75,6 +77,7 @@ export function ServerRow({ organizationSlug, server, regions, upgrade, stale }:
   const { word, dot, tone } = STATES[serverRowState(server.status, upgrade)];
   const names = serviceNames(server);
   const sealing = server.machine.sealing;
+  const pool = usePlacementPreview(organizationSlug).poolOf(server.name);
   return (
     <Link
       to="/cloud/$organizationSlug/~/servers/$serverId"
@@ -96,7 +99,7 @@ export function ServerRow({ organizationSlug, server, regions, upgrade, stale }:
         {sealing ? SEALING[sealing.kind] : null}
       </span>
       <span className="hidden truncate text-muted-foreground @xl:block">
-        {regionName(server.machine.region, regions)}
+        {regionName(server.machine.region, regions)}{PLACEMENT_PREVIEW && pool !== "" ? ` · ${pool}` : null}
       </span>
       <ServerMeters organizationSlug={organizationSlug} server={server} />
       <span className={cn("col-3 row-[1/span_2] text-right whitespace-nowrap @xl:col-auto @xl:row-auto", stale ? "text-muted-foreground" : tone)}>
