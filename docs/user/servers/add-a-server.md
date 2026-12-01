@@ -454,14 +454,15 @@ shows.
 ## IPv6-only servers
 
 A server whose only route out is IPv6 sets up and runs Ployz like any other. The install line
-downloads `ployz` through ployz.sh when it can't reach github.com, which has no IPv6 address, and
-every image Ployz runs comes from a registry that has one. Servers join each other and Ployz Cloud
-over IPv6. Amazon Linux is the exception: Ployz builds ZFS there from a download on github.com, so
+downloads `ployz` through ployz.sh when it can't reach github.com, which has no IPv6 address.
+Ployz's own images on ghcr.io, which has no IPv6 address either, come through ployz.sh too, but
+only on a server with no IPv4 route. Servers join each other and Ployz Cloud over IPv6.
+Amazon Linux is the exception: Ployz builds ZFS there from a download on github.com, so
 give it a route to IPv4 while it sets up, or [start without ZFS](#start-without-zfs).
 
 Your own services need more when what they use has only IPv4 addresses:
 
-- **Images from ghcr.io**, or any registry with no IPv6 address, don't pull. A deploy says
+- **Your images on ghcr.io**, or on any registry with no IPv6 address, don't pull. A deploy says
   `network is unreachable`. Push the image to a registry with an IPv6 address, such as Docker Hub.
 - **Builds from GitHub repositories** and builds without a Dockerfile need github.com and ghcr.io,
   so they fail. Build on a server with IPv4, or from a Dockerfile whose base images come from

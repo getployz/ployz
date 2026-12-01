@@ -113,7 +113,7 @@ fn skip_interface(name: &str) -> bool {
 
 /// Whether this server reaches IPv4 itself. One without that route reaches an IPv4
 /// lookup only through a NAT64 gateway, which answers with the gateway's address.
-fn has_ipv4_route() -> bool {
+pub(crate) fn has_ipv4_route() -> bool {
     // Ask the kernel, so policy tables and split routes count, not only a main-table default.
     any_ipv4_route(|destination| checked(&mut route_get_command(destination)))
 }

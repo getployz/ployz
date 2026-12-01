@@ -27,7 +27,7 @@ use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage};
 use super::{AdminClient, ApiClient, Error, ReplicatedStore, Statement};
 
 /// Built from the `ployz` branch of getployz/corrosion: upstream plus the patches its README lists.
-pub const IMAGE: &str = "ployz.sh/getployz/corrosion:20261031-28f00b417271@sha256:384f1e20dbbe187135c4c75ae0eb41943df64c2306b5b4eecffa88ba04b46cc1";
+pub const IMAGE: &str = "ghcr.io/getployz/corrosion:20261031-28f00b417271@sha256:384f1e20dbbe187135c4c75ae0eb41943df64c2306b5b4eecffa88ba04b46cc1";
 const PINNED: PinnedImage = PinnedImage::new(IMAGE);
 pub const DEFAULT_CONTAINER_NAME: &str = "ployz-corrosion";
 const TOKEN_FILE: &str = ".api-token";

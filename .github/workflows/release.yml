@@ -39,9 +39,9 @@ jobs:
       - run: |
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           bash scripts/check-release-tag.sh "$RELEASE_TAG"
-      # A Server with no IPv4 pulls the daemon's pinned images through ployz.sh, so a
-      # release ships only once ployz.sh serves every one.
-      - name: Check ployz.sh serves the daemon's pinned images
+      # A Server with no IPv4 route pulls the daemon's ghcr.io pins through ployz.sh, so a
+      # release ships only once each pulls from both.
+      - name: Check the daemon's pinned images pull from ghcr.io and ployz.sh
         run: bash scripts/check-pinned-images.sh
 
   artifacts:
