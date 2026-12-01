@@ -44,10 +44,10 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
               key={rule.id}
               media={<ShieldIcon />}
               commit="change"
-              label={`${EFFECTS.find((effect) => effect.value === rule.effect)?.label ?? rule.effect}: ${rule.action}`}
+              label={rule.effect === "protect" ? "Protected" : `${EFFECTS.find((effect) => effect.value === rule.effect)?.label ?? rule.effect}: ${rule.action}`}
               hint={[
                 rule.place === null ? "Every environment" : rule.place === "removed" ? "A removed environment" : rule.place,
-                rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind],
+                ...rule.effect === "protect" ? [] : [rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind]],
                 `Set by ${rule.setBy ?? "someone who left"} on ${calendarDay(timeZone).format(new Date(rule.setAt))}`,
               ].join(" · ")}
               actions={mayEdit ? (
@@ -59,7 +59,7 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
           ))}
         </SettingsList>
       ) : (
-        <SettingsEmpty title="No rules">Ployz's built-in rules apply. Add one to ask first, refuse or allow a change.</SettingsEmpty>
+        <SettingsEmpty title="No rules">Ployz's built-in rules apply. Add one to ask first, refuse or allow a change, or protect an environment in its settings.</SettingsEmpty>
       )}
       {mayEdit ? (
         <SettingsFoot>

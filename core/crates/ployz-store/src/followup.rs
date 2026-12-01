@@ -154,9 +154,6 @@ pub enum FollowUp {
     ShowProject {
         project: ProjectName,
     },
-    UnprotectEnvironment {
-        place: Place,
-    },
     Remove {
         project: ProjectName,
         environment: Option<EnvironmentName>,
@@ -317,14 +314,6 @@ impl FollowUp {
             Self::ShowProject { project } => {
                 Cli::Tool("project_show", json!({ "project": project }))
             }
-            Self::UnprotectEnvironment { place } => Cli::Tool(
-                "environment_protect",
-                json!({
-                    "project": place.project,
-                    "environment": place.environment,
-                    "protected": false,
-                }),
-            ),
             Self::Remove {
                 project,
                 environment,

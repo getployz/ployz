@@ -72,6 +72,14 @@ fn rule_command(command: Command, about: &'static str) -> Command {
         )
 }
 
+pub(super) fn protect_command(command: Command) -> Command {
+    command
+        .about("Protect an Environment: an owner or admin approves what ships there, and it can't be removed")
+        .after_help(
+            "Examples:\n  ployz permissions protect --env production\n  ployz permissions protect --env production --project shop",
+        )
+}
+
 pub(super) fn rm_command(command: Command) -> Command {
     command
         .about("Remove an Organization rule")
@@ -99,7 +107,8 @@ struct Answer {
 struct OrganizationRule {
     id: String,
     effect: Effect,
-    action: String,
+    /// None for a protect rule, which covers every action.
+    action: Option<String>,
     /// PROJECT/ENV, `removed` once its Environment is gone, or none for every Environment.
     place: Option<String>,
     /// `full`, `agent` or `ci`, or none for every kind of login.
@@ -128,6 +137,8 @@ enum Effect {
     Allow,
     Ask,
     Deny,
+    /// The Environment is Protected: an owner or admin answers what asks there.
+    Protect,
 }
 
 impl Effect {
@@ -136,6 +147,7 @@ impl Effect {
             Self::Allow => "allow",
             Self::Ask => "ask",
             Self::Deny => "deny",
+            Self::Protect => "protect",
         }
     }
 }
@@ -196,7 +208,7 @@ fn effect(rule: &Effective) -> Cell {
     let tone = |outcome: &Outcome| match outcome.effect {
         Effect::Allow => Tone::Good,
         Effect::Deny => Tone::Bad,
-        Effect::Ask => Tone::Change,
+        Effect::Ask | Effect::Protect => Tone::Change,
     };
     match &rule.destroying {
         None => Cell::status(rule.outcome.effect.as_str(), tone(&rule.outcome)),
@@ -220,7 +232,7 @@ fn said(action: &str, outcome: &Outcome, when: &str) -> String {
     let effect = match outcome.effect {
         Effect::Allow => "is allowed".to_owned(),
         Effect::Deny => "is refused".to_owned(),
-        Effect::Ask => format!("asks{asks} first"),
+        Effect::Ask | Effect::Protect => format!("asks{asks} first"),
     };
     format!(
         "{action} {effect}{when}. Rule: {} ({}).",
@@ -270,7 +282,7 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
         set.row([
             Cell::from(&rule.id),
             Cell::from(rule.effect.as_str()),
-            Cell::from(&rule.action),
+            Cell::from(rule.action.as_deref().unwrap_or("every action")),
             Cell::from(rule.place.as_deref().unwrap_or("every environment")),
             Cell::from(rule.kind.as_deref().unwrap_or("everyone")),
             Cell::from(format!(
@@ -297,7 +309,8 @@ struct Set {
 struct SetRule {
     id: String,
     effect: Effect,
-    action: String,
+    /// None for a protect rule.
+    action: Option<String>,
     place: Option<String>,
     kind: Option<String>,
 }
@@ -333,10 +346,45 @@ fn set(root: &ArgMatches, effect: Effect) -> Result<(), Error> {
         Effect::Allow => "now goes ahead without asking",
         Effect::Ask => "now waits for a person's yes",
         Effect::Deny => "is now refused",
+        Effect::Protect => "is now Protected",
     };
     ui::done(
         &answer,
-        format_args!("{}{place}{kind} {said}.", rule.action),
+        format_args!(
+            "{}{place}{kind} {said}.",
+            rule.action.as_deref().unwrap_or("Every action")
+        ),
+    )
+}
+
+pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
+    let matches = leaf_matches(root);
+    if matches.get_one::<String>("as").is_some() {
+        return Err(Error::usage(
+            "--as only shows a rule's answer; leave it off to protect an Environment",
+        ));
+    }
+    let Some(env) = matches.get_one::<String>("env") else {
+        return Err(Error::usage(
+            "Name the Environment: ployz permissions protect --env production",
+        ));
+    };
+    let body = serde_json::json!({
+        "effect": Effect::Protect.as_str(),
+        "env": env,
+        "project": matches.get_one::<String>("project"),
+    });
+    let answer: Set = in_cloud(root, async |_, credential| {
+        cloud::account::call(credential, Method::POST, "permissions", Some(&body)).await
+    })?;
+    let rule = &answer.rule;
+    let place = rule.place.as_deref().unwrap_or(env);
+    ui::done(
+        &answer,
+        format_args!(
+            "{place} is Protected. ployz permissions rm {} lifts it.",
+            rule.id
+        ),
     )
 }
 
@@ -391,7 +439,7 @@ fn verdict(
     let code = match answered.effect {
         Effect::Allow => None,
         Effect::Deny => Some(ui::DENIED_EXIT),
-        Effect::Ask => Some(ui::APPROVAL_EXIT),
+        Effect::Ask | Effect::Protect => Some(ui::APPROVAL_EXIT),
     };
     (answered, other, code)
 }

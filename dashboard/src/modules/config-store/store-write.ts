@@ -61,7 +61,6 @@ const SPANS = {
   set_build_order: false,
   name_region: false,
   set_default_environment: true,
-  set_environment_protected: true,
   remove: false,
   cancel_removal: false,
   set_pr_plan: false,
@@ -104,7 +103,6 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "region_named":
     case "synced":
     case "default_environment":
-    case "protected":
     case "removal":
     case "removal_cancelled":
     case "pr_plans":

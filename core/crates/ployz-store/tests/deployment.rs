@@ -12,6 +12,8 @@ use ployz_core::{
     ConfigFileName, ConfigName, DeployOutcome, DeployPreview, ExecutionError, MachineId,
     MachineName, OperationRow, QualifiedService, RpcError, RpcErrorCode, ServiceName,
 };
+use std::collections::BTreeMap;
+
 use ployz_store::{
     Actor, Admit, Approval, ApprovalDigest, Asks, AttachConfig, Cancel, Change, Claimed, Command,
     ConfigId, ConfigMountAt, ConfigStore, ConfigsQuery, CreateConfig, CreateProject, CreateService,
@@ -19,10 +21,10 @@ use ployz_store::{
     DeploymentWarning, DeploymentsQuery, DetachConfig, DiffQuery, DiffView, Discard, Edit,
     EnvironmentId, EnvironmentRef, FailedAt, IngressAction, IngressFailure, IngressRepair,
     NamespaceQuery, NodeStatus, OrganizationId, Permission, PlanQuery, Principal, ProjectId,
-    ProjectName, Publish, PutConfigFile, Query, RemoveService, RenameConfig, RenameService, Retry,
-    Revision, RowPhase, RowState, RowTracker, RunEvidence, RunnerId, RunningObservation, ServerRow,
-    ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath, Start, StepName, StoppedBy,
-    Trusted, UploadBase, UploadedSource, View, Written,
+    ProjectName, Protection, Publish, PutConfigFile, Query, RemoveService, RenameConfig,
+    RenameService, Retry, Revision, RowPhase, RowState, RowTracker, RunEvidence, RunnerId,
+    RunningObservation, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath,
+    Start, StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
 };
 use serde_json::{Value, json};
 
@@ -7132,10 +7134,12 @@ fn a_raw_tail_stored_before_scrubbing_is_never_shown() {
     assert!(matches!(empty, RowState::Failed { log: None, .. }));
 }
 
-/// Cloud's evidence for a person who holds every permission but `environments:protect`.
+/// Cloud's evidence for a person who holds every permission but `environments:protect`,
+/// whom production's protection asks.
 fn unprotecting(approval: Approval) -> Trusted {
     Trusted {
         approval,
+        protection: protected_production(Protection::Asks),
         permissions: Some(
             Permission::ALL
                 .iter()
@@ -7145,6 +7149,11 @@ fn unprotecting(approval: Approval) -> Trusted {
         ),
         ..Trusted::default()
     }
+}
+
+/// Production, Protected by the Organization's rules, as `protection` asks the caller.
+fn protected_production(protection: Protection) -> BTreeMap<EnvironmentId, Protection> {
+    [(EnvironmentId::parse(ENVIRONMENT).unwrap(), protection)].into()
 }
 
 fn assert_admin_asked(refused: &RpcError) {
@@ -7205,7 +7214,7 @@ fn a_retry_into_a_protected_environment_asks_an_admin() {
 /// out `environments:protect` and `changes:destroy`. Nothing runs that a prune removes.
 fn protectors_deploy_token(approval: Approval) -> Trusted {
     Trusted {
-        protector: true,
+        protection: protected_production(Protection::Exempt),
         running: Some(RunningObservation::default()),
         permissions: unprotecting(approval.clone()).permissions.map(|held| {
             held.into_iter()
@@ -7235,8 +7244,10 @@ fn a_protectors_agent_still_asks_an_admin_in_protected_production() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     set_replicas(&store, &who, "api", 2);
+    // Cloud says an agent's every-Deploy ask stays Protected, even from a protector.
     let agent = Trusted {
         asks: Asks::EveryDeploy,
+        protection: protected_production(Protection::Asks),
         ..protectors_deploy_token(Approval::NotRequired)
     };
     let refused = deploy_trusted(&store, &who, 2, &agent).unwrap_err();
@@ -7317,7 +7328,7 @@ fn a_members_retry_that_destroys_nothing_still_asks_an_admin() {
 /// grant leaves out `environments:protect`.
 fn admins_token(running: Option<RunningObservation>) -> Trusted {
     Trusted {
-        protector: true,
+        protection: protected_production(Protection::Exempt),
         running,
         ..unprotecting(Approval::NotRequired)
     }
@@ -8934,16 +8945,6 @@ fn a_deploy_tokens_rollback_that_destroys_names_what_and_who_can() {
 #[test]
 fn a_deploy_tokens_destroying_deploy_outside_protection_names_any_member() {
     let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     // A member's Deploy token: it can't protect, so only protection would make it ask.
@@ -11304,21 +11305,16 @@ fn a_yes_to_cancel_someone_elses_deployment_asks_again_once_production_is_unprot
     )
     .unwrap();
     let asked = cancel_as(&member(Approval::Required, Asks::Destroys)).unwrap_err();
-    store
-        .write(
-            &system,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
-    let stale = cancel_as(&member(approved(&asked), Asks::Destroys)).unwrap_err();
+    // No rule protects production any more.
+    let unprotected = |approval| Trusted {
+        protection: BTreeMap::new(),
+        ..member(approval, Asks::Destroys)
+    };
+    let stale = cancel_as(&unprotected(approved(&asked))).unwrap_err();
     assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
     assert_eq!(stale.message, "A human must approve this cancel first.");
     assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-    let cancelled = cancel_as(&member(approved(&stale), Asks::Destroys)).unwrap();
+    let cancelled = cancel_as(&unprotected(approved(&stale))).unwrap();
     assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
     // Without a yes, nothing asks there now.
     deploy_trusted(
@@ -11332,7 +11328,7 @@ fn a_yes_to_cancel_someone_elses_deployment_asks_again_once_production_is_unprot
         .write_trusted(
             &linus,
             &Cancel { deployment: id(2) },
-            &member(Approval::Required, Asks::Destroys),
+            &unprotected(Approval::Required),
         )
         .unwrap();
 }

@@ -116,8 +116,7 @@ else you can, including a value it can't read, but it can't delete the organizat
 Some changes destroy things: a save or deploy that deletes a volume and its data, removing a
 server, renaming the cluster, cleaning up what a deleted environment left on your servers,
 removing a mirror, releasing or restoring a volume, deleting what a volume left behind, removing a
-project, an environment or the organization, forgetting every server, and turning an
-environment's protection off. Before one runs, Ployz shows what it destroys and you confirm it
+project, an environment or the organization, and forgetting every server. Before one runs, Ployz shows what it destroys and you confirm it
 where you are. Ployz Cloud doesn't ask you a second time. Every organization works this way, and
 no setting turns it off. The one exception is an [Agent sandbox](try-without-an-account.md)
 nobody has claimed yet: no person could answer there, so nothing asks until someone keeps it.
@@ -148,7 +147,7 @@ Which commands ask:
   that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
   off the servers. `ployz org rm`, `ployz server forget` with no server named,
-  `ployz cluster rename` and `ployz env protect --off` always ask.
+  and `ployz cluster rename` always ask.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
   would stop a service or delete volume data. `ployz volume mirror rm`, `ployz volume release` and
   `ployz volume restore` always ask. `ployz server drain`, `ployz server upgrade`, `ployz volume

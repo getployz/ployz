@@ -5,17 +5,23 @@ import { type CliRoutes, decodeBody, missingRefusal } from "#/modules/commands/c
 import { environmentNamed, tokenActor } from "#/modules/identity/organization-token.server";
 import { hasApprover } from "#/modules/operations/gate.server";
 import { KINDS, RULE_ACTIONS, type Who } from "#/modules/policy/decide";
+import { protect } from "#/modules/policy/protection.server";
 import { listRules, organizationRules, removeRule, setRule } from "#/modules/policy/rules.server";
 import { ACTIONS, effective, isAction, type Where } from "#/modules/policy/effective";
 import { Validation } from "#/server/public-error";
 
-const NewRule = Schema.Struct({
-  effect: Schema.Literals(["allow", "ask", "deny"]),
-  action: Schema.Literals(RULE_ACTIONS),
-  env: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(253)))),
-  project: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(253)))),
-  kind: Schema.optional(Schema.NullOr(Schema.Literals(KINDS))),
-});
+const Name = Schema.String.check(Schema.isMaxLength(253));
+
+const NewRule = Schema.Union([
+  Schema.Struct({
+    effect: Schema.Literals(["allow", "ask", "deny"]),
+    action: Schema.Literals(RULE_ACTIONS),
+    env: Schema.optional(Schema.NullOr(Name)),
+    project: Schema.optional(Schema.NullOr(Name)),
+    kind: Schema.optional(Schema.NullOr(Schema.Literals(KINDS))),
+  }),
+  Schema.Struct({ effect: Schema.Literal("protect"), env: Name, project: Schema.optional(Schema.NullOr(Name)) }),
+]);
 
 /** `ployz permissions`: what the Caller, or someone it may inspect, gets for each action, and the rule that decides it. */
 export const permissionsCliRoutes = {
@@ -52,9 +58,14 @@ export const permissionsCliRoutes = {
     }),
   "POST permissions": ({ caller, request }) =>
     Effect.gen(function* () {
-      const input = yield* decodeBody(NewRule, request, `A rule names one of ${RULE_ACTIONS.join(", ")}, and optionally an environment and full, agent or ci. No changes made.`);
-      const env = input.env ?? undefined;
+      const input = yield* decodeBody(NewRule, request, `A rule names one of ${RULE_ACTIONS.join(", ")}, and optionally an environment and full, agent or ci; protect names an environment. No changes made.`);
       const project = input.project ?? undefined;
+      if (input.effect === "protect") {
+        const environment = yield* environmentNamed(caller.organization.id, input.env, project);
+        const set = yield* protect(caller, environment.id);
+        return { rule: { id: set.id, effect: input.effect, action: null, place: environment.place, kind: null } };
+      }
+      const env = input.env ?? undefined;
       if (project !== undefined && env === undefined) return yield* new Validation({ message: "Pass --env with --project.", userFacing: true });
       const environment = env === undefined ? null : yield* environmentNamed(caller.organization.id, env, project);
       const set = yield* setRule(caller, { effect: input.effect, action: input.action, environment: environment?.id ?? null, kind: input.kind ?? null });

@@ -6,14 +6,13 @@ import { agentResume, agentStart, CATALOG, finish, GATED, untilWrite } from "#/m
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
 import { approvalAsks } from "#/modules/config-store/store-asks";
-import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
-import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
+import { hasApprover, needsPerson } from "#/modules/operations/gate.server";
+import { proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { type Called, type Command, inputSchema } from "#/modules/commands/define";
 import { findCommand, runCommand } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { agentSecretRefusal, holdsSecretText } from "#/modules/agent/agent-secrets";
-import { protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
@@ -219,12 +218,6 @@ const linkedOf = (refusal: StoreRefusal): DeployLinked | null => {
 const linkedAnswer = (linked: DeployLinked): ToolOutcome =>
   ({ ok: true, value: { ...linked, next: `Don't call it again. Call proposal_status with proposal ${linked.proposal_id} to follow it.` } });
 
-/** A refusal as the model hears it: the link to follow when it names a proposal. */
-const refusedOrLinked = (refusal: StoreRefusal): ToolOutcome => {
-  const linked = linkedOf(refusal);
-  return linked === null ? { ok: false, refusal } : linkedAnswer(linked);
-};
-
 /** A Cloud act as `caller`. One a person must approve answers the link to its proposal, as a Deploy does. */
 const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCaller, act: Act) {
   const result = yield* callCloud(caller, { act });
@@ -395,23 +388,6 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   const { step, state } = paused;
   if (step.step !== "write") return done(yield* finish(paused, read, agentWrite(caller)));
   const { write } = step;
-  // Protecting asks no one; unprotecting needs a person, so an agent is refused with where one does it.
-  if (write.at === "store" && write.write.command === "set_environment_protected") {
-    const unprotect = yield* unprotectAsked(caller.organization.id, write.write).pipe(
-      Effect.catchTag("StoreRefused", (error) => Effect.succeed({ refused: error.refusal })),
-    );
-    if ("refused" in unprotect) return done({ ok: false, refusal: unprotect.refused });
-    const { asked, command, place } = unprotect;
-    if (asked !== null) {
-      const refused = protectorOnly(caller, place.environmentId);
-      if (refused !== null) return done({ ok: false, refusal: refused });
-      const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` }, { environment: place.environmentId });
-      if (!gated.ok && gated.asksPerson !== undefined) return done(refusedOrLinked(yield* proposeUnprotect(caller, asked, command, place)));
-      if (!gated.ok) return done({ ok: false, refusal: gated.refusal });
-    }
-    const written = yield* storeAnswer(caller, { operation: "write", command });
-    return done(yield* finish(agentResume(state, [written]), read, agentWrite(caller)));
-  }
   if (write.at === "store") {
     const gated: Gated = yield* runGated(caller, write.write);
     const deploys = write.write.command === "admit" && write.write.admit === "deploy";

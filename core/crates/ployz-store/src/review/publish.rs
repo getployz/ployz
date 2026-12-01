@@ -16,7 +16,6 @@ use crate::review;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::settings::SettingPath;
 use crate::storage::Tx;
-use crate::trusted::Evidence;
 use crate::{Actor, Trusted, deployment};
 
 /// Put Working State in Saved State without deploying it.
@@ -249,19 +248,13 @@ pub(crate) fn save(
         ),
         trusted.volumes.as_ref(),
     )?;
-    review::guard_saving(
-        tx,
-        Evidence::Caller(trusted),
-        id,
-        review.saved.as_ref(),
-        target,
-    )?;
+    review::guard_saving(trusted, id, review.saved.as_ref(), target)?;
     pruning.admit(trusted, None)?;
-    let gate = review::Gate::new(tx, id, trusted)?;
+    let gate = review::Gate::new(trusted, id);
     review::approve(who, review, (target, shipping, pruning), &gate)?;
     let (saved, created) = review::publish(
         tx,
-        Evidence::Caller(trusted),
+        trusted,
         who,
         id,
         environment.working.clone(),
@@ -314,7 +307,7 @@ pub(crate) fn publish(
         // match what this Save does now: one given to a discarded draft asks again.
         if trusted.approval.carried() {
             let target = canonicalize_environment_intent(environment.working.clone());
-            let gate = review::Gate::new(tx, &environment.summary.id, trusted)?;
+            let gate = review::Gate::new(trusted, &environment.summary.id);
             review::approve(
                 who,
                 &review,
@@ -379,7 +372,7 @@ pub(crate) fn discard(
         discard.path.as_ref(),
         trusted,
     )?;
-    let (environment, changed) = prepared.persist(tx, Evidence::Caller(trusted))?;
+    let (environment, changed) = prepared.persist(tx, trusted)?;
     let before = reviewed.view.review_changes();
     let region = reviewed.view.region.clone();
     let view = if changed {

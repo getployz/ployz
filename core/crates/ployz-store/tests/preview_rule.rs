@@ -81,7 +81,7 @@ fn cloud() -> Trusted {
     }
 }
 
-/// Project `shop`: Protected `production`, and `staging`, which previews start from:
+/// Project `shop`: `production`, and `staging`, which previews start from:
 /// `web` builds from `acme/web`, holds a Sealed `TOKEN` and a generated domain, and `db`
 /// runs a pinned Postgres on Volume `data`. Staging deployed once under the Cluster
 /// Domain.

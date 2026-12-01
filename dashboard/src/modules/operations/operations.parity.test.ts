@@ -7,7 +7,7 @@ import { OPERATION_PARITY } from "#/modules/operations/operations.parity";
 const AGENT_TOOLS = new URL("../../../../core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json", import.meta.url);
 const SRC = new URL("../../", import.meta.url);
 
-const CONFIG_STORE_TOOLS = new Set(["environment_protect", "volume_add", "volume_update", "volume_remove"]);
+const CONFIG_STORE_TOOLS = new Set(["volume_add", "volume_update", "volume_remove"]);
 /** Fields that address or key a call rather than carry an option. */
 const ADDRESSING = {
   agent: new Set(["request_key"]),

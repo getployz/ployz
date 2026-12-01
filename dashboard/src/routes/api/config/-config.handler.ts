@@ -2,16 +2,16 @@ import "@tanstack/react-start/server-only";
 import type { ConfigTrusted } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
 import { approvalAsks } from "#/modules/config-store/store-asks";
-import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
+import { hasApprover, needsPerson } from "#/modules/operations/gate.server";
 import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { refusal } from "#/lib/refusal";
 import { cliRefusalResponse } from "#/server/public-error";
-import { protector, protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
+import { protector } from "#/modules/policy/protection.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { isProtectedAsk, StoreCommand, StoreQuery, StoreSealingTargets, type StoreCall } from "#/modules/config-store/store.contract";
 import { receiveUpload } from "#/modules/config-store/upload.server";
-import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
+import { proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { decide, denied, OWNER_OR_ADMIN } from "#/modules/policy/decide";
@@ -85,21 +85,8 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
       return cliRefusalResponse(refusal("conflict", "An Organization rule asks a person before this deploy, and Ployz couldn't hold it for one. Nothing deployed.", { rule: decision.rule }));
     }
   }
-  // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
-  const unprotect = call.operation === "write"
-    ? yield* unprotectAsked(caller.organization.id, call.command).pipe(
-      Effect.catchTag("StoreRefused", (error) => Effect.succeed({ refused: error.refusal })),
-    )
-    : null;
-  if (unprotect !== null && "refused" in unprotect) return cliRefusalResponse(unprotect.refused);
-  if (unprotect?.asked) {
-    const refused = protectorOnly(caller, unprotect.place.environmentId);
-    if (refused !== null) return cliRefusalResponse(refused);
-    const gated = yield* gateOperation(caller, null, unprotect.asked, { environment: unprotect.place.environmentId });
-    if (!gated.ok && gated.asksPerson !== undefined) return cliRefusalResponse(yield* proposeUnprotect(caller, unprotect.asked, unprotect.command, unprotect.place));
-    if (!gated.ok) return cliRefusalResponse(gated.refusal);
-  }
-  // Only an agent's write asks a person; the Store still asks an owner or admin for a member's in a Protected Environment.
+  // Only an agent's write asks a person; the Store still asks an owner or admin for a member's in a Protected Environment,
+  // and a member's own yes never answers that: no digest a CLI carries reaches the Store.
   const asked = byAgent && decision?.effect === "ask";
   const approval: ConfigTrusted["approval"] = asked ? "required" : "not_required";
   // Every write here is a CLI's: a plain-text secret from one that predates sealing is refused with the update to run.
@@ -107,8 +94,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     approval, asks: call.operation === "write" ? approvalAsks(caller.via, call.command) : "destroys", permissions: callerPermissions(caller),
     protector: protector(caller), environment: callerEnvironment(caller), from_cli: true,
   } as const);
-  const sent: StoreCall = unprotect === null ? call : { operation: "write", command: unprotect.command };
-  const result = yield* callStore(caller.organization.id, caller.userId, sent, gate(approval));
+  const result = yield* callStore(caller.organization.id, caller.userId, call, gate(approval));
   if (!result.ok && result.refusal.code === "approval_required") {
     // An agent's write that needs a person waits in a proposal holding it, which the refusal links.
     if (byAgent && call.operation === "write") return cliRefusalResponse((yield* proposeStoreWrite(caller, call.command, result.refusal)) ?? needsPerson(call.command, result.refusal));

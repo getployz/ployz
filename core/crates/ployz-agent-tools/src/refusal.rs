@@ -362,10 +362,9 @@ fn told(follow_up: FollowUp) -> Told {
         | FollowUp::SetStopFirst { .. }
         | FollowUp::RenameVariable { .. }
         | FollowUp::PatchHealthcheck { .. } => open(DashboardPage::Variables),
-        FollowUp::EnvironmentNew { .. }
-        | FollowUp::EnvironmentSync { .. }
-        // Unprotecting is a person's call, made where they can see what it guards.
-        | FollowUp::UnprotectEnvironment { .. } => open(DashboardPage::Environments),
+        FollowUp::EnvironmentNew { .. } | FollowUp::EnvironmentSync { .. } => {
+            open(DashboardPage::Environments)
+        }
         FollowUp::ProjectNew => Told::Call(Call::to(ToolId::ProjectCreate, json!({}))),
         FollowUp::ProjectList => Told::Call(Call::to(ToolId::EnvironmentShow, json!({}))),
         FollowUp::EnvironmentList { project } | FollowUp::ShowProject { project } => Told::Call(
@@ -384,10 +383,9 @@ fn told(follow_up: FollowUp) -> Told {
             Told::Call(Call::to(ToolId::DeploymentList, place(&at)))
         }
         FollowUp::Diff { place: at } => Told::Call(Call::to(ToolId::Review, place(&at))),
-        FollowUp::DomainAdd { service } => Told::Call(Call::to(
-            ToolId::DomainAdd,
-            json!({ "service": service }),
-        )),
+        FollowUp::DomainAdd { service } => {
+            Told::Call(Call::to(ToolId::DomainAdd, json!({ "service": service })))
+        }
         FollowUp::VolumeAllowSharedWrites { volume, place: at } => Told::Call(Call::to(
             ToolId::VolumeUpdate,
             json!({
@@ -401,8 +399,7 @@ fn told(follow_up: FollowUp) -> Told {
         FollowUp::DomainRemove { .. } | FollowUp::Remove { .. } => Told::Nothing,
         // volume_add takes no shared writes.
         FollowUp::VolumeAdd { .. } => Told::Nothing,
-        FollowUp::SyncThenSetSecret { .. }
-        | FollowUp::UpdateClient { .. } => Told::Nothing,
+        FollowUp::SyncThenSetSecret { .. } | FollowUp::UpdateClient { .. } => Told::Nothing,
     }
 }
 

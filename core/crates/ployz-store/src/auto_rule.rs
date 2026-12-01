@@ -99,10 +99,6 @@ pub struct RuleView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
-    /// For a staged read, whether the Environment is Protected, read with it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub protected: Option<bool>,
     /// For a staged read, whether an owner or admin decides the reader's Deploy here, as
     /// its protection asks of them: their Deploy waits for one, whose tap on its approval
     /// page signs the automatic deploy rule with it. Absent from an older Store.
@@ -301,22 +297,17 @@ fn view_of(
     let id = &environment.summary.id;
     let rule = stored(tx, id)?;
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
-    let (saved, version, protected, protector_decides) = match staged {
+    let (saved, version, protector_decides) = match staged {
         true => {
             let version = crate::review::review(tx, environment)?.view.version;
             let working = canonicalize_environment_intent(environment.working.clone());
-            let protected = scope::protected(tx, id)?;
-            let decides = match trusted {
-                Some(trusted) => {
-                    Some(crate::review::approval::Gate::new(tx, id, trusted)?.protected())
-                }
-                None => None,
-            };
-            (Some(working), Some(version), Some(protected), decides)
+            let decides = trusted.is_some_and(|trusted| {
+                crate::review::approval::Gate::new(trusted, id).asks_protector()
+            });
+            (Some(working), Some(version), Some(decides))
         }
         false => (
             crate::review::latest_saved(tx, id)?.map(|saved| saved.intent),
-            None,
             None,
             None,
         ),
@@ -359,7 +350,6 @@ fn view_of(
         changed,
         volumes,
         version,
-        protected,
         protector_decides,
     })
 }

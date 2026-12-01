@@ -18,8 +18,7 @@ use ployz_store::{
     EnvironmentId, EnvironmentName, EnvironmentRef, GithubBuildId, GithubRule, NotDeployed,
     OpenPreviewsQuery, OrganizationId, PrPlansQuery, PreviewOutcome, PreviewsQuery, ProjectId,
     ProjectName, PullRequest, PullRequestQuery, RuleQuery, RunEvidence, RunnerId, SealingRecipient,
-    ServiceLineageId, SetEnvironmentProtected, SetPrPlan, ShutDown, Signers, Sweep, SystemEvent,
-    Trusted, Written,
+    ServiceLineageId, SetPrPlan, ShutDown, Signers, Sweep, SystemEvent, Trusted, Written,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -44,7 +43,7 @@ fn machine(byte: char) -> MachineId {
     MachineId::parse(byte.to_string().repeat(32)).unwrap()
 }
 
-/// Project `shop`: Protected `production` runs `web` from `acme/web`'s `main`, root
+/// Project `shop`: `production` runs `web` from `acme/web`'s `main`, root
 /// `staging` runs `web` and `api` from its `staging` branch, and root `stage2` runs `web`
 /// from it too, each published.
 fn shop() -> (ConfigStore, Actor) {
@@ -397,43 +396,13 @@ fn skipped(automated: &Automated) -> Vec<&str> {
 }
 
 #[test]
-fn a_preview_rule_is_kept_only_for_a_parent_that_cannot_be_production() {
+fn a_preview_rule_is_kept_only_for_the_parent_and_repository_it_names() {
     let (store, who) = shop();
     let refused = |set: SetPrPlan| {
         let error = save(&store, &who, &set).unwrap_err();
         assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
         error.message
     };
-    let unprotect = |environment: &str, protected: bool| {
-        store
-            .write(
-                &who,
-                &SetEnvironmentProtected {
-                    environment: at(environment),
-                    protected,
-                    seen: None,
-                },
-            )
-            .unwrap();
-    };
-
-    // Production as the Parent: it is Protected.
-    let production = rule(&store, &who, (2, "production"));
-    let message = refused(SetPrPlan {
-        preview_rule: Some(production),
-        ..plan("production")
-    });
-    assert!(message.contains("Protected"), "{message}");
-
-    // A Project that never said which Environment is production.
-    unprotect("production", false);
-    let message = refused(SetPrPlan {
-        preview_rule: Some(rule(&store, &who, (3, "staging"))),
-        ..plan("staging")
-    });
-    assert!(message.contains("Protect production first"), "{message}");
-    unprotect("production", true);
-
     // A Copy of staging stands alone, so it may be a start-from too.
     store
         .write(

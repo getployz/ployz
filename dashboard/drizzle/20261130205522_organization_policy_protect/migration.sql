@@ -1,0 +1,5 @@
+ALTER TABLE "organization_policy" ALTER COLUMN "action" DROP NOT NULL;--> statement-breakpoint
+DROP INDEX "organization_policy_slot_idx";--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_policy_slot_idx" ON "organization_policy" ("organization_id",coalesce("action", ''),coalesce("environment_id", ''),coalesce("kind", ''));--> statement-breakpoint
+ALTER TABLE "organization_policy" ADD CONSTRAINT "organization_policy_shape_check" CHECK (case when "effect" = 'protect' then "action" is null and "kind" is null and "environment_id" is not null else "action" is not null end);--> statement-breakpoint
+ALTER TABLE "organization_policy" DROP CONSTRAINT "organization_policy_effect_check", ADD CONSTRAINT "organization_policy_effect_check" CHECK ("effect" in ('allow', 'ask', 'deny', 'protect'));

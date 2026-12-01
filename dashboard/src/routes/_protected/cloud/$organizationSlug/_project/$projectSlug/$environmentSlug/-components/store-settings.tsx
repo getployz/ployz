@@ -11,6 +11,7 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
+import { useIsProtected, useSetProtected } from "#/modules/policy/protection.queries";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
 import { StoreRegionSection } from "./store-region-section";
@@ -26,10 +27,11 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   if (!listing.ok) return listing.refusal.code === "not_found" ? <Navigate to="/cloud/$organizationSlug/~" params={{ organizationSlug }} replace /> : null;
   const { environments } = listing.value;
   const environment = environments.find((row) => row.name === environmentSlug);
+  const isProtected = useIsProtected(organizationSlug, environment?.id);
   const defaultEnvironment = environments.find((row) => row.default)?.name;
   const disabledReason = environment?.default
     ? `${environmentSlug} is ${projectSlug}'s default environment. Make another the default to delete it, or delete the project.`
-    : environment?.protected ? `${environmentSlug} is Protected. Unprotect it first.` : undefined;
+    : isProtected ? `${environmentSlug} is Protected. Unprotect it first.` : undefined;
   const copiedFrom = environment?.copied_from ?? null;
   return (
     <>
@@ -40,9 +42,8 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
           : <span className="text-muted-foreground">{copiedFrom}</span>} />
       </SettingsSection>
     ) : null}
-    {environment ? (
-      <StoreProtection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
-        saved={environment.protected} />
+    {environment && isProtected !== undefined && environment.pull_request === undefined ? (
+      <StoreProtection organizationSlug={organizationSlug} environmentId={environment.id} saved={isProtected} />
     ) : null}
     <StoreRegionSection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
     <StoreAutomaticDeploys organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
@@ -67,8 +68,8 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
 }
 
 /** Whether only admins may change this Environment's source and protection, and whether it refuses deletion. Saved at once. */
-function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: boolean }) {
-  const writer = useStoreWriter(organizationSlug);
+function StoreProtection({ organizationSlug, environmentId, saved }: { organizationSlug: string; environmentId: string; saved: boolean }) {
+  const setProtected = useSetProtected(organizationSlug);
   const [checked, hold] = useCommitHold(saved);
   const gate = useRoleGate(organizationSlug, "environments:protect", refusalFor("environments:protect", "change this"));
   return (
@@ -82,8 +83,7 @@ function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved
           <Switch id="environment-protected" aria-label="Protected" checked={checked} disabled={!gate.allowed}
             onCheckedChange={(next) => {
               if (next !== checked) {
-                hold(next, writer.commit({ command: "set_environment_protected",
-                  environment: { project: projectSlug, environment: environmentSlug }, protected: next }));
+                hold(next, setProtected.mutateAsync({ environmentId, protected: next }));
               }
             }} />
         )}

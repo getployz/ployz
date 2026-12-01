@@ -2,7 +2,7 @@
 //! never caller testimony: `read` and `write` over HTTPS carry none, only what Cloud found.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     DockerVolumeId, DockerVolumeName, MachineId, MachineName, QualifiedService, Region, RpcError,
@@ -71,13 +71,14 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub permissions: Option<BTreeSet<Permission>>,
-    /// Whether the caller's Member role can protect Environments, though its token's grant may
-    /// leave `environments:protect` out: an owner's or admin's Deploy token. A write that
-    /// ships into a Protected Environment doesn't ask another protector for it. Every fence
-    /// that keys on the permission still reads [`Self::permissions`].
+    /// What the Organization's protection rules ask of this caller in each Protected
+    /// Environment it may write, by ID, as Cloud read them: Cloud's evidence, never the
+    /// caller's testimony. An Environment not named asks nothing. Cloud fills it only for
+    /// a caller whose permissions leave `environments:protect` out; the Store holds no
+    /// protection of its own and enforces this.
     #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub protector: bool,
+    #[ts(as = "Option<BTreeMap<EnvironmentId, Protection>>", optional)]
+    pub protection: BTreeMap<EnvironmentId, Protection>,
     /// The one Environment the caller's token may write, by ID: a write to any other,
     /// in this Project or another, is refused. None when its grant names none, so it may
     /// write any it has permission to.
@@ -193,20 +194,19 @@ pub enum Asks {
     EveryDeploy,
 }
 
-/// Whose permissions the Protected Environment fence checks a write against: what Cloud
-/// says the caller holds.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Evidence<'trusted> {
-    /// The caller `Trusted` describes.
-    Caller(&'trusted Trusted),
-}
-
-impl Evidence<'_> {
-    pub(crate) fn admit(self, permission: Permission) -> Result<(), RpcError> {
-        match self {
-            Self::Caller(trusted) => trusted.admit(permission),
-        }
-    }
+/// What a Protected Environment asks of one caller, as Cloud reads its Organization's
+/// rules. Cloud's evidence, never caller testimony.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Protection {
+    /// A protector, an owner or admin, must approve every write that ships, and a
+    /// change to what a GitHub merge ships is refused. An agent's every-Deploy ask is
+    /// this too, even from a protector's token, so only an admin answers it.
+    Asks,
+    /// An owner's or admin's token whose grant leaves `environments:protect` out:
+    /// nothing asks, but its grant decides what it may destroy, a retry asks unless
+    /// it destroys nothing, and a change to what a GitHub merge ships is refused.
+    Exempt,
 }
 
 impl Trusted {
@@ -326,7 +326,7 @@ impl Trusted {
             return Err(outside(allowed));
         }
         for touched in touched {
-            let (Touched::Config(id) | Touched::Protection(id)) = touched;
+            let Touched::Config(id) = touched;
             if id != allowed {
                 return Err(outside(allowed));
             }

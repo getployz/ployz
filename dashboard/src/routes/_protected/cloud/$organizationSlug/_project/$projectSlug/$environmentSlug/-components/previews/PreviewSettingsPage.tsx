@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { PreviewRuleView, PreviewSettings, PreviewsView, Signed } from "@ployz/sdk";
@@ -25,6 +26,7 @@ import { invalidatePreviews, usePreviewRule, usePreviews } from "#/modules/previ
 import { PreviewSignRefused, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
 import { writeFailure } from "#/modules/previews/preview-writes";
 import { PreviewsRefused, useServerName } from "./preview-parts";
+import { protectedEnvironmentsQueryOptions } from "#/modules/policy/protection.queries";
 import { startFromChoices } from "./start-from";
 
 /** What Preview settings set: where previews copy from, the Servers they run on and how many are live at once. */
@@ -59,7 +61,8 @@ function Settings({ view, params, repositoryId, edit }: { view: PreviewsView; pa
   const serverName = useServerName(params.organizationSlug);
   const navigate = useNavigate();
   const environments = useStoreView(params.organizationSlug, environmentsQuery(params.projectSlug));
-  const choices = startFromChoices(environments.ok ? environments.value.environments : []);
+  const protectedIds = useQuery(protectedEnvironmentsQueryOptions(params.organizationSlug)).data ?? [];
+  const choices = startFromChoices(environments.ok ? environments.value.environments : [], protectedIds);
   const settings = view.settings;
   const opening = (): Draft => settings
     ? { startFrom: settings.start_from, servers: settings.servers, limit: settings.limit }

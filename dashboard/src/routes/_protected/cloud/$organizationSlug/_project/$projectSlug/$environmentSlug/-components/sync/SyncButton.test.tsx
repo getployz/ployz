@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); docume
 const fixApi = { project: "shop", environment: "fix-api" };
 const summary = (name: string) => ({ id: `id-${name}`, project: "shop", name, revision: 1 });
 const listing = (name: string, extra: Partial<EnvironmentListing> = {}): EnvironmentListing =>
-  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, protected: false, protections: 0, ...extra });
+  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, ...extra });
 const row = (name: string, extra: Partial<SyncRow> = {}): SyncRow => ({
   row: `a:${name}` as RowId, node: "api", kind: "service", name, change: "edited", text: `api ${name}`, from: null, into: null,
   ticked: true, requires: null, secret: false, fingerprint: `f-${name}`, ...extra,

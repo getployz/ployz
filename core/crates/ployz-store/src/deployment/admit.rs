@@ -322,10 +322,10 @@ fn retry_review<'a>(
 ) -> Result<Asked<'a>, RpcError> {
     let summary = deployment::owned(tx, who, source)?.summary;
     let id = summary.environment_id;
-    // Protection is read under the lock a Protect takes, so one that commits first
-    // is the one this retry asks under.
+    // Under the Environment's lock, so the review it asks about is the one a write
+    // that commits first leaves.
     scope::lock_all(tx, [id.clone()])?;
-    let gate = review::Gate::new(tx, &id, trusted)?;
+    let gate = review::Gate::new(trusted, &id);
     let gate = if summary.remove {
         gate
     } else {

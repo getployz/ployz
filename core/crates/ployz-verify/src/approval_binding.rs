@@ -51,7 +51,10 @@
 //!
 //! - Cloud's Config API (`dashboard/src/routes/api/config/-config.handler.ts`,
 //!   `handleConfigRequest`) refuses an agent carrying a yes, and sends the yes of an approved
-//!   Proposal's step into the Store's write (`Store` commands).
+//!   Proposal's step into the Store's write (`Store` commands). It sends what the
+//!   Organization's protection rules ask of the caller where the write lands
+//!   (`Trusted::protection`), and never forwards a member's own CLI yes there: a CLI
+//!   request carries `required` or `not_required` only (`ApprovalBinding::drops_yes`).
 //! - The Store weighs the yes inside that write, under the Environment's lock, so the
 //!   editor's write lands before or after it and never inside (`Write`, each naming its
 //!   gate in `ployz-store`).
@@ -264,7 +267,9 @@ impl Plan {
     }
 }
 
-/// What an Environment's protection asks of the caller (`review::approval::Protection`).
+/// What an Environment's protection asks of the caller: Cloud reads its Organization's
+/// rules and sends it in `Trusted::protection` (`ployz_store::Protection`), and the
+/// Store's gate holds it as `review::approval::Fence`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Protection {
     /// Not Protected, or the caller may protect it: an owner or admin.
@@ -279,7 +284,7 @@ enum Protection {
 }
 
 impl Protection {
-    /// `Protection::asks`, which `Gate::protected` reads.
+    /// `Fence::asks`, which `Gate::asks_protector` reads.
     const fn asks(self) -> bool {
         match self {
             Self::Asks | Self::AsksUnlessHarmless => true,
@@ -600,8 +605,10 @@ struct Broken {
     /// `exclusive_turn`, now `service_turn`) and runs without checking the caller again
     /// under it.
     installed_trusts_arrival: bool,
-    /// A guard f06d2a6351 needed, not a past bug: `Gate::ask` takes a member's own CLI yes
-    /// for what a Protected Environment asks of an owner or admin.
+    /// A guard f06d2a6351 needed, not a past bug, now Cloud's: `handleConfigRequest`
+    /// forwards a member's own CLI yes into the Store's write where a Protected
+    /// Environment asks an owner or admin, and the Store, which reads protection only
+    /// from Cloud, takes it.
     member_yes_answers_protected: bool,
     /// #4567: the Engine drained a Server running a user Global, retiring it, as `main` did
     /// before. Cloud's refusal still holds for one it reads.
@@ -738,16 +745,23 @@ impl ApprovalBinding {
     }
 
     /// `Gate::ask`'s comparison, at `protection` as the gate holds it.
-    fn require(&self, protection: Protection, digest: Plan, approval: Approval) -> Result<(), Ask> {
-        let member = protection == Protection::Asks && !self.broken.member_yes_answers_protected;
+    fn require(protection: Protection, digest: Plan, approval: Approval) -> Result<(), Ask> {
         let ask = Ask {
             digest,
             protected: protection.asks(),
         };
         match approval {
-            Approval::Approved(yes) if yes == digest && !member => Ok(()),
+            Approval::Approved(yes) if yes == digest => Ok(()),
             Approval::Approved(_) | Approval::Required => Err(ask),
         }
+    }
+
+    /// Whether `handleConfigRequest` drops a person's yes: where the Environment's
+    /// protection asks the caller, a member's own CLI request carries `required` only, so
+    /// the Store asks an owner or admin, which the member's yes never answers. What the
+    /// request does without its yes is out of scope, so the model ends it there.
+    const fn drops_yes(&self, facts: Facts) -> bool {
+        matches!(facts.protection, Protection::Asks) && !self.broken.member_yes_answers_protected
     }
 
     /// `review::approve` for a Save (`deploy` false) or a Deploy.
@@ -764,7 +778,7 @@ impl ApprovalBinding {
         if !every_deploy && !weighs && !plan.destroys() {
             return Ok(());
         }
-        self.require(facts.protection, plan.digest(self.broken), approval)
+        Self::require(facts.protection, plan.digest(self.broken), approval)
     }
 
     /// The Store's gate for `write` on `plan`, inside the write.
@@ -801,7 +815,7 @@ impl ApprovalBinding {
                 {
                     return Ok(());
                 }
-                self.require(protection, digest, approval)
+                Self::require(protection, digest, approval)
             }
             Write::RemovalRetry | Write::ShutDown => {
                 let asks_retry = facts.protection.asks() || agent;
@@ -813,7 +827,7 @@ impl ApprovalBinding {
                 if !destroys && !asks_retry && !(carried && !broken.shutdown_skips_yes) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(facts.protection, digest, approval)
             }
             Write::Remove => {
                 if !destroys && !(carried && !broken.remove_skips_yes) {
@@ -834,13 +848,13 @@ impl ApprovalBinding {
                 if !facts.protection.asks() && !(carried && !broken.cancel_skips_unprotected) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(facts.protection, digest, approval)
             }
             Write::Move => {
                 if !facts.protection.asks() && !(carried && !broken.move_skips_yes) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(facts.protection, digest, approval)
             }
         }
     }
@@ -874,6 +888,10 @@ impl ApprovalBinding {
         // `byAgent && named !== null`: an agent can't say yes.
         if state.facts.signer == Signer::Agent && !broken.agent_yes_unrefused {
             state.refuse(Why::Agent);
+            return;
+        }
+        if self.drops_yes(state.facts) {
+            state.refuse(Why::Protected);
             return;
         }
         let approval = if broken.cloud_calls_twice {
@@ -1044,8 +1062,7 @@ impl Model for ApprovalBinding {
             Command::Store(Write::Retry) => {
                 &[Protection::Unasked, Protection::Asks, Protection::Exempt]
             }
-            // A Protected Environment's removal is refused before its gate ("unprotect it
-            // first", `removal::guard`).
+            // Cloud refuses a Protected Environment's removal before the Store's gate.
             Command::Store(Write::Remove) | Command::Drain | Command::Machine(_) => {
                 &[Protection::Unasked]
             }
@@ -2111,9 +2128,10 @@ mod tests {
         assert!(!ran.trusted, "the key was revoked before the turn");
     }
 
-    /// A guard, not a past bug: once the yes went into the Store's write (f06d2a6351), the
-    /// Store had to refuse a member's own CLI yes to what a Protected Environment asks of
-    /// an owner or admin, which Cloud's `isProtectedAsk` refused before the second call.
+    /// A guard, not a past bug: once the yes went into the Store's write (f06d2a6351), a
+    /// member's own CLI yes must never answer what a Protected Environment asks of an
+    /// owner or admin. The Store reads protection only from Cloud, so Cloud holds the
+    /// guard: `handleConfigRequest` never forwards a member's own CLI digest there.
     #[test]
     fn a_member_s_yes_never_answers_a_protected_ask() {
         let broken = Broken {

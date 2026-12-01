@@ -4,8 +4,7 @@ import { hasApprover } from "#/modules/operations/gate.server";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { readStore } from "#/modules/config-store/config-store.server";
-import { protector, protectorOnly } from "#/modules/config-store/protected.server";
-import { environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { isProtected as protectedNow, protector, protectorOnly } from "#/modules/policy/protection.server";
 import { admission, isPending, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
@@ -44,9 +43,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
   if (place === null) return null;
-  const isProtected = yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
-  );
+  const isProtected = yield* protectedNow(caller.organization.id, place.environment.id);
   const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected;
   // An agent's Deploy, and one an Organization rule asks about here, waits on a person.
   const rules = yield* organizationRules(caller.organization.id);

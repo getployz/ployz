@@ -4,8 +4,6 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
 import { type Caller, heldTo } from "#/modules/identity/actor";
-import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { operationDigest } from "#/modules/operations/gate.server";
 import type { CallStep, ProposalStep, ServiceStep } from "#/modules/proposals/proposal";
 import { operationProposals } from "#/modules/proposals/tables";
 import { AppConfig } from "#/server/config.server";
@@ -125,16 +123,3 @@ export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(functi
   return yield* proposeCall(caller, { environmentId: environment.id, project: environment.project, environment: environment.name, namespace: null }, step);
 });
 
-/**
- * Present an agent's unprotect of a Protected Environment, the `command` Cloud decided on, bound to Cloud's digest of
- * `asked`: approving it unprotects only that protection, and only someone who can protect the Environment approves.
- */
-export const proposeUnprotect = (caller: Caller, asked: OperationAsked, command: ConfigCommand, place: NonNullable<ProposalPlace>) =>
-  proposeCall(caller, place, {
-    verb: "call",
-    call: { write: command },
-    title: operationTitle(asked.verb, asked.name),
-    effects: asked.effects,
-    digest: operationDigest(asked),
-    protected: true,
-  });

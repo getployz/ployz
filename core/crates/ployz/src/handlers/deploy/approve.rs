@@ -429,12 +429,8 @@ fn source(
         unread: None,
     };
     // An owner or admin decides this Deploy and signs the rule with it on its approval
-    // page, so this Device signs none. An older Store says only whether the Environment is
-    // Protected.
-    if view
-        .protector_decides
-        .unwrap_or(view.protected != Some(false))
-    {
+    // page, so this Device signs none.
+    if view.protector_decides == Some(true) {
         return ruled(None);
     }
     // A registry rule is approved in the dashboard alone; this Deploy signs versions.

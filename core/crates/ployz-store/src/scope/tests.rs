@@ -1,6 +1,6 @@
-//! Every way the Store writes Working State, on a Protected and an unprotected
-//! Environment, for a caller who does not hold `environments:protect`: which writes
-//! validate, which meet the Protected fence, and which leave the Working State alone.
+//! Every way the Store writes Working State, on an Environment Cloud says is Protected
+//! for the caller and one it doesn't: which writes validate, which meet the Protected
+//! fence, and which leave the Working State alone.
 
 use std::collections::BTreeSet;
 
@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     Actor, AuthorizedRepository, Command, ConfigStore, CreateGitService, CreateProject,
-    OrganizationId, ProjectId, ProjectName, Publish, SealingKey, ServiceLineageId,
-    SetEnvironmentProtected, Trusted,
+    OrganizationId, ProjectId, ProjectName, Protection, Publish, SealingKey, ServiceLineageId,
+    Trusted,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -40,8 +40,8 @@ struct Observed {
 }
 
 /// Project `shop` with Default `production` running Git Service `web` from `acme/web`'s
-/// `main`, published; Protected, or not.
-fn shop(protected: bool) -> (ConfigStore, EnvironmentId) {
+/// `main`, published.
+fn shop() -> (ConfigStore, EnvironmentId) {
     let store = ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap();
     let who = Actor::system(OrganizationId::parse("org").unwrap());
     let environment = EnvironmentId::parse(uuid(2)).unwrap();
@@ -93,27 +93,21 @@ fn shop(protected: bool) -> (ConfigStore, EnvironmentId) {
             }),
         )
         .unwrap();
-    if !protected {
-        store
-            .write(
-                &who,
-                &SetEnvironmentProtected {
-                    environment: EnvironmentRef::default(),
-                    protected: false,
-                    seen: None,
-                },
-            )
-            .unwrap();
-    }
     (store, environment)
 }
 
 /// `edit` made to `production`'s Working State in memory, then written by a
-/// caller who holds no permission.
+/// caller who holds no permission, and whom `production`'s protection asks when Cloud
+/// says it is Protected.
 fn attempt(protected: bool, edit: Edit) -> (Observed, Observed) {
-    let (store, id) = shop(protected);
+    let (store, id) = shop();
     let nobody = Trusted {
         permissions: Some(BTreeSet::new()),
+        protection: if protected {
+            [(id.clone(), Protection::Asks)].into()
+        } else {
+            Default::default()
+        },
         ..Trusted::default()
     };
     store

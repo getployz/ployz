@@ -8,15 +8,15 @@ import { Uuid } from "#/lib/schema";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type AgentCaller, type Actor, type Caller, type Credential, callerEnvironment, heldTo } from "#/modules/identity/actor";
 import { callStore, readStore, writeStoreAsMember } from "#/modules/config-store/config-store.server";
-import { protector, unprotectAsked } from "#/modules/config-store/protected.server";
+import { protections, protector } from "#/modules/policy/protection.server";
 import { approvalAsks } from "#/modules/config-store/store-asks";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
-import { OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
+import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
-import { environmentProtected, findService } from "#/modules/config-store/store-lookup.server";
+import { findService } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, moved, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
@@ -280,7 +280,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
 });
 
 /** What the Store weighs about who asks a Deploy: what they hold, and whether they protect its Environment. */
-export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment" | "protector">;
+export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment"> & { readonly protector: boolean };
 
 const LossAsked = Schema.Struct({ accept: Schema.Array(Schema.String), version: Schema.String });
 
@@ -515,19 +515,9 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   return started;
 });
 
-/**
- * Send a call step's Store write. An unprotect is weighed by Cloud's own digest of the protection it lifts, against the
- * Environment as it stands now; any other write goes to the Store bound to the review the person approved.
- */
-const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
-  const trusted = { permissions: gate.permissions, environment: gate.environment };
-  if (command.command !== "set_environment_protected") {
-    return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...trusted, protector: gate.protector, approval: { approved: digest }, asks: approvalAsks("agent", command) });
-  }
-  const unprotect = yield* unprotectAsked(row.organizationId, command);
-  if (unprotect.asked === null || operationDigest(unprotect.asked) !== digest) return refused("conflict", OPERATION_MOVED);
-  return yield* callStore(row.organizationId, asker, { operation: "write", command: unprotect.command }, { ...trusted, approval: "not_required" });
-});
+/** Send a call step's Store write, bound to the review the person approved. */
+const writeCall = (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) =>
+  callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: approvalAsks("agent", command) });
 
 /** The Service step `index` acts on, or why it can't go to the Servers now, checked before anything is sent. */
 const checkedService = Effect.fn("Proposals.checkedService")(function* (row: ProposalRow, step: ServiceStep) {
@@ -560,7 +550,7 @@ const askedProtected = (steps: readonly ProposalStep[]) => steps.some((step) => 
 /** Whether the Environment `row` runs in is Protected now; a proposal in none is in none. */
 const placeProtected = (row: ProposalRow) =>
   row.project === null || row.environmentId === null ? Effect.succeed(false)
-  : environmentProtected(row.organizationId, row.project, row.environmentId).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(true)));
+  : Effect.map(protections(row.organizationId), (protecting) => protecting.has(row.environmentId ?? ""));
 
 /**
  * Whether `userId` may decide `row` as it stands now: anyone outside a Protected Environment, else an owner or admin. A
@@ -579,30 +569,17 @@ const decides = Effect.fn("Proposals.decides")(function* (userId: string | null,
   return !guarded(row.steps) || (yield* protects(userId, row));
 });
 
-/** The Environments of `project` that are Protected now, by id; null when the Store can't say, which reads as every one. */
-const protectedIn = Effect.fn("Proposals.protectedIn")(function* (organizationId: string, project: string) {
-  return yield* readStore(organizationId, { query: "environments", project }).pipe(
-    Effect.map(({ environments }) => new Set(environments.flatMap(({ id, protected: isProtected }) => isProtected ? [id] : []))),
-    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-  );
-});
-
 /**
  * `views` as `userId` sees them: which they asked for, and which they may approve. The sidebar polls this, so it reads
- * each Project's Environments once and the viewer once, however many proposals wait. Deciding checks again, live.
+ * the Protected Environments once and the viewer once, however many proposals wait. Deciding checks again, live.
  */
 export const asSeenBy = Effect.fn("Proposals.asSeenBy")(function* (organizationId: string, userId: string, views: readonly ProposalView[]) {
-  const projects = [...new Set(views.filter((view) => guarded(view.steps)).flatMap((view) => view.project ?? []))];
-  const held = new Map(yield* Effect.forEach(projects, (project) => Effect.map(protectedIn(organizationId, project), (ids) => [project, ids] as const)));
-  const isProtected = (view: ProposalView) => {
-    if (askedProtected(view.steps)) return true;
-    if (view.project === null || view.environment_id === null) return false;
-    const ids = held.get(view.project);
-    return ids === undefined || ids === null || ids.has(view.environment_id);
-  };
-  const asksProtector = views.some((view) => guarded(view.steps) && isProtected(view));
+  const protecting = yield* protections(organizationId);
+  const inProtected = (view: ProposalView) =>
+    askedProtected(view.steps) || (view.environment_id !== null && protecting.has(view.environment_id));
+  const asksProtector = views.some((view) => guarded(view.steps) && inProtected(view));
   const protects = asksProtector && (yield* protectorNow(userId, organizationId));
-  return views.map((view) => ({ ...view, mine: view.requested_by === userId, decides: !guarded(view.steps) || !isProtected(view) || protects }));
+  return views.map((view) => ({ ...view, mine: view.requested_by === userId, decides: !guarded(view.steps) || !inProtected(view) || protects }));
 });
 
 /**

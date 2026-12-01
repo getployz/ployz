@@ -10,8 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
     Change, CreateEnvironment, DiffQuery, EnvironmentId, EnvironmentName, EnvironmentRemoval,
-    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment,
-    SetEnvironmentProtected, SettingPath,
+    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment, SettingPath,
 };
 use serde_json::json;
 
@@ -58,18 +57,6 @@ pub(super) fn default_command(command: Command) -> Command {
         .about("Make an Environment the Project's Default Environment")
         .arg(positional("name", true).help("The Environment to make the Default"))
         .arg(project_arg())
-}
-
-pub(super) fn protect_command(command: Command) -> Command {
-    command
-        .about(
-            "Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch",
-        )
-        .arg(positional("name", true).help("The Environment to protect"))
-        .arg(switch("off", None).help("Unprotect it, so it can be removed and anyone who can stage can change its repository or deploy branch"))
-        .arg(project_arg())
-        .arg(crate::cli::yes("Unprotect without asking").requires("off"))
-        .arg(crate::cli::approval().requires("off"))
 }
 
 pub(super) fn region_command(command: Command) -> Command {
@@ -267,36 +254,6 @@ pub(super) fn default(root: &ArgMatches) -> Result<(), Error> {
     crate::ui::list(&listed, &environments(&listed))
 }
 
-pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let (name, environment) = named_environment(matches, "name")?;
-    let protected = !matches.get_flag("off");
-    if !protected {
-        crate::yes::ask(
-            matches,
-            &[format!(
-                "Anyone who can stage can then remove {name} or change its repository or deploy branch."
-            )],
-            &format!("Unprotect {name}?"),
-            "Nothing changed.",
-            crate::cli::Rerun::again(root),
-        )?;
-    }
-    let set = SetEnvironmentProtected {
-        environment,
-        protected,
-        seen: None,
-    };
-    let listed = store(root)?.write(&set)?;
-    let sentence = if protected {
-        format!("{name} is Protected")
-    } else {
-        format!("{name} is no longer Protected")
-    };
-    crate::ui::done(&listed, sentence)?;
-    Ok(())
-}
-
 pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let path = SettingPath::REGION;
@@ -327,13 +284,7 @@ pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
 fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
     use crate::ui::{Cell, Tone};
     let mut table = crate::ui::Table::new(
-        [
-            "ENVIRONMENT",
-            "DEFAULT",
-            "PROTECTED",
-            "COPIED FROM",
-            "REMOVAL",
-        ],
+        ["ENVIRONMENT", "DEFAULT", "COPIED FROM", "REMOVAL"],
         format!("No Environments in {} yet.", listed.project.name),
     );
     for environment in &listed.environments {
@@ -344,7 +295,6 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             } else {
                 Cell::from("")
             },
-            Cell::from(if environment.protected { "yes" } else { "" }),
             Cell::from(
                 environment
                     .copied_from
@@ -527,8 +477,6 @@ mod tests {
                 "copied_from": "production",
                 "removal": { "kind": "pending", "because": "synced", "since": 1_760_000_000 },
                 "merged": false,
-                "protected": false,
-                "protections": 0,
             }],
         }))
         .unwrap();
@@ -536,7 +484,7 @@ mod tests {
         environments(&listed).write(&mut out, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap().lines().nth(1),
-            Some("feat3\t-\t-\tproduction\tpending (synced)")
+            Some("feat3\t-\tproduction\tpending (synced)")
         );
     }
 }

@@ -748,7 +748,7 @@ pub(crate) fn ask_taking_off(
     let deployed = approval::deployed(&review.head);
     let empty = scope::empty(&environment.working.environment_slug);
     let effects = approval::effects_of(tx, (id, &review.head), (&deployed, &empty))?;
-    let gate = approval::Gate::new(tx, id, trusted)?;
+    let gate = approval::Gate::new(trusted, id);
     approval::approve_shut_down(who, taking_off, review, &effects, &gate)
 }
 

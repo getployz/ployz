@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { isProtected } from "#/modules/policy/protection.server";
 import { randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
 import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
@@ -115,7 +116,7 @@ export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(
   if (environment === undefined) {
     return yield* new Validation({ message: `${found.name} has no Environment named ${name}.`, userFacing: true });
   }
-  return { id: environment.id, protected: environment.protected, place: `${found.name}/${name}` };
+  return { id: environment.id, protected: yield* isProtected(organizationId, environment.id), place: `${found.name}/${name}` };
 });
 
 export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(function* (caller: Caller, preset: TokenPreset) {

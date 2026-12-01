@@ -418,6 +418,12 @@ const MIGRATIONS: &[(&str, Step)] = &[
             Ok(None)
         }),
     ),
+    (
+        "0065_environment_protection_gone",
+        Step::Sql(include_str!(
+            "migrations/0065_environment_protection_gone.sql"
+        )),
+    ),
 ];
 
 enum Step {
@@ -633,30 +639,6 @@ pub(crate) trait Tx {
     fn query(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, RpcError>;
     /// Run a script of parameterless statements, as the driver splits it.
     fn batch(&mut self, sql: &str) -> Result<(), RpcError>;
-}
-
-/// The one Protected Environment fence: a caller without
-/// [`EnvironmentsProtect`](crate::Permission::EnvironmentsProtect) is refused when
-/// `touches` says this write reaches into a Protected Environment, and the refusal's
-/// details name what it reaches. `evidence` says whose permissions it checks. It runs in
-/// the write's own transaction, so a protect that lands first still fences the write.
-pub(crate) fn admit_protect(
-    tx: &mut dyn Tx,
-    evidence: crate::trusted::Evidence<'_>,
-    touches: impl FnOnce(&mut dyn Tx) -> Result<Option<serde_json::Value>, RpcError>,
-) -> Result<(), RpcError> {
-    let Err(mut refused) = evidence.admit(crate::Permission::EnvironmentsProtect) else {
-        return Ok(());
-    };
-    let Some(reached) = touches(tx)? else {
-        return Ok(());
-    };
-    if let (serde_json::Value::Object(details), serde_json::Value::Object(reached)) =
-        (&mut refused.details, reached)
-    {
-        details.extend(reached);
-    }
-    Err(refused)
 }
 
 /// Seconds since the Unix epoch, the Store's clock for every time it records.
