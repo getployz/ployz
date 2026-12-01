@@ -1633,8 +1633,6 @@ fn request_on(name: &str, seed: u8) -> ployz_core::RegisterRequest {
     }
 }
 
-/// Approve `request` under `signer` at `entry` and confirm it with `entry`'s own Sealing
-/// Key, so its row is published.
 async fn publish_under(
     entry: &LocalMachine,
     request: &ployz_core::RegisterRequest,
@@ -1658,7 +1656,8 @@ async fn publish_under(
         .await
         .unwrap();
     entry.register(request.clone()).await.unwrap();
-    confirm(entry, request, &approval, entry.owner().data_dir()).await;
+    let entry_key = entry.owner().data_dir();
+    confirm(entry, request, &approval, entry_key).await;
 }
 
 #[tokio::test]
