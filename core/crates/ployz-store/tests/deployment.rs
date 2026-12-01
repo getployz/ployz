@@ -9678,6 +9678,14 @@ fn a_plan_lists_the_rows_of_a_service_that_sets_its_replicas_by_rows() {
             { "region": "syd", "count": 1 },
         ] })
     );
+    let plan = store.read(&who, &PlanQuery::default()).unwrap();
+    assert!(
+        !plan
+            .regions
+            .contains_key(&ServiceName::parse("web").unwrap()),
+        "{:?}",
+        plan.regions
+    );
 }
 
 #[test]

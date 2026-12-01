@@ -201,7 +201,8 @@ pub(crate) fn check_write(
     Err(match first {
         Problem::Writers { volume, replicas } => refusing.writers(volume, *replicas),
         Problem::StartFirst { service, volume } => refusing.start_first(service, volume),
-        Problem::Regions { service, volume } => refusing.regions(service, volume),
+        Problem::Regions { service, volume } => refusing.regions(service, volume, "region"),
+        Problem::Rows { service, volume } => refusing.regions(service, volume, "row"),
         Problem::Cycle(members) => refusing.cycle(members),
     })
 }
@@ -217,6 +218,9 @@ enum Problem {
     /// A Service counts its replicas in several regions and mounts a Volume, both by
     /// lineage: the Volume is on one Server.
     Regions { service: String, volume: String },
+    /// A Service sets its replicas in several rows and mounts a Volume, both by lineage:
+    /// the Volume is on one Server, which can't fill every row.
+    Rows { service: String, volume: String },
     /// Variables, as (Service lineage, key), that reference each other in a cycle:
     /// one strongly connected group, so an unrelated edit finds the same one.
     Cycle(BTreeSet<(String, String)>),
@@ -300,31 +304,26 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
             });
         }
     }
-    for service in working.services.iter().filter(|service| {
+    for service in &working.services {
         let replicas = &service.config.replicas;
-        let unnamed = replicas
-            .rows()
-            .into_iter()
-            .flatten()
-            .any(|row| row.region.is_none())
-            .then(|| working.region.clone().unwrap_or_default());
-        let regions = replicas
-            .regions()
-            .cloned()
-            .chain(unnamed)
-            .collect::<BTreeSet<_>>();
-        regions.len() > 1
-    }) {
+        let problem: fn(String, String) -> Problem =
+            if replicas.rows().is_some_and(|rows| rows.len() > 1) {
+                |service, volume| Problem::Rows { service, volume }
+            } else if replicas.regions().nth(1).is_some() {
+                |service, volume| Problem::Regions { service, volume }
+            } else {
+                continue;
+            };
         for volume in working.volumes.iter().filter(|volume| {
             service
                 .volume_attachments
                 .iter()
                 .any(|mount| mount.volume_resource_id == volume.resource_id)
         }) {
-            found.insert(Problem::Regions {
-                service: service.lineage_id.clone(),
-                volume: volume.resource_lineage_id.clone(),
-            });
+            found.insert(problem(
+                service.lineage_id.clone(),
+                volume.resource_lineage_id.clone(),
+            ));
         }
     }
     found.extend(cycles(working).into_iter().map(Problem::Cycle));
@@ -640,13 +639,13 @@ impl<'a> Refusing<'a> {
         )
     }
 
-    /// Service `service` counts its replicas in several regions and mounts Volume
-    /// `volume` (lineages).
-    fn regions(&self, service: &str, volume: &str) -> RpcError {
+    /// Service `service` counts its replicas in several of `place` (a region or a row)
+    /// and mounts Volume `volume` (lineages).
+    fn regions(&self, service: &str, volume: &str, place: &str) -> RpcError {
         let service = self.name(service);
         let volume = self.volume(volume);
         error::conflict(
-            format!("{volume} is attached to {service}; set replicas in one region"),
+            format!("{volume} is attached to {service}; set replicas in one {place}"),
             FollowUp::VolumeInspect {
                 volume: volume.clone(),
                 place: self.place(),
@@ -947,7 +946,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rows_in_two_regions_on_a_shared_volume_are_refused_and_rows_in_one_are_not() {
+    fn two_rows_on_a_shared_volume_are_refused_and_one_row_is_not() {
         let (store, who) = shop();
         store
             .write(
@@ -960,21 +959,24 @@ pub(crate) mod tests {
             )
             .unwrap();
         let rows = |rows: Value| set(&store, &who, &[("db.replicas", rows)]);
-        let refused = rows(json!([
-            { "region": "fsn", "count": 1 },
-            { "region": "syd", "pool": "boat", "count": 1 },
-        ]))
-        .unwrap_err();
-        assert_eq!(refused.code, RpcErrorCode::Conflict);
-        assert!(
-            refused.message.contains("set replicas in one region"),
-            "{refused:?}"
-        );
-        rows(json!([
-            { "region": "fsn", "count": 1 },
-            { "region": "fsn", "pool": "boat", "count": 1 },
-        ]))
-        .unwrap();
+        for two in [
+            json!([
+                { "region": "fsn", "count": 1 },
+                { "region": "syd", "pool": "boat", "count": 1 },
+            ]),
+            json!([
+                { "region": "fsn", "count": 1 },
+                { "region": "fsn", "pool": "boat", "count": 1 },
+            ]),
+        ] {
+            let refused = rows(two).unwrap_err();
+            assert_eq!(refused.code, RpcErrorCode::Conflict);
+            assert!(
+                refused.message.contains("set replicas in one row"),
+                "{refused:?}"
+            );
+        }
+        rows(json!([{ "region": "fsn", "pool": "boat", "count": 2 }])).unwrap();
     }
 
     #[test]
