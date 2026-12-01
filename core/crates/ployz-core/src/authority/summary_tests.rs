@@ -121,7 +121,9 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
     assert_eq!(summary.placement.as_deref(), Some("Default region"));
     assert_eq!(
         summary.health.as_deref(),
-        Some("pg_isready -h 127.0.0.1 -p 5432 every 10 s, up to 5 min to start")
+        Some(
+            "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start"
+        )
     );
     assert!(summary.other.is_empty(), "{:?}", summary.other);
 
@@ -195,7 +197,12 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
         summary.command.as_deref(),
         Some("postgres -c max_connections 200")
     );
-    assert!(summary.health.is_some());
+    assert!(
+        summary
+            .health
+            .as_deref()
+            .is_some_and(|health| health.contains("3 retries"))
+    );
     assert_eq!(summary.other, ["stop_timeout_secs back to default"]);
     assert_eq!(
         summary.changes,

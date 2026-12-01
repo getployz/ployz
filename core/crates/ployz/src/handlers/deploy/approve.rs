@@ -559,9 +559,21 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
             } else {
                 mount.data.as_str()
             };
+            let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
+                format!(", subpath {}", Shown::text(subpath))
+            });
+            let access = if mount.read_only {
+                "read-only"
+            } else {
+                "read-write"
+            };
             row(
                 if index == 0 { "Storage" } else { "" },
-                format!("{} at {}, {data}", mount.volume, mount.target),
+                format!(
+                    "{} at {}{subpath}, {access}, {data}",
+                    Shown::text(&mount.volume),
+                    Shown::text(&mount.target)
+                ),
             );
         }
         if let Some(placement) = &summary.placement {

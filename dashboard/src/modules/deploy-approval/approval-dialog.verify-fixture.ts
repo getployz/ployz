@@ -34,7 +34,7 @@ export const NEW_SERVICE: VersionsDraft = {
       "changes": [
         "New service"
       ],
-      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, up to 5 min to start",
+      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
         "digest": "b0e2b5723f1aebd1d3eec685c671800492120280973ca3d1c9ec77310b774e08",
@@ -119,7 +119,7 @@ export const UPDATE: VersionsDraft = {
         "1 variable changed",
         "Health check changed"
       ],
-      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, up to 5 min to start",
+      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
         "digest": "b0e2b5723f1aebd1d3eec685c671800492120280973ca3d1c9ec77310b774e08",
@@ -342,7 +342,7 @@ export const THREE_SERVICES: VersionsDraft = {
       "changes": [
         "New service"
       ],
-      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, up to 5 min to start",
+      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
         "digest": "b0e2b5723f1aebd1d3eec685c671800492120280973ca3d1c9ec77310b774e08",

@@ -832,7 +832,7 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     lines
 }
 
-pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String]) -> Vec<Shown> {
+pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool) -> Vec<Shown> {
     let mut value =
         serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
     drop_nulls(&mut value);
@@ -852,7 +852,7 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String]) -> Vec<Shown
             &mut lines,
             "pre-deploy variables ",
             hook.remove("environment"),
-            false,
+            scoped,
         );
         changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
     }

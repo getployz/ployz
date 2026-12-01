@@ -142,8 +142,10 @@ impl ChangeSummary {
         );
         let variables = variables(spec, prior, names);
         let storage: Vec<StorageView> = mounted.mounts.clone();
-        let lines = |spec: &RequestedServiceSpec, lined: &[String]| -> Vec<String> {
-            others(spec, lined).into_iter().map(String::from).collect()
+        let lines = |spec: &RequestedServiceSpec, scoped: bool| -> Vec<String> {
+            (others(spec, &mounted.targets, scoped).into_iter())
+                .map(String::from)
+                .collect()
         };
         let differs = |pick: fn(&RequestedServiceSpec) -> Value| {
             prior.is_some_and(|prior| pick(prior) != pick(spec))
@@ -160,22 +162,27 @@ impl ChangeSummary {
                 placement(spec),
                 command(spec),
                 health(spec),
-                lines(spec, &mounted.targets),
+                lines(spec, false),
             ),
             Some(prior) => {
-                let was = lines(prior, &mounted.targets);
-                let now = lines(spec, &mounted.targets);
+                let was = lines(prior, true);
+                let now = lines(spec, false);
                 let field = |line: &str| {
                     let mut words = line.split(' ');
-                    match words.next().unwrap_or_default() {
-                        "pre-deploy" => format!("pre-deploy {}", words.next().unwrap_or_default()),
-                        first => first.to_owned(),
+                    match (words.next().unwrap_or_default(), words.next()) {
+                        ("pre-deploy", Some(name))
+                            if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                        {
+                            format!("pre-deploy {name}")
+                        }
+                        ("pre-deploy", _) => "pre-deploy command".to_owned(),
+                        (first, _) => first.to_owned(),
                     }
                 };
                 let fields: BTreeSet<String> = now.iter().map(|line| field(line)).collect();
-                let mut other: Vec<String> = (now.iter())
-                    .filter(|line| !was.contains(line))
-                    .cloned()
+                let mut other: Vec<String> = (lines(spec, true).iter().zip(&now))
+                    .filter(|(scoped, _)| !was.contains(scoped))
+                    .map(|(_, shown)| shown.clone())
                     .collect();
                 other.extend(
                     (was.iter())
@@ -444,8 +451,19 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
             if let Some(interval) = check.interval_millis {
                 words.push_str(&format!(" every {}", duration(interval)));
             }
+            if let Some(timeout) = check.timeout_millis {
+                words.push_str(&format!(", {} timeout", duration(timeout)));
+            }
+            match check.retries {
+                Some(1) => words.push_str(", 1 retry"),
+                Some(retries) => words.push_str(&format!(", {retries} retries")),
+                None => {}
+            }
             if let Some(start) = check.deadline_millis.or(check.start_period_millis) {
                 words.push_str(&format!(", up to {} to start", duration(start)));
+            }
+            if let Some(interval) = check.start_interval_millis {
+                words.push_str(&format!(", every {} while starting", duration(interval)));
             }
             words
         }
