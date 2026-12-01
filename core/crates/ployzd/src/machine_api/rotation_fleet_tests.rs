@@ -5,6 +5,7 @@
 
 #![expect(clippy::indexing_slicing, reason = "JSON fixture reads")]
 
+use crate::progress::Answered as _;
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU16,
@@ -838,6 +839,7 @@ async fn ensure(node: &Node, want: ContainerWant) -> EnsuredContainer {
     });
     node.service
         .ensure_container(Request::new(request.encode().unwrap()))
+        .answered()
         .await
         .unwrap()
         .into_inner()
@@ -2462,6 +2464,7 @@ fn creation_on_wire(
         });
         service
             .ensure_container(Request::new(request.encode().unwrap()))
+            .answered()
             .await
             .unwrap()
             .into_inner()

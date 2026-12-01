@@ -6,6 +6,7 @@
 //! available, and editing Machine Labels evicts nothing.
 
 use crate::machine::has_cluster_identity;
+use ployz_core::ServerPhase;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1359,6 +1360,7 @@ impl LocalMachine {
                 allow_empty,
                 expect,
             } => {
+                crate::progress::phase(ServerPhase::Rotating);
                 self.rotate(container, RotationWant::Out { allow_empty }, expect)
                     .await
             }
@@ -1367,13 +1369,17 @@ impl LocalMachine {
                 run,
                 expect,
             } => {
+                crate::progress::phase(ServerPhase::Rotating);
                 self.rotate(container, RotationWant::Held(run), expect)
                     .await
             }
             ContainerWant::Running {
                 container,
                 rotation: RunRotation::In { run, expect },
-            } => self.route_in(container, run, expect, admitted).await,
+            } => {
+                crate::progress::phase(ServerPhase::Rotating);
+                self.route_in(container, run, expect, admitted).await
+            }
             want @ (ContainerWant::Running {
                 rotation: RunRotation::Pending,
                 ..
@@ -1547,10 +1553,10 @@ impl LocalMachine {
         let doors = containers.doors().hold().await;
         let local = self.clone();
         tokio::spawn(
-            async move {
+            crate::progress::carried(async move {
                 let _doors = doors;
                 local.ensure_unlocked(want, admitted).await
-            }
+            })
             .in_current_span(),
         )
         .await?
@@ -1641,6 +1647,11 @@ impl LocalMachine {
                 });
             };
             let inspected = inspected?;
+            crate::progress::phase(ServerPhase::Settling {
+                container_id: *container_id,
+                elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                deadline_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
+            });
             seen = (inspected.details.last_check.clone(), inspected.oom_killed);
             first_run = first_run.or_else(|| inspected.details.run.clone());
             let elapsed = started.elapsed();
@@ -1761,10 +1772,10 @@ impl LocalMachine {
             // admitted create puts in the slot.
             let local = self.clone();
             return tokio::spawn(
-                async move {
+                crate::progress::carried(async move {
                     local.wait_for_creates().await;
                     local.converge_now(want, admitted).await
-                }
+                })
                 .in_current_span(),
             )
             .await?;
@@ -1883,6 +1894,7 @@ impl LocalMachine {
                 }
             },
             ContainerStep::Start(id) => {
+                crate::progress::phase(ServerPhase::Starting);
                 acted = Some(id);
                 match runs.id() {
                     Some(pin) if let Some(refusal) = self.image_differs(&id, pin).await? => {
@@ -1901,6 +1913,7 @@ impl LocalMachine {
                 }
             }
             ContainerStep::Stop { id, drain, stop } => {
+                crate::progress::phase(ServerPhase::Stopping);
                 let service = service_of(&now)?;
                 self.finish_installed(move |local| async move {
                     Ok(local
@@ -1911,6 +1924,7 @@ impl LocalMachine {
                 .await?
             }
             ContainerStep::Hold(id) => {
+                crate::progress::phase(ServerPhase::Stopping);
                 self.finish_service(&service_of(&now)?, move |local| async move {
                     let containers = local.docker()?;
                     let turn =
@@ -1930,6 +1944,7 @@ impl LocalMachine {
                 anonymous_volumes,
                 logs_to_read,
             } => {
+                crate::progress::phase(ServerPhase::Stopping);
                 let service = service_of(&now)?;
                 self.finish_installed(move |local| async move {
                     match local
@@ -1947,6 +1962,7 @@ impl LocalMachine {
                         Ok(Err(refusal)) => return Ok(Some(refusal)),
                         Err(error) => return Err(error),
                     }
+                    crate::progress::phase(ServerPhase::Removing);
                     let turn = local.service_turn(&service).await?;
                     let containers = local.docker()?;
                     removed(
@@ -1961,6 +1977,7 @@ impl LocalMachine {
                 anonymous_volumes,
                 logs_to_read,
             } => {
+                crate::progress::phase(ServerPhase::Removing);
                 let service = now.present().map(ContainerObservation::identity);
                 self.finish_installed(move |local| async move {
                     local.await_log_read(&id, logs_to_read).await;
@@ -2077,6 +2094,7 @@ impl LocalMachine {
         let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
         let outcome = self
             .finish_create(&service.clone(), move |local| async move {
+                crate::progress::phase(ServerPhase::Creating);
                 let _switch = switch;
                 let sealing = local.docker()?.sealing().clone();
                 let created = local
@@ -2111,6 +2129,7 @@ impl LocalMachine {
                 };
                 let acted = |refusal| Made::Acted(created.container_id, refusal);
                 let local = local.service_turn(&service).await?;
+                crate::progress::phase(ServerPhase::Starting);
                 // A create may adopt a Container another request made from the same spec,
                 // which may run another image: it never starts for a pinned request.
                 if let Some(pin) = runs.id()

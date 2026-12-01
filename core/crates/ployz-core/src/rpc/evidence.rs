@@ -197,6 +197,23 @@ impl Mark for TimedOut {
     }
 }
 
+/// The target stopped reporting progress on a progress row for the caller's whole idle
+/// window: its work is hung or gone, not slow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stalled;
+
+impl Mark for Stalled {
+    const CREATES_OBJECT: bool = true;
+
+    fn insert(&self, fields: &mut Map<String, Value>) {
+        fields.insert("stalled".into(), Value::Bool(true));
+    }
+
+    fn read(details: &Value) -> Option<Self> {
+        (details.get("stalled").and_then(Value::as_bool) == Some(true)).then_some(Self)
+    }
+}
+
 /// An image a pull answered not found or refused for, with the policy it was pulled
 /// under when the error recorded one. Read back by [`RpcError::missing_image`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

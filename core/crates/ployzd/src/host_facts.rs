@@ -139,7 +139,7 @@ pub(crate) async fn time_disk_syncs(
 }
 
 /// How long writing 4 KiB to `path` and syncing its data took.
-fn time_one_sync(path: &Path) -> io::Result<Duration> {
+pub(crate) fn time_one_sync(path: &Path) -> io::Result<Duration> {
     let file = OpenOptions::new()
         .write(true)
         .create(true)

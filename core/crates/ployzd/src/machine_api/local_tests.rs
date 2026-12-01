@@ -3,6 +3,7 @@
 use super::{MachineService, store_error, withhold_opened};
 use crate::machine::local_machine::names_content;
 use crate::machine::{LocalMachineStore, RecordOwner, StoreError};
+use crate::progress::Answered as _;
 use ployz_core::labels::CREATION_KEY;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, ForgetRequest,
@@ -402,6 +403,7 @@ async fn a_pulled_image_answers_only_after_docker_holds_it() {
             .encode()
             .unwrap(),
         ))
+        .answered()
         .await
         .unwrap()
         .into_inner()
@@ -457,6 +459,7 @@ async fn a_full_callers_pull_leaves_the_tag_its_creation_runs() {
                 .encode()
                 .unwrap(),
             ))
+            .answered()
             .await
             .unwrap()
             .into_inner()
@@ -1051,6 +1054,7 @@ mod ingress_doors {
                     .encode()
                     .unwrap(),
             ))
+            .answered()
             .await
             .unwrap()
             .into_inner()
@@ -3230,7 +3234,7 @@ mod set_volume_copy {
             .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
         let ensuring = tokio::spawn({
             let service = service.clone();
-            async move { service.ensure_container(request).await }
+            async move { service.ensure_container(request).answered().await }
         });
 
         started.wait().await;
@@ -5768,6 +5772,7 @@ mod ensure_container {
                     .encode()
                     .unwrap(),
             ))
+            .answered()
             .await
             .unwrap()
             .into_inner()
@@ -6056,6 +6061,7 @@ mod ensure_container {
                         .encode()
                         .unwrap(),
                     ))
+                    .answered()
                     .await
             }
         });
@@ -6344,16 +6350,20 @@ mod ensure_container {
         )
         .await;
 
-        let reply = client
+        let mut frames = client
             .max_decoding_message_size(ployz_core::MACHINE_RPC_MESSAGE_SIZE_LIMIT)
             .ensure_container(Request::new(request))
             .await
             .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap()
-            .decode::<op::EnsureContainer>()
-            .unwrap();
+            .into_inner();
+        let reply = loop {
+            let frame = frames.message().await.unwrap().expect("an answer");
+            if let ployz_core::ProgressFrame::Answer(response) =
+                ployz_core::ProgressFrame::decode(&frame).unwrap()
+            {
+                break response.decode::<op::EnsureContainer>().unwrap();
+            }
+        };
 
         present(&reply);
         server.abort();
@@ -7039,6 +7049,7 @@ mod ensure_container {
             );
             let response = service
                 .ensure_container(as_operator(request, operator))
+                .answered()
                 .await?
                 .into_inner()
                 .decode_response()
@@ -7311,6 +7322,7 @@ mod ensure_container {
                     .encode()
                     .unwrap(),
                 ))
+                .answered()
                 .await;
             assert_eq!(late.unwrap_err().code(), Code::Unauthenticated);
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
@@ -7570,6 +7582,7 @@ mod ensure_container {
                 );
                 service
                     .ensure_pinned_container(as_operator(request, true))
+                    .answered()
                     .await
                     .unwrap()
                     .into_inner()

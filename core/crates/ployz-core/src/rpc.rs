@@ -20,6 +20,7 @@ mod inspect;
 mod logs;
 mod machine;
 mod management;
+mod progress;
 mod sealing;
 mod sealing_recovery;
 mod upgrade;
@@ -35,6 +36,7 @@ pub use inspect::*;
 pub use logs::*;
 pub use machine::*;
 pub use management::*;
+pub use progress::*;
 pub use sealing::*;
 pub use sealing_recovery::*;
 pub use upgrade::*;
@@ -165,6 +167,7 @@ macro_rules! define_request_body {
     (
         package $package:literal
         unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident $(, $($unary_more:tt)*)?),)+ }
+        progress_streaming { $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident $(, $($progress_more:tt)*)?),)+ }
         server_streaming { $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident $(, $($stream_more:tt)*)?),)+ }
         bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
         capabilities { $($(#[$extra_meta:meta])* $extra_capability:ident: ($extra_capability_name:literal, $extra_advertisement:ident),)+ }
@@ -177,6 +180,7 @@ macro_rules! define_request_body {
         #[serde(rename_all = "snake_case", tag = "command", content = "payload")]
         pub enum RpcRequestBody {
             $($unary_variant($unary_request),)+
+            $($progress_variant($progress_request),)+
             $($stream_variant($stream_request),)+
         }
 
@@ -187,6 +191,10 @@ macro_rules! define_request_body {
             $(
                 #[doc = concat!("The `", stringify!($unary_method), "` RPC.")]
                 pub struct $unary_variant;
+            )+
+            $(
+                #[doc = concat!("The `", stringify!($progress_method), "` RPC, answered after its progress.")]
+                pub struct $progress_variant;
             )+
             $(
                 #[doc = concat!("The `", stringify!($stream_method), "` RPC.")]
@@ -237,6 +245,38 @@ macro_rules! define_request_body {
             }
         )+
         $(
+            impl op::$progress_variant {
+                pub fn into_request(request: $progress_request) -> RpcRequest {
+                    RpcRequestBody::$progress_variant(request).into()
+                }
+            }
+
+            impl Rpc for op::$progress_variant {
+                type Request = $progress_request;
+                type Response = $progress_response;
+
+                const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($progress_variant));
+
+                fn into_request(request: Self::Request) -> RpcRequest {
+                    op::$progress_variant::into_request(request)
+                }
+
+                fn from_request_body(body: RpcRequestBody) -> Result<Self::Request, CodecError> {
+                    match body {
+                        RpcRequestBody::$progress_variant(request) => Ok(request),
+                        other => Err(CodecError::UnexpectedRequest {
+                            expected: stringify!($progress_method),
+                            actual: other.command().to_owned(),
+                        }),
+                    }
+                }
+
+                fn from_body(body: RpcResponseBody) -> Result<Self::Response, CodecError> {
+                    <$progress_response as FromResponseBody>::from_body(body)
+                }
+            }
+        )+
+        $(
             impl op::$stream_variant {
                 pub const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($stream_variant));
 
@@ -263,15 +303,18 @@ macro_rules! define_request_body {
             pub fn command(&self) -> &'static str {
                 match self {
                     $(Self::$unary_variant(_) => stringify!($unary_method),)+
+                    $(Self::$progress_variant(_) => stringify!($progress_method),)+
                     $(Self::$stream_variant(_) => stringify!($stream_method),)+
                 }
             }
 
-            /// The gRPC path a unary request is dispatched on; `None` for a streaming command.
+            /// The gRPC path a request answered once is dispatched on, a progress row's
+            /// included; `None` for a streaming command.
             #[must_use]
             pub fn unary_path(&self) -> Option<&'static str> {
                 match self {
                     $(Self::$unary_variant(_) => Some(<op::$unary_variant as Rpc>::PATH),)+
+                    $(Self::$progress_variant(_) => Some(<op::$progress_variant as Rpc>::PATH),)+
                     $(Self::$stream_variant(_) => None,)+
                 }
             }
@@ -279,7 +322,7 @@ macro_rules! define_request_body {
     };
 }
 
-/// One unary Machine RPC, generated from the catalog. The associated `Response` is the
+/// One Machine RPC answered once, unary or progress, generated from the catalog. The associated `Response` is the
 /// envelope that RPC resolves to, so a request paired with the wrong response is a
 /// compile error rather than a runtime `UnexpectedResponse`.
 pub trait Rpc {

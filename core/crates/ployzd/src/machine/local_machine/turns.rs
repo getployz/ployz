@@ -33,6 +33,9 @@ use tracing::Instrument as _;
 
 use super::{Checked, Error, LocalMachine};
 
+/// The file a progress row's liveness check writes and syncs, beside the disk timing's.
+const PROGRESS_SYNC_PROBE: &str = "progress-sync-probe";
+
 /// This Machine inside work admitted to run, which no one else can build: `finish_*` hands
 /// one to the work after the call passed admission under its claims, at the scope its
 /// caller holds then, owning the handle so the work outlives its RPC.
@@ -280,10 +283,10 @@ impl LocalMachine {
         let installation = local.admit_installation()?;
         let admission = Admission(local);
         tokio::spawn(
-            async move {
+            crate::progress::carried(async move {
                 let _held = (claims, installation);
                 work(admission).await
-            }
+            })
             .in_current_span(),
         )
         .await?
@@ -302,13 +305,39 @@ impl LocalMachine {
         let running = self.owner.installed_work().read_owned().await;
         let installed = Installed(self.clone());
         tokio::spawn(
-            async move {
+            crate::progress::carried(async move {
                 let _held = (installation, running);
                 work(installed).await
-            }
+            })
             .in_current_span(),
         )
         .await?
+    }
+
+    /// What a progress row's stream reports against: this Machine's pulse, and whether
+    /// its dockerd and disk still answer.
+    pub(crate) fn progress(&self) -> (crate::progress::Pulse, crate::progress::Probe) {
+        use futures_util::FutureExt as _;
+        let local = self.clone();
+        let probe: crate::progress::Probe = std::sync::Arc::new(move || {
+            let docker = local
+                .containers()
+                .map(crate::docker::ContainerRuntime::local_docker);
+            let liveness = &local.owner.claims().liveness;
+            let sync = liveness.synced_write(local.owner.data_dir().join(PROGRESS_SYNC_PROBE));
+            liveness
+                .check(move || {
+                    let ping = async move {
+                        match docker {
+                            Some(docker) => docker.ping().await,
+                            None => false,
+                        }
+                    };
+                    crate::progress::answers(ping, sync).boxed()
+                })
+                .boxed()
+        });
+        (self.owner.claims().pulse.clone(), probe)
     }
 
     async fn service_turn(&self, service: &QualifiedService) -> Result<ServiceTurn, Error> {
@@ -341,8 +370,9 @@ impl LocalMachine {
                 "claim",
                 otel.name = claim_name(&claim),
             );
+            let line = matches!(claim, Claim::Creates).then_some(&self.owner.claims().creates_line);
             held.push(
-                async {
+                crate::progress::queued(line, async {
                     match claim {
                         Claim::Switch => Box::new(self.take_switch().await)
                             as Box<dyn std::any::Any + Send + Sync>,
@@ -362,7 +392,7 @@ impl LocalMachine {
                         }
                         Claim::Stops => Box::new(self.owner.claims().stop_slot().await),
                     }
-                }
+                })
                 .instrument(span)
                 .await,
             );
@@ -373,7 +403,8 @@ impl LocalMachine {
     /// Wait until no create is under way: one that has made a slot's Container has also
     /// written its spec.
     pub(super) async fn wait_for_creates(&self) {
-        drop(self.owner.claims().creates().await);
+        let claims = self.owner.claims();
+        drop(crate::progress::queued(Some(&claims.creates_line), claims.creates()).await);
     }
 
     /// Release the data directory once no admitted work runs, waiting at most `within`.

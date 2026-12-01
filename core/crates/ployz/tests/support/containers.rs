@@ -219,7 +219,7 @@ pub async fn ensure(
     want: ContainerWant,
 ) -> Result<ContainerNow, RpcError> {
     client
-        .ensure::<op::EnsureContainer>(&machine_id, want, async |_| Carried::default(), None)
+        .ensure::<op::EnsureContainer>(&machine_id, want, async |_| Carried::default())
         .await?
         .into_settled()
         .map(|(now, _)| now)

@@ -218,9 +218,26 @@ impl Progress {
 
     pub(super) fn set_running(&self, index: usize, phase: OperationPhase) {
         if let Some(row) = self.rows().get_mut(index) {
-            row.status = OperationStatus::Running { phase };
+            row.status = OperationStatus::Running { phase, work: None };
         }
         self.emit();
+    }
+
+    /// Show what the Server last reported doing for the call a Running row waits on.
+    pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
+        let changed = match self.rows().get_mut(index) {
+            Some(OperationRow {
+                status: OperationStatus::Running { work, .. },
+                ..
+            }) if work.as_ref() != Some(&reported) => {
+                *work = Some(reported);
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit();
+        }
     }
 
     pub(super) fn set_display_name(&self, index: usize, display_name: String) {

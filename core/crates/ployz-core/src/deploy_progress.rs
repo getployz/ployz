@@ -812,7 +812,8 @@ impl RowTracker {
                         row.status,
                         OperationStatus::Completed
                             | OperationStatus::Running {
-                                phase: OperationPhase::RetiringOld { .. }
+                                phase: OperationPhase::RetiringOld { .. },
+                                ..
                             }
                     );
                 *serving = Some(serving.unwrap_or(true) && serves);
@@ -863,7 +864,7 @@ impl RowTracker {
 
 fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerId> {
     match &row.status {
-        OperationStatus::Running { phase } => match phase {
+        OperationStatus::Running { phase, .. } => match phase {
             OperationPhase::WaitingForHealth { container_id, .. }
             | OperationPhase::WaitingForHook { container_id, .. }
             | OperationPhase::WaitingForSwitch { container_id }
@@ -923,8 +924,9 @@ fn state(
             OperationStatus::Failed { error } => failed = failed.or(Some(error)),
             OperationStatus::Running {
                 phase: phase @ OperationPhase::WaitingForSwitch { .. },
+                ..
             } => switching = switching.or(Some(phase)),
-            OperationStatus::Running { phase } => running = running.or(Some(phase)),
+            OperationStatus::Running { phase, .. } => running = running.or(Some(phase)),
             OperationStatus::Pending => {
                 pending += 1;
                 unstarted += usize::from(*starts);

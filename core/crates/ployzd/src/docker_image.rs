@@ -234,6 +234,7 @@ async fn pull_image(
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
     let image = pulled_name(image);
+    let mut layers = PulledLayers::default();
     let pull = docker
         .create_image(
             Some(
@@ -248,8 +249,43 @@ async fn pull_image(
                 ..Default::default()
             }),
         )
-        .try_for_each(|_| async { Ok(()) });
+        .try_for_each(move |event| {
+            layers.saw(&event);
+            std::future::ready(Ok(()))
+        });
     crate::trace::docker("pull", pull).await
+}
+
+/// The layers a registry pull announced and finished, reported as its progress.
+#[derive(Default)]
+struct PulledLayers {
+    announced: std::collections::BTreeSet<String>,
+    done: std::collections::BTreeSet<String>,
+}
+
+impl PulledLayers {
+    /// Count `event`, one answer Docker streamed for the pull, and report it.
+    fn saw(&mut self, event: &bollard::models::CreateImageInfo) {
+        if let (Some(id), Some(status)) = (&event.id, &event.status) {
+            match status.as_str() {
+                "Pulling fs layer" | "Waiting" => {
+                    self.announced.insert(id.clone());
+                }
+                "Pull complete" | "Already exists" => {
+                    self.announced.insert(id.clone());
+                    self.done.insert(id.clone());
+                }
+                _ => {}
+            }
+        }
+        let count = |layers: &std::collections::BTreeSet<String>| {
+            u32::try_from(layers.len()).unwrap_or(u32::MAX)
+        };
+        crate::progress::phase(ployz_core::ServerPhase::Pulling {
+            layers_done: count(&self.done),
+            layers: count(&self.announced),
+        });
+    }
 }
 
 /// The name a pull of `image` writes: `repo@sha256:…` for a digest, else the tag.

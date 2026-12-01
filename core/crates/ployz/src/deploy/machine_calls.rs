@@ -1,9 +1,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::cluster::{Call, Carried, Deadline};
-use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT, stop_rpc_timeout};
+use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
@@ -26,10 +25,10 @@ mod set_each;
 mod transport;
 
 pub(crate) use set_each::{Answer, set_each};
+pub(in crate::deploy) use transport::Outstanding;
 pub(crate) use transport::RestartTolerant;
-pub(in crate::deploy) use transport::{Outstanding, RESTART_WAIT};
 #[cfg(test)]
-pub(in crate::deploy) use transport::{RESTART_POLL, wait_out_restart};
+pub(in crate::deploy) use transport::{RESTART_POLL, RESTART_WAIT, wait_out_restart};
 
 /// One Service's copies on the Machines that answered, and each Machine whose silence
 /// is a [`crate::deploy::listing_gap`].
@@ -133,12 +132,11 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError>;
-    /// Converge one Container within `timeout`, keeping a refusal as typed.
+    /// Converge one Container, keeping a refusal as typed.
     async fn ensure_unsettled(
         &self,
         machine_id: &MachineId,
         want: ContainerWant,
-        timeout: Option<Duration>,
     ) -> Result<EnsuredContainer, RpcError>;
     /// Create `want`'s new Container and keep the answer typed, refusals included. A
     /// Container pinned to an image ID goes on the pinned route.
@@ -400,9 +398,8 @@ impl CopyLifecycle for Client {
         &self,
         machine_id: &MachineId,
         want: ContainerWant,
-        timeout: Option<Duration>,
     ) -> Result<EnsuredContainer, RpcError> {
-        self.ensure_approved::<op::EnsureContainer>(machine_id, want, None, timeout)
+        self.ensure_approved::<op::EnsureContainer>(machine_id, want, None)
             .await
     }
 
@@ -460,9 +457,7 @@ impl DeployOperations for Client {
             ployz_core::PrepareVolumesRequest {
                 specs: specs.to_vec(),
             },
-            Call::once()
-                .to(&MachineTarget::from(machine_id))
-                .within(Deadline::Target(Duration::from_secs(120))),
+            Call::once().to(&MachineTarget::from(machine_id)),
         )
         .await
         .map_err(crate::connect::rpc_error)
@@ -474,9 +469,7 @@ impl DeployOperations for Client {
                 name: id.name.clone(),
                 force: false,
             },
-            Call::once()
-                .to(&MachineTarget::from(&id.machine_id))
-                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            Call::once().to(&MachineTarget::from(&id.machine_id)),
         )
         .await
         .map_err(crate::connect::rpc_error)
@@ -703,15 +696,9 @@ impl CopyLifecycle for Approved {
         &self,
         machine_id: &MachineId,
         want: ContainerWant,
-        timeout: Option<Duration>,
     ) -> Result<EnsuredContainer, RpcError> {
         self.client
-            .ensure_approved::<op::EnsureContainer>(
-                machine_id,
-                want,
-                Some(&self.approvals),
-                timeout,
-            )
+            .ensure_approved::<op::EnsureContainer>(machine_id, want, Some(&self.approvals))
             .await
     }
 
@@ -809,21 +796,14 @@ impl Client {
         mut want: ContainerWant,
         approvals: Option<&Approvals>,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError> {
-        let timeout = match &mut want {
-            ContainerWant::Running {
-                container: RunTarget::New(new),
-                ..
-            } => {
-                self.prepare_new(machine_id, new).await?;
-                None
-            }
-            ContainerWant::Running { .. }
-            | ContainerWant::Out { .. }
-            | ContainerWant::Held { .. } => Some(TARGET_RPC_TIMEOUT),
-            ContainerWant::Stopped { stop, .. } => stop_rpc_timeout(stop.grace_period_seconds, 1),
-            ContainerWant::Gone { .. } => None,
-        };
-        self.ensure_approved::<op::EnsureContainer>(machine_id, want, approvals, timeout)
+        if let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = &mut want
+        {
+            self.prepare_new(machine_id, new).await?;
+        }
+        self.ensure_approved::<op::EnsureContainer>(machine_id, want, approvals)
             .await?
             .into_settled()
     }
@@ -845,10 +825,10 @@ impl Client {
             pinned = new.image_id.is_some();
         }
         if pinned {
-            self.ensure_approved::<op::EnsurePinnedContainer>(machine_id, want, approvals, None)
+            self.ensure_approved::<op::EnsurePinnedContainer>(machine_id, want, approvals)
                 .await
         } else {
-            self.ensure_approved::<op::EnsureContainer>(machine_id, want, approvals, None)
+            self.ensure_approved::<op::EnsureContainer>(machine_id, want, approvals)
                 .await
         }
     }
@@ -860,7 +840,6 @@ impl Client {
         machine_id: &MachineId,
         mut want: ContainerWant,
         approvals: Option<&Approvals>,
-        timeout: Option<Duration>,
     ) -> Result<EnsuredContainer, RpcError>
     where
         R: ployz_core::Rpc<
@@ -888,7 +867,7 @@ impl Client {
             }
             None => Carried::default(),
         };
-        let ensured = self.ensure::<R>(machine_id, want, carry, timeout).await?;
+        let ensured = self.ensure::<R>(machine_id, want, carry).await?;
         if let (
             Some(service),
             EnsuredContainer::Ensured {
@@ -1017,3 +996,6 @@ pub(in crate::deploy) fn naming_machine(mut error: RpcError, machine_id: &Machin
     }
     error
 }
+
+#[cfg(test)]
+mod progress_tests;

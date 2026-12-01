@@ -861,6 +861,7 @@ async fn pull(
 ) -> Result<(), Failed> {
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
+            crate::progress::moved();
             if let Some(sent) = &mut sent
                 && sent.layers.received(line)
             {

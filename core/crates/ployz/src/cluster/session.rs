@@ -298,8 +298,8 @@ impl Session {
         tokio_stream::StreamExt::take_while(input, move |_| refused.check().is_ok())
     }
 
-    /// One unary RPC on `path` over this Session's own channel, answered by the daemon's own
-    /// error when it sent one.
+    /// One RPC answered once on `path` over this Session's own channel, answered by the
+    /// daemon's own error when it sent one. A progress row waits while its frames come.
     pub(super) async fn unary(
         &self,
         path: &'static str,
@@ -307,16 +307,24 @@ impl Session {
         target: Option<&MachineTarget>,
     ) -> Result<RpcResponse, ConnectError> {
         let mut grpc = self.grpc().await?;
-        let response = grpc
-            .unary(
-                self.traced(target_request(payload, target)),
-                PathAndQuery::from_static(path),
-                ProstCodec::<OpaquePayload, OpaquePayload>::default(),
-            )
-            .await
-            .map_err(|status| status_error(status, path, target))?
-            .into_inner()
-            .decode_response()?;
+        let request = self.traced(target_request(payload, target));
+        let codec = ProstCodec::<OpaquePayload, OpaquePayload>::default();
+        let response = if ployz_core::streams_progress(path) {
+            let opened = grpc.server_streaming(request, PathAndQuery::from_static(path), codec);
+            super::progress::answered(async {
+                opened
+                    .await
+                    .map(tonic::Response::into_inner)
+                    .map_err(|status| status_error(status, path, target))
+            })
+            .await?
+        } else {
+            grpc.unary(request, PathAndQuery::from_static(path), codec)
+                .await
+                .map_err(|status| status_error(status, path, target))?
+                .into_inner()
+                .decode_response()?
+        };
         if let RpcResponseBody::Error(error) = &response.body {
             return Err(ConnectError::Remote(error.clone()));
         }

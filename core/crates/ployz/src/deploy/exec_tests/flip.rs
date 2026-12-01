@@ -233,6 +233,7 @@ async fn each_ready_start_waits_for_the_switch_before_it_completes() {
         .unwrap();
     let waiting = |container_id| ployz_core::OperationStatus::Running {
         phase: ployz_core::OperationPhase::WaitingForSwitch { container_id },
+        work: None,
     };
     assert_eq!(
         frames.get(switch - 1).map(Vec::as_slice),

@@ -45,6 +45,7 @@ pub(crate) mod mesh_peer;
 pub(crate) mod mutation;
 pub mod network;
 pub mod observe;
+pub(crate) mod progress;
 pub(crate) mod reach;
 pub(crate) mod route_acks;
 pub(crate) mod runtime_changes;
