@@ -311,3 +311,74 @@ fn a_needs_upgrade_report_reads_in_the_0_3_18_cli() {
     };
     assert!(detail.contains("server-a"), "{detail}");
 }
+
+/// A drained copy fills the row the Service's other copies leave short. With an
+/// unfiltered row first and an NVMe row second, the copy on the only NVMe Server fills the
+/// NVMe row, so it stays rather than move to an ordinary Server.
+#[test]
+fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
+    let labelled = |hex: char, labels: &[(&str, &str)], accepts_services: bool| {
+        let mut observed = server(hex, None);
+        observed.machine.accepts_services = accepts_services;
+        observed.machine.labels = labels
+            .iter()
+            .map(|(key, value)| (key.parse().unwrap(), value.parse().unwrap()))
+            .collect();
+        observed
+    };
+    let nvme = labelled('a', &[("region", "fsn"), ("disk", "nvme")], false);
+    let plain = labelled('b', &[("region", "fsn")], true);
+    let spare = labelled('c', &[("region", "fsn")], true);
+    let spec: ResolvedServiceSpec = serde_json::from_value(json!({
+        "service_id": ServiceId::random(),
+        "name": "api",
+        "mode": {"mode": "replicated", "replicas": 2},
+        "container": {
+            "image": format!("app@sha256:{}", "7".repeat(64)),
+            "pull_policy": "missing",
+        },
+        "regions": {"fsn": 2},
+        "rows": [
+            {"region": "fsn", "count": 1},
+            {"region": "fsn", "labels": {"disk": "nvme"}, "count": 1},
+        ],
+    }))
+    .unwrap();
+    let copy = |hex: char, on: &MachineObservation| {
+        ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+            rotation: None,
+            r#gen: None,
+            container_id: ployz_core::ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
+            display_name: "api".into(),
+            created_at_unix_nanos: 0,
+            machine_id: on.machine.id,
+            namespace: Namespace::parse("app").unwrap(),
+            kind: ployz_core::ContainerKind::ServiceContainer,
+            runtime: ContainerRuntimeObservation::Running {
+                health: HealthObservation::Healthy,
+            },
+            effective_healthcheck: None,
+            resolved_spec: spec.clone(),
+            address: None,
+            labels: Default::default(),
+            stopped: false,
+            run: None,
+            log_driver: None,
+            admission: None,
+            replaced_by: None,
+        })
+        .unwrap()
+    };
+    let moved = copy('1', &nvme);
+    let snapshot = DeploySnapshot {
+        machines: vec![nvme, plain.clone(), spare],
+        containers: vec![moved.clone(), copy('2', &plain)],
+        ..Default::default()
+    };
+    let held = kept_in_share(&spec, &snapshot, &moved);
+    assert_eq!(held.rows.as_slice(), spec.rows.get(1..).unwrap());
+    assert!(matches!(
+        destination(&spec, &held, &moved.namespace, &snapshot, false),
+        Err(StayReason::NoDestination { .. })
+    ));
+}

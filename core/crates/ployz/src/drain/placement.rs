@@ -23,7 +23,8 @@ use ployz_core::{
     ContainerRefusalReason, ContainerRuntimeObservation, CopyRotation, CreationKey,
     ENSURE_PINNED_CONTAINER_CAPABILITY, HealthObservation, ImageDigest, InspectContainerRequest,
     Machine, MachineId, MachineName, MachineTarget, Namespace, QualifiedService, RawVolumeSource,
-    RequestedServiceSpec, ResolvedServiceSpec, ServiceMode, ServicePlacementEligibility, op,
+    ReplicaRowSpec, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode,
+    ServicePlacementEligibility, op,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -542,7 +543,7 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    let moved = kept_in_share(spec, machine(snapshot, &placed.machine_id));
+    let moved = kept_in_share(spec, snapshot, placed);
     // Whether the copy carries a Free receipt is the Config Store's to say, which this
     // plan doesn't read; the move asks before it picks a Server.
     destination(spec, &moved, &service.namespace, snapshot, false).err()
@@ -661,10 +662,7 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     }
     stranded.iter().any(|container| {
         destinations(
-            &kept_in_share(
-                &container.resolved_spec,
-                machine(snapshot, &container.machine_id),
-            ),
+            &kept_in_share(&container.resolved_spec, snapshot, container),
             &container.namespace,
             snapshot,
             &PlanOptions::default(),
@@ -673,9 +671,58 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     })
 }
 
-fn kept_in_share(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
+/// `spec` held to the share of its replicas a move of `copy` has to fill. Of its rows,
+/// that is the one the Service's other copies leave short, each counted in the narrowest
+/// row that matches its Server, as a Deploy fills them.
+fn kept_in_share(
+    spec: &ResolvedServiceSpec,
+    snapshot: &DeploySnapshot,
+    copy: &ContainerObservation,
+) -> RequestedServiceSpec {
     let requested = spec.to_requested();
-    requested.held_on(source).unwrap_or(requested)
+    let source = machine(snapshot, &copy.machine_id);
+    if requested.rows.is_empty() {
+        return requested.held_on(source).unwrap_or(requested);
+    }
+    let matched = |row: &ReplicaRowSpec| {
+        snapshot
+            .machines
+            .iter()
+            .filter(|observed| row.admits(&observed.machine))
+            .count()
+    };
+    let mut left = requested
+        .rows
+        .iter()
+        .map(|row| row.count.get())
+        .collect::<Vec<_>>();
+    let service = QualifiedService::new(copy.namespace.clone(), copy.resolved_spec.name.clone());
+    for other in in_rotation(snapshot, &service) {
+        let Some(on) = snapshot.machine(other.machine_id) else {
+            continue;
+        };
+        if other.container_id == copy.container_id {
+            continue;
+        }
+        if let Some((_, left)) = requested
+            .rows
+            .iter()
+            .zip(&mut left)
+            .filter(|(row, left)| **left > 0 && row.admits(&on.machine))
+            .min_by_key(|(row, _)| matched(row))
+        {
+            *left -= 1;
+        }
+    }
+    requested
+        .rows
+        .iter()
+        .zip(&left)
+        .filter(|(row, left)| **left > 0 && row.admits(source))
+        .min_by_key(|(row, _)| matched(row))
+        .map(|(row, _)| row)
+        .or_else(|| requested.rows.iter().find(|row| row.admits(source)))
+        .map_or_else(|| requested.clone(), |row| requested.held_to_row(row))
 }
 
 fn in_rotation<'a>(
@@ -1010,7 +1057,7 @@ async fn move_one(
     let free = client.carries_free(&container.namespace, spec).await;
     let dest = destination(
         spec,
-        &kept_in_share(spec, source),
+        &kept_in_share(spec, snapshot, container),
         &container.namespace,
         snapshot,
         free,
