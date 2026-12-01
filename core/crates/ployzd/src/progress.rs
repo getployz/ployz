@@ -282,12 +282,15 @@ pub(crate) enum Probed {
     Answered { slow_disk: bool },
 }
 
-type SyncedWrite = Shared<BoxFuture<'static, Option<Duration>>>;
-
 #[derive(Default)]
 pub(crate) struct Liveness {
     running: Mutex<Option<WeakShared<BoxFuture<'static, Probed>>>>,
-    writing: Arc<Mutex<Option<SyncedWrite>>>,
+    writing: Arc<Mutex<Option<Write>>>,
+}
+
+struct Write {
+    task: tokio::task::AbortHandle,
+    written: Shared<BoxFuture<'static, Option<Duration>>>,
 }
 
 impl Liveness {
@@ -313,21 +316,28 @@ impl Liveness {
         &self,
         path: PathBuf,
     ) -> impl Future<Output = Option<Duration>> + use<> {
+        self.write(move || crate::host_facts::time_one_sync(&path).ok())
+    }
+
+    fn write<W>(&self, write: W) -> impl Future<Output = Option<Duration>> + use<W>
+    where
+        W: FnOnce() -> Option<Duration> + Send + 'static,
+    {
         let writing = Arc::clone(&self.writing);
         async move {
             let write = {
                 let mut writing = writing.lock().expect("the synced write is never poisoned");
                 match writing.as_ref() {
-                    Some(write) if write.peek().is_none() => write.clone(),
+                    Some(write) if !write.task.is_finished() => write.written.clone(),
                     _ => {
-                        let write = tokio::task::spawn_blocking(move || {
-                            crate::host_facts::time_one_sync(&path).ok()
-                        })
-                        .map(|written| written.ok().flatten())
-                        .boxed()
-                        .shared();
-                        *writing = Some(write.clone());
-                        write
+                        let task = tokio::task::spawn_blocking(write);
+                        let started = task.abort_handle();
+                        let written = task.map(|written| written.ok().flatten()).boxed().shared();
+                        *writing = Some(Write {
+                            task: started,
+                            written: written.clone(),
+                        });
+                        written
                     }
                 }
             };
