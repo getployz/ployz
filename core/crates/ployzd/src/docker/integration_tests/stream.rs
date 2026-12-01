@@ -91,12 +91,7 @@ async fn exec_forwards_output_while_docker_inspection_is_pending() {
     let specs = MachineSpecStore::open(root.0.join("machine.db"))
         .await
         .unwrap();
-    specs
-        .config_operation()
-        .await
-        .put(&container_id, None, &spec, None)
-        .await
-        .unwrap();
+    specs.put(&container_id, None, &spec, None).await.unwrap();
     let runtime = ContainerRuntime::new(
         LocalDocker::from_client(docker, format!("tcp://{docker_address}")),
         specs,
@@ -1285,12 +1280,7 @@ async fn stalling_exec_runtime(
     let specs = MachineSpecStore::open(root.0.join("machine.db"))
         .await
         .unwrap();
-    specs
-        .config_operation()
-        .await
-        .put(&container_id, None, &spec, None)
-        .await
-        .unwrap();
+    specs.put(&container_id, None, &spec, None).await.unwrap();
     (
         ContainerRuntime::new(
             LocalDocker::from_client(docker, format!("tcp://{docker_address}")),

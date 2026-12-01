@@ -16,6 +16,7 @@ pub struct LiveRuntime {
     running_builds: tokio::sync::watch::Receiver<u32>,
     pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
+    disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
 }
 
 impl LiveRuntime {
@@ -24,11 +25,13 @@ impl LiveRuntime {
         running_builds: tokio::sync::watch::Receiver<u32>,
         pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
+        disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
     ) -> Self {
         Self {
             running_builds,
             pool_committable_bytes,
             storage,
+            disk_sync,
         }
     }
 
@@ -36,6 +39,7 @@ impl LiveRuntime {
     pub(crate) fn unobserved() -> Self {
         Self::new(
             tokio::sync::watch::channel(0).1,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         )
@@ -46,6 +50,7 @@ impl LiveRuntime {
             running_builds: *self.running_builds.borrow_and_update(),
             pool_committable_bytes: *self.pool_committable_bytes.borrow_and_update(),
             storage: *self.storage.borrow_and_update(),
+            disk_sync: *self.disk_sync.borrow_and_update(),
             sealing,
         }
     }
@@ -55,6 +60,7 @@ impl LiveRuntime {
             running_builds: *self.running_builds.borrow(),
             pool_committable_bytes: *self.pool_committable_bytes.borrow(),
             storage: *self.storage.borrow(),
+            disk_sync: *self.disk_sync.borrow(),
             sealing,
         }
     }
@@ -65,6 +71,7 @@ impl LiveRuntime {
             Ok(()) = self.running_builds.changed() => {}
             Ok(()) = self.pool_committable_bytes.changed() => {}
             Ok(()) = self.storage.changed() => {}
+            Ok(()) = self.disk_sync.changed() => {}
             else => std::future::pending().await,
         }
     }

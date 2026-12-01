@@ -69,7 +69,9 @@ ployz permissions rm <rule ID>
 ```
 
 Or use **Organization → Settings → Permissions** in the dashboard. `ployz permissions` lists every
-rule with who set it and when, and each answer names the rule behind it.
+rule with who set it and when, and each answer names the rule behind it. Both also list every
+Protected environment as a built-in Protected rule. You turn that one on and off in the
+environment's settings or with `ployz env protect`, not here.
 
 - **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
   beats allowing.
@@ -109,7 +111,7 @@ Give CI a Deploy token for the environment it ships to. To keep one project's CI
 project, give that environment a name no other project uses. An owner's or admin's Deploy token
 deploys into a Protected environment without waiting for another admin. See
 [Make an organization token](../cli/overview.md#make-an-organization-token). An agent you connect
-with `ployz mcp login` gets its own token, and that token can't approve anything.
+with [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, and that token can't approve anything.
 
 ## Protect production
 

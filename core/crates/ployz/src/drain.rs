@@ -433,9 +433,9 @@ impl Client {
     }
 }
 
-/// The Services a Drain of `target` within `scope` could move onto another Server, where
-/// each new copy needs a signed version. Reads only, so a caller can refuse before the Drain
-/// changes anything.
+/// The Services a Drain of `target` within `scope` could move onto another Server, where a
+/// new copy may need a signed version. Reads only, so a signed-out caller can refuse before
+/// the Drain changes anything.
 ///
 /// # Errors
 ///

@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 
 use super::super::{Error, leaf_matches, runtime};
 use crate::cli::{choice, value};
-use crate::cloud::http::Via;
 
 pub(in crate::handlers) fn group(command: Command) -> Command {
     command.about("Show or change how your servers upgrade")
@@ -57,7 +56,6 @@ pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
         let ran = runtime
             .block_on(crate::published::run_on(
                 &credential,
-                Via::Cli,
                 "server_upgrade_policy_set",
                 Value::Object(input),
                 crate::cloud::http::Carried::key(&uuid::Uuid::new_v4().to_string()),

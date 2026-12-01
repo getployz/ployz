@@ -204,20 +204,15 @@ fn scope(matches: &ArgMatches, store: Option<&store::Store<'_>>) -> Result<Drain
 }
 
 /// The refusal for a drain with no Config Store to read signed versions from, before it
-/// turns anything off: each of `services` would move to a Server that refuses it unsigned.
+/// turns anything off: each of `services` would move to a Server that may refuse it unsigned.
 fn unsigned_moves(matches: &ArgMatches, server: &str, services: &[QualifiedService]) -> Error {
     let named: Vec<String> = services.iter().map(ToString::to_string).collect();
     Error::detailed(
         RpcErrorCode::Unauthenticated,
         format!(
-            "Nothing drained from {server}: {} {} a device's signature to start on another \
-             server, and a signed-out ployz can't read it.",
+            "Nothing drained from {server}: a signed-out ployz can't read the signatures {} \
+             may need on another server.",
             named.join(", "),
-            if named.len() == 1 {
-                "needs"
-            } else {
-                "each need"
-            },
         ),
         json!({ "server": server, "services": named }),
     )

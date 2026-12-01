@@ -46,7 +46,6 @@ pub(crate) fn run(
         runtime
             .block_on(run_on(
                 &credential,
-                cloud::http::Via::Cli,
                 &command.name,
                 input.clone(),
                 Carried {
@@ -65,14 +64,12 @@ pub(crate) fn run(
 /// second half is the manifest revision the reply named.
 pub(crate) async fn run_on(
     credential: &cloud::account::Credential,
-    via: cloud::http::Via,
     name: &str,
     input: Value,
     carried: Carried<'_>,
 ) -> (Result<Ran, StoreCallError>, Option<String>) {
     cloud::account::keyed_reply(
         credential,
-        via,
         Method::POST,
         &format!("run/{name}"),
         &serde_json::json!({ "input": input }),

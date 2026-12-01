@@ -209,8 +209,6 @@ async fn l3_061_default_spec_creates_and_removes_from_docker_and_machine_db() {
     ));
     let orphan = ContainerId::parse("f".repeat(64)).unwrap();
     specs
-        .config_operation()
-        .await
         .put(
             &orphan,
             None,
@@ -415,12 +413,7 @@ async fn update_limits_changes_a_running_container_in_place() {
 
     // A spec restored below the live limit admits a raise against the spec that
     // would lower what Docker runs; the live limit refuses it.
-    specs
-        .config_operation()
-        .await
-        .put(&container_id, None, &spec, None)
-        .await
-        .unwrap();
+    specs.put(&container_id, None, &spec, None).await.unwrap();
     let mut below_live = spec.clone();
     below_live.container.resources.memory_bytes = Some(ByteQuantity::try_from(96 << 20).unwrap());
     let refused = runtime
@@ -447,8 +440,6 @@ async fn update_limits_changes_a_running_container_in_place() {
         .unwrap();
     assert_eq!(host_config.memory, Some(128 << 20));
     specs
-        .config_operation()
-        .await
         .put(&container_id, None, &updated, None)
         .await
         .unwrap();
@@ -1175,9 +1166,8 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
     .await;
     let spec = fixture_spec(&service_id, &service_name);
     {
-        let mut operation = specs.config_operation().await;
-        operation.put(&service, None, &spec, None).await.unwrap();
-        operation.put(&hook, None, &spec, None).await.unwrap();
+        specs.put(&service, None, &spec, None).await.unwrap();
+        specs.put(&hook, None, &spec, None).await.unwrap();
     }
 
     let runtime = ContainerRuntime::new(docker.clone(), specs.clone())
@@ -1275,12 +1265,7 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
     })
     .await;
 
-    specs
-        .config_operation()
-        .await
-        .put(&fallback, None, &spec, None)
-        .await
-        .unwrap();
+    specs.put(&fallback, None, &spec, None).await.unwrap();
     wait_for(Duration::from_secs(5), || async {
         replicated.container(&fallback).await.unwrap().is_some()
     })

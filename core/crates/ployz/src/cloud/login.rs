@@ -81,9 +81,13 @@ pub(crate) enum LoginError {
     )]
     TokenRefused,
     #[error(
-        "Cloud refused the agent token `ployz mcp` acts with: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted. Run `ployz mcp login` to give it a new one."
+        "Cloud refused this computer's agent login. Run ployz logout --agent, then ployz login --agent."
     )]
     AgentTokenRefused,
+    #[error(
+        "This computer has no agent login. Run ployz login --agent --env ENV from your own login."
+    )]
+    NoAgentLogin,
     #[error(
         "PLOYZ_TOKEN is not a token: it holds a newline or other character a token never has. Copy it again from where it was made."
     )]
@@ -130,6 +134,7 @@ impl Coded for LoginError {
             | Self::AwaitingApproval { .. }
             | Self::TokenRefused
             | Self::AgentTokenRefused
+            | Self::NoAgentLogin
             | Self::TokenMalformed
             | Self::NotMember(_) => RpcErrorCode::Unauthenticated,
             Self::UnknownOrganization(_) | Self::UnknownCredential(_) => RpcErrorCode::NotFound,
@@ -159,7 +164,6 @@ impl Coded for LoginError {
             Self::SignedOut | Self::Expired | Self::Denied | Self::Ended => "ployz login",
             Self::AwaitingApproval { .. } => "ployz login --wait",
             Self::TokenRefused => crate::cloud::account::SIGN_IN_PAST_TOKEN,
-            Self::AgentTokenRefused => "ployz mcp login",
             Self::UnknownOrganization(_) => "ployz org ls",
             Self::UnknownCredential(_) | Self::AmbiguousCredential { .. } => "ployz token ls",
             Self::Unreachable { .. }
@@ -169,6 +173,8 @@ impl Coded for LoginError {
             | Self::Reply(_)
             | Self::Store { .. }
             | Self::TokenBound
+            | Self::AgentTokenRefused
+            | Self::NoAgentLogin
             | Self::TokenMalformed => return Vec::new(),
         };
         vec![Hint::Next(next.into())]
@@ -217,6 +223,7 @@ impl LoginError {
             | Self::AwaitingApproval { .. }
             | Self::TokenRefused
             | Self::AgentTokenRefused
+            | Self::NoAgentLogin
             | Self::TokenMalformed
             | Self::NotMember(_)
             | Self::TokenBound
@@ -329,6 +336,12 @@ impl CredentialStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(self.failed(source)),
         }
+    }
+
+    /// The agent login stored beside this sign-in.
+    pub(crate) fn agent_login(&self) -> Result<Option<crate::agent_login::AgentLogin>, LoginError> {
+        // Its file sits beside the sign-in's, as beside the config.
+        crate::agent_login::AgentLogin::load(&self.path)
     }
 
     /// The approved sign-in stored here, without asking Cloud about a pending one.

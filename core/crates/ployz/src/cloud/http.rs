@@ -25,12 +25,6 @@ const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Deployment or a Cloud operation goes on after ployz mcp stops waiting for it.
 pub(crate) const CALL_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Via {
-    Cli,
-    Agent,
-}
-
 /// What a request changes in Cloud, which says how it failed in flight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Effect {
@@ -121,20 +115,16 @@ impl<'a> Carried<'a> {
     }
 }
 
-/// [`request`] with a JSON body that waits [`OPERATION_TIMEOUT`], heard as `via`, with
-/// what it `carried`.
+/// [`request`] with a JSON body that waits [`OPERATION_TIMEOUT`], with what it
+/// `carried`.
 pub(crate) fn keyed_request(
     credential: &Credential,
-    via: Via,
     method: Method,
     url: &str,
     body: &serde_json::Value,
     carried: Carried<'_>,
 ) -> Result<reqwest::RequestBuilder, LoginError> {
     let mut request = request(credential, method, url, Some(body))?.timeout(OPERATION_TIMEOUT);
-    if via == Via::Agent {
-        request = request.header(cloud_contract::VIA_HEADER, "agent");
-    }
     if let Some(key) = carried.key {
         request = request.header(cloud_contract::REQUEST_KEY_HEADER, key);
     }

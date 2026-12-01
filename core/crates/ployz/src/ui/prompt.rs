@@ -23,6 +23,8 @@ pub(crate) enum Unasked {
     /// `/dev/tty` didn't open, or this run is a background job on it.
     NoTerminal,
     Ci,
+    /// This run acts as the agent login, which answers no question itself.
+    AgentLogin,
     /// A coding agent drives this run, by the name it was detected by.
     Agent(&'static str),
 }
@@ -30,8 +32,15 @@ pub(crate) enum Unasked {
 impl Unasked {
     /// Why a run asks nobody, or `None` when it can ask. `terminal` is read only when
     /// nothing else stops the question. TERM and `--json` play no part.
-    fn of(ci: bool, agent: Option<&'static str>, terminal: impl FnOnce() -> bool) -> Option<Self> {
-        if ci {
+    fn of(
+        agent_login: bool,
+        ci: bool,
+        agent: Option<&'static str>,
+        terminal: impl FnOnce() -> bool,
+    ) -> Option<Self> {
+        if agent_login {
+            Some(Self::AgentLogin)
+        } else if ci {
             Some(Self::Ci)
         } else if let Some(agent) = agent {
             Some(Self::Agent(agent))
@@ -48,6 +57,7 @@ impl fmt::Display for Unasked {
         match self {
             Self::NoTerminal => f.write_str("there's no terminal to ask in"),
             Self::Ci => f.write_str("nothing prompts while CI is set"),
+            Self::AgentLogin => f.write_str("an agent login can't answer it"),
             Self::Agent(agent) => write!(f, "nothing prompts under a coding agent ({agent})"),
         }
     }
@@ -59,6 +69,7 @@ static UNASKED: OnceLock<Option<Unasked>> = OnceLock::new();
 /// Decide once, before dispatch, whether this run can ask.
 pub(super) fn settle() {
     let _ = UNASKED.set(Unasked::of(
+        crate::agent_login::acting(),
         std::env::var_os("CI").is_some(),
         crate::agent_call::agent_name(),
         || tty().is_ok(),
@@ -504,18 +515,23 @@ mod tests {
     #[test]
     fn a_question_stops_for_an_unattended_run_first_then_for_no_terminal() {
         let opens = || true;
-        assert_eq!(Unasked::of(false, None, opens), None);
+        assert_eq!(Unasked::of(false, false, None, opens), None);
         assert_eq!(
-            Unasked::of(false, None, || false),
+            Unasked::of(false, false, None, || false),
             Some(Unasked::NoTerminal)
         );
         assert_eq!(
-            Unasked::of(true, Some("claude-code"), opens),
+            Unasked::of(false, true, Some("claude-code"), opens),
             Some(Unasked::Ci)
         );
         assert_eq!(
-            Unasked::of(false, Some("codex"), || false),
+            Unasked::of(false, false, Some("codex"), || false),
             Some(Unasked::Agent("codex"))
+        );
+        assert_eq!(
+            Unasked::of(true, false, None, opens),
+            Some(Unasked::AgentLogin),
+            "an agent login never answers, even where a terminal opens"
         );
     }
 }

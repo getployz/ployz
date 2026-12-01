@@ -15,6 +15,8 @@ pub const ENROLL_TOKEN: &str = "PLOYZ_ENROLL_TOKEN";
 /// A CI or agent key as 64 hex digits. `ployz deploy` signs with it, and with no person
 /// to ask, in place of this computer's Device key.
 pub const KEY: &str = "PLOYZ_KEY";
+/// `agent` acts as this computer's agent login, as `ployz mcp` does.
+pub const LOGIN: &str = "PLOYZ_LOGIN";
 pub const TOKEN: &str = "PLOYZ_TOKEN";
 /// The Environment authoring commands address, as `--env`.
 pub const ENVIRONMENT: &str = "PLOYZ_ENV";

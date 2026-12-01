@@ -1,17 +1,19 @@
 //! What this host reports about itself: the runtime facts in the Machine record, the filesystem
-//! under the store, and the Machine Pool `zpool list` shows.
+//! under the store, the Machine Pool `zpool list` shows, and how long a synced write takes.
 
 use std::{
+    collections::VecDeque,
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
+    os::unix::fs::{FileExt, OpenOptionsExt},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
-use ployz_core::{MachineId, MachineRuntime, MachineStorageObservation};
+use ployz_core::{DiskSyncReading, MachineId, MachineRuntime, MachineStorageObservation};
+use tokio_util::sync::CancellationToken;
 
 use crate::machine_pool;
 
@@ -70,7 +72,95 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         management_identity: None,
         leaving: false,
         storage: None,
+        disk_sync: None,
     }
+}
+
+const DISK_SYNC_EVERY: Duration = Duration::from_secs(60);
+/// How many of the latest timings the published median covers.
+const DISK_SYNC_TIMINGS: usize = 5;
+const DISK_SYNC_PROBE: &str = "disk-sync-probe";
+
+/// Time one synced 4 KiB write to a probe file in `data_dir` now and every minute, and
+/// send the median of the last five timings on `published` whenever it moves past
+/// [`DiskSyncReading::republishes`]; a write that fails clears it. A Machine-local loop
+/// that only observes: one write at a time, on a blocking thread so a stalled disk holds
+/// no async worker, until `shutdown`.
+pub(crate) async fn time_disk_syncs(
+    data_dir: PathBuf,
+    published: tokio::sync::watch::Sender<Option<DiskSyncReading>>,
+    shutdown: CancellationToken,
+) {
+    let probe = data_dir.join(DISK_SYNC_PROBE);
+    let mut timings = VecDeque::with_capacity(DISK_SYNC_TIMINGS);
+    let mut ticks = tokio::time::interval(DISK_SYNC_EVERY);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = ticks.tick() => {}
+        }
+        let path = probe.clone();
+        let timed = tokio::select! {
+            () = shutdown.cancelled() => return,
+            timed = tokio::task::spawn_blocking(move || time_one_sync(&path)) => timed,
+        };
+        let elapsed = match timed {
+            Ok(Ok(elapsed)) => elapsed,
+            Ok(Err(error)) => {
+                tracing::warn!(probe = %probe.display(), %error, "could not time a synced write");
+                timings.clear();
+                published.send_if_modified(|current| current.take().is_some());
+                continue;
+            }
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        };
+        if timings.len() == DISK_SYNC_TIMINGS {
+            timings.pop_front();
+        }
+        timings.push_back(u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX));
+        let Some(median) = ployz_core::median_micros(timings.iter().copied()) else {
+            continue;
+        };
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        published.send_if_modified(|current| {
+            if current.is_some_and(|current| !current.republishes(median, now)) {
+                return false;
+            }
+            *current = Some(DiskSyncReading {
+                write_micros: median,
+                observed_at_unix_seconds: now,
+            });
+            true
+        });
+    }
+}
+
+/// How long writing 4 KiB to `path` and syncing its data took.
+fn time_one_sync(path: &Path) -> io::Result<Duration> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    // Changing bytes, so no filesystem skips or compresses the write away.
+    let mut block = [0_u8; 4096];
+    let mut state = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(1, |elapsed| elapsed.as_nanos() as u64 | 1);
+    for byte in &mut block {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *byte = state as u8;
+    }
+    let started = Instant::now();
+    file.write_all_at(&block, 0)?;
+    file.sync_data()?;
+    Ok(started.elapsed())
 }
 
 fn store_filesystem(data_dir: &Path) -> Option<String> {

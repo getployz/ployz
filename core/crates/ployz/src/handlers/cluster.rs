@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{Error, leaf_matches, route, runtime};
 use crate::cli::{base, positional};
 use crate::cloud::account::Credential;
-use crate::cloud::http::{Carried, Via};
+use crate::cloud::http::Carried;
 use crate::cluster::name::{parse, read, set};
 use crate::published;
 use crate::ui;
@@ -84,7 +84,6 @@ fn through_cloud(
         runtime
             .block_on(published::run_on(
                 credential,
-                Via::Cli,
                 "cluster_rename",
                 input.clone(),
                 Carried {

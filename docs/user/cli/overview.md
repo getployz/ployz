@@ -69,7 +69,7 @@ JSON, `servers.via` is `none` then.
 With no config file, `--connect`, sign-in or token, it reports no local daemon socket when that socket
 is absent. If it cannot inspect the socket because of permissions, it says to use `sudo` or join
 the `ployz` group. Socket presence alone does not confirm that the daemon answers. In JSON,
-`credential` names `device`, `token` or `local`, or is null when signed out.
+`credential` names `device`, `agent`, `token` or `local`, or is null when signed out.
 `servers.local_socket_exists` is true when the local socket is visible, false when it is
 absent, and omitted when the check failed. The added
 `servers.local_socket_status` distinguishes `visible`, `missing`, `permission_denied` and
@@ -124,23 +124,48 @@ An agent app can also use the Ployz tools without the CLI; see
 by hand for every project:
 
 ```sh
+ployz login --agent --env staging
 claude mcp add -s user ployz -- ployz mcp
-ployz mcp login
 ```
 
-For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your sign-in. It acts
-with its own agent token, which `ployz mcp login` makes in your current organization and keeps
-on this computer. Until you run it, every tool call fails and names the command. The token acts
-as you in that organization, expires after 365 days, and shows as `agent` under KIND in
-`ployz token ls`. Running `ployz mcp login` again makes a new one and revokes the old. Once the
-token is revoked or expired, each tool call fails with `Cloud refused the agent token` and names
-`ployz mcp login`; run it again. An agent token can't say yes to anything, so the agent can't approve its own calls through `ployz mcp`.
-`ployz mcp` never reads this computer's [device key](../servers/manage-servers.md#what-needs-an-approved-device), and says so on its first line of stderr.
-An agent that can run commands in your terminal still acts with your sign-in there, and Ployz
-accepts that: the `--yes` and `--confirm` lines a refusal prints work for whoever runs them, so
-such an agent can approve its own calls. The Ployz skill tells it to wait for you instead, but
-nothing enforces that. To keep every yes with a person, give the agent only `ployz mcp`. With `PLOYZ_TOKEN` set, `ployz mcp` uses that token instead, and Ployz still treats its
-calls as the agent's.
+For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your login. It acts as
+this computer's agent login, which `ployz login --agent` adds beside yours. Until you add one,
+every tool call fails and names the command.
+
+### Log an agent in
+
+An agent login is an agent token in your current organization and an agent key every server
+trusts. Your computer's device signs the key, so run it from your own login:
+
+```sh
+ployz login --agent --env staging --env production
+```
+
+It shows where the key may deploy and asks before it makes it. `--env`, `--service`, `--volume`
+and `--name` work as they do for [CI keys](../servers/manage-servers.md). The token acts as you in
+that organization, expires after 365 days, and shows as `agent` under KIND in `ployz token ls`.
+
+`ployz mcp`, and any command run with `PLOYZ_LOGIN=agent`, acts as the agent login:
+
+```sh
+PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
+```
+
+An agent login never says yes for you. Its deploys and anything else that asks wait for a person:
+with `--approve link` it prints a link you approve with your passkey, and without it the command
+stops with exit 4 and names `--approve link`. It refuses `--yes` and never prompts, even in a
+terminal. It never reads this computer's
+[device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
+first line of stderr.
+
+Your own login still works beside it. An agent that runs commands in your terminal without
+`PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz can't stop a process that
+runs as you from reading your device key either. To keep every yes with a person, give the agent
+only `ployz mcp`, or set `PLOYZ_LOGIN=agent` in its environment.
+
+There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
+its token and removes its key from your servers, then `ployz login --agent` again. Once its token
+is revoked or expired, each command fails with `Cloud refused this computer's agent login`.
 
 The tools create
 Projects, read and stage changes in them, review and deploy them (or save them for the next deploy), restore or undo a
@@ -436,7 +461,7 @@ says whose each token is: `you`, or the teammate's name, and a teammate's `full`
 Only your login can make or revoke tokens. A token can't do either, so a leaked one can't make
 another that outlives it, or revoke the rest. While `PLOYZ_TOKEN` is set, Ployz acts with the token
 even after `ployz login`: run `unset PLOYZ_TOKEN && ployz login` before you make or revoke one. `ployz token ls` shows each token's SCOPE, such as `Deploy staging`, and its KIND: `cli` for
-one made with `ployz token new`, `agent` for the one `ployz mcp login` made. It also lists each
+one made with `ployz token new`, `agent` for an [agent login](#log-an-agent-in)'s. It also lists each
 computer where you ran `ployz login` as KIND `device`, named for the day it signed in, such as
 `ployz login 2026-10-18`. `ployz token rm ID` signs that computer out. An agent token can't
 approve an agent's request, and a token's kind never changes. A token you make outlives the login you made it

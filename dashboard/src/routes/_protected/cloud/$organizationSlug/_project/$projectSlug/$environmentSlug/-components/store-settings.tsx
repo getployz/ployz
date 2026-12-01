@@ -11,6 +11,7 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
+import { useRefreshOrganizationRules } from "#/modules/policy/rules.queries";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
 import { StoreRegionSection } from "./store-region-section";
@@ -71,6 +72,7 @@ function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved
   const writer = useStoreWriter(organizationSlug);
   const [checked, hold] = useCommitHold(saved);
   const gate = useRoleGate(organizationSlug, "environments:protect", refusalFor("environments:protect", "change this"));
+  const refreshRules = useRefreshOrganizationRules(organizationSlug);
   return (
     <SettingsSection id="protected" title="Protected"
       description="Only an owner or admin can change its repository, deploy branch or protection, and it can't be deleted.">
@@ -83,7 +85,7 @@ function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved
             onCheckedChange={(next) => {
               if (next !== checked) {
                 hold(next, writer.commit({ command: "set_environment_protected",
-                  environment: { project: projectSlug, environment: environmentSlug }, protected: next }));
+                  environment: { project: projectSlug, environment: environmentSlug }, protected: next }).finally(refreshRules));
               }
             }} />
         )}

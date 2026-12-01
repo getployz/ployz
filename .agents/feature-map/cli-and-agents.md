@@ -166,21 +166,20 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-01 Give a coding agent Ployz tools with `ployz mcp`
 - **Surface:** MCP
-- **Reach:** `claude mcp add -s user ployz -- ployz mcp` (or an MCP Inspector over stdio), then `tools/list` and a call like `environment_show` before and after `ployz mcp login`
-- **Proof:** stderr's first line says it never reads this computer's device key; `tools/list` holds the agent tools (`deploy`, `service_status`, `docs`, `volume_move`…) and the published ones meant for agents (`uptime_show`, `org_member_ls`…), but no `login`, `exec`, `server_add` or token tools; before login every call fails naming `ployz mcp login`; each call acts where the directory is linked when it starts
+- **Reach:** `claude mcp add -s user ployz -- ployz mcp` (or an MCP Inspector over stdio), then `tools/list` and a call like `environment_show` before and after `ployz login --agent`
+- **Proof:** stderr's first line says it never reads this computer's device key; `tools/list` holds the agent tools (`deploy`, `service_status`, `docs`, `volume_move`…) and the published ones meant for agents (`uptime_show`, `org_member_ls`…), but no `login`, `exec`, `server_add` or token tools; before an agent login every call fails naming `ployz login --agent`; each call acts where the directory is linked when it starts
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** CLI→Cloud: published tools follow Cloud's manifest without a restart (AGT-15)
 - **Docs:** cli/overview.md#give-the-agent-ployz-tools
 
-### AGT-02 `ployz mcp login` mints its own agent token
+### AGT-02 `ployz login --agent` adds an agent login beside yours
 - **Surface:** CLI
-- **Reach:** `ployz mcp login`; `ployz token ls`; `ployz mcp login` again; `ployz token rm <agent-id>` then an MCP call
-- **Proof:** `token ls` shows one KIND `agent` row, expiring in 365 days; the second login adds a new row and revokes the old; after revoke each call fails `Cloud refused the agent token` naming `ployz mcp login`; the token sits in `mcp.json` beside the config; with `PLOYZ_TOKEN` set `ployz mcp` uses that instead and calls still count as the agent's
-- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard; verify-mcp-login for two logins racing and failed saves
-- **Compat:** CLI→Cloud: 0.3.19 has `mcp login`; check a 0.3.19 agent token against main Cloud
-- **Docs:** cli/overview.md#give-the-agent-ployz-tools
+- **Reach:** `ployz login --agent --env staging`; `ployz token ls`; `ployz key ls`; `PLOYZ_LOGIN=agent ployz deploy`, with and without `--approve link` and `--yes`; `ployz logout --agent`
+- **Proof:** `token ls` shows one KIND `agent` row and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
+- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
+- **Drive:** verify-server (`--cloud`)
+- **Docs:** cli/overview.md#log-an-agent-in
 
 ### AGT-03 An agent token can't approve anything
 - **Surface:** MCP

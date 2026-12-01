@@ -6,6 +6,7 @@ import { environmentNamed, tokenActor } from "#/modules/identity/organization-to
 import { hasApprover } from "#/modules/operations/gate.server";
 import { KINDS, RULE_ACTIONS, type Who } from "#/modules/policy/decide";
 import { listRules, organizationRules, removeRule, setRule } from "#/modules/policy/rules.server";
+import { protectedPlaces } from "#/modules/config-store/environment-places.server";
 import { ACTIONS, effective, isAction, type Where } from "#/modules/policy/effective";
 import { Validation } from "#/server/public-error";
 
@@ -48,6 +49,7 @@ export const permissionsCliRoutes = {
         rules: (asked === null ? ACTIONS : [asked]).map((action) => effective(who, action, where)),
         organization_rules: (yield* listRules(caller.organization.id)).map(({ id, effect, action, place, kind, setBy, setAt }) =>
           ({ id, effect, action, place, kind, set_by: setBy, set_at: setAt })),
+        protected: yield* protectedPlaces(caller.organization.id),
       };
     }),
   "POST permissions": ({ caller, request }) =>

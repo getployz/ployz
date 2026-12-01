@@ -92,6 +92,9 @@ struct Answer {
     environment: Option<Environment>,
     rules: Vec<Effective>,
     organization_rules: Vec<OrganizationRule>,
+    /// Each Protected Environment's PROJECT/ENV, where the built-in Protected rule holds.
+    #[serde(default)]
+    protected: Vec<String>,
 }
 
 /// A rule an owner or admin set, as Cloud lists it.
@@ -268,6 +271,16 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
         ["ID", "EFFECT", "ACTION", "PLACE", "FOR", "SET BY"],
         "No Organization rules.",
     );
+    for place in &answer.protected {
+        set.row([
+            Cell::from("built-in"),
+            Cell::from("protected"),
+            Cell::from("deploy, change, remove"),
+            Cell::from(place),
+            Cell::from(""),
+            Cell::from("ployz env protect"),
+        ]);
+    }
     for rule in &answer.organization_rules {
         set.row([
             Cell::from(&rule.id),

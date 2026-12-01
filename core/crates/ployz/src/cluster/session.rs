@@ -49,7 +49,8 @@ pub(crate) struct Session {
     pub(super) cluster: Option<Box<ExpectedCluster>>,
     /// Set once a redial finds the entry in another Cluster. Every clone shares it.
     refused: Refusal,
-    /// The trace every call joins, a Deploy's; None outside one.
+    /// The `traceparent` of the Deploy run's root, which a call made outside any exported
+    /// span carries; None outside a Deploy.
     trace: Option<Arc<str>>,
 }
 
@@ -148,23 +149,19 @@ impl Session {
         }
     }
 
-    /// Every call from now on carries a W3C `traceparent` in `trace_id`, each with its own
-    /// span id, so the Servers' spans of a Deploy join its one trace.
-    pub(super) fn trace(&mut self, trace_id: String) {
-        self.trace = Some(trace_id.into());
+    /// Every call from now on joins a Deploy run's trace: under the exported span it is
+    /// made in, else under the run's root, whose `traceparent` is `root`.
+    pub(super) fn trace(&mut self, root: String) {
+        self.trace = Some(root.into());
     }
 
-    /// `request` under the exported span it is made in, as a `server add`'s calls are, else
-    /// under the Deploy's trace this Session joined.
+    /// `request` under the exported span it is made in, as a `server add`'s and a Deploy
+    /// run's calls are, else under the root of the Deploy run this Session joined.
     fn traced<T>(&self, mut request: tonic::Request<T>) -> tonic::Request<T> {
-        if let Some(parent) = crate::trace::traceparent().and_then(|parent| parent.parse().ok()) {
+        let parent =
+            crate::trace::traceparent().or_else(|| self.trace.as_deref().map(str::to_owned));
+        if let Some(parent) = parent.and_then(|parent| parent.parse().ok()) {
             request.metadata_mut().insert("traceparent", parent);
-        } else if let Some(trace_id) = &self.trace {
-            let span_id = uuid::Uuid::new_v4().simple().to_string();
-            let parent = format!("00-{trace_id}-{}-01", span_id.get(..16).unwrap_or("1"));
-            if let Ok(parent) = parent.parse() {
-                request.metadata_mut().insert("traceparent", parent);
-            }
         }
         request
     }

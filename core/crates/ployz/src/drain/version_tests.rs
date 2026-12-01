@@ -105,9 +105,8 @@ fn unsigned(snapshot: DeploySnapshot) -> Result<Vec<String>, String> {
 }
 
 #[test]
-fn a_copy_moving_to_another_server_needs_its_signed_version() {
-    // Even one that reaches no data: the move copies its image in under pull policy
-    // never, which a Server runs only under a signature.
+fn a_signed_out_drain_refuses_any_copy_that_could_move() {
+    // Even one that reaches no data, which the other Server would admit unsigned.
     let snapshot = DeploySnapshot {
         machines: vec![server('a', true, true), server('b', true, false)],
         containers: vec![copy('1', 'b', None, plain())],

@@ -437,7 +437,7 @@ fn usage_errors_exit_2() {
 fn a_ci_or_agent_key_without_an_environment_is_refused_before_anything_is_read() {
     for args in [
         &["key", "add", "--ci", "--name", "github-actions", "--json"][..],
-        &["key", "add", "--agent", "--json"],
+        &["login", "--agent", "--json"],
         &["key", "scope", "mmg42klgyq", "--json"],
     ] {
         let (code, json, stderr) = run_json(args);
@@ -910,7 +910,7 @@ fn server_ls_lists_an_organization_without_servers_as_empty() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout.unwrap(),
-        "SERVER\tREGION\tMEMBERSHIP\tSTORAGE\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
+        "SERVER\tREGION\tMEMBERSHIP\tSTORAGE\tDISK\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
     );
     assert!(stderr.contains("No Servers yet."), "{stderr}");
 }

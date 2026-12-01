@@ -453,7 +453,6 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
         let input = serde_json::json!({ "organization": organization.id });
         crate::published::run_on(
             &credential,
-            cloud::http::Via::Cli,
             "org_leave",
             input,
             cloud::http::Carried::key(&key),

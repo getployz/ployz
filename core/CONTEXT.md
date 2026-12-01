@@ -665,6 +665,10 @@ _Avoid_: permission, role, ACL
 A CI or agent key a person trusted through a signed Key step, with its Key Scope, the Volumes it may mount by origin and name, and the issue time of the bundle that set them; only a newer bundle edits it. It signs Service versions inside its places and nothing else, holds no Management Client slot, and never shares its key with a Device or Passkey. A joining Machine takes Grants only from its signed join approval, each exactly as the admitting Machine holds it.
 _Avoid_: CI Device, token, deploy key
 
+**Agent login**:
+A computer's agent identity beside its owner's own login: an agent token in Cloud and an agent key a Grant names, signed by the computer's Device, kept together in `agent.json` beside the config. A process acts as it under `ployz mcp` or `PLOYZ_LOGIN=agent`: it signs with the agent key, never opens the Device key, and answers no question itself. See `dashboard/CONTEXT.md`.
+_Avoid_: MCP login, agent token (for the whole login)
+
 **Management Proof**:
 A Management Client's signature, by its client key, over keying material only one management connection exports, sent first on that connection. The Machine admits the client key it proves, never the connection's transport key, so each process dials under a key of its own and processes holding one Management Capability never share a relay identity. It cannot be replayed on another connection.
 _Avoid_: session token, login, transport key as identity

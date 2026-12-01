@@ -347,7 +347,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-39 Drain a server from the CLI
 - **Surface:** CLI
 - **Reach:** `ployz server drain web-2 [--json] [--context|--connect …]`; also MCP `server_drain`
-- **Proof:** exits 0 when everything moved, non-zero if anything stayed or failed; `ployz server ls --json` shows services off on web-2; signed out with a copy that needs a signature: `error: Nothing drained from web-1: shop-production/api needs a device's signature… next: ployz login`; a global Service stops it with `…runs \`shop-production/metrics\` on every Server…`; a stopped drain ends `Services are now off on web-2: turn them back on…`
+- **Proof:** exits 0 when everything moved, non-zero if anything stayed or failed; `ployz server ls --json` shows services off on web-2; signed out with a copy that needs a signature: `error: Nothing drained from web-1: a signed-out ployz can't read the signatures shop-production/api may need… next: ployz login`; a global Service stops it with `…runs \`shop-production/metrics\` on every Server…`; a stopped drain ends `Services are now off on web-2: turn them back on…`
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud (also Standalone with `--context`)
 - **Drive:** verify-server; verify-drain-copy
 - **Compat:** CLI→daemon: a drain of a 0.2.4 Server turns services off then stops with `It cannot serve ployz.container.ensure.v1.`

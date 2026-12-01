@@ -6,6 +6,7 @@
 )]
 
 mod agent_call;
+mod agent_login;
 mod atomic_file;
 pub mod build;
 mod cancellation;
