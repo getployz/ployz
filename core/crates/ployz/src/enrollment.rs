@@ -128,6 +128,7 @@ fn checked_registration(
     let mut saved = assignment.clone();
     saved.request.capabilities = Vec::new();
     saved.request.first_key = None;
+    saved.request.adding_cli_approves = false;
     ployz_core::allocate_enrollment(&saved.request, snapshot, std::slice::from_ref(&saved))
         .map_err(|error| {
             let conflict = RpcError::conflict(error.to_string());
@@ -215,6 +216,7 @@ mod tests {
                 runtime: Default::default(),
                 capabilities,
                 first_key: None,
+                adding_cli_approves: false,
             },
             network: "10.210.0.0/16".parse().unwrap(),
             machine: Machine {

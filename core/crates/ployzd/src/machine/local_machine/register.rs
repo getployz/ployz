@@ -111,9 +111,8 @@ impl LocalMachine {
             &fresh,
             &assignment.machine,
             snapshot.network,
-            request.join_approval.clone(),
+            &request,
             &snapshot.machines,
-            request.first_key,
         )?;
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;

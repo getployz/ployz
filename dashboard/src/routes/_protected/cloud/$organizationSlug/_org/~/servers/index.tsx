@@ -11,7 +11,7 @@ import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog
 import { FirstRun } from "./-components/first-run-card";
 import { FirstTunnelStatus } from "./-components/first-tunnel";
 import { FleetHealth } from "./-components/fleet-health";
-import { PendingJoins } from "./-components/pending-joins";
+import { JoiningRow, PendingJoins, usePendingJoins } from "./-components/pending-joins";
 import { SERVER_LIST, ServerRow } from "./-components/server-row";
 import { serversPageState } from "./-components/servers-page-state";
 import { ServersSkeleton } from "./-components/servers-skeleton";
@@ -43,6 +43,7 @@ function RouteComponent() {
   const operate = useRoleGate(organizationSlug, "servers:operate", OPERATE_REFUSED);
   const page = serversPageState({ list: state, servers: servers.length });
   const upgrade = page.kind === "fleet" && !page.stale ? upgrades : null;
+  const joins = usePendingJoins(organizationSlug);
 
   return (
     <DashboardPage width="content" title="Servers" actions={<>
@@ -58,7 +59,7 @@ function RouteComponent() {
       )}
     </>}>
       {page.kind === "fleet" ? <FirstTunnelStatus organizationSlug={organizationSlug} /> : null}
-      {page.kind === "fleet" ? <PendingJoins organizationSlug={organizationSlug} /> : null}
+      {page.kind === "fleet" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.approving)} /> : null}
       {page.kind === "loading" ? (
         <ServersSkeleton />
       ) : page.kind === "unreachable" ? (
@@ -70,6 +71,7 @@ function RouteComponent() {
           {page.stale ? <ServersStaleAlert /> : null}
           <FleetHealth servers={servers} upgrades={upgrade?.rows ?? new Map()} />
           <nav aria-label="Servers" className={SERVER_LIST}>
+            {joins.filter((join) => join.approving).map((pending) => <JoiningRow key={pending.join.machine.id} pending={pending} />)}
             {servers.map((server) => (
               <ServerRow
                 key={server.machine.id}

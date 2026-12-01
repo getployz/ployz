@@ -664,13 +664,14 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
 
 /**
  * The assignment as Register carries it: the joiner's capability claim (empty when it claims nothing), its join
- * confirmation and the key it waits for. None is part of the saved assignment, so a retry compares what Cloud allocated,
+ * confirmation, the key it waits for and whether the enrolling CLI approves it itself. None is part of the saved assignment, so a retry compares what Cloud allocated,
  * not what the joiner says.
  */
 const dispatched = (assignment: EnrollmentAssignment, identity: EnrollmentIdentity): EnrollmentAssignment => {
   const request: RegisterRequest = { ...assignment.request, capabilities: [...identity.capabilities ?? []] };
   if (identity.joinConfirmation !== undefined) request.join_confirmation = identity.joinConfirmation;
   if (identity.firstKey !== undefined) request.first_key = identity.firstKey;
+  if (identity.approvesJoin === true) request.adding_cli_approves = true;
   return { ...assignment, request };
 };
 

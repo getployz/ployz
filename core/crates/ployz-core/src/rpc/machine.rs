@@ -175,13 +175,24 @@ pub struct RegisterRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_key: Option<crate::first_key::FirstKeyHint>,
+    /// The `ployz server add` that started this join approves it itself, with its own
+    /// Device, for [`ADDING_CLI_APPROVAL_MILLIS`] after the join is drafted. Not part of the
+    /// retry identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub adding_cli_approves: bool,
 }
+
+/// How long `ployz server add` keeps approving the join it started. The CLI counts it from
+/// before it enrolls, and the admitting Machine from the draft it makes later, so the
+/// Machine never reports the CLI at work after the CLI stopped.
+pub const ADDING_CLI_APPROVAL_MILLIS: u64 = 2 * 60 * 1000;
 
 /// Read the join requests waiting for a Device's approval on this Machine.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PendingJoinsRequest {}
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct PendingJoins {
     pub joins: Vec<crate::authority::JoinApproval>,
     /// The key each waiting joiner said its First Key file waits for, by Machine. Only
@@ -192,6 +203,11 @@ pub struct PendingJoins {
         as = "Option<BTreeMap<MachineId, crate::first_key::FirstKeyHint>>"
     )]
     pub first_keys: BTreeMap<MachineId, crate::first_key::FirstKeyHint>,
+    /// The waiting joiners whose own `ployz server add` is still approving them, so no
+    /// person needs to act yet.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[ts(optional, as = "Option<Vec<MachineId>>")]
+    pub approving: BTreeSet<MachineId>,
 }
 
 /// Carry Device authority to the Machine that will admit the join.

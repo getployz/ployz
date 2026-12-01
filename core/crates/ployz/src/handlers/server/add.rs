@@ -104,6 +104,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                 runtime: token.runtime,
                 capabilities: Vec::new(),
                 first_key: None,
+                adding_cli_approves: false,
             },
             &snapshot,
         )?;
@@ -380,6 +381,7 @@ mod tests {
                 runtime: Default::default(),
                 capabilities: Vec::new(),
                 first_key: None,
+                adding_cli_approves: false,
             },
             &joined,
         )
