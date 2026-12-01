@@ -3959,6 +3959,145 @@ async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_moved_copys_owner_sees_the_new_copies_listed_before_its_out() {
+    let (first, second, third) = (machine('1'), machine('2'), machine('3'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let run = DeployOperation::RunContainer {
+        machine_id: third,
+        spec: spec(None, None, None),
+        skip_health_monitor: true,
+    };
+    let removal = |machine_id, container_id| DeployOperation::RemoveContainer {
+        machine_id,
+        container_id,
+        purpose: ployz_core::RemoveContainerPurpose::Rollout,
+        anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+    };
+    let plan = vec![run.clone(), run, removal(first, one), removal(second, two)];
+    // The second owner still lists the first old copy after it is gone.
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(second, 10)])),
+        ..Scripted::new(vec![
+            created(Call::Run(third, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(third, ContainerKind::ServiceContainer), &new_two),
+            observed(Call::Inspect(first, one), running()),
+            ok(Call::Remove(first, one)),
+            observed(Call::Inspect(second, two), running()),
+            ok(Call::Remove(second, two)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (outcome, warnings) = execute_reported(
+        &plan,
+        &[first, second, third],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(client.rotation(&two), None, "the old copies retired");
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_moved_copys_owner_waits_for_the_new_copys_row_before_its_out() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![
+        DeployOperation::RunContainer {
+            machine_id: second,
+            spec: spec(None, None, None),
+            skip_health_monitor: true,
+        },
+        DeployOperation::RemoveContainer {
+            machine_id: first,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let client = Scripted {
+        rowless: Mutex::new(BTreeMap::from([(first, 3)])),
+        ..Scripted::new(vec![
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(first, old), running()),
+            ok(Call::Remove(first, old)),
+        ])
+    }
+    .with_copy(&first, &old, CopyRotation::In);
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(client.rotation(&old), None, "the old copy retired");
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_moved_copys_out_resent_for_rows_ends_within_the_owner_waits_bound() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![
+        DeployOperation::RunContainer {
+            machine_id: second,
+            spec: spec(None, None, None),
+            skip_health_monitor: true,
+        },
+        DeployOperation::RemoveContainer {
+            machine_id: first,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    // The owner's reads list the new copy only near the end of the wait, and its In
+    // row never lands, so every Out after that is refused.
+    let reads = (cleanup::ACK_WAIT - std::time::Duration::from_secs(10)).as_millis()
+        / cleanup::ACK_POLL.as_millis();
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(first, usize::try_from(reads).unwrap())])),
+        rowless: Mutex::new(BTreeMap::from([(first, usize::MAX)])),
+        ..Scripted::new(vec![
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(first, old), running()),
+        ])
+    }
+    .with_copy(&first, &old, CopyRotation::In);
+    let started = tokio::time::Instant::now();
+
+    let (outcome, _) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        !matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.rotation(&old),
+        Some(CopyRotation::In),
+        "the old copy stays In"
+    );
+    assert!(
+        started.elapsed() < cleanup::ACK_WAIT + std::time::Duration::from_secs(5),
+        "the resend ends by the owner wait's deadline: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn old_copies_on_lagging_servers_wait_for_their_listing_side_by_side() {
     let (first, second, third) = (machine('1'), machine('2'), machine('3'));
     let (one, two, three) = (container('a'), container('b'), container('c'));

@@ -143,6 +143,7 @@ impl GraphService {
                 RowPhase::WaitingForHealth => "waiting for health",
                 RowPhase::Compensating => "rolling back",
                 RowPhase::WaitingForSwitch => "switching",
+                RowPhase::Unrecognized => "working",
                 RowPhase::Starting
                 | RowPhase::CreatingContainer
                 | RowPhase::StartingContainer
@@ -245,6 +246,7 @@ impl State {
                 RowPhase::RemovingVolume => "removing volume",
                 RowPhase::UpdatingContainer => "updating",
                 RowPhase::Compensating => "compensating",
+                RowPhase::Unrecognized => "working",
             },
             Self::Completed => "completed",
             Self::ObservedRunning => "running",
@@ -831,7 +833,8 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
             | DeployWarning::SlowDisk { .. }
-            | DeployWarning::NotInStore { .. } => None,
+            | DeployWarning::NotInStore { .. }
+            | DeployWarning::Unrecognized => None,
         })
         .filter(|machine| !named.contains(machine.as_str()))
         .collect()
@@ -1367,7 +1370,8 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::MixedAfterReturn { .. }
                     | DeployWarning::MovedOff { .. }
                     | DeployWarning::SlowDisk { .. }
-                    | DeployWarning::NotInStore { .. } => None,
+                    | DeployWarning::NotInStore { .. }
+                    | DeployWarning::Unrecognized => None,
                 })
                 .collect::<BTreeSet<_>>();
             let details = details.into_iter().collect::<Vec<_>>().join("; ");

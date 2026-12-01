@@ -1226,6 +1226,9 @@ pub enum DeployWarning {
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
     NotInStore { service: QualifiedService },
+    /// A warning introduced after this build.
+    #[serde(other)]
+    Unrecognized,
 }
 
 impl DeployWarning {
@@ -1261,7 +1264,8 @@ impl DeployWarning {
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
             | Self::SlowDisk { .. }
-            | Self::NotInStore { .. } => None,
+            | Self::NotInStore { .. }
+            | Self::Unrecognized => None,
         }
     }
 
@@ -1287,7 +1291,8 @@ impl DeployWarning {
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
             | Self::SlowDisk { .. }
-            | Self::NotInStore { .. } => None,
+            | Self::NotInStore { .. }
+            | Self::Unrecognized => None,
         }
     }
 }
@@ -1397,6 +1402,9 @@ impl Display for DeployWarning {
                     .map(ServiceName::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            Self::Unrecognized => f.write_str(
+                "This deploy has a warning this version of Ployz can't show. Upgrade Ployz to see it.",
             ),
         }
     }
@@ -2011,6 +2019,24 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(&warning).unwrap(), before);
         assert!(warning.to_string().contains(&machine_id.to_string()));
+    }
+
+    #[test]
+    fn a_warning_kind_from_a_newer_ployz_reads_beside_known_ones() {
+        let warnings: Vec<DeployWarning> = serde_json::from_value(serde_json::json!([
+            { "type": "unbudgeted_disk_usage" },
+            { "type": "future_kind", "foo": 1 },
+        ]))
+        .unwrap();
+        let [known, unknown] = warnings.as_slice() else {
+            panic!("expected both warnings: {warnings:?}");
+        };
+        assert_eq!(known, &DeployWarning::UnbudgetedDiskUsage);
+        assert_eq!(unknown, &DeployWarning::Unrecognized);
+        assert_eq!(
+            unknown.to_string(),
+            "This deploy has a warning this version of Ployz can't show. Upgrade Ployz to see it."
+        );
     }
 
     #[test]

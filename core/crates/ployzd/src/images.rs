@@ -39,6 +39,11 @@ pub(crate) const COLLECTOR: PinnedImage = PinnedImage::new(
     "ghcr.io/getployz/ployz-collector:0.147.0@sha256:aab30d697a4cc2c9ef2cbb320851beacab90e9b0327cb0367ab0f426add46408",
 );
 
+/// The pinned images a Machine needs first, in the order it needs them: Corrosion before its
+/// Machine API serves, then the Ingress Proxy's holder and Caddy. The installer pulls them
+/// while it prepares the host, and an uninitialized daemon [`prefetch`]es them.
+pub(crate) const FIRST: [&str; 3] = [crate::corrosion::IMAGE, PAUSE, CADDY];
+
 /// Pull the pinned images a Machine on its way into a Cluster is about to need, one after
 /// another, so the start or Ingress Proxy that needs one finds it here instead of pulling it
 /// while a join waits: on an uninitialized Machine, Corrosion and the Ingress Proxy's holder
@@ -74,7 +79,7 @@ pub(crate) fn prefetched(
     takes_ingress: bool,
 ) -> &'static [&'static str] {
     match phase {
-        ployz_core::LocalMachinePhase::Uninitialized => &[crate::corrosion::IMAGE, PAUSE, CADDY],
+        ployz_core::LocalMachinePhase::Uninitialized => &FIRST,
         ployz_core::LocalMachinePhase::Joining if takes_ingress => &[PAUSE, CADDY],
         ployz_core::LocalMachinePhase::Joining
         | ployz_core::LocalMachinePhase::Participating

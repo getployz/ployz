@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use futures_util::FutureExt as _;
 use ployz_core::{
     CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
     startup_refusal::StartupRefusal,
@@ -423,7 +424,11 @@ impl Daemon {
                     prefetched,
                     shutdown.clone(),
                 )
+                .shared()
             });
+        // The Collector and the Image Ingest helper pull only after the prefetch, so on a
+        // slow disk they don't hold up the images a join waits on.
+        let before_other_pulls = prefetch.clone();
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -483,10 +488,19 @@ impl Daemon {
                         .map_err(io::Error::other)
                 }
             });
-            let collector = optional_plane(containers.clone(), &shutdown, |runtime| {
-                let shutdown = shutdown.clone();
-                async move { runtime.collector().run(shutdown).await }
-            });
+            let collector = async {
+                if let Some(prefetch) = before_other_pulls.clone() {
+                    prefetch.await;
+                }
+                if shutdown.is_cancelled() {
+                    return Ok(());
+                }
+                optional_plane(containers.clone(), &shutdown, |runtime| {
+                    let shutdown = shutdown.clone();
+                    async move { runtime.collector().run(shutdown).await }
+                })
+                .await
+            };
             let dns = dns_service.run(records.clone(), shutdown.clone());
             let ingress = async {
                 if !participation.wait().await? {
@@ -554,6 +568,9 @@ impl Daemon {
             // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
             // the first ingest open to pull the helper as it always could.
             let helper_image = async {
+                if let Some(prefetch) = before_other_pulls.clone() {
+                    prefetch.await;
+                }
                 if !participation.wait().await? {
                     return Ok(());
                 }

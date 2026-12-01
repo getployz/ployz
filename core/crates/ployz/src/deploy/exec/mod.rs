@@ -45,8 +45,8 @@ pub(crate) use gens::Start;
 use health::wait_healthy;
 use hooks::run_hook;
 use publish::{
-    Done, GappedPublishes, GroupCopies, Permission, Published, Retiring, Switch, ack_tick,
-    old_copies, publish_group, rolling_step, route_new,
+    Done, GappedPublishes, GroupCopies, ListedPublishes, Permission, Published, Retiring, Switch,
+    ack_tick, old_copies, publish_group, rolling_step, route_new,
 };
 use report::Report;
 use start::{
@@ -1079,6 +1079,7 @@ struct Shared<'a> {
     report: Report<'a>,
     gens: Gens<'a>,
     gapped: GappedPublishes,
+    listed: ListedPublishes,
     retiring: Retiring,
     stop_first: StopFirstSteps<'a>,
 }
@@ -1091,6 +1092,7 @@ impl<'a> Shared<'a> {
             report: Report::new(&facts.machine_names, &facts.dropped_large_packets),
             gens: Gens::new(facts, start),
             gapped: GappedPublishes::default(),
+            listed: ListedPublishes::default(),
             retiring: Retiring::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
         }
