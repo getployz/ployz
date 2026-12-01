@@ -39,6 +39,7 @@ import { Route as ApiBuildsCheckInRouteImport } from './routes/api/builds/check-
 import { Route as ApiCheckinIndexRouteImport } from './routes/api/checkin/index'
 import { Route as ApiCliSplatRouteImport } from './routes/api/cli/$'
 import { Route as ApiCliManifestRouteImport } from './routes/api/cli/manifest'
+import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
 import { Route as ApiConfigSplatRouteImport } from './routes/api/config/$'
 import { Route as ApiEnrollIndexRouteImport } from './routes/api/enroll/index'
 import { Route as ApiEnrollCallbackRouteImport } from './routes/api/enroll/callback'
@@ -259,6 +260,11 @@ const ApiCliSplatRoute = ApiCliSplatRouteImport.update({
 const ApiCliManifestRoute = ApiCliManifestRouteImport.update({
   id: '/api/cli/manifest',
   path: '/api/cli/manifest',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCliPasskeysRoute = ApiCliPasskeysRouteImport.update({
+  id: '/api/cli/passkeys',
+  path: '/api/cli/passkeys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiConfigSplatRoute = ApiConfigSplatRouteImport.update({
@@ -724,6 +730,7 @@ export interface FileRoutesByFullPath {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -817,6 +824,7 @@ export interface FileRoutesByTo {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -912,6 +920,7 @@ export interface FileRoutesById {
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
+  '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
@@ -1012,6 +1021,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1105,6 +1115,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1199,6 +1210,7 @@ export interface FileRouteTypes {
     | '/api/builds/check-in'
     | '/api/cli/$'
     | '/api/cli/manifest'
+    | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
     | '/api/enroll/report'
@@ -1295,6 +1307,7 @@ export interface RootRouteChildren {
   ApiBuildsCheckInRoute: typeof ApiBuildsCheckInRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
   ApiCliManifestRoute: typeof ApiCliManifestRoute
+  ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
   ApiConfigSplatRoute: typeof ApiConfigSplatRoute
   ApiEnrollCallbackRoute: typeof ApiEnrollCallbackRoute
   ApiEnrollReportRoute: typeof ApiEnrollReportRoute
@@ -1542,6 +1555,13 @@ declare module '@tanstack/react-router' {
       path: '/api/cli/manifest'
       fullPath: '/api/cli/manifest'
       preLoaderRoute: typeof ApiCliManifestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cli/passkeys': {
+      id: '/api/cli/passkeys'
+      path: '/api/cli/passkeys'
+      fullPath: '/api/cli/passkeys'
+      preLoaderRoute: typeof ApiCliPasskeysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/config/$': {
@@ -2279,6 +2299,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBuildsCheckInRoute: ApiBuildsCheckInRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
   ApiCliManifestRoute: ApiCliManifestRoute,
+  ApiCliPasskeysRoute: ApiCliPasskeysRoute,
   ApiConfigSplatRoute: ApiConfigSplatRoute,
   ApiEnrollCallbackRoute: ApiEnrollCallbackRoute,
   ApiEnrollReportRoute: ApiEnrollReportRoute,
