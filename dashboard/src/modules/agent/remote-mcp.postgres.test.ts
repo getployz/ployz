@@ -76,17 +76,22 @@ const Structured = Schema.Struct({
   value: Schema.optional(Schema.Unknown),
 });
 
-const documents = new Map<string, ReturnType<typeof clientDocument>>();
+const documents = new Map<string, { readonly document: ReturnType<typeof clientDocument>; readonly cacheControl?: string }>();
+const fetchedDocuments: Array<string> = [];
 const PublishedDocuments = Layer.succeed(ClientMetadataFetch, {
   fetch: async (input, init) => {
-    const published = documents.get(new Request(input, init).url);
-    return published === undefined ? fetchClientMetadataResource(input, init) : Response.json(published);
+    const url = new Request(input, init).url;
+    const published = documents.get(url);
+    if (published === undefined) return fetchClientMetadataResource(input, init);
+    fetchedDocuments.push(url);
+    return Response.json(published.document, { headers: published.cacheControl === undefined ? {} : { "cache-control": published.cacheControl } });
   },
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   documents.clear();
+  fetchedDocuments.length = 0;
 });
 
 type Hold = { readonly table: Table; skip: number; readonly reached: () => void; readonly wait: Promise<void> };
@@ -1449,7 +1454,7 @@ it.live("an agent named by its metadata document's URL connects without register
     const shop = yield* hostedShop();
     const metadata = yield* issuerOf(shop);
     expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
-    documents.set(CIMD_CLIENT, clientDocument(CIMD_CLIENT));
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT) });
 
     const { toConnect, verifier } = yield* authorize(shop, CIMD_CLIENT);
     const choices = yield* shop.provided(connectChoices(new Headers({ cookie: shop.cookie }), toConnect.search.slice(1)));
@@ -1487,24 +1492,32 @@ it.live("a metadata document that names another client, or a redirect it doesn't
   Effect.gen(function* () {
     const shop = yield* hostedShop();
     const impostor = "https://agent.example/oauth/impostor.json";
-    documents.set(impostor, clientDocument(CIMD_CLIENT));
+    documents.set(impostor, { document: clientDocument(CIMD_CLIENT) });
     expect(yield* authorizeAnswer(shop, impostor)).toMatchObject({ status: 400, location: null, body: { error: "invalid_client" } });
     expect(yield* storedClients(shop, impostor)).toEqual([]);
 
-    documents.set(CIMD_CLIENT, clientDocument(CIMD_CLIENT));
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT) });
     const elsewhere = yield* authorizeAnswer(shop, CIMD_CLIENT, "https://attacker.example/callback");
     expect(elsewhere.location?.origin).toBe(origin);
     expect(elsewhere.location?.searchParams.get("error")).toBe("invalid_redirect");
   }).pipe(Effect.scoped), 30_000);
 
-it.live("an agent named by its metadata document that asks only for ployz gets a refresh token on its first connect", () =>
-  Effect.gen(function* () {
-    const shop = yield* hostedShop();
-    documents.set(CIMD_CLIENT, clientDocument(CIMD_CLIENT));
-    const issued = Schema.decodeUnknownSync(Issued)((yield* redeem(shop, yield* issueCode(shop, CIMD_CLIENT, undefined, MCP, "ployz"))).body);
-    const renewed = yield* refresh(shop, CIMD_CLIENT, issued.refresh_token ?? expect.fail("connect issued no refresh token"));
-    expect(renewed.status).toBe(200);
-  }).pipe(Effect.scoped), 30_000);
+for (const cacheControl of [undefined, "no-store"]) {
+  it.live(`an agent named by its metadata document (${cacheControl ?? "cacheable"}) that asks only for ployz gets a refresh token on its first connect`, () =>
+    Effect.gen(function* () {
+      const shop = yield* hostedShop();
+      documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), cacheControl });
+      const { toConnect, verifier } = yield* authorize(shop, CIMD_CLIENT, MCP, "ployz");
+      expect(fetchedDocuments).toEqual([CIMD_CLIENT]);
+      const decided = yield* shop.provided(connectAgent(new Headers({ cookie: shop.cookie }), {
+        organizationId: ORGANIZATION, accept: true, oauthQuery: toConnect.search.slice(1),
+      }));
+      const code = new URL(decided.url).searchParams.get("code") ?? expect.fail(`consent answered ${decided.url}`);
+      const issued = Schema.decodeUnknownSync(Issued)((yield* redeem(shop, { clientId: CIMD_CLIENT, code, verifier })).body);
+      const renewed = yield* refresh(shop, CIMD_CLIENT, issued.refresh_token ?? expect.fail("connect issued no refresh token"));
+      expect(renewed.status).toBe(200);
+    }).pipe(Effect.scoped), 30_000);
+}
 
 it.live("a metadata document on a private, link-local or loopback address is never fetched", () =>
   Effect.gen(function* () {

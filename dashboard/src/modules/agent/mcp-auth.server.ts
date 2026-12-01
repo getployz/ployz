@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { defineRequestState } from "@better-auth/core/context";
 import { mcp } from "@better-auth/mcp";
 import { getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
 import type { BetterAuthPlugin } from "better-auth";
@@ -105,7 +106,7 @@ const presented = async (adapter: Adapter, request: typeof TokenRequest.Type): P
 };
 
 const OFFLINE_ACCESS = "offline_access";
-const ScopedAuthorize = Schema.Struct({ client_id: Schema.String, scope: Schema.String });
+const ScopedAuthorize = Schema.Struct({ response_type: Schema.Literal("code"), client_id: Schema.String, scope: Schema.String });
 const ClientScopes = Schema.Struct({ scopes: Schema.NullOr(Schema.Array(Schema.String)) });
 
 /**
@@ -192,6 +193,15 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
+const fetchedThisRequest = defineRequestState(() => new Map<string, Promise<Response>>());
+const oncePerRequest = (fetch: typeof fetchClientMetadataResource): typeof fetchClientMetadataResource => async (input, init) => {
+  const fetched = await fetchedThisRequest.get();
+  const url = new Request(input, init).url;
+  const first = fetched.get(url) ?? Promise.resolve(fetch(input, init));
+  fetched.set(url, first);
+  return (await first).clone();
+};
+
 export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
@@ -211,7 +221,7 @@ export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataF
       },
       extensions: [{ claims: { accessToken: grantClaims(signedIn) } }],
     }),
-    cimd({ fetchClientMetadataResource: metadataFetch, metadataProfile: "mcp-2026-07-28" }),
+    cimd({ fetchClientMetadataResource: oncePerRequest(metadataFetch), metadataProfile: "mcp-2026-07-28" }),
     bindCredentialsToGrant(resource),
     askForRefresh,
   ];
