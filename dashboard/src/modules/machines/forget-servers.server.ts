@@ -141,6 +141,8 @@ export const forgetServersAsked = (organization: { id: string; slug: string }, {
     verb: "forget",
     name: organization.slug,
     preview: { servers: servers.map((server) => server.id).sort(), volumes: lost },
+    // It forgets the Cluster, cancelling its Deployments and enrollment tokens, even with no Server or Volume left to name.
+    alwaysAsks: true,
     effects: [
       ...servers.map((server) => ({ kind: "removes_server" as const, name: server.name, node: server.id, path: `servers/${server.id}` })),
       ...lost.map((name) => ({ kind: "deletes_volume" as const, name, node: name, path: `volumes/${name}` })),

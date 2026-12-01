@@ -382,7 +382,6 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
         services: Vec::new(),
         version: None,
         source: Some(source.path().to_owned()),
-        accept: Vec::new(),
         message: None,
         no_prune: false,
     };

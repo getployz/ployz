@@ -149,9 +149,17 @@ pub(crate) struct OrganizationRemoval {
 pub(crate) async fn remove_organization(
     credential: &Credential,
     id: &str,
+    approval: Option<&str>,
 ) -> Result<OrganizationRemoval, StoreCallError> {
     let path = format!("organizations/{id}");
-    cli_answer(credential, Method::DELETE, &path, &serde_json::json!({})).await
+    cli_answer(
+        credential,
+        Method::DELETE,
+        &path,
+        &serde_json::json!({}),
+        approval,
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -524,12 +524,10 @@ mod tests {
         let confirming = commands()
             .into_iter()
             .filter(|entry| {
-                entry.args.iter().any(|arg| {
-                    matches!(
-                        arg.name.as_str(),
-                        "--confirm" | "--yes" | "--accept-volume-loss"
-                    )
-                })
+                entry
+                    .args
+                    .iter()
+                    .any(|arg| matches!(arg.name.as_str(), "--confirm" | "--yes"))
             })
             .filter(|entry| entry.approval == Approval::Never)
             .map(|entry| entry.command)

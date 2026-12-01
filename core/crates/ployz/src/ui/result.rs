@@ -389,14 +389,9 @@ impl Gaps {
             // One that never joined goes by id: a rerun of its add can reuse the name.
             let forget = match observed.unarrived() {
                 true => crate::enrollment::output::forget_unarrived(id),
-                false => shell_words::join([
-                    "ployz",
-                    "server",
-                    "forget",
-                    observed.machine.name.as_str(),
-                    "--confirm",
-                    "dead",
-                ]),
+                false => {
+                    shell_words::join(["ployz", "server", "forget", observed.machine.name.as_str()])
+                }
             };
             self.down.insert(id, forget);
         }
@@ -984,7 +979,7 @@ mod tests {
 
         assert_eq!(
             gaps.silence(&down.machine.id, ROWS_MISSING),
-            "q3 is down. If it's gone: ployz server forget q3 --confirm dead"
+            "q3 is down. If it's gone: ployz server forget q3"
         );
         assert_eq!(
             gaps.silence(&silent.machine.id, ROWS_MISSING),
@@ -996,13 +991,13 @@ mod tests {
         };
         assert_eq!(
             gaps.warning(&failed, ROWS_MISSING).0,
-            "q3 is down. If it's gone: ployz server forget q3 --confirm dead",
+            "q3 is down. If it's gone: ployz server forget q3",
             "a read that counts a down Server as failed, as metrics does, says it's down too"
         );
         assert_eq!(
             gaps.silence(&joining.machine.id, ROWS_MISSING),
             format!(
-                "q5 is down. If it's gone: ployz server forget {} --confirm dead",
+                "q5 is down. If it's gone: ployz server forget {}",
                 joining.machine.id
             )
         );

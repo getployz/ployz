@@ -45,11 +45,9 @@ pub(super) fn command(command: Command) -> Command {
         "Sign without asking, as deploy --yes does, and delete the data of any Volume this \
          deploy deletes",
     ))
-    .arg(crate::cli::volume_acceptance().hide(true))
     .arg(crate::cli::reviewed_version().hide(true))
     .arg(crate::cli::approve())
     .arg(crate::cli::no_wait())
-    .arg(crate::cli::approval())
 }
 
 #[derive(Serialize)]
@@ -102,7 +100,6 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
             services: Vec::new(),
             version: matches.get_one::<String>("expect-version").cloned(),
             source: Some(directory),
-            accept: super::shared::accepted::accepted(matches)?,
             message: None,
             no_prune: matches.get_flag("no-prune"),
         },

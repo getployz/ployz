@@ -336,7 +336,7 @@ async fn server_clean_removes_only_a_namespace_no_environment_owns() {
         listed["next"],
         format!(
             "ployz --connect tcp://{address} --json --why '<REASON>' server clean \
-             --namespace left-over --confirm left-over"
+             --namespace left-over"
         )
     );
     assert_eq!(listed["omitted"], serde_json::json!([]), "{listed}");
@@ -362,32 +362,11 @@ async fn server_clean_removes_only_a_namespace_no_environment_owns() {
         "{unconfirmed}"
     );
     assert_eq!(
-        unconfirmed["error"]["details"]["namespace"], "left-over",
+        unconfirmed["error"]["details"]["asked"], "Remove Namespace left-over?",
         "{unconfirmed}"
     );
-    let (code, _) = ployz(
-        Some(&db),
-        &address,
-        &[
-            "server",
-            "clean",
-            "--namespace",
-            "left-over",
-            "--confirm",
-            "left",
-        ],
-    )
-    .await;
-    assert_eq!(code, 2);
 
-    let confirmed = [
-        "server",
-        "clean",
-        "--namespace",
-        "left-over",
-        "--confirm",
-        "left-over",
-    ];
+    let confirmed = ["server", "clean", "--namespace", "left-over", "--yes"];
     let (code, cleaned) = ployz(Some(&db), &address, &confirmed).await;
     assert_eq!(code, 0, "{cleaned}");
     assert_eq!(cleaned["namespace"], "left-over", "{cleaned}");
@@ -548,33 +527,17 @@ async fn publish_reviews_volume_loss_the_servers_hold_and_publishes_once_accepte
             "<REASON>",
             "deploy",
             "--skip-deploy",
-            "--accept-volume-loss",
-            "data",
-            "--expect-version",
-            version
+            "--yes"
         ],
         "{refused}"
     );
 
-    let (code, wrong) = cli(&[
-        "deploy",
-        "--skip-deploy",
-        "--expect-version",
-        version,
-        "--accept-volume-loss",
-        "cache",
-    ])
-    .await;
-    assert_ne!(code, 0, "{wrong}");
-    assert_eq!(wrong["error"]["code"], "invalid_argument", "{wrong}");
-
     let (code, published) = cli(&[
         "deploy",
         "--skip-deploy",
+        "--yes",
         "--expect-version",
         version,
-        "--accept-volume-loss",
-        "data",
     ])
     .await;
     assert_eq!(code, 0, "{published}");

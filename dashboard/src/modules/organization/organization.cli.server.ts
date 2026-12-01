@@ -37,9 +37,9 @@ export const organizationCliRoutes = {
       }
       return { organization: yield* createOrganizationForSession(caller.userId, caller.credential.id, input) };
     }),
-  "DELETE organizations/:id": ({ caller, id }) =>
+  "DELETE organizations/:id": ({ caller, request, id }) =>
     Effect.gen(function* () {
-      const removal = yield* removeOrganization(caller, decodeURIComponent(id ?? ""), { gate: gated(caller) });
+      const removal = yield* removeOrganization(caller, decodeURIComponent(id ?? ""), { gate: gated(caller, request) });
       return removal.ok ? removal.value : cliRefusalResponse(removal.refusal);
     }),
 } satisfies CliRoutes;

@@ -14,6 +14,7 @@ use super::{ArgKind, PublishError, PublishedCommand, Render, Setup, UNKNOWN_COMM
 use crate::cli::{Rerun, leaf_matches};
 use crate::cloud;
 use crate::cloud::account::StoreCallError;
+use crate::cloud::http::Carried;
 use crate::failure::Failure;
 use crate::ui;
 
@@ -39,43 +40,40 @@ pub(crate) fn run(
         .map_err(Failure::from)?
         .ok_or_else(|| Failure::from(crate::cloud::login::LoginError::SignedOut))?;
     setup.acts_with(&credential).map_err(Failure::command)?;
-    if command.asks() {
-        let again = retry(root, setup);
-        crate::yes::ask(
-            leaf,
-            &[again.line()],
-            &format!("{}?", command.about.trim_end_matches('.')),
-            "Nothing changed.",
-            again,
-        )?;
-    }
     let key = uuid::Uuid::new_v4().to_string();
-    let ran = runtime
-        .block_on(run_on(
-            &credential,
-            &command.name,
-            Value::Object(input),
-            &key,
-        ))
-        .0
-        .map_err(|error| refused(error, command, setup))?;
+    let input = Value::Object(input);
+    let ran = crate::yes::answered(leaf, &retry(root, setup), |approval| {
+        runtime
+            .block_on(run_on(
+                &credential,
+                &command.name,
+                input.clone(),
+                Carried {
+                    key: Some(&key),
+                    approval,
+                },
+            ))
+            .0
+    })
+    .map_err(|failure| refused(failure, command, setup))?;
     print(command, ran.output, ran.message)
 }
 
-/// Post `input` to Cloud's run route for the entry named `name`, under `key` so a
-/// retry runs it once. The second half is the manifest revision the reply named.
+/// Post `input` to Cloud's run route for the entry named `name`, with what it
+/// `carried`: a key, so a retry runs it once, and a person's yes once Cloud asked. The
+/// second half is the manifest revision the reply named.
 pub(crate) async fn run_on(
     credential: &cloud::account::Credential,
     name: &str,
     input: Value,
-    key: &str,
+    carried: Carried<'_>,
 ) -> (Result<Ran, StoreCallError>, Option<String>) {
     cloud::account::keyed_reply(
         credential,
         Method::POST,
         &format!("run/{name}"),
         &serde_json::json!({ "input": input }),
-        Some(key),
+        carried,
     )
     .await
 }
