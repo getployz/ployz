@@ -43,7 +43,7 @@ One entry of a Service's `replicas` list: a count of replicas on the Servers in 
 _Avoid_: placement rule, constraint, selector
 
 **Placement Preference**:
-A Service's soft `prefer` and `avoid` choice of Servers, by name, label or the Services they run, within the Servers its replicas may run on. New replicas go to preferred Servers first and skip avoided ones while another can take them; it never holds a replica back or moves a running one, and Servers neither read nor sign it.
+A Service's soft `prefer` and `avoid` choice of Servers, by name, label or the Services they run, within the Servers its replicas may run on. New replicas go to preferred Servers first and skip avoided ones while another can take them; a new Volume is anchored the same way. It never holds a replica back, restarts a running one where it runs, or moves one off a Server only because that Server is now avoided, and Servers neither read nor sign it.
 _Avoid_: placement rule, affinity, anti-affinity, constraint
 
 **Machine Role**:

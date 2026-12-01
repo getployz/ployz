@@ -93,10 +93,12 @@ replica of another service in the environment, by the name its replicas run unde
 go to preferred servers first, so a service with no more replicas than preferred servers runs only
 on them, and the rest spread over the other servers as usual. An avoided server gets no new
 replica while another server can take one; when none can, the replicas go there anyway, so
-`placement` never holds a deploy back. Replicas already running stay where they are when you change
-`placement`; only new and replaced replicas follow it. `services` sees where that service runs
-now, plus where this deploy has placed it if it deploys first, and a drain moves a replica by the
-same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
+`placement` never holds a deploy back. A new volume is created on the server its service would
+rather run on. Changing `placement` never restarts a replica where it runs, and never moves one off
+a server just because that server is now avoided. Replicas that had to share a server because the
+others were avoided spread out again on the next deploy. `services` sees where that service has a
+running replica now, plus where this deploy has placed it if it deploys first, and a drain moves a
+replica by the same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
 row, not in `labels`. `ployz deploy --plan` shows each service's rules on one line, as in
 `web: prefers db-1 · avoids postsell-mysql, spot=true`. `ployz unset web.placement` drops them.
 
