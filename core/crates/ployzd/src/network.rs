@@ -17,6 +17,7 @@ use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
 mod docker_firewall;
+mod endpoint_memory;
 mod endpoints;
 mod firewall;
 mod linux;

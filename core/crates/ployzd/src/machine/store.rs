@@ -457,7 +457,7 @@ impl LocalMachineStore {
                 _ => EnrollPlan::Conflict(self.record.now()),
             });
         }
-        let enrollment = request.clone();
+        let enrollment = without_peers(request.clone());
         let EnrollRequest {
             role,
             wireguard_mtu,
@@ -1009,13 +1009,12 @@ impl LocalMachineStore {
         })
     }
 
-    pub fn persist_selected_endpoint(
+    pub fn persist_selected_endpoints(
         &mut self,
-        machine_id: MachineId,
-        endpoint: SelectedEndpoint,
+        selections: impl IntoIterator<Item = (MachineId, SelectedEndpoint)>,
     ) -> Result<(), StoreError> {
-        self.commit(|record| {
-            record.selected_endpoints.insert(machine_id, endpoint);
+        self.commit_if_changed(|record| {
+            record.selected_endpoints.extend(selections);
             Ok(())
         })
     }
@@ -1808,17 +1807,18 @@ fn not_first_key(
 /// The keys a joiner trusts from the trust its admitting Machine sealed, and the ones it
 /// holds removed. A sealed list that trusts a key it also removed, or lists one key twice
 /// under two kinds, is refused whole.
-/// Whether `request` asks for the enrollment `enrolled` took. The peers an admitting
-/// Machine lists change as Members come and go, so they are no part of it.
+/// Whether `request` asks for the enrollment `enrolled` took.
 fn same_enrollment(enrolled: &EnrollRequest, request: &EnrollRequest) -> bool {
-    let without_peers = |request: &EnrollRequest| {
-        let mut request = request.clone();
-        if let EnrollAs::Member { registration, .. } = &mut request.role {
-            registration.visible_peers.clear();
-        }
-        request
-    };
-    without_peers(enrolled) == without_peers(request)
+    without_peers(enrolled.clone()) == without_peers(request.clone())
+}
+
+/// `request` as the record keeps it: without the peers an admitting Machine listed, which
+/// change as Members come and go and which nothing reads back.
+pub(super) fn without_peers(mut request: EnrollRequest) -> EnrollRequest {
+    if let EnrollAs::Member { registration, .. } = &mut request.role {
+        registration.visible_peers.clear();
+    }
+    request
 }
 
 /// The Members of `offered` a joiner peers with beside its approval's `bootstrap`: each

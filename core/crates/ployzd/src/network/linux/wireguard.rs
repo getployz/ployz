@@ -25,6 +25,7 @@ use crate::network::{
     ChoiceRefused, EndpointChoice, MeshPeer, NetworkError, WIREGUARD_INTERFACE_NAME,
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
     checked_command, choose_endpoint,
+    endpoint_memory::EndpointMemory,
     path::{MIN_MTU, PathReport, ProbedPeer},
     peers_for, port_held_elsewhere,
 };
@@ -346,18 +347,18 @@ pub(super) fn wireguard_peer(config: &MeshPeer, endpoint: Option<SelectedEndpoin
     peer
 }
 
-async fn persist_selection(local: &RecordOwner, machine_id: MachineId, endpoint: SelectedEndpoint) {
-    let result = local
-        .mutate(move |store| store.persist_selected_endpoint(machine_id, endpoint))
-        .await
-        .map_err(io::Error::other)
-        .and_then(|persisted| persisted.map_err(io::Error::other));
-    if let Err(error) = result {
-        eprintln!(
-            "failed to persist observer-local Selected Endpoint: {error}",
-            error = ployz_core::error_chain::inline(&error),
-        );
-    }
+pub(super) fn kept_selections(
+    peers: &[MeshPeer],
+    persisted: &BTreeMap<MachineId, SelectedEndpoint>,
+    untried: &[(MachineId, SelectedEndpoint)],
+) -> Vec<(MachineId, SelectedEndpoint)> {
+    peers
+        .iter()
+        .filter_map(|peer| Some((peer.machine_id, peer.selected()?)))
+        .filter(|selection| {
+            persisted.get(&selection.0) != Some(&selection.1) && !untried.contains(selection)
+        })
+        .collect()
 }
 
 /// Route `route` over WireGuard. `mtu` caps the packets sent on it below the device MTU;
@@ -520,13 +521,14 @@ impl NetworkPlane {
         machines: &watch::Receiver<MachinesSnapshot>,
         previous: &mut MachinesSnapshot,
         local: &RecordOwner,
+        memory: &EndpointMemory,
     ) -> io::Result<()> {
         let snapshot = machines.borrow().clone();
         if let Some(snapshot) = snapshot
             && previous.as_ref() != Some(&snapshot)
         {
             let settled = self
-                .rebuild(replicated, &snapshot, local)
+                .rebuild(replicated, &snapshot, local, memory)
                 .await
                 .map_err(io::Error::other)?;
             // An unsettled rebuild may have added peers, so no snapshot counts as applied:
@@ -543,6 +545,7 @@ impl NetworkPlane {
         replicated: &ReplicatedStore,
         snapshot: &ReplicatedObservations<Machine, MachineId>,
         local: &RecordOwner,
+        memory: &EndpointMemory,
     ) -> Result<bool, NetworkError> {
         let held_another_machine = match replicated.held_another_machine(&self.machine.id).await {
             Ok(held) => held,
@@ -601,16 +604,12 @@ impl NetworkPlane {
         let now = SystemTime::now();
         let mut previous = std::mem::take(&mut self.endpoint_peers);
         seed_retained_selections(&planned, &mut previous, &host.peers, now);
-        let (planned, _) = attach_peer_selections(planned, previous, selected, now);
+        let (planned, untried) = attach_peer_selections(planned, previous, selected, now);
         let settled = self.apply_peers(&planned, &set, &record)?;
         self.endpoint_peers = planned;
         // Only an installed selection is worth remembering across a restart.
-        for peer in &self.endpoint_peers {
-            if let Some(endpoint) = peer.selected()
-                && selected.get(&peer.machine_id).copied() != Some(endpoint)
-            {
-                persist_selection(local, peer.machine_id, endpoint).await;
-            }
+        for (peer, endpoint) in kept_selections(&self.endpoint_peers, selected, &untried) {
+            memory.remember(peer, endpoint);
         }
         Ok(settled)
     }
@@ -716,7 +715,7 @@ impl NetworkPlane {
         Ok(changes.settled)
     }
 
-    pub(super) async fn poll_endpoints(&mut self, local: &RecordOwner) {
+    pub(super) fn poll_endpoints(&mut self, memory: &EndpointMemory) {
         let host = match self.wireguard.read_interface_data() {
             Ok(host) => host,
             Err(error) => {
@@ -749,11 +748,11 @@ impl NetworkPlane {
                 );
                 continue;
             }
-            persist_selection(local, peer.machine_id, endpoint).await;
+            memory.remember(peer.machine_id, endpoint);
         }
     }
 
-    pub(super) async fn apply_choice(&mut self, choice: EndpointChoice, local: &RecordOwner) {
+    pub(super) async fn apply_choice(&mut self, choice: EndpointChoice, memory: &EndpointMemory) {
         let EndpointChoice {
             peer,
             endpoint,
@@ -774,7 +773,7 @@ impl NetworkPlane {
                 Err(refused) => Err(refused),
             };
         if outcome.is_ok() {
-            persist_selection(local, peer, endpoint).await;
+            memory.commit(peer, endpoint).await;
         }
         let _ = applied.send(outcome);
     }

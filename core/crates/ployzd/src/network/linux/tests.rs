@@ -299,6 +299,187 @@ fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
     }
 }
 
+struct RecordWrites(std::os::fd::OwnedFd);
+
+impl RecordWrites {
+    fn watch(data_dir: &std::path::Path) -> Self {
+        use rustix::fs::inotify;
+        let fd =
+            inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+        inotify::add_watch(&fd, data_dir, inotify::WatchFlags::MOVED_TO).unwrap();
+        Self(fd)
+    }
+
+    fn take(&self) -> usize {
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = rustix::fs::inotify::Reader::new(&self.0, &mut buf);
+        let mut writes = 0;
+        loop {
+            match events.next() {
+                Ok(event) => {
+                    writes += usize::from(
+                        event
+                            .file_name()
+                            .is_some_and(|name| name.to_bytes() == b"machine.json"),
+                    );
+                }
+                Err(rustix::io::Errno::AGAIN) => return writes,
+                Err(error) => panic!("reading record writes: {error}"),
+            }
+        }
+    }
+}
+
+struct Memory {
+    _dir: tempfile::TempDir,
+    data_dir: std::path::PathBuf,
+    local: crate::machine::RecordOwner,
+    memory: crate::network::endpoint_memory::EndpointMemory,
+    writes: RecordWrites,
+}
+
+impl Memory {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_owned();
+        let local = crate::machine::RecordOwner::spawn(
+            crate::machine::LocalMachineStore::open(&data_dir).unwrap(),
+        )
+        .unwrap();
+        Self {
+            memory: crate::network::endpoint_memory::EndpointMemory::new(local.clone()),
+            writes: RecordWrites::watch(&data_dir),
+            _dir: dir,
+            data_dir,
+            local,
+        }
+    }
+
+    async fn settled_writes(&self) -> usize {
+        self.local.mutate(|_| ()).await.unwrap();
+        self.writes.take()
+    }
+
+    fn on_disk(&self, peer: MachineId) -> Option<SelectedEndpoint> {
+        let stored: crate::machine::LocalMachineRecord =
+            serde_json::from_slice(&std::fs::read(self.data_dir.join("machine.json")).unwrap())
+                .unwrap();
+        stored.selected_endpoints.get(&peer).copied()
+    }
+
+    fn stall(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (wrote, written) = std::sync::mpsc::channel::<()>();
+        let elsewhere = (MachineId::random(), endpoint_at(1));
+        drop(
+            self.local
+                .enqueue(move |store| {
+                    store.persist_selected_endpoints([elsewhere]).unwrap();
+                    wrote.send(()).unwrap();
+                    let _ = released.recv();
+                })
+                .unwrap(),
+        );
+        written.recv().unwrap();
+        release
+    }
+}
+
+fn endpoint_at(seed: u8) -> SelectedEndpoint {
+    SelectedEndpoint(SocketAddr::from(([198, 51, 100, seed], WIREGUARD_PORT)))
+}
+
+#[tokio::test]
+async fn a_rebuild_adding_new_peers_writes_the_record_zero_times() {
+    let memory = Memory::new();
+    let observer = machine(100, WireGuardPublicKey([100; 32]));
+    let joined = (1..=20)
+        .map(|seed| machine(seed, WireGuardPublicKey([seed; 32])))
+        .collect::<Vec<_>>();
+    let persisted = memory.local.record().selected_endpoints.clone();
+    let (peers, untried) = attach_peer_selections(
+        peers_for(&observer.id, &joined),
+        Vec::new(),
+        &persisted,
+        SystemTime::UNIX_EPOCH,
+    );
+    assert!(peers.iter().all(|peer| peer.selected().is_some()));
+
+    for (peer, endpoint) in kept_selections(&peers, &persisted, &untried) {
+        memory.memory.remember(peer, endpoint);
+    }
+
+    assert_eq!(memory.settled_writes().await, 0);
+}
+
+#[tokio::test]
+async fn a_rotation_writes_once() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+
+    memory.memory.remember(peer, endpoint_at(2));
+
+    assert_eq!(memory.settled_writes().await, 1);
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+}
+
+#[tokio::test]
+async fn rapid_picks_during_a_write_end_in_one_more_write_carrying_the_last() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    let release = memory.stall();
+    assert_eq!(memory.writes.take(), 1);
+
+    for seed in 2..12 {
+        memory.memory.remember(peer, endpoint_at(seed));
+    }
+    drop(release);
+
+    assert_eq!(memory.settled_writes().await, 1);
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(11)));
+}
+
+#[tokio::test]
+async fn an_unchanged_pick_writes_nothing() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    memory.memory.commit(peer, endpoint_at(2)).await;
+    memory.writes.take();
+
+    memory.memory.remember(peer, endpoint_at(2));
+
+    assert_eq!(memory.settled_writes().await, 0);
+}
+
+#[tokio::test]
+async fn an_operator_choice_is_on_disk_once_commit_returns() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    let release = memory.stall();
+
+    tokio::join!(memory.memory.commit(peer, endpoint_at(2)), async {
+        drop(release)
+    });
+
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
+}
+
+#[tokio::test]
+async fn a_stalled_record_owner_holds_up_no_pick() {
+    let memory = Memory::new();
+    let peer = MachineId::random();
+    let release = memory.stall();
+
+    for seed in 2..12 {
+        memory.memory.remember(peer, endpoint_at(seed));
+    }
+    assert_eq!(memory.on_disk(peer), None);
+
+    drop(release);
+    memory.settled_writes().await;
+    assert_eq!(memory.on_disk(peer), Some(endpoint_at(11)));
+}
+
 #[test]
 fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
     let now = SystemTime::UNIX_EPOCH;

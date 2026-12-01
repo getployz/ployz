@@ -979,14 +979,39 @@ mod tests {
 
         let prepared = store.prepare_reset().unwrap();
         store
-            .persist_selected_endpoint(
+            .persist_selected_endpoints([(
                 MachineId::random(),
                 SelectedEndpoint(std::net::SocketAddr::from(([192, 0, 2, 4], 51820))),
-            )
+            )])
             .unwrap();
         prepared.commit(&mut store).unwrap();
         assert_eq!(store.record().phase(), LocalMachinePhase::Resetting);
         drop(store);
+        fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn a_commit_recreates_a_missing_record_file() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "ployzd-commit-recreates-record-{}",
+            ployz_core::MachineId::random()
+        ));
+        let mut store = LocalMachineStore::open(&data_dir).unwrap();
+        let id = store.record().id();
+        let label = ManagementClientLabel::parse("cloud").unwrap();
+        let pending = ClientKey::from_bytes([5; 32]);
+        store
+            .stage_management_client(label.clone(), pending)
+            .unwrap();
+
+        fs::remove_file(data_dir.join(store::STATE_FILE_NAME)).unwrap();
+        store.stage_management_client(label, pending).unwrap();
+        drop(store);
+
+        assert_eq!(
+            LocalMachineStore::open(&data_dir).unwrap().record().id(),
+            id
+        );
         fs::remove_dir_all(data_dir).unwrap();
     }
 }
