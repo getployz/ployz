@@ -1455,6 +1455,14 @@ impl LocalMachineStore {
                         .iter()
                         .find(|trusted| trusted.id == member.id)
                         .map(|trusted| trusted.public_key)
+                        .or_else(|| {
+                            record
+                                .body
+                                .bootstrap()
+                                .iter()
+                                .find(|peer| peer.id == member.id)
+                                .map(|peer| peer.public_key)
+                        })
                 });
                 let member = RemovedMember {
                     id: member.id,

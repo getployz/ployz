@@ -65,6 +65,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: a Member that predates it ignores the joiner's claim and replays only the approval's bootstrap, so the joiner peers with that bootstrap as before",
     ),
     (
+        "ployz.machine.join.roster.v1",
+        "falls back: a Member that predates it ignores the joiner's claim and names every Member in the approval, so the joiner pins them as before",
+    ),
+    (
         "ployz.machine.join.confirm.v1",
         "gated: the join driver sends it only with restrictions the admitting Server sealed for a joiner that claims join-trust.v1, which is installed with it; without them it refuses and names the admitting Server to upgrade",
     ),

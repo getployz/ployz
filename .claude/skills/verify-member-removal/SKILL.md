@@ -5,7 +5,7 @@ description: Model-check how each Member records a removed Server and keeps it o
 
 # Verify member removal
 
-The model in `core/crates/ployz-verify/src/member_removal.rs` explores a Server S removed from three Members. Each Member has its own Corrosion replica of S's row and its own record, which survives a crash. M1 admits joins; M3 joined before S's row reached it. Forget, gossip, each Member's observation (read, `record_removed`, filter, pin commit), a Register resent to M1 (its check, then its write), and a crash interleave freely, so gossip can land between the Register's check and its write. The model is a hand copy of the code; each `Action` names the function it copies.
+The model in `core/crates/ployz-verify/src/member_removal.rs` explores a Server S removed from three Members. Each Member has its own Corrosion replica of S's row and its own record, which survives a crash. M1 admits joins; M3 joined before S's row reached it, pinning S or holding it only as a learned bootstrap peer. Forget, gossip, each Member's observation (read, `record_removed`, filter, pin commit), a Register resent to M1 (its check, then its write), and a crash interleave freely, so gossip can land between the Register's check and its write. The model is a hand copy of the code; each `Action` names the function it copies.
 
 The properties:
 
@@ -20,10 +20,10 @@ The properties:
 cd core && cargo nextest run -p ployz-verify -E 'test(member_removal)' --no-capture
 ```
 
-About two seconds. Green is six passing tests:
+About two seconds. Green is seven passing tests:
 
 - `a_removed_server_stays_out_on_every_member_that_recorded_it` checks every property and every `sometimes` on the code as it ships. A `sometimes` never reached fails it: the model lost that path, so a property passing beside it proves nothing.
-- The other five each apply one `Mutation` and expect a property to fail, printing the path: the removed check dropped from filter and pin, the check made outside the pin commit, a Register that clears the denial, a Register write that inserts over a row its replica deleted after the check, and removal recorded from absence. One going green means the guard no longer earns its keep, or the model lost the path that shows it.
+- The other six each apply one `Mutation` and expect a property to fail, printing the path: the removed check dropped from filter and pin, the check made outside the pin commit, a Register that clears the denial, a Register write that inserts over a row its replica deleted after the check, removal recorded from absence, and a joiner's learned bootstrap peer left out of the deletion check. One going green means the guard no longer earns its keep, or the model lost the path that shows it.
 
 ## Read a counterexample
 

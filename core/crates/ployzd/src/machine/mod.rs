@@ -427,14 +427,16 @@ impl LocalMachineRecord {
         })
     }
 
-    /// Trusted Members whose ID `listed` lacks: the only ones whose row the store may show
-    /// deleted. A missing row alone removes nobody.
+    /// Trusted Members and kept bootstrap peers whose ID `listed` lacks: the only ones whose
+    /// row the store may show deleted. A missing row alone removes nobody.
     pub(crate) fn unlisted_members(&self, listed: &BTreeSet<MachineId>) -> Vec<MachineId> {
-        self.trusted_machines
+        let held: BTreeSet<MachineId> = self
+            .trusted_machines
             .iter()
-            .filter(|member| !listed.contains(&member.id))
             .map(|member| member.id)
-            .collect()
+            .chain(self.body.bootstrap().iter().map(|peer| peer.id))
+            .collect();
+        held.into_iter().filter(|id| !listed.contains(id)).collect()
     }
 
     /// Whether an installed WireGuard peer no accepted row names may stay. `answered` holds

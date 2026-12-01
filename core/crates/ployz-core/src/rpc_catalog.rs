@@ -144,6 +144,9 @@ macro_rules! rpc_catalog {
                 /// its approval's, so it replays an Enroll whose answer lists others. An admitting
                 /// Machine answers a resent Register for it with the Members it sees then.
                 JOIN_PEERS_CAPABILITY: ("ployz.machine.join.peers.v1", Always),
+                /// A joiner that claims it pins the Members its admitting Machine seals in its
+                /// capsule, so that Machine's approval names only itself.
+                JOIN_ROSTER_CAPABILITY: ("ployz.machine.join.roster.v1", Always),
                 /// `SetVolumeCopy` honours `gen`, takes the `floor` want and refuses `stale`.
                 VOLUME_FLOOR_CAPABILITY: ("ployz.volume.copy.floor.v1", Container),
                 /// `SetVolumeSize` takes `allow_shrink` and lowers a bound down to its floor.

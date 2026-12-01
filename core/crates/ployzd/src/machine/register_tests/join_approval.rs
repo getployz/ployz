@@ -1628,9 +1628,10 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
 
 fn learning(request: ployz_core::RegisterRequest) -> ployz_core::RegisterRequest {
     let mut learning = request;
-    learning
-        .capabilities
-        .push(ployz_core::JOIN_PEERS_CAPABILITY.to_owned());
+    learning.capabilities.extend([
+        ployz_core::JOIN_PEERS_CAPABILITY.to_owned(),
+        ployz_core::JOIN_ROSTER_CAPABILITY.to_owned(),
+    ]);
     learning
 }
 
@@ -1744,10 +1745,13 @@ async fn a_join_approval_stays_one_size_however_many_members_joined() {
     );
     assert_eq!(later.bootstrap, alone.bootstrap);
 
-    let older = ployz_core::RegisterRequest {
+    let mut older = ployz_core::RegisterRequest {
         assigned_subnet: Some("10.210.11.0/24".parse().unwrap()),
         ..request("older", WireGuardPublicKey([11; 32]))
     };
+    older
+        .capabilities
+        .push(ployz_core::JOIN_PEERS_CAPABILITY.to_owned());
     let mut listed: Vec<_> = draft_of(&entry, &older)
         .await
         .bootstrap
@@ -1904,6 +1908,81 @@ async fn a_member_forgotten_before_a_joiners_first_read_leaves_its_peers() {
     )));
     joiner.replicated().unwrap().machines().await.unwrap();
     assert!(joiner.record().removes_member(gone.machine_id, None));
+    assert_eq!(
+        sorted_ids(&joiner.record().bootstrap()),
+        sorted_ids([&founder])
+    );
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn an_entry_missing_its_own_row_still_names_the_members_it_accepts() {
+    let (entry, raw, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let other = request_on("other", 2);
+    publish_under(&entry, &other, &signer).await;
+    raw.receive_forget(&founder.id).await.unwrap();
+
+    let body = draft_of(&entry, &request_on("later", 10)).await;
+    assert_eq!(
+        body.bootstrap
+            .iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>(),
+        vec![other.machine_id]
+    );
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_learned_peer_forgotten_before_a_joiners_first_read_leaves_its_peers() {
+    let (entry, raw, founder, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut store = LocalMachineStore::open(join_dir.path()).unwrap();
+    let mut registration = admit_learning(&entry, &store, &signer).await;
+    let later = request_on("later", 3);
+    publish_under(&entry, &later, &signer).await;
+    let row = entry
+        .replicated()
+        .unwrap()
+        .machine(later.machine_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    registration.visible_peers.push(row.clone());
+    enroll_under(&mut store, registration, &signer);
+    assert!(!store.record().trusts_member(&row));
+    assert!(
+        store
+            .record()
+            .bootstrap()
+            .iter()
+            .any(|peer| peer.id == later.machine_id)
+    );
+    entry
+        .forget(ployz_core::ForgetRequest {
+            machine_id: later.machine_id,
+        })
+        .await
+        .unwrap();
+
+    let joiner = LocalMachine::new(RecordOwner::spawn(store).unwrap()).with_cluster(Some((
+        raw.clone(),
+        crate::corrosion::AdminClient::new("/no/such/ployz-admin.sock"),
+    )));
+    joiner.replicated().unwrap().machines().await.unwrap();
+    assert!(
+        joiner
+            .record()
+            .removes_member(later.machine_id, Some(later.public_key))
+    );
     assert_eq!(
         sorted_ids(&joiner.record().bootstrap()),
         sorted_ids([&founder])

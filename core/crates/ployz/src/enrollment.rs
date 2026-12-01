@@ -43,6 +43,7 @@ pub fn claims(joiner: &ployz_core::MachineRuntime) -> Vec<&'static str> {
         ployz_core::FORGET_VERSIONS_CAPABILITY,
         ployz_core::JOIN_TRUST_CAPABILITY,
         ployz_core::JOIN_PEERS_CAPABILITY,
+        ployz_core::JOIN_ROSTER_CAPABILITY,
     ] {
         if joiner.claim(capability) == ployz_core::Claim::Advertises {
             claimed.push(capability);

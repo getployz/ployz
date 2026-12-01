@@ -83,7 +83,7 @@ impl LocalMachine {
                         snapshot.network,
                         &snapshot.machines,
                         request.first_key,
-                        claims(&request, ployz_core::JOIN_PEERS_CAPABILITY),
+                        claims(&request, ployz_core::JOIN_ROSTER_CAPABILITY),
                     )?;
                 }
                 return self

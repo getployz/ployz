@@ -5,7 +5,8 @@
 //! (`machine.json`): whether it pins S (`trusted_machines`) and whether it holds S removed
 //! (`removed_members`). The record survives a crash; an observation in flight does not.
 //! M1 admits joins, M2 is any other Member, and M3 joined before S's row reached it, so
-//! it trusts S from its join while its replica holds no row.
+//! it holds S from its join while its replica holds no row: pinned, or only as a bootstrap
+//! peer it learned from a relayed row.
 //!
 //! The actors, each step one `RecordOwner::mutate` or one store read of the code it copies:
 //!
@@ -105,6 +106,8 @@ struct Member {
     replica: Row,
     /// `trusted_machines` holds S.
     pins: bool,
+    /// Its Joining bootstrap holds S as a peer it learned without pinning.
+    lists: bool,
     /// `removed_members` holds S.
     removed: bool,
     observing: Option<Observing>,
@@ -191,6 +194,9 @@ enum Mutation {
     /// `record_removed` records each trusted Member missing from the snapshot, without
     /// asking `removed_machines`.
     RemovalFromAbsence,
+    /// `record_removed` asks only about pinned Members, not the bootstrap peers a joiner
+    /// learned without pinning.
+    BootstrapUnasked,
     /// The Register's write trusts its earlier check and inserts over a row its replica
     /// deleted since, as `registration_upsert` did before it asked `machines__crsql_pks`.
     RegisterWritesOverDeleted,
@@ -226,6 +232,7 @@ impl Model for MemberRemoval {
         let member = |replica| Member {
             replica,
             pins: true,
+            lists: false,
             removed: false,
             observing: None,
             saw_deleted: false,
@@ -235,23 +242,27 @@ impl Model for MemberRemoval {
             forgot: false,
             kept_unlisted: false,
         };
-        vec![State {
-            members: [
-                member(Row::Present(1)),
-                member(Row::Present(1)),
-                member(Row::Absent),
-            ],
-            forgets: 0,
-            registers: 0,
-            registering: false,
-            crashed: false,
-            forgotten: false,
-            delete_failed: false,
-            refused_on_denial: false,
-            refused_on_evidence: false,
-            refused_at_write: false,
-            accepted_in_flight: false,
-        }]
+        let learned = Member {
+            pins: false,
+            lists: true,
+            ..member(Row::Absent)
+        };
+        [member(Row::Absent), learned]
+            .into_iter()
+            .map(|joiner| State {
+                members: [member(Row::Present(1)), member(Row::Present(1)), joiner],
+                forgets: 0,
+                registers: 0,
+                registering: false,
+                crashed: false,
+                forgotten: false,
+                delete_failed: false,
+                refused_on_denial: false,
+                refused_on_evidence: false,
+                refused_at_write: false,
+                accepted_in_flight: false,
+            })
+            .collect()
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
@@ -315,7 +326,8 @@ impl Model for MemberRemoval {
                 let Some(Observing::Read { row }) = member.observing else {
                     return None;
                 };
-                let unlisted = member.pins && !matches!(row, Row::Present(_));
+                let held = member.pins || (member.lists && !self.has(Mutation::BootstrapUnasked));
+                let unlisted = held && !matches!(row, Row::Present(_));
                 let evidence = if self.has(Mutation::RemovalFromAbsence) {
                     unlisted
                 } else {
@@ -333,7 +345,7 @@ impl Model for MemberRemoval {
                 let Some(Observing::Recorded { row }) = member.observing else {
                     return None;
                 };
-                if row.deleted_evidence() && !member.removed && member.pins {
+                if row.deleted_evidence() && !member.removed && (member.pins || member.lists) {
                     member.filtered_unrecorded = true;
                 }
                 member.observing = if self.accepts(member, row) {
@@ -460,6 +472,13 @@ impl Model for MemberRemoval {
                 |_, state: &State| state.accepted_in_flight,
             ),
             Property::sometimes(
+                "a joiner that learned S without pinning it records S removed from deletion evidence",
+                |_, state: &State| {
+                    let joiner = state.member(2);
+                    joiner.lists && joiner.removed && !joiner.forgot
+                },
+            ),
+            Property::sometimes(
                 "a Member whose replica never held S's row observes and keeps trusting S",
                 |_, state: &State| state.member(2).kept_unlisted,
             ),
@@ -484,8 +503,8 @@ fn story(path: &[(State, Option<Action>)]) -> String {
         for (name, member) in NAMES.iter().zip(&state.members) {
             let _ = writeln!(
                 story,
-                "    {name}: row={:?} pins={} removed={} observing={:?}",
-                member.replica, member.pins, member.removed, member.observing,
+                "    {name}: row={:?} pins={} lists={} removed={} observing={:?}",
+                member.replica, member.pins, member.lists, member.removed, member.observing,
             );
         }
     }
@@ -587,6 +606,14 @@ mod tests {
             mutated(Mutation::RegisterWritesOverDeleted),
             DELETED_STAYS_DELETED,
         );
+    }
+
+    /// Asking only about pinned Members leaves a joiner that learned S without pinning it
+    /// filtering past the deletion evidence it read, so S stays among its peers.
+    #[test]
+    fn a_learned_bootstrap_peer_is_asked_about_too() {
+        let path = breaks(mutated(Mutation::BootstrapUnasked), EVIDENCE_RECORDED_FIRST);
+        assert!(last(&path).members[2].lists);
     }
 
     /// Recording removal from a missing row removes S on M3, which joined before S's row

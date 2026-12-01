@@ -427,11 +427,12 @@ impl LocalMachine {
             // Cloud relays the body a person signs, so it could add a Machine of its own that
             // the joiner would then trust as a peer. Seal only to a joiner whose starting
             // peers are this Machine's own.
-            let ours = body.bootstrap.iter().all(|allocation| {
-                peers.iter().any(|peer| {
-                    peer.id == allocation.id && peer.public_key == allocation.public_key
-                })
-            });
+            let ours = !body.bootstrap.is_empty()
+                && body.bootstrap.iter().all(|allocation| {
+                    peers.iter().any(|peer| {
+                        peer.id == allocation.id && peer.public_key == allocation.public_key
+                    })
+                });
             if !ours {
                 return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
                     field: MismatchField::BootstrapPeers,
@@ -451,7 +452,7 @@ impl LocalMachine {
                 request
                     .capabilities
                     .iter()
-                    .any(|claimed| claimed == ployz_core::JOIN_PEERS_CAPABILITY),
+                    .any(|claimed| claimed == ployz_core::JOIN_ROSTER_CAPABILITY),
             ),
             request.first_key,
             adding_cli_until,
@@ -474,7 +475,7 @@ impl LocalMachine {
         network: ipnet::Ipv4Net,
         peers: &[Machine],
         first_key: Option<FirstKeyHint>,
-        learns_peers: bool,
+        pins_roster: bool,
     ) -> Result<(), Error> {
         if !self.answered_with_another_key(stored, first_key) {
             return Ok(());
@@ -492,19 +493,18 @@ impl LocalMachine {
             joins,
             machine,
             network,
-            self.starting_peers(peers, learns_peers),
+            self.starting_peers(peers, pins_roster),
             first_key,
             None,
         )
     }
 
-    fn starting_peers(&self, peers: &[Machine], learns_peers: bool) -> Vec<join::JoinAllocation> {
+    fn starting_peers(&self, peers: &[Machine], pins_roster: bool) -> Vec<join::JoinAllocation> {
         let own = self.record().id();
-        peers
-            .iter()
-            .filter(|peer| !learns_peers || peer.id == own)
-            .map(Into::into)
-            .collect()
+        match peers.iter().find(|peer| peer.id == own) {
+            Some(own) if pins_roster => vec![own.into()],
+            _ => peers.iter().map(Into::into).collect(),
+        }
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
