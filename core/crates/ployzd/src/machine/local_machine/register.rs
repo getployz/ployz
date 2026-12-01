@@ -237,8 +237,8 @@ impl LocalMachine {
         // nothing and still answers.
         let machine = registration.assigned_machine.clone();
         let body = stored.approval.open().map_err(Error::JoinRefused)?;
-        let verified = match self.verify_join(&stored.approval, &body.machine, body.network) {
-            Ok(_) => true,
+        let verified_at = match self.verify_join(&stored.approval, &body.machine, body.network) {
+            Ok((_, at)) => Some(at),
             Err(refused) => {
                 let published = replicated
                     .machine(machine.id.as_str())
@@ -247,12 +247,14 @@ impl LocalMachine {
                 if !published {
                     return Err(refused);
                 }
-                false
+                None
             }
         };
-        self.approvals
-            .settle_join(machine.id, ployz_core::authority::Timestamp::now())?;
-        if verified {
+        self.approvals.settle_join(
+            machine.id,
+            verified_at.unwrap_or_else(ployz_core::authority::Timestamp::now),
+        )?;
+        if verified_at.is_some() {
             publication.register(machine.clone()).await?;
             if replicated.machine(machine.id.as_str()).await?.is_none() {
                 self.refuse_removed(machine.id, None).await?;

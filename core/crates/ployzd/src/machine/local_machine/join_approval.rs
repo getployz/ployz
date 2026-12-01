@@ -69,7 +69,8 @@ impl LocalMachine {
             local
                 .refuse_removed(body.machine.id, Some(body.machine.public_key))
                 .await?;
-            local.verify_join(&request.approval, &body.machine, body.network)?;
+            let (_, verified_at) =
+                local.verify_join(&request.approval, &body.machine, body.network)?;
             if let Some(stored) = local.approvals.join_result(body.machine.id)? {
                 let first_key = local
                     .approvals
@@ -81,7 +82,7 @@ impl LocalMachine {
             }
             local
                 .approvals
-                .approve_join(&body, &request.approval, Timestamp::now())?;
+                .approve_join(&body, &request.approval, verified_at)?;
             Ok(JoinApproved {})
         })
         .await
@@ -136,14 +137,10 @@ impl LocalMachine {
             return Ok(());
         };
         let body = fresh.open().map_err(Error::JoinRefused)?;
-        if self
-            .verify_join(&fresh, &body.machine, body.network)
-            .is_err()
-        {
+        let Ok((_, verified_at)) = self.verify_join(&fresh, &body.machine, body.network) else {
             return Ok(());
-        }
-        self.approvals
-            .release_join(machine, &fresh, Timestamp::now())
+        };
+        self.approvals.release_join(machine, &fresh, verified_at)
     }
 
     /// Refuse a join for a Member this Machine saw removed: in its own record, or by its
@@ -289,7 +286,7 @@ impl LocalMachine {
         approval: &Signed<JoinApproval>,
         machine: &join::JoinAllocation,
         network: ipnet::Ipv4Net,
-    ) -> Result<JoinApproval, Error> {
+    ) -> Result<(JoinApproval, Timestamp), Error> {
         let record = self.record();
         let cluster = crate::sealing_key::SealingKey::load(self.owner.data_dir())
             .map_err(Error::JoinRecord)?
@@ -331,8 +328,9 @@ impl LocalMachine {
                 .and_then(|draft| draft.approval),
         };
         if let Some(approval) = approval {
-            let body =
-                self.verify_join(&approval, &join::JoinAllocation::from(machine), network)?;
+            let body = self
+                .verify_join(&approval, &join::JoinAllocation::from(machine), network)?
+                .0;
             // Cloud relays the body a person signs, so it could add a Machine of its own that
             // the joiner would then trust as a peer. Seal only to a joiner whose starting
             // peers are this Machine's own.

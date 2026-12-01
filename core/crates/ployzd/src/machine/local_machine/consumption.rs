@@ -693,11 +693,11 @@ impl ConsumptionLog {
         &self,
         machine: MachineId,
         fresh: &Signed<JoinApproval>,
-        now: Timestamp,
+        verified_at: Timestamp,
     ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
             if stored_join(tx, machine)?.is_some_and(|stored| &stored.approval != fresh) {
-                keep_floor(tx, floored(tx, now)?)?;
+                keep_floor(tx, verified_at)?;
                 tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
             }
             Ok(Commit(()))
@@ -819,10 +819,10 @@ impl ConsumptionLog {
         &self,
         body: &JoinApproval,
         approval: &Signed<JoinApproval>,
-        now: Timestamp,
+        verified_at: Timestamp,
     ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
-            keep_floor(tx, floored(tx, now)?)?;
+            keep_floor(tx, verified_at)?;
             tx.execute(
                 "INSERT INTO join_drafts (machine, body, approval, first_key, expires_at)
                  VALUES (?1, ?2, ?3, NULL, ?4)
@@ -837,19 +837,23 @@ impl ConsumptionLog {
                     millis(body.expires_at)?,
                 ],
             )?;
-            prune_drafts(tx, now)?;
+            prune_drafts(tx, Timestamp::now())?;
             Ok(Commit(()))
         })
     }
 
-    pub(crate) fn settle_join(&self, machine: MachineId, now: Timestamp) -> Result<(), Error> {
+    pub(crate) fn settle_join(
+        &self,
+        machine: MachineId,
+        verified_at: Timestamp,
+    ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
-            keep_floor(tx, floored(tx, now)?)?;
+            keep_floor(tx, verified_at)?;
             tx.execute(
                 "DELETE FROM join_drafts WHERE machine = ?1",
                 [machine.as_str()],
             )?;
-            prune_drafts(tx, now)?;
+            prune_drafts(tx, Timestamp::now())?;
             Ok(Commit(()))
         })
     }
@@ -909,14 +913,14 @@ impl ConsumptionLog {
         &self,
         now: Timestamp,
         check: impl FnOnce(Timestamp) -> Result<T, AuthorityRefusal>,
-    ) -> Result<Result<T, AuthorityRefusal>, Error> {
+    ) -> Result<Result<(T, Timestamp), AuthorityRefusal>, Error> {
         self.transact(Error::ApprovalRecord, |tx| {
             let now = floored(tx, now)?;
             let answer = check(now);
             if answer.is_err() {
                 keep_floor(tx, now)?;
             }
-            Ok(Commit(answer))
+            Ok(Commit(answer.map(|checked| (checked, now))))
         })
     }
 
