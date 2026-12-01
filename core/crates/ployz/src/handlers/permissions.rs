@@ -39,6 +39,45 @@ pub(super) fn show_command(command: Command) -> Command {
         )
 }
 
+pub(super) fn allow_command(command: Command) -> Command {
+    rule_command(
+        command,
+        "Let an action go ahead without asking, as an Organization rule",
+    )
+}
+
+pub(super) fn ask_command(command: Command) -> Command {
+    rule_command(
+        command,
+        "Make an action wait for a person's yes, as an Organization rule",
+    )
+}
+
+pub(super) fn deny_command(command: Command) -> Command {
+    rule_command(command, "Refuse an action, as an Organization rule")
+}
+
+fn rule_command(command: Command, about: &'static str) -> Command {
+    command
+        .about(about)
+        .arg(positional("action", true).help("A change: deploy, retry, save, sync, remove, cancel or shut_down"))
+        .arg(
+            value("for", None)
+                .value_name("KIND")
+                .value_parser(["full", "agent", "ci"])
+                .help("Only for this kind of login: full (you), agent, or ci (a token); without it, for everyone"),
+        )
+        .after_help(
+            "Examples:\n  ployz permissions ask deploy --env production --for agent\n  ployz permissions deny remove --for ci",
+        )
+}
+
+pub(super) fn rm_command(command: Command) -> Command {
+    command
+        .about("Remove an Organization rule")
+        .arg(positional("id", true).help("The rule's ID, from ployz permissions"))
+}
+
 pub(super) fn check_command(command: Command) -> Command {
     command
         .about("Answer one action without running it: exit 0 when allowed, 4 when it asks first, 5 when refused")
@@ -52,6 +91,21 @@ struct Answer {
     who: Who,
     environment: Option<Environment>,
     rules: Vec<Effective>,
+    organization_rules: Vec<OrganizationRule>,
+}
+
+/// A rule an owner or admin set, as Cloud lists it.
+#[derive(Deserialize, Serialize)]
+struct OrganizationRule {
+    id: String,
+    effect: Effect,
+    action: String,
+    /// PROJECT/ENV, `removed` once its Environment is gone, or none for every Environment.
+    place: Option<String>,
+    /// `full`, `agent` or `ci`, or none for every kind of login.
+    kind: Option<String>,
+    set_by: Option<String>,
+    set_at: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -208,10 +262,113 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
             }),
         ]);
     }
+    let mut set = Table::new(
+        ["ID", "EFFECT", "ACTION", "PLACE", "FOR", "SET BY"],
+        "No Organization rules.",
+    );
+    for rule in &answer.organization_rules {
+        set.row([
+            Cell::from(&rule.id),
+            Cell::from(rule.effect.as_str()),
+            Cell::from(&rule.action),
+            Cell::from(rule.place.as_deref().unwrap_or("every environment")),
+            Cell::from(rule.kind.as_deref().unwrap_or("everyone")),
+            Cell::from(format!(
+                "{} on {}",
+                rule.set_by.as_deref().unwrap_or("someone who left"),
+                rule.set_at.get(..10).unwrap_or(&rule.set_at)
+            )),
+        ]);
+    }
     ui::finish(&answer, || {
         ui::note(heading(&answer));
         ui::rows(&table);
+        ui::note("Organization rules:");
+        ui::rows(&set);
     })
+}
+
+#[derive(Deserialize, Serialize)]
+struct Set {
+    rule: SetRule,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SetRule {
+    id: String,
+    effect: Effect,
+    action: String,
+    place: Option<String>,
+    kind: Option<String>,
+}
+
+fn set(root: &ArgMatches, effect: Effect) -> Result<(), Error> {
+    let matches = leaf_matches(root);
+    if matches.get_one::<String>("as").is_some() {
+        return Err(Error::usage(
+            "--as only shows a rule's answer; leave it off to set one",
+        ));
+    }
+    let given = |flag: &str| matches.get_one::<String>(flag);
+    let body = serde_json::json!({
+        "effect": effect.as_str(),
+        "action": given("action").expect("action is required"),
+        "env": given("env"),
+        "project": given("project"),
+        "kind": given("for"),
+    });
+    let answer: Set = in_cloud(root, async |_, credential| {
+        cloud::account::call(credential, Method::POST, "permissions", Some(&body)).await
+    })?;
+    let rule = &answer.rule;
+    let place = rule
+        .place
+        .as_deref()
+        .map_or(String::new(), |place| format!(" in {place}"));
+    let kind = rule
+        .kind
+        .as_deref()
+        .map_or(String::new(), |kind| format!(" for {kind} logins"));
+    let said = match rule.effect {
+        Effect::Allow => "now goes ahead without asking",
+        Effect::Ask => "now waits for a person's yes",
+        Effect::Deny => "is now refused",
+    };
+    ui::done(
+        &answer,
+        format_args!("{}{place}{kind} {said}.", rule.action),
+    )
+}
+
+pub(super) fn allow(root: &ArgMatches) -> Result<(), Error> {
+    set(root, Effect::Allow)
+}
+
+pub(super) fn ask_rule(root: &ArgMatches) -> Result<(), Error> {
+    set(root, Effect::Ask)
+}
+
+pub(super) fn deny(root: &ArgMatches) -> Result<(), Error> {
+    set(root, Effect::Deny)
+}
+
+#[derive(Deserialize, Serialize)]
+struct Removed {
+    removed: String,
+}
+
+pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
+    let id = leaf_matches(root)
+        .get_one::<String>("id")
+        .expect("id is required");
+    let path = format!(
+        "permissions/{}",
+        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+    );
+    let answer: Removed = in_cloud(root, async |_, credential| {
+        cloud::account::call(credential, Method::DELETE, &path, None).await
+    })?;
+    ui::done(&answer, format_args!("Removed rule {}.", answer.removed))
 }
 
 /// The answer `check` gives for `rule`, the other answer it notes, and its exit code:

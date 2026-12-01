@@ -319,7 +319,7 @@ describe("org leave", () => {
   });
 
   it("refuses a token, even a full one leaving its own Organization, and changes nothing", async () => {
-    const token = { kind: "token", id: "fay-token", grant: FULL_GRANT } as const;
+    const token = { kind: "token", id: "fay-token", grant: FULL_GRANT, made: "cli" } as const;
     await harness.db.insert(member).values({ userId: fay, organizationId: BRAVO, role: "member" });
     const refusal = { code: "forbidden", message: "A token can't leave for you. Run `ployz login`, then leave." };
     expect(await leave(token, { id: CHARLIE, slug: "charlie" }, BRAVO)).toMatchObject({ ok: false, refusal });

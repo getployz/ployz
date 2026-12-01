@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { createdAt, sqlStringLiterals, updatedAt } from "#/db/tables";
-import type { CredentialKind } from "#/modules/identity/actor";
+import type { Caller, CredentialKind } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
 import { PROPOSAL_STATUSES, type ProposalHalt, type ProposalStatus, type ProposalStep } from "#/modules/proposals/proposal";
@@ -25,6 +25,8 @@ export const operationProposals = pgTable(
     requestedByUserId: uuid("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
     credentialKind: text("credential_kind").notNull().$type<CredentialKind>(),
     credentialId: text("credential_id").notNull(),
+    /** How the asker called, which an Organization rule's kind reads again before each step; null for an agent's from before. */
+    via: text("via").$type<Caller["via"]>(),
     /**
      * The one Environment the staging credential may write, by ID, as a one-item list; null for every one. Rechecked
      * before each step, so a row from before tokens named their Environment by ID matches none.

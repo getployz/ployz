@@ -60,7 +60,7 @@ it.live("holds a token to its Environment's rows, and pages through rows with on
       ["server", "Server joined", "web-1", null, null],
     ]);
 
-    const token: Caller = { ...owner, credential: { kind: "token", id: "t", grant: { permissions: null, environment: STAGING } } };
+    const token: Caller = { ...owner, credential: { kind: "token", id: "t", grant: { permissions: null, environment: STAGING }, made: "cli" } };
     const held = yield* provide(readActivity(token, QUERY));
     expect(held.ok && held.value.events.map(({ text, environment }) => [text, environment])).toEqual([
       ["Healthcheck failing", "shop/staging"],

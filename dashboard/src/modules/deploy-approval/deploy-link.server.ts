@@ -14,6 +14,8 @@ import { askedDeployProposal, presentDeployProposal, reviewDeploy } from "#/modu
 import { approvalUrl } from "#/modules/proposals/proposal-link.server";
 import { AppConfig } from "#/server/config.server";
 import { Forbidden, NotFound } from "#/server/public-error";
+import { decide } from "#/modules/policy/decide";
+import { organizationRules } from "#/modules/policy/rules.server";
 
 /** What a Deploy that became a proposal answers: the link a person opens. */
 export type DeployLinked = { readonly proposal_id: string; readonly status: "presented" | "approved"; readonly url: string; readonly message: string };
@@ -22,8 +24,8 @@ export type DeployLinked = { readonly proposal_id: string; readonly status: "pre
 export type DeployLink = null | { readonly refused: StoreRefusal } | { readonly linked: DeployLinked };
 
 /**
- * The one place a Deploy becomes a proposal: an agent's, one from a caller without a key, and a member's in a Protected
- * Environment they can't protect, from the dashboard too. A caller that can sign, an agent's or keyless caller's Deploy
+ * The one place a Deploy becomes a proposal: an agent's, one an Organization rule asks about, one from a caller without
+ * a key, and a member's in a Protected Environment they can't protect, from the dashboard too. A caller that can sign, an agent's or keyless caller's Deploy
  * that nothing holds, and a Deploy the Store or this plan can't take all go on as they were. Everything else waits on
  * one person: unsigned Services the Servers need a passkey for, the agent gate, a Volume-loss review, a Pending value,
  * a protector's say. Its command is bound to the review it was asked against.
@@ -38,7 +40,17 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   // holds this id, and a plan or a probe would read the retry as another Deploy.
   const again = yield* askedDeployProposal(caller, command);
   if (again !== null) return again.refused === undefined ? yield* linked(caller, again) : { refused: again.refused };
-  const agent = caller.via === "agent";
+  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
+  );
+  if (place === null) return null;
+  const isProtected = yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
+  );
+  const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected;
+  // An agent's Deploy, and one an Organization rule asks about here, waits on a person.
+  const rules = yield* organizationRules(caller.organization.id);
+  const asks = decide(caller, "deploy", { lands: { environment: place.environment.id }, protected: isProtected, approver: true, rules }).effect === "ask";
   const covered = new Set((command.versions ?? []).map(versionService));
   // A Device that signed the rule with this Deploy already signed its Source step, so the rule isn't read for it.
   const keyed = command.rule !== undefined;
@@ -52,23 +64,14 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   // A Pending plan has nothing to sign yet: the approval page makes the value, then plans.
   const admits = planned.kind === "plan" ? admission({ plan: planned.plan, servers: planned.tap, source: planned.source, covered, rule: { kind: "none" } })
     : { kind: "admit", source: false } as const;
-  // Only an agent waits on a person when Cloud couldn't reach the Servers. Anyone else's Deploy queues as it always did,
+  // Only a Deploy that may ask waits on a person when Cloud couldn't reach the Servers. Anyone else's queues as it always did,
   // and each Server checks it.
-  if (admits.kind === "refused" && admits.unreached) return agent ? { refused: refusal("conflict", `${admits.reason} Nothing deployed.`) } : null;
+  if (admits.kind === "refused" && admits.unreached) return asks ? { refused: refusal("conflict", `${admits.reason} Nothing deployed.`) } : null;
   if (admits.kind === "refused") return { refused: refusal("conflict", admits.reason) };
   // A Git build no rule covers needs one even when it reaches no data, so the approver's tap signs the rule with it.
   const signs = admits.kind === "ask" || admits.source;
   const makes = pending && covered.size === 0;
-  if (!agent && !signs && !makes && !mayGuard) return null;
-
-  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-  );
-  if (place === null) return null;
-  const guarded = protectorOnly(caller, place.environment.id) !== null && (yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
-  ));
-  if (!agent && !signs && !makes && !guarded) return null;
+  if (!asks && !signs && !makes && !guarded) return null;
   let version = command.version ?? null;
   if (plan !== null) {
     if (version !== null && !namesReview(plan.version, version)) return { refused: refusal("conflict", "Your changes moved since you looked. Check them, then deploy again.") };
