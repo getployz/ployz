@@ -1,6 +1,7 @@
 //! Region placement: what a Deploy run by a runner does to a Service's replicas as Servers
-//! change region, join, leave and stop taking new starts, and as the Environment's region,
-//! a Service's counts and its version change between Deploys.
+//! change region, join, leave, stop taking new starts and enter or leave the pool `boat`, and
+//! as the Environment's region, a Service's counts (one Replica Row naming the pool among
+//! them) and its version change between Deploys.
 //!
 //! Each Deploy calls the real planner, `ployz::deploy::preview_deploy`, with the runner's
 //! options (`block_unmountable`), on a `DeploySnapshot` built from the model's world. The
@@ -11,7 +12,8 @@
 //! are checked as written. Three pieces are copies, and drift unless kept in step:
 //!
 //! - lowering a Service's counts and the Environment's region into its spec, as
-//!   `lower_snapshot` in ployz-core config/lowering.rs does (its `placement` and `regions`);
+//!   `lower_snapshot` in ployz-core config/lowering.rs does (its `placement`, `regions` and
+//!   `rows`);
 //! - the Store's rule that a Service with a Volume counts replicas in one region
 //!   (`Problem::Regions` in `problems`, ployz-store rules.rs), by never offering such counts;
 //! - the Store's record of the Deploy: each Service's node outcome (`node_outcomes` in
@@ -39,7 +41,7 @@ use ployz_core::{
     ContainerPath, ContainerResources, ContainerRuntimeObservation, ContainerUpdateOperation,
     CopyRole, DockerVolume, DockerVolumeId, DockerVolumeName, DockerVolumeStorageObservation,
     HealthObservation, Machine, MachineId, MachineName, MachineObservation, MachinePath,
-    MachineStorageObservation, MembershipObservation, Namespace, PullPolicy, Region,
+    MachineStorageObservation, MembershipObservation, Namespace, Pool, PullPolicy, Region,
     RequestedServiceSpec, ResolvedServiceSpec, ResolvedUpdateConfig, RestartPolicy,
     ServiceContainerSpec, ServiceId, ServiceMode, ServiceMount, ServiceName, ServiceVolume,
     ServiceVolumeReference, SpecChange, UpdateConfig, UpdateOrder, WireGuardPublicKey,
@@ -111,14 +113,19 @@ pub(crate) struct Server {
     label: Label,
     /// `accepts_services`: whether it takes new starts. What runs there keeps running.
     accepts: bool,
+    /// Whether its `pool` label is `boat`. A pooled Server takes only the copies of a row
+    /// that names its pool.
+    pooled: bool,
 }
 
-/// A Service's `replicas`: one count, or a count in each region (`Replicas::PerRegion`
-/// in ployz-core config/service.rs). A region at zero is not in the counts.
+/// A Service's `replicas`: one count, a count in each region (`Replicas::PerRegion`
+/// in ployz-core config/service.rs), or one row naming the pool `boat` in the
+/// Environment's region (`Replicas::Rows`). A region at zero is not in the counts.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Replicas {
     Count(u8),
     By { fsn: u8, syd: u8 },
+    Pooled(u8),
 }
 
 impl Replicas {
@@ -126,6 +133,16 @@ impl Replicas {
     fn authored(self) -> config::Replicas {
         match self {
             Self::Count(count) => config::Replicas::Count(count),
+            Self::Pooled(count) => config::Replicas::Rows(
+                config::ReplicaRows::new([config::ReplicaRow {
+                    region: None,
+                    pool: Some(pool()),
+                    labels: BTreeMap::new(),
+                    without: BTreeSet::new(),
+                    count: NonZeroU8::new(count).expect("a row runs a replica"),
+                }])
+                .expect("one row"),
+            ),
             Self::By { .. } => config::Replicas::PerRegion(
                 config::RegionReplicas::new(Label::REGIONS.into_iter().filter_map(|label| {
                     Some((label.region()?, NonZeroU8::new(self.count_in(label)?)?))
@@ -137,7 +154,7 @@ impl Replicas {
 
     const fn total(self) -> u8 {
         match self {
-            Self::Count(count) => count,
+            Self::Count(count) | Self::Pooled(count) => count,
             Self::By { fsn, syd } => fsn + syd,
         }
     }
@@ -145,10 +162,15 @@ impl Replicas {
     /// The count in `label`'s region, when the counts are by region.
     const fn count_in(self, label: Label) -> Option<u8> {
         match (self, label) {
-            (Self::Count(_), _) | (_, Label::None) => None,
+            (Self::Count(_) | Self::Pooled(_), _) | (_, Label::None) => None,
             (Self::By { fsn, .. }, Label::Fsn) => Some(fsn),
             (Self::By { syd, .. }, Label::Syd) => Some(syd),
         }
+    }
+
+    /// Whether its copies run on pooled Servers, and only there.
+    const fn pooled(self) -> bool {
+        matches!(self, Self::Pooled(_))
     }
 
     /// Whether going from `before` to this lowers the total or any region's count.
@@ -192,7 +214,7 @@ impl Config {
     /// from what lowering puts in the spec.
     fn regions(&self, service: usize) -> BTreeSet<Label> {
         match self.service(service).replicas {
-            Replicas::Count(_) => [self.region].into(),
+            Replicas::Count(_) | Replicas::Pooled(_) => [self.region].into(),
             Replicas::By { fsn, syd } => [(Label::Fsn, fsn), (Label::Syd, syd)]
                 .into_iter()
                 .filter(|(_, count)| *count > 0)
@@ -233,11 +255,12 @@ pub(crate) struct Since {
     config: bool,
     /// A count went down.
     shrank: bool,
+    pools: bool,
 }
 
 impl Since {
     const fn nothing(self) -> bool {
-        !self.labels && !self.added && !self.removed && !self.accepts && !self.config
+        !self.labels && !self.added && !self.removed && !self.accepts && !self.config && !self.pools
     }
 }
 
@@ -280,6 +303,8 @@ pub(crate) enum Action {
     Counts(u8, Replicas),
     Region(Label),
     Bump(u8),
+    /// Put a Server in the pool `boat`, or take it out.
+    Repool(u8),
 }
 
 /// Which Services exist and what they mount.
@@ -352,8 +377,14 @@ pub(crate) const OLD_COUNTED: &str =
     "a Deploy that leaves replicas on the old version says how many";
 pub(crate) const REPEAT_IS_NOOP: &str =
     "a Deploy repeated with nothing changed changes nothing on the Servers";
+pub(crate) const POOLED_RUNS_ITS_POOL: &str =
+    "a Deploy starts no copy on a pooled Server but a row's that names its pool";
+pub(crate) const ROW_ON_ITS_SERVERS: &str =
+    "a Deploy starts a pooled row's copies only on the pooled Servers of its region";
+pub(crate) const REPOOL_KEEPS: &str =
+    "with only pools changed, a Deploy removes no copy of a Service while a row of it waits";
 
-pub(crate) const PROPERTIES: [&str; 14] = [
+pub(crate) const PROPERTIES: [&str; 17] = [
     LABELS_KEEP,
     SURPLUS_GOES,
     MET_STARTS_NOTHING,
@@ -368,6 +399,9 @@ pub(crate) const PROPERTIES: [&str; 14] = [
     NEVER_FEWER,
     OLD_COUNTED,
     REPEAT_IS_NOOP,
+    POOLED_RUNS_ITS_POOL,
+    ROW_ON_ITS_SERVERS,
+    REPOOL_KEEPS,
 ];
 
 pub(crate) const PARTIAL_WAIT: &str = "a Service starts in one region while another waits";
@@ -378,8 +412,9 @@ pub(crate) const SPARE_KEPT: &str =
 pub(crate) const HELD_BACK: &str = "a Deploy reads nothing applied and Live stays";
 pub(crate) const PLAN_FAILS: &str = "the planner refuses the whole Deploy";
 pub(crate) const OUTDATED_SPARE: &str = "a Wait counts a replica on the old version";
+pub(crate) const ROW_WAITS: &str = "a row naming a pool waits for a Server of its pool";
 
-pub(crate) const REACHED: [&str; 7] = [
+pub(crate) const REACHED: [&str; 8] = [
     PARTIAL_WAIT,
     WHOLE_WAIT,
     REFUSAL,
@@ -387,6 +422,7 @@ pub(crate) const REACHED: [&str; 7] = [
     HELD_BACK,
     PLAN_FAILS,
     OUTDATED_SPARE,
+    ROW_WAITS,
 ];
 
 fn bit(names: &[&str], name: &str) -> u32 {
@@ -402,6 +438,7 @@ impl RegionPlacement {
             present: true,
             label,
             accepts: true,
+            pooled: false,
         };
         let service = |replicas| ServiceConfig {
             replicas,
@@ -445,6 +482,7 @@ impl RegionPlacement {
             &[
                 Replicas::Count(1),
                 Replicas::Count(2),
+                Replicas::Pooled(1),
                 Replicas::By { fsn: 1, syd: 0 },
                 Replicas::By { fsn: 0, syd: 1 },
                 Replicas::By { fsn: 1, syd: 1 },
@@ -467,7 +505,8 @@ impl RegionPlacement {
     /// [`lower_placement`].
     fn requested(&self, service: usize, made: Made) -> RequestedServiceSpec {
         let name = service_name(service);
-        let (placement, regions) = lower_placement(&made.replicas.authored(), &made.region.key());
+        let (placement, regions, rows) =
+            lower_placement(&made.replicas.authored(), &made.region.key());
         let mut spec = RequestedServiceSpec {
             name: ServiceName::parse(name).expect("a Service name"),
             mode: ServiceMode::Replicated {
@@ -504,6 +543,7 @@ impl RegionPlacement {
             },
             placement,
             regions,
+            rows,
             ports: Vec::new(),
             mount_graph: ployz_core::ServiceMountGraph::default(),
             pre_deploy: None,
@@ -521,7 +561,7 @@ impl RegionPlacement {
             version: settings.version,
             replicas: settings.replicas,
             region: match settings.replicas {
-                Replicas::Count(_) => config.region,
+                Replicas::Count(_) | Replicas::Pooled(_) => config.region,
                 Replicas::By { .. } => Label::None,
             },
         }
@@ -545,6 +585,28 @@ impl RegionPlacement {
                     u8::try_from(count.get()).expect("a modelled count")
                 })
         };
+        let row_count = |count: NonZeroU32| u8::try_from(count.get()).expect("a modelled count");
+        let label_of = |region: &Region| {
+            Label::ALL
+                .into_iter()
+                .find(|label| label.key() == *region)
+                .expect("a modelled region")
+        };
+        if let [row] = spec.rows.as_slice() {
+            assert_eq!(row.pool, Some(pool()), "a modelled row names the pool");
+            let made = Made {
+                version,
+                replicas: Replicas::Pooled(row_count(row.count)),
+                region: label_of(&row.region),
+            };
+            assert!(
+                compare_specs(spec, &scoped(&self.requested(service, made)))
+                    == SpecChange::UpToDate,
+                "the planner sent {} a spec the model holds as {made:?}",
+                spec.name
+            );
+            return (service, made);
+        }
         let replicas = if spec.regions.is_empty() {
             let ServiceMode::Replicated { replicas } = &spec.mode else {
                 panic!("a replicated Service")
@@ -631,13 +693,15 @@ impl RegionPlacement {
                         labels: settings
                             .label
                             .region()
-                            .map(|region| {
+                            .map(|region| (Region::LABEL, region.to_string()))
+                            .into_iter()
+                            .chain(settings.pooled.then(|| (Pool::LABEL, pool().to_string())))
+                            .map(|(key, value)| {
                                 (
-                                    Region::LABEL.parse().expect("a label key"),
-                                    region.as_str().parse().expect("a label value"),
+                                    key.parse().expect("a label key"),
+                                    value.parse().expect("a label value"),
                                 )
                             })
-                            .into_iter()
                             .collect(),
                         accepts_builds: true,
                         accepts_services: settings.accepts,
@@ -824,10 +888,11 @@ impl RegionPlacement {
     /// the Volume, `one` taking new starts in its one configured region.
     fn can_run(&self, state: &State, service: usize) -> bool {
         let servers = &state.servers;
+        let pooled = state.config.service(service).replicas.pooled();
         let accepting = |label: Label| {
-            servers
-                .iter()
-                .any(|server| server.present && server.accepts && server.label == label)
+            servers.iter().any(|server| {
+                server.present && server.accepts && server.label == label && server.pooled == pooled
+            })
         };
         let regions = state.config.regions(service);
         let placed = regions.iter().all(|label| accepting(*label));
@@ -897,6 +962,11 @@ impl RegionPlacement {
 }
 
 const VOLUME_BYTES: u64 = 1_073_741_824;
+
+/// The one pool the model's Servers and rows name.
+fn pool() -> Pool {
+    Pool::parse("boat").expect("a pool")
+}
 
 fn service_of(name: &ServiceName) -> usize {
     SERVICE_NAMES
@@ -1038,18 +1108,24 @@ impl Counts {
             let service = usize::from(container.service);
             let server = state.server(usize::from(container.server));
             let label = server.label;
+            let pooled = state.config.service(service).replicas.pooled();
+            let shared = server.pooled == pooled;
+            let counted = shared || !pooled;
             let tally = counts.entry(service).or_default();
             tally.running += 1;
-            *tally.in_region.entry(label).or_default() += 1;
-            if server.accepts {
+            if counted {
+                *tally.in_region.entry(label).or_default() += 1;
+            }
+            if server.accepts && shared {
                 *tally.accepting_in_region.entry(label).or_default() += 1;
             }
             let requested = scoped(&model.requested_now(&state.config, service));
             let observation = model.observation(id, *container);
             match compare_specs(&observation.resolved_spec, &requested) {
-                SpecChange::UpToDate | SpecChange::NeedsPlacementUpdate => {
+                SpecChange::UpToDate | SpecChange::NeedsPlacementUpdate if counted => {
                     *tally.settled_in_region.entry(label).or_default() += 1;
                 }
+                SpecChange::UpToDate | SpecChange::NeedsPlacementUpdate => {}
                 SpecChange::NeedsUpdate | SpecChange::NeedsRecreate => tally.outdated += 1,
             }
         }
@@ -1162,7 +1238,9 @@ impl Verdict<'_> {
     fn count_in(&self, service: usize, label: Label) -> Option<usize> {
         let config = &self.state.config;
         match config.service(service).replicas {
-            Replicas::Count(count) => (label == config.region).then_some(usize::from(count)),
+            Replicas::Count(count) | Replicas::Pooled(count) => {
+                (label == config.region).then_some(usize::from(count))
+            }
             replicas @ Replicas::By { .. } => replicas.count_in(label).map(usize::from),
         }
     }
@@ -1188,6 +1266,12 @@ impl Verdict<'_> {
         self.state.config.regions(service).contains(&label)
     }
 
+    /// Whether `server` is one `service`'s pool rule lets it run on: pooled for a pooled
+    /// row, and in no pool otherwise.
+    fn in_pool(&self, service: usize, server: usize) -> bool {
+        self.state.server(server).pooled == self.state.config.service(service).replicas.pooled()
+    }
+
     /// Whether this Deploy removed a running replica of `service` that none of the
     /// documented reasons removes: it was past the counts; its Server takes no new starts
     /// (manage-servers.md, "until your next deploy moves it"); it moved, a replica starting
@@ -1201,6 +1285,7 @@ impl Verdict<'_> {
         let short_region_starts = self.effects.started.iter().any(|(s, server)| {
             let label = self.state.server(*server).label;
             *s == service
+                && self.in_pool(service, *server)
                 && self
                     .count_in(service, label)
                     .is_some_and(|count| self.before.in_region(service, label) < count)
@@ -1217,14 +1302,15 @@ impl Verdict<'_> {
                 }
                 let label = settings.label;
                 let spare = !self.counted(service, label)
+                    || !self.in_pool(service, *server)
                     || self
                         .count_in(service, label)
                         .is_some_and(|count| self.before.in_region(service, label) > count);
-                let moved = self
-                    .effects
-                    .started
-                    .iter()
-                    .any(|(s, to)| *s == service && self.state.server(*to).label == label);
+                let moved = self.effects.started.iter().any(|(s, to)| {
+                    *s == service
+                        && self.state.server(*to).label == label
+                        && self.in_pool(service, *to)
+                });
                 settings.accepts && !moved && !(spare && short_region_starts)
             })
     }
@@ -1272,11 +1358,13 @@ impl Verdict<'_> {
             if !since.config && !since.removed && !since.accepts && waits {
                 let starts_in = |label: Label| {
                     self.effects.started.iter().any(|(s, server)| {
-                        *s == service && self.state.server(*server).label == label
+                        *s == service
+                            && self.state.server(*server).label == label
+                            && self.in_pool(service, *server)
                     })
                 };
                 match replicas {
-                    Replicas::Count(count) => {
+                    Replicas::Count(count) | Replicas::Pooled(count) => {
                         let label = config.region;
                         if self.before.accepting_in(service, label) >= usize::from(count)
                             && starts_in(label)
@@ -1377,6 +1465,36 @@ impl Verdict<'_> {
             if !since.shrank && !since.removed && after < before.min(total) {
                 fail(NEVER_FEWER);
             }
+            let placed = self
+                .effects
+                .started
+                .iter()
+                .chain(&self.effects.replaced)
+                .filter(|(s, _)| *s == service)
+                .map(|(_, server)| self.state.server(*server));
+            for server in placed {
+                if server.pooled && !replicas.pooled() {
+                    fail(POOLED_RUNS_ITS_POOL);
+                }
+                if replicas.pooled() && !(server.pooled && server.label == config.region) {
+                    fail(ROW_ON_ITS_SERVERS);
+                }
+            }
+            if replicas.pooled()
+                && since.pools
+                && !since.labels
+                && !since.added
+                && !since.removed
+                && !since.accepts
+                && !since.config
+                && kind == Some(BlockedKind::Wait)
+                && self.effects.removed.iter().any(|(s, _)| *s == service)
+            {
+                fail(REPOOL_KEEPS);
+            }
+            if replicas.pooled() && kind == Some(BlockedKind::Wait) {
+                reached |= bit(&REACHED, ROW_WAITS);
+            }
             if !refused {
                 let outdated = self.after.outdated(service);
                 let said = self
@@ -1435,6 +1553,9 @@ impl Model for RegionPlacement {
                     }
                 }
                 actions.push(Action::ToggleAccepts(index));
+                if !self.scenario.has_volume() {
+                    actions.push(Action::Repool(index));
+                }
                 if !(self.scenario.has_volume() && server == HOLDER) {
                     actions.push(Action::Remove(index));
                 }
@@ -1479,6 +1600,7 @@ impl Model for RegionPlacement {
                     present: true,
                     label: Label::None,
                     accepts: true,
+                    pooled: false,
                 };
                 next.since.added = true;
             }
@@ -1511,6 +1633,11 @@ impl Model for RegionPlacement {
                 next.config.service_mut(usize::from(service)).version = 2;
                 next.since.config = true;
                 next.refused.clear();
+            }
+            Action::Repool(server) => {
+                let settings = next.server_mut(usize::from(server));
+                settings.pooled = !settings.pooled;
+                next.since.pools = true;
             }
         }
         Some(next)
@@ -1546,6 +1673,9 @@ impl Model for RegionPlacement {
             always!(NEVER_FEWER),
             always!(OLD_COUNTED),
             always!(REPEAT_IS_NOOP),
+            always!(POOLED_RUNS_ITS_POOL),
+            always!(ROW_ON_ITS_SERVERS),
+            always!(REPOOL_KEEPS),
             sometimes!(PARTIAL_WAIT),
             sometimes!(WHOLE_WAIT),
             sometimes!(REFUSAL),
@@ -1553,6 +1683,7 @@ impl Model for RegionPlacement {
             sometimes!(HELD_BACK),
             sometimes!(PLAN_FAILS),
             sometimes!(OUTDATED_SPARE),
+            sometimes!(ROW_WAITS),
         ]
     }
 }
@@ -1578,9 +1709,10 @@ impl RegionPlacement {
                 .collect();
             let _ = write!(
                 line,
-                "{}({}{}): [{}]  ",
+                "{}({}{}{}): [{}]  ",
                 server_name(server),
                 settings.label.name(),
+                if settings.pooled { ", pool boat" } else { "" },
                 if settings.accepts {
                     ""
                 } else {
@@ -1601,6 +1733,9 @@ impl RegionPlacement {
                     match settings.replicas {
                         Replicas::Count(count) => format!("replicas={count}"),
                         Replicas::By { fsn, syd } => format!("replicas={{fsn:{fsn},syd:{syd}}}"),
+                        Replicas::Pooled(count) => {
+                            format!("replicas=[{{pool:boat,count:{count}}}]")
+                        }
                     },
                     settings.version
                 )
@@ -1734,6 +1869,9 @@ impl Narrated for RegionPlacement {
             let Some(action) = action else { continue };
             let step = match action {
                 Action::Deploy => format!("Deploy: {}", self.said(state)),
+                Action::Repool(server) => {
+                    format!("repool {}", server_name(usize::from(*server)))
+                }
                 Action::Relabel(server, label) => format!(
                     "label {} {}",
                     server_name(usize::from(*server)),
@@ -1838,7 +1976,7 @@ mod tests {
         holds(
             RegionPlacement::new(Scenario::Volume, 4),
             &[WAITS_WHILE_SHORT, SURPLUS_GOES, OLD_COUNTED],
-            &[REFUSAL, PLAN_FAILS],
+            &[REFUSAL, PLAN_FAILS, ROW_WAITS],
         );
     }
 
@@ -1847,7 +1985,7 @@ mod tests {
         holds(
             RegionPlacement::new(Scenario::Shared, 3),
             &[SURPLUS_GOES, WAITS_WHILE_SHORT, REFUSAL_STICKS, OLD_COUNTED],
-            &[PARTIAL_WAIT, OUTDATED_SPARE],
+            &[PARTIAL_WAIT, OUTDATED_SPARE, ROW_WAITS],
         );
     }
 
