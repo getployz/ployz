@@ -422,3 +422,32 @@ fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
         Ok(boat.machine.id)
     );
 }
+
+/// A copy whose Server still matches its row refills that row, though another row was
+/// already short and narrower.
+#[test]
+fn a_drained_copy_refills_the_row_its_server_still_matches() {
+    let drained = labelled('a', &[("region", "fsn"), ("pool", "red")], false);
+    let red = labelled('b', &[("region", "fsn"), ("pool", "red")], true);
+    let blue = labelled('c', &[("region", "fsn"), ("pool", "blue")], true);
+    let spec = by_rows(json!([
+        {"region": "fsn", "pool": "red", "count": 1},
+        {"region": "fsn", "pool": "blue", "count": 1},
+    ]));
+    let moved = copy_of('1', &drained, &spec);
+    let snapshot = DeploySnapshot {
+        containers: vec![moved.clone()],
+        machines: vec![drained, red.clone(), blue],
+        ..Default::default()
+    };
+    assert_eq!(
+        destination_in(
+            &spec,
+            &shares(&spec, &snapshot, &moved),
+            &moved.namespace,
+            &snapshot,
+            false
+        ),
+        Ok(red.machine.id)
+    );
+}
