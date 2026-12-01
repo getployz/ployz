@@ -2370,7 +2370,7 @@ it.live(
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
         assert.deepStrictEqual(refusedWith(yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 })),
-          [422, "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci`."]);
+          [422, "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`."]);
         assert.deepStrictEqual(refusedWith(yield* ciToken(alice, { name: "ci", expires_in_days: 30, environment_id: "00000000-0000-4000-8000-0000000022ff" })),
           [422, "This Organization has no such Environment. No changes made."]);
         assert.lengthOf(yield* (yield* Database).drizzle.select().from(organizationToken), 0);

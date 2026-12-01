@@ -188,7 +188,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`); verify-approval-binding
 - **Compat:** CLI→Cloud
-- **Docs:** account/permissions.md#narrow-a-token-to-one-job
+- **Docs:** account/permissions.md#give-ci-one-job
 
 ### AGT-04 Connect an agent app to the remote MCP
 - **Surface:** MCP

@@ -342,3 +342,13 @@ fn a_rotation_redeploys_what_the_old_key_shipped_while_it_ran_before_retiring_it
     let (_, left) = rotate_while(|_, _| true);
     assert_eq!(left, [production], "the old key stays trusted");
 }
+
+#[test]
+fn a_long_ci_key_name_still_fits_cloud_and_keeps_its_code() {
+    let code =
+        ployz_core::authority::SigningPublicKey::from(crate::device::key::public(&[7; 32])).code();
+    let name = KeyName::parse(&"a".repeat(64)).unwrap();
+    let cloud = super::ci_token_name(code, Some(&name));
+    assert!(cloud.chars().count() <= 64, "{cloud}");
+    assert!(super::ci_token_of(&cloud, code), "{cloud}");
+}

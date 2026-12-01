@@ -22,7 +22,7 @@ export function TokensSettings({ organizationSlug }: { organizationSlug: string 
           ))}
         </SettingsList>
       ) : (
-        <SettingsEmpty title="No tokens">Each CI key and agent login gets a token here. Make a CI key with ployz key add --ci.</SettingsEmpty>
+        <SettingsEmpty title="No tokens">Each CI key and agent login gets a token here. Make a CI key with ployz key add --ci --env ENV.</SettingsEmpty>
       )}
     </SettingsSection>
   );

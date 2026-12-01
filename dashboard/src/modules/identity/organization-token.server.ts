@@ -114,7 +114,7 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
     return { ...made(minted), secret: minted.secret };
   }
   if (input.secretHash === undefined) {
-    return yield* new Validation({ message: "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci`.", userFacing: true });
+    return yield* new Validation({ message: "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`.", userFacing: true });
   }
   // A CI key's token is the one the key derives, which Cloud never sees: only its hash is kept.
   const minted = yield* insertToken(row, input.secretHash);

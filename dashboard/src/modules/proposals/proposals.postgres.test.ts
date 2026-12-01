@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
 import type { JsonObject } from "#/db/tables";
 import { asTestDouble } from "#/lib/test-double";
-import { type AgentCaller, FULL_GRANT } from "#/modules/identity/actor";
+import { type AgentCaller, ciGrant, FULL_GRANT, type TokenGrant } from "#/modules/identity/actor";
 import { runAsAgent } from "#/test/agent-call";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -616,6 +616,16 @@ it.live("a member's Deploy to a Protected Environment that only the page can fin
     expect(yield* admitted(id)).toBe(0);
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* admitted(id)).toBe(1);
+  }));
+
+// Catches a CI key deploying to a Protected Environment unattended, even an owner's, where a full token of theirs would.
+it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, even an owner's", () =>
+  Effect.gen(function* () {
+    const { cluster, owner, protect } = yield* deployable();
+    yield* protect;
+    const asOwner = (grant: TokenGrant) => ({ ...owner, via: "cli", credential: { kind: "token", id: "ci-production", grant, made: "cli" } } satisfies Caller);
+    expect(yield* cluster(linkDeploy(asOwner(FULL_GRANT), admitDeploy(production, ASKED)))).toBeNull();
+    linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), admitDeploy(production, ASKED))));
   }));
 
 // Catches a protected member's signed rule riding their proposal, so a protector's yes to the Deploy turns on every push.

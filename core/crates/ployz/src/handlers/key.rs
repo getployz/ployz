@@ -184,9 +184,19 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
 /// How long a CI key's Cloud token lasts, the longest Cloud gives one.
 const CI_TOKEN_DAYS: u16 = 365;
 
-/// What Cloud calls CI key `code`'s token, so `ployz key rm` finds it.
+/// What Cloud calls CI key `code`'s token, so `ployz key rm` finds it: within Cloud's 64
+/// characters, the key's name cut short to keep the code.
 fn ci_token_name(code: DeviceCode, name: Option<&KeyName>) -> String {
-    name.map_or_else(|| format!("ci {code}"), |name| format!("{name} ({code})"))
+    let Some(name) = name else {
+        return format!("ci {code}");
+    };
+    let suffix = format!(" ({code})");
+    let kept: String = name
+        .as_str()
+        .chars()
+        .take(64 - suffix.chars().count())
+        .collect();
+    format!("{}{suffix}", kept.trim_end())
 }
 
 /// Whether Cloud token `name` is CI key `code`'s.
@@ -266,15 +276,23 @@ pub(super) async fn revoke_ci_tokens(
     let Some(person) = person(leaf).await? else {
         return Ok(Vec::new());
     };
-    let listed = crate::cloud::account::credentials(&person).await?;
-    let mut revoked = Vec::new();
-    for token in listed.tokens.iter().filter(|token| {
-        token.kind == crate::cloud::account::TokenKind::Cli && ci_token_of(&token.name, code)
-    }) {
-        crate::cloud::account::remove_token(&person, &token.id).await?;
-        revoked.push(token.id.clone());
-    }
-    Ok(revoked)
+    let revoke = async {
+        let listed = crate::cloud::account::credentials(&person).await?;
+        let mut revoked = Vec::new();
+        for token in listed.tokens.iter().filter(|token| {
+            token.kind == crate::cloud::account::TokenKind::Cli && ci_token_of(&token.name, code)
+        }) {
+            crate::cloud::account::remove_token(&person, &token.id).await?;
+            revoked.push(token.id.clone());
+        }
+        Ok::<_, crate::cloud::login::LoginError>(revoked)
+    };
+    revoke.await.map_err(|error| {
+        ui::warn(format!(
+            "Your servers no longer trust key {code}, but Ployz Cloud didn't revoke its token, so it still works in Cloud. Find it with ployz token ls and revoke it with ployz token rm."
+        ));
+        Error::from(error)
+    })
 }
 
 /// Make a key of `kind` with the scope the flags name: show it, ask, sign its Grant with

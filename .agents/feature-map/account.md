@@ -225,7 +225,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** none
-- **Docs:** account/permissions.md#narrow-a-token-to-one-job
+- **Docs:** account/permissions.md#give-ci-one-job
 
 ### ACC-26 List and revoke tokens and signed-in computers
 - **Surface:** CLI
