@@ -32,7 +32,6 @@ use crate::{
         TableChange, TableRows,
     },
     machine::{LocalMachine, RuntimeTelemetry},
-    network::PathBook,
     runtime_probe,
 };
 
@@ -68,7 +67,6 @@ impl RuntimeChanges {
         store: ReplicatedStore,
         machines: Option<MachineView>,
         local: LocalMachine,
-        paths: PathBook,
         entry: MachineId,
     ) -> Result<RuntimeChangesStream, Error> {
         self.subscribe_with(async || {
@@ -84,11 +82,11 @@ impl RuntimeChanges {
                     machines,
                     sample: move || {
                         let local = local.clone();
-                        let paths = paths.clone();
-                        async move { local.runtime_telemetry(&paths).await }
+                        async move { local.runtime_telemetry().await }
                     },
                     ticks: telemetry_ticks(),
                     probe_interval: runtime_probe::PROBE_INTERVAL,
+                    reopen_patience: REOPEN_PATIENCE,
                     answers: move |address| {
                         let dialer = dialer.clone();
                         async move { dialer.answers(address).await }
@@ -143,6 +141,8 @@ pub(crate) struct Sources<S, T, P> {
     /// When to sample again.
     pub(crate) ticks: T,
     pub(crate) probe_interval: Duration,
+    /// How long a table keeps trying to reopen before every stream ends Unavailable.
+    pub(crate) reopen_patience: Duration,
     /// Whether the daemon at an address answers a probe.
     pub(crate) answers: P,
 }
@@ -261,10 +261,11 @@ impl Producer {
 
 /// Follow one table, reopening its subscription in place when it fails or ends. The
 /// reopened subscription's snapshot is the re-snapshot that sweeps the table. A table
-/// that cannot reopen within [`REOPEN_PATIENCE`] sends its error and stops.
+/// that cannot reopen within `patience` sends its error and stops.
 async fn follow_table(
     store: ReplicatedStore,
     mut rows: TableRows,
+    patience: Duration,
     changes: mpsc::Sender<Result<(RowKind, TableChange), Error>>,
 ) {
     let table = rows.table();
@@ -281,7 +282,7 @@ async fn follow_table(
                     error = %ployz_core::error_chain::inline(&error),
                     "runtime rows subscription dropped; reopening"
                 );
-                let deadline = tokio::time::Instant::now() + REOPEN_PATIENCE;
+                let deadline = tokio::time::Instant::now() + patience;
                 rows = loop {
                     tokio::time::sleep(REOPEN_RETRY).await;
                     match store.subscribe_rows(table).await {
@@ -323,12 +324,18 @@ async fn produce<S, SFut, T, P, PFut>(
         sample,
         ticks,
         probe_interval,
+        reopen_patience,
         answers,
     } = sources;
     let (changes_tx, mut changes) = mpsc::channel(64);
     let mut followers = tokio::task::JoinSet::new();
     for rows in tables {
-        followers.spawn(follow_table(store.clone(), rows, changes_tx.clone()));
+        followers.spawn(follow_table(
+            store.clone(),
+            rows,
+            reopen_patience,
+            changes_tx.clone(),
+        ));
     }
     drop(changes_tx);
     let (peers_tx, peers) = watch::channel(Vec::new());
@@ -661,6 +668,7 @@ pub(crate) async fn open_fixed(
             sample: || async { None },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
+            reopen_patience: REOPEN_PATIENCE,
             answers: |_| async { true },
         },
         CancellationToken::new(),

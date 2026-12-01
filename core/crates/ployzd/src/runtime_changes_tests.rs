@@ -112,6 +112,8 @@ struct Lab {
     machines: watch::Sender<MachinesSnapshot>,
     sample: Arc<Mutex<Option<RuntimeTelemetry>>>,
     ticks: mpsc::UnboundedSender<()>,
+    /// How many samples the producer has taken.
+    taken: watch::Receiver<usize>,
     /// Peers whose daemon misses every probe.
     silent: Arc<Mutex<BTreeSet<ManagementAddress>>>,
     /// Every address probed, in order.
@@ -129,6 +131,15 @@ impl Lab {
         machines: Vec<Machine>,
         probe_interval: Duration,
     ) -> Self {
+        Self::tuned(cluster, machines, probe_interval, super::REOPEN_PATIENCE).await
+    }
+
+    async fn tuned(
+        cluster: &FakeCluster,
+        machines: Vec<Machine>,
+        probe_interval: Duration,
+        reopen_patience: Duration,
+    ) -> Self {
         let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ReplicatedObservations {
             observations: machines,
             incomplete_ids: Vec::new(),
@@ -136,6 +147,7 @@ impl Lab {
         let sample = Arc::new(Mutex::new(None));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
+        let (took, taken) = watch::channel(0);
         let silent: Arc<Mutex<BTreeSet<ManagementAddress>>> = Arc::default();
         let probed: Arc<Mutex<Vec<ManagementAddress>>> = Arc::default();
         let (silenced, probes) = (silent.clone(), probed.clone());
@@ -146,10 +158,12 @@ impl Lab {
                 machines: machines_rx,
                 sample: move || {
                     let sampled = sampled.lock().unwrap().clone();
+                    took.send_modify(|taken| *taken += 1);
                     async move { sampled }
                 },
                 ticks: UnboundedReceiverStream::new(ticks_rx),
                 probe_interval,
+                reopen_patience,
                 answers: move |address| {
                     probes.lock().unwrap().push(address);
                     let answers = !silenced.lock().unwrap().contains(&address);
@@ -164,6 +178,7 @@ impl Lab {
             machines: machines_tx,
             sample,
             ticks,
+            taken,
             silent,
             probed,
             producer,
@@ -187,9 +202,16 @@ impl Lab {
         }
     }
 
-    fn set_sample(&self, telemetry: RuntimeTelemetry) {
+    /// Returns once the producer has taken `telemetry`.
+    async fn set_sample(&self, telemetry: RuntimeTelemetry) {
+        let mut taken = self.taken.clone();
+        let before = *taken.borrow_and_update();
         *self.sample.lock().unwrap() = Some(telemetry);
         self.ticks.send(()).unwrap();
+        tokio::time::timeout(WAIT, taken.wait_for(|taken| *taken > before))
+            .await
+            .expect("the producer takes the sample")
+            .unwrap();
     }
 }
 
@@ -353,7 +375,8 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
         ]),
         ..RuntimeTelemetry::default()
     };
-    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up));
+    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up))
+        .await;
     let mut reader = lab.open();
     reader.snapshot().await;
     reader
@@ -365,8 +388,10 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
         .await;
     reader.live.clear();
 
-    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up));
-    lab.set_sample(states(MembershipEvidence::Down, MembershipEvidence::Up));
+    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up))
+        .await;
+    lab.set_sample(states(MembershipEvidence::Down, MembershipEvidence::Up))
+        .await;
     reader
         .until(|rows| {
             rows.view().machines().any(|row| {
@@ -490,7 +515,8 @@ async fn a_peer_whose_daemon_stops_answering_is_heard_unanswered_until_it_answer
         Duration::from_millis(20),
     )
     .await;
-    lab.set_sample(membership_of(&[(&peer, MembershipEvidence::Up)]));
+    lab.set_sample(membership_of(&[(&peer, MembershipEvidence::Up)]))
+        .await;
     let mut reader = lab.open();
     reader.snapshot().await;
     reader
@@ -532,7 +558,8 @@ async fn a_peer_whose_membership_reads_down_is_never_probed() {
     lab.set_sample(membership_of(&[
         (&up, MembershipEvidence::Up),
         (&down, MembershipEvidence::Down),
-    ]));
+    ]))
+    .await;
     let mut reader = lab.open();
     reader.snapshot().await;
     // Two missed probes in a row name the peer that invites RPC.
@@ -550,6 +577,29 @@ async fn a_peer_whose_membership_reads_down_is_never_probed() {
 }
 
 #[tokio::test]
+async fn a_store_that_stays_away_ends_each_stream_with_one_unavailable_status() {
+    let mut cluster = FakeCluster::start();
+    let lab = Lab::tuned(
+        &cluster,
+        vec![machine("edge", ENTRY_ID, 1)],
+        Duration::from_secs(3600),
+        Duration::ZERO,
+    )
+    .await;
+    let mut reader = lab.open();
+    reader.snapshot().await;
+
+    cluster.stop();
+    let status = tokio::time::timeout(WAIT, reader.stream.next())
+        .await
+        .expect("the stream ends once the store stays away")
+        .expect("a final status")
+        .expect_err("the stream ends with a status, not a change");
+    assert_eq!(status.code(), tonic::Code::Unavailable, "{status:?}");
+    assert!(reader.stream.next().await.is_none());
+}
+
+#[tokio::test]
 async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
     let (store, server) = crate::corrosion::fake_cluster::store().await;
     let (_machines, machines) = watch::channel(None);
@@ -561,6 +611,7 @@ async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
             sample: || async { None },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
+            reopen_patience: Duration::ZERO,
             answers: |_| async { true },
         },
         CancellationToken::new(),

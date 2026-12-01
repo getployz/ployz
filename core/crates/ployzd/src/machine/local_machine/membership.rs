@@ -18,25 +18,16 @@ use crate::corrosion::{
 use super::{Error, LocalMachine, published_network};
 
 impl LocalMachine {
-    /// Entry-local membership and Corrosion's RTT from the admin socket, with the mesh
-    /// echo's RTT from `paths`.
+    /// Entry-local membership from the admin socket.
     ///
     /// Returns `None` when the admin socket cannot be read, so runtime changes keep
     /// the replicated rows.
-    pub(crate) async fn runtime_telemetry(
-        &self,
-        paths: &crate::network::PathBook,
-    ) -> Option<RuntimeTelemetry> {
-        let Some(cluster) = &self.cluster else {
-            return None;
-        };
-        let local = self.record();
-        let (states, rtts) = read_admin(&cluster.admin).await?;
+    pub(crate) async fn runtime_telemetry(&self) -> Option<RuntimeTelemetry> {
+        let cluster = self.cluster.as_ref()?;
+        let states = cluster.admin.membership(IO_TIMEOUT).await.ok()?;
         Some(RuntimeTelemetry {
             states,
-            rtts,
-            mesh_rtts: paths.rtts(),
-            selected_endpoints: local.selected_endpoints.clone(),
+            ..RuntimeTelemetry::default()
         })
     }
 
@@ -175,17 +166,6 @@ pub(super) async fn machine_rtts(
         .collect())
 }
 
-/// Read membership and RTT from the local admin socket.
-///
-/// Both reads must succeed; otherwise runtime changes keep the replicated rows.
-async fn read_admin(admin: &AdminClient) -> Option<(MembershipStates, Vec<RttObservation>)> {
-    let Ok((states, rtts)) = tokio::try_join!(admin.membership(IO_TIMEOUT), admin.member_rtts())
-    else {
-        return None;
-    };
-    Some((states, rtts))
-}
-
 fn rtts_by_machine(
     machines: &[Machine],
     rtts: &[RttObservation],
@@ -223,7 +203,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::corrosion::AdminClient;
     use ployz_core::{
         AdvertisedEndpoint, CORROSION_GOSSIP_PORT, Machine, MachineId, MachineIdentity,
         MachineName, MachineRuntime, MembershipEvidence, MembershipObservation, RttObservation,
@@ -341,12 +320,6 @@ mod tests {
         assert_eq!(entry_row.membership, MembershipObservation::Up);
         assert_eq!(peer_row.membership, MembershipObservation::Down);
         assert_eq!(peer_row.rtt, None);
-    }
-
-    #[tokio::test]
-    async fn missing_admin_socket_is_unavailable_telemetry() {
-        let admin = AdminClient::new("/no/such/ployz-admin.sock");
-        assert!(read_admin(&admin).await.is_none());
     }
 
     fn machine(name: &str, id: &str, seed: u8) -> Machine {
