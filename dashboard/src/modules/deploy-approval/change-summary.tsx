@@ -16,11 +16,11 @@ const SHOWN_VARIABLES = 6;
 
 export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names: ServiceNames; rule?: { label: string; details: ReactNode } }) {
   const [open, setOpen] = useState<string | null>(null);
-  const notable = [
+  const notable = new Set([
     ...draft.confirm,
     ...[...draft.summaries.map(({ service, host }) => ({ name: service, host })), ...draft.source?.summary.services ?? []]
       .flatMap(({ name, host }) => host === undefined || host.length === 0 ? [] : [`${name}: ${host.join(", ")}`]),
-  ];
+  ]);
   const row = (key: string, icon: ReactNode, name: string, change: string, details: ReactNode) => (
     <li key={key} className="flex flex-col text-sm">
       <div className="flex items-center gap-3">
@@ -40,7 +40,7 @@ export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names
       {draft.summaries.map((summary) => row(`service:${summary.service}`, <PackageIcon />, summary.service, summary.changes.join(" · "),
         <ServiceSummary summary={summary} names={names} />))}
       {rule === undefined ? null : row("rule:", <GitBranchIcon />, "Automatic deploys", rule.label, rule.details)}
-      {notable.map((line) => (
+      {[...notable].map((line) => (
         <li key={`warning:${line}`} className="flex items-center gap-3 text-sm">
           <span className="flex text-warning [&_svg]:size-4"><TriangleAlertIcon /></span>
           <span className="min-w-0 flex-1 break-all">{line}</span>
