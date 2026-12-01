@@ -287,6 +287,43 @@ async fn a_dropped_wait_or_busy_step_does_not_pulse_the_machine() {
     assert!(line.0.lock().unwrap().1.is_empty());
 }
 
+#[tokio::test]
+async fn a_write_that_finished_with_nobody_waiting_is_not_handed_to_the_next() {
+    let liveness = Liveness::default();
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let first = {
+        let writes = Arc::clone(&writes);
+        liveness.write(move || {
+            held.recv().unwrap();
+            writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+    };
+    assert!(first.now_or_never().is_none());
+    release.send(()).unwrap();
+    let finished = || {
+        liveness
+            .writing
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|write| write.task.is_finished())
+    };
+    while !finished() {
+        tokio::task::yield_now().await;
+    }
+    let second = {
+        let writes = Arc::clone(&writes);
+        liveness.write(move || {
+            writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        })
+    };
+    assert!(!second.await);
+    assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_check_nobody_waits_on_is_not_handed_to_the_next() {
     let liveness = Liveness::default();
