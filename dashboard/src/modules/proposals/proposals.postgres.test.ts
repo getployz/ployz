@@ -794,6 +794,17 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production is Protected now.", deployment_id: ASKED } });
   }));
 
+it.live("the CLI follows an agent's shut down to the Deployment it admits", () =>
+  Effect.gen(function* () {
+    const { provided, agent } = yield* shop();
+    const shutDown: ConfigCommand = { command: "admit", admit: "shut_down", id: ASKED, environment: { project: "shop", environment: "production" }, version: null, accept_volume_loss: [] };
+    const review = { approval: "v1:digest", effects: [], diff: { version: "v1", environment: { id: ENVIRONMENT, project: "shop", name: "production" } } };
+    const asker = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null }, made: "agent" } } satisfies CliCall["caller"];
+    const linked = yield* provided(proposeStoreWrite(asker, shutDown, { code: "approval_required", message: "A human must approve this shut down first.", details: review }));
+    const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
+    expect(yield* provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }))).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
+  }));
+
 it.live("an agent's held restart reads back through the CLI credential that asked, until a person denies it with why", () =>
   Effect.gen(function* () {
     const { cluster, provided, agent, owner, found } = yield* shop();

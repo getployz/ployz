@@ -391,7 +391,7 @@ const shipsDeployment = (step: ProposalStep) => {
   if (isDeploy(step)) return step.deploy.command.id;
   if (!isCall(step) || !("write" in step.call)) return undefined;
   const { write } = step.call;
-  return write.command === "admit" && write.admit === "retry" ? write.id : undefined;
+  return write.command === "admit" && (write.admit === "retry" || write.admit === "shut_down") ? write.id : undefined;
 };
 
 /** Every proposal waiting on a person in the Organization, newest first. */
