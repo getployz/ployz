@@ -13,7 +13,7 @@ use std::{
 
 use futures_util::{
     FutureExt as _, Stream,
-    future::{BoxFuture, Shared},
+    future::{BoxFuture, Shared, WeakShared},
 };
 use ployz_core::{OpaquePayload, ServerPhase, ServerWork};
 use tokio::{
@@ -44,7 +44,17 @@ struct State {
     phase: ServerPhase,
     moved: u64,
     busy: Option<(u32, Instant)>,
+    remote: u32,
+    claiming: u32,
     waiting: Option<(Arc<Line>, u64)>,
+}
+
+impl State {
+    fn probed_busy(&self) -> Option<Instant> {
+        self.busy
+            .filter(|_| self.remote == 0 && self.claiming == 0)
+            .map(|(_, since)| since)
+    }
 }
 
 #[derive(Clone)]
@@ -114,18 +124,26 @@ pub(crate) fn moved() {
 }
 
 pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
-    struct Open(Option<Work>);
+    struct Open {
+        work: Option<Work>,
+        returned: bool,
+    }
     impl Drop for Open {
         fn drop(&mut self) {
-            if let Some(work) = &self.0 {
+            if let Some(work) = &self.work {
+                let returned = self.returned;
                 work.state.send_modify(|state| {
                     state.busy = match state.busy {
                         Some((depth, since)) if depth > 1 => Some((depth - 1, since)),
                         _ => None,
                     };
-                    state.moved += 1;
+                    if returned {
+                        state.moved += 1;
+                    }
                 });
-                work.pulse.tick();
+                if returned {
+                    work.pulse.tick();
+                }
             }
         }
     }
@@ -138,8 +156,34 @@ pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
             });
         });
     }
-    let _open = Open(work);
-    step.await
+    let mut open = Open {
+        work,
+        returned: false,
+    };
+    let output = step.await;
+    open.returned = true;
+    output
+}
+
+pub(crate) async fn remote<T>(step: impl Future<Output = T>) -> T {
+    struct Away(Option<Work>);
+    impl Drop for Away {
+        fn drop(&mut self) {
+            if let Some(work) = &self.0 {
+                work.state
+                    .send_modify(|state| state.remote = state.remote.saturating_sub(1));
+            }
+        }
+    }
+    let work = current();
+    if let Some(work) = &work {
+        work.state.send_modify(|state| state.remote += 1);
+    }
+    let away = Away(work);
+    let output = step.await;
+    drop(away);
+    moved();
+    output
 }
 
 pub(crate) async fn queued<T>(line: Option<&Arc<Line>>, claim: impl Future<Output = T>) -> T {
@@ -147,21 +191,31 @@ pub(crate) async fn queued<T>(line: Option<&Arc<Line>>, claim: impl Future<Outpu
         work: Work,
         before: Option<ServerPhase>,
         line: Option<(Arc<Line>, u64)>,
+        acquired: bool,
     }
     impl Drop for Waiting {
         fn drop(&mut self) {
-            if let Some((line, place)) = &self.line {
-                line.leave(*place);
-            }
+            let counted = self.line.take().is_some_and(|(line, place)| {
+                line.leave(place);
+                true
+            });
             let before = self.before.take();
+            let acquired = self.acquired;
             self.work.state.send_modify(|state| {
-                state.waiting = None;
+                state.claiming = state.claiming.saturating_sub(1);
+                if counted {
+                    state.waiting = None;
+                }
                 if let Some(before) = before {
                     state.phase = before;
                 }
-                state.moved += 1;
+                if acquired {
+                    state.moved += 1;
+                }
             });
-            self.work.pulse.tick();
+            if acquired {
+                self.work.pulse.tick();
+            }
         }
     }
     let Some(work) = current() else {
@@ -176,10 +230,20 @@ pub(crate) async fn queued<T>(line: Option<&Arc<Line>>, claim: impl Future<Outpu
                 ServerPhase::Queued { ahead: None },
             ));
         }
-        state.waiting.clone_from(&line);
+        state.claiming += 1;
+        if line.is_some() {
+            state.waiting.clone_from(&line);
+        }
     });
-    let _waiting = Waiting { work, before, line };
-    claim.await
+    let mut waiting = Waiting {
+        work,
+        before,
+        line,
+        acquired: false,
+    };
+    let held = claim.await;
+    waiting.acquired = true;
+    held
 }
 
 pub(crate) fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
@@ -190,7 +254,7 @@ pub(crate) type Probe = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Liveness {
-    running: Mutex<Option<Shared<BoxFuture<'static, bool>>>>,
+    running: Mutex<Option<WeakShared<BoxFuture<'static, bool>>>>,
     syncing: Arc<AtomicBool>,
 }
 
@@ -203,11 +267,11 @@ impl Liveness {
             .running
             .lock()
             .expect("the liveness check is never poisoned");
-        match running.as_ref() {
-            Some(check) if check.peek().is_none() => check.clone(),
+        match running.as_ref().and_then(WeakShared::upgrade) {
+            Some(check) if check.peek().is_none() => check,
             _ => {
                 let check = start().shared();
-                *running = Some(check.clone());
+                *running = check.downgrade();
                 check
             }
         }
@@ -266,7 +330,12 @@ impl Stream for ProgressStream {
     }
 }
 
-pub(crate) fn serve<F>(pulse: Pulse, probe: Probe, work: F) -> Response<ProgressStream>
+pub(crate) fn serve<F>(
+    pulse: Pulse,
+    probe: Probe,
+    report: bool,
+    work: F,
+) -> Response<ProgressStream>
 where
     F: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
 {
@@ -277,6 +346,8 @@ where
                 phase: ServerPhase::Admitting,
                 moved: 0,
                 busy: None,
+                remote: 0,
+                claiming: 0,
                 waiting: None,
             })
             .0,
@@ -286,6 +357,7 @@ where
     let driver = drive(
         handle.clone(),
         probe,
+        report,
         WORK.scope(Some(handle), work),
         sender,
     );
@@ -354,6 +426,7 @@ impl Cadence {
 async fn drive(
     handle: Work,
     probe: Probe,
+    report: bool,
     work: impl Future<Output = Result<Response<OpaquePayload>, Status>>,
     sender: mpsc::UnboundedSender<Result<OpaquePayload, Status>>,
 ) {
@@ -364,12 +437,12 @@ async fn drive(
     let mut cadence = Cadence::new();
     let mut probing: Option<BoxFuture<'static, bool>> = None;
     loop {
-        let (busy_since, waiting) = {
+        let (busy_since, claiming) = {
             let state = states.borrow();
-            (state.busy.map(|(_, since)| since), state.waiting.is_some())
+            (state.probed_busy(), state.claiming > 0)
         };
         let probe_at = busy_since
-            .filter(|_| !waiting && !cadence.is_due() && probing.is_none())
+            .filter(|_| !cadence.is_due() && probing.is_none())
             .map(|since| cadence.probe_at(since));
         tokio::select! {
             biased;
@@ -384,13 +457,13 @@ async fn drive(
                     cadence.own_work_moved();
                 }
             }
-            Ok(()) = pulses.changed(), if waiting => {
+            Ok(()) = pulses.changed(), if claiming => {
                 pulses.borrow_and_update();
                 cadence.machine_moved();
             }
             live = async { probing.as_mut().expect("probing").await }, if probing.is_some() => {
                 probing = None;
-                if live && states.borrow().busy.is_some() {
+                if live && states.borrow().probed_busy().is_some() {
                     cadence.machine_answered();
                     handle.pulse.tick();
                 } else {
@@ -398,6 +471,10 @@ async fn drive(
                 }
             }
             () = tokio::time::sleep_until(cadence.next_frame_at), if cadence.is_due() => {
+                if !report {
+                    cadence.frame_sent();
+                    continue;
+                }
                 let frame = {
                     let state = states.borrow();
                     let phase = match (&state.phase, &state.waiting) {

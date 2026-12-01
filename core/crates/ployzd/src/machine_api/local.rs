@@ -277,10 +277,11 @@ type Progressed = Result<Response<ProgressStream>, Status>;
 
 fn served(
     local: &LocalMachine,
+    asked: bool,
     work: impl std::future::Future<Output = Answer> + Send + 'static,
 ) -> Response<ProgressStream> {
     let (pulse, probe) = local.progress();
-    crate::progress::serve(pulse, probe, crate::progress::busy(work))
+    crate::progress::serve(pulse, probe, asked, crate::progress::busy(work))
 }
 
 macro_rules! catalog_ops {
@@ -503,10 +504,11 @@ impl MachineRpc for MachineService {
 
     async fn ensure_container(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::EnsureContainer>(request)?;
         let refusal = pin_on_ensure(&request.want);
         let service = self.clone();
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             match refusal {
                 Some(refusal) => respond(refusal),
                 None => service.ensure(local, request).await,
@@ -516,10 +518,11 @@ impl MachineRpc for MachineService {
 
     async fn ensure_pinned_container(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::EnsurePinnedContainer>(request)?;
         let refusal = pinned_shape(&request.want);
         let service = self.clone();
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             match refusal {
                 Some(refusal) => respond(refusal),
                 None => service.ensure(local, request).await,
@@ -562,8 +565,9 @@ impl MachineRpc for MachineService {
 
     async fn prepare_volumes(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PrepareVolumes>(request)?;
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             crate::progress::phase(ployz_core::ServerPhase::PreparingVolumes);
             finish(local.prepare_volumes(request.specs).await)
         }))
@@ -584,8 +588,9 @@ impl MachineRpc for MachineService {
 
     async fn remove_volume(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::RemoveVolume>(request)?;
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             crate::progress::phase(ployz_core::ServerPhase::Removing);
             finish(local.remove_volume(request.name, request.force).await)
         }))
@@ -823,8 +828,9 @@ impl MachineRpc for MachineService {
 
     async fn pull_image(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullImage>(request)?;
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             if request.image.is_empty() {
                 return respond(RpcError::invalid_argument("image is required"));
             }
@@ -834,8 +840,9 @@ impl MachineRpc for MachineService {
 
     async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullFreeImage>(request)?;
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             if request.image.is_empty() {
                 return respond(RpcError::invalid_argument("image is required"));
             }
@@ -845,8 +852,9 @@ impl MachineRpc for MachineService {
 
     async fn pull_image_from_machine(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullImageFromMachine>(request)?;
-        Ok(served(&local.clone(), async move {
+        Ok(served(&local.clone(), asked, async move {
             if request.pull.image().is_empty() {
                 return respond(RpcError::invalid_argument("image is required"));
             }

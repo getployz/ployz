@@ -136,6 +136,23 @@ impl OpaquePayload {
         serde_json::from_slice(&self.json).map_err(CodecError::DecodeJson)
     }
 
+    pub fn asking_progress(&self) -> Result<Self, CodecError> {
+        let mut request: serde_json::Map<String, serde_json::Value> = self.decode_json()?;
+        request.insert("progress".into(), serde_json::Value::Bool(true));
+        Self::from_json(&request)
+    }
+
+    #[must_use]
+    pub fn asks_progress(&self) -> bool {
+        #[derive(Deserialize)]
+        struct Asked {
+            #[serde(default)]
+            progress: bool,
+        }
+        self.decode_json::<Asked>()
+            .is_ok_and(|asked| asked.progress)
+    }
+
     pub fn decode_request(&self) -> Result<RpcRequest, CodecError> {
         let header: RequestHeader = self.decode_json()?;
         validate_protocol_major(header.protocol_major)?;
@@ -344,6 +361,8 @@ crate::rpc_catalog!(define_request_body);
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RpcRequest {
     pub protocol_major: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub progress: bool,
     #[serde(flatten)]
     pub body: RpcRequestBody,
 }
@@ -353,6 +372,7 @@ impl From<RpcRequestBody> for RpcRequest {
     fn from(body: RpcRequestBody) -> Self {
         Self {
             protocol_major: PROTOCOL_MAJOR,
+            progress: false,
             body,
         }
     }
