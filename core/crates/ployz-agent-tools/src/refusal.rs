@@ -27,7 +27,7 @@ impl ToolResult {
         match refusal.held_on() {
             Some(on) => Self::Held(Box::new(Held {
                 on,
-                fallback: refusal,
+                fallback: refusal.with_retry(Call::same()),
             })),
             None => Self::Refused(Box::new(refusal)),
         }
@@ -278,6 +278,9 @@ impl Refusal {
             return Some(HeldOn::Claim { url });
         }
         let named = |key| self.details.get(key).and_then(Value::as_str);
+        if named("status").is_some_and(|status| status != "presented") {
+            return None;
+        }
         Some(HeldOn::Proposal {
             proposal_id: named("proposal_id")?.to_owned(),
             url: named("url")?.to_owned(),
@@ -337,10 +340,12 @@ pub(crate) fn from_store_with(
     if let Some(url) = details.get("claim_url").and_then(Value::as_str) {
         refusal = refusal.with_fix(&Fix::Claim { url: url.into() });
     }
-    if let (Some(proposal_id), Some(url)) = (details.get("proposal_id"), details.get("url")) {
-        refusal = refusal
-            .with_detail("proposal_id", proposal_id.clone())
-            .with_detail("url", url.clone());
+    if details.get("proposal_id").is_some() {
+        for key in ["proposal_id", "url", "status"] {
+            if let Some(value) = details.get(key) {
+                refusal = refusal.with_detail(key, value.clone());
+            }
+        }
     }
     if details.get("settled") == Some(&Value::Bool(true)) {
         refusal = refusal.with_detail("settled", Value::Bool(true));

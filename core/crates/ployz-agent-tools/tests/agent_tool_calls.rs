@@ -1801,6 +1801,31 @@ fn an_act_cloud_holds_for_a_person_waits_on_its_proposal_and_is_never_retried() 
 }
 
 #[test]
+fn an_act_whose_proposal_was_already_decided_is_not_held() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(_) => Err(rpc_error(
+            "conflict",
+            json!({ "proposal_id": "p-1", "status": "approved", "url": "https://ployz.dev/cloud/acme/approve/p-1" }),
+        )),
+    };
+
+    let refusal = drive(
+        &store,
+        in_org(),
+        "server_drain",
+        json!({ "server": "web-2" }),
+        "act-1",
+        &mut cloud,
+    )
+    .refused();
+
+    assert_eq!(refusal.details["status"], "approved");
+}
+
+#[test]
 fn a_server_that_does_not_answer_is_forgotten_without_a_reset() {
     let store = shop();
     let mut acted = Vec::new();

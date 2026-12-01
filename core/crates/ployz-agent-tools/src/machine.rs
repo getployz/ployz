@@ -922,7 +922,7 @@ fn done(state: State, refusal: Refusal) -> (Step, State) {
     };
     (
         Step::Done {
-            result: ToolResult::from_refusal(refusal),
+            result: ToolResult::Refused(Box::new(refusal)),
         },
         state,
     )
