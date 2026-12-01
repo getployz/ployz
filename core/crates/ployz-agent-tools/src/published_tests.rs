@@ -1,8 +1,8 @@
-use ployz_core::RpcError;
+use ployz_core::{RpcError, RpcErrorCode};
 use serde_json::json;
 
 use super::*;
-use crate::{Ask, Place, StoreAt, Write, resume, start};
+use crate::{Ask, HeldOn, Place, StoreAt, Write, resume, start};
 
 const PLACE: Place = Place {
     project: None,
@@ -81,4 +81,39 @@ fn a_published_command_s_refusal_never_repeats_a_secret_s_text() {
         Some(&json!("role")),
         "{refused}"
     );
+}
+
+#[test]
+fn a_published_command_waiting_on_a_proposal_is_held_and_never_retried() {
+    let commands = [command(true)];
+    let (_, state) = start(
+        "org_member_role",
+        json!({ "role": "admin" }),
+        &PLACE,
+        "call-1",
+        &commands,
+    );
+    let url = "https://ployz.dev/cloud/acme/approve/p-1";
+    let error = RpcError::new(
+        RpcErrorCode::Conflict,
+        format!("Waiting for approval at {url}."),
+    )
+    .with_details(
+        json!({ "proposal_id": "p-1", "status": "presented", "url": url, "writes": "none" }),
+    );
+    let (step, _) = resume(state, vec![Err(error)]);
+    let Step::Done {
+        result: ToolResult::Held(held),
+    } = step
+    else {
+        panic!("held: {step:?}");
+    };
+    assert_eq!(
+        held.on,
+        HeldOn::Proposal {
+            proposal_id: "p-1".to_owned(),
+            url: url.to_owned()
+        }
+    );
+    assert!(held.fallback.retry.is_same(), "{held:?}");
 }

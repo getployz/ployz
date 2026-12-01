@@ -98,14 +98,18 @@ impl PublishedCommand {
             .filter(|(key, _)| takes.is_some_and(|takes| takes.contains_key(*key)))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        ToolResult::Refused(Box::new(Refusal {
+        let refusal = Refusal {
             field,
             expected,
-            retry: Call::new(&self.name, Value::Object(only_fields_it_takes)),
             writes,
             details: error.details,
             ..Refusal::new(error.code, error.message)
-        }))
+        };
+        let refusal = match refusal.retries() {
+            true => refusal.with_retry(Call::new(&self.name, Value::Object(only_fields_it_takes))),
+            false => refusal,
+        };
+        ToolResult::from_refusal(refusal)
     }
 }
 

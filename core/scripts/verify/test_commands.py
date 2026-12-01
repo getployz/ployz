@@ -93,7 +93,7 @@ class EnrollPublicIp(unittest.TestCase):
             calls.append(args)
             added = cluster.json.dumps(dict(server=dict(machine=dict(id="m1")))).encode()
             return cluster.subprocess.CompletedProcess(args, 0, added, b"")
-        run = dict(cloud=dict(url="http://localhost:3000")) if cloud else {}
+        run = dict(cloud=dict(url="http://localhost:3000"), passkey_choice=["--no-passkeys"]) if cloud else {}
         node = dict(name="machine-1", ssh="root@203.0.113.1:22", address=address, endpoint=cluster.endpoint(address))
         with unittest.mock.patch.object(cluster, "cli", cli):
             cluster.enroll(run, unittest.mock.Mock(evidence="/evidence"), node, Path("/private"))
@@ -111,6 +111,7 @@ class EnrollPublicIp(unittest.TestCase):
     def test_a_cloud_boat_server_sets_its_ipv6_after_enrolling(self):
         calls = self.enroll("2001:41d0:8:829c:100::30", cloud=True)
         self.assertEqual([args[1:3] for args in calls], [["server", "add"], ["server", "set"]])
+        self.assertIn("--no-passkeys", calls[0])
         self.assertEqual(calls[1], ["--json", "server", "set", "m1", "--public-ip", "2001:41d0:8:829c:100::30"])
 
     def test_a_private_address_enrolls_with_no_public_ip_and_sets_none(self):

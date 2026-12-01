@@ -37,7 +37,7 @@ pub use ployz_core::scrub::excerpt::{LineCap, LogExcerpt, LogText, Withheld};
 pub use ployz_core::scrub::{Channel, FrameScrub, SealedForms, SealedValues};
 pub use ployz_store::{Accept, Confirmation};
 pub use published::{CommandRun, PublishedCommand};
-pub use refusal::{Call, NOT_SETTINGS, Refusal, ToolResult, Writes};
+pub use refusal::{Call, Held, HeldOn, NOT_SETTINGS, Refusal, ToolResult, Writes};
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{

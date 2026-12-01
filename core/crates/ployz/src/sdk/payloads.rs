@@ -202,6 +202,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::Step>();
     declarations.add::<ployz_agent_tools::Refusal>();
     declarations.add::<ployz_agent_tools::Fix>();
+    declarations.add::<ployz_agent_tools::HeldOn>();
     declarations.add::<ployz_agent_tools::Answer>();
     declarations.add::<ployz_agent_tools::cloud::ServersAnswer>();
     declarations.add::<ployz_agent_tools::cloud::GithubAnswer>();

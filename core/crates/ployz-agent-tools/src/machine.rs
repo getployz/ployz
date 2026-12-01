@@ -937,7 +937,7 @@ fn advance(mut state: State) -> (Step, State) {
             let refusal = finish(*refusal, entry, &call, &state.call_key);
             (
                 Step::Done {
-                    result: ToolResult::Refused(Box::new(refusal)),
+                    result: ToolResult::from_refusal(refusal),
                 },
                 state,
             )

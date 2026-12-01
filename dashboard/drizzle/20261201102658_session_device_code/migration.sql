@@ -1,0 +1,1 @@
+ALTER TABLE "session" ADD COLUMN "device_code" text;

@@ -78,7 +78,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
     const link = yield* linkDeploy(caller, call.command);
     if (link !== null) {
-      return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, url: link.linked.url }));
+      return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, status: link.linked.status, url: link.linked.url }));
     }
     // An Organization rule's ask never turns into a yes because Ployz couldn't hold the Deploy for a person.
     if (!byAgent && decision?.effect === "ask" && decision.rule.source === "organization") {
