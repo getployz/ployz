@@ -142,6 +142,10 @@ pub(crate) struct Steer {
 }
 
 impl Steer {
+    fn is_empty(&self) -> bool {
+        self.preferred.is_empty() && self.avoided.is_empty()
+    }
+
     pub(crate) fn of<'m>(
         requested: &RequestedServiceSpec,
         machines: impl IntoIterator<Item = &'m ployz_core::Machine>,
@@ -1037,46 +1041,60 @@ pub(super) fn plan_replicated(
                 machines.iter().map(|machine| &machine.machine),
                 &placement.hosts,
             );
-            let select = |slow_disks: &BTreeSet<MachineId>, capacity: &mut CapacityBudget| {
-                let mut sockets = placement.sockets.clone();
-                select_replicated(
-                    target.spread,
-                    current,
-                    eligible.clone(),
-                    (&placement.occupancy, slow_disks, &steer),
-                    (capacity, &mut sockets),
-                    error.clone(),
-                    (options, landing),
-                )
-            };
             let slow = eligible
                 .iter()
                 .filter(|id| placement.slow_disks.contains(id))
                 .copied()
                 .collect::<BTreeSet<_>>();
-            if slow.is_empty() {
-                select(&slow, &mut placement.capacity)?
-            } else {
+            let select =
+                |slow_disks: &BTreeSet<MachineId>, steer: &Steer, capacity: &mut CapacityBudget| {
+                    let mut sockets = placement.sockets.clone();
+                    select_replicated(
+                        target.spread,
+                        current,
+                        eligible.clone(),
+                        (&placement.occupancy, slow_disks, steer),
+                        (capacity, &mut sockets),
+                        error.clone(),
+                        (options, landing),
+                    )
+                };
+            let rank = |steer: &Steer, capacity: &mut CapacityBudget| {
+                if slow.is_empty() {
+                    return select(&slow, steer, capacity).map(|ranked| (ranked, Vec::new()));
+                }
                 // The seeded spread without the slow disks' rank tells which slow disk lost a
                 // copy to it.
-                let unranked = select(&BTreeSet::new(), &mut placement.capacity.clone());
-                let ranked = select(&slow, &mut placement.capacity)?;
-                if let Ok(unranked) = &unranked
-                    && ranked.starts()
-                {
-                    for machine_id in slow
+                let unranked = select(&BTreeSet::new(), steer, &mut capacity.clone());
+                let ranked = select(&slow, steer, capacity)?;
+                let lost = match &unranked {
+                    Ok(unranked) if ranked.starts() => slow
                         .iter()
                         .filter(|id| unranked.places_on(id) && !ranked.places_on(id))
-                    {
-                        placement
-                            .ranked_last
-                            .entry(*machine_id)
-                            .or_default()
-                            .insert(requested.name.clone());
-                    }
+                        .copied()
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                Ok((ranked, lost))
+            };
+            // Preferences are soft: a Deploy the default spread fits never fails for them.
+            let mut trial = placement.capacity.clone();
+            let (reservation, lost) = match rank(&steer, &mut trial) {
+                Ok(ranked) => {
+                    placement.capacity = trial;
+                    ranked
                 }
-                ranked
+                Err(_) if !steer.is_empty() => rank(&Steer::default(), &mut placement.capacity)?,
+                Err(error) => return Err(error),
+            };
+            for machine_id in lost {
+                placement
+                    .ranked_last
+                    .entry(machine_id)
+                    .or_default()
+                    .insert(requested.name.clone());
             }
+            reservation
         }
     };
     let by_id = current

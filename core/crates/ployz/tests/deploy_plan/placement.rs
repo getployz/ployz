@@ -5137,3 +5137,50 @@ fn a_row_with_one_matching_server_says_its_copies_share_it() {
     );
     assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
 }
+
+#[test]
+fn a_preference_the_spread_cannot_honour_never_fails_the_deploy() {
+    let api = steered(
+        by_rows(
+            replicated("api", 1),
+            serde_json::json!([
+                {"region": "eu", "labels": {"color": "red"}, "count": 1},
+                {"region": "eu", "labels": {"shade": "blue"}, "count": 1},
+            ]),
+            "eu",
+        ),
+        serde_json::json!({"avoid": {"servers": ["n2"]}}),
+    );
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            with_label(
+                with_label(in_region(machine('1', "n1"), "eu"), "color", "red"),
+                "shade",
+                "blue",
+            ),
+            with_label(in_region(machine('2', "n2"), "eu"), "color", "red"),
+            with_label(in_region(machine('3', "n3"), "eu"), "shade", "blue"),
+        ],
+        capacity: capacity([('1', 1), ('2', 1), ('3', 0)]),
+        ..Default::default()
+    };
+    let mut plain = api.clone();
+    plain.preferences = None;
+    let mut fitted = 0;
+    for seed in 0..16 {
+        let options = PlanOptions {
+            placement_seed: seed,
+            ..runner_options()
+        };
+        if plan_deploy([&plain], &snapshot, options.clone()).is_err() {
+            continue;
+        }
+        fitted += 1;
+        let preview = plan_deploy([&api], &snapshot, options)
+            .unwrap_or_else(|error| panic!("seed {seed}: {error:?}"));
+        let mut started = copies_of(&preview, "api");
+        started.sort();
+        assert_eq!(started, [machine_id('1'), machine_id('2')], "seed {seed}");
+    }
+    assert!(fitted > 0);
+}
