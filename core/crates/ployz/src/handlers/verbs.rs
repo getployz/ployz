@@ -344,11 +344,11 @@ pub(crate) const DEBUG_LOCAL_RPC: Verb = Verb::internal_as(
     Run::Result(debug::local_rpc),
 );
 #[cfg(feature = "verify-faults")]
-pub(crate) const DEBUG_RUNTIME_ROWS: Verb = Verb::internal(
+pub(crate) const DEBUG_RUNTIME_ROWS: Verb = Verb::internal_as(
     "debug runtime-rows",
     Never,
     debug::runtime_rows_command,
-    debug::runtime_rows,
+    Run::Lines(debug::runtime_rows),
 );
 #[cfg(feature = "verify-faults")]
 pub(crate) const DEBUG_VOLUME_RPC: Verb = Verb::internal_as(
@@ -610,11 +610,11 @@ pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal_as(
     Run::Result(github_rule::approve),
 )
 .docs("deploy/github.md");
-pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
+pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud_as(
     "github rule end",
     Never,
     github_rule::end_command,
-    github_rule::end,
+    Run::Result(github_rule::end),
 )
 .docs("deploy/github.md");
 pub(crate) const GITHUB_TREE: Verb = Verb::cloud_as(
@@ -734,8 +734,13 @@ pub(crate) const LOGIN: Verb = Verb::local_as(
     Run::Events(login::login),
 )
 .docs("account/account.md");
-pub(crate) const LOGOUT: Verb =
-    Verb::local("logout", Never, login::logout_command, login::logout).docs("account/account.md");
+pub(crate) const LOGOUT: Verb = Verb::local_as(
+    "logout",
+    Never,
+    login::logout_command,
+    Run::Result(login::logout),
+)
+.docs("account/account.md");
 pub(crate) const LOGS: Verb = Verb::cloud_as(
     "logs",
     Never,
