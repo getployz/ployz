@@ -435,8 +435,15 @@ async fn depart(
         let removed =
             cloud::account::follow_removal(credential, &selected.name, removal.following(), id)
                 .await?;
-        if let Release::Kept { reason } = &removed.release {
-            crate::ui::warn(format!("Cloud keeps its hold on the Cluster: {reason}"));
+        match &removed.release {
+            Release::Kept { reason } => {
+                crate::ui::warn(format!("Cloud keeps its hold on the Cluster: {reason}"));
+            }
+            Release::Unrecognized => crate::ui::warn(
+                "Cloud removed the Server, but this version of Ployz can't tell whether Cloud \
+                 still holds the Cluster. Upgrade Ployz to see it.",
+            ),
+            Release::OthersRemain | Release::Released => {}
         }
         return Ok(Some(removed.release));
     }
@@ -486,12 +493,11 @@ fn report(
     let Surveyed {
         observed, short, ..
     } = surveyed;
-    let cloud_released = release
+    let known = release
         .as_ref()
-        .map(|release| *release == Release::Released);
-    let cloud_kept = release
-        .as_ref()
-        .map(|release| matches!(release, Release::Kept { .. }));
+        .filter(|release| **release != Release::Unrecognized);
+    let cloud_released = known.map(|release| *release == Release::Released);
+    let cloud_kept = known.map(|release| matches!(release, Release::Kept { .. }));
     crate::ui::stream(format_args!("{} Server {}.", removal.done(), selected.name));
     for loss in &observed.data_loss {
         crate::ui::stream(format_args!(

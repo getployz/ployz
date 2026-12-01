@@ -179,15 +179,22 @@ where
             initial_policy.clone(),
         );
         progress(EnrollStage::Enrolling);
-        let outcome = match cloud::enroll::enroll(&url, token, &identity)
+        let config = plan.reach().config();
+        let approves = device::key::load(&device::key::path(&config))?.is_some();
+        let asking = if approves {
+            identity.approving()
+        } else {
+            identity.clone()
+        };
+        let outcome = match cloud::enroll::enroll(&url, token, &asking)
             .instrument(crate::trace::phase("cloud.enroll"))
             .await
         {
             Err(error)
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
-                let config = plan.reach().config();
-                if device::key::load(&device::key::path(&config))?.is_some() {
+                let refused_after_draft = tokio::time::Instant::now();
+                if approves {
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
                         join_confirmation: None,
@@ -202,50 +209,56 @@ where
                         runtime: Default::default(),
                         capabilities: Vec::new(),
                         first_key: None,
+                        adding_cli_approves: false,
                     };
                     // The join waits on the Server Cloud's Register reached. The one entry Cloud
                     // hands over is usually it; when it holds no such join, every Server is asked.
-                    let mut signed = false;
-                    for every in [false, true] {
-                        let mut entry = if every {
-                            plan.reach()
-                                .any_entry()
-                                .instrument(crate::trace::phase("entry.connect"))
-                                .await?
-                        } else {
-                            match plan
-                                .reach()
-                                .entry()
-                                .instrument(crate::trace::phase("entry.connect"))
-                                .await
-                            {
-                                Ok(entry) => entry,
-                                // An entry Cloud handed over that doesn't answer leaves the others.
-                                Err(error)
-                                    if error.connect_error().is_some()
-                                        || error.connect_failure().is_some() =>
+                    let code = ployz_core::authority::join::code(
+                        machine_token.id,
+                        machine_token.public_key,
+                    );
+                    let signed =
+                        device::within_approval_window(refused_after_draft, &name, &code, async {
+                            for every in [false, true] {
+                                let mut entry = if every {
+                                    plan.reach()
+                                        .any_entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await?
+                                } else {
+                                    match plan
+                                        .reach()
+                                        .entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await
+                                    {
+                                        Ok(entry) => entry,
+                                        Err(error)
+                                            if error.connect_error().is_some()
+                                                || error.connect_failure().is_some() =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(error) => return Err(error),
+                                    }
+                                };
+                                let from = if crate::sealing_pin::SealTo::direct(&entry) {
+                                    JoinEntry::Chosen {
+                                        pins_its_devices: false,
+                                    }
+                                } else {
+                                    JoinEntry::relayed(&config).await?
+                                };
+                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                    .instrument(crate::trace::phase("approve"))
+                                    .await?
                                 {
-                                    continue;
+                                    return Ok(true);
                                 }
-                                Err(error) => return Err(error),
                             }
-                        };
-                        // This join's pin is this computer's Device alone, whatever the route.
-                        let from = if crate::sealing_pin::SealTo::direct(&entry) {
-                            JoinEntry::Chosen {
-                                pins_its_devices: false,
-                            }
-                        } else {
-                            JoinEntry::relayed(&config).await?
-                        };
-                        if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                            .instrument(crate::trace::phase("approve"))
-                            .await?
-                        {
-                            signed = true;
-                            break;
-                        }
-                    }
+                            Ok(false)
+                        })
+                        .await?;
                     if signed {
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))

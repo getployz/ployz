@@ -127,7 +127,8 @@ pub(super) fn status(root: &ArgMatches) -> Result<(), Error> {
                 | DeploymentStatus::Running
                 | DeploymentStatus::Applied
                 | DeploymentStatus::Cancelling
-                | DeploymentStatus::Cancelled => None,
+                | DeploymentStatus::Cancelled
+                | DeploymentStatus::Unrecognized => None,
             };
             if let Some(reason) = reason {
                 attention.push(

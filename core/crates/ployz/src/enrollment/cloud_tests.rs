@@ -826,3 +826,44 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
         None
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_past_its_window_stops_and_names_the_person_command() {
+    let name = MachineName::parse("s011").unwrap();
+    let late = crate::device::within_approval_window(
+        tokio::time::Instant::now(),
+        &name,
+        "jpn2vwji3hynevlczkjr",
+        async {
+            tokio::time::sleep(Duration::from_millis(
+                ployz_core::ADDING_CLI_APPROVAL_MILLIS + 1,
+            ))
+            .await;
+            Ok(true)
+        },
+    )
+    .await
+    .expect_err("an approval past the window stops");
+    let text = error_chain::row(&late);
+    assert!(
+        text.contains("s011's join wasn't approved within 120 seconds"),
+        "{text}"
+    );
+    assert!(
+        late.json()
+            .to_string()
+            .contains("ployz device approve --join jpn2vwji3hynevlczkjr"),
+        "{}",
+        late.json()
+    );
+    assert!(
+        crate::device::within_approval_window(
+            tokio::time::Instant::now(),
+            &name,
+            "jpn2vwji3hynevlczkjr",
+            async { Ok(true) }
+        )
+        .await
+        .unwrap()
+    );
+}

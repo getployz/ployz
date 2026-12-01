@@ -671,6 +671,7 @@ const dispatched = (assignment: EnrollmentAssignment, identity: EnrollmentIdenti
   const request: RegisterRequest = { ...assignment.request, capabilities: [...identity.capabilities ?? []] };
   if (identity.joinConfirmation !== undefined) request.join_confirmation = identity.joinConfirmation;
   if (identity.firstKey !== undefined) request.first_key = identity.firstKey;
+  if (identity.approvesJoin === true) request.adding_cli_approves = true;
   return { ...assignment, request };
 };
 
