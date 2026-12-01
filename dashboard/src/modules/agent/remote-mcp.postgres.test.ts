@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { it } from "@effect/vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PgAsyncSelectBuilder, PgTable, SelectedFields } from "drizzle-orm/pg-core";
@@ -10,7 +11,7 @@ import { afterEach, expect, vi } from "vitest";
 import { disconnectAgent, listConnectedAgents, revokeAccountSession } from "#/modules/account/account.server";
 import { connectAgent, connectChoices } from "#/modules/agent/connect.server";
 import { INTENT_REFUSAL } from "#/modules/agent/agent-runner.server";
-import { CATALOG } from "#/modules/agent/agent-tools";
+import { CATALOG, GUIDE } from "#/modules/agent/agent-tools";
 import { asTestDouble } from "#/lib/test-double";
 import { McpAnalytics, type McpAnalyticsService, type McpCapture } from "#/modules/agent/agent-calls.server";
 import { serveAuth, serveMcpMetadata, serveRegistryProof, serveRemoteMcp } from "#/modules/agent/remote-mcp.server";
@@ -390,6 +391,49 @@ it.live("a connected agent lists the tools, reads Shop, and a refused call leave
     const refused = yield* agent.call("service_add", { ...SHOP, project: "nope", name: "cache", image: "redis:7" });
     expect(refused).toMatchObject({ isError: true, body: { ok: false, refusal: { code: "not_found" } } });
     expect(yield* agent.call("environment_show", SHOP)).toMatchObject({ isError: false, body: { ok: true } });
+  }).pipe(Effect.scoped), 30_000);
+
+const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+
+/** The JSON-RPC error a request fails with. */
+const refusedWith = (failing: Promise<unknown>, code: number) => Effect.promise(() => expect(failing).rejects.toMatchObject({ code }));
+
+it.live("a connected agent loads each skill, and every file it reads matches the manifest it was listed with", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const skills = new SkillsClient(agent.client);
+    expect(skills.supported).toBe(true);
+    const listed = yield* Effect.promise(() => skills.list());
+    expect(listed.invalid).toEqual([]);
+    expect(listed.skills.map((skill) => skill.uri)).toEqual(["skill://ployz-debug/SKILL.md", "skill://ployz/SKILL.md"]);
+    for (const skill of listed.skills) {
+      expect((yield* Effect.promise(() => skills.get(skill.uri))).skill).toEqual(skill);
+      const { contents } = yield* Effect.promise(() => agent.client.readResource({ uri: skill.uri }));
+      const text = contents[0] !== undefined && "text" in contents[0] ? contents[0].text : null;
+      // The same bytes, and so the same digest, as `ployz mcp` serves from the shared source.
+      const source = GUIDE.skills.find((each) => skill.uri === `skill://${each.name}/SKILL.md`);
+      expect(text).toBe(source?.text);
+      expect(skill.resources).toEqual([{ uri: skill.uri, digest: sha256(text ?? ""), size: Buffer.byteLength(text ?? "") }]);
+      expect((yield* Effect.promise(() => skills.read(skill))).verified).toBe(true);
+    }
+    yield* refusedWith(skills.get("skill://kubectl/SKILL.md"), -32602);
+    yield* refusedWith(agent.client.readResource({ uri: "skill://ployz/references/missing.md" }), -32602);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a connected agent's prompts list their arguments and render with them", () =>
+  Effect.gen(function* () {
+    const shop = yield* hostedShop();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const { prompts } = yield* Effect.promise(() => agent.client.listPrompts());
+    expect(prompts.map((prompt) => prompt.name)).toEqual(["deploy", "why-is-it-down"]);
+    expect(prompts.find((prompt) => prompt.name === "why-is-it-down")?.arguments?.map((argument) => argument.name)).toEqual(["service", "project", "environment"]);
+    const got = yield* Effect.promise(() => agent.client.getPrompt({ name: "why-is-it-down", arguments: { service: "web", project: "shop", environment: "staging" } }));
+    const [message] = got.messages;
+    expect(message?.role).toBe("user");
+    const text = message?.content.type === "text" ? message.content.text : "";
+    for (const given of ["`web`", "`shop`", "`staging`"]) expect(text).toContain(given);
+    yield* refusedWith(agent.client.getPrompt({ name: "kubectl" }), -32602);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a call that does not say why it is made is refused, and feedback needs no reason", () =>

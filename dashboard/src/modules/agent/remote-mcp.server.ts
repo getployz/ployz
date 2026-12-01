@@ -1,13 +1,14 @@
 import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
 import { createResourceServerChallenge } from "@better-auth/oauth-provider";
-import { type CallToolResult, createMcpHandler, fromJsonSchema, type JsonSchemaValidator, type jsonSchemaValidator, McpServer } from "@modelcontextprotocol/server";
+import { type CallToolResult, createMcpHandler, fromJsonSchema, type JsonSchemaValidator, type jsonSchemaValidator, McpServer, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
+import { memorySkillFiles, type SkillCatalog, SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
 import { APIError } from "better-auth/api";
 import { Effect, Option, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { AGENT_TOOLS, type AgentResult, runAgentCall } from "#/modules/agent/agent-runner.server";
 import type { AgentCaller } from "#/modules/identity/actor";
-import { CATALOG } from "#/modules/agent/agent-tools";
+import { agentPrompt, CATALOG, GUIDE } from "#/modules/agent/agent-tools";
 import { asRecord, asString, projectJsonValue } from "#/lib/json";
 import type { JsonObject } from "#/db/tables";
 import { type CallOrigin, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
@@ -123,6 +124,28 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
 
 const SERVER_VERSION = "1.0.0";
 
+/** The registry's skills, each served at `skill://<name>/SKILL.md` with the digest `ployz mcp` gives it. */
+const SKILLS: Promise<SkillCatalog> = SkillsExtension.load(
+  memorySkillFiles(Object.fromEntries(GUIDE.skills.map((skill) => [`${skill.name}/SKILL.md`, skill.text]))),
+  { strict: true },
+);
+
+/** The registry's prompts as slash commands; every argument is an optional string. */
+const registerPrompts = (server: McpServer) => {
+  for (const prompt of GUIDE.prompts) {
+    const properties = Object.fromEntries(prompt.arguments.map((argument) => [argument.name, { type: "string", description: argument.description }]));
+    server.registerPrompt(prompt.name, {
+      title: prompt.title,
+      description: prompt.description,
+      argsSchema: fromJsonSchema<Record<string, string>>({ type: "object", properties }),
+    }, (args) => {
+      const text = agentPrompt(prompt.name, args);
+      if (text === null) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No prompt named ${prompt.name}`);
+      return { description: prompt.description, messages: [{ role: "user", content: { type: "text", text } }] };
+    });
+  }
+};
+
 const FEEDBACK_TOOL = "send_feedback";
 const FEEDBACK_SCHEMA: JsonObject = {
   type: "object",
@@ -176,7 +199,7 @@ const originOf = (caller: AgentCaller, request: Request, hello: Hello): CallOrig
 });
 
 /** One MCP server for one request, acting as `caller`; every request key it uses lands in `keys`. */
-const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>) => {
+const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>, skills: SkillCatalog) => {
   const server = new McpServer({
     name: "ployz",
     title: CATALOG.title,
@@ -185,6 +208,8 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
     websiteUrl: appUrl.origin,
     icons: [{ src: new URL("/assets/logo-mark.svg", appUrl).href, mimeType: "image/svg+xml", sizes: ["any"] }],
   }, { instructions: CATALOG.instructions });
+  skills.attach(server);
+  registerPrompts(server);
   const headerKey = requestKeyOf(request.headers.get(REQUEST_KEY_HEADER));
   const link = () => `${new URL(`/cloud/${caller.organization.slug}`, appUrl).href}?chat=${randomUUID()}`;
   for (const tool of AGENT_TOOLS) {
@@ -272,7 +297,8 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
     if (caller === null) return challenge(resource, "This connection is no longer authorized. Connect Ployz again.");
     const hello = await helloOf(verified);
     const origin = originOf(caller, verified, hello);
-    const handler = createMcpHandler(() => serverFor(caller, verified, origin, run, app.url, keys), { legacy: "stateless", responseMode: "json" });
+    const skills = await SKILLS;
+    const handler = createMcpHandler(() => serverFor(caller, verified, origin, run, app.url, keys, skills), { legacy: "stateless", responseMode: "json" });
     const startedAt = new Date();
     try {
       const answer = await handler.fetch(verified);

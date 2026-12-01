@@ -128,7 +128,8 @@ claude mcp add -s user ployz -- ployz mcp
 
 For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your login. It acts as
 this computer's agent login, which `ployz login --agent` adds beside yours. Until you add one,
-every tool call fails and names the command.
+every tool call fails and names the command. It also serves the Ployz
+[skills and prompts](../account/connect-an-agent.md#skills-and-prompts).
 
 ### Log an agent in
 

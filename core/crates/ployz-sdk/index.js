@@ -273,6 +273,8 @@ const machineUpgradeAttemptId = rpc(native.machineUpgradeAttemptId);
 const ployzVersion = rpc(native.ployzVersion);
 const pinImages = rpc(native.pinImages);
 const agentTools = rpc(native.agentTools);
+const agentGuide = rpc(native.agentGuide);
+const agentPrompt = rpc(native.agentPrompt);
 const agentStart = rpc(native.agentStart);
 const agentResume = rpc(native.agentResume);
 const agentCloudCall = rpc(native.agentCloudCall);
@@ -312,6 +314,8 @@ module.exports = {
   ployzVersion,
   pinImages,
   agentTools,
+  agentGuide,
+  agentPrompt,
   agentStart,
   agentResume,
   agentCloudCall,

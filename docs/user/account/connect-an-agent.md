@@ -41,6 +41,22 @@ If a reply gets lost, the agent can resend a write without running it twice, as 
 the same `request_key` (or `x-ployz-request-key` header) both times. A call without one is a new
 run each time, and Ployz tells agents this when they connect.
 
+## Skills and prompts
+
+Ployz also gives the agent two skills. An app that loads skills from MCP servers, like VS Code or
+Claude Code, loads one when the work calls for it, and asks you first if the app is set up that way:
+
+- **ployz**: change and deploy an app, and what to hand you when a deploy waits on you.
+- **ployz-debug**: find out why something is down from its status, deployments, logs and metrics.
+
+Two prompts show as commands, like `/ployz:deploy` in Claude Code:
+
+- **deploy** reviews what's staged, deploys it and follows the deployment to its end.
+- **why-is-it-down** finds out why a service is down without changing anything.
+
+Each takes a project and environment, and **why-is-it-down** a service. Leave them out to use the
+ones the agent is working in. `ployz mcp` serves the same skills and prompts.
+
 ## Why the agent calls a tool
 
 Every tool takes an `intent`: a short sentence on the goal the call serves, such as "Check why the

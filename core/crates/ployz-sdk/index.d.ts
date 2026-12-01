@@ -43,6 +43,8 @@ export * from "./generated/payloads";
 export type { CapabilityName } from "./generated/capabilities";
 export {
   agentCloudCall,
+  agentGuide,
+  agentPrompt,
   agentResume,
   agentStart,
   agentTools,

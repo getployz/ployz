@@ -29,6 +29,35 @@ pub fn agent_tools(
     }))
 }
 
+/// The skills and prompts a host offers beside the tools: `{ skills, prompts }`.
+///
+/// # Errors
+/// Returns an error when they fail to encode.
+#[napi(
+    ts_return_type = "{ skills: { name: string; text: string }[]; prompts: { name: string; title: string; description: string; arguments: { name: string; description: string }[] }[] }"
+)]
+pub fn agent_guide() -> Result<serde_json::Value> {
+    to_json(&serde_json::json!({
+        "skills": tools::guide::SKILLS,
+        "prompts": tools::guide::PROMPTS,
+    }))
+}
+
+/// The message the prompt `name` puts to the agent with `arguments` filled in, or `null`
+/// when there is no such prompt.
+///
+/// # Errors
+/// Returns `invalid_argument` when `arguments` is not an object of strings.
+#[napi(ts_return_type = "string | null")]
+pub fn agent_prompt(
+    name: String,
+    #[napi(ts_arg_type = "Readonly<Record<string, string>>")] arguments: serde_json::Value,
+) -> Result<Option<String>> {
+    let arguments: std::collections::BTreeMap<String, String> =
+        from_js(arguments).map_err(invalid_argument)?;
+    Ok(tools::guide::prompt(&name).map(|prompt| prompt.message(&arguments)))
+}
+
 /// Start `tool`, compiled or one of `published`, on `input` at `place`: `{ step, state }`. `call_key` is the
 /// transport's ID for this call, stable across its retries.
 ///
