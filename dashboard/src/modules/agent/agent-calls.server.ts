@@ -241,11 +241,6 @@ const send = (client: McpCapture, report: AgentCallReport) => {
   }
 };
 
-/**
- * The one place an agent's call becomes PostHog events. Every surface hands its report here: `runAgentCall` for Cloud
- * /mcp and the sidebar, the report route for `ployz mcp` and the CLI. It never fails and never changes an answer: MCP
- * Analytics only queues, and whatever it throws is logged by the wrapper.
- */
 export const recordAgentCall = (report: AgentCallReport): Effect.Effect<void> =>
   Effect.flatMap(McpAnalytics, (analytics) => analytics.record((client) => send(client, report))).pipe(
     Effect.catchCause((cause) => Effect.logWarning("An agent call was not recorded.", cause)),

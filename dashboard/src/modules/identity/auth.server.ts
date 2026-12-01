@@ -116,7 +116,6 @@ export interface AuthService {
   >;
   /** Whether sign-in trusts `origin`: the app's own, `BETTER_AUTH_TRUSTED_ORIGINS`, and localhost outside production. */
   readonly isTrustedOrigin: (origin: string) => Effect.Effect<boolean, AuthenticationUnavailable>;
-  /** The remote MCP endpoint's authorization. */
   readonly mcp: RemoteMcpAuth;
 }
 

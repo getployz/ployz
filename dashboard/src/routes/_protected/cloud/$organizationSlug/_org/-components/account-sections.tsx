@@ -136,7 +136,6 @@ export function SessionList({ sessions, currentSessionId, onSignOut }: {
   );
 }
 
-/** The agents you allowed on /connect, shown only once there is one. */
 function ConnectedAgentsSection() {
   const scope = useCollectionScope();
   const { data } = useLiveSuspenseQuery(getConnectedAgentsCollection(scope));

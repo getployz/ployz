@@ -247,11 +247,6 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
 /** Every tool `/mcp` lists. */
 const LISTED_TOOLS = [...AGENT_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
 
-/**
- * `/mcp`, the remote agent endpoint: a stateless streamable HTTP MCP server behind the OAuth grant a
- * member made on /connect. Each request verifies its token, acts as the grant's member in the grant's Organization,
- * and answers from a fresh server, so any instance serves any request.
- */
 export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: Request) {
   const auth = yield* Auth;
   if (request.method === "OPTIONS") return preflight();
@@ -347,7 +342,6 @@ const withApplicationType = async (request: Request) => {
   });
 };
 
-/** `/api/auth/*`; the token, registration and key endpoints also answer browser-based agents. */
 export const serveAuth = Effect.fn("RemoteMcp.auth")(function* (request: Request) {
   const auth = yield* Auth;
   const pathname = new URL(request.url).pathname;

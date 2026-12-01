@@ -170,12 +170,8 @@ const signUp = (run: Effect.Success<ReturnType<typeof cloudOf>>["run"], email: s
     return response.headers.get("set-cookie")?.split(";", 1)[0] ?? expect.fail(`no session cookie for ${email}`);
   });
 
-/**
- * Cloud, hosted unless `hosted` is false, with Shop: `web` deployed and staged for removal, so the next Deploy destroys
- * it. Bo signed up and joined Shop as an owner; the app's own JWKS answers through its auth routes.
- */
-const shopCloud = Effect.fn(function* (hosted = true) {
-  const { run, provided } = yield* cloudOf(hosted);
+const shopCloud = Effect.fn(function* ({ selfHosted = false }: { readonly selfHosted?: boolean } = {}) {
+  const { run, provided } = yield* cloudOf(!selfHosted);
   const adaId = yield* provided(seedStoreOrganization(ORGANIZATION));
   yield* provided(enrollStoreServer(ORGANIZATION));
   const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
@@ -1249,7 +1245,7 @@ const metadata = (shop: Shop, path: string) =>
 
 it.live("a self-hosted Cloud names its own address as the resource and issuer, and a connected agent lists and calls the tools", () =>
   Effect.gen(function* () {
-    const shop = yield* shopCloud(false);
+    const shop = yield* shopCloud({ selfHosted: true });
     const issuer = `${origin}/api/auth`;
     for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
       expect(yield* metadata(shop, path)).toMatchObject({ resource: MCP, authorization_servers: [issuer] });
