@@ -313,13 +313,13 @@ const MINIMUM_HOST_RESERVE_BYTES: u64 = STORAGE_GIB;
 const MAXIMUM_HOST_RESERVE_BYTES: u64 = 20 * STORAGE_GIB;
 
 /// What ZFS keeps for itself of a new file-backed Pool's backing of `size` bytes: the space past
-/// its last whole metaslab, plus labels. Below 8 GiB a metaslab is at most 256 MiB; up to 100 GiB
+/// its last whole metaslab, plus labels. Below 4 GiB a metaslab is at most 256 MiB; up to 100 GiB
 /// it's 512 MiB, and beyond that at most a hundredth of the Pool. A first Pool allocates this up
 /// front, so it doesn't grow by a whole GiB the moment it's created.
 #[must_use]
 pub fn first_pool_zfs_bytes(size: u64) -> u64 {
     const MIB: u64 = 1024 * 1024;
-    if size < 7 * STORAGE_GIB + 512 * MIB {
+    if size < 3 * STORAGE_GIB + 512 * MIB {
         return 384 * MIB;
     }
     (size / 100).max(512 * MIB) + 128 * MIB
@@ -540,6 +540,30 @@ fn validate_host(total: u64, available: u64) -> Result<(), StorageCapacityError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_pool_backing_holds_its_size_after_zfs_takes_its_metaslab_tail() {
+        // OpenZFS's vdev_metaslab_set_size: 16 to 200 metaslabs of 512 MiB, with a one-based
+        // highbit picking the size outside that band; ZFS keeps whole metaslabs only.
+        let labels = 5 * 1024 * 1024;
+        let usable = |backing: u64| {
+            let asize = backing - labels;
+            let count = asize >> 29;
+            let shift = if count < 16 {
+                64 - (asize / 16).leading_zeros()
+            } else if count > 200 {
+                64 - (asize / 200).leading_zeros()
+            } else {
+                29
+            };
+            (asize >> shift) << shift
+        };
+        let mib = 1024 * 1024;
+        for size in (256..400_000).step_by(17).map(|size| size * mib) {
+            let backing = size + first_pool_zfs_bytes(size);
+            assert!(usable(backing) >= size, "{size} byte Pool in {backing}");
+        }
+    }
 
     #[test]
     fn a_copy_keeps_its_wire_pair_for_every_place() {
