@@ -15,6 +15,7 @@ import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { runAsAgent } from "#/test/agent-call";
 import { asRecord } from "#/lib/json";
 import { OWNER_OR_ADMIN } from "#/modules/policy/decide";
+import { listAllRules } from "#/modules/policy/rules.server";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -397,11 +398,13 @@ it.live(
         const unprotect = yield* Effect.exit(writeStoreAsMember(bob, slug, protect(false)));
         assert.deepInclude(Exit.isFailure(unprotect) ? Cause.squash(unprotect.cause) : null, { _tag: "Forbidden", message: adminOnly });
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
+        assert.deepStrictEqual((yield* listAllRules(alice.organization.id)).protected, ["shop/production"], "Permissions lists it as the built-in Protected rule");
 
         yield* role("admin");
         assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("dev"))).ok, "an admin changes the branch");
         assert.isTrue((yield* writeStoreAsMember(bob, slug, protect(false))).ok, "an admin unprotects production");
         assert.deepStrictEqual(yield* protection(), [["production", false]]);
+        assert.deepStrictEqual((yield* listAllRules(alice.organization.id)).protected, []);
 
         yield* role("member");
         assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("main"))).ok, "a member changes the branch once it isn't Protected");
@@ -452,6 +455,7 @@ it.live(
         assert.deepStrictEqual(yield* cli(protect(false)), [403, "forbidden", adminOnly]);
         assert.deepStrictEqual(yield* cli(branch("dev")), [403, "forbidden", adminOnly]);
         assert.deepStrictEqual(yield* protection(), [["production", true]]);
+        assert.deepStrictEqual((yield* listAllRules(organizationId)).protected, ["shop/production"], "Permissions lists it as the built-in Protected rule");
 
         yield* role("admin");
         assert.strictEqual((yield* write(protect(false))).status, 200, "an admin unprotects production from the CLI, which asked them yes or no");

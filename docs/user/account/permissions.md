@@ -69,7 +69,9 @@ ployz permissions rm <rule ID>
 ```
 
 Or use **Organization → Settings → Permissions** in the dashboard. `ployz permissions` lists every
-rule with who set it and when, and each answer names the rule behind it.
+rule with who set it and when, and each answer names the rule behind it. Both also list every
+Protected environment as a built-in Protected rule. You turn that one on and off in the
+environment's settings or with `ployz env protect`, not here.
 
 - **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
   beats allowing.

@@ -28,7 +28,7 @@ const EFFECTS: ReadonlyArray<{ value: Effect; label: string; says: string }> = [
 const KIND_LABELS = { full: "People signed in", agent: "Agents", ci: "Tokens" } satisfies Record<Kind, string>;
 
 export function PermissionsSettings({ organizationSlug }: { organizationSlug: string }) {
-  const { data: rules } = useSuspenseQuery(organizationRulesQueryOptions(organizationSlug));
+  const { data: { rules, protected: protectedPlaces } } = useSuspenseQuery(organizationRulesQueryOptions(organizationSlug));
   const mayEdit = useYouMay(organizationSlug, "org:settings") === true;
   const timeZone = useTimeZone();
   const [adding, setAdding] = useState(false);
@@ -37,8 +37,17 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
 
   return (
     <SettingsSection id="permissions" title="Permissions">
-      {rules.length > 0 ? (
+      {rules.length > 0 || protectedPlaces.length > 0 ? (
         <SettingsList label="Rules">
+          {protectedPlaces.map((place) => (
+            <SettingsListItem
+              key={`protected\n${place}`}
+              media={<ShieldIcon />}
+              commit="none"
+              label="Protected"
+              hint={[place, "Built in", "Change it in the Environment's settings"].join(" · ")}
+            />
+          ))}
           {rules.map((rule) => (
             <SettingsListItem
               key={rule.id}

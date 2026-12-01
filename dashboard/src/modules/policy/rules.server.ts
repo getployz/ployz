@@ -6,7 +6,7 @@ import { refusal, type StoreRefusal } from "#/lib/refusal";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { commandEnvironment } from "#/modules/config-store/store.contract";
 import type { Caller } from "#/modules/identity/actor";
-import { placesOf } from "#/modules/config-store/environment-places.server";
+import { placesOf, protectedPlaces } from "#/modules/config-store/environment-places.server";
 import { user } from "#/modules/identity/tables";
 import { ASKABLE, decide, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
 import { organizationPolicy } from "#/modules/policy/tables";
@@ -104,6 +104,14 @@ export const ruleRefusal = (decision: Decision | null): StoreRefusal | null =>
  * `removed` once its Environment is gone), who set it, and when.
  */
 export type ListedRule = OrganizationRule & { readonly place: string | null; readonly setBy: string | null; readonly setAt: string };
+
+/**
+ * The Organization's rules as Settings and `ployz permissions` show them: those an owner or admin set, and the built-in
+ * Protected rule's places, one per Protected Environment.
+ */
+export const listAllRules = Effect.fn("Policy.listAll")(function* (organizationId: string) {
+  return { rules: yield* listRules(organizationId), protected: yield* protectedPlaces(organizationId) };
+});
 
 export const listRules = Effect.fn("Policy.list")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
