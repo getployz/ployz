@@ -243,6 +243,12 @@ impl AutoDeployRule {
                             .into_iter()
                             .map(String::from)
                             .collect(),
+                        host: spec
+                            .map(super::deploy::host_sensitive)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(String::from)
+                            .collect(),
                         confirm: spec
                             .map(|spec| mounts.asked(spec).confirm)
                             .unwrap_or_default()

@@ -187,8 +187,41 @@ pub(crate) struct JoinResult {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "result", rename_all = "snake_case")]
 pub(crate) enum JoinReply {
-    Register(Box<ployz_core::Registered>),
+    Register(Box<StoredRegistration>),
     Share(ployz_core::SealedSealingKey),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct StoredRegistration {
+    pub assigned_machine: ployz_core::Machine,
+    pub target_versions: std::collections::BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealing_key: Option<ployz_core::SealedSealingKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<ployz_core::DeviceKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<ployz_core::authority::Grant>,
+}
+
+impl StoredRegistration {
+    pub(crate) fn with_peers_except_joiner(
+        self,
+        members: Vec<ployz_core::Machine>,
+    ) -> ployz_core::Registered {
+        let joiner = self.assigned_machine.id;
+        ployz_core::Registered {
+            visible_peers: members
+                .into_iter()
+                .filter(|machine| machine.id != joiner)
+                .collect(),
+            assigned_machine: self.assigned_machine,
+            target_versions: self.target_versions,
+            sealing_key: self.sealing_key,
+            devices: self.devices,
+            grants: self.grants,
+            restrictions: None,
+        }
+    }
 }
 
 pub(crate) struct JoinDraft {

@@ -85,6 +85,6 @@
   },
   {
     "reason": "approval_required",
-    "error": "This Server needs your approval to join. Choose Approve with passkey on the Servers page in Ployz Cloud, using passkey p4ss2key7z. Then run the join command again."
+    "error": "This Server needs your approval to join. Choose Approve on the Servers page in Ployz Cloud, using passkey p4ss2key7z. Then run the join command again."
   }
 ]

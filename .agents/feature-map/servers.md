@@ -40,7 +40,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-05 Approve a join with a passkey in the dashboard
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/servers` → **Waiting for approval** row → **Approve with passkey** → passkey prompt; then **Enroll** the Server again
+- **Reach:** `/cloud/ada/~/servers` → **Waiting for approval** row → **Approve** → passkey prompt; then **Enroll** the Server again
 - **Proof:** the row shows the join code; after the passkey answer and Enroll the Server leaves the tray and lists online; for a passkey that belongs to someone else the row says so and shows no button
 - **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud · External: a WebAuthn authenticator (agent-browser virtual authenticator if available)
 - **Drive:** verify-dashboard SERVERS=2
