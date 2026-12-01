@@ -28,7 +28,7 @@ pub(crate) fn record(
     pending_live_at: Option<i64>,
 ) -> Result<Recorded, RpcError> {
     // What it records may follow into its Branches.
-    let environment = super::load(tx, id)?.summary.environment_id;
+    let environment = super::environment_of(tx, id)?;
     scope::lock_project_of(tx, &environment)?;
     let mut stored = locked(tx, id)?;
     if stored.summary.runner.as_ref() != Some(runner) {

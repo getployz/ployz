@@ -1101,9 +1101,9 @@ async fn a_seed_keeps_a_stale_slot_the_pool_cannot_replace_beside_the_trash() {
         &format!("{fs}@w-1-0\t70\t1690000000"),
     );
     set_property(&test, fs, "ployz:pulled", "70");
-    set_property(&test, fs, "used", &(3u64 << 29).to_string());
-    set_property(&test, fs, "usedbydataset", &(3u64 << 29).to_string());
-    super::trash_tests::pool_using(&test, 966_367_642 + (3 << 29));
+    set_property(&test, fs, "used", &(1u64 << 31).to_string());
+    set_property(&test, fs, "usedbydataset", &(1u64 << 31).to_string());
+    super::trash_tests::pool_using(&test, 966_367_642 + (1 << 31));
 
     let refused = post(&socket, "/Volume.Seed", seed(77)).await;
 

@@ -14,8 +14,9 @@ your other servers on a private network.
   runs apps, but its builds fail.
 - **Ubuntu LTS, Debian 12–13 or Amazon Linux 2023 on a VM or bare metal** for managed volumes.
   Anything else works [without them](#start-without-zfs).
-- **A main disk of 30 GiB or more.** Ployz keeps a quarter of the disk, at least 10 GiB, free for
-  the system. On EC2, raise the root volume from its 8 GB default when you launch the instance.
+- **A main disk of 8 GB or more, and 30 GiB for room to grow.** Ployz keeps a tenth of the disk,
+  between 1 GiB and 20 GiB, free for the system, and managed volumes use the rest. EC2's 8 GB
+  default fits a volume of about 1 GiB beside your images.
 - **Root**, or a user that can run `sudo`.
 - **Outbound internet access over IPv4**, and a **public IP address** on at least one server so
   visitors can reach your apps. A server with only IPv6 needs NAT64 and DNS64; see

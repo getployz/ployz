@@ -303,7 +303,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 **Approvals, billing, deleting an Organization, sandboxes, uptime.** Setup: verify-dashboard `BILLING=1 SERVERS=1 scripts/verify/up.sh`. Drive: verify-dashboard; verify-approval-binding.
 
 - [ACC-29](account.md#acc-29-say-yes-before-something-is-removed) Say yes before something is removed
-- [ACC-30](account.md#acc-30-answer-approvals-from-the-cli-ployz-org-approval) Answer approvals from the CLI (`ployz org approval`)
 - [ACC-31](account.md#acc-31-upgrade-to-production-and-manage-billing) Upgrade to Production and manage billing
 - [ACC-32](account.md#acc-32-without-production-uptime-and-analytics-ask-for-it) Without Production, uptime and analytics ask for it
 - [ACC-33](account.md#acc-33-delete-an-organization-from-the-dashboard) Delete an Organization from the dashboard

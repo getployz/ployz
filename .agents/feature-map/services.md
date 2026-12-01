@@ -2,7 +2,7 @@
 
 What a user does with one Service and what its Servers do with it on their own: adding, renaming and deleting Services, every Service setting (source, networking, scale, deploy behavior), variables and sealed secrets, Configs, database presets, replicas and regions, and runtime control (restart, stop, start, `exec`, `ps`, `port-forward`). Environments, Copies and Sync are in [environments.md](environments.md); Deploy itself, history and zero-downtime in [deploy.md](deploy.md); domains in [networking.md](networking.md); Volumes in [volumes.md](volumes.md).
 
-Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemon entries, and verify-dashboard `SERVERS=1` (or `SERVERS=3` for regions) for dashboard ones. On a verify run, `ployz …` below means `scripts/verify-cluster cli "$run" -- …`; add `--device` for `exec` and `port-forward` on a `--cloud` run, and run `docker inspect` on a Machine with `scripts/verify-cluster exec "$run" machine-1 sudo docker …`. Dashboard handles are in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`. Staged changes reach the Servers only through a Deploy: dashboard **Deploy** asks for a passkey (deploy/deployments.md#deploy-from-the-dashboard), so when the browser can't sign, deploy with `ployz deploy` from the approved device instead. scaling.md and regions.md still say the Servers refuse a dashboard Deploy outright, which contradicts deployments.md: report it as a docs finding.
+Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemon entries, and verify-dashboard `SERVERS=1` (or `SERVERS=3` for regions) for dashboard ones. On a verify run, `ployz …` below means `scripts/verify-cluster cli "$run" -- …`, and run `docker inspect` on a Machine with `scripts/verify-cluster exec "$run" machine-1 sudo docker …`. Dashboard handles are in `.agents/skills/verify-dashboard/features/canvas-and-inspector.md`. Staged changes reach the Servers only through a Deploy: dashboard **Deploy** asks for a passkey (deploy/deployments.md#deploy-from-the-dashboard), so when the browser can't sign, deploy with `ployz deploy` from the approved device instead. scaling.md and regions.md still say the Servers refuse a dashboard Deploy outright, which contradicts deployments.md: report it as a docs finding.
 
 ### SVC-01 Add a service from an image, a repository or nothing
 - **Surface:** dashboard
@@ -117,7 +117,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Reach:** `ployz exec web`, `ployz exec web -- sh -c 'exit 7'`, `ployz exec web -- nosuchprog`, `ployz exec -T web -- cat /etc/hostname`, `ployz exec --container <id-prefix> web -- true`, `ployz exec -d web -- sleep 60`
 - **Proof:** the exit code passes through (`echo $?` → 7, and 127 for a missing program); with `-T`, the command's stderr stays off stdout; with a Machine powered off (`verify-cluster power off`) and no running container left, `ployz exec -T db -- true` names the missing Servers and exits 3
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server (`--device` on a `--cloud` run)
+- **Drive:** verify-server
 - **Compat:** CLI→daemon: exec runs on the Server; 0.3.19 CLI against 0.4 needs a cell
 - **Docs:** services/services.md#restart-stop-or-open-a-shell
 
@@ -135,7 +135,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Reach:** `ployz service port-forward postgres 15432:5432` (or `0:5432` for a free port), then in another shell `ployz exec postgres -- printenv POSTGRES_PASSWORD`
 - **Proof:** `psql -h 127.0.0.1 -p 15432 -U postgres ployz -c 'select 1'` returns 1 until Ctrl-C; with `0:5432` the command prints the port it picked
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
-- **Drive:** verify-server (`--device` on a `--cloud` run)
+- **Drive:** verify-server
 - **Compat:** CLI→daemon: the tunnel ends on the Server; needs a cell for 0.3.19
 - **Docs:** services/databases.md#connect-from-your-laptop
 

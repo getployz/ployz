@@ -225,6 +225,13 @@ impl RunningDeploy {
         None
     }
 
+    /// Whether another event is already waiting to be read.
+    pub(crate) fn behind(&self) -> bool {
+        self.events
+            .try_lock()
+            .is_ok_and(|guard| guard.as_ref().is_some_and(|rx| !rx.is_empty()))
+    }
+
     /// Wait for the Deploy Outcome. Progress events are still produced.
     ///
     /// # Errors

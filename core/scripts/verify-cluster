@@ -321,20 +321,6 @@ def approve_device(run, commands):
     save(run)
 
 
-def answer(run, commands, approval, *, approve, reason=None):
-    """Approve or deny a pending approval as the run's signed-in device. Approving asks for the Organization's slug at
-    a terminal, which `cli` doesn't give, so it runs under `script` with the slug typed."""
-    if "cloud" not in run:
-        raise RuntimeError("approve and deny need a --cloud run")
-    if not approve:
-        return cli(run, commands, ["org", "approval", "deny", approval, *(["--reason", reason] if reason else [])],
-                   check=False, timeout=60)
-    ployz, environment, workspace = cli_environment(run)
-    return commands(["script", "-qfec", shlex.join([ployz, "org", "approval", "approve", approval]), "/dev/null"],
-                    cwd=workspace, env=environment, input=(run["cloud"]["organization"] + "\r").encode(),
-                    check=False, timeout=60)
-
-
 PARTITION = """
 tables=
 for peer in "$@"; do
@@ -520,6 +506,19 @@ observe=
 if [ -e /etc/systemd/system/ployz-observe.service ]; then observe=ployz-observe.service; fi
 systemctl enable --now ployz.socket ployz-volume-plugin.socket ployz.service $observe
 """, "install", *binaries])
+
+
+def install_host(run, backend, node, daemon):
+    """Prepare a bare host as a user's install does: the daemon under test runs `ployzd install --storage zfs`. A checkout
+    can't install itself, since only signed releases install, so it installs the newest beta and replaces its binaries."""
+    stage(run, backend, node, daemon)
+    local = daemon["source"] in LOCAL
+    backend.exec(node, ["env", *releases.mirror_environment(), "/opt/ployz-verify/ployzd", "install",
+                        "--version", "beta" if local else daemon["version"], "--storage", "zfs"], timeout=1200)
+    if local:
+        install(run, backend, node, daemon)
+    # The staged copies duplicate /usr/local/bin; on an 8 GiB root they'd eat the Pool's room.
+    backend.exec(node, ["rm", "-rf", "/opt/ployz-verify"])
 
 
 def require_running(run, backend, nodes):
@@ -966,7 +965,10 @@ def provision(run, backend, node, daemon, wait_for_binaries):
     backend.exec(node, ["bash", "-ec", "chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys; systemctl stop ssh.service ssh.socket;"
                         f" pkill -f {listener} || true; for i in $(seq 50); do pgrep -f {listener} >/dev/null || break; sleep 0.1; done;"
                         " rm -f /etc/ssh/ssh_host_*; ssh-keygen -A; systemctl start ssh.socket ssh.service"])
-    if daemon["source"] in LOCAL or daemon["version"] != run["bootstrap_release"]:
+    if getattr(backend, "installs_per_run", False):
+        wait_for_binaries()
+        install_host(run, backend, node, daemon)
+    elif daemon["source"] in LOCAL or daemon["version"] != run["bootstrap_release"]:
         wait_for_binaries()
         install(run, backend, node, daemon)
     else:
@@ -1161,7 +1163,7 @@ def main():
     reaping.add_argument("--older-than", type=float, default=24, metavar="HOURS", help="Age that makes a run removable; 24 by default")
     reaping.add_argument("--force", action="store_true", help="Also remove runs whose owner process is still alive")
     reaping.add_argument("--yes", action="store_true", help="Remove the runs marked remove")
-    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak", "approve", "deny"]:
+    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak"]:
         command = actions.add_parser(action)
         if action == "add":
             command.description = ("Boot one more Machine on machine-1's daemon, enroll it into the run's Cluster, "
@@ -1194,11 +1196,6 @@ def main():
                                  help=daemon_help + "; Machines not named keep their source")
         if action == "exec":
             command.add_argument("machine", help="machine-1, machine-2, …")
-        if action in ["approve", "deny"]:
-            command.description = f"{action.capitalize()} a pending approval as the seeded owner's device; --cloud runs only"
-            command.add_argument("approval", help="The approval id, from: cli RUN -- org approval ls")
-        if action == "deny":
-            command.add_argument("--reason", help="Why not, passed back to whoever asked")
         if action == "cli":
             # A --cloud run's CLI is always the seeded owner's device; --device stays for older callers.
             command.add_argument("--device", action="store_true", help=argparse.SUPPRESS)
@@ -1265,11 +1262,6 @@ def main():
             dns_soak_start(commands, backend, machine, args.name, args.workload)
             return 0
         return dns_soak_stop(commands, backend, machine)
-    if args.action in ["approve", "deny"]:
-        result = answer(run, commands, args.approval, approve=args.action == "approve", reason=getattr(args, "reason", None))
-        sys.stdout.buffer.write(result.stdout)
-        sys.stderr.buffer.write(result.stderr)
-        return result.returncode
     if (args.action == "probe" or getattr(args, "device", False)) and "cloud" in run and not run.get("device"):
         raise RuntimeError("This --cloud run has no approved device; `up` approves one for the seeded owner after enrollment")
     if args.action == "probe":

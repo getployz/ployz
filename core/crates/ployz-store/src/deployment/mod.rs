@@ -2031,9 +2031,24 @@ pub(crate) fn owned(tx: &mut dyn Tx, who: &Actor, id: &DeploymentId) -> Result<S
 /// Load a Deployment with its Environment locked, so admissions, claims and records
 /// of one Environment apply in turn.
 pub(crate) fn locked(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Stored, RpcError> {
-    let environment = load(tx, id)?.summary.environment_id;
+    let environment = environment_of(tx, id)?;
     scope::lock_all(tx, [environment])?;
     load(tx, id)
+}
+
+/// The Environment Deployment `id` deploys, read without its run: a large Deploy's
+/// run holds every copy's spec, too much to parse just to find what to lock.
+pub(crate) fn environment_of(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+) -> Result<EnvironmentId, RpcError> {
+    let rows = tx.query(
+        "SELECT environment_id FROM config_deployment WHERE id = ?1",
+        &[id.as_str().into()],
+    )?;
+    rows.first()
+        .ok_or_else(|| missing(id))?
+        .parse(0, "identity")
 }
 
 /// Load a Deployment of any Organization: in-process runner calls only.

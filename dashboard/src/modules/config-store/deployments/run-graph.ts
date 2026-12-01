@@ -42,6 +42,7 @@ export function rowPhaseLabel(phase: RowPhase): string {
     case "removing_volume": return "Removing volume";
     case "updating_container": return "Updating in place";
     case "compensating": return "Rolling back";
+    case "unrecognized": return "Working";
     default:
       return phase satisfies never;
   }

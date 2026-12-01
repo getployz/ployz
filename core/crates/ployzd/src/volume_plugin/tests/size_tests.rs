@@ -328,7 +328,7 @@ async fn a_grow_a_fixed_pool_cannot_hold_is_refused_before_any_write() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
 
-    let reply = post(&socket, "/Volume.Size.Set", grow(7 * GIB / 2)).await;
+    let reply = post(&socket, "/Volume.Size.Set", grow(15 * GIB / 4)).await;
     server.abort();
 
     assert_eq!(refusal(&reply), "no_capacity");

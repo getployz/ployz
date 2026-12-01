@@ -56,7 +56,7 @@ What the three proof runs that shipped with this map (CLI SVC-46, daemon VOL-16 
 
 - A checkout or 0.4 CLI run by an agent needs `--why "<goal>"` before the subcommand. A 0.3.19 CLI rejects `--why`, so leave it off on release-only runs.
 - A Deploy that ships a staged change signs it on this device and asks a person's yes at a terminal; `--yes` only ships `--image` changes. `verify-cluster cli` gives the CLI no TTY, so run that CLI under `script` with `TERM=xterm` (an agent's shell often sets `TERM=dumb`, which turns prompts off) and the run's environment from `cli_environment` in `core/scripts/verify-cluster`: `PLOYZ_CONFIG=<run>/private/config.yaml`, `PLOYZ_CONTEXT=verify` and `PLOYZ_STORE=sqlite:<run>/private/store.sqlite` on a Standalone run, from `<run>/workspace`. Type `y` at **Approve … ?**; a Deploy that deletes Volume data also asks `Delete the data of <name>? [y/N]`; type `y` there too.
-- On a Standalone run, `ployz exec` works without approving a device; on a `--cloud` run use `cli --device`.
+- On a Standalone run, `ployz exec` works without approving a device; on a `--cloud` run `cli` is already the approved device.
 
 ## Keep it current
 

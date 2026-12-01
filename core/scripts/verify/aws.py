@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import releases
 import shlex
 import shutil
 import socket
@@ -20,11 +19,13 @@ import uuid
 REGION = os.environ.get("PLOYZ_VERIFY_AWS_REGION", "eu-north-1")
 PROFILE = os.environ.get("PLOYZ_VERIFY_AWS_PROFILE", "ployz-verify")
 INSTANCE_TYPE = os.environ.get("PLOYZ_VERIFY_AWS_TYPE", "t3.micro")
-# The daemon keeps 10 GiB of the root free beside the Machine Pool, and Ubuntu with Docker and the cached images holds
-# about 5, so 24 GiB leaves room for a few small Volumes, as an Incus Machine's root does.
-DISK_GIB = int(os.environ.get("PLOYZ_VERIFY_AWS_DISK_GIB", 24))
-# The AMI's snapshot is this size whatever DISK_GIB a run asks for, and EC2 can't launch a root smaller than its snapshot.
-BAKE_DISK_GIB = 24
+# EC2's default root. A checkout daemon keeps a tenth of it, at least 1 GiB, free beside the Machine Pool, which leaves
+# room for a 1 GB Volume; a release or main build before that keeps 10 GiB and refuses ZFS on it, so those get RELEASE_DISK_GIB.
+SMALL_DISK_GIB = 8
+RELEASE_DISK_GIB = 24
+DISK_GIB = os.environ.get("PLOYZ_VERIFY_AWS_DISK_GIB")
+# The AMI's snapshot is this size whatever a run asks for, and EC2 can't launch a root smaller than its snapshot.
+BAKE_DISK_GIB = SMALL_DISK_GIB
 # Each instance powers itself off after this long, and powering off terminates it, so a run whose host died still ends.
 TTL_MINUTES = int(os.environ.get("PLOYZ_VERIFY_AWS_TTL_MINUTES", 240))
 BASE_IMAGE = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
@@ -91,7 +92,7 @@ def preflight():
         raise RuntimeError("The aws CLI is not on PATH; install it or choose another --provider")
     if not shutil.which("zstd"):
         raise RuntimeError("zstd not found; install it")
-    if DISK_GIB < BAKE_DISK_GIB:
+    if DISK_GIB and int(DISK_GIB) < BAKE_DISK_GIB:
         raise RuntimeError(f"PLOYZ_VERIFY_AWS_DISK_GIB is {DISK_GIB}; the AMI's root is {BAKE_DISK_GIB} GiB and a launch can't shrink it")
     who = subprocess.run([*cli(), "sts", "get-caller-identity"], capture_output=True, stdin=subprocess.DEVNULL)
     if who.returncode:
@@ -180,6 +181,9 @@ def network(region=REGION):
 
 
 class Provider:
+    # The image holds only Docker and cached ZFS packages, so each Machine runs the real installer.
+    installs_per_run = True
+
     def __init__(self, run, commands, core):
         self.run, self.commands, self.core = run, commands, core
         self.private = Path(run["manifest"]).parent / "private"
@@ -220,7 +224,7 @@ class Provider:
                   "--security-group-ids", net["group"], "--user-data", user_data, "--tag-specifications", specification,
                   "--instance-initiated-shutdown-behavior", "terminate",
                   "--block-device-mappings", json.dumps([dict(DeviceName="/dev/sda1", Ebs=dict(
-                      VolumeSize=BAKE_DISK_GIB if image else DISK_GIB, VolumeType="gp3", DeleteOnTermination=True))])]
+                      VolumeSize=BAKE_DISK_GIB if image else self.disk_gib(), VolumeType="gp3", DeleteOnTermination=True))])]
         refusals = []
         for market in [["--instance-market-options", "MarketType=spot"], []]:
             for subnet in net["subnets"]:
@@ -245,6 +249,12 @@ class Provider:
         if not node["public"] or not node["ipv6"]:
             raise RuntimeError(f"{node['name']}: {node['instance']} has no public IPv4 or IPv6 address")
         self.wait_agent(node)
+
+    def disk_gib(self):
+        if DISK_GIB:
+            return int(DISK_GIB)
+        local = all(node.get("daemon", {}).get("source") == "checkout" for node in self.run["machines"])
+        return SMALL_DISK_GIB if local else RELEASE_DISK_GIB
 
     def discard(self, name, why):
         print(f"{name}: terminating its instance: {why}", file=sys.stderr)
@@ -358,12 +368,9 @@ systemctl start docker ployz.service $observe
             self.ec2("terminate-instances", "--instance-ids", *ids)
 
     def prepare(self):
-        guest = self.core / "scripts" / "verify" / "prepare-guest.sh"
-        corrosion = boat.corrosion_image(self.core)
-        release = self.run["bootstrap_release"]
+        guest = self.core / "scripts" / "verify" / "prepare-aws.sh"
         base = json.loads(self.commands([*cli(self.region), "ssm", "get-parameter", "--name", BASE_IMAGE]).stdout)["Parameter"]["Value"]
-        fingerprint = hashlib.sha256(guest.read_bytes() + corrosion.encode() + release.encode() + base.encode()
-                                     + releases.staged().encode()).hexdigest()[:12]
+        fingerprint = hashlib.sha256(guest.read_bytes() + base.encode()).hexdigest()[:12]
         name = f"{NAME}-{fingerprint}"
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         # One image per recipe; simultaneous runs don't bake it twice.
@@ -381,14 +388,10 @@ systemctl start docker ployz.service $observe
             try:
                 bake.create()
                 bake.start(node, image=base)
-                artifacts = Path(self.run["manifest"]).parent / "artifacts" / "bootstrap"
-                releases.acquire(release, self.commands, artifacts)
-                bake.push(node, artifacts / "ployzd", "/opt/ployz-verify/ployzd")
-                bake.push(node, guest, "/opt/ployz-verify/prepare-guest.sh")
-                bake.exec(node, ["env", *releases.mirror_environment(), "bash", "/opt/ployz-verify/prepare-guest.sh", release, corrosion],
-                          timeout=1800)
+                bake.push(node, guest, "/opt/ployz-verify/prepare-aws.sh")
+                bake.exec(node, ["bash", "/opt/ployz-verify/prepare-aws.sh"], timeout=1800)
                 # A clone's cloud-init runs again for its own instance id; the bake's run must not leave a scheduled power-off.
-                bake.exec(node, ["sh", "-ec", "shutdown -c; cloud-init clean --logs --seed; sync"])
+                bake.exec(node, ["sh", "-ec", "rm -rf /opt/ployz-verify; shutdown -c; cloud-init clean --logs --seed; sync"])
                 image = self.ec2("create-image", "--instance-id", node["instance"], "--name", name, "--tag-specifications",
                                  json.dumps([dict(ResourceType=kind, Tags=tags({"Name": name, NAME: "image"})) for kind in ["image", "snapshot"]]))["ImageId"]
                 self.ec2("wait", "image-available", "--image-ids", image, timeout=1800)

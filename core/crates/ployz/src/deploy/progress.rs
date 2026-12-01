@@ -106,6 +106,7 @@ impl Progress {
             total: u32::try_from(rows.len()).unwrap_or(u32::MAX),
             rows: rows.clone(),
             live_at,
+            sent_ms: Some(ployz_core::deploy_steps::now_ms()),
         });
     }
 

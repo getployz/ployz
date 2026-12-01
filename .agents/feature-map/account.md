@@ -263,15 +263,6 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Compat:** CLI→Cloud: an older ployz that sends an approval ID is refused with the update to run
 - **Docs:** account/organizations.md#destructive-actions-ask-first
 
-### ACC-30 Answer approvals from the CLI (`ployz org approval`)
-- **Surface:** CLI
-- **Reach:** have an agent ask for a deploy (AGT-10), then `ployz org approval ls`, `ployz org approval show <id>`, `ployz org approval approve <id>` in a terminal, `ployz org approval deny <id> --reason "not now"`
-- **Proof:** `ls` lists the pending approval with what it would do; `show` reads pending, then approved/denied; approve runs the waiting command; deny passes the reason to the agent; approving your own request is refused; `verify-cluster cli` (no TTY) refuses approve for want of a terminal
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server (`--cloud`; `verify-cluster approve`/`deny`); verify-approval-binding
-- **Compat:** CLI→Cloud: published command
-- **Docs:** **undocumented**: only named in cli/overview.md#commands-from-ployz-cloud; behavior in --help
-
 ### ACC-31 Upgrade to Production and manage billing
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~/billing` → **Upgrade to production**, **Manage billing**

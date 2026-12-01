@@ -21,8 +21,8 @@ use ployz_store::{
     NamespaceQuery, NodeStatus, OrganizationId, Permission, PlanQuery, Principal, ProjectId,
     ProjectName, Publish, PutConfigFile, Query, RemoveService, RenameConfig, RenameService, Retry,
     Revision, RolloutEffect, RolloutStage, RowPhase, RowState, RowTracker, RunEvidence, RunnerId,
-    RunningObservation, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery, SettingPath,
-    Start, StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
+    RunningObservation, ServerProgress, ServerRow, ServiceLineageId, ServiceQuery, ServicesQuery,
+    SettingPath, Start, StepName, StoppedBy, Trusted, UploadBase, UploadedSource, View, Written,
 };
 use serde_json::{Value, json};
 
@@ -860,6 +860,9 @@ fn a_live_switch_does_not_complete_a_siblings_in_place_update() {
                 serving: service == "api",
             },
             stopped: false,
+            at: None,
+            exec: None,
+            seq: None,
         },
     )
     .collect();
@@ -2018,6 +2021,147 @@ fn rows(store: &ConfigStore, who: &Actor, n: u8) -> Vec<(String, Vec<ServerRow>)
         .into_iter()
         .map(|node| (node.node.name().to_owned(), node.rows))
         .collect()
+}
+
+/// Row `web` on Server alpha entering each of `states`, execution `exec`'s changes
+/// numbered from `first`, all in second 10.
+fn changes(exec: &str, states: &[RowState], first: u64) -> Vec<ServerProgress> {
+    states
+        .iter()
+        .zip(first..)
+        .map(|(state, seq)| ServerProgress {
+            service: ServiceName::parse("web").unwrap(),
+            machine: MachineId::parse("a".repeat(32)).unwrap(),
+            server: "alpha".into(),
+            state: state.clone(),
+            stopped: false,
+            at: Some(10),
+            exec: Some(exec.into()),
+            seq: Some(seq),
+        })
+        .collect()
+}
+
+/// Deployment 1 of `web`, claimed by runner-a and prepared.
+fn running_web() -> (ConfigStore, Actor, RunnerId) {
+    let (store, who) = shop();
+    admit(&store, &who, 1, &["web"], None).unwrap();
+    let a = runner("runner-a");
+    store.claim(&id(1), &a).unwrap();
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["web"])))
+        .unwrap();
+    (store, who, a)
+}
+
+#[test]
+fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
+    let (store, who, a) = running_web();
+    let stopping = RowState::Running {
+        phase: RowPhase::StoppingContainer,
+        serving: true,
+    };
+    let batch = changes("a", &[stopping, RowState::Completed], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
+        .unwrap();
+    let recorded = rows(&store, &who, 1)[0].1[0].history.clone();
+    // Its first write committed but the runner never heard, so it sends it again.
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0].history, recorded);
+    assert_eq!(recorded.map(|history| history.len()), Some(2));
+}
+
+#[test]
+fn a_row_back_in_a_state_within_the_same_second_keeps_every_change() {
+    let (store, who, a) = running_web();
+    let starting = RowState::Running {
+        phase: RowPhase::Starting,
+        serving: false,
+    };
+    let hook = RowState::Running {
+        phase: RowPhase::WaitingForHook,
+        serving: false,
+    };
+    // A fast pre-deploy hook on the same Server: starting, the hook, starting again.
+    let batch = changes("a", &[starting.clone(), hook, starting.clone()], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
+        .unwrap();
+    let row = rows(&store, &who, 1)[0].1[0].clone();
+    assert_eq!(row.state, starting);
+    assert_eq!(row.history.as_ref().map(Vec::len), Some(3));
+    store
+        .record(&id(1), &a, RunEvidence::Progress(batch))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0], row);
+}
+
+#[test]
+fn a_second_execution_of_the_same_runner_records_its_own_changes() {
+    let (store, who, a) = running_web();
+    let state = |phase| RowState::Running {
+        phase,
+        serving: false,
+    };
+    let first = changes(
+        "a",
+        &[
+            state(RowPhase::Starting),
+            state(RowPhase::CreatingContainer),
+            state(RowPhase::WaitingForHealth),
+        ],
+        1,
+    );
+    store
+        .record(&id(1), &a, RunEvidence::Progress(first))
+        .unwrap();
+    // Another execution under the same runner numbers its changes from 1 again.
+    let second = changes(
+        "b",
+        &[state(RowPhase::WaitingForSwitch), RowState::Completed],
+        1,
+    );
+    store
+        .record(&id(1), &a, RunEvidence::Progress(second.clone()))
+        .unwrap();
+    let row = rows(&store, &who, 1)[0].1[0].clone();
+    assert_eq!(row.state, RowState::Completed);
+    assert_eq!(row.history.as_ref().map(Vec::len), Some(5));
+    store
+        .record(&id(1), &a, RunEvidence::Progress(second))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0], row);
+}
+
+#[test]
+fn a_replay_after_another_execution_moved_the_row_on_leaves_it_there() {
+    let (store, who, a) = running_web();
+    let state = |phase| RowState::Running {
+        phase,
+        serving: false,
+    };
+    let starting = changes("a", &[state(RowPhase::Starting)], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(starting))
+        .unwrap();
+    // B records the state the row already holds; its reply is lost.
+    let same = changes("b", &[state(RowPhase::Starting)], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(same.clone()))
+        .unwrap();
+    let health = changes("a", &[state(RowPhase::WaitingForHealth)], 2);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(health))
+        .unwrap();
+    let row = rows(&store, &who, 1)[0].1[0].clone();
+    store
+        .record(&id(1), &a, RunEvidence::Progress(same))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0], row);
+    assert_eq!(row.state, state(RowPhase::WaitingForHealth));
 }
 
 #[test]

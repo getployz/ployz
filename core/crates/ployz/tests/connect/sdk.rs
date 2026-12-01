@@ -552,7 +552,9 @@ async fn sdk_storage_shortage_preserves_numbers_and_actions_without_mutating() {
     service.storage_capacity = Some(ployz_core::StorageCapacity {
         backing: ployz_core::StorageBacking::Unallocated {
             host_total_bytes: 100 * ployz_core::STORAGE_GIB,
-            host_available_bytes: 90 * ployz_core::STORAGE_GIB,
+            // Two 30 GiB Volumes need a 66 GiB Pool plus ZFS's share beside the 10 GiB reserve: 2 GiB short.
+            host_available_bytes: 74 * ployz_core::STORAGE_GIB
+                + ployz_core::first_pool_zfs_bytes(66 * ployz_core::STORAGE_GIB),
         },
         unmanaged_used_bytes: 0,
         slot_bound_bytes: 0,

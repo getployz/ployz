@@ -114,7 +114,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Surface:** CLI
 - **Reach:** on an approved device, `ployz deploy` for a service with a sealed variable and a Managed volume; answer `n`, then again `y`
 - **Proof:** prints `Approved web: nginx:1.29-alpine → @sha256:…` with the signed lines, then `Approve web in namespace shop-production? [y/N]`; `n` exits 130 and `ployz deployment ls` has no new row; `y` deploys; outside a terminal it refuses before signing
-- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud (`verify-cluster cli --device`) or Standalone
+- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud (`verify-cluster cli`) or Standalone
 - **Drive:** verify-server; verify-approval-binding
 - **Compat:** Cloud→Server: an all-0.3.19 Cluster reads as "off", so nothing is signed and Cloud deploys unsigned
 - **Docs:** deploy/deployments.md#deploy-from-an-approved-device
