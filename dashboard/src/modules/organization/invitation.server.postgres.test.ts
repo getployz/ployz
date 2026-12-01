@@ -1,4 +1,3 @@
-import { FULL_GRANT } from "#/modules/identity/token-grant";
 import { and, eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
@@ -6,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@ployz/sdk";
 import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
-import type { Caller } from "#/modules/identity/actor";
+import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { invitation, member, organization } from "#/modules/organization/tables";
 import { operationProposals } from "#/modules/proposals/tables";

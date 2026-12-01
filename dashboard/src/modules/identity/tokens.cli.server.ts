@@ -2,8 +2,7 @@ import { Effect, Schema } from "effect";
 import { Uuid } from "#/lib/schema";
 import { TOKEN_KINDS } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
-import { createOrganizationToken, knownEnvironment, listCredentials, revokeCredential } from "#/modules/identity/organization-token.server";
-import { TOKEN_PRESETS, presetOf } from "#/modules/identity/token-grant";
+import { ciEnvironment, createOrganizationToken, listCredentials, revokeCredential } from "#/modules/identity/organization-token.server";
 import { pendingServerRevocations, retireServerAccess } from "#/modules/machines/server-access.server";
 import { decodeBody, personOnly, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse, NotFound, Validation } from "#/server/public-error";
@@ -12,21 +11,21 @@ const NewToken = Schema.Struct({
   name: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
   expires_in_days: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 365 })),
   kind: Schema.optional(Schema.Literals(TOKEN_KINDS)),
-  preset: Schema.optional(Schema.Literals(TOKEN_PRESETS)),
-  environment: Schema.optional(Schema.String.check(Schema.isMaxLength(253))),
-  project: Schema.optional(Schema.String.check(Schema.isMaxLength(253))),
+  /** A CI key's: the SHA-256, in hex, of the token the key derives. */
+  secret_hash: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+  environment_id: Schema.optional(Uuid),
 });
 
 const NewTokenName = Schema.Struct({ name: NewToken.fields.name });
 
-/** Rerunning `token rm` on a credential already gone retries the Clears its Servers haven't confirmed. */
+/** Rerunning a revoke on a credential already gone retries the Clears its Servers haven't confirmed. */
 const pendingRevocation = Effect.fn("Cli.pendingRevocation")(function* (organizationId: string, id: string, missing: NotFound) {
   const pending = (yield* pendingServerRevocations(organizationId)).find((entry) => entry.id === id);
   if (pending === undefined) return yield* missing;
   return { id, kind: pending.kind };
 });
 
-/** Organization Tokens, and the signed-in devices that act as one Caller. */
+/** Cloud tokens (CI keys' and agent logins'), and the signed-in devices that act as one Caller. */
 export const tokensCliRoutes = {
   "GET tokens": ({ caller }) =>
     Effect.gen(function* () {
@@ -47,10 +46,14 @@ export const tokensCliRoutes = {
       yield* decodeBody(NewTokenName, request.clone(), "A token's name is 1 to 64 characters. No changes made.");
       const input = yield* decodeBody(NewToken, request,
         "A token expires in 1 to 365 days, and its kind is cli or agent. No changes made.");
-      const chosen = presetOf(input);
-      if (!chosen.ok) return yield* new Validation({ message: chosen.message, userFacing: true });
-      const { preset, place } = yield* knownEnvironment(caller, chosen.preset);
-      return yield* createOrganizationToken(caller, { name: input.name, expiresInDays: input.expires_in_days, kind: input.kind, preset, place }).pipe(
+      const environment = input.environment_id === undefined ? undefined : yield* ciEnvironment(caller, input.environment_id);
+      return yield* createOrganizationToken(caller, {
+        name: input.name,
+        expiresInDays: input.expires_in_days,
+        kind: input.kind ?? "cli",
+        secretHash: input.secret_hash,
+        environment,
+      }).pipe(
         Effect.map((token) => ({ token })),
         Effect.catchTag("StoreRefused", (refused) => Effect.succeed(cliRefusalResponse(refused.refusal))),
       );
@@ -68,7 +71,7 @@ export const tokensCliRoutes = {
   "POST logout": ({ caller }) =>
     Effect.gen(function* () {
       if (caller.credential.kind !== "session") {
-        return yield* new Validation({ message: "An Organization Token isn't signed in; revoke it with `ployz token rm`.", userFacing: true });
+        return yield* new Validation({ message: "A token isn't signed in; revoke it under Organization → Tokens.", userFacing: true });
       }
       yield* revokeCredential(caller, caller.credential.id);
       return { signed_out: { id: caller.credential.id }, servers: yield* retireServerAccess(caller.credential.id) };

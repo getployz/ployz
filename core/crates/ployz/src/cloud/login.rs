@@ -60,7 +60,7 @@ pub(crate) enum LoginError {
         source: serde_json::Error,
     },
     #[error(
-        "The sign-in stored at {} is unreadable, so it cannot name the Cloud for PLOYZ_TOKEN. Set PLOYZ_CLOUD_URL, or forget the sign-in and sign in again.",
+        "The sign-in stored at {} is unreadable, so it cannot name the Cloud for PLOYZ_KEY. Set PLOYZ_CLOUD_URL, or forget the sign-in and sign in again.",
         .0.display()
     )]
     TokenCloudUnreadable(PathBuf),
@@ -77,7 +77,7 @@ pub(crate) enum LoginError {
     #[error("sign-in is waiting for approval at {url}")]
     AwaitingApproval { url: String },
     #[error(
-        "Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"
+        "Cloud refused PLOYZ_KEY: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted. A CI key made before 0.4 acts only with a sign-in, so make a new one with ployz key add --ci --env ENV"
     )]
     TokenRefused,
     #[error(
@@ -88,20 +88,20 @@ pub(crate) enum LoginError {
         "This computer has no agent login. Run ployz login --agent --env ENV from your own login."
     )]
     NoAgentLogin,
-    #[error(
-        "PLOYZ_TOKEN is not a token: it holds a newline or other character a token never has. Copy it again from where it was made."
-    )]
+    #[error("PLOYZ_KEY isn't a key's 64 hex digits. Copy it again from where it was made.")]
     TokenMalformed,
+    #[error(
+        "PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."
+    )]
+    LegacyToken,
     #[error("this sign-in's Organization {0} is no longer one of yours")]
     NotMember(String),
-    #[error("PLOYZ_TOKEN acts only in the Organization it was made in")]
+    #[error("PLOYZ_KEY acts only in the Organization it was made in")]
     TokenBound,
     #[error("no Organization {0} of yours")]
     UnknownOrganization(crate::cli::Shown),
     #[error("no token or signed-in device {0} in this Organization")]
     UnknownCredential(crate::cli::Shown),
-    #[error("Tokens named `{name}` here: {}. No changes made.", ids.join(", "))]
-    AmbiguousCredential { name: String, ids: Vec<String> },
 }
 
 impl LoginError {
@@ -136,9 +136,9 @@ impl Coded for LoginError {
             | Self::AgentTokenRefused
             | Self::NoAgentLogin
             | Self::TokenMalformed
+            | Self::LegacyToken
             | Self::NotMember(_) => RpcErrorCode::Unauthenticated,
             Self::UnknownOrganization(_) | Self::UnknownCredential(_) => RpcErrorCode::NotFound,
-            Self::AmbiguousCredential { .. } => RpcErrorCode::Ambiguous,
         }
     }
 
@@ -165,8 +165,8 @@ impl Coded for LoginError {
             Self::AwaitingApproval { .. } => "ployz login --wait",
             Self::TokenRefused => crate::cloud::account::SIGN_IN_PAST_TOKEN,
             Self::UnknownOrganization(_) => "ployz org ls",
-            Self::UnknownCredential(_) | Self::AmbiguousCredential { .. } => "ployz token ls",
-            Self::Unreachable { .. }
+            Self::UnknownCredential(_)
+            | Self::Unreachable { .. }
             | Self::Unanswered { .. }
             | Self::Unsupported(_)
             | Self::Status { .. }
@@ -175,7 +175,8 @@ impl Coded for LoginError {
             | Self::TokenBound
             | Self::AgentTokenRefused
             | Self::NoAgentLogin
-            | Self::TokenMalformed => return Vec::new(),
+            | Self::TokenMalformed
+            | Self::LegacyToken => return Vec::new(),
         };
         vec![Hint::Next(next.into())]
     }
@@ -225,11 +226,11 @@ impl LoginError {
             | Self::AgentTokenRefused
             | Self::NoAgentLogin
             | Self::TokenMalformed
+            | Self::LegacyToken
             | Self::NotMember(_)
             | Self::TokenBound
             | Self::UnknownOrganization(_)
-            | Self::UnknownCredential(_)
-            | Self::AmbiguousCredential { .. } => None,
+            | Self::UnknownCredential(_) => None,
         }
     }
 }

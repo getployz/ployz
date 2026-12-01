@@ -305,8 +305,8 @@ fn wants_json(args: &[std::ffi::OsString]) -> bool {
 /// A flag written before the command that takes it, `ployz --project web status`:
 /// clap would offer the nearest top-level flag, so name the command's own instead.
 /// A flag another command takes, `server show --project`, is one this command lacks,
-/// not a typo of its nearest flag, unless that flag is [`close`]: `token new --reset`
-/// keeps clap's `--preset`. One after `--` is an operand, and keeps clap's error.
+/// not a typo of its nearest flag, unless that flag is [`close`]: `key add --ci --nam`
+/// keeps clap's `--name`. One after `--` is an operand, and keeps clap's error.
 fn misplaced_flag(error: clap::Error, tree: &Command, args: &[std::ffi::OsString]) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     if error.kind() != ErrorKind::UnknownArgument {
@@ -859,9 +859,9 @@ mod tests {
                 .unwrap_err();
             misplaced_flag(error, &tree, &args).to_string()
         };
-        let error = rejected(&["token", "new", "ci", "--reset", "read"]);
+        let error = rejected(&["key", "add", "--ci", "--nam", "ci"]);
         assert!(
-            error.contains("tip: a similar argument exists: '--preset'"),
+            error.contains("tip: a similar argument exists: '--name'"),
             "{error}"
         );
         assert!(!error.contains("takes no"), "{error}");

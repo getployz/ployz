@@ -161,7 +161,7 @@ pub(crate) async fn join_pin(config: &Path) -> Result<Option<Pin>, Error> {
         return Err(Error::coded(
             RpcErrorCode::Unsupported,
             "A Server join relayed through Ployz Cloud is approved only from this computer's \
-             own sign-in, not with PLOYZ_TOKEN. Unset PLOYZ_TOKEN and run ployz login, or \
+             own sign-in, not with PLOYZ_KEY. Unset PLOYZ_KEY and run ployz login, or \
              approve over --connect ssh://<server>. Nothing was approved.",
         ));
     }

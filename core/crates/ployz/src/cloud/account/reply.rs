@@ -60,7 +60,7 @@ pub(crate) fn stored<T: DeserializeOwned>(
     Ok(answer(credential, status, bytes)?)
 }
 
-/// Cloud's refusal of a call, with a next step that works under `PLOYZ_TOKEN`.
+/// Cloud's refusal of a call, with a next step that works under `PLOYZ_KEY`.
 pub(crate) fn refusal(body: &[u8]) -> Option<RpcError> {
     crate::cloud::reply::command_refusal(body).map(past_token)
 }
@@ -70,10 +70,10 @@ pub(crate) fn refusal_of(body: &[u8]) -> Option<RpcError> {
     refusal(body).or_else(|| crate::cloud::reply::public_error(body))
 }
 
-/// `ployz login` while `PLOYZ_TOKEN` is set: the token still wins over the sign-in.
-pub(crate) const SIGN_IN_PAST_TOKEN: &str = "unset PLOYZ_TOKEN && ployz login";
+/// `ployz login` while `PLOYZ_KEY` is set: its token still wins over the sign-in.
+pub(crate) const SIGN_IN_PAST_TOKEN: &str = "unset PLOYZ_KEY && ployz login";
 
-/// Cloud can't know a token caller is a shell with `PLOYZ_TOKEN` set, so its
+/// Cloud can't know a token caller is a shell with `PLOYZ_KEY` set, so its
 /// `ployz login` step becomes one that works while the token is.
 fn past_token(mut refused: RpcError) -> RpcError {
     let token = env_token().is_some();

@@ -7,7 +7,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { signUpAnonymous } from "#/modules/sandbox/anonymous-signup.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { claimOrganization } from "#/modules/sandbox/claim.server";
-import { createOrganizationToken } from "#/modules/identity/organization-token.server";
+import { createOrganizationToken, hashOrganizationTokenSecret } from "#/modules/identity/organization-token.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { InngestClient } from "#/modules/inngest/client";
@@ -58,10 +58,14 @@ const changeRole = (organizationId: string, userId: string, role: "owner" | "adm
   Effect.catchTags({ Conflict: () => Effect.succeed("conflict"), NotFound: () => Effect.succeed("not_found") }),
 ));
 
-const tokenFor = async (userId: string, organizationId: string, slug: string) => (await run(createOrganizationToken(
-  { userId, organization: { id: organizationId, slug }, credential: { kind: "session", id: "session-1" }, role: null, support: null, via: "dashboard" },
-  { name: "laptop", expiresInDays: 1 },
-))).secret;
+const tokenFor = async (userId: string, organizationId: string, slug: string) => {
+  const secret = `ployz_${crypto.randomUUID()}`;
+  await run(createOrganizationToken(
+    { userId, organization: { id: organizationId, slug }, credential: { kind: "session", id: "session-1" }, role: null, support: null, via: "dashboard" },
+    { name: "laptop", expiresInDays: 1, kind: "cli", secretHash: hashOrganizationTokenSecret(secret) },
+  ));
+  return secret;
+};
 
 const callerWith = (secret: string) => run(resolveCaller(new Headers({ authorization: `Bearer ${secret}` })).pipe(
   Effect.map((caller) => caller.role),

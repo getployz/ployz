@@ -55,6 +55,12 @@ export class Unauthorized extends Data.TaggedError("Unauthorized") {
   readonly publicErrorCategory = "unauthorized" as const;
 }
 
+/** A Cloud token Cloud doesn't know: unknown, revoked or expired, or an Organization Token from before CI keys. */
+export class UnknownToken extends Unauthorized {
+  override readonly message = "Ployz Cloud doesn't know this token: it is unknown, revoked or expired, or an Organization Token, which no longer works. Make a CI key with `ployz key add --ci --env ENV`.";
+  readonly userFacing = true;
+}
+
 /** The Cluster could not mint a GitHub run's Build Grant. The cause stays in the server log. */
 export class BuildGrantUnavailable extends Data.TaggedError("BuildGrantUnavailable")<{
   readonly cause: unknown;
@@ -82,7 +88,7 @@ interface PublicErrorRow {
 /** What each category answers and how a retry treats it. Its wire code is in `PUBLIC_ERROR_CODES`. */
 const PUBLIC_ERRORS = {
   validation: { status: 422, retriable: false, message: "The request is invalid.", userFacing: true },
-  unauthorized: { status: 401, retriable: true, message: "Authentication is required.", userFacing: false },
+  unauthorized: { status: 401, retriable: true, message: "Authentication is required.", userFacing: true },
   forbidden: { status: 403, retriable: true, message: "You do not have permission to perform this action.", userFacing: true },
   "not-found": { status: 404, retriable: false, message: "The requested resource was not found.", userFacing: false },
   conflict: { status: 409, retriable: false, message: "The request conflicts with the current state.", userFacing: true },

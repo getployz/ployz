@@ -1,6 +1,5 @@
 import type { ConfigCommand } from "@ployz/sdk";
-import type { Caller, Credential } from "#/modules/identity/actor";
-import { OUTSIDE_ENVIRONMENT } from "#/modules/identity/token-grant";
+import { type Caller, type Credential, OUTSIDE_ENVIRONMENT } from "#/modules/identity/actor";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { can, PERMISSIONS, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
 

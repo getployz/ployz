@@ -1,8 +1,8 @@
+import { FULL_GRANT, READ_GRANT, ciGrant, type TokenGrant } from "#/modules/identity/actor";
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
-import { presetGrant, type TokenGrant } from "#/modules/identity/token-grant";
 import { organizationServerUpgrades } from "#/modules/server-upgrade/tables";
 import { handleRunRequest } from "#/routes/api/cli/-handlers";
 import { AuthLive } from "#/modules/identity/auth.server";
@@ -55,9 +55,9 @@ it.live("lets a Full token set the upgrade policy, and refuses Read and Deploy t
     const cloud = yield* storeTestCloudWith(AuthLive);
     yield* Effect.gen(function* () {
       const { policy, channels } = yield* shop();
-      assert.strictEqual((yield* policy(presetGrant({ preset: "full" }), "beta")).status, 200);
-      assert.strictEqual((yield* policy(presetGrant({ preset: "read" }), "stable")).status, 403);
-      assert.strictEqual((yield* policy(presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-000000002210" }), "stable")).status, 403);
+      assert.strictEqual((yield* policy(FULL_GRANT, "beta")).status, 200);
+      assert.strictEqual((yield* policy(READ_GRANT, "stable")).status, 403);
+      assert.strictEqual((yield* policy(ciGrant("00000000-0000-4000-8000-000000002210"), "stable")).status, 403);
       assert.deepStrictEqual(yield* channels, ["beta"]);
     }).pipe(Effect.provide(cloud));
   }), 60_000);

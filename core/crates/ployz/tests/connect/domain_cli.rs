@@ -38,7 +38,7 @@ async fn ployz(store: &Path, address: std::net::SocketAddr, reach: Reach, args: 
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", &config)
         .env("PLOYZ_STORE", format!("sqlite:{}", store.display()))
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
@@ -55,7 +55,10 @@ async fn ployz(store: &Path, address: std::net::SocketAddr, reach: Reach, args: 
                 ),
             )
             .unwrap();
-            command.env("PLOYZ_TOKEN", "ployz_pat_not_this_cluster");
+            command.env(
+                "PLOYZ_KEY",
+                "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+            );
         }
     }
     let output = command.args(args).output().await.unwrap();

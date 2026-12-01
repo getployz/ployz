@@ -104,7 +104,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-12 Make, list and revoke Fleet Tokens
 - **Surface:** CLI
 - **Reach:** `ployz server token create [--name rack-b] [--expires 1d|7d|30d] [--auto --max N] [--json]`; `ployz server token ls`; `ployz server token revoke <name>`; also dashboard `/cloud/ada/~/servers/tokens` (**Revoke**)
-- **Proof:** create prints the `pflt_…` token once and `curl -fsSL https://ployz.sh | sudo sh -s -- <cli version> --enroll`; `--json` has `fleet_token.token` and `install`; `token ls` and the Tokens page list waiting/joined counts, expiry, last use (**Auto up to N**, **x/N joined**); revoke drops waiting Servers at once and the toast counts them; joined Servers stay; an Organization Token is refused
+- **Proof:** create prints the `pflt_…` token once and `curl -fsSL https://ployz.sh | sudo sh -s -- <cli version> --enroll`; `--json` has `fleet_token.token` and `install`; `token ls` and the Tokens page list waiting/joined counts, expiry, last use (**Auto up to N**, **x/N joined**); revoke drops waiting Servers at once and the toast counts them; joined Servers stay; a CI key is refused
 - **Needs:** 1 Machine (`--bare`) to wait on the token · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard for the Tokens page
 - **Compat:** CLI→Cloud: 0.3.19 has the same `token` commands

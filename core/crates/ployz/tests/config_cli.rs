@@ -2,7 +2,7 @@
 //! `service add`, `get`, `set`, `unset`, `diff`, `deploy --skip-deploy`, `discard`, `schema` and
 //! `explain`, and Setting path completion. Store cases run twice: on the hidden
 //! in-process Store (`PLOYZ_STORE=sqlite:PATH`) and over HTTPS to a Cloud that hosts
-//! the Store behind `/api/config/{read,write}`, as `PLOYZ_TOKEN`. `link`, `status`
+//! the Store behind `/api/config/{read,write}`, as `PLOYZ_KEY`. `link`, `status`
 //! and `ctx` show how a directory link and overrides pick the scope.
 #![expect(
     clippy::indexing_slicing,
@@ -22,6 +22,9 @@ use ployz_store::{
 };
 use serde_json::{Value, json};
 
+#[expect(dead_code, reason = "Each test file uses only some of these.")]
+#[path = "support/ci_key.rs"]
+mod ci_key;
 #[expect(
     dead_code,
     unused_imports,
@@ -33,7 +36,7 @@ mod engine;
 /// Where the CLI's Config Store is.
 enum Target {
     Local(tempfile::TempDir),
-    Cloud { url: String, token: &'static str },
+    Cloud { url: String, who: &'static str },
 }
 
 /// A new empty Store, reached both ways.
@@ -42,7 +45,7 @@ fn targets() -> [Target; 2] {
         Target::Local(tempfile::tempdir().unwrap()),
         Target::Cloud {
             url: fake_cloud(),
-            token: "ployz_alice",
+            who: "alice",
         },
     ]
 }
@@ -62,7 +65,7 @@ fn unexplained(home: &std::path::Path) -> Command {
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", home.join("config.yaml"))
         .env_remove("PLOYZ_STORE")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV");
@@ -85,12 +88,12 @@ impl Target {
                 let store = dir.path().join("store.db");
                 command.env("PLOYZ_STORE", format!("sqlite:{}", store.display()));
             }
-            Self::Cloud { url, token } => {
+            Self::Cloud { url, who } => {
                 command
                     .env("PLOYZ_CLOUD_URL", url)
-                    .env("PLOYZ_TOKEN", token);
+                    .env("PLOYZ_KEY", ci_key::key(who));
                 if let Some(key) = PINNED.lock().unwrap().get(url) {
-                    let organization = token.trim_start_matches("ployz_");
+                    let organization = *who;
                     // An activated Cluster's pin. Its recipient is the same key, so the
                     // tests open what they seal with one keypair.
                     let pins = json!({ "organizations": {
@@ -116,7 +119,7 @@ impl Target {
 fn cloud_target() -> Target {
     Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_alice",
+        who: "alice",
     }
 }
 
@@ -198,8 +201,8 @@ fn no_server_answers(store: &Target, args: &[&str]) -> Value {
     json
 }
 
-/// Cloud's `/api/config` contract over one in-memory Store: the bearer
-/// `ployz_<org>` acts in Organization `<org>`; any other caller is refused 401.
+/// Cloud's `/api/config` contract over one in-memory Store: the key named `<org>` acts in
+/// Organization `<org>`; any other caller is refused 401.
 /// Its GitHub: installation 7 grants `acme/web`, with branches `main` and `dev`.
 /// Its worker runs each admitted Deployment with Cloud's runner, on a Cluster
 /// whose only Server never answers.
@@ -284,6 +287,10 @@ fn serve(
         if header.trim().is_empty() {
             break;
         }
+        let bearer = header
+            .get(..22)
+            .filter(|name| name.eq_ignore_ascii_case("authorization: bearer "))
+            .and_then(|_| ci_key::named(header[22..].trim()));
         let header = header.to_ascii_lowercase();
         if let Some(value) = header.strip_prefix("content-length:") {
             length = value.trim().parse().unwrap();
@@ -295,11 +302,13 @@ fn serve(
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
         }
-        if let Some(value) = header.strip_prefix("authorization: bearer ployz_") {
-            // Cloud names who acts: here, the token's Organization.
+        if let Some(who) = bearer
+            && who != "revoked"
+        {
+            // Cloud names who acts: here, the key's Organization; `revoked`'s it refuses.
             organization = Some(Actor {
-                organization: OrganizationId::parse(value.trim()).unwrap(),
-                principal: Some(Principal::parse(value.trim()).unwrap()),
+                organization: OrganizationId::parse(&who).unwrap(),
+                principal: Some(Principal::parse(&who).unwrap()),
             });
         }
     }
@@ -391,7 +400,12 @@ fn serve(
         (Some(who), "/api/cli/organizations") => {
             let id = who.organization.as_str();
             let organization = json!({ "id": id, "slug": id, "name": id, "current": true });
-            (200, json!({ "organizations": [organization] }))
+            // Each key here is an Agent sandbox's, so a deploy goes unsigned, as Cloud's
+            // own would.
+            (
+                200,
+                json!({ "organizations": [organization], "via": "agent" }),
+            )
         }
         (Some(_), "/api/cli/github") => (
             200,
@@ -661,7 +675,7 @@ fn ready() -> Option<SealingState> {
 fn sealing_cloud(state: Option<SealingState>) -> Target {
     Target::Cloud {
         url: cloud(dispatch, std::sync::Arc::default(), |_| evidence(), state),
-        token: "ployz_alice",
+        who: "alice",
     }
 }
 
@@ -930,7 +944,7 @@ fn cloud_seeing(seen: Seen) -> (Target, std::sync::Arc<Seen>) {
             |_| evidence(),
             ready(),
         ),
-        token: "ployz_alice",
+        who: "alice",
     };
     (target, seen)
 }
@@ -1583,7 +1597,7 @@ fn a_yes_alone_removes_a_project_and_an_environment_that_ran_services() {
         Target::Local(tempfile::tempdir().unwrap()),
         Target::Cloud {
             url: fake_cloud_with_dispatch(succeeding),
-            token: "ployz_alice",
+            who: "alice",
         },
     ];
     for store in &targets {
@@ -1716,7 +1730,7 @@ fn a_deployed_service_staged_for_removal_still_inspects() {
         Target::Local(tempfile::tempdir().unwrap()),
         Target::Cloud {
             url: fake_cloud_with_dispatch(succeeding),
-            token: "ployz_alice",
+            who: "alice",
         },
     ];
     for store in &targets {
@@ -1868,7 +1882,7 @@ fn status_leaves_a_local_socket_cloud_hands_out_alone() {
     let (cloud, _) = server_access(access, std::time::Duration::ZERO);
     let output = store
         .command(home.path())
-        .env("PLOYZ_TOKEN", "ployz_alice")
+        .env("PLOYZ_KEY", ci_key::key("alice"))
         .env("PLOYZ_CLOUD_URL", &cloud)
         .args(["--json", "status"])
         .output()
@@ -1925,7 +1939,7 @@ fn status_asks_cloud_for_server_access_once() {
         let (cloud, asked) = server_access(access.clone(), delay);
         let output = store
             .command(home.path())
-            .env("PLOYZ_TOKEN", "ployz_alice")
+            .env("PLOYZ_KEY", ci_key::key("alice"))
             .env("PLOYZ_CLOUD_URL", &cloud)
             .args(["--json", "status"])
             .output()
@@ -2044,7 +2058,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
     let (cloud, asked) = server_access(access, std::time::Duration::from_secs(7));
     let output = store
         .command(home.path())
-        .env("PLOYZ_TOKEN", "ployz_alice")
+        .env("PLOYZ_KEY", ci_key::key("alice"))
         .env("PLOYZ_CLOUD_URL", &cloud)
         .args(["--json", "status"])
         .output()
@@ -2694,7 +2708,7 @@ fn an_environment_cloud_forgets_and_sweeps_first_still_says_it_was_left_on_old_s
     }
     let cloud = Target::Cloud {
         url: fake_cloud_with_dispatch(worker),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["env", "new", "staging"]);
@@ -2739,7 +2753,7 @@ fn a_project_removal_on_cloud_takes_off_what_it_can_and_leaves_the_rest_to_cloud
     }
     let cloud = Target::Cloud {
         url: fake_cloud_with_dispatch(worker),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["env", "new", "before-root"]);
@@ -2812,7 +2826,7 @@ fn starting_a_queued_deployment_with_no_server_left_refuses_at_once() {
             none_left_to_start,
             ready(),
         ),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(
@@ -3932,12 +3946,12 @@ fn cloud_answers_only_a_credential_in_its_own_organization() {
     let url = fake_cloud();
     let alice = Target::Cloud {
         url: url.clone(),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&alice, &["project", "new", "shop"]);
     let bob = Target::Cloud {
         url: url.clone(),
-        token: "ployz_bob",
+        who: "bob",
     };
     assert_eq!(
         error(&bob, &["get"]).get("code"),
@@ -3947,14 +3961,14 @@ fn cloud_answers_only_a_credential_in_its_own_organization() {
     let refused = error(
         &Target::Cloud {
             url,
-            token: "revoked",
+            who: "revoked",
         },
         &["get"],
     );
     assert_eq!(refused.get("code"), Some(&json!("unauthenticated")));
     assert_eq!(
         refused.pointer("/details/next"),
-        Some(&json!("unset PLOYZ_TOKEN && ployz login"))
+        Some(&json!("unset PLOYZ_KEY && ployz login"))
     );
 
     let (code, json) = ployz(None, &["get"]);
@@ -3970,7 +3984,7 @@ fn cloud_answers_only_a_credential_in_its_own_organization() {
 fn a_member_reaching_a_server_is_told_to_ask_an_admin() {
     let linus = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_linus",
+        who: "linus",
     };
     let refused = error(&linus, &["server", "ls"]);
     assert_eq!(refused["code"], json!("forbidden"), "{refused}");
@@ -3995,7 +4009,7 @@ fn a_member_reaching_a_server_is_told_to_ask_an_admin() {
 fn a_member_names_a_preferred_builder_for_cloud_to_resolve() {
     let linus = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_linus",
+        who: "linus",
     };
     ok(&linus, &["project", "new", "shop"]);
     ok(&linus, &["service", "add", "web", "--repo", "acme/web@dev"]);
@@ -4032,7 +4046,7 @@ fn a_save_whose_deploy_ran_nothing_says_so() {
     }
     let cloud = Target::Cloud {
         url: fake_cloud_with_dispatch(worker),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["service", "add", "web", "--image", "nginx:1"]);
@@ -4128,7 +4142,7 @@ fn deployment_text_shows_the_deepest_cause_and_json_keeps_the_chain() {
     }
     let cloud = Target::Cloud {
         url: fake_cloud_with_dispatch(worker),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["service", "add", "web", "--image", "nginx:1"]);
@@ -4427,7 +4441,7 @@ fn reading_through_cloud_refuses_a_name_nothing_answered_for() {
     // Cloud refuses this member Server access, so `logs` and `metrics` read through Cloud.
     let linus = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_linus",
+        who: "linus",
     };
     ok(&linus, &["project", "new", "shop"]);
     ok(&linus, &["service", "add", "web", "--image", "nginx:1"]);
@@ -4531,7 +4545,7 @@ fn reading_through_cloud_refuses_a_name_nothing_answered_for() {
 fn logs_history_searches_what_cloud_stored_without_asking_a_server() {
     let linus = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_linus",
+        who: "linus",
     };
     ok(&linus, &["project", "new", "shop"]);
     ok(&linus, &["service", "add", "web", "--image", "nginx:1"]);
@@ -4621,7 +4635,7 @@ fn logs_history_searches_what_cloud_stored_without_asking_a_server() {
 fn a_staging_token_is_refused_logs_of_another_environment_with_nothing_deployed() {
     let stagehand = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_stagehand",
+        who: "stagehand",
     };
     ok(&stagehand, &["project", "new", "shop"]);
     for args in [&["logs"][..], &["ps"]] {
@@ -4642,7 +4656,7 @@ fn a_staging_token_is_refused_logs_of_another_environment_with_nothing_deployed(
 fn logs_of_an_environment_with_nothing_deployed_stay_empty_unless_its_scope_refuses() {
     let stagehand = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_stagehand",
+        who: "stagehand",
     };
     ok(&stagehand, &["project", "new", "shop"]);
     ok(&stagehand, &["env", "new", "staging"]);
@@ -4651,22 +4665,22 @@ fn logs_of_an_environment_with_nothing_deployed_stay_empty_unless_its_scope_refu
         ok(&stagehand, &["logs", "--env", "staging"]),
         json!({ "logs": [] })
     );
-    for token in ["ployz_serverless", "ployz_unanswered", "ployz_unpermitted"] {
+    for who in ["serverless", "unanswered", "unpermitted"] {
         let target = Target::Cloud {
             url: fake_cloud(),
-            token,
+            who,
         };
         ok(&target, &["project", "new", "shop"]);
-        assert_eq!(ok(&target, &["logs"]), json!({ "logs": [] }), "{token}");
+        assert_eq!(ok(&target, &["logs"]), json!({ "logs": [] }), "{who}");
     }
 }
 
 #[test]
 fn metrics_show_cloud_history_with_server_access_and_live_numbers_when_cloud_keeps_none() {
-    let [historian, metricless] = ["ployz_historian", "ployz_metricless"].map(|token| {
+    let [historian, metricless] = ["historian", "metricless"].map(|who| {
         let target = Target::Cloud {
             url: fake_cloud(),
-            token,
+            who,
         };
         ok(&target, &["project", "new", "shop"]);
         ok(&target, &["service", "add", "web", "--image", "nginx:1"]);
@@ -4694,7 +4708,7 @@ fn metrics_show_cloud_history_with_server_access_and_live_numbers_when_cloud_kee
 fn reading_through_cloud_exits_3_when_a_server_did_not_answer() {
     let linus = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_linus",
+        who: "linus",
     };
     ok(&linus, &["project", "new", "shop"]);
     ok(&linus, &["service", "add", "worker", "--image", "nginx:1"]);
@@ -5286,10 +5300,7 @@ fn ctx_offline_says_nothing_is_linked() {
         drop(held);
     });
     for url in ["http://127.0.0.1:9".to_owned(), held] {
-        let store = Target::Cloud {
-            url,
-            token: "ployz_alice",
-        };
+        let store = Target::Cloud { url, who: "alice" };
         let home = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let started = std::time::Instant::now();
@@ -5940,7 +5951,7 @@ fn a_login_reaches_cloud_only_sealed_whatever_path_sets_it() {
 fn an_agent_uploads_a_directory_to_cloud_and_is_told_when_to_upload_again() {
     let cloud = Target::Cloud {
         url: fake_cloud(),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["service", "add", "app"]);
@@ -6060,7 +6071,7 @@ fn diff_and_sync_escape_what_would_steer_the_terminal() {
         Target::Local(tempfile::tempdir().unwrap()),
         Target::Cloud {
             url: fake_cloud_with_dispatch(succeeding),
-            token: "ployz_alice",
+            who: "alice",
         },
     ];
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -7513,7 +7524,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
     }
     let cloud = Target::Cloud {
         url: fake_cloud_with_dispatch(worker),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["env", "new", "staging"]);
@@ -7638,7 +7649,7 @@ fn a_removal_without_volumes_names_the_server_that_did_not_answer_cloud() {
     }
     let cloud = Target::Cloud {
         url: cloud(worker, std::sync::Arc::default(), silent, ready()),
-        token: "ployz_alice",
+        who: "alice",
     };
     ok(&cloud, &["project", "new", "shop"]);
     ok(&cloud, &["env", "new", "staging"]);

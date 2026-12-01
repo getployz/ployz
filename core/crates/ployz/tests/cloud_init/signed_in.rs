@@ -345,7 +345,7 @@ async fn cloud_reset_gives_up_the_founding_of_the_signed_in_organization() {
 }
 
 #[tokio::test]
-async fn cloud_reset_with_ployz_token_acts_in_the_tokens_organization() {
+async fn cloud_reset_with_a_ci_key_acts_in_the_keys_organization() {
     let cloud = EnrollListen::script([]).await;
     cloud.reply_cli(
         "/api/cli/organizations",
@@ -356,11 +356,11 @@ async fn cloud_reset_with_ployz_token_acts_in_the_tokens_organization() {
     );
     cloud.reply_cli("/api/cli/cloud/reset", [json!({ "reset": true })]);
     let directory = tempfile::tempdir().unwrap();
-    // Signed in to acme, but PLOYZ_TOKEN wins, as it does for every Cloud command.
+    // Signed in to acme, but PLOYZ_KEY wins, as it does for every Cloud command.
     let config = sign_in(directory.path(), &cloud.url);
 
     let output = harness::cli()
-        .env("PLOYZ_TOKEN", "ployz_beta")
+        .env("PLOYZ_KEY", super::ci_key::key("beta"))
         .env("PLOYZ_CLOUD_URL", &cloud.url)
         .args([
             "--ployz-config",
@@ -383,7 +383,7 @@ async fn cloud_reset_with_ployz_token_acts_in_the_tokens_organization() {
         cloud.cli_calls().last(),
         Some(&(
             "/api/cli/cloud/reset".to_owned(),
-            "ployz_beta".to_owned(),
+            super::ci_key::token_of("beta").to_ascii_lowercase(),
             json!({ "organizationId": "o2", "confirmedFounderStoppedOrErased": true })
         ))
     );

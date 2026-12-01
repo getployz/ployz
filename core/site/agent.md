@@ -51,28 +51,28 @@ ployz login --wait
 ```
 
 If the user has no Ployz account, or isn't there to approve, start in a sandbox instead. One call
-gives you a token and an organization of your own, with no sign-in.
+gives you a key and an organization of your own, with no sign-in.
 
 ```sh
 curl -fsS -X POST https://ployz.dev/api/agent/signup
 ```
 
-Put the `token` from the reply before every `ployz` command, as in
-`PLOYZ_TOKEN=ployz_... ployz deploy`. A command with the token acts in the sandbox. Set it on each
+Put the `key` from the reply before every `ployz` command, as in
+`PLOYZ_KEY=<key> ployz deploy`. A command with the key acts in the sandbox. Set it on each
 command, because a shell you open later doesn't keep an `export`. Give the user the `claimUrl`.
 They open it and sign in with GitHub to keep what you built. Ployz starts removing the sandbox and
-its projects 24 hours after the call unless someone keeps it. Custom domains, tokens, invites,
+its projects 24 hours after the call unless someone keeps it. Custom domains, CI keys, invites,
 billing and GitHub wait for a claim. See https://ployz.dev/docs/account/try-without-an-account.
 
 In a sandbox, `ployz login --agent` waits for a claim, because it makes a token. In step 4, skip it
-and register `ployz mcp` with the sandbox token instead. If `ployz` is already registered, remove
+and register `ployz mcp` with the sandbox key instead. If `ployz` is already registered, remove
 it first with `claude mcp remove -s user ployz`.
 
 ```sh
-claude mcp add -s user ployz -e PLOYZ_TOKEN=ployz_... -- ployz mcp
+claude mcp add -s user ployz -e PLOYZ_KEY=<key> -- ployz mcp
 ```
 
-In Codex, run `codex mcp add ployz --env PLOYZ_TOKEN=ployz_... -- ployz mcp` instead, after
+In Codex, run `codex mcp add ployz --env PLOYZ_KEY=<key> -- ployz mcp` instead, after
 `codex mcp remove ployz` if it is already registered.
 
 ## 4. Add the Ployz tools

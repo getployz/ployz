@@ -677,6 +677,10 @@ _Avoid_: CI Device, token, deploy key
 A computer's agent identity beside its owner's own login: an agent token in Cloud and an agent key a Grant names, signed by the computer's Device, kept together in `agent.json` beside the config. A process acts as it under `ployz mcp` or `PLOYZ_LOGIN=agent`: it signs with the agent key, never opens the Device key, and answers no question itself. See `dashboard/CONTEXT.md`.
 _Avoid_: MCP login, agent token (for the whole login)
 
+**CI key**:
+A pipeline's identity: a key a Grant names, signed by a person's Device, whose seed is the one `PLOYZ_KEY` a pipeline holds. It signs only Spec in its places, and acts in Cloud with the token it derives from its seed, never sent when the key is made. See `dashboard/CONTEXT.md`.
+_Avoid_: deploy token, CI token
+
 **Management Proof**:
 A Management Client's signature, by its client key, over keying material only one management connection exports, sent first on that connection. The Machine admits the client key it proves, never the connection's transport key, so each process dials under a key of its own and processes holding one Management Capability never share a relay identity. It cannot be replayed on another connection.
 _Avoid_: session token, login, transport key as identity

@@ -215,7 +215,7 @@ fn named<T>(
 /// A directory's link. Names, not IDs: they're what every command addresses.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Link {
-    /// The Organization it was linked in; unknown under `PLOYZ_TOKEN`.
+    /// The Organization it was linked in; unknown under `PLOYZ_KEY`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) organization: Option<Organization>,
     pub(crate) project: ProjectName,

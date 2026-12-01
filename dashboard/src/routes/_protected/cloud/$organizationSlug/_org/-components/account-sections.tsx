@@ -95,8 +95,7 @@ function SessionsSection() {
   // A collection iterates by key, not in the server's order.
   const sessions = [...data].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
   return (
-    <SettingsSection id="sessions" title="Sessions"
-      description={<>CLI devices sign out with <code className="font-mono">ployz logout</code>.</>}>
+    <SettingsSection id="sessions" title="Sessions">
       <SessionList sessions={sessions} currentSessionId={scope.sessionId} onSignOut={(id) => {
         revokeAccountSession(scope, id).catch(() => toast.error("Couldn't sign out that session."));
       }} />
@@ -110,7 +109,7 @@ export function SessionList({ sessions, currentSessionId, onSignOut }: {
   onSignOut: (session: string) => void;
 }) {
   const clock = useClockReadable();
-  const signOutable = sessions.filter((row) => row.id !== currentSessionId && !row.cli);
+  const signOutable = sessions.filter((row) => row.id !== currentSessionId);
   const names = distinctNames(signOutable.map((row) =>
     [deviceLabel(row), row.ipAddress, clock ? `active ${formatRelativeTime(new Date(row.lastActiveAt))}` : null]));
   const signOutNames = new Map(signOutable.map((row, index) => [row.id, names[index]]));
@@ -122,17 +121,15 @@ export function SessionList({ sessions, currentSessionId, onSignOut }: {
           media={row.cli ? <TerminalIcon /> : <MonitorIcon />}
           label={deviceLabel(row)}
           hint={<>{row.ipAddress ? `${row.ipAddress} · ` : null}Active <RelativeTime date={new Date(row.lastActiveAt)} /></>}
-          commit={row.id === currentSessionId || row.cli ? "none" : "change"}
+          commit={row.id === currentSessionId ? "none" : "change"}
           actions={row.id === currentSessionId
             ? <Badge variant="secondary">This device</Badge>
-            : row.cli
-              ? <Badge variant="outline">CLI</Badge>
-              : (
-                <Button variant="outline" size="sm" aria-label={`Sign out ${signOutNames.get(row.id)}`}
-                  onClick={() => onSignOut(row.id)}>
-                  Sign out
-                </Button>
-              )}
+            : (
+              <Button variant="outline" size="sm" aria-label={`Sign out ${signOutNames.get(row.id)}`}
+                onClick={() => onSignOut(row.id)}>
+                Sign out
+              </Button>
+            )}
         />
       ))}
     </SettingsList>

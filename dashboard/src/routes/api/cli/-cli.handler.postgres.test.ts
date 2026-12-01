@@ -1,7 +1,7 @@
 import { testConfigEnvironment } from "#/test/config-environment";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vitest";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Client, DockerVolumeName, MachineId, MachineName, RuntimeView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { Cause, Clock, ConfigProvider, Effect, Exit, Fiber, Layer, Schema } from "effect";
@@ -244,7 +244,7 @@ const Reply = Schema.Struct({
   run: Schema.optionalKey(Schema.Struct({ id: Schema.String, state: Schema.String })),
   organizations: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, slug: Schema.String, current: Schema.Boolean }))),
   via: Schema.optionalKey(Schema.String),
-  token: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.String, organization: Schema.String, kind: Schema.String })),
+  token: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.optionalKey(Schema.String), organization: Schema.String, kind: Schema.String })),
   tokens: Schema.optionalKey(Schema.Array(Schema.Struct({
     id: Schema.String, kind: Schema.String, current: Schema.Boolean, expired: Schema.Boolean,
   }))),
@@ -337,6 +337,22 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
   const empty: Reply = {};
   const error = encodePublicError(Cause.squash(exit.cause));
   return { status: statusForPublicError(error), json: empty, text: JSON.stringify(error) };
+});
+
+/** Makes a CI key's token as `ployz key add --ci` does: Cloud gets only the hash of a secret the test keeps. */
+const ciToken = Effect.fn(function* (as: As, body: CliBody) {
+  const secret = `ployz_${randomBytes(32).toString("base64url")}`;
+  const made = yield* cli("POST", "tokens", as, { ...body, secret_hash: createHash("sha256").update(secret).digest("hex") });
+  if (made.json.token === undefined) return { ...made, json: { ...made.json, token: undefined } };
+  return { ...made, json: { ...made.json, token: { ...made.json.token, secret } } };
+});
+
+/** An Organization Token made before CI keys, which acts as its maker in full. */
+const fullToken = Effect.fn(function* (as: As, body: CliBody) {
+  const made = yield* ciToken(as, body);
+  const id = made.json.token?.id ?? assert.fail(made.text);
+  yield* (yield* Database).drizzle.update(organizationToken).set({ permissions: null, environmentId: null }).where(eq(organizationToken.id, id));
+  return made;
 });
 
 /** [`cli`] from a person's own `ployz`, which they say yes to when Cloud asks them: the call goes again with the digest it named. */
@@ -443,7 +459,7 @@ it.live(
         assert.strictEqual(long.status, 422);
         assert.notMatch(long.text, /name/);
 
-        const made = yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 });
+        const made = yield* ciToken(alice, { name: "ci", expires_in_days: 30 });
         const token = made.json.token ?? assert.fail("no token");
         assert.match(token.secret, /^ployz_[\w-]{43}$/);
         assert.strictEqual(token.organization, alice.organization.slug);
@@ -467,7 +483,7 @@ it.live(
         assert.strictEqual((yield* cli("GET", "tokens", { bearer: token.secret })).status, 401);
         assert.isTrue((yield* cli("GET", "tokens", alice)).json.tokens?.[0]?.expired);
 
-        const second = (yield* cli("POST", "tokens", alice, { name: "ci-2", expires_in_days: 1 })).json.token
+        const second = (yield* ciToken(alice, { name: "ci-2", expires_in_days: 1 })).json.token
           ?? assert.fail("no token");
         assert.strictEqual((yield* cli("GET", "tokens", { bearer: second.secret })).status, 200);
         const [membership] = yield* database.drizzle.delete(member)
@@ -494,7 +510,7 @@ it.live(
       yield* Effect.gen(function* () {
         const database = yield* Database;
         const alice = yield* signUp("alice");
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const device = (yield* cli("GET", "tokens", alice)).json.devices?.[0] ?? assert.fail("no device");
         const asToken = { bearer: token.secret };
 
@@ -718,7 +734,7 @@ it.live(
         const later = ids.machineId("00000000000000000000000000001240");
         const alice = yield* signUp("alice");
         const device = (yield* cli("GET", "tokens", alice)).json.devices?.[0]?.id ?? assert.fail("no device");
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 })).json.token
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci = { bearer: token.secret };
 
@@ -773,10 +789,10 @@ it.live(
 
         // A token can't log out; revoking it clears only its own holder.
         assert.strictEqual((yield* cli("POST", "logout", ci)).status, 422);
-        const second = (yield* cli("POST", "tokens", alice, { name: "ci-2", expires_in_days: 30 })).json.token
+        const second = (yield* fullToken(alice, { name: "ci-2", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci2 = { bearer: second.secret };
-        const third = (yield* cli("POST", "tokens", alice, { name: "ci-3", expires_in_days: 30 })).json.token
+        const third = (yield* fullToken(alice, { name: "ci-3", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const revoked = (yield* cli("DELETE", `tokens/${token.id}`, alice)).json;
         assert.deepStrictEqual(revoked.servers, { confirmed: [first], unconfirmed: [] });
@@ -923,7 +939,7 @@ it.live(
         const holdSetReply = new Promise<void>((resolve) => { answerFirst = resolve; });
         const server = { online: true as const, slots: new Map<string, string>(), holdSetReply };
         fake.servers.set(machine, server);
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 })).json.token
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 30 })).json.token
           ?? assert.fail("no token");
         const ci = { bearer: token.secret };
 
@@ -1922,7 +1938,7 @@ it.live(
         const count = () => database.drizzle.select().from(organization).pipe(Effect.map((rows) => rows.length));
         const before = yield* count();
 
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const byToken = yield* cli("POST", "organizations", { bearer: token.secret }, { name: "Acme" });
         assert.strictEqual(byToken.status, 422);
         assert.strictEqual(byToken.json.error?.code, "invalid_argument");
@@ -2025,10 +2041,8 @@ it.live(
         const { id: organizationId, slug } = alice.organization;
         const machine = ids.machineId("00000000000000000000000000001271");
         yield* goneServer(organizationId, machine);
-        const tokens = yield* Effect.forEach(["cli", "agent"] as const, (kind) => cli("POST", "tokens", alice, { name: kind, expires_in_days: 1, kind }).pipe(
-          Effect.map((made) => made.json.token ?? assert.fail("no token")),
-        ));
-        const [cliToken, agentToken] = tokens;
+        const cliToken = (yield* fullToken(alice, { name: "cli", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const agentToken = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
         // An agent never says yes, whatever it sends: it hears where a person does it.
         const agentBearer = agentToken?.secret ?? assert.fail("no agent token");
         for (const approval of [undefined, "d".repeat(64)]) {
@@ -2110,7 +2124,7 @@ it.live(
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
         const bob = yield* signUp("bob");
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const token = (yield* fullToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const enroll = (as: As, body: Readonly<Record<string, string | boolean>>) => {
           const headers = new Headers();
           const bearer = as.session ?? as.bearer;
@@ -2281,7 +2295,9 @@ it.live(
         const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
         const mint = Effect.fn(function* (body: CliBody) {
-          const made = yield* cli("POST", "tokens", alice, { expires_in_days: 30, ...body });
+          const made = body["kind"] === "agent"
+            ? yield* cli("POST", "tokens", alice, { expires_in_days: 30, ...body })
+            : yield* fullToken(alice, { expires_in_days: 30, ...body });
           return (made.json.token ?? assert.fail(made.text)).secret;
         });
         assert.strictEqual((yield* cli("POST", "tokens", alice, { name: "x", expires_in_days: 30, kind: "dashboard" })).status, 422);
@@ -2325,17 +2341,21 @@ it.live(
       yield* Effect.gen(function* () {
         const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
-        const mint = Effect.fn(function* (body: CliBody) {
-          const made = yield* cli("POST", "tokens", alice, { name: "t", expires_in_days: 30, ...body });
+        const mint = Effect.fn(function* () {
+          const made = yield* ciToken(alice, { name: "t", expires_in_days: 30 });
           return made.json.token ?? assert.fail(made.text);
         });
-        const reader = (yield* mint({ preset: "read" })).secret;
-        const deployer = yield* mint({});
+        const read = yield* mint();
+        yield* drizzle.update(organizationToken)
+          .set({ permissions: permissionsOf("owner").filter((held) => held.endsWith(":read")), environmentId: null })
+          .where(eq(organizationToken.id, read.id));
+        const reader = read.secret;
+        const deployer = yield* mint();
         yield* drizzle.update(organizationToken)
           .set({ permissions: [...permissionsOf("owner").filter((held) => held.endsWith(":read")), "changes:stage", "changes:deploy", "services:control"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
           .where(eq(organizationToken.id, deployer.id));
         // Holds each Organization-wide write below, but only for staging: none of them lands in an Environment.
-        const scoped = yield* mint({});
+        const scoped = yield* mint();
         yield* drizzle.update(organizationToken)
           .set({ permissions: ["github:connect", "approvals:answer", "servers:shell"], environmentId: "00000000-0000-4000-8000-0000000022ff" })
           .where(eq(organizationToken.id, scoped.id));
@@ -2381,20 +2401,21 @@ it.live(
 );
 
 it.live(
-  "a Deploy token names an Environment by its rule, and one a Project here has",
+  "Cloud makes a token only for a CI key, by its hash, or an agent login, and binds a CI key only to an Environment here",
   () =>
     Effect.gen(function* () {
       const layer = yield* cliLayer();
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
-        const minted = (environment: string) =>
-          cli("POST", "tokens", alice, { name: "deploy", expires_in_days: 30, preset: "deploy", environment });
-        assert.deepStrictEqual(refusedWith(yield* minted("Not An Environment")),
-          [422, "No Project here has an Environment named Not An Environment."]);
-        assert.deepStrictEqual(refusedWith(yield* minted("")), [422, "A Deploy token needs an Environment; pass `--env`."]);
-        const unknown = yield* minted("staging");
-        assert.deepStrictEqual(refusedWith(unknown), [422, "No Project here has an Environment named staging."]);
+        assert.deepStrictEqual(refusedWith(yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 30 })),
+          [422, "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`."]);
+        assert.deepStrictEqual(refusedWith(yield* ciToken(alice, { name: "ci", expires_in_days: 30, environment_id: "00000000-0000-4000-8000-0000000022ff" })),
+          [422, "This Organization has no such Environment. No changes made."]);
         assert.lengthOf(yield* (yield* Database).drizzle.select().from(organizationToken), 0);
+        const made = yield* ciToken(alice, { name: "ci", expires_in_days: 30 });
+        assert.isUndefined(JSON.parse(made.text).token.secret, "Cloud never had the secret, so it returns none");
+        assert.include(made.text, "\"scope\":\"Deploy\"");
+        assert.strictEqual((yield* cli("GET", "organizations", { bearer: made.json.token?.secret ?? assert.fail("no token") })).status, 200);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -2838,7 +2859,7 @@ it.live(
       yield* Effect.gen(function* () {
         const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
-        const token = (yield* cli("POST", "tokens", alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const token = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const asToken = { bearer: token.secret };
 
         for (const [method, path, body] of [["POST", "device-requests", { key: deviceKey }], ["GET", "device-requests/mmg42klgyq", undefined]] as const) {

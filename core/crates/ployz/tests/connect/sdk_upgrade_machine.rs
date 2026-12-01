@@ -131,7 +131,7 @@ async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
         command.arg("--why=test");
         command
             .env("HOME", home.path())
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .args([
                 "--connect",
                 &format!("tcp://{address}"),
@@ -187,7 +187,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env("HOME", home.path())
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .args([
             "--json",
             "--connect",

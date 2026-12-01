@@ -52,11 +52,10 @@ import { appliedMirrors, observePlacement } from "#/modules/volume-placement/vol
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import { advancePlacement } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { type DeployLane, fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
-import type { Caller } from "#/modules/identity/actor";
+import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
 import { runVolume } from "#/modules/operations/operations.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { gateOperation } from "#/modules/operations/gate.server";
-import { FULL_GRANT } from "#/modules/identity/token-grant";
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { invokeOnFailure } from "#/test/inngest-failure";

@@ -479,7 +479,7 @@ impl Cli {
             .arg("--why=test")
             .args(["--connect", &self.direct])
             .env("PLOYZ_CONFIG", self.dir.path().join("config.yaml"))
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env_remove("PLOYZ_STORE")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV");

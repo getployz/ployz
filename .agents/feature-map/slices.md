@@ -268,7 +268,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C1
 
-**Sign-in, account, Organizations, members and tokens.** Setup: verify-dashboard `MAIL=1 scripts/verify/up.sh` (no Servers) plus the CLI against it with the seed's tokens. Drive: verify-dashboard; verify-sign-in-store.
+**Sign-in, account, Organizations, members and tokens.** Setup: verify-dashboard `MAIL=1 scripts/verify/up.sh` (no Servers) plus the CLI against it signed in with `scripts/verify/cli-as.sh`. Drive: verify-dashboard; verify-sign-in-store.
 
 - [ACC-01](account.md#acc-01-sign-in-to-ployz-cloud-with-github) Sign in to Ployz Cloud with GitHub
 - [ACC-02](account.md#acc-02-sign-the-cli-in-with-ployz-login) Sign the CLI in with `ployz login`
@@ -293,11 +293,11 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ACC-21](account.md#acc-21-leave-an-organization) Leave an Organization
 - [ACC-22](account.md#acc-22-ployz-says-which-role-can-do-it) Ployz says which role can do it
 - [ACC-23](account.md#acc-23-let-ployz-support-in) Let Ployz support in
-- [ACC-24](account.md#acc-24-make-an-organization-token-with-a-preset) Make an Organization Token with a preset
-- [ACC-25](account.md#acc-25-a-deploy-or-read-token-is-held-to-its-preset) A Deploy or Read token is held to its preset
-- [ACC-26](account.md#acc-26-list-and-revoke-tokens-and-signed-in-computers) List and revoke tokens and signed-in computers
+- [ACC-24](account.md#acc-24-a-ci-key-acts-in-cloud-by-itself) A CI key acts in Cloud by itself
+- [ACC-25](account.md#acc-25-a-ci-keys-token-is-held-to-its-environment) A CI key's token is held to its Environment
+- [ACC-26](account.md#acc-26-a-cloud-token-in-ployz_key-is-refused) A Cloud token in `PLOYZ_KEY` is refused
 - [ACC-27](account.md#acc-27-a-token-cant-make-or-revoke-tokens) A token can't make or revoke tokens
-- [ACC-28](account.md#acc-28-ployz_token-tolerates-paste-whitespace) `PLOYZ_TOKEN` tolerates paste whitespace
+- [ACC-28](account.md#acc-28-ployz_key-tolerates-paste-whitespace) `PLOYZ_KEY` tolerates paste whitespace
 
 ## C2
 
@@ -391,7 +391,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-16](environments.md#env-16-sync-from-any-other-environment) Sync from any other environment
 - [ENV-22](environments.md#env-22-protect-an-environment) Protect an environment
 - [ENV-23](environments.md#env-23-members-ask-an-owner-or-admin-in-a-protected-environment) Members ask an owner or admin in a Protected environment
-- [ENV-24](environments.md#env-24-a-deploy-token-in-a-protected-environment-cant-destroy) A Deploy token in a Protected environment can't destroy
+- [ENV-24](environments.md#env-24-a-ci-key-in-a-protected-environment-cant-destroy) A CI key in a Protected environment can't destroy
 - [ENV-27](environments.md#env-27-delete-an-environment) Delete an environment
 - [ENV-28](environments.md#env-28-shut-an-environment-down-and-bring-it-back) Shut an environment down and bring it back
 - [ENV-38](environments.md#env-38-branches-become-stand-alone-environments-on-upgrade) Branches become stand-alone Environments on upgrade
@@ -434,7 +434,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 - [DEP-01](deploy.md#dep-01-stage-a-change-and-see-it-counted-in-the-bottom-bar) Stage a change and see it counted in the bottom bar
 - [DEP-03](deploy.md#dep-03-review-changes-in-details-and-deploy-them-from-the-dashboard) Review changes in Details and deploy them from the dashboard
-- [DEP-07](deploy.md#dep-07-a-deploy-token-cant-prune-and-an-agents-prune-asks-first) A Deploy token can't prune, and an agent's prune asks first
+- [DEP-07](deploy.md#dep-07-a-ci-key-cant-prune-and-an-agents-prune-asks-first) A CI key can't prune, and an agent's prune asks first
 - [DEP-09](deploy.md#dep-09-save-changes-without-deploying) Save changes without deploying
 - [DEP-14](deploy.md#dep-14-a-signed-deploy-checks-each-volume-mounts-data) A signed deploy checks each volume mount's data
 - [DEP-16](deploy.md#dep-16-each-server-admits-only-signed-versions-of-services-that-reach-data) Each Server admits only signed versions of services that reach data
@@ -583,7 +583,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [OBS-06](observe.md#obs-06-follow-logs-across-a-redeploy-and-a-lost-server) Follow logs across a redeploy and a lost server
 - [OBS-07](observe.md#obs-07-logs-of-a-removed-service-come-from-cloud) Logs of a removed service come from Cloud
 - [OBS-08](observe.md#obs-08-logs-of-one-deployment-and-its-build) Logs of one deployment and its build
-- [OBS-09](observe.md#obs-09-members-and-tokens-read-logs-through-cloud) Members and tokens read logs through Cloud
+- [OBS-09](observe.md#obs-09-members-and-ci-keys-read-logs-through-cloud) Members and CI keys read logs through Cloud
 - [OBS-10](observe.md#obs-10-read-a-servers-daemon-logs-ployz-server-logs) Read a Server's daemon logs (`ployz server logs`)
 - [OBS-12](observe.md#obs-12-the-collector-ships-every-containers-logs-to-cloud) The Collector ships every container's logs to Cloud
 - [OBS-13](observe.md#obs-13-sealed-values-are-masked-before-lines-leave-the-server) Sealed values are masked before lines leave the Server

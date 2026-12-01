@@ -705,6 +705,7 @@ fn login_rows() -> Vec<Row> {
         row("login/agent-token-refused", LoginError::AgentTokenRefused),
         row("login/no-agent-login", LoginError::NoAgentLogin),
         row("login/token-malformed", LoginError::TokenMalformed),
+        row("login/legacy-token", LoginError::LegacyToken),
         row("login/not-member", LoginError::NotMember("o".into())),
         row("login/token-bound", LoginError::TokenBound),
         row(
@@ -714,13 +715,6 @@ fn login_rows() -> Vec<Row> {
         row(
             "login/unknown-credential",
             LoginError::UnknownCredential(crate::cli::Shown::placeholder("c")),
-        ),
-        row(
-            "login/ambiguous-credential",
-            LoginError::AmbiguousCredential {
-                name: "n".into(),
-                ids: Vec::new(),
-            },
         ),
         row(
             "enroll/json",

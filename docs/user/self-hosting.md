@@ -224,8 +224,8 @@ refuse a Cloud URL with a user name, a password, a query or a fragment,
 from `--cloud-url` or `PLOYZ_CLOUD_URL`, before they store or send anything, since Ployz would
 store the URL and print it.
 
-In CI, set `PLOYZ_CLOUD_URL` next to `PLOYZ_TOKEN`; see
-[Make an organization token](cli/overview.md#make-an-organization-token).
+In CI, set `PLOYZ_CLOUD_URL` next to `PLOYZ_KEY`; see
+[Deploy from CI](cli/overview.md#deploy-from-ci).
 
 ## Keep logs and metrics in Cloud (optional)
 

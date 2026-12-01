@@ -143,6 +143,7 @@ pub(crate) fn every_login_error(status: u16) -> Vec<(&'static str, LoginError)> 
         ("AgentTokenRefused", LoginError::AgentTokenRefused),
         ("NoAgentLogin", LoginError::NoAgentLogin),
         ("TokenMalformed", LoginError::TokenMalformed),
+        ("LegacyToken", LoginError::LegacyToken),
         ("NotMember", LoginError::NotMember("acme".to_owned())),
         ("TokenBound", LoginError::TokenBound),
         (
@@ -156,13 +157,6 @@ pub(crate) fn every_login_error(status: u16) -> Vec<(&'static str, LoginError)> 
             LoginError::UnknownCredential(crate::cli::Shown::of(
                 &crate::cli::shown::Minted::parse("t1").unwrap(),
             )),
-        ),
-        (
-            "AmbiguousCredential",
-            LoginError::AmbiguousCredential {
-                name: "ci".to_owned(),
-                ids: vec!["t1".to_owned(), "t2".to_owned()],
-            },
         ),
     ]
 }

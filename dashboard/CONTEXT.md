@@ -99,8 +99,12 @@ A single-use link an owner or admin makes to bring someone into an Organization 
 _Avoid_: Invitation email, join code, share link
 
 **Organization Token**:
-A Cloud-owned bearer (`PLOYZ_TOKEN`) made by a member with `ployz token new`. It acts as that member in the one Organization it was made in, until it expires, is revoked, or the member leaves. Only its hash is stored; the secret is shown once.
-_Avoid_: API key, personal access token, CLI token
+A Cloud-owned bearer that acts as the member who made it in the one Organization it was made in, until it expires, is revoked, or the member leaves. Only its hash is stored. Cloud makes one only for a CI key or an Agent login: a CI key's is the token the key derives from its seed, of kind `cli`, held to reading, staging and deploying in the key's one Environment when it names one, and Cloud never sees its secret; an Agent login's Cloud makes and shows once. An Agent sandbox's, and one made before CI keys, is used as `PLOYZ_KEY`.
+_Avoid_: API key, personal access token, CLI token, `PLOYZ_TOKEN`
+
+**CI key**:
+A CI key (see `core/CONTEXT.md`) whose one `PLOYZ_KEY` signs on Servers and, through the Organization Token it derives, acts in Cloud. `ployz key add --ci` registers that token's hash; `ployz key rm` revokes it.
+_Avoid_: deploy token
 
 **Agent login**:
 An Organization Token of kind `agent` and an agent key on the same computer (see `core/CONTEXT.md`), made by `ployz login --agent`. Cloud hears the caller as an agent from the token's kind alone, never from a header the client sends, so an agent login's asks always wait for a person's passkey.

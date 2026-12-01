@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { Effect } from "effect";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { session, user } from "#/modules/identity/tables";
+import { PloyzLive } from "#/modules/runtime/ployz.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 import { listAccountSessions, revokeAccountSession } from "./account.server";
 
@@ -30,15 +32,15 @@ afterAll(async () => {
   await harness?.stop();
 });
 
-it("signs out a browser session and one with no user agent, but never a CLI session or another user's", async () => {
+it("signs out a browser session, one with no user agent and a CLI session, but never another user's", async () => {
   const browser = await addSession(ada, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Chrome/130.0");
   const unknown = await addSession(ada, null);
   const cli = await addSession(ada, "ployz-cli/0.2.4");
   const bobs = await addSession(bob, "Mozilla/5.0 (X11; Linux x86_64) Firefox/131.0");
 
-  for (const id of [browser, unknown, cli, bobs]) await harness.runEffect(revokeAccountSession({ userId: ada }, id));
+  for (const id of [browser, unknown, cli, bobs]) await harness.runEffect(revokeAccountSession({ userId: ada }, id).pipe(Effect.provide(PloyzLive)));
 
-  expect(await remaining(ada)).toEqual([cli]);
+  expect(await remaining(ada)).toEqual([]);
   expect(await remaining(bob)).toEqual([bobs]);
 });
 

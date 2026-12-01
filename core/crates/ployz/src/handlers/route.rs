@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// Reach the Cluster for a live operation. `--connect` or `--context` win. Otherwise, signed in
-/// to Cloud or holding `PLOYZ_TOKEN`, it dials through this credential's own Server Access;
+/// to Cloud or holding `PLOYZ_KEY`, it dials through this credential's own Server Access;
 /// signed out, through the current context or the local daemon.
 pub(crate) async fn connect(matches: &ArgMatches, context: Option<&str>) -> Result<Client, Error> {
     connect_or_none(matches, context)
@@ -405,7 +405,7 @@ pub(super) fn signed_in(
 }
 
 /// Whether [`signed_in`] would find something to act with, read from the agent login,
-/// `PLOYZ_TOKEN` and the stored sign-in alone: it never asks Cloud or writes, so a pending
+/// `PLOYZ_KEY` and the stored sign-in alone: it never asks Cloud or writes, so a pending
 /// code counts as signed out.
 pub(super) fn signed_in_locally(matches: &ArgMatches) -> bool {
     crate::cloud::account::acts_with_token()

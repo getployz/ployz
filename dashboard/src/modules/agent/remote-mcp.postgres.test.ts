@@ -952,7 +952,7 @@ it.live("a Ployz token on /mcp is turned away with what to use instead", () =>
     expect(refused.status).toBe(401);
     expect(refused.headers.get("www-authenticate")).toMatch(/^Bearer /);
     const body = yield* Effect.promise(() => refused.json());
-    expect(body).toMatchObject({ error: { message: "/mcp takes a Connect sign-in, not a Ployz token. For a token, run ployz mcp with PLOYZ_TOKEN." } });
+    expect(body).toMatchObject({ error: { message: "/mcp takes a Connect sign-in, not a Ployz token. For a token, run ployz mcp with PLOYZ_KEY." } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("leaving Shop ends the grant, and neither rejoining nor connecting again revives its credentials", () =>

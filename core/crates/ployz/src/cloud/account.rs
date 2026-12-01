@@ -2,7 +2,7 @@
 //! devices, through Cloud's `/api/cli` surface; and the Config Store's `read` and
 //! `write`, through `/api/config`.
 //!
-//! Every call carries one credential: `PLOYZ_TOKEN` when set, else this device's
+//! Every call carries one credential: `PLOYZ_KEY`'s token when set, else this device's
 //! approved sign-in. Either acts in exactly one Organization.
 //!
 //! One request pipeline serves every call: [`super::http`] builds and sends the request
@@ -32,8 +32,8 @@ pub(crate) use credential::{
     named_cloud,
 };
 pub(crate) use org::{
-    OrganizationEntry, Target, new_organization, organizations, remove_organization,
-    use_organization,
+    OrganizationEntry, Target, heard_as_agent, new_organization, organizations,
+    remove_organization, use_organization,
 };
 pub(crate) use reply::{SIGN_IN_PAST_TOKEN, StoreCallError, refusal, refusal_of};
 pub(crate) use servers::{
@@ -45,7 +45,4 @@ pub(crate) use store::{
 };
 #[cfg(test)]
 use store::{Operation, config_store, config_store_if_routed};
-pub(crate) use token::{
-    CredentialKind, PresetKind, Removed, ServerClears, TokenKind, TokenPreset, credential_id,
-    credentials, new_token, remove_token,
-};
+pub(crate) use token::{CiToken, ServerClears, TokenKind, credentials, new_token, remove_token};
