@@ -1,18 +1,17 @@
 import "@tanstack/react-start/server-only";
-import type { Act, Answer, Ask, ConfigCommand, ConfigWritten, JsonValue, Place, Write } from "@ployz/sdk";
+import type { Act, Answer, Ask, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
-import { agentResume, agentStart, CATALOG, finish, GATED, untilWrite } from "#/modules/agent/agent-tools";
+import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
 import { approvalAsks } from "#/modules/config-store/store-asks";
 import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
 import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
-import { type Called, type Command, inputSchema } from "#/modules/commands/define";
-import { findCommand, runCommand } from "#/modules/commands/commands.server";
-import { COMMANDS } from "#/modules/commands/registry.server";
+import type { Called } from "#/modules/commands/define";
+import { runCommand } from "#/modules/commands/commands.server";
 import { callStore } from "#/modules/config-store/config-store.server";
-import { agentSecretRefusal, holdsSecretText } from "#/modules/agent/agent-secrets";
+import { agentSecretRefusal } from "#/modules/agent/agent-secrets";
 import { protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
@@ -71,8 +70,6 @@ const PROPOSAL = {
 export const PROPOSAL_TOOLS = new Set(["service_restart", "service_stop", "service_start"]);
 const WITH_PROPOSAL = new Set(PROPOSAL_TOOLS);
 const STAGE_SEVERAL = "For several steps under one approval, stage them in a proposal.";
-/** What the catalog's gated tools end with, said of a published command that asks too: its `about` is the CLI's help. */
-export const ASKS = "May need a person.";
 /** A proposal's place in a Service tool: a gated call already says it asks, an ungated one asks only as a step. */
 const inProposal = (gated: boolean): string =>
   gated ? STAGE_SEVERAL : `It runs without approval; as a step of a proposal, a human approves it in the dashboard. ${STAGE_SEVERAL}`;
@@ -130,7 +127,6 @@ const withIntent = (tool: AgentTool): AgentTool => {
   return { ...tool, inputSchema: { ...schema, properties: { ...properties, intent: { type: "string", description: INTENT_DESCRIPTION } }, required: [...required, "intent"] } };
 };
 
-/** Every tool an agent may call: the compiled catalog, then each published command offered to agents, then proposals. */
 export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
   ...CATALOG.tools.map((tool) => {
     // SAFETY: the catalog writes each input schema as a JSON Schema object.
@@ -152,18 +148,6 @@ export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
       keyed: keyed(schema),
     };
   }),
-  ...COMMANDS.filter((command) => command.agents).map((command) => ({
-    name: command.name,
-    title: command.title,
-    description: command.gate === "never" ? command.about : `${command.about.replace(/\.$/, "")}. ${ASKS}`,
-    inputSchema: inputSchema(command.input),
-    gated: command.gate !== "never",
-    readOnly: command.kind === "read",
-    destructive: command.removes,
-    idempotent: command.idempotent,
-    openWorld: command.openWorld,
-    keyed: false,
-  })),
   ...PROPOSAL_STEPS,
 ].map(withIntent);
 
@@ -209,7 +193,7 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
 const LinkedAct = Schema.Struct({ proposal_id: Schema.String, url: Schema.String });
 
 /** The proposal a refusal names, as a Deploy's link answers it; null for any other refusal. */
-const linkedOf = (refusal: StoreRefusal): DeployLinked | null => {
+const linkedOf = (refusal: Pick<StoreRefusal, "code" | "message"> & { readonly details?: JsonValue }): DeployLinked | null => {
   if (refusal.code !== "conflict" || !Schema.is(LinkedAct)(refusal.details)) return null;
   const { proposal_id, url } = refusal.details;
   return { proposal_id, status: "presented", url, message: refusal.message };
@@ -232,24 +216,14 @@ const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCalle
   return linked === null ? { result } : { linked };
 });
 
-/** The call to repeat after `command` refused: the fields it takes, so a key the caller made up is not echoed. */
-const repeat = (command: Pick<Command, "input">, call: AgentCall): JsonObject =>
-  Object.fromEntries(Object.entries(asRecord(call.input) ?? {}).filter(([key]) => Object.hasOwn(command.input.fields, key)));
-
-/**
- * A published command's answer as the model hears it, its refusal carrying the call to repeat as a Store tool's does,
- * unless that call holds a secret's text; the line `ployz` prints for a human is not for the model.
- */
-const heard = (command: Pick<Command, "input">, call: AgentCall, ran: Called<unknown>): ToolOutcome => {
-  if (ran.ok) return { ok: true, value: ran.output };
-  const input = repeat(command, call);
-  return { ok: false, refusal: holdsSecretText(input) ? ran.refusal : { ...ran.refusal, retry: { tool: call.tool, input } } };
+const heard = (result: ToolResult): ToolOutcome => {
+  const linked = result.ok ? null : linkedOf(result.refusal);
+  return linked === null ? result : linkedAnswer(linked);
 };
 
 /** A catalog tool whose input takes a Project: it acts in an Environment, defaulting to the place when a call names none. */
 const ScopedTool = Schema.Struct({ name: Schema.String, input_schema: Schema.Struct({ properties: Schema.Struct({ project: Schema.Struct({}) }) }) });
-const SCOPED = new Set(CATALOG.tools.filter(Schema.is(ScopedTool)).map((tool) => tool.name));
-const COMPILED = new Set(CATALOG.tools.map((tool) => tool.name));
+const SCOPED = new Set(COMPILED_TOOLS.filter(Schema.is(ScopedTool)).map((tool) => tool.name));
 const namesProject = Schema.is(Schema.Struct({ project: Schema.String }));
 
 const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: JsonValue): { place: Place } | { refusal: ToolOutcome } => {
@@ -261,6 +235,14 @@ const placeOf = (caller: AgentCaller, page: PagePlace, tool: string, input: Json
 const answered = (result: StoreResult<unknown>): Answer =>
   result.ok ? { value: projectJsonValue(result.value) ?? null } : { error: result.refusal };
 
+const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
+  const called: Called<unknown> = yield* runCommand(caller, run.command, run.input, { approved: null, key: run.key });
+  if (called.ok) return { value: projectJsonValue(called.output) ?? null } satisfies Answer;
+  const { code, message, details, ...told } = called.refusal;
+  const said = Object.fromEntries(Object.entries(told).filter(([, value]) => value !== undefined));
+  return { error: { code, message, details: { ...asRecord(details), ...said } } } satisfies Answer;
+});
+
 const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
   if (secret !== null) return answered({ ok: false, refusal: secret });
@@ -271,15 +253,15 @@ const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effec
 });
 
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
-  return ask.at === "store"
-    ? yield* storeAnswer(caller, { operation: "read", query: ask.ask })
-    : answered(yield* callCloud(caller, { ask: ask.ask }));
+  if (ask.at === "store") return yield* storeAnswer(caller, { operation: "read", query: ask.ask });
+  if (ask.at === "command") return yield* ran(caller, ask.ask);
+  return answered(yield* callCloud(caller, { ask: ask.ask }));
 });
 
 const agentWrite = (caller: AgentCaller) => (write: Write) => Effect.gen(function* () {
-  return write.at === "store"
-    ? yield* storeAnswer(caller, { operation: "write", command: write.write })
-    : answered(yield* callCloud(caller, { act: write.write }));
+  if (write.at === "store") return yield* storeAnswer(caller, { operation: "write", command: write.write });
+  if (write.at === "command") return yield* ran(caller, write.write);
+  return answered(yield* callCloud(caller, { act: write.write }));
 });
 
 const done = (outcome: ToolOutcome): AgentResult => ({ outcome });
@@ -378,22 +360,14 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
     if (!PROPOSAL_TOOLS.has(call.tool)) return done(refused("invalid_argument", `Only service_restart, service_stop and service_start can be staged into a proposal. Call ${call.tool} without proposal.`));
     return done(yield* stageCall(caller, call, proposal));
   }
-  const published = findCommand(call.tool);
-  if (published !== undefined) {
-    if (!published.agents) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
-    const ran = yield* runCommand(caller, published.name, call.input, { approved: null, key: call.key });
-    const linked = ran.ok ? null : linkedOf(ran.refusal);
-    return done(linked === null ? heard(published, call, ran) : linkedAnswer(linked));
-  }
-  if (!COMPILED.has(call.tool)) return done(refused("unknown_tool", `No tool is named ${call.tool}.`));
   const at = placeOf(caller, call.page, call.tool, call.input);
   if ("refusal" in at) return done(at.refusal);
   const read = agentRead(caller);
   const started = agentStart(call.tool, call.input, at.place, call.key);
-  if (!GATED.has(call.tool)) return done(yield* finish(started, read, agentWrite(caller)));
+  if (!GATED.has(call.tool)) return done(heard(yield* finish(started, read, agentWrite(caller))));
   const paused = yield* untilWrite(started, read);
   const { step, state } = paused;
-  if (step.step !== "write") return done(yield* finish(paused, read, agentWrite(caller)));
+  if (step.step !== "write" || step.write.at === "command") return done(heard(yield* finish(paused, read, agentWrite(caller))));
   const { write } = step;
   // Protecting asks no one; unprotecting needs a person, so an agent is refused with where one does it.
   if (write.at === "store" && write.write.command === "set_environment_protected") {

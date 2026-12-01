@@ -112,7 +112,8 @@ pub(crate) fn service_row<'a>(
         | RowState::Pending
         | RowState::Failed { .. }
         | RowState::NotAttempted
-        | RowState::Unknown => false,
+        | RowState::Unknown
+        | RowState::Unrecognized => false,
     };
     let ready = counted.iter().filter(|replica| is_ready(replica)).count();
     let in_place = counted
@@ -147,6 +148,7 @@ pub(crate) fn service_row<'a>(
             },
             *phase,
         )),
+        RowState::Unrecognized => Some((Phase::Start, RowPhase::Unrecognized)),
         RowState::Pending
         | RowState::Completed
         | RowState::Failed { .. }
@@ -175,7 +177,8 @@ pub(crate) fn service_row<'a>(
             RowState::Completed
             | RowState::Failed { .. }
             | RowState::NotAttempted
-            | RowState::Unknown => false,
+            | RowState::Unknown
+            | RowState::Unrecognized => false,
         })
         .count();
     let old_wait_for_routes = running.is_none() && ready == counted.len() && draining > 0;
@@ -189,7 +192,8 @@ pub(crate) fn service_row<'a>(
             RowState::Pending
             | RowState::Running { .. }
             | RowState::Failed { .. }
-            | RowState::Unknown => false,
+            | RowState::Unknown
+            | RowState::Unrecognized => false,
         });
     let state = if failed > 0 {
         running.map_or(State::Failed, |(_, phase)| State::Running(phase))

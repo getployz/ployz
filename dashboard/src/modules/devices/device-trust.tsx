@@ -72,7 +72,7 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
       <p className="font-mono text-2xl tracking-widest">{shown}</p>
       <Button className="w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
         {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
-        Approve with passkey
+        Approve
       </Button>
       {approve.isError ? <p role="alert" className="text-sm text-destructive">{approve.error.message}</p> : null}
     </div>

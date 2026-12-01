@@ -9,7 +9,7 @@ import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import { disconnectAgent, listConnectedAgents, revokeAccountSession } from "#/modules/account/account.server";
 import { connectAgent, connectChoices } from "#/modules/agent/connect.server";
-import { ASKS, INTENT_REFUSAL } from "#/modules/agent/agent-runner.server";
+import { INTENT_REFUSAL } from "#/modules/agent/agent-runner.server";
 import { CATALOG } from "#/modules/agent/agent-tools";
 import { asTestDouble } from "#/lib/test-double";
 import { McpAnalytics, type McpAnalyticsService, type McpCapture } from "#/modules/agent/agent-calls.server";
@@ -533,7 +533,7 @@ it.live("a remote agent reaches a restart through a proposal's link, alone or st
       expect(tools.find((tool) => tool.name === name)?.description).toContain("stage them in a proposal");
     }
     for (const name of ["service_restart", "service_stop"]) {
-      expect(tools.find((tool) => tool.name === name)?.description).toContain(ASKS);
+      expect(tools.find((tool) => tool.name === name)?.description).toContain("May need a person.");
     }
     expect(tools.find((tool) => tool.name === "service_start")?.description).toContain("a human approves it in the dashboard");
     expect(tools.find((tool) => tool.name === "service_start")?.description).toContain("It runs without approval");

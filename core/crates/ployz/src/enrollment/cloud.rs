@@ -43,6 +43,7 @@ pub(crate) struct Enrollment<'a, Install> {
     /// The Organization this computer minted `token` in, when it did. A Cluster this
     /// founds over a connection the person chose is pinned for it.
     pub(crate) organization: Option<&'a str>,
+    pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(EnrollStage),
 }
@@ -178,15 +179,22 @@ where
             initial_policy.clone(),
         );
         progress(EnrollStage::Enrolling);
-        let outcome = match cloud::enroll::enroll(&url, token, &identity)
+        let config = plan.reach().config();
+        let approves = device::key::load(&device::key::path(&config))?.is_some();
+        let asking = if approves {
+            identity.approving()
+        } else {
+            identity.clone()
+        };
+        let outcome = match cloud::enroll::enroll(&url, token, &asking)
             .instrument(crate::trace::phase("cloud.enroll"))
             .await
         {
             Err(error)
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
-                let config = plan.reach().config();
-                if device::key::load(&device::key::path(&config))?.is_some() {
+                let refused_after_draft = tokio::time::Instant::now();
+                if approves {
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
                         join_confirmation: None,
@@ -201,50 +209,56 @@ where
                         runtime: Default::default(),
                         capabilities: Vec::new(),
                         first_key: None,
+                        adding_cli_approves: false,
                     };
                     // The join waits on the Server Cloud's Register reached. The one entry Cloud
                     // hands over is usually it; when it holds no such join, every Server is asked.
-                    let mut signed = false;
-                    for every in [false, true] {
-                        let mut entry = if every {
-                            plan.reach()
-                                .any_entry()
-                                .instrument(crate::trace::phase("entry.connect"))
-                                .await?
-                        } else {
-                            match plan
-                                .reach()
-                                .entry()
-                                .instrument(crate::trace::phase("entry.connect"))
-                                .await
-                            {
-                                Ok(entry) => entry,
-                                // An entry Cloud handed over that doesn't answer leaves the others.
-                                Err(error)
-                                    if error.connect_error().is_some()
-                                        || error.connect_failure().is_some() =>
+                    let code = ployz_core::authority::join::code(
+                        machine_token.id,
+                        machine_token.public_key,
+                    );
+                    let signed =
+                        device::within_approval_window(refused_after_draft, &name, &code, async {
+                            for every in [false, true] {
+                                let mut entry = if every {
+                                    plan.reach()
+                                        .any_entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await?
+                                } else {
+                                    match plan
+                                        .reach()
+                                        .entry()
+                                        .instrument(crate::trace::phase("entry.connect"))
+                                        .await
+                                    {
+                                        Ok(entry) => entry,
+                                        Err(error)
+                                            if error.connect_error().is_some()
+                                                || error.connect_failure().is_some() =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(error) => return Err(error),
+                                    }
+                                };
+                                let from = if crate::sealing_pin::SealTo::direct(&entry) {
+                                    JoinEntry::Chosen {
+                                        pins_its_devices: false,
+                                    }
+                                } else {
+                                    JoinEntry::relayed(&config).await?
+                                };
+                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                    .instrument(crate::trace::phase("approve"))
+                                    .await?
                                 {
-                                    continue;
+                                    return Ok(true);
                                 }
-                                Err(error) => return Err(error),
                             }
-                        };
-                        // This join's pin is this computer's Device alone, whatever the route.
-                        let from = if crate::sealing_pin::SealTo::direct(&entry) {
-                            JoinEntry::Chosen {
-                                pins_its_devices: false,
-                            }
-                        } else {
-                            JoinEntry::relayed(&config).await?
-                        };
-                        if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                            .instrument(crate::trace::phase("approve"))
-                            .await?
-                        {
-                            signed = true;
-                            break;
-                        }
-                    }
+                            Ok(false)
+                        })
+                        .await?;
                     if signed {
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))
@@ -443,6 +457,40 @@ where
         Ok(Enrolled {
             follow_up: printed.err(),
         })
+    }
+
+    async fn trust_passkeys(
+        &self,
+        ready: &Client,
+        machine: &Machine,
+    ) -> Vec<ployz_core::CheckCode> {
+        if self.passkeys.is_empty() {
+            return Vec::new();
+        }
+        let codes = self
+            .passkeys
+            .iter()
+            .map(|passkey| passkey.public_key.check_code());
+        match crate::handlers::device::passkey::trust_founded(
+            ready,
+            &self.plan.reach().config(),
+            self.passkeys,
+        )
+        .await
+        {
+            Ok(()) => codes.collect(),
+            Err(error) => {
+                let commands: Vec<String> = codes
+                    .map(crate::handlers::device::passkey::approve_command)
+                    .collect();
+                ui::warn(format!(
+                    "{} didn't trust your passkeys: {error}. Approve them from this computer:\n  {}",
+                    machine.name,
+                    commands.join("\n  ")
+                ));
+                Vec::new()
+            }
+        }
     }
 
     async fn found(
@@ -671,7 +719,8 @@ where
                 ));
             }
         }
-        let printed = founder_result(&machine, founding, code)
+        let passkeys = self.trust_passkeys(&ready, &machine).await;
+        let printed = founder_result(&machine, founding, code, &passkeys)
             .and_then(|result| ui::emit_committed(result, partial.map_or(Ok(()), Err)));
         Ok(Enrolled {
             follow_up: printed.err(),
@@ -903,7 +952,11 @@ fn founder_result(
     machine: &Machine,
     founding: bool,
     code: Option<RecoveryCode>,
+    passkeys: &[ployz_core::CheckCode],
 ) -> Result<serde_json::Value, Error> {
+    for passkey in passkeys {
+        ui::stream(format_args!("Your servers trust passkey {passkey}."));
+    }
     let next = founding.then_some("ployz deployment ls");
     if founding {
         ui::stream(format_args!(
@@ -917,6 +970,7 @@ fn founder_result(
         "server": super::output::server_json(machine),
         "founded": founding,
         "deploys_saved_environments": founding,
+        "trusted_passkeys": passkeys,
         "next": next,
     });
     if let Some(code) = code {

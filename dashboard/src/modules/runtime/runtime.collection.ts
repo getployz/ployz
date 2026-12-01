@@ -99,6 +99,7 @@ export const runtimeMachineRowSchema = Schema.Struct({
   /** Explicit build concurrency; null means automatic. */
   buildConcurrency: Schema.NullOr(Schema.Number),
   region: Schema.NullOr(Schema.String),
+  labels: Schema.Record(Schema.String, Schema.String),
   /** The build concurrency the Server enforces: the explicit value or the automatic one. */
   effectiveBuildConcurrency: Schema.Number,
   /** Builds the Server reports running now; display only. */

@@ -484,8 +484,9 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
   const value = replicasValue(row);
   const deployedUnset = change?.before === null;
   const options = useRegionOptions(state.organizationSlug, replicaRows(value, home).map(({ region }) => region));
+  const { machines } = useRuntimeLens(state.organizationSlug);
   return (
-    <StoreReplicasRows options={options} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
+    <StoreReplicasRows options={options} servers={machines} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
       onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} />
   );

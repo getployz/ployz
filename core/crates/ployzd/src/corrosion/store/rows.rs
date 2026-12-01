@@ -227,9 +227,10 @@ impl TableChange {
     /// The keys a snapshot lists.
     pub(crate) fn listed(ops: &[RowOp]) -> BTreeSet<String> {
         ops.iter()
-            .map(|op| match op {
-                RowOp::Put(row) => row.key(),
-                RowOp::Del { key, .. } | RowOp::Incomplete { key, .. } => key.clone(),
+            .filter_map(|op| match op {
+                RowOp::Put(row) => Some(row.key()),
+                RowOp::Del { key, .. } | RowOp::Incomplete { key, .. } => Some(key.clone()),
+                RowOp::Unrecognized => None,
             })
             .collect()
     }

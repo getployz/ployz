@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerObservation, CopyRotation, HookContainer, HostBind,
-    MachineId, Namespace, PortPublication, Region, RegionWait, RequestedServiceSpec,
-    ResolvedServiceSpec, ResolvedUpdateConfig, ServiceContainer, ServiceId, ServiceMode,
-    ServiceName, ServiceObservation, SpecChange, UPDATE_CONTAINER_LIMITS_CAPABILITY,
+    MachineId, Namespace, PortPublication, Region, RegionWait, ReplicaRowSpec,
+    RequestedServiceSpec, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceContainer, ServiceId,
+    ServiceMode, ServiceName, ServiceObservation, SpecChange, UPDATE_CONTAINER_LIMITS_CAPABILITY,
     UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UpdateOrder, compare_observed,
 };
 
@@ -546,8 +546,7 @@ fn on_machine(
         .filter(move |container| container.as_observation().machine_id == machine_id)
 }
 
-/// What each waiting region is still short of on its own Servers.
-pub(super) type Shortfall = BTreeMap<Region, RegionWait>;
+pub(super) type Shortfall = BTreeMap<(Region, Option<ReplicaRowSpec>), RegionWait>;
 
 /// A replicated Service's counts by region: the regions that start replicas, and the ones
 /// `waiting` because no Server of theirs can take one now.
@@ -578,6 +577,7 @@ enum Standing {
 
 pub(super) struct RegionShare {
     pub(super) region: Region,
+    pub(super) row: Option<ReplicaRowSpec>,
     pub(super) spec: RequestedServiceSpec,
     count: usize,
     labelled: BTreeSet<MachineId>,
@@ -589,22 +589,42 @@ impl<'a> Spread<'a> {
         snapshot: &super::DeploySnapshot,
         options: &PlanOptions,
     ) -> Self {
-        let regions = requested
-            .regions
-            .iter()
-            .filter(|_| matches!(requested.mode, ServiceMode::Replicated { .. }))
-            .map(|(region, count)| RegionShare {
-                region: region.clone(),
-                spec: requested.held_to(region),
-                count: count.get() as usize,
-                labelled: snapshot
-                    .machines
-                    .iter()
-                    .filter(|machine| Region::of(&machine.machine) == *region)
-                    .map(|machine| machine.machine.id)
-                    .collect(),
-            })
-            .collect();
+        let replicated = matches!(requested.mode, ServiceMode::Replicated { .. });
+        let labelled = |matches: &dyn Fn(&ployz_core::Machine) -> bool| {
+            snapshot
+                .machines
+                .iter()
+                .filter(|machine| matches(&machine.machine))
+                .map(|machine| machine.machine.id)
+                .collect()
+        };
+        let regions = if requested.rows.is_empty() {
+            requested
+                .regions
+                .iter()
+                .filter(|_| replicated)
+                .map(|(region, count)| RegionShare {
+                    region: region.clone(),
+                    row: None,
+                    spec: requested.held_to(region),
+                    count: count.get() as usize,
+                    labelled: labelled(&|machine| Region::of(machine) == *region),
+                })
+                .collect()
+        } else {
+            requested
+                .rows
+                .iter()
+                .filter(|_| replicated)
+                .map(|row| RegionShare {
+                    region: row.region.clone(),
+                    row: Some(row.clone()),
+                    spec: requested.held_to_row(row),
+                    count: row.count.get() as usize,
+                    labelled: labelled(&|machine| row.admits(machine)),
+                })
+                .collect()
+        };
         Self {
             requested,
             signed: options.signs(&requested.name),
@@ -625,7 +645,7 @@ impl<'a> Spread<'a> {
     pub(super) fn wait_for(&mut self, away: &[super::RegionAway]) {
         let (waiting, starting) = std::mem::take(&mut self.regions)
             .into_iter()
-            .partition(|share| away.iter().any(|away| away.region == share.region));
+            .partition(|share| away.iter().any(|away| share.is(away)));
         self.regions = starting;
         self.waiting = waiting;
     }
@@ -646,20 +666,46 @@ impl<'a> Spread<'a> {
             .map(|observation| (self.standing(observation), observation))
             .collect::<Vec<_>>();
         nearest.sort_by_key(|(standing, _)| std::cmp::Reverse(*standing));
+        let candidates = nearest
+            .iter()
+            .filter(|(standing, observation)| {
+                *standing > Standing::NotServing && !placed.contains(&observation.container_id)
+            })
+            .collect::<Vec<_>>();
+        let mut narrowest = (0..self.waiting.len()).collect::<Vec<_>>();
+        narrowest.sort_by_key(|share| {
+            self.waiting
+                .get(*share)
+                .map_or(0, |share| share.labelled.len())
+        });
+        let fits = candidates
+            .iter()
+            .map(|(_, observation)| {
+                narrowest
+                    .iter()
+                    .copied()
+                    .filter(|share| {
+                        self.waiting
+                            .get(*share)
+                            .is_some_and(|share| share.labelled.contains(&observation.machine_id))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let room = self
+            .waiting
+            .iter()
+            .map(|share| share.count)
+            .collect::<Vec<_>>();
         let mut kept = BTreeSet::new();
-        let mut own = Vec::new();
-        for share in &self.waiting {
-            let held = nearest
-                .iter()
-                .filter(|(standing, observation)| {
-                    *standing > Standing::NotServing
-                        && share.labelled.contains(&observation.machine_id)
-                })
-                .take(share.count)
-                .map(|(standing, observation)| (*standing, observation.container_id))
-                .collect::<Vec<_>>();
-            kept.extend(held.iter().map(|(_, container_id)| *container_id));
-            own.push(held);
+        let mut own = vec![Vec::new(); self.waiting.len()];
+        for ((standing, observation), share) in
+            candidates.iter().zip(match_copies_to_rows(&fits, &room))
+        {
+            if let Some(own) = share.and_then(|share| own.get_mut(share)) {
+                own.push((*standing, observation.container_id));
+                kept.insert(observation.container_id);
+            }
         }
         let mut spare = nearest
             .iter()
@@ -691,7 +737,7 @@ impl<'a> Spread<'a> {
                     waiting: count(share.count - settled - outdated),
                     outdated: count(outdated),
                 };
-                short.insert(share.region.clone(), wait);
+                short.insert((share.region.clone(), share.row.clone()), wait);
             }
         }
         (kept, short)
@@ -743,6 +789,50 @@ impl<'a> Spread<'a> {
     }
 }
 
+pub(crate) fn match_copies_to_rows(fits: &[Vec<usize>], room: &[usize]) -> Vec<Option<usize>> {
+    let mut row_of = vec![None; fits.len()];
+    for copy in 0..fits.len() {
+        let mut seen = vec![false; room.len()];
+        augment(copy, fits, room, &mut row_of, &mut seen);
+    }
+    row_of
+}
+
+fn augment(
+    copy: usize,
+    fits: &[Vec<usize>],
+    room: &[usize],
+    row_of: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for &row in fits.get(copy).into_iter().flatten() {
+        match seen.get_mut(row) {
+            Some(seen) if !*seen => *seen = true,
+            _ => continue,
+        }
+        let holders = (0..row_of.len())
+            .filter(|other| row_of.get(*other) == Some(&Some(row)))
+            .collect::<Vec<_>>();
+        if holders.len() < room.get(row).copied().unwrap_or(0)
+            || holders
+                .into_iter()
+                .any(|other| augment(other, fits, room, row_of, seen))
+        {
+            if let Some(slot) = row_of.get_mut(copy) {
+                *slot = Some(row);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+impl RegionShare {
+    pub(super) fn is(&self, away: &super::RegionAway) -> bool {
+        away.region == self.region && away.row.as_ref().map(|away| &away.row) == self.row.as_ref()
+    }
+}
+
 struct Quota<'a> {
     spread: &'a Spread<'a>,
     left: Vec<usize>,
@@ -756,19 +846,21 @@ impl<'a> Quota<'a> {
         }
     }
 
-    fn share(&self, machine: &MachineId) -> Option<usize> {
+    fn narrowest_open_share(&self, machine: &MachineId) -> Option<usize> {
         self.spread
             .regions
             .iter()
-            .position(|share| share.labelled.contains(machine))
+            .enumerate()
+            .filter(|(index, share)| {
+                share.labelled.contains(machine)
+                    && self.left.get(*index).is_some_and(|left| *left > 0)
+            })
+            .min_by_key(|(index, share)| (share.labelled.len(), *index))
+            .map(|(index, _)| index)
     }
 
     fn open(&self, machine: &MachineId) -> bool {
-        self.spread.regions.is_empty()
-            || self
-                .share(machine)
-                .and_then(|share| self.left.get(share))
-                .is_some_and(|left| *left > 0)
+        self.spread.regions.is_empty() || self.narrowest_open_share(machine).is_some()
     }
 
     fn take(&mut self, machine: &MachineId) -> bool {
@@ -776,7 +868,7 @@ impl<'a> Quota<'a> {
             return false;
         }
         if let Some(left) = self
-            .share(machine)
+            .narrowest_open_share(machine)
             .and_then(|share| self.left.get_mut(share))
         {
             *left -= 1;
@@ -1427,6 +1519,7 @@ fn placed_spec(
         service_id,
         placement: requested.placement.clone(),
         regions: requested.regions.clone(),
+        rows: requested.rows.clone(),
         ..container.as_observation().resolved_spec.clone()
     }
 }

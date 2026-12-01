@@ -21,6 +21,7 @@ use super::{
     canonical::{self, CanonicalError, drop_nulls},
     rule_draft::settings,
     shown::Shown,
+    summary::ChangeSummary,
 };
 use crate::value::hex_newtype;
 use crate::{
@@ -47,6 +48,7 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
         container,
         placement,
         regions,
+        rows,
         ports,
         mount_graph,
         pre_deploy,
@@ -143,6 +145,13 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
                 .collect()
         } else {
             BTreeMap::new()
+        },
+        rows: if host_data {
+            rows.iter()
+                .map(|row| row.with_count(NonZeroU32::MIN))
+                .collect()
+        } else {
+            Vec::new()
         },
         ports: ports.clone(),
         mount_graph: mount_graph.with_bounds_cleared(),
@@ -241,6 +250,9 @@ pub struct ApprovedChange {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub confirm: Vec<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub summary: ChangeSummary,
 }
 
 /// Why [`ApprovedChange::of`] can't show a plan.
@@ -266,6 +278,16 @@ impl ApprovedChange {
         pins: &BTreeMap<ServiceName, String>,
         mounts: &Mounts<'_>,
     ) -> Result<Vec<Self>, ChangeError> {
+        let names: BTreeMap<uuid::Uuid, ServiceName> = (target.iter())
+            .filter_map(|spec| {
+                let id = spec
+                    .container
+                    .labels
+                    .as_map()
+                    .get(crate::labels::CLOUD_SERVICE_ID)?;
+                Some((id.parse().ok()?, spec.name.clone()))
+            })
+            .collect();
         let mut changes = target
             .iter()
             .map(|spec| {
@@ -276,7 +298,10 @@ impl ApprovedChange {
                 let mounted = mounts.lines(spec)?;
                 let confirm = mounted.confirm.iter().map(ToString::to_string).collect();
                 let region = mounts.region(spec);
+                let before = (mounts.against).and_then(|against| against.before.get(&spec.name));
+                let summary = ChangeSummary::of(&pinned, tag.as_deref(), &mounted, before, &names);
                 Ok(Self {
+                    summary,
                     service: spec.name.clone(),
                     digest: PayloadDigest::of(&pinned, namespace)?,
                     image: pinned.container.image,

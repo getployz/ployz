@@ -405,7 +405,7 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
             .iter()
             .map(|op| match op {
                 RowOp::Put(row) => row.key(),
-                op @ (RowOp::Del { .. } | RowOp::Incomplete { .. }) => {
+                op @ (RowOp::Del { .. } | RowOp::Incomplete { .. } | RowOp::Unrecognized) => {
                     panic!("only puts: {op:?}")
                 }
             })

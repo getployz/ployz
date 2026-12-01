@@ -134,6 +134,21 @@ pub(crate) fn confirm(
     }
 }
 
+pub(crate) fn agree(
+    question: &str,
+    refusal: impl FnOnce(Unasked) -> Failure,
+    declined: &str,
+) -> Result<bool, Failure> {
+    let term = terminal(asking(refusal)?)?;
+    let answer = ask(&term, |term| {
+        Confirm::new()
+            .with_prompt(mask(question))
+            .default(true)
+            .interact_on_opt(term)
+    })?;
+    answer.ok_or_else(|| decline(declined))
+}
+
 pub(crate) fn input<T, E: std::fmt::Display>(
     question: &str,
     parse: impl Fn(&str) -> Result<T, E>,

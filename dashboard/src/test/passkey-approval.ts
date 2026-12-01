@@ -21,7 +21,7 @@ export function testPasskey() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" });
   const key = Buffer.concat([Buffer.of(4), Buffer.from(jwk.x ?? "", "base64url"), Buffer.from(jwk.y ?? "", "base64url")]).toString("base64url");
-  const credentialId = createHash("sha256").update(key).digest("base64url").slice(0, 22);
+  const credentialId = createHash("sha256").update(key).digest().subarray(0, 16).toString("base64url");
   return { credentialId, key, code: passkeyCode({ algorithm: "es256", key }), privateKey };
 }
 export type TestPasskey = ReturnType<typeof testPasskey>;

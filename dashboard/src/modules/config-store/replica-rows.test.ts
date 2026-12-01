@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desiredReplicas, replicaChange, replicaRows, replicaValue } from "./replica-rows";
+import { admits, desiredReplicas, oneReplica, replicaChange, replicaRows, replicaValue } from "./replica-rows";
 
 describe("replica rows", () => {
   it("starts a bare count in the Environment's region", () => {
@@ -58,5 +58,31 @@ describe("replica rows", () => {
     expect(desiredReplicas(2)).toBe(2);
     expect(desiredReplicas("two")).toBeNull();
     expect(desiredReplicas(undefined)).toBeNull();
+  });
+});
+
+describe("replica rows as a list", () => {
+  it("keeps a list a list through a count edit, naming a region only where a row did", () => {
+    for (const current of [[{ region: "fsn", count: 1 }], [{ pool: "boat", count: 1 }]]) {
+      const more = replicaRows(current, "fsn").map((row) => ({ ...row, count: 2 }));
+      expect(replicaValue(more, "fsn", current, current)).toEqual([{ ...current[0], count: 2 }]);
+    }
+  });
+
+  it("keeps a staged list a list when its count comes back to the bare count deployed", () => {
+    const current = [{ region: "fsn", count: 1 }];
+    const more = replicaRows(current, "fsn").map((row) => ({ ...row, count: 2 }));
+    expect(replicaValue(more, "fsn", current, 2)).toEqual([{ region: "fsn", count: 2 }]);
+  });
+
+  it("lowers a row to one replica as authored", () => {
+    expect(oneReplica([{ pool: "boat", count: 3 }])).toEqual([{ pool: "boat", count: 1 }]);
+    expect(oneReplica([{ region: "syd", count: 2 }])).toEqual([{ region: "syd", count: 1 }]);
+  });
+
+  it("matches only a Server's own labels", () => {
+    const server = { region: "fsn", labels: {} };
+    expect(admits({ region: "fsn", labels: { constructor: "x" } }, server)).toBe(false);
+    expect(admits({ region: "fsn", without: ["constructor"] }, server)).toBe(true);
   });
 });

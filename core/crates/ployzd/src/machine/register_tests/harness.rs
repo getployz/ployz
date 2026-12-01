@@ -98,6 +98,7 @@ pub(super) fn request(name: &str, public_key: WireGuardPublicKey) -> RegisterReq
         runtime: MachineRuntime::default(),
         capabilities: vec![ployz_core::JOIN_TRUST_CAPABILITY.to_owned()],
         first_key: None,
+        adding_cli_approves: false,
     }
 }
 
@@ -210,7 +211,8 @@ pub(super) async fn register_approved(
         answered => return answered,
     }
     let mut body = entry
-        .pending_joins()?
+        .pending_joins()
+        .await?
         .joins
         .into_iter()
         .find(|join| join.machine.id == request.machine_id)

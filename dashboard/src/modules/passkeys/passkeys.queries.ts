@@ -1,4 +1,4 @@
-/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved on a Server's terminal and no Cloud write announces it */
+/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved from a trusted device's `ployz device approve` and no Cloud write announces it */
 import { queryOptions } from "@tanstack/react-query";
 import { listPasskeysServerFn, ownPasskeysServerFn } from "#/modules/passkeys/passkeys.functions";
 
@@ -10,19 +10,15 @@ export type ServerTrust = PasskeyRow["servers"][number];
 export const trustedEverywhere = (passkey: PasskeyRow) =>
   passkey.servers.length > 0 && passkey.servers.every((server) => server.approval !== null && server.approval !== "unanswered");
 
-const WAITING_POLL_MS = 5_000;
+const UNTIL_APPROVED_POLL_MS = 5_000;
 
-/**
- * Your passkeys in this Organization and what a Server says of each. Approval happens on a Server's terminal, where no
- * Cloud write announces it, so the list asks again every few seconds while a Server still lacks one.
- */
 export function passkeysQueryOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: ["passkeys", organizationSlug],
     queryFn: ({ signal }) => listPasskeysServerFn({ data: { organizationSlug }, signal }),
     staleTime: 0,
     refetchInterval: (query) =>
-      query.state.data?.passkeys.some((passkey) => !trustedEverywhere(passkey)) ? WAITING_POLL_MS : false,
+      query.state.data?.passkeys.some((passkey) => !trustedEverywhere(passkey)) ? UNTIL_APPROVED_POLL_MS : false,
   });
 }
 

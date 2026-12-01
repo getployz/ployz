@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, time::Duration};
 use chrono::Utc;
 use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Timestamp,
+    Withheld,
     cloud::{
         ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
         MetricRow, MetricsAnswer, ServersAnswer,
@@ -193,6 +194,13 @@ pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), 
                         for line in excerpt.lines() {
                             ui::stream(format_args!("{service}@{}  {line}", log.server));
                         }
+                    }
+                    LogText::Unrecognized => {
+                        ui::note(format_args!(
+                            "{service}@{}: logs withheld: {}.",
+                            log.server,
+                            Withheld::Unrecognized.reason()
+                        ));
                     }
                     LogText::Withheld { why } => {
                         ui::note(format_args!(

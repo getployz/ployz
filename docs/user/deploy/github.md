@@ -142,7 +142,7 @@ the tap, the deploy is refused:
 
 To turn automatic deploys on yourself, open the environment's **Settings**, find **Automatic
 deploys** and turn on **Deploy every push**. That's a Save that signs the rule: the same sheet
-shows the rule, and **Save with passkey** signs it in one prompt. Save or discard any staged
+shows the rule, and **Save** signs it in one prompt. Save or discard any staged
 changes first. When the services build from several branches, pick one under **Branch**: only
 pushes to it deploy, and a Save leaves the rule on its branch. Picking another branch while the
 rule is on signs a new rule for that branch the same way. When every service with **Auto-deploy**

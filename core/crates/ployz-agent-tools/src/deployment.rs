@@ -48,7 +48,7 @@ fn reason(outcome: Option<&Outcome>) -> Option<&str> {
     match outcome? {
         Outcome::Executed { reason, .. } => reason.as_deref(),
         Outcome::NotExecuted { reason, .. } => Some(reason),
-        Outcome::NeverRan | Outcome::Forgotten => None,
+        Outcome::NeverRan | Outcome::Forgotten | Outcome::Unrecognized => None,
     }
 }
 
@@ -67,7 +67,8 @@ fn node(node: &NodeOutcome) -> Value {
         | RowState::Completed
         | RowState::Failed { .. }
         | RowState::NotAttempted
-        | RowState::Unknown => None,
+        | RowState::Unknown
+        | RowState::Unrecognized => None,
     });
     let mut shown = json!({ "name": node.node.name(), "outcome": node.label() });
     if let (Some((server, reason, step, log)), Value::Object(object)) = (failed, &mut shown) {
@@ -85,6 +86,7 @@ fn progress(view: &DeploymentView) -> Value {
     let rows = || view.nodes.iter().flat_map(|node| &node.rows);
     let phase = rows().find_map(|row| match &row.state {
         RowState::Running { phase, .. } => Some(*phase),
+        RowState::Unrecognized => Some(ployz_store::RowPhase::Unrecognized),
         RowState::Pending
         | RowState::Completed
         | RowState::Failed { .. }
@@ -123,7 +125,8 @@ fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
         }
         DeployedNode::Service { .. }
         | DeployedNode::Volume { .. }
-        | DeployedNode::Config { .. } => None,
+        | DeployedNode::Config { .. }
+        | DeployedNode::Unrecognized => None,
     })?;
     let mut input = cx.place_args();
     input.insert("service".into(), json!(service));

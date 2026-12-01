@@ -129,6 +129,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy asks to remove a leftover copy's anonymous Volumes only on a Server advertising it, and asks any other to keep them, since an older daemon removes them as asked. An older daemon ignores `replaces` on EnsureContainer",
     ),
     (
+        "ployz.placement.rows.v1",
+        "gated: a Deploy or drain places a Service with replica rows only on a Server advertising it, and a row whose matching Servers all lack it waits, naming them to upgrade, since an older daemon drops the rows and signs over a different spec",
+    ),
+    (
         "ployz.volume.kept.list.v1",
         "refused legibly: `ployz server volumes` says the Server needs a daemon upgrade, and `ployz server show` leaves its kept volumes out",
     ),
