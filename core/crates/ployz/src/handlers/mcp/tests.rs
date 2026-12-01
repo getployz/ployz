@@ -343,13 +343,17 @@ impl Client {
     }
 
     async fn initialized(server: Server, capabilities: Value) -> Self {
+        Self::initialized_at(server, "2025-06-18", capabilities).await
+    }
+
+    async fn initialized_at(server: Server, version: &str, capabilities: Value) -> Self {
         let mut client = Self::connect(server);
         client
             .send(&request(
                 1,
                 "initialize",
                 json!({
-                    "protocolVersion": "2025-06-18",
+                    "protocolVersion": version,
                     "capabilities": capabilities,
                     "clientInfo": { "name": "test", "version": "0" },
                 }),
@@ -813,36 +817,246 @@ fn wrote_once(seen: &[Seen]) {
     assert_eq!(write.approval, None, "{seen:?}");
 }
 
-/// Cloud's ask reaches the agent as the call's refusal. `ployz mcp` never answers it for a
-/// person: the write goes once, with no yes and the agent's own token, and no host prompt
-/// opens even when the host could show one.
+const PROPOSAL: &str = "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a";
+const PAGE: &str = "https://ployz.dev/cloud/acme/approve/6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a";
+
+struct Held {
+    fake: Fake,
+    server: Server,
+    deploy: Transcript,
+    _home: tempfile::TempDir,
+}
+
+/// A deploy Cloud holds on a Proposal every time it is written, `runs` times over, whose
+/// reads answer `standings` in turn.
+fn held(runs: usize, standings: &[&str]) -> Held {
+    let deploy = transcript("deploy", in_org());
+    let mut asks: Vec<Scripted> = (0..runs).flat_map(|_| script(&deploy)).collect();
+    asks.extend(standings.iter().map(|status| Scripted {
+        path: format!("/api/cli/proposals/{PROPOSAL}"),
+        body: Value::Null,
+        answer: Answered::Value(json!({ "proposal": {
+            "status": status,
+            "reason": null,
+            "deployment_id": "330d4b88-f0be-868a-b486-b1fc0c9319db",
+            "url": PAGE,
+        }})),
+    }));
+    let fake = fake_cloud(
+        asks,
+        Some(json!({ "error": {
+            "code": "conflict",
+            "message": format!("Waiting for approval at {PAGE}. Nothing ran yet."),
+            "details": { "proposal_id": PROPOSAL, "status": "presented", "url": PAGE },
+        }})),
+    );
+    let server = on_cloud(&fake, deploy.place.clone());
+    let home = signed_in_home(&fake, true);
+    Held {
+        server: in_home(server, &home, &fake.url),
+        fake,
+        deploy,
+        _home: home,
+    }
+}
+
+/// A `tools/call` as a 2026-07-28 client sends it, with no `initialize`: its own context
+/// in `_meta`, declaring `elicitation`, and `retry` beside the arguments.
+fn modern(id: u64, tool: &str, arguments: Value, elicitation: &Value, retry: &Value) -> Value {
+    let mut params = json!({
+        "name": tool,
+        "arguments": arguments,
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": { "elicitation": elicitation },
+        },
+    });
+    if let (Value::Object(params), Value::Object(retry)) = (&mut params, retry) {
+        params.extend(retry.clone());
+    }
+    request(id, "tools/call", params)
+}
+
+fn accepted(state: &Value) -> Value {
+    json!({
+        "inputResponses": { "approve": { "action": "accept" } },
+        "requestState": state,
+    })
+}
+
+fn standing_reads(seen: &[Seen]) -> usize {
+    seen.iter()
+        .filter(|each| each.path.starts_with("/api/cli/proposals/"))
+        .count()
+}
+
+/// A 2026-07-28 client that can open a page asks the person there. Its accept is only
+/// consent to open it: each retry answers from the Proposal as Cloud reads it, never runs
+/// the deploy again, and never sends a yes.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn an_ask_from_cloud_is_the_agent_s_refusal_and_is_never_answered() {
-    let Approving {
+async fn a_2026_client_s_accept_approves_nothing_and_runs_nothing() {
+    let Held {
         fake,
         server,
         deploy,
-    } = approving();
-    let home = signed_in_home(&fake, true);
-    let mut client = Client::initialized(
-        in_home(server, &home, &fake.url),
-        json!({ "elicitation": {} }),
-    )
-    .await;
-    let done = at_once(client.call(2, "deploy", deploy.input.clone())).await;
-    assert_eq!(done["id"], 2, "{done}");
+        _home,
+    } = held(1, &["presented", "approved"]);
+    let url = json!({ "url": {} });
+    let mut client = Client::connect(server);
+    let call = |id, retry: &Value| modern(id, "deploy", deploy.input.clone(), &url, retry);
+    client.send(&call(2, &json!({}))).await;
+    let asked = at_once(client.reply()).await;
+    assert_eq!(asked["result"]["resultType"], "input_required", "{asked}");
+    let page = &asked["result"]["inputRequests"]["approve"]["params"];
+    assert_eq!(page["mode"], "url", "{asked}");
+    assert_eq!(page["url"], PAGE, "{asked}");
+    client
+        .send(&call(3, &accepted(&asked["result"]["requestState"])))
+        .await;
+    let waiting = at_once(client.reply()).await;
+    assert_eq!(
+        waiting["result"]["resultType"], "input_required",
+        "accepted while it waits asks again: {waiting}"
+    );
+    client
+        .send(&call(4, &accepted(&waiting["result"]["requestState"])))
+        .await;
+    let done = at_once(client.reply()).await;
     assert_eq!(done["result"]["isError"], true, "{done}");
     assert_eq!(
-        done["result"]["structuredContent"]["code"], "approval_required",
+        done["result"]["structuredContent"]["details"]["status"], "approved",
         "{done}"
     );
     let seen = fake.requests();
     wrote_once(&seen);
+    assert_eq!(standing_reads(&seen), 2, "{seen:?}");
     assert!(
         seen.iter().all(|each| each.bearer == "ployz_agent"),
         "every call carries the agent token: {seen:?}"
     );
+}
+
+/// A sealed state rides only the call it was sealed for. Sent with other input, or forged
+/// without this process's key, the retry runs as a new call and reads no Proposal.
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_state_for_other_input_or_a_forged_one_rides_nothing() {
+    let Held {
+        fake,
+        server,
+        deploy,
+        _home,
+    } = held(3, &["approved", "approved"]);
+    let url = json!({ "url": {} });
+    let mut client = Client::connect(server);
+    client
+        .send(&modern(2, "deploy", deploy.input.clone(), &url, &json!({})))
+        .await;
+    let asked = at_once(client.reply()).await;
+    let state = &asked["result"]["requestState"];
+    assert!(state.is_string(), "{asked}");
+    let mut other = deploy.input.clone();
+    other["message"] = json!("Drop the worker");
+    client
+        .send(&modern(3, "deploy", other, &url, &accepted(state)))
+        .await;
+    let fresh = at_once(client.reply()).await;
+    assert_eq!(fresh["result"]["resultType"], "input_required", "{fresh}");
+    assert_ne!(fresh["result"]["requestState"], *state, "{fresh}");
+    let forged = RequestStateCodec::new_unchecked([7; 32])
+        .seal_json(&json!({ "proposal_id": PROPOSAL, "url": PAGE }))
+        .unwrap();
+    client
+        .send(&modern(
+            4,
+            "deploy",
+            deploy.input.clone(),
+            &url,
+            &accepted(&json!(forged)),
+        ))
+        .await;
+    let fresh = at_once(client.reply()).await;
+    assert_eq!(fresh["result"]["resultType"], "input_required", "{fresh}");
+    let seen = fake.requests();
+    assert_eq!(writes(&seen).len(), 3, "each ran as a new call: {seen:?}");
+    assert_eq!(standing_reads(&seen), 0, "{seen:?}");
+}
+
+/// A 2025-11-25 client that can open a page is asked inline. Whatever it answers, the call
+/// reports where the Proposal stands; its accept approves nothing.
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_2025_client_s_inline_accept_approves_nothing() {
+    let Held {
+        fake,
+        server,
+        deploy,
+        _home,
+    } = held(1, &["presented"]);
+    let mut client = Client::initialized_at(
+        server,
+        "2025-11-25",
+        json!({ "elicitation": { "url": {} } }),
+    )
+    .await;
+    client
+        .send(&request(
+            2,
+            "tools/call",
+            json!({ "name": "deploy", "arguments": deploy.input }),
+        ))
+        .await;
+    let asked = at_once(client.reply()).await;
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+    assert_eq!(asked["params"]["mode"], "url", "{asked}");
+    assert_eq!(asked["params"]["url"], PAGE, "{asked}");
+    client
+        .send(&json!({ "jsonrpc": "2.0", "id": asked["id"], "result": { "action": "accept" } }))
+        .await;
+    let done = at_once(client.reply()).await;
+    assert_eq!(done["id"], 2, "{done}");
+    assert_eq!(done["result"]["isError"], true, "{done}");
+    let refusal = &done["result"]["structuredContent"];
+    assert_eq!(refusal["details"]["status"], "presented", "{done}");
+    assert_eq!(refusal["details"]["url"], PAGE, "{done}");
+    let seen = fake.requests();
+    wrote_once(&seen);
+    assert_eq!(standing_reads(&seen), 1, "{seen:?}");
+}
+
+/// A client that can't open a page, on either protocol, gets the held answer Cloud gave,
+/// as it always did, and nothing reads the Proposal for it.
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_client_that_can_t_open_a_page_gets_today_s_answer() {
+    let legacy = held(1, &[]);
+    let mut client = Client::initialized(legacy.server, json!({ "elicitation": {} })).await;
+    let today = at_once(client.call(2, "deploy", legacy.deploy.input.clone())).await;
+    let modern_held = held(1, &[]);
+    let mut client = Client::connect(modern_held.server);
+    client
+        .send(&modern(
+            2,
+            "deploy",
+            modern_held.deploy.input.clone(),
+            &json!({ "form": {} }),
+            &json!({}),
+        ))
+        .await;
+    let form_only = at_once(client.reply()).await;
+    assert_eq!(today["result"]["isError"], true, "{today}");
+    for field in ["isError", "structuredContent", "content"] {
+        assert_eq!(
+            form_only["result"][field], today["result"][field],
+            "{form_only}"
+        );
+    }
+    for fake in [&legacy.fake, &modern_held.fake] {
+        let seen = fake.requests();
+        wrote_once(&seen);
+        assert_eq!(standing_reads(&seen), 0, "{seen:?}");
+    }
 }
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
