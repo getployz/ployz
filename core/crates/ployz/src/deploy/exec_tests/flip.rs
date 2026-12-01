@@ -4047,6 +4047,57 @@ async fn a_moved_copys_owner_waits_for_the_new_copys_row_before_its_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_moved_copys_out_resent_for_rows_ends_within_the_owner_waits_bound() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![
+        DeployOperation::RunContainer {
+            machine_id: second,
+            spec: spec(None, None, None),
+            skip_health_monitor: true,
+        },
+        DeployOperation::RemoveContainer {
+            machine_id: first,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    // The owner's reads list the new copy only near the end of the wait, and its In
+    // row never lands, so every Out after that is refused.
+    let reads = (cleanup::ACK_WAIT - std::time::Duration::from_secs(10)).as_millis()
+        / cleanup::ACK_POLL.as_millis();
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(first, usize::try_from(reads).unwrap())])),
+        rowless: Mutex::new(BTreeMap::from([(first, usize::MAX)])),
+        ..Scripted::new(vec![
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(first, old), running()),
+        ])
+    }
+    .with_copy(&first, &old, CopyRotation::In);
+    let started = tokio::time::Instant::now();
+
+    let (outcome, _) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        !matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.rotation(&old),
+        Some(CopyRotation::In),
+        "the old copy stays In"
+    );
+    assert!(
+        started.elapsed() < cleanup::ACK_WAIT + std::time::Duration::from_secs(5),
+        "the resend ends by the owner wait's deadline: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn old_copies_on_lagging_servers_wait_for_their_listing_side_by_side() {
     let (first, second, third) = (machine('1'), machine('2'), machine('3'));
     let (one, two, three) = (container('a'), container('b'), container('c'));

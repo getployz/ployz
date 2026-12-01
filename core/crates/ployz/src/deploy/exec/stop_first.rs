@@ -369,7 +369,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
             && copy.rotation == CopyRotation::In
             && let Some(listed) = shared.listed.get(&copy.service)
         {
-            let waited = cleanup::wait_listed_beside(
+            let deadline = tokio::time::Instant::now() + cleanup::ACK_WAIT;
+            let waited = cleanup::wait_listed_until(
                 client,
                 Some(&copy.machine_id),
                 &copy.service,
@@ -377,6 +378,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
                 &BTreeSet::new(),
                 cancellation,
                 |_| {},
+                deadline,
             )
             .await;
             match waited.map(cleanup::Waited::failure) {
@@ -400,7 +402,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
                     return Err(machine_error(MachineAction::RemoveContainer, error).into());
                 }
             }
-            match cleanup::send_out_listed(client, &copy, cancellation).await {
+            match cleanup::send_out_listed(client, &copy, cancellation, deadline).await {
                 Ok(None) => {
                     let out = cleanup::Copy {
                         rotation: CopyRotation::Out,
