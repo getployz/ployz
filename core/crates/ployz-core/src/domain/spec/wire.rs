@@ -37,6 +37,9 @@ pub(super) struct RequestedServiceSpecWire {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::ReplicaRowSpec>>")]
     rows: Vec<crate::ReplicaRowSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    preferences: Option<crate::PlacementPreferences>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]
@@ -67,6 +70,9 @@ pub(super) struct ResolvedServiceSpecWire {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::ReplicaRowSpec>>")]
     rows: Vec<crate::ReplicaRowSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    preferences: Option<crate::PlacementPreferences>,
     #[serde(default)]
     ports: Vec<PortPublication>,
     #[serde(default)]
@@ -92,6 +98,7 @@ impl TryFrom<RequestedServiceSpecWire> for RequestedServiceSpec {
             placement: wire.placement,
             regions: wire.regions,
             rows: wire.rows,
+            preferences: wire.preferences,
             ports: wire.ports,
             mount_graph: crate::ServiceMountGraph::parse(
                 ServiceVolumeGraph::parse(wire.volumes, wire.mounts)?,
@@ -118,6 +125,7 @@ impl From<RequestedServiceSpec> for RequestedServiceSpecWire {
             placement: spec.placement,
             regions: spec.regions,
             rows: spec.rows,
+            preferences: spec.preferences,
             ports: spec.ports,
             volumes,
             mounts,
@@ -140,6 +148,7 @@ impl TryFrom<ResolvedServiceSpecWire> for ResolvedServiceSpec {
             placement: wire.placement,
             regions: wire.regions,
             rows: wire.rows,
+            preferences: wire.preferences,
             ports: wire.ports,
             mount_graph: crate::ServiceMountGraph::parse(
                 ServiceVolumeGraph::parse(volumes_from_wire(wire.volumes), wire.mounts)?,
@@ -168,6 +177,7 @@ impl From<ResolvedServiceSpec> for ResolvedServiceSpecWire {
             placement: spec.placement,
             regions: spec.regions,
             rows: spec.rows,
+            preferences: spec.preferences,
             ports: spec.ports,
             volumes,
             mounts,

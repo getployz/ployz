@@ -108,6 +108,7 @@ pub(super) fn requested(mode: ServiceMode) -> RequestedServiceSpec {
         placement: Placement::default(),
         regions: Default::default(),
         rows: Default::default(),
+        preferences: None,
         ports: Vec::new(),
         mount_graph: Default::default(),
         pre_deploy: None,

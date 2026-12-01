@@ -39,6 +39,11 @@ pub struct AuthoredServiceConfig {
     pub stop_grace_period: Option<u16>,
     #[serde(default = "default_replicas")]
     pub replicas: Replicas,
+    /// Where new replicas go first and which Servers they skip, within the Servers their
+    /// replicas may run on. Skipped when unset, so documents without it hash the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub placement: Option<crate::PlacementPreferences>,
     #[serde(default)]
     pub cpu_limit: Option<f64>,
     #[serde(default)]
@@ -898,6 +903,66 @@ mod tests {
         ] {
             let refused = refusal(rows.clone());
             assert!(refused.starts_with(says), "{rows}: {refused}");
+        }
+    }
+
+    #[test]
+    fn placement_round_trips_lowercase_and_lowers_into_the_spec() {
+        let setting = crate::config::parse_service_setting(json!({
+            "field": "placement",
+            "value": {"prefer": {"servers": ["db-1"], "labels": {"disk": "NVMe"}}, "avoid": {"services": ["db"]}},
+        }))
+        .unwrap();
+        assert_eq!(
+            setting.to_string(),
+            r#"{"avoid":{"services":["db"]},"prefer":{"labels":{"disk":"nvme"},"servers":["db-1"]}}"#
+        );
+        let preferences: crate::PlacementPreferences = serde_json::from_value(setting).unwrap();
+        assert_eq!(
+            preferences.to_string(),
+            "prefers db-1, disk=nvme · avoids db"
+        );
+    }
+
+    #[test]
+    fn a_refused_placement_names_the_field() {
+        for (placement, says) in [
+            (
+                json!({"spread": "onePerServer"}),
+                "placement: unknown field `spread`, expected `prefer` or `avoid`",
+            ),
+            (json!({}), "placement: name `prefer` or `avoid`"),
+            (
+                json!({"avoid": {}}),
+                "placement.avoid: name at least one of `servers`, `services` or `labels`",
+            ),
+            (
+                json!({"prefer": {"server": ["db-1"]}}),
+                "placement.prefer: unknown field `server`, expected one of `servers`, `services`, `labels`",
+            ),
+            (
+                json!({"avoid": {"labels": {"region": "eu"}}}),
+                "placement.avoid.labels: `region` belongs to a replicas row",
+            ),
+            (
+                json!({"prefer": {"labels": {"pool": "boat"}}}),
+                "placement.prefer.labels: `pool` belongs to a replicas row",
+            ),
+            (
+                json!({"prefer": {"labels": {"bad key": "x"}}}),
+                "placement.prefer: invalid Machine Label key",
+            ),
+        ] {
+            let refused = crate::config::parse_service_setting(
+                json!({"field": "placement", "value": placement.clone()}),
+            )
+            .unwrap_err();
+            assert_eq!(refused.path, "placement");
+            assert!(
+                refused.message.starts_with(says),
+                "{placement}: {}",
+                refused.message
+            );
         }
     }
 

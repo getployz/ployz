@@ -478,6 +478,7 @@ fn lower_snapshot(
         placement,
         regions,
         rows,
+        preferences: config.placement,
         ports,
         mount_graph: Default::default(),
         pre_deploy,
