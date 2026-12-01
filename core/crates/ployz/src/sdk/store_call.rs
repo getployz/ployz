@@ -1,6 +1,6 @@
 //! Every Config Store call Cloud's SDK makes runs through [`store_call`]: its blocking
 //! database work on a worker thread, at most [`CONCURRENCY`] at once in this process,
-//! ending `unavailable` when it waits or runs too long.
+//! ending `unavailable` when it waits or runs too long. The work runs in its caller's span.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use ployz_core::RpcError;
 use ployz_store::ConfigStore;
 use tokio::sync::Semaphore;
+use tracing::Instrument as _;
 
 /// Store calls running at once; more wait their turn.
 const CONCURRENCY: usize = 8;
@@ -38,15 +39,20 @@ async fn bounded<T: Send + 'static>(
     run: Duration,
     work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
+    let turn = ployz_store::trace::under_current(
+        || tracing::info_span!(target: ployz_store::trace::TARGET, "store_turn"),
+    );
     let permit = tokio::time::timeout(queue, permits.acquire())
+        .instrument(turn)
         .await
         .map_err(|_| RpcError::unavailable("The Config Store is busy; retry"))?
         .map_err(|_| RpcError::unavailable("The Config Store is closed"))?;
     // The work holds its turn until it ends, even after its caller stops waiting,
     // so no more than the bound ever runs at once.
+    let span = tracing::Span::current();
     let work = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        work()
+        span.in_scope(work)
     });
     tokio::time::timeout(run, work)
         .await

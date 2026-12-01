@@ -90,7 +90,9 @@ impl Postgres {
     }
 
     fn connect(&self) -> Result<Client, RpcError> {
-        self.config.connect(self.tls.clone()).map_err(storage_error)
+        crate::trace::under_current(|| tracing::info_span!(target: crate::trace::TARGET, "connect"))
+            .in_scope(|| self.config.connect(self.tls.clone()))
+            .map_err(storage_error)
     }
 }
 
@@ -126,18 +128,21 @@ fn run<T, W: FnOnce(&mut dyn Tx) -> Result<T, RpcError>>(
     write: bool,
     work: W,
 ) -> Result<Result<T, RpcError>, (postgres::Error, W)> {
-    let mut transaction = match begin(client, write) {
-        Ok(transaction) => transaction,
-        Err(error) => return Err((error, work)),
-    };
-    // Per transaction, not as startup options: PgBouncer refuses those.
-    let millis = TIMEOUT.as_millis();
-    if let Err(error) = transaction.batch_execute(&format!(
-        "SET LOCAL statement_timeout = {millis}; SET LOCAL lock_timeout = {millis}"
-    )) {
-        return Err((error, work));
+    let started =
+        crate::trace::under_current(|| tracing::info_span!(target: crate::trace::TARGET, "begin"))
+            .in_scope(|| {
+                let mut transaction = begin(client, write)?;
+                // Per transaction, not as startup options: PgBouncer refuses those.
+                let millis = TIMEOUT.as_millis();
+                transaction.batch_execute(&format!(
+                    "SET LOCAL statement_timeout = {millis}; SET LOCAL lock_timeout = {millis}"
+                ))?;
+                Ok(transaction)
+            });
+    match started {
+        Ok(transaction) => Ok(finish(transaction, work)),
+        Err(error) => Err((error, work)),
     }
-    Ok(finish(transaction, work))
 }
 
 fn finish<T>(
@@ -146,7 +151,9 @@ fn finish<T>(
 ) -> Result<T, RpcError> {
     // Dropping the transaction on an error rolls it back.
     let value = work(&mut PostgresTx(&mut transaction))?;
-    transaction.commit().map_err(storage_error)?;
+    crate::trace::under_current(|| tracing::info_span!(target: crate::trace::TARGET, "commit"))
+        .in_scope(|| transaction.commit())
+        .map_err(storage_error)?;
     Ok(value)
 }
 
