@@ -370,8 +370,7 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   return { ok: true as const, value: { ...view, steps: progress } };
 });
 
-/** Where a Deploy the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits. */
-export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller: Caller, id: string) {
+export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
@@ -383,12 +382,10 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
       eq(operationProposals.credentialKind, caller.credential.kind),
       eq(operationProposals.credentialId, caller.credential.id),
     ));
-  const deployment = row?.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
-  if (row === undefined || deployment === undefined) return undefined;
-  // An approved redeploy that couldn't start never will: the CLI reads it as denied, with why.
-  return row.halt === null
-    ? { status: row.status, reason: row.reason, deployment_id: deployment }
-    : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
+  if (row === undefined) return undefined;
+  const deployment = row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
+  const standing = row.halt === null ? { status: row.status, reason: row.reason } : { status: "denied" as const, reason: row.halt.reason };
+  return deployment === undefined ? standing : { ...standing, deployment_id: deployment };
 });
 
 export const askedProposal = Effect.fn("Proposals.askedProposal")(function* (caller: Caller, id: string) {
@@ -420,7 +417,7 @@ const shipsDeployment = (step: ProposalStep) => {
   if (isDeploy(step)) return step.deploy.command.id;
   if (!isCall(step) || !("write" in step.call)) return undefined;
   const { write } = step.call;
-  return write.command === "admit" && write.admit === "retry" ? write.id : undefined;
+  return write.command === "admit" && (write.admit === "retry" || write.admit === "shut_down") ? write.id : undefined;
 };
 
 /** Every proposal waiting on a person in the Organization, newest first. */
