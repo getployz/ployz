@@ -649,10 +649,12 @@ fn destination(
 }
 
 /// Whether converging `service` on `snapshot` could start a copy on another Server: some
-/// Server is among the ones a move of it may pick. That copy needs a signed version whatever
-/// it reaches, since a move copies its image in under pull policy never, and a Server runs
-/// an unsigned spec only from an image it pulled itself. A copy that only waits Out, is
-/// held, or has nowhere to go starts nothing.
+/// Server is among the ones a move of it may pick. A signed-out drain, which can't read
+/// signed versions, refuses such a Service before it turns anything off. That is wider than
+/// the Server's own rule: one can admit an unsigned copy that reaches no data, running it
+/// from an image it pulled itself by the digest the move names, as the copy's pull policy
+/// allows. A copy that only waits Out, is held, or has nowhere
+/// to go starts nothing.
 pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedService) -> bool {
     let stranded = movable(snapshot, service);
     if refusal(snapshot, service, &stranded).is_some() {
