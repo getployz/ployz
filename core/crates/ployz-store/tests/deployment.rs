@@ -2025,7 +2025,7 @@ fn rows(store: &ConfigStore, who: &Actor, n: u8) -> Vec<(String, Vec<ServerRow>)
 
 /// Row `web` on Server alpha entering each of `states`, execution `exec`'s changes
 /// numbered from `first`, all in second 10.
-fn changes(exec: u64, states: &[RowState], first: u64) -> Vec<ServerProgress> {
+fn changes(exec: &str, states: &[RowState], first: u64) -> Vec<ServerProgress> {
     states
         .iter()
         .zip(first..)
@@ -2036,7 +2036,7 @@ fn changes(exec: u64, states: &[RowState], first: u64) -> Vec<ServerProgress> {
             state: state.clone(),
             stopped: false,
             at: Some(10),
-            exec: Some(exec),
+            exec: Some(exec.into()),
             seq: Some(seq),
         })
         .collect()
@@ -2061,7 +2061,7 @@ fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
         phase: RowPhase::StoppingContainer,
         serving: true,
     };
-    let batch = changes(7, &[stopping, RowState::Completed], 1);
+    let batch = changes("a", &[stopping, RowState::Completed], 1);
     store
         .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
         .unwrap();
@@ -2086,7 +2086,7 @@ fn a_row_back_in_a_state_within_the_same_second_keeps_every_change() {
         serving: false,
     };
     // A fast pre-deploy hook on the same Server: starting, the hook, starting again.
-    let batch = changes(7, &[starting.clone(), hook, starting.clone()], 1);
+    let batch = changes("a", &[starting.clone(), hook, starting.clone()], 1);
     store
         .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
         .unwrap();
@@ -2107,7 +2107,7 @@ fn a_second_execution_of_the_same_runner_records_its_own_changes() {
         serving: false,
     };
     let first = changes(
-        7,
+        "a",
         &[
             state(RowPhase::Starting),
             state(RowPhase::CreatingContainer),
@@ -2120,7 +2120,7 @@ fn a_second_execution_of_the_same_runner_records_its_own_changes() {
         .unwrap();
     // Another execution under the same runner numbers its changes from 1 again.
     let second = changes(
-        8,
+        "b",
         &[state(RowPhase::WaitingForSwitch), RowState::Completed],
         1,
     );
@@ -2134,6 +2134,34 @@ fn a_second_execution_of_the_same_runner_records_its_own_changes() {
         .record(&id(1), &a, RunEvidence::Progress(second))
         .unwrap();
     assert_eq!(rows(&store, &who, 1)[0].1[0], row);
+}
+
+#[test]
+fn a_replay_after_another_execution_moved_the_row_on_leaves_it_there() {
+    let (store, who, a) = running_web();
+    let state = |phase| RowState::Running {
+        phase,
+        serving: false,
+    };
+    let starting = changes("a", &[state(RowPhase::Starting)], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(starting))
+        .unwrap();
+    // B records the state the row already holds; its reply is lost.
+    let same = changes("b", &[state(RowPhase::Starting)], 1);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(same.clone()))
+        .unwrap();
+    let health = changes("a", &[state(RowPhase::WaitingForHealth)], 2);
+    store
+        .record(&id(1), &a, RunEvidence::Progress(health))
+        .unwrap();
+    let row = rows(&store, &who, 1)[0].1[0].clone();
+    store
+        .record(&id(1), &a, RunEvidence::Progress(same))
+        .unwrap();
+    assert_eq!(rows(&store, &who, 1)[0].1[0], row);
+    assert_eq!(row.state, state(RowPhase::WaitingForHealth));
 }
 
 #[test]

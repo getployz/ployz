@@ -296,15 +296,12 @@ pub struct RowTransition {
     pub at: i64,
     #[serde(flatten)]
     pub state: RowState,
-    /// The runner's execution and its number for the change that entered it: a
-    /// batch the runner records again carries the same ones, so the Store keeps each
-    /// change once.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub exec: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub seq: Option<u64>,
+    /// The highest change number each runner execution recorded into the row while
+    /// this was its latest state: a batch recorded again is known by it, so the Store
+    /// keeps each change once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(skip)]
+    pub marks: BTreeMap<String, u64>,
 }
 
 impl RowTransition {
@@ -316,8 +313,7 @@ impl RowTransition {
         Self {
             at,
             state,
-            exec: None,
-            seq: None,
+            marks: BTreeMap::new(),
         }
     }
 }
@@ -354,7 +350,7 @@ pub struct ServerProgress {
     /// rising through that execution. Both are kept when it records the change again,
     /// so the Store records each change once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exec: Option<u64>,
+    pub exec: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
 }

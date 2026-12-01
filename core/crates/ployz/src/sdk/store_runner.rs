@@ -1153,7 +1153,7 @@ impl Run {
         let mut pending = Vec::new();
         // Numbers each row change as it is held, within this execution, so a batch
         // sent again is known as one.
-        let exec = uuid::Uuid::new_v4().as_u64_pair().1;
+        let exec = uuid::Uuid::new_v4().simple().to_string();
         let mut seq = 0;
         let mut done = Vec::new();
         let mut warnings = Vec::new();
@@ -1251,7 +1251,7 @@ impl Run {
                 }
                 row.at = Some(at);
                 seq += 1;
-                row.exec = Some(exec);
+                row.exec = Some(exec.clone());
                 row.seq = Some(seq);
                 pending.push(row);
             }

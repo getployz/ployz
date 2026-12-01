@@ -61,24 +61,22 @@ pub(super) fn record(
             Some(kept) => history(kept, 0)?,
         };
         // A batch recorded again, after its first write committed unacknowledged,
-        // carries changes its execution numbered no higher than the history holds.
-        let replayed = row.exec.is_some()
-            && row.seq.is_some_and(|seq| {
-                history.iter().flatten().any(|transition| {
-                    transition.exec == row.exec && transition.seq.is_some_and(|kept| kept >= seq)
-                })
-            });
+        // carries changes its execution numbered no higher than the row holds.
+        let replayed = match (&row.exec, row.seq) {
+            (Some(exec), Some(seq)) => history
+                .iter()
+                .flatten()
+                .any(|transition| transition.marks.get(exec).is_some_and(|kept| *kept >= seq)),
+            _ => false,
+        };
         if replayed {
             continue;
         }
         let history = history.map(|history| {
-            let kept = history.len();
             let mut history = entered(history, now, state);
-            if history.len() > kept
-                && let Some(entered) = history.last_mut()
+            if let (Some(exec), Some(seq), Some(latest)) = (&row.exec, row.seq, history.last_mut())
             {
-                entered.exec = row.exec;
-                entered.seq = row.seq;
+                latest.marks.insert(exec.clone(), seq);
             }
             json_text(&history)
         });
