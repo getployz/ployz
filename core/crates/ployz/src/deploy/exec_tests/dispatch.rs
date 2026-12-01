@@ -593,31 +593,47 @@ async fn a_private_image_is_pulled_with_its_services_credentials_only() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server() {
+async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its_first_frame() {
     use ployz_core::{OpaquePayload, ProgressFrame, ServerPhase, ServerWork};
     use std::sync::Arc;
     use tonic::{Request, Response};
 
     let release = Arc::new(tokio::sync::Notify::new());
-    let answer_after = Arc::clone(&release);
+    let next_after = Arc::clone(&release);
     let (client, server) =
         crate::connect::test_support::rpc_stream_client(move |_: Request<OpaquePayload>| {
-            let answer_after = Arc::clone(&answer_after);
+            let next_after = Arc::clone(&next_after);
             async move {
                 let (sender, receiver) = tokio::sync::mpsc::channel(4);
-                let pulling = ProgressFrame::Progress(ServerWork {
-                    phase: ServerPhase::Pulling {
-                        layers_done: 0,
-                        layers: 2,
-                    },
-                    busy_ms: None,
-                    slow_disk: true,
-                });
-                sender.send(Ok(pulling.encode().unwrap())).await.unwrap();
-                let pulled = ployz_core::RpcResponse::from(ployz_core::ImagePulled::default());
+                let work = |phase, slow_disk| {
+                    ProgressFrame::Progress(ServerWork {
+                        phase,
+                        busy_ms: None,
+                        slow_disk,
+                    })
+                    .encode()
+                    .unwrap()
+                };
+                let frames = [
+                    work(ServerPhase::Queued { ahead: None }, false),
+                    work(
+                        ServerPhase::Pulling {
+                            layers_done: 0,
+                            layers: 2,
+                        },
+                        true,
+                    ),
+                    ployz_core::RpcResponse::from(ployz_core::ImagePulled::default())
+                        .encode()
+                        .unwrap(),
+                ];
                 tokio::spawn(async move {
-                    answer_after.notified().await;
-                    let _ = sender.send(Ok(pulled.encode().unwrap())).await;
+                    for (at, frame) in frames.into_iter().enumerate() {
+                        if at > 0 {
+                            next_after.notified().await;
+                        }
+                        let _ = sender.send(Ok(frame)).await;
+                    }
                 });
                 Ok::<_, tonic::Status>(Response::new(tokio_stream::wrappers::ReceiverStream::new(
                     receiver,
@@ -670,15 +686,23 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server() {
         {
             run_rows.push(run.status.clone());
             stop_rows.push(stop.status.clone());
-            return matches!(run.status, OperationStatus::Running { .. });
+            if let OperationStatus::Running { phase, .. } = &run.status {
+                return Some(phase.clone());
+            }
         }
-        false
+        None
     };
     let watching = async {
+        let mut shown = Vec::new();
         while let Some(event) = rx.recv().await {
-            if record(event) {
+            if let Some(phase) = record(event)
+                && shown.last() != Some(&phase)
+            {
+                shown.push(phase.clone());
                 release.notify_one();
-                return;
+                if phase == OperationPhase::PullingImage {
+                    return;
+                }
             }
         }
     };
@@ -697,16 +721,23 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server() {
     while let Ok(event) = rx.try_recv() {
         record(event);
     }
-    assert!(
-        run_rows.iter().any(|status| matches!(
-            status,
-            OperationStatus::Running {
-                phase: OperationPhase::PullingImage,
-                work: Some(work),
-            } if work.slow_disk
-        )),
-        "{run_rows:?}"
-    );
+    run_rows.dedup();
+    let [
+        OperationStatus::Running {
+            phase: OperationPhase::Starting,
+            work: Some(queued),
+        },
+        OperationStatus::Running {
+            phase: OperationPhase::PullingImage,
+            work: Some(pulling),
+        },
+        OperationStatus::Pending,
+    ] = run_rows.as_slice()
+    else {
+        panic!("{run_rows:?}");
+    };
+    assert_eq!(queued.phase, ServerPhase::Queued { ahead: None });
+    assert!(pulling.slow_disk, "{pulling:?}");
     assert!(
         stop_rows
             .iter()

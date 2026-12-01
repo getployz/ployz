@@ -136,6 +136,13 @@ impl GraphService {
             State::Pending => "waiting",
             State::Running(_) if self.work == Work::Remove => state.word(),
             State::Running(_) if self.work == Work::Retire => "switched",
+            State::Running(RowPhase::Starting)
+                if self.waiting.as_ref().is_some_and(|(_, wait)| {
+                    matches!(wait.step, ServerStep::Admitting | ServerStep::Queued)
+                }) =>
+            {
+                "waiting"
+            }
             State::Running(phase) => match phase {
                 RowPhase::StoppingContainer => "stopping old",
                 RowPhase::RemovingContainer => "removing old",

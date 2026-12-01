@@ -1037,12 +1037,11 @@ impl Pull<'_> {
                     holders,
                 ),
             )
-            .await
-            .map_err(|error| machine_error(MachineAction::PullImage, error))?;
+            .await;
         for index in &self.consumers {
-            progress.set_pending_from(*index, &OperationPhase::PullingImage);
+            progress.set_pending_after_pull(*index);
         }
-        Ok(pulled)
+        pulled.map_err(|error| machine_error(MachineAction::PullImage, error))
     }
 }
 
