@@ -1,9 +1,10 @@
 use super::*;
+use ployz_core::authority::StepDigest;
 
 #[test]
 fn an_unreadable_record_refuses_rather_than_forgetting() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(FILE_NAME), b"{").unwrap();
+    std::fs::write(dir.path().join(FILE_NAME), [b'{'; 4096]).unwrap();
     let log = ConsumptionLog::new(dir.path());
     let machine = ployz_core::MachineId::parse("1".repeat(32)).unwrap();
     assert!(matches!(
@@ -87,20 +88,21 @@ fn a_closed_previews_hook_entries_leave_the_record() {
     let web = ServiceName::parse("web").unwrap();
     for preview in [&closing, &open] {
         log.open_preview(preview).unwrap().unwrap();
-        log.transact(Error::ApprovalRecord, |record| {
-            record.rule_hooks.insert(
-                rule_service_key((rule, Some(preview)), &web),
-                RuleHook {
-                    generation: 1,
-                    commit: ployz_core::authority::CommitSha::parse(&"a".repeat(40)).unwrap(),
-                    slot: ployz_core::CreationKey::for_move(
+        log.transact(Error::ApprovalRecord, |tx| {
+            tx.execute(
+                "INSERT INTO rule_hooks (place, generation, commit_sha, slot, made)
+                 VALUES (?1, 1, ?2, ?3, 1)",
+                params![
+                    rule_service_key((rule, Some(preview)), &web),
+                    json(&ployz_core::authority::CommitSha::parse(&"a".repeat(40)).unwrap())?,
+                    ployz_core::CreationKey::for_move(
                         &ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
                         uuid::Uuid::nil(),
-                    ),
-                    made: true,
-                },
-            );
-            Ok(Edit::Write(()))
+                    )
+                    .as_str(),
+                ],
+            )?;
+            Ok(Ok(()))
         })
         .unwrap();
     }
@@ -108,16 +110,14 @@ fn a_closed_previews_hook_entries_leave_the_record() {
     log.begin_close(&closing).unwrap().unwrap();
     log.finish_close(&closing).unwrap();
 
-    let record = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
-    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
-    let hooks = record
-        .get("rule_hooks")
-        .and_then(|hooks| hooks.as_object())
+    let hooks: Vec<String> = log
+        .read(Error::ApprovalRecord, |tx| {
+            tx.prepare("SELECT place FROM rule_hooks")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
         .unwrap();
-    assert_eq!(
-        hooks.keys().collect::<Vec<_>>(),
-        [&rule_service_key((rule, Some(&open)), &web)]
-    );
+    assert_eq!(hooks, [rule_service_key((rule, Some(&open)), &web)]);
     let restarted = ConsumptionLog::new(dir.path());
     assert_eq!(
         restarted.open_preview(&closing).unwrap(),

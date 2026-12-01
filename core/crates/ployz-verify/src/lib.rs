@@ -11,7 +11,8 @@
 //! `ployz_decide::standing` in `runner_standing`, `ployz_decide::route_rounds` in `route_watch`, `ployz_decide::volume_root`
 //! and `volume_floor` in `volume_marks`, `plan`, `ployz_decide::volume_size` and
 //! `volume_floor` in `volume_runs`, `MachineUpgradeOutcome::is_terminal` in
-//! `upgrade_attempt`, the `ployz_decide::service_floor` decisions in `service_floor`, the
+//! `upgrade_attempt`, the `ployz_decide::service_floor` decisions in `service_floor`,
+//! `ployz_core::authority::validity::verify` in `join_consumption`, the
 //! Deploy planner itself (`ployz::deploy::preview_deploy`) in `region_placement` and
 //! `first_placement`, and `ployz_core::admit_plain_mount` in `first_placement`. The other modules re-state their protocol's decisions by hand, and a
 //! decision that moves into `ployz-decide` is called, never re-stated.
@@ -36,6 +37,8 @@ mod drain_copy;
 mod first_placement;
 #[cfg(test)]
 mod harness;
+#[cfg(test)]
+mod join_consumption;
 #[cfg(test)]
 mod machine_order;
 #[cfg(test)]

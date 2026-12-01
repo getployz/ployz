@@ -1,31 +1,14 @@
 //! Machine-local join proposals and Device-approved admission.
 
 use ployz_core::authority::MismatchField;
-use std::collections::BTreeMap;
-
 use ployz_core::{
     ApproveJoinRequest, ConfirmJoinRequest, DeviceKey, JoinApproved, JoinConfirmed, Machine,
     MachineId, PendingJoins, WireGuardPublicKey,
     authority::{AuthorityRefusal, JoinApproval, Purpose, Signed, SignerKey, Timestamp, join},
     first_key::FirstKeyHint,
 };
-use serde::{Deserialize, Serialize};
 
 use super::{Error, LocalMachine};
-
-#[derive(Default, Deserialize, Serialize)]
-struct Joins {
-    proposals: BTreeMap<MachineId, Proposal>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Proposal {
-    body: JoinApproval,
-    approval: Option<Signed<JoinApproval>>,
-    /// The key the joiner said its First Key file waits for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    first_key: Option<FirstKeyHint>,
-}
 
 /// What entering a join found for one Machine.
 pub(crate) enum Entered {
@@ -42,53 +25,23 @@ pub(crate) struct FreshJoin {
 }
 
 impl LocalMachine {
-    fn read_joins(&self) -> Result<Joins, Error> {
-        match std::fs::read(self.owner.data_dir().join("join-approvals.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(std::io::Error::other)
-                .map_err(Error::JoinRecord),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Joins::default()),
-            Err(error) => Err(Error::JoinRecord(error)),
-        }
-    }
-
-    fn save_joins(&self, mut joins: Joins) -> Result<(), Error> {
-        let now = Timestamp::now();
-        joins
-            .proposals
-            .retain(|_, proposal| proposal.body.expires_at >= now);
-        let bytes = serde_json::to_vec(&joins)
-            .map_err(std::io::Error::other)
-            .map_err(Error::JoinRecord)?;
-        crate::filesystem::atomic_write(
-            &self.owner.data_dir().join("join-approvals.json"),
-            &bytes,
-            0o600,
-        )
-        .map_err(Error::JoinRecord)
-    }
-
     /// The joins waiting for a person's approval: drafted and not yet approved, or answered
     /// under a key other than the one the joiner said it waits for, which that joiner refuses.
     pub(crate) fn pending_joins(&self) -> Result<PendingJoins, Error> {
-        let now = Timestamp::now();
         let mut pending = PendingJoins {
             joins: Vec::new(),
             first_keys: std::collections::BTreeMap::new(),
         };
-        for (machine, proposal) in self.read_joins()?.proposals {
-            if proposal.body.expires_at < now || proposal.approval.is_some() {
-                continue;
-            }
-            if let Some(stored) = self.approvals.join_result(machine)?
-                && !self.answered_with_another_key(&stored, proposal.first_key)
+        for draft in self.approvals.unapproved_joins(Timestamp::now())? {
+            if let Some(stored) = &draft.stored
+                && !self.answered_with_another_key(stored, draft.first_key)
             {
                 continue;
             }
-            if let Some(hint) = proposal.first_key {
-                pending.first_keys.insert(machine, hint);
+            if let Some(hint) = draft.first_key {
+                pending.first_keys.insert(draft.body.machine.id, hint);
             }
-            pending.joins.push(proposal.body);
+            pending.joins.push(draft.body);
         }
         Ok(pending)
     }
@@ -117,25 +70,18 @@ impl LocalMachine {
                 .refuse_removed(body.machine.id, Some(body.machine.public_key))
                 .await?;
             local.verify_join(&request.approval, &body.machine, body.network)?;
-            let mut joins = local.read_joins()?;
-            let first_key = joins
-                .proposals
-                .get(&body.machine.id)
-                .and_then(|proposal| proposal.first_key);
             if let Some(stored) = local.approvals.join_result(body.machine.id)? {
+                let first_key = local
+                    .approvals
+                    .join_draft(body.machine.id)?
+                    .and_then(|draft| draft.first_key);
                 local
                     .require_replaceable(&stored, first_key, &request.approval)
                     .await?;
             }
-            joins.proposals.insert(
-                body.machine.id,
-                Proposal {
-                    body,
-                    approval: Some(request.approval),
-                    first_key,
-                },
-            );
-            local.save_joins(joins)?;
+            local
+                .approvals
+                .approve_join(&body, &request.approval, Timestamp::now())?;
             Ok(JoinApproved {})
         })
         .await
@@ -183,10 +129,9 @@ impl LocalMachine {
             return Ok(());
         }
         let Some(fresh) = self
-            .read_joins()?
-            .proposals
-            .get(&machine)
-            .and_then(|proposal| proposal.approval.clone())
+            .approvals
+            .join_draft(machine)?
+            .and_then(|draft| draft.approval)
         else {
             return Ok(());
         };
@@ -198,15 +143,6 @@ impl LocalMachine {
             return Ok(());
         }
         self.approvals.release_join(machine, &fresh)
-    }
-
-    /// Stop offering `machine`'s join for approval once it confirmed its answer.
-    pub(crate) fn settle_join(&self, machine: MachineId) -> Result<(), Error> {
-        let mut joins = self.read_joins()?;
-        if joins.proposals.remove(&machine).is_some() {
-            self.save_joins(joins)?;
-        }
-        Ok(())
     }
 
     /// Refuse a join for a Member this Machine saw removed: in its own record, or by its
@@ -255,11 +191,10 @@ impl LocalMachine {
                 .map(|body| body.machine.public_key));
         }
         Ok(self
-            .read_joins()?
-            .proposals
-            .get(&machine)
-            .filter(|proposal| proposal.approval.is_some())
-            .map(|proposal| proposal.body.machine.public_key))
+            .approvals
+            .join_draft(machine)?
+            .filter(|draft| draft.approval.is_some())
+            .map(|draft| draft.body.machine.public_key))
     }
 
     /// Take the restrictions this joiner's admitting Machine answered its confirmation with,
@@ -345,17 +280,7 @@ impl LocalMachine {
                 field: MismatchField::JoiningMachine,
             }));
         }
-        self.approvals.consume_join(result, Timestamp::now())?;
-        // A joiner that named the key it waits for keeps its draft until it confirms, so if
-        // it refuses this answer it can still be approved with that key.
-        let mut joins = self.read_joins()?;
-        match joins.proposals.get_mut(&machine) {
-            Some(proposal) if proposal.first_key.is_some() => proposal.approval = None,
-            _ => {
-                joins.proposals.remove(&machine);
-            }
-        }
-        self.save_joins(joins)
+        self.approvals.consume_join(result, Timestamp::now())
     }
 
     pub(crate) fn verify_join(
@@ -369,6 +294,7 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let now = Timestamp::now();
         join::verify(
             approval,
             cluster,
@@ -376,9 +302,15 @@ impl LocalMachine {
             &record.trusted_keys(),
             machine,
             network,
-            self.approvals.observed_now(Timestamp::now())?,
+            self.approvals.floored_now(now)?,
         )
-        .map_err(Error::JoinRefused)
+        .or_else(|refusal| {
+            // A pass is kept by the step that uses it: the draft's approval, the consumed
+            // join or the settled one. A refusal is kept here, so a clock turned back can't
+            // reopen a window this Machine saw closed.
+            self.approvals.observed_now(now)?;
+            Err(Error::JoinRefused(refusal))
+        })
     }
 
     pub(crate) fn admit_join(
@@ -394,13 +326,13 @@ impl LocalMachine {
             fresh.machine, machine.id,
             "a join is admitted as it was entered"
         );
-        let joins = self.read_joins()?;
-        let approval = approval.or_else(|| {
-            joins
-                .proposals
-                .get(&machine.id)
-                .and_then(|proposal| proposal.approval.clone())
-        });
+        let approval = match approval {
+            Some(approval) => Some(approval),
+            None => self
+                .approvals
+                .join_draft(machine.id)?
+                .and_then(|draft| draft.approval),
+        };
         if let Some(approval) = approval {
             let body =
                 self.verify_join(&approval, &join::JoinAllocation::from(machine), network)?;
@@ -419,7 +351,7 @@ impl LocalMachine {
             }
             return Ok(approval);
         }
-        self.draft_join(joins, machine, network, peers, first_key)?;
+        self.draft_join(machine, network, peers, first_key)?;
         Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Join,
         }))
@@ -442,23 +374,21 @@ impl LocalMachine {
         if !self.answered_with_another_key(stored, first_key) {
             return Ok(());
         }
-        let joins = self.read_joins()?;
         let now = Timestamp::now();
-        if joins
-            .proposals
-            .get(&machine.id)
-            .is_some_and(|proposal| proposal.approval.is_none() && proposal.body.expires_at >= now)
+        if self
+            .approvals
+            .join_draft(machine.id)?
+            .is_some_and(|draft| draft.approval.is_none() && draft.body.expires_at >= now)
         {
             return Ok(());
         }
-        self.draft_join(joins, machine, network, peers, first_key)
+        self.draft_join(machine, network, peers, first_key)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
     /// holds now, for a person to sign.
     fn draft_join(
         &self,
-        mut joins: Joins,
         machine: &Machine,
         network: ipnet::Ipv4Net,
         peers: &[Machine],
@@ -470,45 +400,31 @@ impl LocalMachine {
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
         let issued_at = Timestamp::now();
-        joins
-            .proposals
-            .retain(|_, proposal| proposal.body.expires_at >= issued_at);
-        if !joins.proposals.contains_key(&machine.id) && joins.proposals.len() >= 128 {
-            return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
-                field: MismatchField::PendingJoinCapacity,
-            }));
-        }
-        joins.proposals.insert(
-            machine.id,
-            Proposal {
-                body: JoinApproval {
-                    cluster,
-                    machine: machine.into(),
-                    network,
-                    sealing_recipient: machine.public_key,
-                    devices: record.devices().collect(),
-                    passkeys: record
-                        .passkeys()
-                        .iter()
-                        .map(|trusted| trusted.passkey.clone())
-                        .collect(),
-                    grants: record
-                        .grants()
-                        .iter()
-                        .map(|held| held.grant.clone())
-                        .collect(),
-                    admitting_machines: vec![record.id()],
-                    bootstrap: peers.iter().map(Into::into).collect(),
-                    issued_at,
-                    expires_at: issued_at
-                        .plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
-                    signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
-                    proposal: None,
-                },
-                approval: None,
-                first_key,
+        self.approvals.draft_join(
+            &JoinApproval {
+                cluster,
+                machine: machine.into(),
+                network,
+                sealing_recipient: machine.public_key,
+                devices: record.devices().collect(),
+                passkeys: record
+                    .passkeys()
+                    .iter()
+                    .map(|trusted| trusted.passkey.clone())
+                    .collect(),
+                grants: record
+                    .grants()
+                    .iter()
+                    .map(|held| held.grant.clone())
+                    .collect(),
+                admitting_machines: vec![record.id()],
+                bootstrap: peers.iter().map(Into::into).collect(),
+                issued_at,
+                expires_at: issued_at.plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
+                signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
+                proposal: None,
             },
-        );
-        self.save_joins(joins)
+            first_key,
+        )
     }
 }

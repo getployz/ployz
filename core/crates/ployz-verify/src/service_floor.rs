@@ -1,6 +1,6 @@
 //! One Machine's floor for Service `app/api`, and every use of an approval that reads it.
 //!
-//! The floor lives in the Machine's `ConsumptionLog` (`restart-approvals.json`), so a
+//! The floor lives in the Machine's `ConsumptionLog` (`consumption.db`), so a
 //! crash keeps it and loses only work in flight. Each actor step is one floor read or one
 //! write of the code it copies, and each read calls the `ployz_decide::service_floor`
 //! decision the daemon calls:

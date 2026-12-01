@@ -264,7 +264,7 @@ struct State {
     /// The window on the plugin's wall clock.
     plugin_open: bool,
     clock_back: bool,
-    /// The step is in `restart-approvals.json`.
+    /// The step is in `consumption.db`.
     taken: bool,
     /// The plugin's tombstone of the step, or under `Broken::reserves_at_begin` its
     /// reservation.

@@ -252,7 +252,8 @@ impl LocalMachine {
                 return Err(Error::MemberRemoved(machine.id));
             }
         }
-        self.settle_join(machine.id)?;
+        self.approvals
+            .settle_join(machine.id, ployz_core::authority::Timestamp::now())?;
         if let Some(key) = key {
             let record = self.record();
             let set = ployz_core::JoinRestrictionSet {
