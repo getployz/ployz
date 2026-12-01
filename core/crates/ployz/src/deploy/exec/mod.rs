@@ -653,8 +653,6 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        // Failed groups restore side by side, each on its own Servers, while every other
-        // Service keeps going. A group restores again only for what its tasks left since.
         for group in schedule.failed_groups() {
             let record = records.remove(&group);
             if !restored.insert(group) && record.is_none() {

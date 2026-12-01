@@ -1169,24 +1169,20 @@ impl Run {
         let mut done = Vec::new();
         let mut warnings = Vec::new();
         let mut stopped = BTreeMap::new();
-        // Failed Containers' logs, read beside the loop so a slow Server never holds the
-        // switch commit. A row waiting on its read is recorded once it lands.
         let mut reading = FuturesUnordered::new();
         let mut asked = BTreeSet::new();
-        // Each row recorded without its lines, with the Container whose read it waits on.
         let mut awaiting: BTreeMap<
             (ServiceName, MachineId),
             (ContainerId, ployz_store::ServerProgress),
         > = BTreeMap::new();
         let mut latest = (Vec::new(), 0);
         let mut ended = None;
-        // The run's events, until its Outcome or its end. Reads still out then land after.
         let mut open = true;
         loop {
-            let event = tokio::select! {
+            let wake = tokio::select! {
                 biased;
                 event = running.next(), if open && ended.is_none() => match event {
-                    Some(event) => Some(event),
+                    Some(event) => Wake::Event(Box::new(event)),
                     None => {
                         open = false;
                         continue;
@@ -1194,14 +1190,13 @@ impl Run {
                 },
                 Some((container, read)) = reading.next(), if !reading.is_empty() => {
                     stopped.insert(container, read);
-                    None
+                    Wake::LogRead
                 }
                 else => break,
             };
-            let (mut rows, sent) = match event {
-                // A read that landed fills the rows of the last snapshot again.
-                None => latest.clone(),
-                Some(event) => match event {
+            let (mut rows, sent) = match wake {
+                Wake::LogRead => latest.clone(),
+                Wake::Event(event) => match *event {
                     ployz_core::DeployEvent::Progress {
                         rows,
                         live_at,
@@ -1234,8 +1229,6 @@ impl Run {
                         ended,
                     } => {
                         self.step(name, service.as_ref(), at, ended);
-                        // A step can be the last event before a long wait: catch up on
-                        // the rows held while events were queued.
                         if !running.behind() {
                             self.flush(&mut pending, &done, &mut confirmed).await;
                         }
@@ -1246,7 +1239,6 @@ impl Run {
                         self.record_warnings(&mut warnings).await;
                         continue;
                     }
-                    // Traffic moved: the old copies retiring after it hold up nothing.
                     ployz_core::DeployEvent::Outcome { outcome, .. } => {
                         self.flush(&mut pending, &done, &mut confirmed).await;
                         if let Err(error) =
@@ -1267,10 +1259,11 @@ impl Run {
             let mut unread = Vec::new();
             if client.is_some() {
                 for row in &mut rows {
-                    if let ployz_core::OperationStatus::Failed { error } = &mut row.status
-                        && let Some(container) = last_run_from(error, &stopped)
-                    {
-                        unread.push((row.machine_id, container));
+                    if let ployz_core::OperationStatus::Failed { error } = &mut row.status {
+                        fill_last_run(error, &stopped);
+                        if let Some(container) = unread_stop(error, &stopped) {
+                            unread.push((row.machine_id, container));
+                        }
                     }
                 }
             }
@@ -1299,8 +1292,6 @@ impl Run {
                 }
                 pending.push(row);
             }
-            // A row whose failure moved to another Container with the same words waits on
-            // that one's read instead; one whose Container's read landed gets its lines now.
             let mut filled = Vec::new();
             for (key, (waits_on, row)) in &mut awaiting {
                 let Some(container) = tracker.container(row) else {
@@ -1350,9 +1341,6 @@ impl Run {
                 .filter(|(_, done)| *done)
                 .map(|(service, _)| service.clone())
                 .collect();
-            // Each event is a full snapshot, so one already waiting carries this one's
-            // Services too: record once the run caught up, not once per event. After the
-            // Outcome this loop reads no more events, so it records at once.
             if ended.is_some() || !running.behind() {
                 self.flush(&mut pending, &done, &mut confirmed).await;
             }
@@ -1370,11 +1358,11 @@ impl Run {
                     operation, error, ..
                 } => (operation.machine_id, error),
             };
-            if let Some(container) = last_run_from(error, &stopped) {
+            if let Some(container) = unread_stop(error, &stopped) {
                 let read = self.failed_log(&client, scrub, machine, container).await;
                 stopped.insert(container, read);
-                last_run_from(error, &stopped);
             }
+            fill_last_run(error, &stopped);
         }
         Ok((outcome, pending, warnings))
     }
@@ -2315,13 +2303,27 @@ pub(super) async fn remove_volumes(
         .unwrap_or_default()
 }
 
-/// Gives a Container's stop its last run from Docker, read once per Container into
-/// `stopped` with its row's log, so the row and the outcome say the same. Names the
-/// Container when its read hasn't landed yet.
-fn last_run_from(
-    error: &mut ExecutionError,
+enum Wake {
+    Event(Box<ployz_core::DeployEvent>),
+    LogRead,
+}
+
+fn unread_stop(
+    error: &ExecutionError,
     stopped: &BTreeMap<ContainerId, (LogText, LastRun)>,
 ) -> Option<ContainerId> {
+    let ExecutionError::Health {
+        container_id,
+        failure: HealthFailure::Runtime { .. },
+        ..
+    } = error
+    else {
+        return None;
+    };
+    (!stopped.contains_key(container_id)).then_some(*container_id)
+}
+
+fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (LogText, LastRun)>) {
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },
@@ -2329,17 +2331,16 @@ fn last_run_from(
         ..
     } = error
     else {
-        return None;
+        return;
     };
     let Some((_, run)) = stopped.get(container_id) else {
-        return Some(*container_id);
+        return;
     };
     let seen = last_run.as_ref().and_then(|seen| seen.exit_code);
     *last_run = Some(LastRun {
         exit_code: seen.or(run.exit_code),
         last_line: run.last_line.clone(),
     });
-    None
 }
 
 #[cfg(test)]

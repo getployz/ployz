@@ -160,6 +160,9 @@ impl ServiceRuntime for LocalDocker {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProcessIdentity(pub(crate) String);
+
 #[derive(Clone)]
 pub(crate) struct ManagedService<R> {
     runtime: R,
@@ -251,13 +254,12 @@ impl<R: ServiceRuntime> ManagedService<R> {
             .await
     }
 
-    /// The running process of the container, as Docker names it: a restart changes it.
-    /// `None` when the container is absent or not running.
-    pub(crate) async fn process(&self) -> Result<Option<String>, DockerError> {
+    pub(crate) async fn process(&self) -> Result<Option<ProcessIdentity>, DockerError> {
         Ok(inspect(self.runtime.client(), &self.name)
             .await?
             .filter(Inspected::is_running)
-            .and_then(|container| container.process()))
+            .and_then(|container| container.process())
+            .map(ProcessIdentity))
     }
 
     pub(crate) async fn remove(&self) -> Result<(), DockerError> {
