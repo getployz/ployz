@@ -161,6 +161,7 @@ impl Cluster {
             runtime: token.runtime,
             capabilities,
             first_key: None,
+            adding_cli_approves: false,
         };
         let assignment = ployz_core::allocate_enrollment(&request, &snapshot, &[])
             .map_err(|error| TestkitError::Rpc(error.to_string()))?;

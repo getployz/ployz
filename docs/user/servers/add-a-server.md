@@ -88,7 +88,9 @@ you deploy; see [Scaling](../services/scaling.md#add-a-server).
 An existing server admits a new one only under an approval from one of your approved devices.
 Until then it publishes nothing about the new server and doesn't share the cluster's key for
 sealed values. When you add a server from an approved computer with `ployz server add`, the CLI
-signs that approval with your device key.
+signs that approval with your device key. Meanwhile the **Servers** page lists the server as
+**Joining**. If the CLI stops before it approves, the server moves under **Waiting for approval**
+within a few minutes.
 
 A server that joins with the line from `ployz server add --command` or the dashboard has no
 approved device key, so its first join stops and waits for a person to approve it. The line

@@ -167,6 +167,7 @@ pub fn allocate_enrollment(
     identity.join_approval = None;
     identity.runtime = Default::default();
     identity.capabilities = Vec::new();
+    identity.adding_cli_approves = false;
     let existing = saved.iter().find(|a| a.machine.id == id);
     if saved.iter().any(|a| a.network != snapshot.network) {
         return Err(EnrollmentError::Conflict);
@@ -261,6 +262,7 @@ mod tests {
             runtime: Default::default(),
             capabilities: Vec::new(),
             first_key: None,
+            adding_cli_approves: false,
         }
     }
 
