@@ -41,9 +41,9 @@ and needs every Service redeployed to log the new way. It withdraws no route,
 and it is not a precedent: the Observe Store stays outside the promise.
 
 **The 0.4 Runtime Watch exception.** 0.4 removes `ployz.runtime.watch.v1`,
-replaced by `ployz.runtime.changes.v1`. A 0.4 daemon no longer advertises it,
-so a client older than the new route gets an unknown-capability refusal naming
-`ployz.runtime.watch.v1`. It is not a precedent.
+replaced by `ployz.runtime.changes.v1`. A 0.4 daemon no longer advertises it
+and refuses a call to it, naming `ployz.runtime.watch.v1` and asking for a newer
+CLI. It is not a precedent.
 
 **The 0.4 sealing floor.** 0.4 drops the mixed-version handling Sealed values
 needed while 0.3.0 to 0.3.4 Machines ran beside newer ones: the CLI's capability

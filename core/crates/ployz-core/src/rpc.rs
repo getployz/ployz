@@ -93,6 +93,13 @@ pub use transport::{
     machine_rpc_server::MachineRpcServer,
 };
 
+/// Routes a 0.x release withdrew under a named Stable promise exception: each path, and the
+/// capability an older client calls it by. A daemon refuses them naming that capability.
+pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[(
+    "/ployz.rpc.v1.MachineRpc/RuntimeWatch",
+    "ployz.runtime.watch.v1",
+)];
+
 /// The largest encoded Machine RPC message a daemon sends and a client accepts.
 pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
 
