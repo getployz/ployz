@@ -890,9 +890,6 @@ fn standing_reads(seen: &[Seen]) -> usize {
         .count()
 }
 
-/// A 2026-07-28 client that can open a page asks the person there. Its accept is only
-/// consent to open it: each retry answers from the Proposal as Cloud reads it, never runs
-/// the deploy again, and never sends a yes.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_2026_client_s_accept_approves_nothing_and_runs_nothing() {
@@ -937,8 +934,6 @@ async fn a_2026_client_s_accept_approves_nothing_and_runs_nothing() {
     );
 }
 
-/// A sealed state rides only the call it was sealed for. Sent with other input, or forged
-/// without this process's key, the retry runs as a new call and reads no Proposal.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_state_for_other_input_or_a_forged_one_rides_nothing() {
@@ -983,8 +978,6 @@ async fn a_state_for_other_input_or_a_forged_one_rides_nothing() {
     assert_eq!(standing_reads(&seen), 0, "{seen:?}");
 }
 
-/// A 2025-11-25 client that can open a page is asked inline. Whatever it answers, the call
-/// reports where the Proposal stands; its accept approves nothing.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_2025_client_s_inline_accept_approves_nothing() {
@@ -1025,8 +1018,6 @@ async fn a_2025_client_s_inline_accept_approves_nothing() {
     assert_eq!(standing_reads(&seen), 1, "{seen:?}");
 }
 
-/// A client that can't open a page, on either protocol, gets the held answer Cloud gave,
-/// as it always did, and nothing reads the Proposal for it.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
 async fn a_client_that_can_t_open_a_page_gets_today_s_answer() {

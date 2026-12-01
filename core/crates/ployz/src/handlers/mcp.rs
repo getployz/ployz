@@ -373,8 +373,6 @@ struct Server {
     rereading: tokio::sync::Mutex<()>,
     /// Reports each call to Cloud; off until `serve` turns it on.
     report: agent_call::mcp::Reporter,
-    /// Seals the request state a held call hands a 2026-07-28 client. Its key is random
-    /// per process: the client retries on the stdio session this process serves.
     seal: RequestStateCodec,
 }
 
@@ -774,11 +772,11 @@ impl Server {
             (&opens, &backend, &request.request_state)
             && let Ok(waiting) = self
                 .seal
-                .open_json_with::<Waiting>(state, &bound(&cloud.credential, tool, &input))
+                .open_json_with::<Waiting>(state, &state_binding(&cloud.credential, tool, &input))
         {
             let declined = declined(request.input_responses.as_ref());
             return Ok(self
-                .again(&waiting, declined, &cloud.credential, tool, &input)
+                .answer_retry(&waiting, declined, &cloud.credential, tool, &input)
                 .await);
         }
         let place = match (self.place)(backend.at()) {
@@ -838,7 +836,6 @@ impl Server {
         }
     }
 
-    /// A held call's page for a person, and the sealed state the client's retry carries back.
     fn ask(
         &self,
         waiting: &Waiting,
@@ -847,10 +844,10 @@ impl Server {
         input: &Value,
         fallback: ToolResult,
     ) -> CallToolResponse {
-        let bound = bound(credential, tool, input);
+        let bound = state_binding(credential, tool, input);
         let sealed = self.seal.seal_json_with(
             waiting,
-            &SealOptions::new().associated_data(&bound).ttl(HELD_FOR),
+            &SealOptions::new().associated_data(&bound).ttl(STATE_TTL),
         );
         let Ok(state) = sealed else {
             return rendered(fallback).into();
@@ -865,9 +862,7 @@ impl Server {
         InputRequiredResult::new(Some(asks.into()), Some(state)).into()
     }
 
-    /// A retry carrying a held call's sealed state: where its Proposal stands, asked again
-    /// while it waits unless the person declined. It runs nothing.
-    async fn again(
+    async fn answer_retry(
         &self,
         waiting: &Waiting,
         declined: bool,
@@ -886,17 +881,12 @@ impl Server {
     }
 }
 
-/// The key a held call's page sits under in an `input_required` answer.
 const APPROVE: &str = "approve";
 
-/// How long a held call's sealed state answers a retry.
-const HELD_FOR: Duration = Duration::from_secs(10 * 60);
+const STATE_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// How this request's client can show a person a held call's page.
 enum Opens {
-    /// In an `input_required` answer, read back on the client's retry (2026-07-28).
     OnRetry,
-    /// With `elicitation/create` while the call waits.
     Inline,
     Never,
 }
@@ -925,16 +915,13 @@ impl Opens {
     }
 }
 
-/// The Proposal a held call waits on, sealed into its request state.
 #[derive(Serialize, Deserialize)]
 struct Waiting {
     proposal_id: String,
     url: String,
 }
 
-/// What a sealed state is bound to: the agent login of this call, the tool and a digest of
-/// its input, so it opens only for the same call by the same login.
-fn bound(credential: &Credential, tool: &str, input: &Value) -> Vec<u8> {
+fn state_binding(credential: &Credential, tool: &str, input: &Value) -> Vec<u8> {
     let digest = hex::encode(Sha256::digest(input.to_string()));
     json!([credential.cloud(), credential.bearer(), tool, digest])
         .to_string()
@@ -947,7 +934,6 @@ fn sealing_key() -> [u8; RequestStateCodec::MIN_KEY_LENGTH] {
     key
 }
 
-/// Whether the person turned the page down. A retry that answers nothing still asks.
 fn declined(responses: Option<&InputResponses>) -> bool {
     responses
         .and_then(|responses| responses.get(APPROVE))
