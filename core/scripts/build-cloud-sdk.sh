@@ -41,6 +41,7 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   if [ -n "$key" ]; then
     wasm_key=$(python3 scripts/artifacts.py key config-wasm)
   fi
+  mkdir -p crates/ployz-sdk/generated
   (
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/config-wasm"
     if [ -z "$wasm_key" ]; then

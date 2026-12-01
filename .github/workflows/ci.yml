@@ -52,12 +52,12 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
       postgres: ${{ steps.select.outputs.postgres }}
-      # A queue entry's PR, as pr-<number>. When the queue rebuilds a group, the PR gets a new ref and run, and
-      # its old run can no longer merge, so the checks below cancel it.
-      entry: ${{ steps.entry.outputs.entry }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,13 +69,23 @@ jobs:
           # cargo metadata --no-deps needs no compiler, so skip installing the pinned toolchain.
           RUSTUP_TOOLCHAIN: stable
         run: python3 scripts/ci.py select "$BASE_SHA" "$GITHUB_SHA"
-      - id: entry
+      # When the queue rebuilds a group, each PR in it gets a new ref and run, and its older run can no longer merge.
+      # Cancel those so they stop holding runners.
+      - name: Cancel this PR's older queue runs
         if: github.event_name == 'merge_group'
         env:
+          GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
         run: |
-          entry=$(sed -nE 's#^refs/heads/gh-readonly-queue/[^/]+/(pr-[0-9]+)-[0-9a-f]+$#\1#p' <<<"$HEAD_REF")
-          echo "entry=${entry}" >> "$GITHUB_OUTPUT"
+          entry=$(sed -nE 's#^refs/heads/(gh-readonly-queue/[^/]+/pr-[0-9]+)-[0-9a-f]+$#\1#p' <<<"$HEAD_REF")
+          [ -n "$entry" ] || exit 0
+          for status in queued in_progress; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&status=$status&per_page=100" \
+              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.head_branch | startswith(\"$entry-\"))) | .id"
+          done | while read -r run; do
+            echo "cancelling run $run, an older run of $entry"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" || true
+          done
 
   contracts:
     needs: changes
@@ -126,9 +136,6 @@ jobs:
         working-directory: core
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-lint')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-rust-lint', needs.changes.outputs.entry) || format('ci-{0}-rust-lint', github.run_id) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -162,9 +169,6 @@ jobs:
         working-directory: core
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-rust-tests-{1}-{2}', needs.changes.outputs.entry, matrix.group, matrix.half) || format('ci-{0}-rust-tests-{1}-{2}', github.run_id, matrix.group, matrix.half) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -280,9 +284,6 @@ jobs:
         working-directory: core
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'models')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-models-{1}', needs.changes.outputs.entry, matrix.half) || format('ci-{0}-models-{1}', github.run_id, matrix.half) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -311,9 +312,6 @@ jobs:
         working-directory: core
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests') && !contains(fromJSON(needs.changes.outputs.jobs), 'models')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-models-shadow', needs.changes.outputs.entry) || format('ci-{0}-models-shadow', github.run_id) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -335,9 +333,6 @@ jobs:
         working-directory: dashboard/uptime
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'uptime')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-uptime', needs.changes.outputs.entry) || format('ci-{0}-uptime', github.run_id) }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -386,9 +381,6 @@ jobs:
   cloud:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'cloud')
-    concurrency:
-      group: ${{ needs.changes.outputs.entry && format('ci-queue-{0}-cloud', needs.changes.outputs.entry) || format('ci-{0}-cloud', github.run_id) }}
-      cancel-in-progress: true
     uses: ./.github/workflows/cloud.yml
     permissions:
       contents: read

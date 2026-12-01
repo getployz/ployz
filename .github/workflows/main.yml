@@ -60,7 +60,8 @@ jobs:
         run: python3 scripts/ci.py after-merge "$BEFORE" "$GITHUB_SHA"
 
   # The commit's PR and queue runs tested Cloud against a dev SDK; this builds release, smoke-tests the image and
-  # pushes ghcr.io/getployz/ployz-cloud:<sha>.
+  # pushes ghcr.io/getployz/ployz-cloud:<sha>. A push the queue lands with several PRs gets images for its last
+  # commit only; ops pins release tags for Cloud and a chosen commit for uptime.
   cloud:
     if: github.event_name != 'schedule'
     uses: ./.github/workflows/cloud.yml

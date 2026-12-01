@@ -197,7 +197,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Railway's web and worker deploy a pinned ployz-cloud:<sha>, so main's run publishes one for every commit.
+  # Main's run publishes ployz-cloud:<sha> for the commit each push lands, so a deploy can pin any of them. The
+  # queue lands up to five PRs in one push, and only its last commit gets an image.
   publish:
     name: Publish image
     needs: check

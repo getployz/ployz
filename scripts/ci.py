@@ -58,9 +58,13 @@ MODEL_INPUTS = (
     "core/crates/ployz-core/src/domain/issuance", "core/crates/ployz-core/src/domain/certificate_policy",
     "core/crates/ployz-core/src/machine_layout", "core/crates/ployz-core/src/host_config", "core/crates/ployz-core/src/config",
     "core/crates/ployz-core/src/authority",
-    # Re-exported at the crate root: plan, admit_plain_mount and shrink_floor.
+    # Re-exported at the crate root: plan, admit_plain_mount, shrink_floor, compare_specs, ServiceVolumeGraph::parse
+    # and the rest that test_model_inputs_cover_what_the_models_call finds.
     "core/crates/ployz-core/src/volume_copy.rs", "core/crates/ployz-core/src/volume_switch.rs",
-    "core/crates/ployz-core/src/volume_size.rs",
+    "core/crates/ployz-core/src/volume_size.rs", "core/crates/ployz-core/src/domain/spec",
+    "core/crates/ployz-core/src/domain/service_graph.rs", "core/crates/ployz-core/src/domain/volume.rs",
+    "core/crates/ployz-core/src/domain/device.rs", "core/crates/ployz-core/src/storage_capacity.rs",
+    "core/crates/ployz-core/src/labels.rs", "core/crates/ployz-core/src/domain/machine.rs",
 )
 
 
@@ -73,9 +77,9 @@ STORE_INPUTS = (
 )
 
 
-def store_postgres(paths, pull_request=False):
+def store_postgres(paths):
     """Whether rust-tests reruns the Store group's tests on Postgres; their result can't change otherwise."""
-    return not pull_request or select_normal(paths) == EVERYTHING or any(
+    return select_normal(paths) == EVERYTHING or any(
         path.startswith(STORE_INPUTS) or path.startswith("core/.cargo/") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
         for path in paths
     )
@@ -220,13 +224,11 @@ def main():
             with open(os.environ["GITHUB_OUTPUT"], "a") as file:
                 file.write(f"jobs={output}\n")
     elif args.command == "select":
-        # The queue runs what a PR runs, on the PR merged with main and the entries ahead of it. Postgres
-        # reruns the Store suites there whatever changed.
-        pull_request = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        # The queue runs what a PR runs, on the PR merged with main and the entries ahead of it.
         # A manual quick run covers every normal check, without release/cluster work.
         if args.base and set(args.base) != {"0"}:
             paths = changed_paths(args.base, args.head)
-            selected, postgres = select(paths), store_postgres(paths, pull_request)
+            selected, postgres = select(paths), store_postgres(paths)
         else:
             selected, postgres = NORMAL, True
         output = json.dumps(sorted(selected))

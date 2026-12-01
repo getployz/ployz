@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -102,6 +103,21 @@ class CiTest(unittest.TestCase):
                 continue  # an item re-exported at the crate root, listed by its file in MODEL_INPUTS
             with self.subTest(call=call):
                 self.assertTrue(module.startswith(ci["MODEL_INPUTS"]) or f"{module}.rs".startswith(ci["MODEL_INPUTS"]), module)
+        # Functions re-exported at ployz-core's root, imported as ployz_core::{.., compare_specs, ..}, and methods
+        # called as ployz_core::Type::method: each one's defining file must select the models.
+        sources = subprocess.check_output(["git", "grep", "-h", "-z", "-e", "", "--", "crates/ployz-verify/src"], cwd=core, text=True)
+        roots = {name for group in re.findall(r"ployz_core::\{([^}]*)\}", sources) for name in re.findall(r"\b[a-z_]+\b", group)}
+        methods = set(re.findall(r"ployz_core::([A-Z]\w+)::([a-z_]+)\(", sources))
+        ployz_core = core / "crates/ployz-core/src"
+        for path in ployz_core.rglob("*.rs"):
+            text, file = path.read_text(), str(path.relative_to(core.parent))
+            defined = {name for name in roots if re.search(rf"\bpub fn {name}\b", text) or path.stem == name}
+            defined |= {f"{kind}::{method}" for kind, method in methods
+                        if re.search(rf"\bimpl(<[^>]*>)? (\w+ for )?{kind}\b", text) and re.search(rf"\bfn {method}\b", text)}
+            for name in defined:
+                with self.subTest(call=name, file=file):
+                    self.assertTrue(file.startswith(ci["MODEL_INPUTS"]), file)
+                    self.assertIn("models", ci["select"]([file]))
         for prefix in ci["MODEL_INPUTS"]:
             with self.subTest(prefix=prefix):
                 self.assertTrue((core.parent / prefix).exists() or (core.parent / f"{prefix}.rs").exists(), prefix)
@@ -110,11 +126,10 @@ class CiTest(unittest.TestCase):
         for paths in [["core/crates/ployz-store/src/lib.rs"], ["core/crates/ployz-core/src/rpc.rs"], ["core/crates/ployz-decide/src/github_build.rs"], ["docs/user/services/domains.md"],
                       ["core/crates/ployz/tests/fixtures/published-manifest.json"], ["core/Cargo.lock"], [".github/workflows/ci.yml"], ["unknown.config"]]:
             with self.subTest(paths=paths):
-                self.assertTrue(ci["store_postgres"](paths, pull_request=True))
+                self.assertTrue(ci["store_postgres"](paths))
         for paths in [["core/crates/ployz/src/main.rs"], ["core/crates/ployzd/src/main.rs"], ["dashboard/src/app.tsx"]]:
             with self.subTest(paths=paths):
-                self.assertFalse(ci["store_postgres"](paths, pull_request=True))
-                self.assertTrue(ci["store_postgres"](paths))
+                self.assertFalse(ci["store_postgres"](paths))
         # STORE_INPUTS names ployz-store's path dependencies by hand; a new one must join it. Its
         # dev-dependency on itself turns on test-support.
         metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=SCRIPT.parent.parent / "core"))
@@ -177,10 +192,11 @@ class CiTest(unittest.TestCase):
             manifest.write_text("[workspace]\nresolver = \"3\"\n")
             git("commit", "--quiet", "-am", "bump")
             env = {key: value for key, value in os.environ.items() if key not in {"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"}}
-            outputs = {
-                event: json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "select", base], cwd=root, env={**env, "GITHUB_EVENT_NAME": event}, text=True))
-                for event in ["pull_request", "merge_group"]
-            }
+            outputs = {}
+            for event in ["pull_request", "merge_group"]:
+                written = root / f"{event}.out"
+                subprocess.check_output([sys.executable, str(SCRIPT), "select", base], cwd=root, env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(written)}, text=True)
+                outputs[event] = written.read_text()
             self.assertEqual(outputs["pull_request"], outputs["merge_group"])
             self.assertNotIn("release-contracts", outputs["merge_group"])
             # Main's run makes the release builds the Cargo change skipped, and a push of unknown before makes every one.
