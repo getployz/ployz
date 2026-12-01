@@ -47,6 +47,25 @@ impl GappedPublishes {
     }
 }
 
+/// The new copies each Service's publish saw every proxy list, through the entry.
+#[derive(Default)]
+pub(super) struct ListedPublishes(
+    std::sync::Mutex<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
+);
+
+impl ListedPublishes {
+    fn record(&self, service: &QualifiedService, copies: &BTreeSet<ContainerId>) {
+        self.0
+            .lock()
+            .expect("listed lock")
+            .insert(service.clone(), copies.clone());
+    }
+
+    pub(super) fn get(&self, service: &QualifiedService) -> Option<BTreeSet<ContainerId>> {
+        self.0.lock().expect("listed lock").get(service).cloned()
+    }
+}
+
 /// The old copies publishes took out of rotation, or that never went In. No proxy
 /// routes them, so they retire once the Deploy's Outcome is out.
 struct Retirement {
@@ -222,6 +241,9 @@ pub(super) async fn publish_group<C: MachineOperations>(
         shared.gapped.record(service, gapped);
     }
     let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
+    if routed && gapped.is_none() {
+        shared.listed.record(service, &ids);
+    }
     // What each old copy's removal asks for its anonymous Volumes: they go only with a
     // copy its Machine made to take its place that this Deploy keeps.
     let mut running_old = BTreeSet::new();

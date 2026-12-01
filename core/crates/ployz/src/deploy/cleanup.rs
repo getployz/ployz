@@ -226,12 +226,41 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     cancellation: &CancellationToken,
     acked: impl FnMut(&MachineId),
 ) -> Result<Waited, RpcError> {
+    wait_listed_until(
+        client,
+        observer,
+        service,
+        copies,
+        gaps,
+        cancellation,
+        acked,
+        Instant::now() + ACK_WAIT,
+    )
+    .await
+}
+
+/// [`wait_listed_beside`] that gives up at `deadline`, for a caller whose next step shares it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "wait_listed_beside plus the deadline its caller shares"
+)]
+pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
+    client: &C,
+    observer: Option<&MachineId>,
+    service: &QualifiedService,
+    copies: &BTreeSet<ContainerId>,
+    gaps: &BTreeSet<MachineId>,
+    cancellation: &CancellationToken,
+    acked: impl FnMut(&MachineId),
+    deadline: Instant,
+) -> Result<Waited, RpcError> {
     wait_routes(
         || client.read_routes(observer, service),
         |routed| copies.is_subset(routed),
         gaps,
         cancellation,
         acked,
+        deadline,
     )
     .await
 }
@@ -250,6 +279,7 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
         &BTreeSet::new(),
         cancellation,
         |_| {},
+        Instant::now() + ACK_WAIT,
     )
     .await
 }
@@ -267,6 +297,7 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
         &BTreeSet::new(),
         cancellation,
         |_| {},
+        Instant::now() + ACK_WAIT,
     )
     .await
 }
@@ -277,11 +308,11 @@ async fn wait_routes<Read>(
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     mut acked: impl FnMut(&MachineId),
+    deadline: Instant,
 ) -> Result<Waited, RpcError>
 where
     Read: Future<Output = Result<RoutesRead, RpcError>>,
 {
-    let deadline = Instant::now() + ACK_WAIT;
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     loop {
@@ -472,6 +503,37 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
         }
     }
     Ok(None)
+}
+
+/// [`send_out`] after the owner was seen to read every proxy listing the new copies. Its
+/// LastIn check also needs each new copy's own In row, which reaches the owner's store
+/// apart from the acks, so a LastIn refusal is asked again every [`ACK_POLL`] until
+/// `deadline`, the owner wait's own.
+pub(crate) async fn send_out_listed<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> Result<Option<ContainerRefusal>, RpcError> {
+    loop {
+        let asked = Instant::now();
+        let refusal = send_out(client, copy, EmptyPolicy::RequireOtherIn).await?;
+        let Some(refusal) = refusal else {
+            return Ok(None);
+        };
+        if refusal.reason != ContainerRefusalReason::LastIn
+            || Instant::now().max(asked + ACK_POLL) >= deadline
+        {
+            return Ok(Some(refusal));
+        }
+        tokio::select! {
+            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+            () = cancellation.cancelled() => return Ok(Some(refusal)),
+        }
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            return Ok(Some(refusal));
+        }
+    }
 }
 
 pub(crate) async fn retire<C: CopyLifecycle>(
