@@ -870,6 +870,7 @@ async fn pull(
     from: &str,
     mut sent: Option<Sent>,
 ) -> Result<(), Failed> {
+    let mut away = crate::progress::Away::begin();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
             crate::progress::moved();
@@ -880,11 +881,14 @@ async fn pull(
                     image = from,
                     "a peer pull received every layer from its source; Docker may still be writing them"
                 );
+                away.arrived();
                 sent.report.sent();
             }
         })
-        .await
-        .map_err(Failed::Unpulled)?;
+        .await;
+    drop(away);
+    crate::progress::moved();
+    let output = output.map_err(Failed::Unpulled)?;
     match output.status.code() {
         _ if output.status.success() => Ok(()),
         Some(_) => Err(Failed::Unpulled(failure(&output))),
@@ -905,7 +909,7 @@ async fn pull_and_tag(
     let sent = staging.sent.take();
     let (docker, from) = (&pulls.cli, staging.name.as_str());
     let verified = async {
-        crate::progress::remote(pull(docker, platform, from, sent)).await?;
+        pull(docker, platform, from, sent).await?;
         if let Some(digest) = ployz_core::ImageRef::new(image).digest
             && descriptor_digest(docker, from).await?.as_deref() != Some(digest)
         {

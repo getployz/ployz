@@ -47,9 +47,9 @@ CLI. It is not a precedent.
 
 **The 0.4 progress exception.** A 0.4 client asks for progress on a long call,
 such as a create, a pull or a Volume preparation, and gives up once the Machine
-reports none for 10 seconds. A Machine from before 0.4 reports none, so the call
-fails if that Machine takes more than 10 seconds to answer it. Upgrade the
-Machines with the CLI. It is not a precedent.
+reports none for 10 seconds. A Machine whose build has no progress support
+reports none, so the call fails if that Machine takes more than 10 seconds to
+answer it. Upgrade the Machines with the CLI. It is not a precedent.
 
 **The 0.4 sealing floor.** 0.4 drops the mixed-version handling Sealed values
 needed while 0.3.0 to 0.3.4 Machines ran beside newer ones: the CLI's capability

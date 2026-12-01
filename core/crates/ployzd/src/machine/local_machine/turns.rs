@@ -18,7 +18,8 @@
 //! Admitted work is detached from its RPC: a caller that stops waiting does not abandon
 //! it halfway, and the task holds its claims until the work ends. Work run through
 //! [`LocalMachine::finish_shared_with_caller`] is the one exception: it learns when its
-//! caller stops waiting, and a peer image transfer not yet tagging then stops. The sweep
+//! caller stops waiting, and a registry pull, or a peer image transfer not yet tagging,
+//! then stops. The sweep
 //! of its staging names runs off the gate.
 //!
 //! Each piece of admitted work checks the caller's access once its claims are taken,

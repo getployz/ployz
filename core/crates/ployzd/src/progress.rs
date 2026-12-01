@@ -165,21 +165,33 @@ pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
     output
 }
 
-pub(crate) async fn remote<T>(step: impl Future<Output = T>) -> T {
-    struct Away(Option<Work>);
-    impl Drop for Away {
-        fn drop(&mut self) {
-            if let Some(work) = &self.0 {
-                work.state
-                    .send_modify(|state| state.remote = state.remote.saturating_sub(1));
-            }
+pub(crate) struct Away(Option<Work>);
+
+impl Away {
+    pub(crate) fn begin() -> Self {
+        let work = current();
+        if let Some(work) = &work {
+            work.state.send_modify(|state| state.remote += 1);
+        }
+        Self(work)
+    }
+
+    pub(crate) fn arrived(&mut self) {
+        if let Some(work) = self.0.take() {
+            work.state
+                .send_modify(|state| state.remote = state.remote.saturating_sub(1));
         }
     }
-    let work = current();
-    if let Some(work) = &work {
-        work.state.send_modify(|state| state.remote += 1);
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        self.arrived();
     }
-    let away = Away(work);
+}
+
+pub(crate) async fn remote<T>(step: impl Future<Output = T>) -> T {
+    let away = Away::begin();
     let output = step.await;
     drop(away);
     moved();

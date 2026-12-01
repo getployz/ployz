@@ -1358,7 +1358,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
-        LocalMachineError::DeclaredDoorsUnread(_) => {
+        LocalMachineError::DeclaredDoorsUnread(_) | LocalMachineError::CallerLeft => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
         }
         LocalMachineError::MissingAssignment

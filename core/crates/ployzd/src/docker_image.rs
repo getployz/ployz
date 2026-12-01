@@ -234,7 +234,12 @@ async fn pull_image(
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
     let image = pulled_name(image);
-    let mut layers = PulledLayers::default();
+    let mut layers = PulledLayers {
+        announced: std::collections::BTreeSet::new(),
+        downloaded: std::collections::BTreeSet::new(),
+        done: std::collections::BTreeSet::new(),
+        away: crate::progress::Away::begin(),
+    };
     let pull = docker
         .create_image(
             Some(
@@ -253,13 +258,16 @@ async fn pull_image(
             layers.saw(&event);
             std::future::ready(Ok(()))
         });
-    crate::progress::remote(crate::trace::docker("pull", pull)).await
+    let pulled = crate::trace::docker("pull", pull).await;
+    crate::progress::moved();
+    pulled
 }
 
-#[derive(Default)]
 struct PulledLayers {
     announced: std::collections::BTreeSet<String>,
+    downloaded: std::collections::BTreeSet<String>,
     done: std::collections::BTreeSet<String>,
+    away: crate::progress::Away,
 }
 
 impl PulledLayers {
@@ -269,8 +277,20 @@ impl PulledLayers {
                 "Pulling fs layer" | "Waiting" => {
                     self.announced.insert(id.clone());
                 }
-                "Pull complete" | "Already exists" => {
+                "Download complete" => {
                     self.announced.insert(id.clone());
+                    self.downloaded.insert(id.clone());
+                    self.arrived_if_all_downloaded();
+                }
+                "Pull complete" => {
+                    self.announced.insert(id.clone());
+                    self.downloaded.insert(id.clone());
+                    self.done.insert(id.clone());
+                    self.arrived_if_all_downloaded();
+                }
+                "Already exists" => {
+                    self.announced.insert(id.clone());
+                    self.downloaded.insert(id.clone());
                     self.done.insert(id.clone());
                 }
                 _ => {}
@@ -283,6 +303,12 @@ impl PulledLayers {
             layers_done: count(&self.done),
             layers: count(&self.announced),
         });
+    }
+
+    fn arrived_if_all_downloaded(&mut self) {
+        if self.downloaded.is_superset(&self.announced) {
+            self.away.arrived();
+        }
     }
 }
 

@@ -210,6 +210,32 @@ async fn a_wait_on_another_machine_is_not_this_machines_progress() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pull_whose_layers_arrived_moves_while_docker_and_the_disk_answer() {
+    let remote_for = WINDOW * 3;
+    let work = busy(async move {
+        let mut away = Away::begin();
+        tokio::time::sleep(remote_for).await;
+        away.arrived();
+        std::future::pending::<()>().await;
+    })
+    .map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), probe(true, true), true, work).into_inner();
+    let span = WINDOW * 6;
+    let frames = frames_during(&mut stream, span).await;
+    let (before, after): (Vec<_>, Vec<_>) =
+        frames.iter().cloned().partition(|(at, _)| *at < remote_for);
+    assert!(before.is_empty(), "{frames:?}");
+    let local: Vec<_> = after
+        .into_iter()
+        .map(|(at, work)| (at - remote_for, work))
+        .collect();
+    assert!(
+        longest_silence(&local, span - remote_for) < WINDOW,
+        "{frames:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_dropped_wait_or_busy_step_does_not_pulse_the_machine() {
     let pulse = Pulse::default();
     let pulses = pulse.0.subscribe();
