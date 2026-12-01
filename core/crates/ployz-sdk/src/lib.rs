@@ -191,12 +191,6 @@ pub struct Client {
     inner: sdk::Session,
 }
 
-/// Native Watch stream. The package façade exposes this as `runtime.watch()`.
-#[napi]
-pub struct WatchStream {
-    inner: sdk::Watch,
-}
-
 /// Native runtime changes stream. The package façade exposes this as `runtime.changes()`.
 #[napi]
 pub struct RuntimeChangesStream {
@@ -499,18 +493,6 @@ impl Client {
                     .map_err(rpc_to_napi)?,
             })
         })
-    }
-
-    /// Open a Runtime Watch stream of complete frames.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] JSON payload when Watch is not
-    /// advertised, the session is closed, or the stream cannot be opened.
-    #[napi]
-    pub async fn watch(&self) -> Result<WatchStream> {
-        let inner = self.inner.watch().await.map_err(rpc_to_napi)?;
-        Ok(WatchStream { inner })
     }
 
     /// Open `ployz.runtime.changes.v1`: a snapshot, the rows, ready, then row ops. Fold
@@ -1062,7 +1044,7 @@ impl Client {
         to_json(&teardown)
     }
 
-    /// Drop the Client and transport session. Aborts in-flight Watch and Deploy.
+    /// Drop the Client and transport session. Aborts in-flight runtime changes and Deploys.
     #[napi]
     pub async fn close(&self) {
         self.inner.close().await;
@@ -1166,30 +1148,6 @@ impl RunningDeployHandle {
     pub async fn finished(&self) -> Result<serde_json::Value> {
         let outcome = self.inner.finished().await.map_err(rpc_to_napi)?;
         to_json(&outcome)
-    }
-}
-
-#[napi]
-impl WatchStream {
-    /// Next complete `RuntimeWatchView`, or `null` when this stream was cancelled.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] JSON payload when the daemon, store, or
-    /// RPC fails, including when the stream ends without cancellation.
-    #[napi(ts_return_type = "Promise<RuntimeWatchView | null>")]
-    pub async fn next(&self) -> Result<Option<serde_json::Value>> {
-        match self.inner.next().await {
-            Ok(Some(frame)) => to_json(&sdk::RuntimeWatchView::from(frame)).map(Some),
-            Ok(None) => Ok(None),
-            Err(error) => Err(rpc_to_napi(error)),
-        }
-    }
-
-    /// End this Watch stream. The Client stays usable.
-    #[napi]
-    pub fn cancel(&self) {
-        self.inner.cancel();
     }
 }
 

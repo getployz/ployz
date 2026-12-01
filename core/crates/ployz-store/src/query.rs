@@ -22,8 +22,8 @@ pub use crate::sealing_targets::{
     SealingService, SealingTargetsQuery, SealingTargetsView, SyncSealingTarget,
 };
 pub use crate::service::query::{
-    ServiceListing, ServiceQuery, ServiceReference, ServiceView, ServicesQuery, ServicesView,
-    SourceKind,
+    Rollout, RolloutEffect, RolloutStage, ServiceListing, ServiceQuery, ServiceReference,
+    ServiceView, ServicesQuery, ServicesView, SourceKind,
 };
 pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
 pub use crate::volume::query::{

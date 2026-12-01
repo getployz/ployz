@@ -355,7 +355,7 @@ How visitors and services reach each other: generated and custom domains, their 
 
 ### NET-40 Rename the Cluster through Ployz Cloud
 - **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/settings?section=network`, **Cluster name** → **Edit** → **Save** (owner or admin); also `ployz cluster name acme2` signed in, then `--approval <DIGEST>`
+- **Reach:** `/cloud/ada/~/settings?section=network`, **Cluster name** → **Edit** → **Save** (owner or admin); also `ployz cluster name acme2` signed in (answer y, or `--yes`)
 - **Proof:** the row reads **Pending** until a Server is online, then the new name; the CLI prints the addresses the Servers answer now and asks yes or no before renaming; an agent's rename is refused
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1

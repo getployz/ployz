@@ -1,10 +1,11 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigTrusted } from "@ployz/sdk";
+import type { ConfigCommand, ConfigTrusted } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
 import { approvalAsks } from "#/modules/config-store/store-asks";
-import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
+import { approvalOf, gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
 import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { callStore } from "#/modules/config-store/config-store.server";
+import { asRecord } from "#/lib/json";
 import { refusal } from "#/lib/refusal";
 import { cliRefusalResponse } from "#/server/public-error";
 import { protector, protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
@@ -14,7 +15,7 @@ import { receiveUpload } from "#/modules/config-store/upload.server";
 import { proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { decide, denied, OWNER_OR_ADMIN } from "#/modules/policy/decide";
+import { decide, denied, kindOf, OWNER_OR_ADMIN, storeChange } from "#/modules/policy/decide";
 import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { readClusterSealingToSeal } from "#/modules/sealing/cluster-sealing.server";
 import { readCappedBody } from "#/server/capped-body";
@@ -69,7 +70,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   // Without a server, the CLI hears so before the Store reads anything.
   const sealing = operation === "sealing" ? yield* readClusterSealingToSeal(caller.organization.id) : undefined;
   if (sealing !== undefined && sealing.state !== "ready") return Response.json(sealing, { headers: { "cache-control": "no-store" } });
-  // A `ployz` user says yes in their own terminal, so a digest an older one carries counts for nothing here.
   const byAgent = caller.via === "agent";
   const decision = call.operation === "write" ? yield* changeDecision(caller.organization.id, caller, call.command, { approver: yield* hasApprover(caller.organization.id) }) : null;
   const ruled = ruleRefusal(decision);
@@ -85,6 +85,12 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
       return cliRefusalResponse(refusal("conflict", "An Organization rule asks a person before this deploy, and Ployz couldn't hold it for one. Nothing deployed.", { rule: decision.rule }));
     }
   }
+  const change = call.operation === "write" ? storeChange(call.command) : null;
+  // A yes to deleting Volume data is a person's own: a token's carried one is refused before the Store weighs it.
+  if (call.operation === "write" && change !== null && carriesConsent(call.command)) {
+    const refused = denied(decide(caller, change, { destroys: true }));
+    if (refused !== null) return cliRefusalResponse(refusal("forbidden", refused));
+  }
   // Unprotecting an Environment from `ployz` or `ployz mcp` waits for a person's yes.
   const unprotect = call.operation === "write"
     ? yield* unprotectAsked(caller.organization.id, call.command).pipe(
@@ -95,7 +101,7 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (unprotect?.asked) {
     const refused = protectorOnly(caller, unprotect.place.environmentId);
     if (refused !== null) return cliRefusalResponse(refused);
-    const gated = yield* gateOperation(caller, null, unprotect.asked, { environment: unprotect.place.environmentId });
+    const gated = yield* gateOperation(caller, approvalOf(request), unprotect.asked, { environment: unprotect.place.environmentId });
     if (!gated.ok && gated.asksPerson !== undefined) return cliRefusalResponse(yield* proposeUnprotect(caller, unprotect.asked, unprotect.command, unprotect.place));
     if (!gated.ok) return cliRefusalResponse(gated.refusal);
   }
@@ -118,6 +124,16 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     const answer = sealing === undefined ? result.value : { state: "ready", publicKey: sealing.publicKey, targets: result.value };
     return Response.json(answer, { headers: { "cache-control": "no-store" } });
   }
-  return cliRefusalResponse(result.refusal);
+  // The Store's ask to delete Volume data is answered at a person's own `ployz`, as Cloud's own asks are.
+  const yours = result.refusal.code === "confirmation_required" && caller.via === "cli" && kindOf(caller) === "full";
+  return cliRefusalResponse(yours ? { ...result.refusal, details: { ...asRecord(result.refusal.details), who: "you" } } : result.refusal);
 });
+
+/** Whether a write carries someone's yes to deleting Volume data: the Volumes it accepts losing, or every copy of. */
+const carriesConsent = (command: ConfigCommand) =>
+  Object.entries(command).some(([key, given]) => {
+    if (key !== "accept_volume_loss" && key !== "every_copy") return false;
+    if (Array.isArray(given)) return given.length > 0;
+    return Object.values(asRecord(given) ?? {}).some((names) => Array.isArray(names) && names.length > 0);
+  });
 

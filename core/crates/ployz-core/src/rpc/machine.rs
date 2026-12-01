@@ -263,9 +263,6 @@ pub struct ListMachinesRequest {
     pub enrollment: ListedEnrollment,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RuntimeWatchRequest {}
-
 /// An operator's endpoint for reaching `peer` from the Machine that takes the request.
 ///
 /// It sets only that Machine's own Selected Endpoint; `peer`'s record is unchanged.

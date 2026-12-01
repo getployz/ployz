@@ -1,5 +1,5 @@
 import { PERMISSIONS, type Permission, reads } from "#/modules/organization/permissions";
-import { decide, type Decision, type Lands, type OrganizationRule, type StoreChange, type Who } from "#/modules/policy/decide";
+import { type Answerer, decide, type Decision, type Lands, type OrganizationRule, type StoreChange, type Who } from "#/modules/policy/decide";
 
 /**
  * The Config Store changes `ployz permissions` answers for. A Cloud operation is left out: whether it asks depends on
@@ -36,7 +36,7 @@ export type Where = {
 
 type Outcome = {
   readonly effect: Decision["effect"];
-  readonly answers: "person" | "protector" | null;
+  readonly answers: Answerer | null;
   readonly reason: string | null;
   readonly rule: Decision["rule"];
 };

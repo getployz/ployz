@@ -8,7 +8,7 @@ mod routing;
 use std::{convert::Infallible, sync::Arc, task::Context};
 
 use ployz_core::{
-    MachineId, MachineRpcServer, ManagementScope, RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, RoutingRequest,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, RoutingRequest,
     Rpc, op,
 };
 use tonic::{
@@ -175,8 +175,8 @@ fn routes(service: local::MachineService) -> Routes {
     Routes::new(
         MachineRpcServer::new(service)
             .send_compressed(CompressionEncoding::Gzip)
-            .max_decoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT)
-            .max_encoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT),
+            .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
+            .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT),
     )
 }
 

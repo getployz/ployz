@@ -148,6 +148,7 @@ impl Effect {
 enum Answerer {
     Person,
     Protector,
+    You,
 }
 
 /// What an action gets, when it destroys nothing.
@@ -218,6 +219,7 @@ fn effect(rule: &Effective) -> Cell {
 fn said(action: &str, outcome: &Outcome, when: &str) -> String {
     let asks = match outcome.answers {
         Some(Answerer::Protector) => " someone who can protect the Environment",
+        Some(Answerer::You) => " you",
         Some(Answerer::Person) | None => " a person",
     };
     let effect = match outcome.effect {

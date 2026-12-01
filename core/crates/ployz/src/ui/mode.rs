@@ -37,15 +37,10 @@ impl Surroundings {
 }
 
 /// Whether nobody is there to answer: the agent login or a coding agent drives this
-/// process, or `PLOYZ_NO_PROMPT` is set. Nothing then prompts, and nothing waits for a person.
+/// process. Nothing then prompts, and nothing waits for a person.
 #[must_use]
 pub(crate) fn unattended() -> bool {
-    crate::agent_login::acting() || crate::agent_call::agent_name().is_some() || no_prompt()
-}
-
-/// Whether `PLOYZ_NO_PROMPT` is set to anything but `0`.
-pub(super) fn no_prompt() -> bool {
-    std::env::var_os("PLOYZ_NO_PROMPT").is_some_and(|value| !value.is_empty() && value != "0")
+    crate::agent_login::acting() || crate::agent_call::agent_name().is_some()
 }
 
 impl Mode {

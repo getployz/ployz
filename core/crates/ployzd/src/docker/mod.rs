@@ -3432,7 +3432,7 @@ async fn a_container_bollard_cannot_decode_is_still_started_and_stopped() {
 mod sealed_output_tests {
     use ployz_core::{
         ContainerDetails, EnvValue, LastHealthCheck, LogBody, LogEntry, LogsOptions, Machine,
-        RuntimeWatchFrame, SealedScope, encode_runtime_watch_frame,
+        OpaquePayload, Row, RowOp, RuntimeChange, SealedScope,
     };
 
     use super::test_support::{FakeDocker, container_request, fake_runtime_with, machine};
@@ -3707,15 +3707,9 @@ mod sealed_output_tests {
         )
         .await;
         let published = observe::redacted_container(&details.container);
-        let frame = encode_runtime_watch_frame(&RuntimeWatchFrame {
-            machines: Vec::new(),
-            containers: vec![published.clone()],
-            volumes: Vec::new(),
-            certificates: Vec::new(),
-            incomplete_ids: Default::default(),
-            unanswered: Vec::new(),
-            answered: None,
-            observed_at: chrono::Utc::now().to_rfc3339(),
+        let frame = OpaquePayload::from_json(&RuntimeChange::Rows {
+            ops: vec![RowOp::Put(Row::Container(published.clone()))],
+            at: chrono::Utc::now().to_rfc3339(),
         })
         .unwrap();
 

@@ -65,7 +65,7 @@ const clusterDomainOf = Effect.fn("ConfigStore.clusterDomainOf")(function* (orga
 });
 
 /**
- * What one Runtime Watch frame says of the domains: the Cluster's certificates and those it couldn't read, how many
+ * What one read of the runtime rows says of the domains: the Cluster's certificates and those it couldn't read, how many
  * Servers take ingress when it could read every Machine and their public addresses, and the hostnames its Services publish.
  */
 export function observedOf(frame: RuntimeView) {
@@ -79,7 +79,7 @@ export function observedOf(frame: RuntimeView) {
   };
 }
 
-/** What one Runtime Watch frame gave the domains, with the Machine ids that tell Cloud a fetch reached this Cluster. */
+/** What one read of the runtime rows gave the domains, with the Machine ids that tell Cloud a fetch reached this Cluster. */
 export type Observed = { readonly seen: ReturnType<typeof observedOf>; readonly machineIds: ReadonlySet<string> };
 
 /** The Cluster's {@link observedOf}; nothing when no Cluster answers, so the Store reads its certificates as unobserved. */

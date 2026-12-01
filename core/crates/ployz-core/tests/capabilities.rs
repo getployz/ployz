@@ -35,7 +35,6 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.machine.update.v1",
     "ployz.machine.upgrade.request.v1",
     "ployz.rpc.describe-contract.v1",
-    "ployz.runtime.watch.v1",
     "ployz.serving.routes.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",

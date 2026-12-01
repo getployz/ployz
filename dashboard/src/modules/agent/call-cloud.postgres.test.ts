@@ -36,6 +36,18 @@ import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { approveSigned } from "#/test/passkey-approval";
 
+/**
+ * `send` from a person's own `ployz`: when Cloud asks them, they say yes, and it goes again with the digest Cloud named.
+ */
+const YourAsk = Schema.Struct({
+  refusal: Schema.Struct({ code: Schema.Literal("approval_required"), details: Schema.Struct({ who: Schema.Literal("you"), approval: Schema.String }) }),
+});
+const saidYes = <A, E, R>(send: (approved: string | null) => Effect.Effect<A, E, R>) => Effect.gen(function* () {
+  const first = yield* send(null);
+  const asked = Schema.decodeUnknownOption(YourAsk)(first);
+  return asked._tag === "Some" ? yield* send(asked.value.refusal.details.approval) : first;
+});
+
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c101";
 const DRAIN = "00000000-0000-4000-8000-00000000c102";
 const OTHER_DRAIN = "00000000-0000-4000-8000-00000000c103";
@@ -357,8 +369,8 @@ describe("callCloud", () => {
         yield* drizzle.update(organizationMachine).set({ machineName: "old" as MachineName });
         const caller: Caller = { ...member, userId, via: "cli" };
 
-        const started = yield* callCloud(caller, { act: { attempt: "c".repeat(32), digest: "d".repeat(64), action } })
-          .pipe(runtime(framed("new"), []), Effect.provide(services));
+        const started = yield* saidYes((approved) => callCloud(caller, { act: { attempt: "c".repeat(32), digest: "d".repeat(64), action } }, approved)
+          .pipe(runtime(framed("new"), []), Effect.provide(services)));
         const polled = yield* callCloud(caller, { ask: { query: "operations", subject: { kind: "server", machine: MACHINE }, attempt: null, limit: 5 } })
           .pipe(runtime(framed("new"), []), Effect.provide(services));
 
@@ -789,7 +801,7 @@ describe("callCloud", () => {
 
   // Catches an agent turning web traffic off on the last Server that takes it with no person, or a person's own
   // `ployz server set` made to wait on a yes their terminal already gave.
-  it.live("turns web traffic off on the last Server that takes it at once for a person, and makes an agent's a proposal", () =>
+  it.live("turns web traffic off on the last Server once a person says yes, and makes an agent's a proposal", () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
@@ -821,7 +833,7 @@ describe("callCloud", () => {
       ]);
       expect(send).not.toHaveBeenCalled();
 
-      const ran = yield* callCloud(caller, { act: act("c") }).pipe(runtime(observing(false), []), Effect.provide(services));
+      const ran = yield* saidYes((approved) => callCloud(caller, { act: act("c") }, approved).pipe(runtime(observing(false), []), Effect.provide(services)));
       expect(ran).toEqual({ ok: true, value: expect.objectContaining({ run: "set web-2", state: "accepted" }) });
       expect(send).toHaveBeenCalledTimes(1);
     }));

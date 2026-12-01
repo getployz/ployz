@@ -87,7 +87,7 @@ mod departure;
 mod enroll;
 mod membership;
 mod order;
-pub(crate) use membership::RuntimeWatchTelemetry;
+pub(crate) use membership::RuntimeTelemetry;
 use membership::machine_rtts;
 pub(crate) use order::Claims;
 mod consumption;

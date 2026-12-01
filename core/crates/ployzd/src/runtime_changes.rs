@@ -17,8 +17,9 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt};
 use ployz_core::{
-    Heard, Machine, MachineId, MachineRow, ManagementAddress, OpaquePayload, Row, RowKind, RowOp,
-    RuntimeChange, RuntimeOutbox, RuntimeRows,
+    Heard, Machine, MachineId, MachineObservation, MachineRow, ManagementAddress,
+    MembershipObservation, OpaquePayload, Row, RowKind, RowOp, RuntimeChange, RuntimeOutbox,
+    RuntimeRows,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -30,9 +31,8 @@ use crate::{
         Error, MachineView, MachinesSnapshot, ReplicatedObservations, ReplicatedStore, RowTable,
         TableChange, TableRows,
     },
-    machine::{LocalMachine, RuntimeWatchTelemetry},
-    network::PathBook,
-    runtime_watch_probe,
+    machine::{LocalMachine, RuntimeTelemetry},
+    runtime_probe,
 };
 
 /// How often the producer samples membership from the local admin socket.
@@ -67,7 +67,6 @@ impl RuntimeChanges {
         store: ReplicatedStore,
         machines: Option<MachineView>,
         local: LocalMachine,
-        paths: PathBook,
         entry: MachineId,
     ) -> Result<RuntimeChangesStream, Error> {
         self.subscribe_with(async || {
@@ -75,9 +74,7 @@ impl RuntimeChanges {
             let machines = machines
                 .unwrap_or_else(|| MachineView::start(store.clone(), stop.child_token()))
                 .watch();
-            let dialer = Arc::new(runtime_watch_probe::Dialer::new(
-                ployz_core::MACHINE_API_PORT,
-            ));
+            let dialer = Arc::new(runtime_probe::Dialer::new(ployz_core::MACHINE_API_PORT));
             Producer::start(
                 Sources {
                     entry,
@@ -85,11 +82,11 @@ impl RuntimeChanges {
                     machines,
                     sample: move || {
                         let local = local.clone();
-                        let paths = paths.clone();
-                        async move { local.runtime_watch_telemetry(&paths).await }
+                        async move { local.runtime_telemetry().await }
                     },
                     ticks: telemetry_ticks(),
-                    probe_interval: runtime_watch_probe::PROBE_INTERVAL,
+                    probe_interval: runtime_probe::PROBE_INTERVAL,
+                    reopen_patience: REOPEN_PATIENCE,
                     answers: move |address| {
                         let dialer = dialer.clone();
                         async move { dialer.answers(address).await }
@@ -144,6 +141,8 @@ pub(crate) struct Sources<S, T, P> {
     /// When to sample again.
     pub(crate) ticks: T,
     pub(crate) probe_interval: Duration,
+    /// How long a table keeps trying to reopen before every stream ends Unavailable.
+    pub(crate) reopen_patience: Duration,
     /// Whether the daemon at an address answers a probe.
     pub(crate) answers: P,
 }
@@ -227,7 +226,7 @@ impl Producer {
     ) -> Result<Arc<Self>, Error>
     where
         S: Fn() -> SFut + Send + 'static,
-        SFut: Future<Output = Option<RuntimeWatchTelemetry>> + Send + 'static,
+        SFut: Future<Output = Option<RuntimeTelemetry>> + Send + 'static,
         T: Stream<Item = ()> + Send + 'static,
         P: Fn(ManagementAddress) -> PFut + Send + 'static,
         PFut: Future<Output = bool> + Send + 'static,
@@ -262,10 +261,11 @@ impl Producer {
 
 /// Follow one table, reopening its subscription in place when it fails or ends. The
 /// reopened subscription's snapshot is the re-snapshot that sweeps the table. A table
-/// that cannot reopen within [`REOPEN_PATIENCE`] sends its error and stops.
+/// that cannot reopen within `patience` sends its error and stops.
 async fn follow_table(
     store: ReplicatedStore,
     mut rows: TableRows,
+    patience: Duration,
     changes: mpsc::Sender<Result<(RowKind, TableChange), Error>>,
 ) {
     let table = rows.table();
@@ -282,7 +282,7 @@ async fn follow_table(
                     error = %ployz_core::error_chain::inline(&error),
                     "runtime rows subscription dropped; reopening"
                 );
-                let deadline = tokio::time::Instant::now() + REOPEN_PATIENCE;
+                let deadline = tokio::time::Instant::now() + patience;
                 rows = loop {
                     tokio::time::sleep(REOPEN_RETRY).await;
                     match store.subscribe_rows(table).await {
@@ -312,7 +312,7 @@ async fn produce<S, SFut, T, P, PFut>(
     phase: watch::Sender<Phase>,
 ) where
     S: Fn() -> SFut + Send + 'static,
-    SFut: Future<Output = Option<RuntimeWatchTelemetry>> + Send + 'static,
+    SFut: Future<Output = Option<RuntimeTelemetry>> + Send + 'static,
     T: Stream<Item = ()> + Send + 'static,
     P: Fn(ManagementAddress) -> PFut + Send + 'static,
     PFut: Future<Output = bool> + Send + 'static,
@@ -324,17 +324,23 @@ async fn produce<S, SFut, T, P, PFut>(
         sample,
         ticks,
         probe_interval,
+        reopen_patience,
         answers,
     } = sources;
     let (changes_tx, mut changes) = mpsc::channel(64);
     let mut followers = tokio::task::JoinSet::new();
     for rows in tables {
-        followers.spawn(follow_table(store.clone(), rows, changes_tx.clone()));
+        followers.spawn(follow_table(
+            store.clone(),
+            rows,
+            reopen_patience,
+            changes_tx.clone(),
+        ));
     }
     drop(changes_tx);
     let (peers_tx, peers) = watch::channel(Vec::new());
-    let (heard_tx, mut heard) = watch::channel(runtime_watch_probe::Heard::default());
-    let prober = runtime_watch_probe::probe_peers(peers, heard_tx, probe_interval, answers);
+    let (heard_tx, mut heard) = watch::channel(runtime_probe::Heard::default());
+    let prober = runtime_probe::probe_peers(peers, heard_tx, probe_interval, answers);
     let mut prober = std::pin::pin!(prober);
     let mut ticks = std::pin::pin!(ticks);
     let mut telemetry = sample().await;
@@ -461,13 +467,13 @@ fn table_ops(view: &ployz_core::RuntimeView, kind: RowKind, change: TableChange)
 fn machine_rows(
     snapshot: &ReplicatedObservations<Machine, MachineId>,
     entry: &MachineId,
-    telemetry: Option<&RuntimeWatchTelemetry>,
-    heard: &runtime_watch_probe::Heard,
+    telemetry: Option<&RuntimeTelemetry>,
+    heard: &runtime_probe::Heard,
 ) -> (Vec<RowOp>, Vec<(MachineId, ManagementAddress)>) {
     let machines = snapshot.observations.clone();
     let observed = match telemetry {
         Some(telemetry) => telemetry.overlay(machines, entry),
-        None => crate::runtime_watch::unavailable_machine_observations(machines, entry),
+        None => unavailable_machine_observations(machines, entry),
     };
     let mut ops = Vec::with_capacity(observed.len() + snapshot.incomplete_ids.len());
     let mut probed = Vec::new();
@@ -500,6 +506,24 @@ fn machine_rows(
         key: id.to_string(),
     }));
     (ops, probed)
+}
+
+/// The Machines with no admin sample: the entry is Up and every other Machine Unknown.
+fn unavailable_machine_observations(
+    machines: Vec<Machine>,
+    entry: &MachineId,
+) -> Vec<MachineObservation> {
+    machines
+        .into_iter()
+        .map(|machine| {
+            let membership = if &machine.id == entry {
+                MembershipObservation::Up
+            } else {
+                MembershipObservation::Unknown
+            };
+            MachineObservation::new(machine, membership)
+        })
+        .collect()
 }
 
 /// One stream on `producer`: its snapshot, then its outbox as fast as the client takes it.
@@ -644,6 +668,7 @@ pub(crate) async fn open_fixed(
             sample: || async { None },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
+            reopen_patience: REOPEN_PATIENCE,
             answers: |_| async { true },
         },
         CancellationToken::new(),

@@ -2628,8 +2628,6 @@ mod tests {
                 "--no-prune",
                 "--why",
                 "ship",
-                "--approval",
-                "a1",
                 "--env",
                 "production"
             ]),

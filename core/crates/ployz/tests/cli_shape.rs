@@ -2291,7 +2291,7 @@ fn volume_set_waits_only_for_a_size() {
 
 #[test]
 fn server_rm_empty_name_uses_server_wording() {
-    let (code, json, _) = run_json(&["server", "rm", "", "--confirm", "", "--json"]);
+    let (code, json, _) = run_json(&["server", "rm", "", "--yes", "--json"]);
     assert_eq!(code, Some(2), "{json}");
     assert_eq!(
         json.pointer("/error/code"),

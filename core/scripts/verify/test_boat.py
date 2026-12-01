@@ -289,11 +289,11 @@ class Registry(unittest.TestCase):
             def provider(name):
                 if name == "boat":
                     raise failure
-                return unittest.mock.Mock(runs=lambda: [dict(id="incus-run")])
+                return unittest.mock.Mock(runs=lambda: [dict(id=f"{name}-run")])
             with unittest.mock.patch.object(cluster.importlib, "import_module", side_effect=provider), \
                  unittest.mock.patch.object(cluster.shutil, "which", return_value="/usr/bin/incus"), \
                  contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(cluster.host_runs(), [dict(id="incus-run", provider="incus")])
+                self.assertEqual(cluster.host_runs(), [dict(id="incus-run", provider="incus"), dict(id="aws-run", provider="aws")])
 
     def test_prepare_spares_a_bake_a_live_run_uses_and_forgets_the_pruned_ones_fingerprint(self):
         bakes = [f"{boat.BAKED}{day}" + "0" * 8 for day in ["10", "11", "12", "13"]]

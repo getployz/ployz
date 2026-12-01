@@ -248,14 +248,21 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
                 Method::POST,
                 "servers/x/forget",
                 &body,
-                Some("key1"),
+                crate::cloud::http::Carried::key("key1"),
             )
             .await;
             format!("{} | revision {revision:?}", shown(result))
         }
-        Entry::StartRun => {
-            shown(start_run(credential, Method::DELETE, "servers/x", &body, None).await)
-        }
+        Entry::StartRun => shown(
+            start_run(
+                credential,
+                Method::DELETE,
+                "servers/x",
+                &body,
+                Default::default(),
+            )
+            .await,
+        ),
         Entry::FollowRun => shown(
             follow_run::<Settled<serde_json::Value>>(
                 credential,
@@ -284,8 +291,8 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
                 .map(|made| (made.id, made.secret, made.scope)),
         ),
         Entry::CheckForget => shown(check_forget_servers(credential).await),
-        Entry::ForgetServers => shown(forget_servers(credential, "acme").await),
-        Entry::RemoveOrganization => shown(remove_organization(credential, "o1").await),
+        Entry::ForgetServers => shown(forget_servers(credential, "acme", None).await),
+        Entry::RemoveOrganization => shown(remove_organization(credential, "o1", None).await),
     }
 }
 

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { Inngest } from "inngest";
 import type { JsonValue } from "@ployz/sdk";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
 import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.server";
 import { applyClusterName, foundClusterName, listUnappliedClusterNames, renameCluster } from "#/modules/cluster-name/cluster-name.server";
@@ -71,7 +72,7 @@ const founded = () => harness.pool.query(
   [ORG, JSON.stringify({ v: 1 }), "1".repeat(32)],
 );
 
-it("renames from the dashboard and ployz at once, and presents an agent's rename for a person", async () => {
+it("renames from the dashboard at once and from ployz once its person says yes, and presents an agent's rename for a person", async () => {
   expect(await as("dashboard", { name: "acme" })).toMatchObject({ ok: true, output: { name: "acme" } });
   expect(await row()).toMatchObject({ name: "acme", appliedName: null, refusal: null });
 
@@ -85,7 +86,11 @@ it("renames from the dashboard and ployz at once, and presents an agent's rename
     environmentId: null,
     steps: [{ verb: "call", call: { command: "cluster_rename", input: { name: "beta" } }, title: "Rename the Cluster to beta" }],
   }]);
-  expect(await as("cli", { name: "gamma" })).toMatchObject({ ok: true, output: { name: "gamma" } });
+  // A person's own `ployz` asks them, then sends it again with the digest Cloud named.
+  const asked = await as("cli", { name: "gamma" });
+  const approval = asked.ok ? expect.fail("renamed without a yes") : asRecord(asked.refusal.details)?.["approval"];
+  expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you" } } });
+  expect(await as("cli", { name: "gamma" }, undefined, String(approval))).toMatchObject({ ok: true, output: { name: "gamma" } });
   expect((await row())?.name).toBe("gamma");
 });
 

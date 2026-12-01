@@ -112,7 +112,7 @@ class Commands:
         return result
 
 
-PROVIDERS = ["incus", "boat"]
+PROVIDERS = ["incus", "boat", "aws"]
 
 
 def provider(run, commands):
@@ -732,7 +732,7 @@ def host_runs():
     """Every verify run on this host, from any checkout and provider."""
     found = []
     for name in PROVIDERS:
-        if name == "incus" and not shutil.which("incus"):
+        if name in ("incus", "aws") and not shutil.which(name):
             continue
         try:
             found += [{**run, "provider": name} for run in importlib.import_module(name).runs()]
@@ -751,6 +751,11 @@ def preflight(args):
         if not shutil.which(module.cli()[0]):
             raise RuntimeError("The boat CLI is not on PATH; install it, set BOAT_CLI, or add --provider incus")
         module.preflight(args.machines, CORE)
+        return
+    if args.provider == "aws":
+        if args.memory or args.disk:
+            raise RuntimeError("--memory and --disk size Incus VMs; size AWS instances with PLOYZ_VERIFY_AWS_TYPE and PLOYZ_VERIFY_AWS_DISK_GIB")
+        module.preflight()
         return
     memory = host.size(args.memory or module.DEFAULT_SIZES["memory"])
     meminfo = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()}
@@ -843,9 +848,10 @@ def up(args):
 
 def launch(args, run, private, total_started):
     """Boot and enroll a new run's Machines, tearing down what it made on any failure."""
-    save(run)
     commands = Commands(run)
+    # The provider records where it creates resources, such as AWS's region, so the first save already names it.
     backend = provider(run, commands)
+    save(run)
     print(f"Preparing verification run: {run['manifest']}", file=sys.stderr)
     paired = args.cloud or args.cloud_attach
     if paired:
@@ -1124,7 +1130,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     launch = actions.add_parser("up", help="Boot a new disposable cluster")
     launch.add_argument("--provider", choices=PROVIDERS, default="boat",
-                        help="Where Machines run: boat sandboxes (default), or incus VMs on this host")
+                        help="Where Machines run: boat sandboxes (default), aws EC2 spot instances, or incus VMs on this host")
     launch.add_argument("--machines", type=int, choices=range(1, 9), default=1)
     daemon_help = ("[MACHINE=]SOURCE, repeatable. SOURCE is checkout, main (main's CI build, stale), stable, beta or an exact release version. "
                    "When every Machine runs one release, that release's CLI drives the run, otherwise this checkout's CLI. "
@@ -1232,7 +1238,7 @@ def main():
                            f"manifest; otherwise remove it: scripts/verify-cluster down {args.manifest}")
     commands = Commands(run)
     backend = provider(run, commands)
-    if run["provider"] == "boat" and args.action != "down":
+    if run["provider"] in ("boat", "aws") and args.action != "down":
         backend.refresh()
     machine = next((node for node in run["machines"] if node["name"] == getattr(args, "machine", None)), None)
     if hasattr(args, "machine") and machine is None:

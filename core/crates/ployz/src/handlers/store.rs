@@ -9,7 +9,7 @@ mod sealing;
 
 pub(crate) use args::{
     environment, named_environment, project, project_arg, scoped, service_name, service_names,
-    volume_name, volume_names,
+    volume_name,
 };
 pub(crate) use hints::{broken_line, fix_broken, next, next_in, scope_args};
 pub(crate) use refusal::{with_next, with_refresh_hint};
@@ -113,8 +113,14 @@ pub(crate) struct Store<'m> {
     backend: Backend,
     root: &'m ArgMatches,
     matches: &'m ArgMatches,
-    /// What this command's retry gives beyond its command line, as `--confirm NAME`.
-    retry_sets: Vec<(&'static str, String)>,
+}
+
+/// Whether the Store's loss review at `version` reviewed the plan at `bound`: the same
+/// version, or it with the loss the review bound it to after `:` or `#loss-`.
+pub(crate) fn refines(bound: &str, version: &str) -> bool {
+    version
+        .strip_prefix(bound)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with("#loss-"))
 }
 
 impl<'m> Store<'m> {
@@ -124,20 +130,12 @@ impl<'m> Store<'m> {
             backend,
             root,
             matches: leaf_matches(root),
-            retry_sets: Vec::new(),
         }
     }
 
     /// The subcommand words of this command, `deploy`.
     pub(crate) fn command_path(&self) -> String {
         crate::cli::command_path(self.root)
-    }
-
-    /// Have this command's retry give `id` the value `value`, as a `--confirm` the
-    /// command line may lack.
-    pub(crate) fn retrying(mut self, id: &'static str, value: &str) -> Self {
-        self.retry_sets.push((id, value.to_owned()));
-        self
     }
 
     /// Answer `query` as its own view.
@@ -219,25 +217,18 @@ impl<'m> Store<'m> {
         }
     }
 
-    /// Run `write` accepting the loss of `accepted`'s Volumes at its version. When the
-    /// Store refuses to delete Volume data nobody accepted, a person says yes to exactly
-    /// what it lists: at the prompt, or with `--yes`, and the write runs again accepting
-    /// that, at the version the Store showed it at. A plan that moved since asks again.
-    /// What `--accept-volume-loss` and `--expect-version` name binds the yes to those
-    /// Volumes and that version, so a plan that moved past them is refused. Without a
-    /// yes, the refusal names the command with the loss and version it showed.
+    /// Run `write` at `bound`, the version the command or its signed plan names, if any. When the Store
+    /// refuses to delete Volume data nobody accepted, a person says yes to exactly what
+    /// it lists: at the prompt, or with `--yes`, and the write runs again accepting that,
+    /// at the version the Store showed it at. A plan that moved since asks again; one
+    /// that moved past `bound` is refused, since the yes was to `bound`'s plan. Without a
+    /// yes, the refusal names the command with `--yes`.
     pub(crate) fn confirming<T>(
         &self,
-        mut accepted: (Vec<ployz_store::VolumeName>, Option<String>),
+        bound: Option<String>,
         mut write: impl FnMut(Vec<ployz_store::VolumeName>, Option<String>) -> Result<T, StoreCallError>,
     ) -> Result<T, StoreCallError> {
-        let named = crate::cli::string_values(self.matches, "accept-volume-loss");
-        let pinned = self
-            .matches
-            .try_get_one::<String>("expect-version")
-            .ok()
-            .flatten()
-            .is_some();
+        let mut accepted = (Vec::new(), bound.clone());
         let mut resent = false;
         loop {
             let refused = match write(accepted.0, accepted.1.clone()) {
@@ -253,39 +244,38 @@ impl<'m> Store<'m> {
                 .iter()
                 .filter_map(|name| ployz_store::VolumeName::parse(name).ok())
                 .collect();
-            let Some(version) = confirmation
-                .version
-                .filter(|version| !names.is_empty() && accepted.1.as_ref() != Some(version))
-            else {
+            let Some(version) = confirmation.version.filter(|version| {
+                !names.is_empty()
+                    && match &bound {
+                        Some(bound) => !resent && refines(bound, version),
+                        None => accepted.1.as_ref() != Some(version),
+                    }
+            }) else {
                 return Err(StoreCallError::Refused(refused));
             };
-            if !named.is_empty() || pinned {
-                let covered = names.iter().all(|name| named.contains(&name.to_string()));
-                if pinned || resent || !covered {
-                    return Err(StoreCallError::Refused(refused));
-                }
-            } else if !crate::yes::said(self.matches) {
-                if let Some(why) = crate::ui::unasked() {
-                    let mut refused = refused;
-                    refused.message = format!(
-                        "{}. Ployz can't ask for your yes, as {why}.",
-                        refused.message.trim_end_matches('.')
-                    );
-                    return Err(StoreCallError::Refused(refused));
-                }
+            if !crate::yes::said(self.matches) {
                 let listed = names
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ");
+                let mut lines = vec![refused.message.clone()];
+                if resent {
+                    lines.insert(0, "What this deletes changed since your yes.".to_owned());
+                }
                 crate::yes::ask(
                     self.matches,
-                    std::slice::from_ref(&refused.message),
+                    &lines,
                     &format!("Delete the data of {listed}?"),
                     "Nothing deleted.",
                     self.again(),
                 )
-                .map_err(StoreCallError::Stopped)?;
+                .map_err(|failure| {
+                    let details = refused.details.as_object().into_iter().flatten();
+                    StoreCallError::Stopped(details.fold(failure, |failure, (key, value)| {
+                        failure.with_detail(key, value.clone())
+                    }))
+                })?;
             }
             accepted = (names, Some(version));
             resent = true;
@@ -564,6 +554,26 @@ impl<'m> Store<'m> {
             .map_err(|error| self.fail(error))
     }
 
+    /// Apply `command`, which Cloud may ask the person about first: they say yes at the
+    /// prompt or with `--yes`, and it goes again carrying their yes. The in-process
+    /// Store asks nobody, so `ask` asks here first.
+    pub(crate) fn write_answered<C: Tell>(
+        &self,
+        command: &C,
+        ask: impl FnOnce() -> Result<(), crate::failure::Failure>,
+    ) -> Result<C::Written, Error> {
+        let Backend::Cloud(runtime, credential) = &self.backend else {
+            ask()?;
+            return self.write(command);
+        };
+        crate::yes::answered(self.matches, &self.again(), |approval| {
+            runtime.block_on(cloud::account::write_approved(
+                credential, command, approval,
+            ))
+        })
+        .map_err(|error| self.fail(error))
+    }
+
     pub(crate) const fn backend(&self) -> &Backend {
         &self.backend
     }
@@ -610,7 +620,6 @@ pub(crate) fn reachable(root: &ArgMatches) -> Result<Option<Store<'_>>, Error> {
         backend,
         root,
         matches,
-        retry_sets: Vec::new(),
     }))
 }
 

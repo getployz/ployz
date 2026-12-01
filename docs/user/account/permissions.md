@@ -126,11 +126,13 @@ decide who can merge. See [Protected environments](../deploy/github.md#protected
 A change that would delete a service, volume or domain, remove a server or the organization, take
 a project or environment off your servers, or turn protection off shows what it removes first.
 
-- In a terminal, `ployz` asks yes or no. In a script or with `--json`, it changes nothing and
-  names the command to run again with `--yes`.
+- In a terminal, `ployz` asks yes or no, even with `--json`. Pass `--yes` to answer ahead. With
+  no terminal and no `--yes`, it changes nothing, exits 4 and names the command with `--yes`.
 - In the dashboard, confirming the dialog is your yes.
 - An agent's deploy, stop or restart comes back as a link. Open it, read what it does, and approve
   or deny. Any other removal from an agent is refused with where a person does it.
+- A CI token can't say yes. A change through one that destroys something is refused: run it from
+  your own `ployz login`, or in Ployz Cloud.
 
 [Destructive actions ask first](organizations.md#destructive-actions-ask-first) has the full list.
 

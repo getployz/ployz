@@ -70,7 +70,6 @@ pub(super) fn org_build_order_command(command: Command) -> Command {
                 .arg(positional("order", false).value_parser(PossibleValuesParser::new(
                     std::iter::once("auto").chain(ployz_store::BuildOrder::ALL.map(ployz_store::BuildOrder::as_str)),
                 )).help("The Build Order to set; without it, shows the current one"))
-                .arg(crate::cli::approval())
 }
 
 pub(super) fn org_leave_command(command: Command) -> Command {
@@ -91,16 +90,11 @@ pub(super) fn org_remove_command(command: Command) -> Command {
             "Delete the Organization you act in. Remove its Projects first \
                      (ployz project rm). Every Server is unpaired: Cloud's key and every \
                      device key are cleared on it. A Server that doesn't confirm keeps the \
-                     Organization, disabled, until the same command confirms it. Type its \
-                     slug with --confirm.",
+                     Organization, disabled, until the same command confirms it. Asks yes or \
+                     no first; --yes answers it.",
         )
         .arg(positional("organization", true).help("Organization, from ployz org ls"))
-        .arg(
-            value("confirm", None)
-                .value_name("ORGANIZATION")
-                .help("The Organization's slug, typed to confirm its removal"),
-        )
-        .arg(crate::cli::approval())
+        .arg(crate::cli::yes("Delete it without asking"))
 }
 
 /// Run `work` with `PLOYZ_KEY` or this device's sign-in.
@@ -393,9 +387,14 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
         // Cloud leaves the Organization named here, not the session's active one, which a
         // browser may have moved since this device last acted.
         let input = serde_json::json!({ "organization": organization.id });
-        crate::published::run_on(&credential, "org_leave", input, &key)
-            .await
-            .0?;
+        crate::published::run_on(
+            &credential,
+            "org_leave",
+            input,
+            cloud::http::Carried::key(&key),
+        )
+        .await
+        .0?;
         let acting = move_to_first(&store, &credential, &others).await;
         Ok::<_, Error>((acting, organization.slug))
     })?;
@@ -450,29 +449,7 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
     let slug = matches
         .get_one::<String>("organization")
         .expect("organization is required");
-    let retry = Rerun::again(root).set("confirm", slug);
-    super::shared::confirm::confirm(matches, slug, "Organization", retry.clone(), || {
-        let refusal = |why| {
-            Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
-                format!(
-                    "Removing Organization {slug} deletes it with its tokens, Servers' pairing \
-                     and settings; this can't be undone. It needs its name typed, and {why}. No \
-                     changes made."
-                ),
-                serde_json::json!({ "organization": slug }),
-            )
-            .hint(retry.clone())
-        };
-        let loss = ui::Tree::new(
-            format!("Removing Organization {slug} deletes, for good:"),
-            vec![
-                ui::Tree::leaf("its tokens and settings"),
-                ui::Tree::leaf("its Servers' pairing"),
-            ],
-        );
-        Ok((refusal, loss))
-    })?;
+    let retry = Rerun::again(root);
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
     let (credential, removing, others) = runtime.block_on(async {
@@ -511,7 +488,13 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
         };
         Ok::<_, Error>((credential, removing, others))
     })?;
-    let removal = runtime.block_on(cloud::account::remove_organization(&credential, &removing))?;
+    let removal = crate::yes::answered(matches, &retry, |approval| {
+        runtime.block_on(cloud::account::remove_organization(
+            &credential,
+            &removing,
+            approval,
+        ))
+    })?;
     let acting = if removal.removed {
         runtime.block_on(move_to_first(&store, &credential, &others))
     } else {

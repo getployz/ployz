@@ -33,7 +33,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-04 Delete a project
 - **Surface:** CLI
-- **Reach:** `ployz project rm shop` (answer the prompt, or `--confirm shop`); `--expect-version <V>`, `--accept-volume-loss pg-data`, `--detach`; also dashboard **Settings → Project → Delete this project** (type `shop`); MCP `project_remove`
+- **Reach:** `ployz project rm shop` (answer the prompt, or `--yes`); `--expect-version <V>`, `--detach`; also dashboard **Settings → Project → Delete this project** (type `shop`); MCP `project_remove`
 - **Proof:** the command lists what goes (the default last) and asks; with `--json` and no terminal it exits with `confirmation_required` and the exact retry; once done, `--json` reports `removal: removed` and `ployz project ls` drops it, and the Machines hold no containers or volumes of it; with a Machine powered off it exits 3 naming it and `removal: removing` lists `waiting_on`; a member gets **An owner or admin does this.**; from MCP, record whether it runs or comes back `needs a person` (account/organizations.md says an agent can't send that yes, account/agent-sidebar.md says the agent can remove a project: a docs conflict)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
@@ -110,7 +110,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-17 Secrets and generated values never sync
 - **Surface:** CLI
 - **Reach:** a sealed `TOKEN` added in fix-api; `ployz env sync --from fix-api --yes`; then `printf '%s\n' "$PROD_TOKEN" | ployz env sync --from fix-api --value api.env.TOKEN --yes`; also the dialog's secret row
-- **Proof:** the row reads `api TOKEN: secret, value not shown`; without `--value`, production gets `TOKEN` **Not set** (card `TOKEN not set`) and its deploy skips it and warns; with `--value`, it arrives sealed with that value; `--value` with `--approval` is refused; a secret production already has is never listed; a generated variable arrives as `${{ secret(…) }}` and production makes its own value
+- **Proof:** the row reads `api TOKEN: secret, value not shown`; without `--value`, production gets `TOKEN` **Not set** (card `TOKEN not set`) and its deploy skips it and warns; with `--value`, it arrives sealed with that value; a secret production already has is never listed; a generated variable arrives as `${{ secret(…) }}` and production makes its own value
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
@@ -118,7 +118,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-22 Protect an environment
 - **Surface:** CLI
-- **Reach:** `ployz env protect production`, `ployz env protect production --off` (asks yes or no; `--approval <DIGEST>` without a terminal); also dashboard **Settings → Environment → Protected**; MCP `environment_protect`
+- **Reach:** `ployz env protect production`, `ployz env protect production --off` (asks yes or no; `--yes` without a terminal); also dashboard **Settings → Environment → Protected**; MCP `environment_protect`
 - **Proof:** `ployz env ls` marks it Protected and the header shows the lock; `ployz env rm production` is refused while Protected; protecting a copy works and protecting a PR Environment is refused; `--off` from MCP asks a human; as Linus the switch is disabled
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
@@ -163,7 +163,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-27 Delete an environment
 - **Surface:** CLI
-- **Reach:** `ployz env rm staging` (prompt, or `--confirm shop/staging`), `--expect-version <V>`, `--accept-volume-loss <vol>`, `--detach`; also dashboard **Settings → Environment → Delete this environment** (type `shop/staging`); MCP `environment_remove`
+- **Reach:** `ployz env rm staging` (prompt, or `--yes`), `--expect-version <V>`, `--detach`; also dashboard **Settings → Environment → Delete this environment** (type `shop/staging`); MCP `environment_remove`
 - **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while Protected or the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
@@ -172,7 +172,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-28 Shut an environment down and bring it back
 - **Surface:** CLI
-- **Reach:** `ployz env shutdown pr-142` (`--accept-volume-loss`, `--approval`), then `ployz deploy --env pr-142`; also a preview's Sync **▾** → **Shut down until the next push** (type `shop/pr-142` when it has data)
+- **Reach:** `ployz env shutdown pr-142` (answer y, or `--yes`), then `ployz deploy --env pr-142`; also a preview's Sync **▾** → **Shut down until the next push** (type `shop/pr-142` when it has data)
 - **Proof:** its containers and own volumes leave the Machines while `ployz env ls` still lists it with its settings; a push doesn't redeploy it; `ployz deploy --env pr-142` starts it fresh with empty databases and setup commands running again; as a member in a Protected Environment it's refused
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)

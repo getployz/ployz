@@ -30,10 +30,7 @@ async fn removing_the_last_server_sends_it_nothing_and_says_nothing_about_it() {
                 "server",
                 "rm",
                 "one",
-                "--confirm",
-                "one",
-                "--accept-volume-loss",
-                "data",
+                "--yes",
             ])
             .output()
             .await
@@ -74,14 +71,7 @@ async fn removing_a_server_forgets_it_through_another_and_never_resets_it() {
     service.storage_capacity = Some(empty_storage());
     let resets = service.reset_machines.clone();
     let removals = service.removed_machines.clone();
-    let output = remove_server(
-        &service,
-        Dial::Connect,
-        "two",
-        &[],
-        &["--confirm", "two", "--accept-volume-loss", "data"],
-    )
-    .await;
+    let output = remove_server(&service, Dial::Connect, "two", &[], &["--yes"]).await;
     assert!(output.status.success(), "{output:?}");
     assert!(resets.lock().unwrap().is_empty());
     assert_eq!(*removals.lock().unwrap(), [machine_id('c')]);
@@ -102,14 +92,14 @@ async fn removing_a_server_without_a_sole_copy_needs_only_its_name() {
         .unwrap()
         .insert(machine_id('c'), vec![]);
     let removals = service.removed_machines.clone();
-    let output = remove_server(&service, Dial::Connect, "two", &[], &["--confirm", "two"]).await;
+    let output = remove_server(&service, Dial::Connect, "two", &[], &["--yes"]).await;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(*removals.lock().unwrap(), [machine_id('c')]);
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn server_removal_without_the_typed_name_names_what_goes_and_the_retry() {
+async fn server_removal_without_a_yes_names_what_goes_and_the_retry() {
     let service = DiscoveryService::new(test_description());
     let resets = service.reset_machines.clone();
     let removals = service.removed_machines.clone();
@@ -133,24 +123,13 @@ async fn server_removal_without_the_typed_name_names_what_goes_and_the_retry() {
     let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let at = |pointer: &str| error.pointer(pointer).unwrap().clone();
     assert_eq!(at("/error/code"), "confirmation_required", "{error}");
-    assert_eq!(at("/error/details/server/name"), "one", "{error}");
-    assert_eq!(at("/error/details/answered"), true, "{error}");
-    assert_eq!(at("/error/details/data_loss/0/id/name"), "data", "{error}");
+    assert_eq!(at("/error/details/asked"), "Remove Server one?", "{error}");
+    let does = at("/error/details/does").to_string();
+    assert!(does.contains("data"), "{error}");
     let next = at("/error/details/retry");
     let next = next.as_str().unwrap();
     assert!(next.starts_with("ployz --connect "), "{next}");
-    assert!(
-        next.ends_with(" server rm one --confirm one --accept-volume-loss data"),
-        "{next}"
-    );
-
-    let output = run(&["--confirm", "One"]).await;
-    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        error.pointer("/error/code").unwrap(),
-        "invalid_argument",
-        "{error}"
-    );
+    assert!(next.ends_with(" server rm one --yes"), "{next}");
 
     assert!(resets.lock().unwrap().is_empty());
     assert!(removals.lock().unwrap().is_empty());
@@ -268,16 +247,20 @@ async fn last_cloud_managed_server_asks_for_cloud_before_any_confirmation() {
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }
 
-/// Each removal or forget Cloud took: its request line, its body, and whether it
-/// carried an `x-ployz-approval`, which Cloud ignores.
+/// Each removal or forget sent to Cloud: its request line, its body, and whether it
+/// carried the `x-ployz-approval` digest Cloud asked a person's yes to.
 type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value, bool)>>>;
 type Reads = std::sync::Arc<tokio::sync::Notify>;
+
+/// The digest the fake Cloud asks a person's yes to.
+const DIGEST: &str = "d1";
 
 fn fake_cloud(settled: &'static str) -> (String, Asked, Reads) {
     fake_cloud_settling("200 OK", settled)
 }
 
 /// [`fake_cloud`] whose removal reads answer `status`, as Cloud refuses a removal that ended without succeeding.
+/// A removal or forget without [`DIGEST`] is asked about first, as Cloud asks a full login.
 fn fake_cloud_settling(status: &'static str, settled: &'static str) -> (String, Asked, Reads) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let cloud = format!("http://{}", listener.local_addr().unwrap());
@@ -307,7 +290,7 @@ fn fake_cloud_settling(status: &'static str, settled: &'static str) -> (String, 
                 if let Some(value) = header.strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
-                approved |= header.starts_with("x-ployz-approval:");
+                approved |= header.trim() == format!("x-ployz-approval: {DIGEST}");
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
@@ -318,7 +301,13 @@ fn fake_cloud_settling(status: &'static str, settled: &'static str) -> (String, 
                 seen.lock()
                     .unwrap()
                     .push((line.trim().to_owned(), body, approved));
-                ("200 OK", r#"{"id":"r1"}"#)
+                match approved {
+                    true => ("200 OK", r#"{"id":"r1"}"#),
+                    false => (
+                        "403 Forbidden",
+                        r#"{"error":{"code":"approval_required","message":"Removing Server one needs your yes. Nothing ran.","details":{"who":"you","approval":"d1","asked":"removing Server one","effects":[{"kind":"removes_server","name":"one","node":"n","path":"p"}]}}}"#,
+                    ),
+                }
             } else if line.starts_with("GET /api/cli/server-removals/r1 ") {
                 read.notify_one();
                 (status, settled)
@@ -342,7 +331,7 @@ async fn cloud_removes_its_last_server_for_the_cli() {
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let (output, service) = remove_last_cloud_server(
         &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
-        &["--confirm", "one", "--accept-volume-loss", "data"],
+        &["--yes"],
     )
     .await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -350,10 +339,14 @@ async fn cloud_removes_its_last_server_for_the_cli() {
     assert!(service.reset_machines.lock().unwrap().is_empty());
     assert!(service.removed_machines.lock().unwrap().is_empty());
     let asked = asked.lock().unwrap();
-    let [(line, body, approved)] = asked.as_slice() else {
+    let [(first, unasked, false), (line, body, true)] = asked.as_slice() else {
         panic!("Cloud was asked {asked:?}");
     };
-    assert!(!approved, "{line}");
+    assert_eq!(
+        (first, unasked),
+        (line, body),
+        "the yes resends the same removal"
+    );
     assert!(
         line.starts_with(&format!("DELETE /api/cli/servers/{} ", machine_id('a'))),
         "{line}"
@@ -385,7 +378,7 @@ async fn removal_ran_out(refusal: &'static str) -> serde_json::Value {
     let (cloud, _, _) = fake_cloud_settling("503 Service Unavailable", refusal);
     let (output, _) = remove_last_cloud_server(
         &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
-        &["--confirm", "one", "--accept-volume-loss", "data"],
+        &["--yes"],
     )
     .await;
     assert_ne!(output.status.code(), Some(0), "{output:?}");
@@ -439,8 +432,7 @@ async fn a_cloud_removal_that_sent_nothing_says_only_its_failure() {
     assert_eq!(error.pointer("/error/details/next"), None, "{error}");
 }
 
-/// Catches `--context` sending a removal Cloud manages straight to the Servers, or the
-/// removal waiting on a yes Cloud no longer asks a person for.
+/// Catches `--context` sending a removal Cloud manages straight to the Servers.
 #[tokio::test]
 async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
@@ -452,15 +444,19 @@ async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
         Dial::Context,
         "one",
         &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
-        &["--confirm", "one", "--accept-volume-loss", "data"],
+        &["--yes"],
     )
     .await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let asked = asked.lock().unwrap();
-    let [(line, body, approved)] = asked.as_slice() else {
+    let [(first, unasked, false), (line, body, true)] = asked.as_slice() else {
         panic!("Cloud was asked {asked:?}");
     };
-    assert!(!approved, "{line}");
+    assert_eq!(
+        (first, unasked),
+        (line, body),
+        "the yes resends the same removal"
+    );
     assert!(
         line.starts_with(&format!("DELETE /api/cli/servers/{} ", machine_id('a'))),
         "{line}"
@@ -482,7 +478,7 @@ async fn a_context_removes_a_server_cloud_does_not_manage_without_cloud() {
         Dial::Context,
         "one",
         &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
-        &["--confirm", "one", "--accept-volume-loss", "data"],
+        &["--yes"],
     )
     .await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -533,7 +529,7 @@ async fn the_entry_server_is_removed_through_another_server() {
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .args(["--ployz-config", config.to_str().unwrap(), "--json"])
         .args(["server", "rm", "one", "--context", "lab"])
-        .args(["--confirm", "one", "--accept-volume-loss", "data"])
+        .args(["--yes"])
         .output()
         .await
         .unwrap();
@@ -554,14 +550,7 @@ async fn an_entry_server_dialled_alone_names_connecting_through_another() {
         ..test_description()
     });
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    let output = remove_server(
-        &service,
-        Dial::Connect,
-        "one",
-        &[],
-        &["--confirm", "one", "--accept-volume-loss", "data"],
-    )
-    .await;
+    let output = remove_server(&service, Dial::Connect, "one", &[], &["--yes"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(error.pointer("/error/code"), Some(&json!("conflict")));
@@ -606,14 +595,7 @@ async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
             "rm",
             "one",
         ])
-        .args([
-            "--context",
-            "lab",
-            "--confirm",
-            "one",
-            "--accept-volume-loss",
-            "data",
-        ])
+        .args(["--context", "lab", "--yes"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -648,7 +630,7 @@ async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn at_a_terminal_a_managed_removal_dialled_directly_shows_what_cloud_loses() {
+async fn at_a_terminal_a_managed_removal_dialled_directly_asks_what_cloud_asks() {
     use tokio::io::AsyncWriteExt;
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let service = DiscoveryService::new(test_description());
@@ -685,7 +667,7 @@ async fn at_a_terminal_a_managed_removal_dialled_directly_shows_what_cloud_loses
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(b"one\n")
+        .write_all(b"y\n")
         .await
         .unwrap();
     let output = timeout(Duration::from_secs(20), child.wait_with_output())
@@ -694,19 +676,20 @@ async fn at_a_terminal_a_managed_removal_dialled_directly_shows_what_cloud_loses
         .unwrap();
     let screen = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{screen}");
+    assert!(screen.contains("It removes Server one."), "{screen}");
     assert!(
-        screen.contains("Removing Server one through Ployz Cloud:"),
+        screen.contains("Go ahead with removing Server one?"),
         "{screen}"
     );
     assert!(!screen.contains("through a direct connection"), "{screen}");
     assert!(!screen.contains("connected Server can see"), "{screen}");
-    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(asked.lock().unwrap().len(), 2);
     assert!(service.reset_machines.lock().unwrap().is_empty());
     server.abort();
 }
 
 #[tokio::test]
-async fn a_server_that_does_not_answer_is_forgotten_only_when_dead_is_typed() {
+async fn a_server_that_does_not_answer_is_forgotten_only_on_a_yes() {
     let mut service = DiscoveryService::new(test_description());
     let mut gone = machine('b', "two");
     gone.membership = MembershipObservation::Down;
@@ -723,7 +706,7 @@ async fn a_server_that_does_not_answer_is_forgotten_only_when_dead_is_typed() {
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
-                .env("PLOYZ_NO_PROMPT", "1")
+                .env("CI", "1")
                 .args(["--json", "--connect", &connect, "server", "forget", server])
                 .args(extra)
                 .output()
@@ -748,49 +731,16 @@ async fn a_server_that_does_not_answer_is_forgotten_only_when_dead_is_typed() {
         DEAD_REFUSAL,
         "{error}"
     );
-    assert_eq!(
-        error.pointer("/error/details/answered").unwrap(),
-        false,
-        "{error}"
-    );
     let retry = error
         .pointer("/error/details/retry")
         .unwrap()
         .as_str()
         .unwrap();
     assert!(retry.starts_with("ployz --connect "), "{retry}");
-    assert!(
-        retry.ends_with(" server forget two --confirm dead"),
-        "{retry}"
-    );
-
-    let output = run("two", &["--confirm", "two"]).await;
-    let error = error_of(&output);
-    assert_eq!(
-        error.pointer("/error/code").unwrap(),
-        "invalid_argument",
-        "{error}"
-    );
-    assert!(
-        error
-            .pointer("/error/message")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .contains("is not dead"),
-        "{error}"
-    );
-
-    let output = run("three", &["--confirm", "dead"]).await;
-    let error = error_of(&output);
-    assert_eq!(
-        error.pointer("/error/code").unwrap(),
-        "invalid_argument",
-        "{error}"
-    );
+    assert!(retry.ends_with(" server forget two --yes"), "{retry}");
     assert!(removals.lock().unwrap().is_empty());
 
-    let output = run("two", &["--confirm", "dead"]).await;
+    let output = run("two", &["--yes"]).await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result.get("warnings"), None, "{result}");
@@ -816,8 +766,7 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
             "server",
             "forget",
             "two",
-            "--confirm",
-            "two",
+            "--yes",
         ])
         .output()
         .await
@@ -849,10 +798,11 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
 /// Each forget gives a silent Server one second, not the default ten.
 const TARGET_READ_TIMEOUT: &str = "PLOYZ_TARGET_READ_TIMEOUT_SECONDS";
 
-const DEAD_REFUSAL: &str = "Server two did not answer in 1s, so Ployz can't list the Volumes only it holds. It needs dead typed, and nothing prompts while PLOYZ_NO_PROMPT is set. No changes made.";
+const DEAD_REFUSAL: &str =
+    "Forget Server two needs your yes, and nothing prompts while CI is set. Nothing removed.";
 
 #[tokio::test]
-async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed() {
+async fn a_server_listed_up_that_never_replies_is_forgotten_on_a_yes() {
     let mut service = DiscoveryService::new(test_description());
     service.machines.push(machine('b', "two"));
     service.storage_hangs_after = Some(0);
@@ -865,7 +815,7 @@ async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed()
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
-                .env("PLOYZ_NO_PROMPT", "1")
+                .env("CI", "1")
                 .args(["--json", "--connect", &connect, "server", "forget", "two"])
                 .args(extra)
                 .output()
@@ -888,21 +838,16 @@ async fn a_server_listed_up_that_never_replies_is_forgotten_when_dead_is_typed()
         DEAD_REFUSAL,
         "{error}"
     );
-    assert_eq!(
-        error.pointer("/error/details/answered").unwrap(),
-        false,
-        "{error}"
-    );
     assert!(removals.lock().unwrap().is_empty());
 
-    let output = run(&["--confirm", "dead"]).await;
+    let output = run(&["--yes"]).await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(*removals.lock().unwrap(), [machine_id('b')]);
     server.abort();
 }
 
 #[tokio::test]
-async fn a_server_that_stops_answering_after_its_name_is_typed_is_kept() {
+async fn a_server_that_stops_answering_after_the_yes_is_kept() {
     let mut service = DiscoveryService::new(test_description());
     service.machines.push(machine('c', "two"));
     service.storage_capacity = Some(empty_storage());
@@ -914,15 +859,7 @@ async fn a_server_that_stops_answering_after_its_name_is_typed_is_kept() {
         .arg("--why=test")
         .env(TARGET_READ_TIMEOUT, "1")
         .args(["--json", "--connect", &format!("tcp://{address}")])
-        .args([
-            "server",
-            "forget",
-            "two",
-            "--confirm",
-            "two",
-            "--accept-volume-loss",
-            "data",
-        ])
+        .args(["server", "forget", "two", "--yes"])
         .output()
         .await
         .unwrap();
@@ -934,20 +871,12 @@ async fn a_server_that_stops_answering_after_its_name_is_typed_is_kept() {
         "confirmation_required",
         "{error}"
     );
-    assert_eq!(
-        error.pointer("/error/details/answered").unwrap(),
-        false,
-        "{error}"
-    );
     let retry = error
         .pointer("/error/details/retry")
         .unwrap()
         .as_str()
         .unwrap();
-    assert!(
-        retry.ends_with(" server forget two --confirm dead"),
-        "{retry}"
-    );
+    assert!(retry.ends_with(" server forget two --yes"), "{retry}");
     assert!(removals.lock().unwrap().is_empty());
     server.abort();
 }
@@ -963,70 +892,10 @@ async fn server_rm_input_errors_name_servers_and_volumes() {
     let json: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(refused.status.code(), Some(4), "{json}");
     assert!(
-        message(&json).contains("machine-1 holds the only copy of Volumes: data"),
+        message(&json).contains("Remove Server machine-1 needs your yes"),
         "{json}"
     );
-    assert!(service.reset_machines.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn server_rm_without_volumes_explains_unneeded_acceptance() {
-    let mut service = DiscoveryService::new(test_description());
-    service.machines = vec![machine('a', "machine-1")];
-    service
-        .listed_volumes
-        .lock()
-        .unwrap()
-        .insert(machine_id('a'), vec![]);
-    let refused = remove_server(
-        &service,
-        Dial::Connect,
-        "machine-1",
-        &[],
-        &["--confirm", "machine-1", "--accept-volume-loss", "data"],
-    )
-    .await;
-    cli_transcript(&refused);
-    let json: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert_eq!(refused.status.code(), Some(2), "{json}");
-    assert_eq!(
-        json.pointer("/error/code"),
-        Some(&json!("invalid_argument"))
-    );
-    assert!(
-        message(&json).contains("Server machine-1 has no Volumes requiring loss acceptance"),
-        "{json}"
-    );
-    assert!(
-        message(&json).contains("drop --accept-volume-loss"),
-        "{json}"
-    );
-    assert!(service.reset_machines.lock().unwrap().is_empty());
-}
-
-/// Catches an older script's `--approval`, now a hidden yes, failing a removal of a
-/// Server Cloud doesn't manage.
-#[tokio::test]
-async fn an_older_scripts_approval_still_removes_a_server_cloud_does_not_manage() {
-    let mut service = DiscoveryService::new(test_description());
-    service.machines = vec![machine('a', "machine-1")];
-    let output = remove_server(
-        &service,
-        Dial::Connect,
-        "machine-1",
-        &[],
-        &[
-            "--confirm",
-            "machine-1",
-            "--accept-volume-loss",
-            "data",
-            "--approval",
-            "xyz",
-        ],
-    )
-    .await;
-    cli_transcript(&output);
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{json}");
+    let does = json.pointer("/error/details/does").unwrap().to_string();
+    assert!(does.contains("data"), "{json}");
     assert!(service.reset_machines.lock().unwrap().is_empty());
 }

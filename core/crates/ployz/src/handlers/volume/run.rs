@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::store::{self, Backend};
 use super::super::{Error, leaf_matches};
-use crate::cli::{approval as approval_arg, positional, switch, value};
+use crate::cli::{positional, switch, value};
 use crate::cloud::account::{Credential, StoreCallError};
 use crate::ui::{Cell, Fields, Table, Tone};
 
@@ -240,28 +240,6 @@ impl RunAsk {
             }
         }
     }
-
-    /// What a person says yes to before a run that can delete data or writes starts:
-    /// what it does, then the question. None for a run that only copies or grows.
-    fn asks(&self, volume: &VolumeName) -> Option<(String, String)> {
-        match self {
-            Self::DeleteMirror { slot, .. } | Self::DeleteOldCopy { slot, .. } => Some((
-                format!("Its data on {slot} will be lost."),
-                format!("Delete Mirror {}?", MirrorName::new(volume, slot)),
-            )),
-            Self::Release => Some((
-                "What uses it restarts, and a copy it no longer needs is deleted.".to_owned(),
-                format!("Release Volume {volume}?"),
-            )),
-            Self::Restore { from } => Some((
-                format!("Writes since {from}'s last sync will be lost."),
-                format!("Restore Volume {volume} from {from}?"),
-            )),
-            Self::Mirror { .. } | Self::Sync { .. } | Self::Move { .. } | Self::Resize { .. } => {
-                None
-            }
-        }
-    }
 }
 
 /// A Mirror as `volume mirror rm` names it: its Volume and the Server that holds it, `VOLUME-SERVER`.
@@ -342,11 +320,12 @@ pub(crate) struct Runs {
     pub(crate) runs: Vec<VolumeRun>,
 }
 
-/// Have Cloud start `request` on Volume `volume`.
+/// Have Cloud start `request` on Volume `volume`, carrying `approval` once Cloud asked.
 pub(crate) async fn start(
     credential: &Credential,
     volume: &VolumeId,
     request: &RunRequest,
+    approval: Option<&str>,
 ) -> Result<VolumeRun, StoreCallError> {
     let body = serde_json::to_value(request)
         .map_err(|error| crate::cloud::login::LoginError::Reply(error.to_string()))?;
@@ -355,6 +334,7 @@ pub(crate) async fn start(
         Method::POST,
         &format!("volumes/{volume}/runs"),
         &body,
+        approval,
     )
     .await?;
     Ok(started.run)
@@ -440,7 +420,6 @@ pub(crate) fn mirror_command(command: Command) -> Command {
             .required(true)
             .help("The Server that gets the Mirror; it shows as VOLUME-SERVER"),
     )
-    .arg(approval_arg())
     .arg(wait_flag())
 }
 
@@ -460,7 +439,6 @@ pub(crate) fn remove_mirror_command(command: Command) -> Command {
             "Delete it only while it is an old copy a move left; refused once it is the live Mirror",
         ))
         .arg(crate::cli::yes("Delete without asking"))
-        .arg(approval_arg())
         .arg(wait_flag())
 }
 
@@ -470,7 +448,6 @@ pub(crate) fn sync_command(command: Command) -> Command {
     )
     .arg(positional("volume", true).help("Volume name"))
     .arg(switch("full", None).help("Copy everything again as a run, for a Mirror that fell behind for good"))
-    .arg(approval_arg().requires("full"))
     .arg(wait_flag().requires("full"))
 }
 
@@ -485,7 +462,6 @@ pub(crate) fn move_command(command: Command) -> Command {
             .required(true)
             .help("The Server the Volume moves to; a Move that stopped continues when asked again"),
     )
-    .arg(approval_arg())
     .arg(wait_flag())
 }
 
@@ -495,7 +471,6 @@ pub(crate) fn release_command(command: Command) -> Command {
     )
     .arg(positional("volume", true).help("Volume name"))
     .arg(crate::cli::yes("Release without asking"))
-    .arg(approval_arg())
     .arg(wait_flag())
 }
 
@@ -511,7 +486,6 @@ pub(crate) fn restore_command(command: Command) -> Command {
             .help("The Server whose copy becomes the writer; it must hold the Volume's only copy"),
     )
     .arg(crate::cli::yes("Restore without asking"))
-    .arg(approval_arg())
     .arg(wait_flag())
 }
 
@@ -725,15 +699,6 @@ fn request(
     let matches = leaf_matches(root);
     let (runtime, credential) = cloud(store.backend())?;
     let started = ask.started(volume);
-    if let Some((does, question)) = ask.asks(volume) {
-        crate::yes::ask(
-            matches,
-            &[does],
-            &question,
-            "Nothing started.",
-            store.again(),
-        )?;
-    }
     let asked = RunRequest {
         environment: RunEnvironment {
             project: found.environment.project,
@@ -741,7 +706,10 @@ fn request(
         },
         ask,
     };
-    let run = match runtime.block_on(start(credential, &found.volume_id, &asked)) {
+    let run = crate::yes::answered(matches, &store.again(), |approval| {
+        runtime.block_on(start(credential, &found.volume_id, &asked, approval))
+    });
+    let run = match run {
         Ok(run) => run,
         Err(error) => {
             return Err(predates_if_old_copy(&asked.ask, &error)

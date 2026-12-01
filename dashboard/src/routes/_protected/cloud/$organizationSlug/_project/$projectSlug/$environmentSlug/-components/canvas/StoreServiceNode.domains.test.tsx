@@ -19,12 +19,11 @@ afterEach(() => {
 });
 
 const store = { project: "shop", environment: "production" };
-const service = asTestDouble<ServiceListing>()({ id: "web-id", row: "web-id:node" as RowId, name: "web", private_dns: "web", source: "image", change: null, template: null });
+const service = asTestDouble<ServiceListing>()({ id: "web-id", row: "web-id:node" as RowId, name: "web", private_dns: "web", source: "image", change: null, applied: true, rollout: null, template: null });
 const acme = asTestDouble<DomainRow>()({ kind: "custom", hostname: "acme.com", service: "web", status: "ready", port: null });
 
 async function showCard(read: () => ReturnType<typeof views.useStoreView>) {
   vi.spyOn(views, "useStoreView").mockImplementation(read);
-  vi.spyOn(views, "useInFlightDeployments").mockReturnValue([]);
   vi.spyOn(runtime, "useRuntimeService").mockReturnValue(asTestDouble<ReturnType<typeof runtime.useRuntimeService>>()({ runtime: null }));
   vi.spyOn(uptime, "useUnreachableHost").mockReturnValue(null);
   vi.spyOn(trouble, "useContainerTrouble").mockReturnValue(null);

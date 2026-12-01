@@ -275,7 +275,7 @@ fn serve(
     reader.read_line(&mut request)?;
     let method = request.split(' ').next().unwrap_or_default().to_owned();
     let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-    let (mut length, mut organization, mut key) = (0, None, None);
+    let (mut length, mut organization, mut key, mut approval) = (0, None, None, None);
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -288,6 +288,7 @@ fn serve(
         }
         if let Some(value) = header.strip_prefix("x-ployz-approval:") {
             seen.carried.lock().unwrap().push(value.trim().to_owned());
+            approval = Some(value.trim().to_owned());
         }
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
@@ -319,6 +320,14 @@ fn serve(
         (Some(_), "/api/config/write") if let Some(refused) = seen.refuse_loss(&mut body) => {
             refused
         }
+        (Some(_), "/api/config/write") if unprotects(&body) && approval.is_none() => (
+            403,
+            json!({ "error": {
+                "code": "approval_required",
+                "message": "Unprotecting this Environment needs your yes. Nothing changed.",
+                "details": { "who": "you", "approval": "d1", "asked": "unprotecting this Environment" },
+            } }),
+        ),
         (Some(who), "/api/config/write") => {
             let command: StoreCommand = serde_json::from_slice(&body).unwrap();
             let written = store.write_trusted(&who, &command, &observe(&command));
@@ -725,8 +734,15 @@ fn github() -> Trusted {
     }
 }
 
-/// What the fake Cloud took and ran. Like Cloud, it runs a person's CLI call at once:
-/// it asks no yes, and only records an `x-ployz-approval` a request carried.
+/// Whether `body` unprotects an Environment, which Cloud asks a person's own `ployz` about
+/// until it comes back with a yes.
+fn unprotects(body: &[u8]) -> bool {
+    let command: Value = serde_json::from_slice(body).unwrap();
+    command["command"] == "set_environment_protected" && command["protected"] == false
+}
+
+/// What the fake Cloud took and ran. It asks a yes only to unprotect an Environment, and
+/// records each `x-ployz-approval` a request carried.
 #[derive(Default)]
 struct Seen {
     /// The Volume whose data a Deploy deletes. As the Store does, Cloud refuses the
@@ -1519,7 +1535,7 @@ fn an_agent_adds_lists_renames_and_removes_services() {
 }
 
 #[test]
-fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services() {
+fn a_yes_alone_removes_a_project_and_an_environment_that_ran_services() {
     fn succeeding(store: &std::sync::Arc<ConfigStore>, written: &Written) {
         if let Written::Deployment(admitted) = written {
             succeed(store, &admitted.id);
@@ -1556,12 +1572,12 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
             applied(store, environment);
         }
 
-        // Without a terminal the refusal names the command to run: the name, no version.
+        // Without a terminal the refusal names the command to run: --yes, no version.
         let asked = error(store, &["project", "rm", "shop"]);
         assert_eq!(asked["code"], "confirmation_required", "{asked}");
         assert_eq!(
             asked["details"]["retry"],
-            json!("ployz --json --why '<REASON>' project rm shop --confirm shop")
+            json!("ployz --json --why '<REASON>' project rm shop --yes")
         );
         // A stale `--expect-version` still binds, so a script that passes one is refused.
         let stale = error(
@@ -1570,8 +1586,7 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
                 "project",
                 "rm",
                 "shop",
-                "--confirm",
-                "shop",
+                "--yes",
                 "--expect-version",
                 "00000000-0000-4000-8000-000000000000:0000000000000000",
             ],
@@ -1590,7 +1605,7 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
                 let output = store
                     .command(home.path())
                     .args(["--json", "--ployz-config", config])
-                    .args(["env", "rm", "staging", "--confirm", "shop/staging"])
+                    .args(["env", "rm", "staging", "--yes"])
                     .output()
                     .unwrap();
                 let admitted: Value = result_of(&output.stdout);
@@ -1620,14 +1635,12 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
                     "env",
                     "rm",
                     "staging",
-                    "--confirm",
-                    "shop/staging",
+                    "--yes",
                 ]);
                 assert_eq!(admitted["next"], next.as_str(), "{admitted}");
                 let stderr = String::from_utf8(output.stderr).unwrap();
                 assert!(stderr.contains(&format!("retry: {next}")), "{stderr}");
-                let (code, admitted) =
-                    ployz(Some(store), &["project", "rm", "shop", "--confirm", "shop"]);
+                let (code, admitted) = ployz(Some(store), &["project", "rm", "shop", "--yes"]);
                 assert_eq!(code, Some(3), "{admitted}");
                 assert_eq!(admitted["project"]["name"], "shop", "{admitted}");
                 assert_eq!(
@@ -1639,33 +1652,19 @@ fn the_typed_name_alone_removes_a_project_and_an_environment_that_ran_services()
                 assert_eq!(admitted["deployment"]["remove"], true, "{admitted}");
                 assert_eq!(admitted["deployments"][0]["remove"], true, "{admitted}");
                 assert_eq!(
-                    admitted["next"],
-                    "ployz --json --why '<REASON>' project rm shop --confirm shop",
+                    admitted["next"], "ployz --json --why '<REASON>' project rm shop --yes",
                     "{admitted}"
                 );
             }
             // This fake Cloud never sweeps, so `--detach` returns once the removal is
             // under way rather than waiting for the sweep.
             Target::Cloud { .. } => {
-                let removing = ok(
-                    store,
-                    &[
-                        "env",
-                        "rm",
-                        "staging",
-                        "--confirm",
-                        "shop/staging",
-                        "--detach",
-                    ],
-                );
+                let removing = ok(store, &["env", "rm", "staging", "--yes", "--detach"]);
                 assert_eq!(removing["deployments"][0]["remove"], true, "{removing}");
                 // `--json` names what the name confirmed, as the stderr note does.
                 assert_eq!(removing["effects"][0]["kind"], "removes_service");
                 assert_eq!(removing["effects"][0]["name"], "web", "{removing}");
-                let removing = ok(
-                    store,
-                    &["project", "rm", "shop", "--confirm", "shop", "--detach"],
-                );
+                let removing = ok(store, &["project", "rm", "shop", "--yes", "--detach"]);
                 assert_eq!(removing["deployments"][0]["remove"], true, "{removing}");
                 assert_eq!(removing["effects"][0]["name"], "web", "{removing}");
             }
@@ -2026,7 +2025,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
             "reason": "machine_down",
             "message": "Hasn't joined and may still be joining. Once that Server is deleted or \
                         won't join, take it out with \
-                        `ployz server forget cccccccccccccccccccccccccccccccc --confirm dead`.",
+                        `ployz server forget cccccccccccccccccccccccccccccccc`.",
             "machine": "web-2",
         }]),
         "{status}"
@@ -2574,20 +2573,9 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
         assert_eq!(unconfirmed["details"]["services"], json!(["web"]));
         assert_eq!(
             unconfirmed["details"]["retry"],
-            json!("ployz --json --why '<REASON>' env rm production --confirm shop/production")
+            json!("ployz --json --why '<REASON>' env rm production --yes")
         );
-        let mistyped = error(
-            store,
-            &["env", "rm", "production", "--confirm", "production"],
-        );
-        assert_eq!(
-            mistyped["details"]["retry"],
-            json!("ployz --json --why '<REASON>' env rm production --confirm shop/production")
-        );
-        let default = error(
-            store,
-            &["env", "rm", "production", "--confirm", "shop/production"],
-        );
+        let default = error(store, &["env", "rm", "production", "--yes"]);
         assert_eq!(default["code"], json!("unsupported"));
         assert_eq!(
             default["details"]["next"],
@@ -2596,10 +2584,7 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
 
         let moved = ok(store, &["env", "default", "staging"]);
         assert_eq!(moved["environments"][1]["default"], json!(true));
-        let protected = error(
-            store,
-            &["env", "rm", "production", "--confirm", "shop/production"],
-        );
+        let protected = error(store, &["env", "rm", "production", "--yes"]);
         assert_eq!(protected["code"], json!("unsupported"));
         assert_eq!(
             protected["details"]["next"],
@@ -2615,10 +2600,7 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
         let unprotected = ok(store, &["env", "protect", "production", "--off", "--yes"]);
         assert_eq!(unprotected["environments"][0]["protected"], json!(false));
         // Nothing of production ever ran, so it goes without a Server.
-        let removed = ok(
-            store,
-            &["env", "rm", "production", "--confirm", "shop/production"],
-        );
+        let removed = ok(store, &["env", "rm", "production", "--yes"]);
         assert_eq!(removed["environment"]["name"], json!("production"));
         assert_eq!(removed["removal"], json!("removed"));
         assert_eq!(removed["deployments"], json!([]));
@@ -2697,11 +2679,8 @@ fn an_environment_cloud_forgets_and_sweeps_first_still_says_it_was_left_on_old_s
     );
     ok(&cloud, &["deploy", "--env", "staging"]);
 
-    // The typed name confirms removing what ran: no version to pass.
-    let removed = ok(
-        &cloud,
-        &["env", "rm", "staging", "--confirm", "shop/staging"],
-    );
+    // The yes confirms removing what ran: no version to pass.
+    let removed = ok(&cloud, &["env", "rm", "staging", "--yes"]);
     assert_eq!(removed["removal"], "removed", "{removed}");
     assert_eq!(
         removed["residuals"],
@@ -2749,8 +2728,8 @@ fn a_project_removal_on_cloud_takes_off_what_it_can_and_leaves_the_rest_to_cloud
     ok(&cloud, &["set", "web.cpuLimit=0.2", "--env", "production"]);
     ok(&cloud, &["deploy", "--env", "production", "--detach"]);
 
-    // What ran is destructive to remove, and the typed name alone confirms it.
-    let removed = ok(&cloud, &["project", "rm", "shop", "--confirm", "shop"]);
+    // What ran is destructive to remove, and the yes alone confirms it.
+    let removed = ok(&cloud, &["project", "rm", "shop", "--yes"]);
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(
         removed["deployments"].as_array().unwrap().len(),
@@ -2869,16 +2848,11 @@ fn an_agent_lists_and_removes_a_project_without_servers() {
         );
         assert_eq!(
             unconfirmed["details"]["retry"],
-            json!("ployz --json --why '<REASON>' project rm shop --confirm shop")
-        );
-        let mistyped = error(store, &["project", "rm", "shop", "--confirm", "blog"]);
-        assert_eq!(
-            mistyped["details"]["retry"],
-            json!("ployz --json --why '<REASON>' project rm shop --confirm shop")
+            json!("ployz --json --why '<REASON>' project rm shop --yes")
         );
 
         // Nothing of it ever ran, so it goes at once, with no Server.
-        let removed = ok(store, &["project", "rm", "shop", "--confirm", "shop"]);
+        let removed = ok(store, &["project", "rm", "shop", "--yes"]);
         assert_eq!(removed["project"]["name"], json!("shop"));
         assert_eq!(removed["environments"], json!(["production", "staging"]));
         assert_eq!(removed["removal"], json!("removed"));
@@ -2886,7 +2860,7 @@ fn an_agent_lists_and_removes_a_project_without_servers() {
         let listed = ok(store, &["project", "ls"]);
         assert_eq!(listed["projects"].as_array().unwrap().len(), 1);
         assert_eq!(
-            error(store, &["project", "rm", "shop", "--confirm", "shop"])["code"],
+            error(store, &["project", "rm", "shop", "--yes"])["code"],
             json!("not_found")
         );
     }
@@ -3199,10 +3173,7 @@ fn an_agent_adds_mounts_detaches_and_removes_volumes() {
             json!("not_found")
         );
 
-        // Nothing deployed loses data, so there is nothing to accept. --yes asks nothing,
-        // so the deploy runs and fails for want of a Server.
-        let accept = error(store, &["deploy", "--accept-volume-loss", "data"]);
-        assert_eq!(accept["code"], json!("invalid_argument"));
+        // Nothing deployed loses data. --yes asks nothing, so the deploy runs and fails for want of a Server.
         let (code, deployed) = ployz(Some(store), &["deploy", "--yes"]);
         assert_eq!(code, Some(1), "{deployed}");
         assert_eq!(deployed["status"], json!("failed"));
@@ -3261,27 +3232,6 @@ fn a_full_deploy_prunes_unless_no_prune_keeps_the_rest() {
                 json!("invalid_argument"),
                 "{args:?}"
             );
-        }
-    }
-}
-
-#[test]
-fn auto_confirm_in_the_environment_never_stops_a_deploy() {
-    for store in &targets() {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "web", "--image", "nginx:1"]);
-        for auto_confirm in ["1", "0"] {
-            let home = tempfile::tempdir().unwrap();
-            let output = store
-                .command(home.path())
-                .env("PLOYZ_AUTO_CONFIRM", auto_confirm)
-                .args(["--json", "deploy", "--prune"])
-                .args(UNREACHABLE_SERVER)
-                .output()
-                .unwrap();
-            let deployed = result_of(&output.stdout);
-            assert_eq!(output.status.code(), Some(1), "{deployed}");
-            assert_eq!(deployed["prune"], json!(true), "{deployed}");
         }
     }
 }
@@ -6888,7 +6838,7 @@ fn a_persons_sync_pr_plan_and_build_order_each_save_in_one_request() {
 }
 
 /// Catches a sync that gives a secret on stdin showing it, sending it to Cloud
-/// unsealed, or refusing an older script's `--approval` beside `--value`.
+/// unsealed.
 #[test]
 fn a_sync_that_gives_a_secret_saves_at_once_and_never_shows_the_value() {
     const SECRET: &str = "s3cret-sync-value";
@@ -6901,10 +6851,8 @@ fn a_sync_that_gives_a_secret_saves_at_once_and_never_shows_the_value() {
         "--value",
         "web.env.API_KEY",
     ];
-    let older = [&sync[..], &["--approval", "3:abc"]].concat();
     for args in [
         [&["--json"][..], &sync].concat(),
-        [&["--json"][..], &older].concat(),
         // A person without a terminal, as a script runs it.
         sync.to_vec(),
     ] {
@@ -6980,8 +6928,7 @@ fn without_a_terminal_a_save_that_deletes_no_data_saves() {
 }
 
 /// Catches an agent that follows each retry deploying what deletes a Volume's data
-/// without naming its loss and the version it was shown at, or a retry that no longer
-/// gets there.
+/// without a yes, or a retry that no longer gets there.
 #[test]
 fn an_agent_following_each_retry_deploys_what_deletes_a_volume() {
     let (target, seen) = serving(Seen {
@@ -7006,19 +6953,15 @@ fn an_agent_following_each_retry_deploys_what_deletes_a_volume() {
     assert_eq!(refused, ["confirmation_required"]);
     assert_eq!(
         retry.unwrap(),
-        format!(
-            "ployz --json --why '<REASON>' deploy --detach --accept-volume-loss data \
-             --expect-version {REVIEWED}"
-        ),
-        "the retry names the loss and the version the agent was shown"
+        "ployz --json --why '<REASON>' deploy --detach --yes",
+        "the retry names the yes"
     );
     assert_eq!(deployed["number"], json!(1), "admitted: {deployed}");
     assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
-/// Catches an accepted loss at one version deleting data at a plan that moved since:
-/// what was accepted is no longer what deploys, so nothing deploys and the refusal
-/// names the new version.
+/// Catches a yes to the plan at one version deleting data at a plan that moved since:
+/// what was said yes to is no longer what deploys, so nothing deploys.
 #[test]
 fn an_accepted_loss_at_a_version_that_moved_deploys_nothing() {
     let (target, seen) = serving(Seen {
@@ -7030,14 +6973,7 @@ fn an_accepted_loss_at_a_version_that_moved_deploys_nothing() {
     error(&target, &["deploy", "--detach"]);
     let refused = error(
         &target,
-        &[
-            "deploy",
-            "--detach",
-            "--accept-volume-loss",
-            "data",
-            "--expect-version",
-            REVIEWED,
-        ],
+        &["deploy", "--detach", "--yes", "--expect-version", REVIEWED],
     );
     assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
     assert_eq!(*seen.refused.lock().unwrap(), 2);
@@ -7364,24 +7300,15 @@ fn stopping_a_cloud_drain_chosen_by_id_names_the_server_not_its_id() {
     assert!(!said.contains(BUSY_SERVER), "ids are machinery: {said}");
 }
 
-/// Catches an older script's `--approval` on a cleanup failing, starting a second run,
-/// or still reaching Cloud as an approval; and a Docker Volume name in what it says.
+/// Catches a cleanup with `--yes` starting a second run, or a Docker Volume name in what
+/// it says.
 #[test]
-fn an_older_scripts_approval_runs_a_cleanup_once_and_names_no_docker_volume() {
+fn a_cleanup_with_yes_runs_once_and_names_no_docker_volume() {
     let (target, seen) = running();
     let home = tempfile::tempdir().unwrap();
     let output = target
         .command(home.path())
-        .args([
-            "server",
-            "clean",
-            "--namespace",
-            "stray",
-            "--confirm",
-            "stray",
-            "--approval",
-            "clean:abc",
-        ])
+        .args(["server", "clean", "--namespace", "stray", "--yes"])
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -7402,40 +7329,16 @@ fn an_older_scripts_approval_runs_a_cleanup_once_and_names_no_docker_volume() {
     assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
+/// Catches a signed-in cleanup asking in this terminal: Cloud decides whether a person
+/// says yes, so a Cloud that asks nothing runs it at once.
 #[test]
-fn signed_in_a_cleanup_takes_the_typed_namespace_even_when_nobody_must_approve() {
+fn signed_in_a_cleanup_asks_only_when_cloud_asks() {
     let (target, seen) = running();
-    let refused = error(&target, &["server", "clean", "--namespace", "stray"]);
-    assert_eq!(refused["code"], json!("confirmation_required"), "{refused}");
-    assert!(
-        refused["message"]
-            .as_str()
-            .unwrap()
-            .contains("Volume used by web at /data on web-1 and its data."),
-        "the Volume reads as Cloud's approval names it: {refused}"
-    );
-    assert_eq!(
-        refused["details"]["volumes"],
-        json!([{ "machine_id": CLOUD_SERVER, "name": "stray_data", "label": "used by web at /data on web-1" }])
-    );
-    assert_eq!(seen.runs(), ["GET namespaces/stray/clean"]);
-
-    let cleaned = ok(
-        &target,
-        &[
-            "server",
-            "clean",
-            "--namespace",
-            "stray",
-            "--confirm",
-            "stray",
-        ],
-    );
+    let cleaned = ok(&target, &["server", "clean", "--namespace", "stray"]);
     assert_eq!(cleaned["volumes"], json!(["data"]), "{cleaned}");
     assert_eq!(
         seen.runs(),
         [
-            "GET namespaces/stray/clean",
             "POST namespaces/stray/clean",
             "GET namespace-cleanups/cln_1"
         ]
@@ -7449,14 +7352,7 @@ fn ctrl_c_stops_following_a_cleanup_cloud_keeps_running() {
     let home = tempfile::tempdir().unwrap();
     let mut child = target
         .command(home.path())
-        .args([
-            "server",
-            "clean",
-            "--namespace",
-            "slow",
-            "--confirm",
-            "slow",
-        ])
+        .args(["server", "clean", "--namespace", "slow"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -7523,7 +7419,7 @@ fn at_a_terminal_a_drain_and_a_cleanup_start_one_run_with_a_request_key() {
             format!("POST servers/{CLOUD_SERVER}/drain"),
         ),
         (
-            "server clean --namespace a --confirm a".to_owned(),
+            "server clean --namespace a".to_owned(),
             "POST namespaces/a/clean".to_owned(),
         ),
     ] {
@@ -7542,28 +7438,6 @@ fn at_a_terminal_a_drain_and_a_cleanup_start_one_run_with_a_request_key() {
         assert!(key.is_some(), "{args}: {sent:?}");
         assert_eq!(seen.carried(), Vec::<String>::new(), "{args}");
     }
-}
-
-/// Catches an older script's `--approval` on a drain failing, starting a second run, or
-/// still reaching Cloud as an approval.
-#[test]
-fn an_older_scripts_approval_on_a_drain_runs_it_once() {
-    let (target, seen) = running();
-    let home = tempfile::tempdir().unwrap();
-    let (code, stderr) = person(
-        &target,
-        home.path(),
-        &["server", "drain", CLOUD_SERVER, "--approval", "drain:abc"],
-    );
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        seen.runs(),
-        [
-            format!("POST servers/{CLOUD_SERVER}/drain"),
-            "GET server-drains/drn_1".to_owned(),
-        ]
-    );
-    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 #[test]
@@ -7631,14 +7505,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
     };
     let (stdout, retry) = removing(
         cloud.command(home.path()),
-        &[
-            "--json",
-            "env",
-            "rm",
-            "staging",
-            "--confirm",
-            "shop/staging",
-        ],
+        &["--json", "env", "rm", "staging", "--yes"],
     );
     let removed: Value = result_of(&stdout);
     assert_eq!(removed["removal"], "removing", "{removed}");
@@ -7648,10 +7515,7 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
         removed["left"][0]["deployment"]["status"], "failed",
         "{removed}"
     );
-    assert_eq!(
-        retry,
-        "ployz --json --why '<REASON>' env rm staging --confirm shop/staging"
-    );
+    assert_eq!(retry, "ployz --json --why '<REASON>' env rm staging --yes");
 
     // The retry it names runs the removal again rather than refusing.
     let rerun = as_an_agent_runs(&retry);
@@ -7665,15 +7529,12 @@ fn a_removal_no_server_answers_is_still_removing_and_retries_with_the_same_rm() 
 
     let (stdout, retry) = removing(
         cloud.command(home.path()),
-        &["--json", "project", "rm", "shop", "--confirm", "shop"],
+        &["--json", "project", "rm", "shop", "--yes"],
     );
     let removed: Value = result_of(&stdout);
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(removed["project"]["name"], "shop", "{removed}");
-    assert_eq!(
-        retry,
-        "ployz --json --why '<REASON>' project rm shop --confirm shop"
-    );
+    assert_eq!(retry, "ployz --json --why '<REASON>' project rm shop --yes");
 }
 
 #[test]
@@ -7756,10 +7617,7 @@ fn a_removal_without_volumes_names_the_server_that_did_not_answer_cloud() {
     );
 
     let why = "It didn't answer, so shop/staging can't come off it yet";
-    let (code, removed) = ployz(
-        Some(&cloud),
-        &["env", "rm", "staging", "--confirm", "shop/staging"],
-    );
+    let (code, removed) = ployz(Some(&cloud), &["env", "rm", "staging", "--yes"]);
     assert_eq!(code, Some(3), "{removed}");
     assert_eq!(removed["removal"], "removing", "{removed}");
     assert_eq!(
@@ -7774,7 +7632,7 @@ fn a_removal_without_volumes_names_the_server_that_did_not_answer_cloud() {
     let home = tempfile::tempdir().unwrap();
     let output = cloud
         .command(home.path())
-        .args(["env", "rm", "staging", "--confirm", "shop/staging"])
+        .args(["env", "rm", "staging", "--yes"])
         .output()
         .unwrap();
     let said = String::from_utf8(output.stdout).unwrap();

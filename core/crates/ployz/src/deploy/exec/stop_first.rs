@@ -364,7 +364,58 @@ pub(super) async fn remove_container<C: MachineOperations>(
     let retired = if copy.drains() && unreached.may_keep_route() {
         cleanup::retire_unconfirmed(client, &copy, empty, anonymous_volumes).await
     } else {
-        cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
+        // The entry saw this run's new copies acked, but the owner checks its own view.
+        if empty == EmptyPolicy::RequireOtherIn
+            && copy.rotation == CopyRotation::In
+            && let Some(listed) = shared.listed.get(&copy.service)
+        {
+            let deadline = tokio::time::Instant::now() + cleanup::ACK_WAIT;
+            let waited = cleanup::wait_listed_until(
+                client,
+                Some(&copy.machine_id),
+                &copy.service,
+                &listed,
+                &BTreeSet::new(),
+                cancellation,
+                |_| {},
+                deadline,
+            )
+            .await;
+            match waited.map(cleanup::Waited::failure) {
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) => {
+                    let (left, error) = shared
+                        .report
+                        .failed(failure, MachineAction::RemoveContainer);
+                    shared
+                        .report
+                        .unfinished_removal(progress, &copy, running, left);
+                    return Err(error.into());
+                }
+                Err(error) => {
+                    shared.report.unfinished_removal(
+                        progress,
+                        &copy,
+                        running,
+                        Left::Failed(error.clone()),
+                    );
+                    return Err(machine_error(MachineAction::RemoveContainer, error).into());
+                }
+            }
+            match cleanup::send_out_listed(client, &copy, cancellation, deadline).await {
+                Ok(None) => {
+                    let out = cleanup::Copy {
+                        rotation: CopyRotation::Out,
+                        ..copy.clone()
+                    };
+                    cleanup::retire(client, &out, empty, anonymous_volumes, cancellation).await
+                }
+                Ok(Some(refusal)) => Ok(cleanup::Rotated::Refused(refusal)),
+                Err(error) => Err(error),
+            }
+        } else {
+            cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
+        }
     };
     match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => {

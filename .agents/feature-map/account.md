@@ -158,7 +158,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-18 Manage the team from the CLI (`ployz org member`, `ployz org invite`)
 - **Surface:** CLI
 - **Reach:** `ployz org member ls`; `ployz org member invite bob@example.com --role admin`; `ployz org member role grace@example.com member`; `ployz org member rm linus@example.com`; `ployz org invite ls`; `ployz org invite revoke bob@example.com`
-- **Proof:** `invite` prints a link (and says it emailed under MAIL=1); `role`, `rm` and `revoke` show the change and the Organization and ask yes or no, and without a terminal exit with the `--approval` retry; `invite ls` as Linus is refused; two members with one name refuse with `ambiguous`, list both emails, exit 2; through `ployz mcp` an agent is told to do it in Ployz Cloud
+- **Proof:** `invite` prints a link (and says it emailed under MAIL=1); `role`, `rm` and `revoke` show the change and the Organization and ask yes or no, and without a terminal exit 4 with the `--yes` retry; with a CI key in `PLOYZ_KEY` they're refused naming your own `ployz login`; `invite ls` as Linus is refused; two members with one name refuse with `ambiguous`, list both emails, exit 2; through `ployz mcp` an agent is told to do it in Ployz Cloud
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (`PLOYZ_KEY` per seeded user)
 - **Compat:** CLI→Cloud: published commands; a 0.3.19 CLI fetches the manifest too, so check it lists them
@@ -256,8 +256,8 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-29 Say yes before something is removed
 - **Surface:** CLI
-- **Reach:** a deploy that removes a service: `ployz service rm worker && ployz deploy` in a terminal; again with stdin not a TTY; again with `--json`; then rerun with `--approval <DIGEST>` after another deploy lands in between
-- **Proof:** terminal asks `Go ahead with …? [y/N]` and anything but y changes nothing; no terminal prints the list and the `--approval DIGEST` command; `--json` exits with `approval_required` and `details.retry`; a stale digest says `It changed after your yes` and runs nothing; `ployz env sync --value ROW` refuses `--approval`
+- **Reach:** signed in with `ployz login`, a Cloud operation that destroys something, such as `ployz volume release data`: in a terminal; again with `--json`; again without a terminal; again with `--yes`; again with a CI key in `PLOYZ_KEY`; then a `ployz deploy` that deletes a Volume, with another deploy landing while the prompt waits
+- **Proof:** the terminal lists what goes and asks `Go ahead with …? [y/N]` (with `--json` too) and anything but y prints `Nothing ran.`; without a terminal it exits 4 with `confirmation_required` and `details.retry` adding `--yes`; `--yes` runs it without asking; the CI token is refused with `This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.`; the deploy asks `Delete the data of …? [y/N]`, and when the plan moved asks again with `What this deletes changed since your yes.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`); verify-approval-binding for the carried digest
 - **Compat:** CLI→Cloud: an older ployz that sends an approval ID is refused with the update to run
@@ -301,7 +301,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-34 Delete an Organization with `ployz org rm`
 - **Surface:** CLI
-- **Reach:** `ployz org rm acme --confirm acme`; without a terminal; with `--approval <DIGEST>`
+- **Reach:** `ployz org rm acme` (answer y); without a terminal; with `--yes`
 - **Proof:** refuses while projects remain (`ployz project rm` first); always asks for a person's yes; afterwards the device moves to another Organization and says which, or asks for `ployz logout` then `ployz login` with none left; the slug is free for a new Organization
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)

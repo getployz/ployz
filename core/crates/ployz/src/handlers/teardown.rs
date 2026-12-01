@@ -9,14 +9,14 @@ use ployz_agent_tools::{Accept, Confirmation};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentView, DestructiveEffect, DestructiveKind,
     EnvironmentName, EnvironmentRef, EnvironmentSummary, EnvironmentsQuery, GoesFirst, Left,
-    ProjectName, ProjectsQuery, Removal, RemovalsQuery, Remove, RemovedQuery, ServicesQuery,
-    VolumeName, VolumesQuery, Waiting,
+    ProjectName, ProjectsQuery, Removal, Remove, RemovedQuery, ServicesQuery, VolumeName,
+    VolumesQuery, Waiting,
 };
 use serde_json::json;
 
 use super::Error;
 use super::deploy;
-use super::shared::accepted::{accepted, not_applied};
+use super::shared::accepted::not_applied;
 use super::store::{self, Store};
 use crate::cli::Rerun;
 use crate::cloud::account::StoreCallError;
@@ -102,9 +102,8 @@ fn members(
     })
 }
 
-/// Remove `environment` of `project`, or the whole Project, in one write: each
-/// `--accept-volume-loss` name goes to the members whose removal deletes it, and
-/// `--expect-version` binds the review its refusal handed back. Then run each
+/// Remove `environment` of `project`, or the whole Project, in one write, bound to
+/// the review its refusal handed back, or to `--expect-version`. Then run each
 /// removal Deployment it admitted. In process, this CLI also moves the removal on
 /// (sweep, admit what is due, run it) until the Store deleted the target; over
 /// HTTPS, Cloud carries on after the first ones and this waits until it deleted the
@@ -119,39 +118,17 @@ pub(super) fn remove(
     mut events: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Result<Option<Removed>, Error> {
     deploy::refuse_local_detach(matches, store)?;
-    let accept = accepted(matches)?;
     let again = store.again();
     let members = members(store, project, environment)?;
     let at = |name: &EnvironmentName| EnvironmentRef {
         project: Some(project.clone()),
         environment: Some(name.clone()),
     };
-    let mut accept_volume_loss = BTreeMap::new();
-    for name in &members {
-        let deletes = store.read(&RemovalsQuery {
-            environment: at(name),
-            remove: true,
-            deployment: None,
-        })?;
-        let accepted: Vec<_> = accept
-            .iter()
-            .filter(|accepted| {
-                deletes
-                    .volumes
-                    .iter()
-                    .any(|volume| &volume.name == *accepted)
-            })
-            .cloned()
-            .collect();
-        if !accepted.is_empty() {
-            accept_volume_loss.insert(name.clone(), accepted);
-        }
-    }
     let mut request = Remove {
         project: project.clone(),
         environment: environment.cloned(),
         version: matches.get_one::<String>("expect-version").cloned(),
-        accept_volume_loss,
+        accept_volume_loss: BTreeMap::new(),
         every_copy: BTreeMap::new(),
     };
     let refs: Vec<_> = members.iter().map(at).collect();
@@ -297,17 +274,18 @@ fn bound_to(error: Error, effects: &[DestructiveEffect]) -> Error {
     }
 }
 
-/// Send `request` removing `what`. The typed name confirms it, so when it carries
-/// no `--expect-version` and the Store refuses it only for a version, show what goes
-/// and send it once more bound to the version that refusal reviewed. A refusal then
-/// never asks for a version: it names what goes, and a lost Volume nobody accepted.
+/// Send `request` removing `what`. The person's yes confirms it, so when it carries
+/// no `--expect-version` and the Store refuses it for a version, show what goes and
+/// send it once more bound to the version that refusal reviewed, accepting the loss
+/// of each Volume it lists. A refusal then never asks for a version: it names what
+/// goes.
 ///
-/// A name typed at the prompt confirms only what the prompt showed, in `prompted`
-/// with the read that lists it again. Nothing is sent when the list read again now
+/// A yes at the prompt confirms only what the prompt showed, in `prompted` with the
+/// read that lists it again. Nothing is sent when the list read again now
 /// differs. Nothing is sent again, and the refusal names what changed since, when
 /// the refusal removes a Service or Volume the prompt didn't list under its
 /// Environment, or when the list read again after the refusal differs.
-/// `--confirm` showed nothing, so the name confirms the plan as it is. A plan that changed between the two sends refuses the second,
+/// `--yes` showed nothing, so it confirms the plan as it is. A plan that changed between the two sends refuses the second,
 /// saying so. Returns the effects the second send was bound to, none without one,
 /// and with an error that isn't the Store's refusal, which names what goes itself.
 /// A send that failed, with what it was bound to when it failed after binding.
@@ -341,11 +319,7 @@ fn bound(
             )));
         }
     }
-    if request.version.is_some() {
-        return send(request)
-            .map(|removal| (removal, Vec::new()))
-            .map_err(unbound);
-    }
+    let pinned = request.version.clone();
     let refused = match send(request) {
         Err(StoreCallError::Refused(refused)) => refused,
         sent => return sent.map(|removal| (removal, Vec::new())).map_err(unbound),
@@ -354,16 +328,21 @@ fn bound(
         version,
         effects,
         by_environment,
-        unaccepted: false,
-    }) = Reviewed::of(&refused, &request.accept_volume_loss)
+        lost,
+    }) = Reviewed::of(&refused)
     else {
         return Err(unbound(StoreCallError::Refused(ask(
             refused,
-            request,
             what,
             &Changed::No,
         ))));
     };
+    if pinned
+        .as_ref()
+        .is_some_and(|pinned| !store::refines(pinned, &version))
+    {
+        return Err(unbound(StoreCallError::Refused(refused)));
+    }
     if let Some((shown, listed)) = prompted {
         let unlisted = shown.unlisted(&effects, by_environment.as_ref());
         let since = match unlisted.is_empty() {
@@ -372,17 +351,15 @@ fn bound(
         };
         if !since.is_empty() {
             let since = Changed::SinceConfirmed(since);
-            return Err(unbound(StoreCallError::Refused(ask(
-                refused, request, what, &since,
-            ))));
+            return Err(unbound(StoreCallError::Refused(ask(refused, what, &since))));
         }
     }
     ui::note(format_args!("Removing {what} {}.", said(&effects)));
     request.version = Some(version);
+    request.accept_volume_loss = lost;
     let removal = send(request).map_err(|error| match error {
         StoreCallError::Refused(refused) => unbound(StoreCallError::Refused(ask(
             refused,
-            request,
             what,
             &Changed::WhileRunning,
         ))),
@@ -400,15 +377,12 @@ struct Reviewed {
     effects: Vec<DestructiveEffect>,
     /// The same effects by the Environment they remove from, when the Store says.
     by_environment: Option<BTreeMap<EnvironmentName, Vec<DestructiveEffect>>>,
-    /// Whether it loses a Volume `accepted` doesn't name.
-    unaccepted: bool,
+    /// The Volumes whose data it deletes, by Environment.
+    lost: BTreeMap<EnvironmentName, Vec<VolumeName>>,
 }
 
 impl Reviewed {
-    fn of(
-        refused: &ployz_core::RpcError,
-        accepted: &BTreeMap<EnvironmentName, Vec<VolumeName>>,
-    ) -> Option<Self> {
+    fn of(refused: &ployz_core::RpcError) -> Option<Self> {
         if refused.code != RpcErrorCode::ConfirmationRequired {
             return None;
         }
@@ -418,18 +392,11 @@ impl Reviewed {
             Some(Accept::ByEnvironment(lost)) => lost,
             None | Some(Accept::Names(_)) => return None,
         };
-        let unaccepted = lost.iter().any(|(environment, volumes)| {
-            volumes.iter().any(|volume| {
-                !accepted
-                    .get(environment)
-                    .is_some_and(|names| names.contains(volume))
-            })
-        });
         Some(Self {
             version: confirmation.version?,
             effects: confirmation.effects?,
             by_environment: confirmation.effects_by_environment,
-            unaccepted,
+            lost,
         })
     }
 }
@@ -443,7 +410,7 @@ enum Changed {
     WhileRunning,
 }
 
-/// The Services and Volumes the prompt listed before a person typed the name, by
+/// The Services and Volumes the prompt listed before a person said yes, by
 /// Environment.
 #[derive(Debug, Default)]
 pub(super) struct Shown(BTreeMap<EnvironmentName, Listed>);
@@ -554,20 +521,10 @@ impl Listed {
     }
 }
 
-/// `refused` as a person who typed the name reads it: what goes, without the
-/// version, and whether it `changed` since this command showed it.
-fn ask(
-    mut refused: ployz_core::RpcError,
-    request: &Remove,
-    what: &str,
-    changed: &Changed,
-) -> ployz_core::RpcError {
-    let Some(Reviewed {
-        effects,
-        unaccepted,
-        ..
-    }) = Reviewed::of(&refused, &request.accept_volume_loss)
-    else {
+/// `refused` as a person who said yes reads it: what goes, without the version, and
+/// whether it `changed` since this command showed it.
+fn ask(mut refused: ployz_core::RpcError, what: &str, changed: &Changed) -> ployz_core::RpcError {
+    let Some(Reviewed { effects, .. }) = Reviewed::of(&refused) else {
         return refused;
     };
     if let Some(details) = refused.details.as_object_mut() {
@@ -582,11 +539,10 @@ fn ask(
             "What this removes changed while it ran, so nothing was removed. ".to_owned()
         }
     };
-    let go = match unaccepted {
-        true => "Accept each lost Volume by name to go ahead",
-        false => "Run it again to go ahead",
-    };
-    refused.message = format!("{changed}Removing {what} {}. {go}", said(&effects));
+    refused.message = format!(
+        "{changed}Removing {what} {}. Run it again to go ahead",
+        said(&effects)
+    );
     refused
 }
 
@@ -604,7 +560,7 @@ fn said(effects: &[DestructiveEffect]) -> String {
 pub(super) struct Removed {
     #[serde(flatten)]
     pub(super) removal: Removal,
-    /// What the typed name confirmed, as the Store reviewed it: what the removal
+    /// What the person's yes confirmed, as the Store reviewed it: what the removal
     /// was bound to when this command bound it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) effects: Vec<DestructiveEffect>,
@@ -858,41 +814,6 @@ impl Inventory {
 mod tests {
     use super::*;
 
-    #[test]
-    fn each_removal_takes_the_approval_its_refusal_names() {
-        for args in [
-            &["env", "shutdown", "production", "--project", "shop"][..],
-            &["env", "rm", "staging", "--project", "shop"],
-            &["project", "rm", "shop"],
-            &[
-                "deployment",
-                "redeploy",
-                "00000000-0000-4000-8000-000000000101",
-            ],
-            &[
-                "deployment",
-                "cancel",
-                "00000000-0000-4000-8000-000000000101",
-            ],
-        ] {
-            let parsed = crate::cli::command()
-                .try_get_matches_from(
-                    ["ployz"]
-                        .iter()
-                        .chain(args)
-                        .chain(&["--approval", "remove:abc"]),
-                )
-                .unwrap_or_else(|error| panic!("{args:?}: {error}"));
-            assert_eq!(
-                crate::handlers::leaf_matches(&parsed)
-                    .get_one::<String>("approval")
-                    .map(String::as_str),
-                Some("remove:abc"),
-                "{args:?}"
-            );
-        }
-    }
-
     fn asks(version: &str, service: &str) -> StoreCallError {
         asks_in(version, "production", service)
     }
@@ -970,8 +891,7 @@ mod tests {
     /// that is present but is not each Environment's Volumes reads as no review.
     fn reviewed_before(
         refused: &ployz_core::RpcError,
-        accepted: &BTreeMap<EnvironmentName, Vec<VolumeName>>,
-    ) -> Option<(String, bool)> {
+    ) -> Option<(String, BTreeMap<EnvironmentName, Vec<VolumeName>>)> {
         if refused.code != RpcErrorCode::ConfirmationRequired {
             return None;
         }
@@ -980,27 +900,15 @@ mod tests {
             Some(accept) => serde_json::from_value(accept.clone()).ok()?,
             None => BTreeMap::new(),
         };
-        let unaccepted = lost.iter().any(|(environment, volumes)| {
-            volumes.iter().any(|volume| {
-                !accepted
-                    .get(environment)
-                    .is_some_and(|names| names.contains(volume))
-            })
-        });
         let version = details.get("version")?.as_str()?.to_owned();
         let _: Vec<DestructiveEffect> =
             serde_json::from_value(details.get("effects")?.clone()).ok()?;
-        Some((version, unaccepted))
+        Some((version, lost))
     }
 
     #[test]
     fn a_refusal_is_reviewed_as_it_always_was_whatever_its_accept_holds() {
         let effect = json!({ "kind": "removes_service", "name": "web", "node": "n", "path": "p" });
-        let accepted: BTreeMap<EnvironmentName, Vec<VolumeName>> = [(
-            EnvironmentName::parse("production").unwrap(),
-            vec![VolumeName::parse("data").unwrap()],
-        )]
-        .into();
         let table = [
             (
                 "accept absent",
@@ -1046,9 +954,8 @@ mod tests {
         for (name, details) in table {
             let refused = ployz_core::RpcError::confirmation_required("refused".to_owned())
                 .with_details(details);
-            let now = Reviewed::of(&refused, &accepted)
-                .map(|reviewed| (reviewed.version, reviewed.unaccepted));
-            assert_eq!(now, reviewed_before(&refused, &accepted), "{name}");
+            let now = Reviewed::of(&refused).map(|reviewed| (reviewed.version, reviewed.lost));
+            assert_eq!(now, reviewed_before(&refused), "{name}");
         }
     }
 

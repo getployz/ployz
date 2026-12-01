@@ -268,7 +268,7 @@ fn named<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
 }
 
 /// The argument names `ployz schema` lists for an entry: `--name` for a flag, the
-/// upper-cased name for a positional, and `--approval` when the gate asks.
+/// upper-cased name for a positional, and `--yes` when the gate asks.
 fn expected_args(entry: &Value) -> Vec<String> {
     let positional: Vec<&str> = entry["positional"]
         .as_array()

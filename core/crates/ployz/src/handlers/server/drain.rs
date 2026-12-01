@@ -89,7 +89,7 @@ fn through_cloud(
         Method::POST,
         &format!("servers/{}/drain", machine.id),
         &json!({ "server_name": machine.name }),
-        Some(&key),
+        cloud::http::Carried::key(&key),
     ))?;
     #[derive(Deserialize)]
     struct Finished {

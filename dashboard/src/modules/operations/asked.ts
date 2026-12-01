@@ -10,12 +10,15 @@ export type OperationAsked = {
   effects: DestructiveEffect[];
   /** The Protected Environment it lands in when its caller can't protect it: an owner or admin does it instead. */
   protected?: string;
-  /** It asks from the CLI though it destroys nothing, as a Cluster rename does: old private names stop answering. */
+  /**
+   * It asks though it destroys nothing: a Cluster rename, whose old private names stop answering, or a restore, which
+   * drops the writes since its copy's last sync.
+   */
   alwaysAsks?: true;
-  /** It asks an agent though it destroys nothing, as a restore does: it drops the writes since its copy's last sync. */
-  asksAgents?: true;
   /** The `ployz` command a person runs to do it, which an agent's refusal names. */
   ployz?: string;
+  /** Writes it loses that no effect names, said to the person asked: a restore's since its copy's last sync. */
+  loses?: string;
 };
 
 /** The verbs that don't read as their own name: a card's title for each, and how a refusal says what was asked. */

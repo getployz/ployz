@@ -65,7 +65,6 @@ fn staged_after_refusal(image: Option<&str>) -> Vec<serde_json::Value> {
         services: vec![web],
         version: None,
         source: None,
-        accept: Vec::new(),
         message: None,
         no_prune: false,
     };

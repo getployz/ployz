@@ -128,6 +128,16 @@ const send = Effect.fn(function* (path: string, headers: Headers, body: Body | u
   return { status: exit.value.status, json: decodeReply(text) };
 });
 
+/** [`send`] from a person's own `ployz`, which they say yes to when Cloud asks them: it goes again with the digest Cloud named. */
+const saidYes = Effect.fn(function* (path: string, headers: Headers, body: Body | undefined) {
+  const asked = yield* send(path, headers, body);
+  const approval = asked.json.error?.details?.approval;
+  if (asked.json.error?.code !== "approval_required" || approval === undefined) return asked;
+  const again = new Headers(headers);
+  again.set("x-ployz-approval", approval);
+  return yield* send(path, again, body);
+});
+
 /** One CLI request, signed in as `session` unless it's undefined. */
 const request = (path: string, session: string | undefined, body: Body | undefined, method = "POST") =>
   send(path, session === undefined ? new Headers() : signedIn(session), body, method);
@@ -456,7 +466,7 @@ it.live(
         assert.deepStrictEqual((yield* listAllRules(organizationId)).protected, ["shop/production"], "Permissions lists it as the built-in Protected rule");
 
         yield* role("admin");
-        assert.strictEqual((yield* write(protect(false))).status, 200, "an admin unprotects production from the CLI, which asked them yes or no");
+        assert.strictEqual((yield* saidYes("write", signedIn(bob.session), protect(false))).status, 200, "an admin unprotects production from the CLI, which asked them yes or no");
         assert.deepStrictEqual(yield* protection(), [["production", false]]);
       }).pipe(Effect.provide(cloud));
     }),
@@ -722,8 +732,13 @@ it.live(
 
         // The person unprotects the default, production; staging becomes the default after Cloud read it, before the write lands.
         yield* Effect.promise(toDefault("production"));
+        // The person said yes to unprotecting production; staging becomes the default as their yes comes back.
+        const unprotect = { command: "set_environment_protected", environment: here, protected: false } as const;
+        const asked = yield* send("write", signedIn(session), unprotect);
+        const yes = signedIn(session);
+        yes.set("x-ployz-approval", asked.json.error?.details?.approval ?? assert.fail("not asked"));
         const moved = yield* afterListing(toDefault("staging"));
-        const raced = yield* send("write", signedIn(session), { command: "set_environment_protected", environment: here, protected: false });
+        const raced = yield* send("write", yes, unprotect);
         // The write names the default, now staging, which Cloud didn't decide on.
         assert.deepStrictEqual([raced.json.error?.code, raced.json.error?.message], ["conflict", "staging isn't the Environment this was decided on; read it and ask again"]);
         assert.isTrue(moved());
@@ -1816,7 +1831,7 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
 const ceilingCloud = storeTestCloudWith(AuthLive);
 const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
-it.live("a token that may protect only staging protects and unprotects staging, and production refuses", () =>
+it.live("a CI token that may protect only staging protects staging but can't unprotect it, and production refuses", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "cli");
@@ -1826,8 +1841,10 @@ it.live("a token that may protect only staging protects and unprotects staging, 
       }
       assert.strictEqual((yield* send("write", headers, protectIn("staging", true))).status, 200);
       assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
-      assert.strictEqual((yield* send("write", headers, protectIn("staging", false))).status, 200);
-      assert.deepStrictEqual(yield* state, [["production", true], ["staging", false]]);
+      // Unprotecting destroys a protection, which a CI token is refused even where it may protect.
+      const unprotect = yield* saidYes("write", headers, protectIn("staging", false));
+      assert.deepStrictEqual([unprotect.status, unprotect.json.error?.code], [403, "forbidden"]);
+      assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
     }).pipe(Effect.provide(yield* ceilingCloud));
   }), 60_000);
 

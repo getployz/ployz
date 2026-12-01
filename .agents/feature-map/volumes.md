@@ -139,7 +139,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 
 ### VOL-16 Deleted data waits in the Server's trash for 7 days
 - **Surface:** daemon
-- **Reach:** `ployz volume rm data`, then `ployz deploy --accept-volume-loss data --expect-version <v>` (the refusal names `<v>`); restart `ployzd`; power the Server off for a while; advance past 7 days of uptime
+- **Reach:** `ployz volume rm data`, then `ployz deploy` and answer y at `Delete the data of data? [y/N]` (or `--yes`); restart `ployzd`; power the Server off for a while; advance past 7 days of uptime
 - **Proof:** `zfs list` shows the dataset moved from `ployz/ployz/<project>-<env>_vol-<id>` to `ployz/ployz-trash/<entry id>`; `sudo ployz volume trash ls` lists the entry with DELETED and EXPIRES 7 days later, which moves only while the Server runs; `zfs list` still counts its space; after 7 days of uptime the entry and dataset are gone
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -175,7 +175,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 
 ### VOL-20 When a Volume's Server goes down, its Services wait and the mirror can take over
 - **Surface:** dashboard
-- **Reach:** a Volume on web-1 with a mirror on web-2; `power off` web-1; open the Volume's **Copies**; forget web-1 (**Forget server**, or `ployz server forget web-1 --confirm dead`); **Use mirror**; Deploy and confirm **Data loss**
+- **Reach:** a Volume on web-1 with a mirror on web-2; `power off` web-1; open the Volume's **Copies**; forget web-1 (**Forget server**, or `ployz server forget web-1`); **Use mirror**; Deploy and confirm **Data loss**
 - **Proof:** nothing moves on its own; Copies says `web-1 is not answering`, `Changes after <time> lost`, and **Live** reads **Not answering**; **Use mirror** shows only after the forget and only while the mirror is the last copy; after deploy the Service runs on web-2 and `md5sum` matches the mirror's last refresh; a CLI or Cloud move is refused while web-1 is down
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2 with verify-server `power off`; verify-volume-runs for Machines away
@@ -409,7 +409,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 
 ### VOL-46 Remove a Namespace no Environment owns
 - **Surface:** CLI
-- **Reach:** leave a Namespace behind (kill an `env rm` partway); signed in, `ployz server clean`, then `ployz server clean --namespace my-app-staging --confirm my-app-staging`; again with `--context`. Also: `/cloud/ada/~/servers/<serverId>` → **Running here** → **Namespaces no Project owns** → **Remove**; MCP `server_clean`.
+- **Reach:** leave a Namespace behind (kill an `env rm` partway); signed in, `ployz server clean`, then `ployz server clean --namespace my-app-staging` (answer y, or `--yes`); again with `--context`. Also: `/cloud/ada/~/servers/<serverId>` → **Running here** → **Namespaces no Project owns** → **Remove**; MCP `server_clean`.
 - **Proof:** the list marks it **Not in any Project**; the removal asks yes or no, then `docker ps` and `zfs list` on every Server lack its containers and Volumes; without a terminal it fails `confirmation_required` naming the Volumes whose data goes; a member gets the owner-or-admin refusal and exit 1
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the Server page
@@ -419,7 +419,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 ### VOL-47 A Protected Environment holds a member's Volume runs for an owner
 - **Surface:** CLI
 - **Reach:** as a member (or a token without `environments:protect`), in a Protected Environment: `ployz volume move`, `restore`, `release`, `mirror rm`, `set --size`; then `ployz volume mirror` and `sync`
-- **Proof:** each gated call is refused with **An owner or admin does this.** or waits for an owner or admin to approve (then `--approval <DIGEST>`); `mirror` and `sync` go through without asking. The docs disagree on which: move-a-volume.md says move, restore, release, mirror removal and resize are refused, while mirror-a-volume.md, restore-a-volume.md and volumes.md say `mirror rm`, restore and resize wait for approval. Record what each does.
+- **Proof:** each gated call is refused with **An owner or admin does this.** or waits for an owner or admin to approve; `mirror` and `sync` go through without asking. The docs disagree on which: move-a-volume.md says move, restore, release, mirror removal and resize are refused, while mirror-a-volume.md, restore-a-volume.md and volumes.md say `mirror rm`, restore and resize wait for approval. Record what each does.
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the member view
 - **Compat:** none

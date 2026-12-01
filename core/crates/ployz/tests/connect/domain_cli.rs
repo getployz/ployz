@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use ployz_core::{CertificateAvailability, CertificateHost, CertificateObservation, IngressHost};
+use ployz_core::{
+    CertificateAvailability, CertificateHost, CertificateObservation, IngressHost, MachineRow, Row,
+    RowOp,
+};
 use ployz_store::{
     Actor, Admit, ConfigStore, Deploy, DeploymentId, EnvironmentName, EnvironmentRef,
     OrganizationId, ProjectName, RunEvidence, RunnerId, SealingKey, Trusted,
@@ -121,18 +124,23 @@ async fn live_domain() -> (
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
     let service = DiscoveryService::new(test_description());
-    let mut frame = empty_watch_frame();
     let mut ingress = machine('a', "one");
     ingress.machine.public_ip = Some("203.0.113.7".parse().unwrap());
-    frame.machines.push(ingress);
-    frame.certificates.push(CertificateObservation {
-        hostname: CertificateHost::from(IngressHost::parse(HOST).unwrap()),
-        status: CertificateAvailability::Available,
-        last_error: None,
-        backoff: None,
-        via_proxy: false,
-    });
-    service.emit_watch_frame_on_open(frame);
+    service.open_with_rows(vec![
+        RowOp::Put(Row::Machine(MachineRow {
+            machine: ingress.machine,
+            membership: ingress.membership,
+            membership_evidence: None,
+            heard: None,
+        })),
+        RowOp::Put(Row::Certificate(CertificateObservation {
+            hostname: CertificateHost::from(IngressHost::parse(HOST).unwrap()),
+            status: CertificateAvailability::Available,
+            last_error: None,
+            backoff: None,
+            via_proxy: false,
+        })),
+    ]);
     let (address, server) = serve_discovery(service).await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store.db");

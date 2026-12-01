@@ -1250,7 +1250,7 @@ fn a_server_that_has_not_joined_names_how_to_forget_it_by_id() {
                 "reason": "machine_down",
                 "message": format!(
                     "Hasn't joined and may still be joining. Once that Server is deleted or won't \
-                     join, take it out with `ployz server forget {} --confirm dead`.",
+                     join, take it out with `ployz server forget {}`.",
                     never.id.as_str()
                 ),
                 "machine": "machine-4",

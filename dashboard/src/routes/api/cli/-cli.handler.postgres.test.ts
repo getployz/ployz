@@ -290,6 +290,7 @@ const Reply = Schema.Struct({
       ])),
       approval: Schema.optionalKey(Schema.Union([Schema.String, Approval])),
       approval_id: Schema.optionalKey(Schema.String),
+      who: Schema.optionalKey(Schema.String),
       channel: Schema.optionalKey(Schema.String),
       effects: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: Schema.String, name: Schema.String }))),
       operation: Schema.optionalKey(Schema.Struct({ verb: Schema.String, name: Schema.String })),
@@ -352,6 +353,15 @@ const fullToken = Effect.fn(function* (as: As, body: CliBody) {
   const id = made.json.token?.id ?? assert.fail(made.text);
   yield* (yield* Database).drizzle.update(organizationToken).set({ permissions: null, environmentId: null }).where(eq(organizationToken.id, id));
   return made;
+});
+
+/** [`cli`] from a person's own `ployz`, which they say yes to when Cloud asks them: the call goes again with the digest it named. */
+const answered = Effect.fn(function* (method: string, path: string, as: As, body?: CliBody) {
+  const asked = yield* cli(method, path, as, body);
+  const details = asked.json.error?.details;
+  const approval = details?.approval;
+  if (asked.json.error?.code !== "approval_required" || details?.who !== "you" || !Schema.is(Schema.String)(approval)) return asked;
+  return yield* cli(method, path, { ...as, approval }, body);
 });
 
 /** `effect` as Cloud runs it `ms` later, for a memo that holds for a while. */
@@ -1892,14 +1902,18 @@ it.live(
 
         // A Server offline: the Organization stays, disabled, and says which Server must still confirm.
         server.online = false;
-        const partial = yield* cli("DELETE", `organizations/${alice.organization.id}`, alice);
+        const asked = yield* cli("DELETE", `organizations/${alice.organization.id}`, alice);
+        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
+        assert.strictEqual(asked.json.error?.details?.who, "you", asked.text);
+        assert.lengthOf(yield* database.drizzle.select().from(organizationPairing), 1);
+        const partial = yield* answered("DELETE", `organizations/${alice.organization.id}`, alice);
         assert.deepInclude(partial.json, { organization: slug, removed: false, servers: { confirmed: [], unconfirmed: [machine] } });
         assert.lengthOf(yield* database.drizzle.select().from(organization).where(eq(organization.id, alice.organization.id)), 1);
         assert.lengthOf(yield* database.drizzle.select().from(organizationPairing), 1);
 
         // The same command confirms it once the Server is back, clearing Cloud's key and every device key.
         server.online = true;
-        const removed = yield* cli("DELETE", `organizations/${alice.organization.id}`, alice);
+        const removed = yield* answered("DELETE", `organizations/${alice.organization.id}`, alice);
         assert.deepInclude(removed.json, { organization: slug, removed: true, servers: { confirmed: [machine], unconfirmed: [] } });
         assert.deepStrictEqual([...server.slots.keys()], []);
         assert.lengthOf(yield* database.drizzle.select().from(organization).where(eq(organization.id, alice.organization.id)), 0);
@@ -1992,10 +2006,10 @@ it.live(
   60_000,
 );
 
-// Catches an agent token removing an Organization or forgetting its Servers with no person, or a person's own `ployz`
-// made to wait on a yes their terminal already gave.
+// Catches an agent or CI token removing an Organization or forgetting its Servers with no person, or a person's own
+// `ployz` going ahead without their yes to what Cloud asked.
 it.live(
-  "org rm and forgetting every Server wait on a human for an agent token, and ask nothing from ployz or the dashboard",
+  "org rm and forgetting every Server wait on a human for an agent token, are refused to a CI token, and ask a person's own ployz first",
   () =>
     Effect.gen(function* () {
       const fake = fakeServers();
@@ -2041,12 +2055,27 @@ it.live(
         assert.lengthOf(yield* pairings(organizationId), 1);
         assert.lengthOf(yield* organizations(organizationId), 1);
 
-        // A person's `ployz` asked them yes or no in their own terminal, so Cloud runs it at once.
+        // A CI token never says yes for a person, with or without a digest.
         const bearer = cliToken?.secret ?? assert.fail("no cli token");
-        const forgotten = yield* cli("POST", "forget-servers", { bearer }, { organization: slug });
+        for (const approval of [undefined, "d".repeat(64)]) {
+          const as = approval === undefined ? { bearer } : { bearer, approval };
+          const ci = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
+          assert.deepStrictEqual(refusedWith(yield* cli("POST", "forget-servers", as, { organization: slug })), [403, ci]);
+          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, ci]);
+        }
+        assert.lengthOf(yield* pairings(organizationId), 1);
+
+        // A person's own `ployz` is asked first, and goes ahead with the digest of what they said yes to.
+        const asked = yield* cli("POST", "forget-servers", alice, { organization: slug });
+        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
+        assert.strictEqual(asked.json.error?.details?.who, "you", asked.text);
+        assert.lengthOf(yield* pairings(organizationId), 1);
+        const stale = yield* cli("POST", "forget-servers", { ...alice, approval: "d".repeat(64) }, { organization: slug });
+        assert.strictEqual(stale.json.error?.code, "approval_required", stale.text);
+        const forgotten = yield* answered("POST", "forget-servers", alice, { organization: slug });
         assert.deepInclude(forgotten.json, { organization: slug, servers: [{ id: machine, name: machine, reach: "didnt_answer" }] }, forgotten.text);
         assert.lengthOf(yield* pairings(organizationId), 0);
-        assert.deepInclude((yield* cli("DELETE", `organizations/${organizationId}`, { bearer })).json, { organization: slug, removed: true });
+        assert.deepInclude((yield* answered("DELETE", `organizations/${organizationId}`, alice)).json, { organization: slug, removed: true });
         assert.lengthOf(yield* organizations(organizationId), 0);
       }).pipe(Effect.provide(layer));
     }),
@@ -2216,7 +2245,7 @@ const leftBehindCluster = leftBehindClusterOf({ observesFra1: true, sessionsOpen
 // Catches a person's own `ployz server clean`, drain or forget made to wait on a yes their terminal already gave, or a
 // resent clean starting a second run.
 it.live(
-  "the CLI's clean, drain and forget start at once, and a resent clean starts one run",
+  "the CLI's clean and forget ask the person first and its drain starts at once, and a resent clean starts one run",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-operations-test" });
@@ -2225,11 +2254,14 @@ it.live(
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
 
-        const started = yield* cli("POST", "namespaces/left-behind/clean", alice);
+        const asked = yield* cli("POST", "namespaces/left-behind/clean", alice);
+        assert.deepStrictEqual([asked.status, asked.json.error?.code, asked.json.error?.details?.who], [409, "approval_required", "you"], asked.text);
+        assert.lengthOf(sent.mock.calls, 0);
+        const started = yield* answered("POST", "namespaces/left-behind/clean", alice);
         assert.strictEqual(started.status, 202, started.text);
         const cleanupId = started.json.id ?? assert.fail("no clean id");
         assert.deepStrictEqual((yield* cli("GET", `namespace-cleanups/${cleanupId}`, alice)).json, { state: "pending" });
-        const again = yield* cli("POST", "namespaces/left-behind/clean", alice);
+        const again = yield* answered("POST", "namespaces/left-behind/clean", alice);
         assert.strictEqual(again.json.id, cleanupId);
         assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`namespace-cleanup-${cleanupId}`]);
         assert.strictEqual((yield* cli("GET", "namespace-cleanups/not-a-uuid", alice)).json.error?.code, "not_found");
@@ -2244,7 +2276,7 @@ it.live(
         const unseen = yield* cli("POST", `servers/${"e".repeat(32)}/drain`, alice);
         assert.deepStrictEqual([unseen.status, unseen.json.error?.message], [404, "No such Server."]);
 
-        const removal = yield* cli("POST", `servers/${fra1}/forget`, alice, {});
+        const removal = yield* answered("POST", `servers/${fra1}/forget`, alice, {});
         assert.strictEqual(removal.status, 200, removal.text);
         assert.isString(removal.json.id, removal.text);
       }).pipe(Effect.provide(layer));
@@ -2253,7 +2285,7 @@ it.live(
 );
 
 it.live(
-  "an agent token's destroy is refused with where a person does it, even carrying a yes",
+  "an agent token's destroy is refused with where a person does it, even carrying a yes, and a CI token's outright",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-agent-token-test" });
@@ -2265,7 +2297,7 @@ it.live(
         const mint = Effect.fn(function* (body: CliBody) {
           const made = body["kind"] === "agent"
             ? yield* cli("POST", "tokens", alice, { expires_in_days: 30, ...body })
-            : yield* ciToken(alice, { expires_in_days: 30, ...body });
+            : yield* fullToken(alice, { expires_in_days: 30, ...body });
           return (made.json.token ?? assert.fail(made.text)).secret;
         });
         assert.strictEqual((yield* cli("POST", "tokens", alice, { name: "x", expires_in_days: 30, kind: "dashboard" })).status, 422);
@@ -2287,6 +2319,12 @@ it.live(
         for (const carried of [{}, { approval }]) {
           const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: agent, ...carried });
           assert.deepStrictEqual(refusedWith(refused), [403, remedy], refused.text);
+        }
+        // A CI token's destroy is refused outright, with no proposal, even carrying a yes.
+        const ciRefusal = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
+        for (const carried of [{}, { approval }]) {
+          const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: ci, ...carried });
+          assert.deepStrictEqual(refusedWith(refused), [403, ciRefusal], refused.text);
         }
         assert.lengthOf(yield* drizzle.select().from(namespaceCleanup), 0);
       }).pipe(Effect.provide(layer));
@@ -2433,9 +2471,9 @@ it.live(
         assert.notStrictEqual(elsewhere.status, 202, elsewhere.text);
         assert.lengthOf(sent.mock.calls, 0);
 
-        const started = yield* cli("POST", `servers/${fra1}/forget`, keyed, {});
+        const started = yield* answered("POST", `servers/${fra1}/forget`, keyed, {});
         const removalId = started.json.id ?? assert.fail(started.text);
-        assert.strictEqual((yield* cli("POST", `servers/${fra1}/forget`, keyed, {})).json.id, removalId);
+        assert.strictEqual((yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id, removalId);
         assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`machine-remove-${removalId}`]);
       }).pipe(Effect.provide(layer));
     }),
@@ -2454,7 +2492,7 @@ it.live(
         const { drizzle } = yield* Database;
         const alice = yield* signUp("alice");
         const keyed = { ...alice, key: "forget-fra-1-gone" };
-        const removalId = (yield* cli("POST", `servers/${fra1}/forget`, keyed, {})).json.id ?? assert.fail("no removal id");
+        const removalId = (yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id ?? assert.fail("no removal id");
         const ended = new Date();
         yield* drizzle.update(machineRemoveAttempt).set({ state: "succeeded", inngestRunId: "run-1", startedAt: ended, terminalAt: ended })
           .where(eq(machineRemoveAttempt.id, removalId));
@@ -2474,23 +2512,20 @@ it.live(
 );
 
 it.live(
-  "a clean names the Volumes it would delete before anyone confirms, and its preview and its run each plan on one Engine session",
+  "a clean names the Volumes it would delete when it asks, and its ask and its run each plan on one Engine session",
   () =>
     Effect.gen(function* () {
       const cluster: LeftBehind = { observesFra1: true, sessionsOpened: 0 };
       const layer = yield* cliLayer(fakeServers().layer, { runtime: leftBehindClusterOf(cluster) });
       yield* Effect.gen(function* () {
         const alice = yield* signUp("alice");
-        const preview = yield* cli("GET", "namespaces/left-behind/clean", alice);
-        assert.strictEqual(preview.status, 200);
-        assert.deepStrictEqual(preview.json, {
-          namespace: "left-behind",
-          volumes: [{ ...leftBehind.id, label: "used by web at /data on fra-1" }],
-        });
+        const asked = yield* cli("POST", "namespaces/left-behind/clean", alice);
+        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
+        assert.isTrue(asked.json.error?.details?.effects?.some((effect) => effect.kind === "deletes_volume" && effect.name === "used by web at /data on fra-1"), asked.text);
         assert.strictEqual(cluster.sessionsOpened, 1);
-
         cluster.sessionsOpened = 0;
-        const started = yield* cli("POST", "namespaces/left-behind/clean", alice);
+        const approval = asked.json.error?.details?.approval;
+        const started = yield* cli("POST", "namespaces/left-behind/clean", { ...alice, approval: Schema.is(Schema.String)(approval) ? approval : assert.fail(asked.text) });
         assert.strictEqual(started.status, 202, started.text);
         assert.strictEqual(cluster.sessionsOpened, 1);
       }).pipe(Effect.provide(layer));
@@ -2573,9 +2608,9 @@ const ownerOf = Effect.fn(function* (organizationId: string) {
 });
 
 // Catches an agent token forgetting a Server that holds a Volume's only copy with no person, or a person's own `ployz
-// server forget`, which surveyed and confirmed that loss in their terminal, made to wait on another yes.
+// server forget` starting it before they said yes to what Cloud names.
 it.live(
-  "a forget of a Server holding a Volume's only copy waits on a person for an agent token, and starts at once from ployz",
+  "a forget of a Server holding a Volume's only copy waits on a person for an agent token, and asks the person's own ployz first",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-forget-volume-test" });
@@ -2591,7 +2626,11 @@ it.live(
         assert.deepStrictEqual(refusedWith(byAgent), [403, "This forget of fra-1 needs a person. Do it in Ployz Cloud (or run `ployz server forget fra-1`)."], byAgent.text);
         assert.lengthOf(sent.mock.calls, 0);
 
-        const started = yield* cli(forget.method, forget.path, alice, forget.body);
+        const asked = yield* cli(forget.method, forget.path, alice, forget.body);
+        assert.strictEqual(asked.json.error?.code, "approval_required", asked.text);
+        assert.deepStrictEqual(asked.json.error?.details?.effects?.map(({ kind }) => kind), ["removes_server", "deletes_volume"], asked.text);
+        assert.lengthOf(sent.mock.calls, 0);
+        const started = yield* answered(forget.method, forget.path, alice, forget.body);
         assert.strictEqual(started.status, 200, started.text);
         assert.isString(started.json.id, started.text);
         assert.lengthOf(sent.mock.calls, 1);
@@ -2702,7 +2741,7 @@ for (const operation of shownServerRuns) {
         yield* Effect.gen(function* () {
           const runNames = (organizationId: string) =>
             operationsOn(organizationId, { kind: "server", machine: fra1 }, null, 5).pipe(Effect.map((runs) => runs.map(({ run }) => run)));
-          const started = (as: As, body: CliBody) => cli(operation.method, operation.path, as, body);
+          const started = (as: As, body: CliBody) => answered(operation.method, operation.path, as, body);
 
           const alice = yield* signUp("alice");
           const shown = yield* started(alice, { ...operation.body, server_name: "old" });
