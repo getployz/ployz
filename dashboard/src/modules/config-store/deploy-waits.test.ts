@@ -98,3 +98,27 @@ it("names each Service kept in a region no Server is in, once the Servers are kn
   expect(waits).toEqual([{ service: "web", why: "no Server in fra", refused: false }, { service: "api", why: "no Server in fra or nbg", refused: false }]);
   expect(deployWaits({ services: [web], home: "fra", volumes: [], copies: [], servers: [] })).toEqual([]);
 });
+
+it("names a Service whose Volume is on a Server its row doesn't match, though another Server in the region does", () => {
+  const pooled = [{ id: "m1", name: "machine-1", region: "fsn" }, { id: "m3", name: "boat-1", region: "fsn", labels: { pool: "boat" } }];
+  const boat = { ...postgres, replicas: [{ pool: "boat", count: 1 }] };
+  expect(deployWaits({ services: [boat], home: "fsn", volumes, copies: [copy("m1")], servers: pooled })).toEqual([{
+    service: "postgres",
+    why: "its Volume pg-data is on machine-1, which its row of replicas doesn't match. Move it with ployz volume move pg-data --to <a server the row matches>, or set the row to match machine-1",
+    refused: false,
+  }]);
+  expect(deployWaits({ services: [boat], home: "fsn", volumes, copies: [copy("m3")], servers: pooled })).toEqual([]);
+});
+
+it("refuses a Service whose rows are all in one region when a Service sharing its Volume is kept apart", () => {
+  const shared = [{ id: "v1", name: "pg-data", mounts: [{ service: "postgres" }, { service: "reader" }] }];
+  const [unpooled, boat] = [{ region: "fsn", count: 1 }, { region: "fsn", pool: "boat", count: 1 }] as const;
+  const rows = { ...postgres, replicas: [unpooled, boat] };
+  const pooled = [...servers, { id: "m3", name: "boat-1", region: "fsn", labels: { pool: "boat" } }];
+  const waits = deployWaits({ services: [rows, { name: "reader", replicas: { syd: 1 } }], home: "fsn", volumes: shared, copies: [copy("m2")], servers: pooled });
+  expect(waits.find(({ service }) => service === "postgres")).toEqual({
+    service: "postgres",
+    why: "postgres and reader share the Volume pg-data, so they have to run in the same region. pg-data is in syd and postgres is set to fsn. Set postgres to syd",
+    refused: true,
+  });
+});

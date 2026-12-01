@@ -8,6 +8,8 @@ export type ReplicaRow = {
   readonly labels?: Readonly<Record<string, string>>;
   readonly without?: readonly string[];
   readonly count: number;
+  /** The row names no region of its own, so it runs in the Environment's. */
+  readonly followsHome?: boolean;
 };
 
 const narrowed = (row: ReplicaRow) => row.pool !== undefined || Object.keys(row.labels ?? {}).length > 0 || (row.without?.length ?? 0) > 0;
@@ -25,9 +27,10 @@ export const POOL = "pool";
 
 export function admits(row: Omit<ReplicaRow, "count">, server: { readonly region: string; readonly labels: Readonly<Record<string, string>> }): boolean {
   if (server.region.toLowerCase() !== row.region.toLowerCase()) return false;
-  if ((server.labels[POOL]?.toLowerCase() ?? undefined) !== row.pool?.toLowerCase()) return false;
-  if (Object.entries(row.labels ?? {}).some(([key, value]) => server.labels[key]?.toLowerCase() !== value.toLowerCase())) return false;
-  return !(row.without ?? []).some((key) => key in server.labels);
+  const label = (key: string) => (Object.hasOwn(server.labels, key) ? server.labels[key]?.toLowerCase() : undefined);
+  if (label(POOL) !== row.pool?.toLowerCase()) return false;
+  if (Object.entries(row.labels ?? {}).some(([key, value]) => label(key) !== value.toLowerCase())) return false;
+  return !(row.without ?? []).some((key) => Object.hasOwn(server.labels, key));
 }
 
 const AuthoredRows = Schema.NonEmptyArray(Schema.Struct({
@@ -43,6 +46,7 @@ function listRows(value: JsonValue, home: string): ReplicaRow[] | null {
   if (Option.isNone(rows)) return null;
   return rows.value.map(({ region, pool, labels, without, count }) => ({
     region: region ?? home,
+    ...(region === undefined && { followsHome: true }),
     ...(pool !== undefined && { pool }),
     ...(labels !== undefined && Object.keys(labels).length > 0 && { labels }),
     ...(without !== undefined && without.length > 0 && { without }),
@@ -76,10 +80,10 @@ export function replicaRows(value: JsonValue, home: string): ReplicaRow[] {
 }
 
 const sameRows = (a: readonly ReplicaRow[], b: readonly ReplicaRow[]) =>
-  a.length === b.length && a.every((row, at) => b[at] !== undefined && whereText(row) === whereText(b[at]) && row.count === b[at].count);
+  a.length === b.length && a.every((row, at) => b[at] !== undefined && whereText(row) === whereText(b[at]) && row.count === b[at].count && row.followsHome === b[at].followsHome);
 
 const rowValue = (row: ReplicaRow): JsonValue => ({
-  region: row.region,
+  ...(row.followsHome !== true && { region: row.region }),
   ...(row.pool !== undefined && { pool: row.pool }),
   ...(Object.keys(row.labels ?? {}).length > 0 && { labels: { ...row.labels } }),
   ...((row.without?.length ?? 0) > 0 && { without: [...(row.without ?? [])] }),
@@ -90,11 +94,12 @@ const rowValue = (row: ReplicaRow): JsonValue => ({
  * The `replicas` value that says `rows`, from what is true now: `current` as the next Deploy has it, `deployed` as the
  * Service last ran with it. Rows that say what was deployed write the deployed value as it was, which stages nothing.
  * Otherwise a value that names its regions keeps naming them, so a later change of the Environment's region doesn't move
- * it. A bare count stays bare while its one row is in the Environment's region.
+ * it. A bare count stays bare while its one row is in the Environment's region. A list stays a list, each row naming its
+ * region only where it did.
  */
 export function replicaValue(rows: readonly ReplicaRow[], home: string, current: JsonValue, deployed: JsonValue): JsonValue {
   if ((isCount(deployed) || namedRows(deployed) !== null || listRows(deployed, home) !== null) && sameRows(rows, replicaRows(deployed, home))) return deployed;
-  if (rows.some(narrowed) || new Set(rows.map(({ region }) => region)).size < rows.length) return rows.map(rowValue);
+  if (listRows(current, home) !== null || rows.some(narrowed) || new Set(rows.map(({ region }) => region)).size < rows.length) return rows.map(rowValue);
   const [only] = rows;
   if (rows.length === 1 && only !== undefined && only.region === home && namedRows(current) === null) return only.count;
   return Object.fromEntries(rows.map(({ region, count }) => [region, count]));

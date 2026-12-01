@@ -26,7 +26,7 @@ type SharedVolume = { readonly id: string; readonly name: string; readonly mount
 function read({ services, home, copies, servers }: Lens) {
   const regionOf = new Map(servers.map(({ id, region }) => [id, region?.toLowerCase() ?? DEFAULT_REGION]));
   const keptIn = new Map(services.map(({ name, replicas }) =>
-    [name, replicaRows(replicas, home).flatMap(({ region, count }) => (count > 0 ? [region] : []))]));
+    [name, [...new Set(replicaRows(replicas, home).flatMap(({ region, count }) => (count > 0 ? [region] : [])))]]));
   const writersOf = (volume: string) => copies
     .filter((copy) => copy.role === "writer" && parseDockerVolumeName(copy.name)?.volumeId === volume && regionOf.has(copy.machineId))
     .sort((a, b) => a.machineId.localeCompare(b.machineId));
@@ -80,7 +80,7 @@ export function deployWaits(lens: Lens): DeployWait[] {
   if (servers.length === 0) return [];
   const seen = read(lens);
   const { regionOf, keptIn, writersOf } = seen;
-  const placed = servers.map(({ region, labels }) => ({ region: region?.toLowerCase() ?? DEFAULT_REGION, labels: labels ?? {} }));
+  const placed = servers.map(({ id, name, region, labels }) => ({ id, name, region: region?.toLowerCase() ?? DEFAULT_REGION, labels: labels ?? {} }));
   return services.flatMap(({ name, replicas }): DeployWait[] => {
     const regions = keptIn.get(name) ?? [];
     const [region, ...others] = regions;
@@ -91,12 +91,21 @@ export function deployWaits(lens: Lens): DeployWait[] {
         if (refusal !== null) return [{ service: name, why: refusal.why, refused: true }];
       }
     }
+    const rows = Array.isArray(replicas) ? replicaRows(replicas, home) : null;
+    if (rows !== null) {
+      for (const volume of mounted) {
+        const holders = writersOf(volume.id).flatMap(({ machineId }) => placed.filter(({ id }) => id === machineId));
+        const [holder] = holders;
+        if (holder === undefined || holders.some((server) => rows.every((row) => admits(row, server)))) continue;
+        return [{ service: name, why: `its Volume ${volume.name} is on ${holder.name}, which its row of replicas doesn't match. Move it with ployz volume move ${volume.name} --to <a server the row matches>, or set the row to match ${holder.name}`, refused: false }];
+      }
+    }
     const unmatched = replicaRows(replicas, home).filter((row) => row.count > 0 && !placed.some((server) => admits(row, server)));
     if (unmatched.some((row) => whereText(row) !== row.region)) {
       return [{ service: name, why: `no Server matches ${anyOf(unmatched.map(whereText))}`, refused: false }];
     }
     if (unmatched.length > 0) return [{ service: name, why: `no Server in ${anyOf(unmatched.map(({ region }) => region))}`, refused: false }];
-    if (region === undefined || others.length > 0) return [];
+    if (rows !== null || region === undefined || others.length > 0) return [];
     for (const volume of mounted) {
       const writers = writersOf(volume.id);
       if (writers.length === 0 || writers.some(({ machineId }) => regionOf.get(machineId) === region)) continue;
