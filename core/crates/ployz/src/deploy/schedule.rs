@@ -568,10 +568,23 @@ impl Schedule {
         }
     }
 
-    /// A published Service's rollout removals still run once the Deploy fails: its new
-    /// copies serve, so the old ones it replaced only hold their Servers' room.
+    /// A published Service's rollout removals still run once the Deploy fails when it
+    /// started new copies: those serve, so the old ones they replaced only hold their
+    /// Servers' room. A scale-down that published nothing new stays undone.
     fn removes_after_failure(&self, group: &ServiceGroup) -> bool {
-        matches!(&group.role, GroupRole::Removals(service) if self.published.contains(service))
+        let GroupRole::Removals(service) = &group.role else {
+            return false;
+        };
+        self.published.contains(service)
+            && self.slots.iter().any(|slot| {
+                slot.group.service() == Some(service)
+                    && slot
+                        .group
+                        .steps
+                        .iter()
+                        .flat_map(Stage::tasks)
+                        .any(|task| self.task(*task).kind == TaskKind::Start)
+            })
             && self.dependencies_done(group)
     }
 
@@ -997,6 +1010,39 @@ mod tests {
         assert!(!schedule.finished());
         schedule.apply(Event::Completed(1));
         assert!(starts(&mut schedule).is_empty());
+        assert!(schedule.finished());
+    }
+
+    #[test]
+    fn a_scale_down_that_publishes_after_another_service_fails_removes_nothing() {
+        let mut schedule = Schedule::new(
+            vec![
+                group("a", &[], Vec::new()),
+                ServiceGroup {
+                    role: GroupRole::Removals(name("a")),
+                    steps: vec![Stage::Serial(0)],
+                },
+                group("b", &[], vec![Stage::Parallel(vec![1])]),
+            ],
+            vec![
+                Task {
+                    machine: machine('2'),
+                    kind: TaskKind::Unroute,
+                },
+                start('1'),
+            ],
+        );
+        assert_eq!(
+            schedule.next(),
+            vec![Action::Start(1), Action::Publish(0, name("a"))]
+        );
+        schedule.apply(Event::Failed(1));
+        schedule.apply(Event::Published(0));
+        schedule.apply(routed("a"));
+        assert!(
+            starts(&mut schedule).is_empty(),
+            "a's scale-down stays undone"
+        );
         assert!(schedule.finished());
     }
 
