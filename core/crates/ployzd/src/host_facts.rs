@@ -73,6 +73,49 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         leaving: false,
         storage: None,
         disk_sync: None,
+        memory_available_bytes: None,
+    }
+}
+
+const MEMORY_AVAILABLE_EVERY: Duration = Duration::from_secs(30);
+/// Readings that move the published one less than this stay unpublished: `MemAvailable`
+/// moves by tens of MiB as the page cache does, and each Machine row change wakes every
+/// Server's Machine view. A quarter of the 1 GiB a deploy compares headroom in.
+const MEMORY_AVAILABLE_DRIFT_BYTES: u64 = 256 << 20;
+
+/// Read this host's `MemAvailable` now and every 30 seconds, and send it on `published`
+/// whenever it is 256 MiB or more from the value last sent; a failed read clears it.
+/// Measured from the published value rather than fixed boundaries, so a reading that
+/// wobbles across one never republishes. Runs until `shutdown`.
+pub(crate) async fn read_memory_available(
+    published: tokio::sync::watch::Sender<Option<u64>>,
+    shutdown: CancellationToken,
+) {
+    let mut ticks = tokio::time::interval(MEMORY_AVAILABLE_EVERY);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = ticks.tick() => {}
+        }
+        let read = crate::host_capacity::memory_capacity()
+            .inspect_err(|error| tracing::warn!(%error, "could not read available memory"))
+            .ok()
+            .map(|(_, available)| available);
+        published.send_if_modified(|current| {
+            if !memory_available_republishes(*current, read) {
+                return false;
+            }
+            *current = read;
+            true
+        });
+    }
+}
+
+fn memory_available_republishes(published: Option<u64>, read: Option<u64>) -> bool {
+    match (published, read) {
+        (Some(published), Some(read)) => published.abs_diff(read) >= MEMORY_AVAILABLE_DRIFT_BYTES,
+        (published, read) => published != read,
     }
 }
 
@@ -272,6 +315,26 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn available_memory_republishes_on_a_real_move_not_a_wobble_across_a_gibibyte() {
+        let gib = 1 << 30;
+        assert!(memory_available_republishes(None, Some(gib)));
+        assert!(!memory_available_republishes(
+            Some(gib + (10 << 20)),
+            Some(gib - (10 << 20))
+        ));
+        assert!(memory_available_republishes(
+            Some(gib),
+            Some(gib + (256 << 20))
+        ));
+        assert!(memory_available_republishes(
+            Some(gib),
+            Some(gib - (256 << 20))
+        ));
+        assert!(memory_available_republishes(Some(gib), None));
+        assert!(!memory_available_republishes(None, None));
+    }
 
     #[test]
     fn filesystem_names_cover_the_ones_that_refuse_synchronous_writes() {
