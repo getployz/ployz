@@ -78,7 +78,7 @@ export function StoreReplicasRows({ options, servers, value, deployed, home, cap
             return (
               <div key={index} className="flex flex-col items-end gap-1">
                 <div className="flex items-center gap-2">
-                  <span className={matched === 0 ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                  <span className={matched === 0 ? "whitespace-nowrap text-sm text-destructive" : "whitespace-nowrap text-sm text-muted-foreground"}>
                     {matched === 1 ? "1 Server" : `${matched} Servers`}
                   </span>
                   <WhereSelect label={`Region of row ${index + 1}`} wheres={wheres} row={row} taken={taken} nameOf={nameOf} matching={matching}
