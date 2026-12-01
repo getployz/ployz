@@ -2234,17 +2234,13 @@ fn place_service<'snapshot>(
         .map(|machine| machine.machine.id)
         .collect::<Vec<_>>();
     anchors.sort_by_key(|id| steer.rank(id));
-    // A new Volume goes on the first Server, in steer order, where its copies fit too.
     let mut refused = None;
-    for anchor in std::iter::once(None).chain(anchors.into_iter().skip(1).map(Some)) {
+    for &anchor in &anchors {
         let mut trial = budget.clone();
-        let volumes = trial.volumes.place(requested, machines.clone(), |id| {
-            (anchor.is_some_and(|anchor| anchor != *id), steer.rank(id))
-        })?;
-        let anchored = volumes.anchor();
-        if anchor.is_some() && anchored != anchor {
+        let Some(volumes) = trial.volumes.place(requested, machines.clone(), anchor)? else {
             continue;
-        }
+        };
+        let makes_volume = volumes.makes_volume();
         match place_copies(
             target,
             volumes,
@@ -2258,13 +2254,17 @@ fn place_service<'snapshot>(
                 *budget = trial;
                 return Ok(placed);
             }
-            Err(error) if anchored.is_some() => {
+            Err(error) if makes_volume => {
                 refused.get_or_insert(error);
             }
             Err(error) => return Err(error),
         }
     }
-    Err(refused.expect("only a refused anchor leads to another"))
+    Err(refused.unwrap_or_else(|| {
+        budget
+            .placement
+            .capacity_error_for(&anchors, &requested.name)
+    }))
 }
 
 fn place_copies(

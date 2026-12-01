@@ -64,13 +64,12 @@ pub(super) struct PlannedVolumes {
 pub(super) struct VolumePlacement<'placement> {
     requested: &'placement RequestedServiceSpec,
     machines: Vec<&'placement MachineObservation>,
-    anchor: Option<MachineId>,
+    makes_volume: bool,
 }
 
 impl<'placement> VolumePlacement<'placement> {
-    /// The Machine a new Volume of this Service is created on, when it has one.
-    pub(super) fn anchor(&self) -> Option<MachineId> {
-        self.anchor
+    pub(super) fn makes_volume(&self) -> bool {
+        self.makes_volume
     }
 
     /// Consume the assigned specification and its eligible locations together.
@@ -1206,12 +1205,12 @@ impl<'snapshot> VolumePlan<'snapshot> {
     ///
     /// # Errors
     /// Returns incompatible definitions, unresolved locality, or no eligible Machine.
-    pub(super) fn place<'placement, K: Ord>(
+    pub(super) fn place<'placement>(
         &mut self,
         spec: &'placement RequestedServiceSpec,
         mut machines: Vec<&'placement MachineObservation>,
-        anchor_rank: impl Fn(&MachineId) -> K,
-    ) -> Result<VolumePlacement<'placement>, PlanError> {
+        anchor: MachineId,
+    ) -> Result<Option<VolumePlacement<'placement>>, PlanError> {
         let snapshot = self.snapshot;
         // TODO: preserve the placement ceiling: do not filter by memory, image platform, or local image presence.
         let (mounted_volumes, missing_volumes) =
@@ -1227,25 +1226,22 @@ impl<'snapshot> VolumePlan<'snapshot> {
                     .is_ok()
             });
         }
-        let mut anchor = None;
-        if matches!(spec.mode, ServiceMode::Replicated { .. }) && !missing_volumes.is_empty() {
-            let machine_id = machines
-                .iter()
-                .min_by_key(|machine| anchor_rank(&machine.machine.id))
-                .expect("volume_constraints returns a Machine when it succeeds")
-                .machine
-                .id;
-            machines.retain(|machine| machine.machine.id == machine_id);
-            anchor = Some(machine_id);
+        let makes_volume =
+            matches!(spec.mode, ServiceMode::Replicated { .. }) && !missing_volumes.is_empty();
+        if makes_volume {
+            machines.retain(|machine| machine.machine.id == anchor);
+            if machines.is_empty() {
+                return Ok(None);
+            }
         }
         for machine in &machines {
             self.assign(machine.machine.id, spec);
         }
-        Ok(VolumePlacement {
+        Ok(Some(VolumePlacement {
             requested: spec,
             machines,
-            anchor,
-        })
+            makes_volume,
+        }))
     }
 }
 

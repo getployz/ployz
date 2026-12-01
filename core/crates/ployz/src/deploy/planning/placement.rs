@@ -1099,7 +1099,6 @@ pub(super) fn plan_replicated(
                 };
                 Ok((ranked, lost))
             };
-            // Preferences are soft: a Deploy the default spread fits never fails for them.
             let mut trial = placement.capacity.clone();
             let (reservation, lost) = match rank(&steer, &mut trial) {
                 Ok(ranked) => {

@@ -123,7 +123,6 @@ pub(crate) enum ServiceSetting {
     Image,
     MaxRetries,
     MemLimit,
-    /// Servers new replicas go to first or skip.
     Placement,
     PreDeployCommand,
     /// The name other Services reach it at; a rename keeps it.
