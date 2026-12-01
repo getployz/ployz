@@ -179,44 +179,41 @@ async fn pulls(docker: &Docker, image: &str, policy: PullPolicy) -> Result<bool,
 }
 
 /// Pull `image` from its registry, or, for one of Ployz's own images on a Server with no
-/// IPv4 route, through ployz.sh: see [`over_ipv6`].
+/// IPv4 route, through ployz.sh: see [`over_ipv6`]. A pull that presents a login always
+/// goes to the registry it names.
 async fn pull_image(
     docker: &Docker,
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    let Some((through, repo, tag)) = over_ipv6(image, crate::network::has_ipv4_route) else {
+    let route = auth
+        .is_none()
+        .then(|| over_ipv6(image, crate::network::has_ipv4_route))
+        .flatten();
+    let Some((through, repo, tag)) = route else {
         return pull_from(docker, image, auth).await;
     };
     pull_from(docker, &through, None).await?;
-    // The containerd image store finds `repo:tag@sha256:…` under any tag of `repo` that
-    // holds that digest, so the pin resolves locally as if pulled from ghcr.io.
-    let pulled = pulled_name(&through);
+    // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
+    // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
+    // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
     docker
         .tag_image(
-            &pulled,
+            &pulled_name(&through),
             Some(bollard::query_parameters::TagImageOptions {
                 repo: Some(repo.to_owned()),
-                tag: Some(tag.to_owned()),
+                tag: Some(tag),
             }),
         )
-        .await?;
-    let _ = docker
-        .remove_image(
-            &pulled,
-            None::<bollard::query_parameters::RemoveImageOptions>,
-            None,
-        )
-        .await;
-    Ok(())
+        .await
 }
 
 /// ghcr.io has no IPv6 address, so on a Server with no IPv4 route the images this daemon
 /// pins from it are pulled from ployz.sh, which passes exactly these through over IPv6 and
 /// keeps no copy; Docker still checks each against its pinned digest. Every other image, and
 /// every image on a Server with an IPv4 route, comes straight from its registry. Returns the
-/// ployz.sh reference and the repository and tag the pin is kept under.
-fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, &str, &str)> {
+/// ployz.sh reference, and the repository and the tag only this pin uses that it's kept under.
+fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, &str, String)> {
     const PINNED: [&str; 3] = [
         crate::corrosion::IMAGE,
         crate::images::COLLECTOR.as_str(),
@@ -225,12 +222,16 @@ fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, 
     let path = image
         .strip_prefix("ghcr.io/")
         .filter(|_| PINNED.contains(&image))?;
-    let repo = ployz_core::image_repository(image);
-    let tag = ployz_core::ImageRef::new(image)
-        .name
-        .strip_prefix(repo)?
-        .strip_prefix(':')?;
-    (!ipv4_route()).then(|| (format!("ployz.sh/{path}"), repo, tag))
+    let hex = ployz_core::ImageRef::new(image)
+        .digest?
+        .strip_prefix("sha256:")?;
+    (!ipv4_route()).then(|| {
+        (
+            format!("ployz.sh/{path}"),
+            ployz_core::image_repository(image),
+            format!("ployz-pin-{hex}"),
+        )
+    })
 }
 
 /// Pull `image` from the registry it names. A reference that names a digest is pulled by
@@ -578,10 +579,11 @@ mod tests {
             format!("ployz.sh/{}", corrosion.strip_prefix("ghcr.io/").unwrap())
         );
         assert_eq!(repo, "ghcr.io/getployz/corrosion");
-        assert_eq!(
-            format!("{repo}:{tag}@"),
-            corrosion[..=corrosion.find('@').unwrap()]
+        assert!(
+            corrosion.ends_with(tag.strip_prefix("ployz-pin-").unwrap()),
+            "{tag}"
         );
+        assert_eq!(ployz_core::retained_digest(&format!("{repo}:{tag}")), None);
         assert!(over_ipv6(crate::docker::UNREGISTRY_IMAGE.as_str(), || false).is_some());
         assert!(over_ipv6(crate::images::COLLECTOR.as_str(), || false).is_some());
 
