@@ -23,7 +23,7 @@ function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPositi
 }
 
 describe("Config Store nodes", () => {
-  const listing = (id: string, name: string): ServiceListing => ({ id: id, row: rowId(`${id}:node`), name, private_dns: name, source: "image", change: null, template: null });
+  const listing = (id: string, name: string): ServiceListing => ({ id: id, row: rowId(`${id}:node`), name, private_dns: name, source: "image", change: null, applied: true, rollout: null, template: null });
   const volume = (id: string, mounts: { service: string; path: string }[]): VolumeListing =>
     ({ id, name: id, mounts, deployed: false, storage: { kind: "docker" }, storage_locked: false, shared_writes: false, change: "create" });
   const listings = [listing("s1", "postgres"), listing("s2", "web")];

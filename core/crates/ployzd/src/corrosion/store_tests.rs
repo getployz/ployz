@@ -15,10 +15,9 @@ use super::{
 };
 use crate::corrosion::{ApiClient, Statement};
 use crate::machine::{
-    LocalMachine, LocalMachineBody, LocalMachinePrior, LocalMachineRecord, LocalMachineStore,
+    LocalMachineBody, LocalMachinePrior, LocalMachineRecord, LocalMachineStore,
     ParticipationOrigin, RecordOwner,
 };
-use crate::runtime_watch::RuntimeWatchSnapshot;
 
 #[tokio::test]
 async fn catch_up_waits_for_removal_and_rechecks_phase() {
@@ -149,94 +148,15 @@ async fn volume_store_is_an_error_when_the_store_is_unreachable() {
 }
 
 #[tokio::test]
-async fn runtime_watch_snapshot_is_an_error_when_the_store_is_unreachable() {
+async fn runtime_rows_are_an_error_when_the_store_is_unreachable() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
     let store = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
     assert!(store.certificate_rows().await.is_err());
-    assert!(RuntimeWatchSnapshot::from_store(&store).await.is_err());
-    assert!(store.subscribe_runtime_watch_changes().await.is_err());
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-runtime-watch-unreachable-{}",
-        ployz_core::MachineId::random()
-    ));
-    let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap());
-    assert!(
-        crate::runtime_watch::serve_replicated_runtime_watch(
-            store,
-            local,
-            crate::network::PathBook::default(),
-            MachineId::random(),
-        )
-        .await
-        .is_err()
-    );
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn runtime_watch_reopens_a_dropped_subscription_and_keeps_the_stream() {
-    use futures_util::StreamExt;
-    use std::time::Duration;
-
-    let mut cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    let store = cluster.store();
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-runtime-watch-reopen-{}",
-        ployz_core::MachineId::random()
-    ));
-    let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap());
-    let mut stream = crate::runtime_watch::serve_replicated_runtime_watch(
-        store.clone(),
-        local,
-        crate::network::PathBook::default(),
-        MachineId::random(),
-    )
-    .await
-    .unwrap();
-    let mut next_frame = async || {
-        let payload = tokio::time::timeout(Duration::from_secs(10), stream.next())
-            .await
-            .expect("Runtime Watch frame")
-            .expect("Runtime Watch stream ended")
-            .expect("Runtime Watch sent a Status");
-        ployz_core::decode_runtime_watch_frame(&payload).unwrap()
-    };
-    assert!(next_frame().await.volumes.is_empty());
-    let opened = cluster.subscription_tokens().len();
-
-    // Stopping severs the open subscription streams, as a dropped connection does.
-    cluster.stop();
-    cluster.restart();
-    tokio::time::timeout(Duration::from_secs(10), cluster.subscriptions(opened * 2))
-        .await
-        .expect("Runtime Watch never reopened its subscriptions");
-
-    let id = DockerVolumeId {
-        machine_id: MachineId::random(),
-        name: DockerVolumeName::parse("data").unwrap(),
-    };
-    store
-        .publish_volume(&DockerVolume {
-            id: id.clone(),
-            options: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            storage: ployz_core::DockerVolumeStorageObservation::Plain {
-                driver: "local".into(),
-            },
-        })
-        .await
-        .unwrap();
-    loop {
-        let frame = next_frame().await;
-        if frame.volumes.iter().any(|volume| volume.id == id) {
-            break;
-        }
+    for table in crate::corrosion::RowTable::ALL {
+        assert!(store.subscribe_rows(table).await.is_err(), "{table:?}");
     }
-    let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]

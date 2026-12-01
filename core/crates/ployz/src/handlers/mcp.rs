@@ -539,7 +539,12 @@ impl Server {
         }
         let key = RequestKey::effective(None, &(self.keys)(&self.session, &context.id, tool));
         let retry = tools::Call::new(tool, Value::Object(repeat(&command, &input)));
-        let run = published::run_on(&credential, tool, Value::Object(input), key.as_str());
+        let run = published::run_on(
+            &credential,
+            tool,
+            Value::Object(input),
+            crate::cloud::http::Carried::key(key.as_str()),
+        );
         let until = Instant::now() + self.deadline;
         let (ran, revision) = match raced(context, until, run).await? {
             Raced::Ran(ran) => ran,

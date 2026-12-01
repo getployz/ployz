@@ -127,7 +127,6 @@ macro_rules! rpc_catalog {
             }
             server_streaming {
                 TailLogs: (tail_logs, TailLogsRequest, TAIL_LOGS_CAPABILITY, "ployz.logs.tail.v1", Container, Operator),
-                RuntimeWatch: (runtime_watch, RuntimeWatchRequest, RUNTIME_WATCH_CAPABILITY, "ployz.runtime.watch.v1", Cluster, Operator),
                 RuntimeChanges: (runtime_changes, RuntimeChangesRequest, RUNTIME_CHANGES_CAPABILITY, "ployz.runtime.changes.v1", Cluster, Operator),
             }
             bidi_streaming {

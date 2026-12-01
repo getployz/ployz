@@ -267,14 +267,9 @@ pub(crate) fn switch(name: &'static str, short: Option<char>) -> Arg {
     }
 }
 
-/// `--yes`/`-y`, which `PLOYZ_AUTO_CONFIRM` also answers, as 1/0, yes/no,
-/// true/false or on/off.
+/// `--yes`/`-y`: the person's yes, given ahead.
 pub(crate) fn yes(help: &'static str) -> Arg {
-    switch("yes", Some('y'))
-        .value_parser(clap::builder::BoolishValueParser::new())
-        .env(env::AUTO_CONFIRM)
-        .hide_env_values(true)
-        .help(help)
+    switch("yes", Some('y')).help(help)
 }
 
 /// A flag that takes one of `table`'s words and reads back as the value beside it:
@@ -367,7 +362,7 @@ pub(crate) fn machine_policy_flags(command: Command) -> Command {
         )
 }
 
-/// `--expect-version`: a data-loss refusal's version, which its `--accept-volume-loss` binds to.
+/// `--expect-version`: the version a data-loss refusal reviewed, to bind a write to it.
 pub(crate) fn reviewed_version() -> Arg {
     value("expect-version", None)
         .value_name("VERSION")
@@ -424,25 +419,6 @@ pub(crate) fn stops_at_link(matches: &clap::ArgMatches) -> bool {
         .flatten()
         .copied()
         .unwrap_or(false)
-}
-
-/// `--approval DIGEST`, which older scripts pass after Cloud asked: it means `--yes` for
-/// one more release, and Cloud ignores the digest.
-pub(crate) fn approval() -> Arg {
-    value("approval", None)
-        .value_name("DIGEST")
-        .hide(true)
-        .help("Same as --yes; kept for older scripts")
-}
-
-pub(crate) const VOLUME_ACCEPTANCE: &str =
-    "Accept permanent deletion: repeat once per exact volume name in the full deletion list";
-
-pub(crate) fn volume_acceptance() -> Arg {
-    repeated("accept-volume-loss")
-        .num_args(1)
-        .value_name("name")
-        .help(VOLUME_ACCEPTANCE)
 }
 
 pub(crate) fn completion(command: Command) -> Command {
@@ -657,38 +633,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn removal_acceptance_requires_explicit_repeatable_volume_flags() {
-        assert!(
-            super::command()
-                .try_get_matches_from([
-                    "ployz",
-                    "server",
-                    "rm",
-                    "worker",
-                    "--accept-volume-loss",
-                    "data",
-                ])
-                .is_ok()
-        );
-        assert!(
-            super::command()
-                .try_get_matches_from([
-                    "ployz",
-                    "server",
-                    "forget",
-                    "worker",
-                    "--accept-volume-loss",
-                    "data",
-                ])
-                .is_ok()
-        );
-        assert!(
-            super::command()
-                .try_get_matches_from(["ployz", "server", "rm", "worker", "--accept-volume-loss"])
-                .is_err()
-        );
     }
 }

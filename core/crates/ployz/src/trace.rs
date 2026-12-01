@@ -21,7 +21,7 @@ use tracing_subscriber::{
 };
 
 /// The target of every span this module exports; no other span leaves the process.
-pub(crate) const TARGET: &str = "ployz_trace";
+pub(crate) const TARGET: &str = ployz_store::trace::TARGET;
 
 const ENDPOINT_ENV: [&str; 2] = [
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",

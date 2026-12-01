@@ -10,8 +10,8 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use ployz_core::{
-    DescribeContractRequest, MachineId, MachineTarget, OpaquePayload,
-    RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, Rpc, RpcResponse, RpcResponseBody, op,
+    DescribeContractRequest, MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineTarget,
+    OpaquePayload, Rpc, RpcResponse, RpcResponseBody, op,
 };
 use tonic::{
     Streaming,
@@ -248,7 +248,7 @@ impl Session {
     /// Ready to send. Fails once the client has ended, also while it waited to be ready.
     pub(super) async fn grpc(&self) -> Result<tonic::client::Grpc<Channel>, ConnectError> {
         Ok(tonic::client::Grpc::new(self.ready_channel().await?)
-            .max_decoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT))
+            .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT))
     }
 
     /// Open the stream on `path` over this Session's own channel, with the status
@@ -272,7 +272,7 @@ impl Session {
             }
         })?;
         let mut grpc = tonic::client::Grpc::new(channel)
-            .max_decoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT);
+            .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
         if gzip {
             grpc = grpc.accept_compressed(CompressionEncoding::Gzip);
         }

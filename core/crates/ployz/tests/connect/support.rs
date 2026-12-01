@@ -16,12 +16,12 @@ use ployz_core::{
     AdvertisedEndpoint, ContainerId, ContainerList, ContractDescription, CreateVolumeRequest,
     DataLoss, DataLossConfirmation, DockerVolume, DockerVolumeId, DockerVolumeName,
     DockerVolumeStorageObservation, ForgetRequest, Forgotten, Left, LeftPhase, LocalMachinePhase,
-    Machine, MachineDetails, MachineId, MachineList, MachineName, MachineObservation, MachinePath,
-    MachineRpcServer, MachineStorageObservation, MembershipObservation, ObservedDataLoss,
-    OpaquePayload, PROTOCOL_MAJOR, QualifiedService, RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, Registered,
-    RoutesRead, RpcError, RpcRequestBody, RpcResponse, RuntimeWatchFrame, RuntimeWatchRequest,
-    VolumeInventory, VolumeObservationFailure, VolumeRemoved, WireGuardPublicKey,
-    encode_runtime_watch_frame, labels, op,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineDetails, MachineId, MachineList, MachineName,
+    MachineObservation, MachinePath, MachineRpcServer, MachineStorageObservation,
+    MembershipObservation, ObservedDataLoss, OpaquePayload, PROTOCOL_MAJOR, QualifiedService,
+    Registered, RoutesRead, RowOp, RpcError, RpcRequestBody, RpcResponse, RuntimeChange,
+    RuntimeChangesRequest, VolumeInventory, VolumeObservationFailure, VolumeRemoved,
+    WireGuardPublicKey, labels, op,
 };
 use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target};
 use tokio::net::TcpListener;
@@ -53,7 +53,7 @@ pub(super) async fn serve_discovery(
             .add_service(
                 MachineRpcServer::new(Fake(service))
                     .send_compressed(CompressionEncoding::Gzip)
-                    .max_encoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT),
+                    .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT),
             )
             .serve_with_incoming(TcpListenerStream::new(tcp)),
     );
@@ -63,26 +63,26 @@ pub(super) async fn serve_discovery(
 pub(super) enum DescribeOutcome {
     Status(Status),
     Remote(RpcError),
-    Hang(tokio::sync::oneshot::Sender<()>),
 }
 
 #[derive(Clone)]
-enum WatchEvent {
-    Frame(RuntimeWatchFrame),
-    Payload(OpaquePayload),
+enum ChangesEvent {
+    Change(RuntimeChange),
     Fail(Status),
 }
 
-struct WatchHub {
-    every_open: Mutex<Option<RuntimeWatchFrame>>,
-    pending: Mutex<VecDeque<WatchEvent>>,
+/// The entry's runtime changes: each open sends the snapshot of `every_open`, then what
+/// was pushed before it opened, then what is pushed while it is open.
+struct ChangesHub {
+    every_open: Mutex<Option<Vec<RowOp>>>,
+    pending: Mutex<VecDeque<ChangesEvent>>,
     live: Mutex<Vec<mpsc::Sender<Result<OpaquePayload, Status>>>>,
 }
 
 type ContainerListOutcomes = BTreeMap<MachineId, VecDeque<Result<ContainerList, Status>>>;
 type MetricReplies = BTreeMap<MachineId, Result<ployz_core::metrics::MetricsLiveReply, Status>>;
 
-impl WatchHub {
+impl ChangesHub {
     fn new() -> Self {
         Self {
             every_open: Mutex::new(None),
@@ -91,11 +91,7 @@ impl WatchHub {
         }
     }
 
-    fn set_every_open(&self, frame: RuntimeWatchFrame) {
-        *self.every_open.lock().unwrap() = Some(frame);
-    }
-
-    fn push(&self, event: WatchEvent) {
+    fn push(&self, event: ChangesEvent) {
         let mut live = self.live.lock().unwrap();
         live.retain(|sender| !sender.is_closed());
         if live.is_empty() {
@@ -104,22 +100,31 @@ impl WatchHub {
             return;
         }
         for sender in live.iter() {
-            send_watch_event(sender, &event);
+            send_changes_event(sender, &event);
         }
     }
 
-    fn subscribe(&self) -> mpsc::Receiver<Result<OpaquePayload, Status>> {
+    /// A new stream from `entry`, or `None` when no snapshot was set.
+    fn subscribe(&self, entry: MachineId) -> Option<mpsc::Receiver<Result<OpaquePayload, Status>>> {
+        let ops = self.every_open.lock().unwrap().clone()?;
         let (sender, receiver) = mpsc::channel(16);
-        if let Some(frame) = self.every_open.lock().unwrap().clone() {
-            send_watch_event(&sender, &WatchEvent::Frame(frame));
+        for change in [
+            RuntimeChange::Snapshot { entry },
+            RuntimeChange::Rows {
+                ops,
+                at: "2026-01-01T00:00:00Z".into(),
+            },
+            RuntimeChange::Ready,
+        ] {
+            send_changes_event(&sender, &ChangesEvent::Change(change));
         }
         let mut pending = self.pending.lock().unwrap();
         while let Some(event) = pending.pop_front() {
-            send_watch_event(&sender, &event);
+            send_changes_event(&sender, &event);
         }
         drop(pending);
         self.live.lock().unwrap().push(sender);
-        receiver
+        Some(receiver)
     }
 
     async fn all_closed(&self) {
@@ -130,13 +135,12 @@ impl WatchHub {
     }
 }
 
-fn send_watch_event(sender: &mpsc::Sender<Result<OpaquePayload, Status>>, event: &WatchEvent) {
+fn send_changes_event(sender: &mpsc::Sender<Result<OpaquePayload, Status>>, event: &ChangesEvent) {
     let item = match event {
-        WatchEvent::Frame(frame) => {
-            encode_runtime_watch_frame(frame).map_err(|error| Status::internal(error.to_string()))
+        ChangesEvent::Change(change) => {
+            OpaquePayload::from_json(change).map_err(|error| Status::internal(error.to_string()))
         }
-        WatchEvent::Payload(payload) => Ok(payload.clone()),
-        WatchEvent::Fail(status) => Err(status.clone()),
+        ChangesEvent::Fail(status) => Err(status.clone()),
     };
     let _ = sender.try_send(item);
 }
@@ -150,7 +154,7 @@ pub(super) struct DiscoveryService {
     pub(super) descriptions: BTreeMap<MachineId, ContractDescription>,
     pub(super) describe_outcomes: Arc<Mutex<VecDeque<DescribeOutcome>>>,
     pub(super) stream_opens: Arc<AtomicUsize>,
-    pub(super) watch_opens: Arc<AtomicUsize>,
+    pub(super) changes_opens: Arc<AtomicUsize>,
     pub(super) list_rpc_calls: Arc<AtomicUsize>,
     pub(super) volume_list_calls: Arc<AtomicUsize>,
     pub(super) inspect_calls: Arc<AtomicUsize>,
@@ -169,9 +173,9 @@ pub(super) struct DiscoveryService {
     pub(super) container_list_outcomes: Arc<Mutex<ContainerListOutcomes>>,
     pub(super) tail_failure: Option<Status>,
     pub(super) metric_replies: Arc<Mutex<MetricReplies>>,
-    pub(super) watch_requests: Arc<Mutex<Vec<RuntimeWatchRequest>>>,
-    pub(super) watch_accepts_gzip: Arc<AtomicBool>,
-    watch: Arc<WatchHub>,
+    pub(super) changes_requests: Arc<Mutex<Vec<RuntimeChangesRequest>>>,
+    pub(super) changes_accept_gzip: Arc<AtomicBool>,
+    changes: Arc<ChangesHub>,
     pub(super) machines: Vec<MachineObservation>,
     pub(super) listed_volumes: Arc<Mutex<BTreeMap<MachineId, Vec<DockerVolume>>>>,
     pub(super) volume_observation_failures:
@@ -240,20 +244,6 @@ pub(super) enum SwitchFailure {
     Taken(Arc<tokio::sync::Notify>),
 }
 
-/// The first frame of a store with no rows, as a daemon answers at once.
-pub(super) fn empty_watch_frame() -> RuntimeWatchFrame {
-    RuntimeWatchFrame {
-        machines: Vec::new(),
-        containers: Vec::new(),
-        volumes: Vec::new(),
-        certificates: Vec::new(),
-        incomplete_ids: ployz_core::RuntimeWatchIncompleteIds::default(),
-        unanswered: Vec::new(),
-        answered: None,
-        observed_at: String::new(),
-    }
-}
-
 impl DiscoveryService {
     pub(super) fn new(description: ContractDescription) -> Self {
         Self {
@@ -263,7 +253,7 @@ impl DiscoveryService {
             descriptions: BTreeMap::new(),
             describe_outcomes: Arc::new(Mutex::new(VecDeque::new())),
             stream_opens: Arc::new(AtomicUsize::new(0)),
-            watch_opens: Arc::new(AtomicUsize::new(0)),
+            changes_opens: Arc::new(AtomicUsize::new(0)),
             list_rpc_calls: Arc::new(AtomicUsize::new(0)),
             volume_list_calls: Arc::new(AtomicUsize::new(0)),
             inspect_calls: Arc::new(AtomicUsize::new(0)),
@@ -280,9 +270,9 @@ impl DiscoveryService {
             container_list_outcomes: Arc::new(Mutex::new(BTreeMap::new())),
             tail_failure: None,
             metric_replies: Arc::default(),
-            watch_requests: Arc::new(Mutex::new(Vec::new())),
-            watch_accepts_gzip: Arc::new(AtomicBool::new(false)),
-            watch: Arc::new(WatchHub::new()),
+            changes_requests: Arc::new(Mutex::new(Vec::new())),
+            changes_accept_gzip: Arc::new(AtomicBool::new(false)),
+            changes: Arc::new(ChangesHub::new()),
             machines: vec![machine('a', "one")],
             listed_volumes: Arc::new(Mutex::new(BTreeMap::new())),
             volume_observation_failures: Arc::new(Mutex::new(BTreeMap::new())),
@@ -332,28 +322,25 @@ impl DiscoveryService {
         request.into_inner().decode_request().unwrap()
     }
 
-    pub(super) fn emit_watch_frame_on_open(&self, frame: RuntimeWatchFrame) {
-        self.watch.set_every_open(frame);
+    /// Serve runtime changes: each stream opens with a snapshot of `ops`.
+    pub(super) fn open_with_rows(&self, ops: Vec<RowOp>) {
+        *self.changes.every_open.lock().unwrap() = Some(ops);
     }
 
-    pub(super) fn push_watch_frame(&self, frame: RuntimeWatchFrame) {
-        self.watch.push(WatchEvent::Frame(frame));
+    pub(super) fn push_change(&self, change: RuntimeChange) {
+        self.changes.push(ChangesEvent::Change(change));
     }
 
-    pub(super) fn push_watch_payload(&self, payload: OpaquePayload) {
-        self.watch.push(WatchEvent::Payload(payload));
+    pub(super) fn fail_changes(&self, status: Status) {
+        self.changes.push(ChangesEvent::Fail(status));
     }
 
-    pub(super) fn fail_watch(&self, status: Status) {
-        self.watch.push(WatchEvent::Fail(status));
+    pub(super) async fn changes_rpcs_dropped(&self) {
+        self.changes.all_closed().await;
     }
 
-    pub(super) async fn watch_rpcs_dropped(&self) {
-        self.watch.all_closed().await;
-    }
-
-    pub(super) fn end_watch(&self) {
-        self.watch.live.lock().unwrap().clear();
+    pub(super) fn end_changes(&self) {
+        self.changes.live.lock().unwrap().clear();
     }
 
     #[expect(
@@ -638,10 +625,6 @@ impl FakeMachine for DiscoveryService {
             Some(DescribeOutcome::Status(status)) => return Err(status),
             Some(DescribeOutcome::Remote(error)) => {
                 return reply(error);
-            }
-            Some(DescribeOutcome::Hang(received)) => {
-                received.send(()).unwrap();
-                return std::future::pending().await;
             }
             None => {}
         }
@@ -1181,12 +1164,12 @@ impl FakeMachine for DiscoveryService {
         Ok(Response::new(Box::pin(tokio_stream::iter(frames))))
     }
 
-    async fn runtime_watch(
+    async fn runtime_changes(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<FakeStream>, Status> {
-        self.watch_opens.fetch_add(1, Ordering::SeqCst);
-        self.watch_accepts_gzip.store(
+        self.changes_opens.fetch_add(1, Ordering::SeqCst);
+        self.changes_accept_gzip.store(
             request
                 .metadata()
                 .get("grpc-accept-encoding")
@@ -1198,62 +1181,14 @@ impl FakeMachine for DiscoveryService {
             .into_inner()
             .decode_request()
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        let watch_request = op::RuntimeWatch::from_request_body(decoded.body)
+        let changes_request = op::RuntimeChanges::from_request_body(decoded.body)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        self.watch_requests.lock().unwrap().push(watch_request);
-        Ok(Response::new(Box::pin(ReceiverStream::new(
-            self.watch.subscribe(),
-        ))))
-    }
-
-    /// The frame every watch opens with, as one snapshot of runtime rows.
-    async fn runtime_changes(
-        &self,
-        _request: Request<OpaquePayload>,
-    ) -> Result<Response<FakeStream>, Status> {
-        use ployz_core::{MachineRow, Row, RowOp, RuntimeChange};
-        let frame = self
-            .watch
-            .every_open
-            .lock()
-            .unwrap()
-            .clone()
+        self.changes_requests.lock().unwrap().push(changes_request);
+        let stream = self
+            .changes
+            .subscribe(self.description.machine_id)
             .ok_or_else(|| Status::unimplemented("RuntimeChanges is not used by this fixture"))?;
-        let ops = frame
-            .machines
-            .into_iter()
-            .map(|observed| {
-                Row::Machine(MachineRow {
-                    machine: observed.machine,
-                    membership: observed.membership,
-                    membership_evidence: observed.membership_evidence,
-                    heard: None,
-                })
-            })
-            .chain(frame.containers.into_iter().map(Row::Container))
-            .chain(frame.volumes.into_iter().map(Row::Volume))
-            .chain(frame.certificates.into_iter().map(Row::Certificate))
-            .map(RowOp::Put)
-            .collect();
-        let mut changes = Vec::new();
-        for change in [
-            RuntimeChange::Snapshot {
-                entry: self.description.machine_id,
-            },
-            RuntimeChange::Rows {
-                ops,
-                at: String::new(),
-            },
-            RuntimeChange::Ready,
-        ] {
-            changes.push(
-                OpaquePayload::from_json(&change)
-                    .map_err(|error| Status::internal(error.to_string()))?,
-            );
-        }
-        Ok(Response::new(Box::pin(tokio_stream::iter(
-            changes.into_iter().map(Ok),
-        ))))
+        Ok(Response::new(Box::pin(ReceiverStream::new(stream))))
     }
 
     async fn list_images(

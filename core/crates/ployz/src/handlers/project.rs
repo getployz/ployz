@@ -13,7 +13,7 @@ use super::shared::confirm::confirm;
 use super::store::{Store, mint, store};
 use super::teardown::{self, Removed, inventory};
 use super::{Error, deploy, leaf_matches, required};
-use crate::cli::{base, positional, value};
+use crate::cli::{base, positional};
 use crate::ui::{Table, Tree, Unasked};
 use ployz_core::Hint;
 
@@ -40,27 +40,22 @@ pub(super) fn rename_command(command: Command) -> Command {
 
 pub(super) fn rm_command(command: Command) -> Command {
     deploy::following(
-            base(command, "Remove a Project: every Environment from the Servers first, then from Ployz",
-            )
-            .long_about(
-                "Remove a Project. Each Environment that ran is taken off the Servers by \
-                 a removal Deployment, Branches before their Parents and the Default \
-                 Environment last, deleting deployed Volumes once each is accepted by \
-                 name; then the Project, its configuration and history go. Type its name \
-                 with --confirm, or in a terminal when it asks; elsewhere it fails with \
-                 confirmation_required, naming what goes and the exact retry. If a removal doesn't apply, the \
-                 same command finishes it.",
-            )
-            .arg(positional("name", true).help("The Project to remove"))
-            .arg(
-                value("confirm", None)
-                    .value_name("PROJECT")
-                    .help("The Project's name, typed to confirm its removal"),
-            )
-            .arg(crate::cli::volume_acceptance())
-            .arg(crate::cli::reviewed_version())
-            .arg(crate::cli::approval()),
+        base(
+            command,
+            "Remove a Project: every Environment from the Servers first, then from Ployz",
         )
+        .long_about(
+            "Remove a Project. Each Environment that ran is taken off the Servers by \
+                 a removal Deployment, Branches before their Parents and the Default \
+                 Environment last, deleting their deployed Volumes; then the Project, \
+                 its configuration and history go. It lists what goes and asks first; \
+                 without a terminal, pass --yes. If a removal doesn't apply, the same \
+                 command finishes it.",
+        )
+        .arg(positional("name", true).help("The Project to remove"))
+        .arg(crate::cli::yes("Remove without asking"))
+        .arg(crate::cli::reviewed_version()),
+    )
 }
 
 pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
@@ -160,9 +155,9 @@ struct Removal<'a> {
 pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
-    let store = store(root)?.retrying("confirm", name.as_str());
+    let store = store(root)?;
     let mut shown = None;
-    confirm(matches, name.as_str(), "Project", store.again(), || {
+    confirm(matches, &format!("Remove Project {name}?"), || {
         unconfirmed(&store, &name).map(|(refusal, loss, listed)| {
             shown = Some(listed);
             (refusal, loss)
@@ -238,12 +233,12 @@ fn unconfirmed(
             RpcErrorCode::ConfirmationRequired,
             format!(
                 "Removing Project {project} deletes every Environment in it ({named}) with its \
-                 configuration, history, Services and Volumes; this can't be undone. It needs \
-                 its name typed, and {why}. No changes made."
+                 configuration, history, Services and Volumes, for good. It needs your yes, \
+                 and {why}. Nothing was removed."
             ),
             json!({ "project": project, "environments": environments }),
         )
-        .hint(retry)
+        .hint(retry.switch("yes"))
     };
     Ok((refusal, loss, shown))
 }

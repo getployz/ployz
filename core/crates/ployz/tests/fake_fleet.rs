@@ -430,36 +430,35 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_watch_sends_the_fleet_once_and_inspect_returns_the_env() {
+async fn runtime_changes_send_the_fleet_once_and_inspect_returns_the_env() {
     let (fleet, _sockets) = start(scenario(json!({
         "mirrors": [{"namespace": "app-production", "volume": "pgdata", "machine": "web-2"}]
     })));
     let session = session(&fleet, "web-1").await.unwrap();
-    let watch = session.watch().await.unwrap();
+    let changes = session.runtime_changes().await.unwrap();
 
-    let frame = watch.next().await.unwrap().unwrap();
-    let down = frame
-        .machines
-        .iter()
+    let mut rows = ployz_core::RuntimeRows::new();
+    while !rows.ready() {
+        rows.apply(changes.next().await.unwrap().unwrap()).unwrap();
+    }
+    let view = rows.view();
+    let down = view
+        .machines()
         .filter(|machine| machine.membership == ployz_core::MembershipObservation::Down)
         .map(|machine| machine.machine.name.to_string())
         .collect::<Vec<_>>();
     assert_eq!(down, ["web-3"]);
     assert!(
-        frame
-            .containers
-            .iter()
+        view.containers()
             .all(|container| !container.display_name.ends_with("web-3"))
     );
     assert!(
-        frame
-            .volumes
-            .iter()
+        view.volumes()
             .any(|volume| volume.id.name.as_str() == "app-production_pgdata"
                 && volume.id.machine_id != fleet_id("web-1"))
     );
-    let second = tokio::time::timeout(Duration::from_millis(300), watch.next()).await;
-    assert!(second.is_err(), "the watch holds after its one frame");
+    let second = tokio::time::timeout(Duration::from_millis(300), changes.next()).await;
+    assert!(second.is_err(), "the stream holds after its snapshot");
 
     let fixture = fixture();
     let env = &fixture.machines[0].containers[0].env;

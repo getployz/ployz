@@ -1784,12 +1784,6 @@ impl StreamRpc for op::TailLogs {
     const CLIENT_STREAM: bool = false;
 }
 
-impl StreamRpc for op::RuntimeWatch {
-    const PATH: &'static str = op::RuntimeWatch::PATH;
-    const CLIENT_STREAM: bool = false;
-    const GZIP: bool = true;
-}
-
 impl StreamRpc for op::RuntimeChanges {
     const PATH: &'static str = op::RuntimeChanges::PATH;
     const CLIENT_STREAM: bool = false;

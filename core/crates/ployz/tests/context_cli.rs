@@ -330,15 +330,13 @@ fn explicit_config_beats_environment_and_interactive_errors_do_not_mutate() {
         .arg("--why=test")
         .args(["ctx", "use"])
         .args(["--ployz-config", flag_path.to_str().unwrap()])
-        .env("PLOYZ_NO_PROMPT", "1")
+        .env("CI", "1")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(
-            "Ployz can't ask which context, as nothing prompts while PLOYZ_NO_PROMPT is set."
-        ),
+        stderr.contains("Ployz can't ask which context, as nothing prompts while CI is set."),
         "{stderr}"
     );
     assert!(

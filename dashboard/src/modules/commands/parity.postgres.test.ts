@@ -13,13 +13,13 @@ import { COMMANDS } from "#/modules/commands/registry.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Caller } from "#/modules/identity/actor";
 import { createOrganizationToken } from "#/modules/identity/organization-token.server";
-import { user } from "#/modules/identity/tables";
+import { session, user } from "#/modules/identity/tables";
 import { invitation, member } from "#/modules/organization/tables";
 import { createInvite } from "#/modules/organization/invitation.server";
 import { organizationServerUpgrades } from "#/modules/server-upgrade/tables";
 import { uptimeCheck } from "#/modules/uptime/tables";
 import { handleRunRequest } from "#/routes/api/cli/-handlers";
-import { AuthLive } from "#/modules/identity/auth.server";
+import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
@@ -54,6 +54,23 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
   if (billing === "production") yield* provided(holdProduction(ORGANIZATION));
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "dashboard" };
   const { secret } = yield* provided(createOrganizationToken(caller, { name: "parity", expiresInDays: 1 }));
+  // A person's own `ployz` login, an owner of the Organization, which a change Cloud asks about is sent from; an
+  // Organization Token is never asked.
+  const login = yield* provided(Effect.gen(function* () {
+    const auth = yield* Auth;
+    const response = yield* auth.handler(new Request("http://localhost:3000/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "ployz-cli/0.0.0" },
+      body: JSON.stringify({ email: "owner@example.test", name: "Owner", password: "correct-horse-battery-staple" }),
+    }));
+    const token = response.headers.get("set-auth-token") ?? expect.fail("no session token");
+    const { drizzle } = yield* Database;
+    const [owner] = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.email, "owner@example.test"));
+    const ownerId = owner?.id ?? expect.fail("no owner");
+    yield* drizzle.insert(member).values({ userId: ownerId, organizationId: ORGANIZATION, role: "owner" });
+    yield* drizzle.update(session).set({ activeOrganizationId: ORGANIZATION, activeOrganizationSlug: "shop" }).where(eq(session.userId, ownerId));
+    return token;
+  }));
   const store = yield* provided(cloudStore);
   const here = { project: null, environment: null };
   yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT }));
@@ -84,10 +101,14 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
     if (!signal.aborted) expect(await Effect.runPromise(answer)).not.toHaveLength(0);
   }, { timeout: 10_000 })).pipe(Effect.ignore, Effect.forever);
 
-  const route = (name: string, input: JsonValue) => Effect.gen(function* () {
+  const route = (name: string, input: JsonValue, yours?: { readonly approval?: string }) => Effect.gen(function* () {
     const request = new Request(`http://localhost:3000/api/cli/run/${name}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${yours === undefined ? secret : login}`,
+        "content-type": "application/json",
+        ...(yours?.approval !== undefined && { "x-ployz-approval": yours.approval }),
+      },
       body: JSON.stringify({ input }),
     });
     const exit = yield* Effect.exit(provided(handleRunRequest(request, name)));
@@ -207,9 +228,9 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
   }));
 
-// Catches the sidebar's agent changing the team without a person, or a person's own `ployz` change to the team made to
-// wait on a yes their terminal already gave.
-it.live("changes a role, removes a member or revokes an invite through ployz at once, and presents the sidebar's for a person, so the agent never changes the team unseen", () =>
+// Catches the sidebar's agent changing the team without a person, or a person's own `ployz` change to the team made
+// without their yes.
+it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and presents the sidebar's for a person, so the agent never changes the team unseen", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
@@ -237,7 +258,11 @@ it.live("changes a role, removes a member or revokes an invite through ployz at 
       expect(yield* team, name).toEqual(before);
     }
     for (const [name, input, changed] of writes) {
-      const viaRoute = yield* route(name, input);
+      // A person's own `ployz` asks them, then sends it again with the digest Cloud named.
+      const asked = yield* route(name, input, {});
+      const details = asRecord(asRecord(asRecord(asked.body)?.["error"])?.["details"]);
+      expect(details?.["who"], `${name}: ${JSON.stringify(asked)}`).toBe("you");
+      const viaRoute = yield* route(name, input, { approval: String(details?.["approval"]) });
       expect(viaRoute.status, name).toBe(200);
       changed(yield* team);
     }

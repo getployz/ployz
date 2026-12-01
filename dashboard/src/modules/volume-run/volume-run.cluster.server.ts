@@ -108,12 +108,18 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
   const effects = phaseEffects(volume, phase, release.forgets);
   // A delete's approval names each copy as the Servers report it now, so a copy replaced or written since asks again.
   const copies = phase.kind === "delete_mirror" ? phase.destroy.flatMap((member) => confirmedCopy(member) ?? []) : undefined;
+  const loses = phase.kind === "restore" && phase.lostAfter !== null
+    ? `Writes to ${volume.volumeName} since that copy's last sync are lost.`
+    : phase.kind === "delete_mirror" && phase.forget !== null && phase.destroy.length > 0
+      ? `Writes only the copy on ${phase.destroy.map((member) => member.machine.name).join(", ")} holds are lost.`
+      : undefined;
   const askedAs = (verb: OperationVerb): OperationAsked => ({
     subject: `volume:${input.volumeId}`,
     verb,
     name: requestName(volume, input),
     preview: { volume: input.volumeId, copies: effects.map((effect) => effect.node), ...requestPreview(volume, input, members.value), ...(copies !== undefined && { confirms: copies }) },
     effects,
+    ...(loses !== undefined && { loses }),
   });
   const asked = verb === null ? null : askedAs(verb);
   const guarding = PROTECTED_VERBS[input.kind];

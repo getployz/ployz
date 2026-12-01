@@ -58,7 +58,7 @@ pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
                 &credential,
                 "server_upgrade_policy_set",
                 Value::Object(input),
-                &uuid::Uuid::new_v4().to_string(),
+                crate::cloud::http::Carried::key(&uuid::Uuid::new_v4().to_string()),
             ))
             .0?;
         shown.extend(ran.output.as_object().cloned().unwrap_or_default());

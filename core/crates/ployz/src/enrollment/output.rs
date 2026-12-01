@@ -9,14 +9,7 @@ use crate::failure::Failure as Error;
 /// The command that takes out a Server that never joined. By ID, since a rerun of its add
 /// can list a second Server under the same name.
 pub(crate) fn forget_unarrived(id: MachineId) -> String {
-    shell_words::join([
-        "ployz",
-        "server",
-        "forget",
-        id.as_str(),
-        "--confirm",
-        "dead",
-    ])
+    shell_words::join(["ployz", "server", "forget", id.as_str()])
 }
 
 /// A Machine as every `server` command prints it: its WireGuard public key in base64,

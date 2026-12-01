@@ -66,6 +66,28 @@ type Gated = { readonly ok: true } | { readonly ok: false; readonly refusal: Sto
 /** Asks a person before `asked` runs, as `gateOperation` does for one Caller and the digest it carries. */
 export type Gate = (asked: OperationAsked) => Effect.Effect<Gated, never, Database>;
 
+/** The header a person's own `ployz` resends an operation with, carrying the digest they said yes to. */
+export const APPROVAL_HEADER = "x-ployz-approval";
+
+/** The digest `request` carries for a person's yes, or null. */
+export const approvalOf = (request: Request) => request.headers.get(APPROVAL_HEADER);
+
+/**
+ * Cloud's ask of a person's own `ployz`: what `asked` destroys and the digest to resend it with once they say yes. Cloud
+ * keeps nothing, so a plan that moved since asks again.
+ */
+const yoursToAnswer = (asked: OperationAsked, digest: string): StoreRefusal => {
+  const what = operationAsked(asked.verb, asked.name);
+  return refusal("approval_required", `${sentence(what)} needs your yes. Nothing ran.`, {
+    who: "you",
+    approval: digest,
+    asked: what,
+    effects: asked.effects,
+    ...(asked.loses !== undefined && { loses: asked.loses }),
+    operation: { verb: asked.verb, name: asked.name, subject: asked.subject },
+  });
+};
+
 /** Why an approved proposal's operation didn't run: what it would do now is not what the person approved. */
 export const OPERATION_MOVED = "What this would do changed since it was approved, so it didn't run. Ask again.";
 
@@ -95,22 +117,27 @@ const OPERATION_OF = {
  * Whether `asked` runs now for `caller`, where it `lands`. A dashboard caller that carries `approved`, a digest, is an
  * approved proposal's step: it runs only the plan the person approved, Protected or not, since only someone who could
  * protect it approved it. Otherwise `decide` says: a protector-only ask is refused, and asks a person when an agent made
- * it; an agent's destructive ask asks a person; a person runs everything else at once, since the dashboard confirms in
- * its own dialog and `ployz` asks yes or no in their own terminal.
+ * it; an agent's destructive ask asks a person; a person's own `ployz` runs a destructive one only carrying the digest of
+ * exactly this plan, their yes; the dashboard confirms in its own dialog.
  */
 export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Caller, approved: string | null, asked: OperationAsked, lands: Lands = "organization") {
   if (caller.via === "dashboard" && approved !== null) {
     return approved === operationDigest(asked) ? { ok: true } satisfies Gated : { ok: false, refusal: refusal("conflict", OPERATION_MOVED) } satisfies Gated;
   }
   const isProtected = asked.protected !== undefined;
-  const destroys = asked.effects.length > 0 || asked.alwaysAsks !== undefined || asked.asksAgents !== undefined;
+  const destroys = asked.effects.length > 0 || asked.alwaysAsks !== undefined;
   const approver = caller.via === "agent" && (isProtected || destroys) && (yield* hasApprover(caller.organization.id));
   const decision = decide(caller, OPERATION_OF[asked.verb], { lands, protected: isProtected, guarded: true, approver, destroys });
   switch (decision.effect) {
     case "allow":
       return { ok: true } satisfies Gated;
-    case "ask":
+    case "ask": {
+      if (decision.who === "you") {
+        const digest = operationDigest(asked);
+        return approved === digest ? { ok: true } satisfies Gated : { ok: false, refusal: yoursToAnswer(asked, digest) } satisfies Gated;
+      }
       return { ok: false, refusal: isProtected ? protectedRefusal(asked) : agentRefusal(asked), asksPerson: true } satisfies Gated;
+    }
     case "deny":
       return { ok: false, refusal: isProtected ? protectedRefusal(asked) : refusal("forbidden", decision.reason) } satisfies Gated;
   }

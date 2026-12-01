@@ -299,6 +299,9 @@ impl MachineProxy {
     }
 
     async fn call_local(&self, request: http::Request<Body>) -> http::Response<Body> {
+        if let Some(refused) = refuse_withdrawn(&request) {
+            return refused;
+        }
         if let Some(refused) = refuse_operator(&request) {
             return refused;
         }
@@ -568,6 +571,21 @@ fn refuse_fanout(
     Some(
         Status::invalid_argument("this RPC requires one selected Machine; fan-out is unsupported")
             .into_http(),
+    )
+}
+
+/// A call to a withdrawn route, refused naming its capability. An older CLI shows this
+/// message as it is, so it says what to do.
+fn refuse_withdrawn(request: &http::Request<Body>) -> Option<http::Response<Body>> {
+    let path = request.uri().path();
+    let (_, capability) = ployz_core::WITHDRAWN_ROUTES
+        .iter()
+        .find(|(withdrawn, _)| *withdrawn == path)?;
+    Some(
+        Status::unimplemented(format!(
+            "this Server no longer serves {capability}: upgrade your Ployz CLI"
+        ))
+        .into_http(),
     )
 }
 

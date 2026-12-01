@@ -8,7 +8,7 @@ use ployz_core::{Machine, RpcError, RpcErrorCode};
 use serde_json::json;
 
 use super::super::{Error, config_path, leaf_matches, runtime};
-use crate::cli::{Rerun, base, positional, value, volume_acceptance};
+use crate::cli::{Rerun, base, positional};
 use crate::cloud::account::{Credential, ForgetCheck, ObservedServer, ServersForgotten};
 use crate::cloud::login::CredentialStore;
 use crate::connect::Client;
@@ -16,33 +16,25 @@ use crate::sealing_pin::Pins;
 use ployz_core::Hint;
 
 pub(crate) fn command(command: Command) -> Command {
-    base(command, "Forget a Server, or every Server when they were deleted",
+    base(
+        command,
+        "Forget a Server, or every Server when they were deleted",
     )
     .long_about(
         "Forget a Server: take it out of the Cluster and revoke its keys, as ployz server \
-         rm does. Type the Server's name with --confirm, or dead for a Server that does not \
-         answer within ten seconds, and name each Volume only that Server holds with \
-         --accept-volume-loss. When Cloud manages the Server, Cloud forgets it even with \
-         --context or --connect.\n\n\
+         rm does. It lists the Volumes only that Server holds and asks yes or no. When Cloud \
+         manages the Server, Cloud forgets it even with --context or --connect.\n\n\
          Without a Server, forget every Server of the Organization when they were \
          deleted. Cloud tries each Server first, waiting up to ten seconds for it, and \
          refuses while any answers. Projects, settings and Deployment history stay; \
          Volume data on these Servers can't be recovered, and the Organization's \
          enrollment tokens are deleted. The next ployz server add \
-         starts over, and Environments with a saved or deployed revision deploy to it. Type the Organization's \
-         slug with --confirm.\n\n\
-         Without --confirm outside a terminal, either form fails with \
-         confirmation_required, naming what goes and the exact command to retry.",
+         starts over, and Environments with a saved or deployed revision deploy to it.\n\n\
+         Either form asks yes or no first; --yes answers it. Without a terminal or --yes it \
+         fails with exit 4, naming what goes.",
     )
     .arg(positional("server", false).help("Server name or ID; omit to forget every Server"))
-    .arg(value("confirm", None).value_name("NAME").help(
-        "With a Server: its name, or dead for one that does not answer. Without: the \
-         Organization's slug",
-    ))
-    .arg(crate::cli::approval())
-    .arg(volume_acceptance().help(
-        "With a Server: accept losing a Volume only it holds, once per exact volume name",
-    ))
+    .arg(crate::cli::yes("Forget without asking"))
 }
 
 /// Forget the named Server, or without one, every Server of the Organization.
@@ -54,25 +46,22 @@ pub(crate) fn forget(root: &ArgMatches) -> Result<(), Error> {
     }
 }
 
-/// Forget the Organization's Servers. Without `--confirm`, Cloud's check names what
-/// goes and nothing changes; Cloud checks again before it forgets.
+/// Forget the Organization's Servers, once the person says yes to what Cloud's check
+/// names; Cloud checks again before it forgets.
 fn forget_all(root: &ArgMatches) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
-    let (credential, typed) = runtime.block_on(async {
+    let (credential, organization) = runtime.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
-        let Some(typed) = matches.get_one::<String>("confirm") else {
-            let check = check(&credential).await?;
-            let retry = Rerun::again(root).set("confirm", &check.organization);
-            return Err(unconfirmed(&check, retry));
-        };
-        Ok::<_, Error>((credential, typed))
+        let organization = check(&credential).await?.organization;
+        Ok::<_, Error>((credential, organization))
     })?;
     forget_through_cloud(
         &runtime,
+        root,
         &credential,
-        typed,
+        &organization,
         &Pins::beside(&config_path(matches)?),
     )
 }
@@ -86,27 +75,30 @@ pub(super) fn forget_unanswered(
     credential: &Credential,
     selector: &str,
 ) -> Result<(), Error> {
-    let dead = Rerun::again(root).set("confirm", "dead");
-    let organization = runtime.block_on(unanswered(root, credential, selector, &dead))?;
+    let organization = runtime.block_on(unanswered(credential, selector))?;
     let pins = Pins::beside(&config_path(leaf_matches(root))?);
-    forget_through_cloud(runtime, credential, &organization, &pins)
+    forget_through_cloud(runtime, root, credential, &organization, &pins)
 }
 
 /// Cloud's forget, which tries every Server again before it forgets them. The Cluster
 /// goes with them, so this computer drops its pin of the Cluster's key from `pins`.
 fn forget_through_cloud(
     runtime: &tokio::runtime::Runtime,
+    root: &ArgMatches,
     credential: &Credential,
     organization: &str,
     pins: &Pins,
 ) -> Result<(), Error> {
+    let acting = runtime.block_on(cloud::account::acting_in(credential))?;
     if !crate::ui::json() {
         crate::ui::note("Asking Cloud to forget the Servers…");
     }
-    let (forgotten, acting) = runtime.block_on(async {
-        let acting = cloud::account::acting_in(credential).await?;
-        let forgotten = cloud::account::forget_servers(credential, organization).await?;
-        Ok::<_, Error>((forgotten, acting))
+    let forgotten = crate::yes::answered(leaf_matches(root), &Rerun::again(root), |approval| {
+        runtime.block_on(cloud::account::forget_servers(
+            credential,
+            organization,
+            approval,
+        ))
     })?;
     if let Err(error) = pins.remove(&acting.id) {
         crate::ui::warn(format!(
@@ -117,17 +109,13 @@ fn forget_through_cloud(
     finished(&forgotten)
 }
 
-async fn unanswered(
-    root: &ArgMatches,
-    credential: &Credential,
-    selector: &str,
-    dead: &Rerun,
-) -> Result<String, Error> {
+/// The Organization whose last Server `selector` names, when no Server answers.
+async fn unanswered(credential: &Credential, selector: &str) -> Result<String, Error> {
     let check = check(credential).await?;
     let named =
         |server: &ObservedServer| server.name == selector || server.id.to_string() == selector;
-    let server = match check.servers.as_slice() {
-        [server] if named(server) => server,
+    match check.servers.as_slice() {
+        [server] if named(server) => {}
         servers if servers.iter().any(named) => {
             return Err(Error::conflict(format!(
                 "No Server answers, so the Cluster can't forget Server {selector} alone. When \
@@ -136,28 +124,6 @@ async fn unanswered(
             .hint(Hint::Next("ployz server forget".into())));
         }
         _ => return Err(Error::not_found(format!("Server {selector} not found"))),
-    };
-    if leaf_matches(root)
-        .get_one::<String>("confirm")
-        .map(String::as_str)
-        != Some("dead")
-    {
-        return Err(Error::detailed(
-            RpcErrorCode::ConfirmationRequired,
-            format!(
-                "Server {} did not answer and is the last Server: forgetting it lets go of the \
-                 Cluster and deletes the Organization's enrollment tokens, and the data of its \
-                 Volumes ({}) can't be recovered. It needs dead typed. No changes made.",
-                server.name,
-                volumes(&check),
-            ),
-            serde_json::json!({
-                "server": { "id": server.id, "name": server.name },
-                "volumes": check.volumes,
-                "answered": false,
-            }),
-        )
-        .hint(dead.clone()));
     }
     Ok(check.organization)
 }
@@ -243,27 +209,6 @@ fn finished(forgotten: &ServersForgotten) -> Result<(), Error> {
     })
 }
 
-/// Without `--confirm` nothing changes: the error names what would go and the
-/// command that confirms it.
-fn unconfirmed(check: &ForgetCheck, retry: Rerun) -> Error {
-    let slug = &check.organization;
-    Error::detailed(
-        RpcErrorCode::ConfirmationRequired,
-        format!(
-            "Forgetting the Servers of Organization {slug} ({}) loses the data of its Volumes \
-             ({}) and deletes its enrollment tokens; this can't be undone. No changes made.",
-            server_names(check),
-            volumes(check),
-        ),
-        serde_json::json!({
-            "organization": slug,
-            "servers": check.servers,
-            "volumes": check.volumes,
-        }),
-    )
-    .hint(retry)
-}
-
 fn server_names(check: &ForgetCheck) -> String {
     listed(check.servers.iter().map(|server| server.name.clone()))
 }
@@ -288,7 +233,6 @@ fn listed(names: impl Iterator<Item = String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::account::{ObservedServer, Reach};
 
     fn cloud_with(servers: &[&str]) -> (Credential, std::sync::mpsc::Receiver<String>) {
         let check = serde_json::json!({
@@ -319,36 +263,12 @@ mod tests {
         (credential, forgot)
     }
 
-    fn forget_args(args: &[&str]) -> clap::ArgMatches {
-        crate::cli::command()
-            .try_get_matches_from(["ployz", "server", "forget"].iter().chain(args))
-            .unwrap()
-    }
-
     #[tokio::test]
     async fn a_lone_server_that_does_not_answer_is_forgotten_by_name_through_cloud() {
         let (credential, forgot) = cloud_with(&["web-1"]);
-        let unconfirmed = forget_args(&["web-1"]);
-        let dead = Rerun::again(&unconfirmed).set("confirm", "dead");
-        let error = unanswered(&unconfirmed, &credential, "web-1", &dead)
-            .await
-            .unwrap_err()
-            .report();
-        assert_eq!(error.code, RpcErrorCode::ConfirmationRequired);
-        assert_eq!(
-            error.details.get("retry"),
-            Some(&serde_json::json!(
-                "ployz server forget web-1 --confirm dead"
-            ))
-        );
-        assert!(forgot.try_recv().is_err(), "forgot without dead typed");
-
-        let confirmed = forget_args(&["web-1", "--confirm", "dead"]);
-        let organization = unanswered(&confirmed, &credential, "web-1", &dead)
-            .await
-            .unwrap();
+        let organization = unanswered(&credential, "web-1").await.unwrap();
         assert_eq!(organization, "acme");
-        let forgotten = cloud::account::forget_servers(&credential, &organization)
+        let forgotten = cloud::account::forget_servers(&credential, &organization, None)
             .await
             .unwrap();
         assert_eq!(
@@ -367,65 +287,15 @@ mod tests {
     #[tokio::test]
     async fn one_of_several_servers_that_do_not_answer_points_at_forgetting_them_all() {
         let (credential, forgot) = cloud_with(&["web-1", "web-2"]);
-        let confirmed = forget_args(&["web-1", "--confirm", "dead"]);
-        let dead = Rerun::again(&confirmed);
-        let error = unanswered(&confirmed, &credential, "web-1", &dead)
-            .await
-            .unwrap_err()
-            .report();
+        let error = unanswered(&credential, "web-1").await.unwrap_err().report();
         assert_eq!(error.code, RpcErrorCode::Conflict);
         assert_eq!(
             error.details.get("next"),
             Some(&serde_json::json!("ployz server forget"))
         );
-        let missing = unanswered(&confirmed, &credential, "db-1", &dead)
-            .await
-            .unwrap_err()
-            .report();
+        let missing = unanswered(&credential, "db-1").await.unwrap_err().report();
         assert_eq!(missing.code, RpcErrorCode::NotFound);
         assert!(forgot.try_recv().is_err());
-    }
-
-    #[test]
-    fn a_named_server_is_forgotten_alone_and_either_form_takes_an_approval() {
-        let parse = |args: &[&str]| {
-            crate::cli::command()
-                .try_get_matches_from(["ployz", "server", "forget"].iter().chain(args))
-        };
-        let all = parse(&["--confirm", "acme"]).unwrap();
-        assert!(!leaf_matches(&all).contains_id("server"));
-        let one = parse(&["web-1", "--confirm", "dead", "--approval", "apr_1"]).unwrap();
-        assert_eq!(
-            leaf_matches(&one).get_one::<String>("server").unwrap(),
-            "web-1"
-        );
-        let approved = parse(&["--confirm", "acme", "--approval", "apr_1"]).unwrap();
-        assert!(!leaf_matches(&approved).contains_id("server"));
-    }
-
-    #[test]
-    fn without_confirm_it_names_what_goes_and_the_confirming_command() {
-        let check = ForgetCheck {
-            organization: "acme".into(),
-            servers: vec![ObservedServer {
-                id: ployz_core::MachineId::parse("a".repeat(32)).unwrap(),
-                name: "web-1".into(),
-                reach: Reach::DidntAnswer,
-            }],
-            volumes: vec![ployz_store::AppliedVolume {
-                project: ployz_store::ProjectName::parse("shop").unwrap(),
-                environment: ployz_store::EnvironmentName::parse("production").unwrap(),
-                volume: ployz_store::VolumeName::parse("data").unwrap(),
-            }],
-        };
-        let root = forget_args(&[]);
-        let error = unconfirmed(&check, Rerun::again(&root).set("confirm", "acme")).report();
-        assert_eq!(error.code, RpcErrorCode::ConfirmationRequired);
-        assert_eq!(
-            error.details.get("retry"),
-            Some(&serde_json::json!("ployz server forget --confirm acme"))
-        );
-        assert!(error.message.contains("web-1") && error.message.contains("shop/production/data"));
     }
 
     /// An entry that lists `machines` and answers nothing else.

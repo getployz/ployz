@@ -21,7 +21,7 @@ export const volumeRunCliRoutes = {
       if (lacking !== null) return cliRefusalResponse(lacking.refusal);
       const body = yield* decodeBody(LeftoverRm, request, "Deleting a leftover copy takes its Server.");
       const input = { dockerVolume: decodeURIComponent(id ?? ""), server: body.server, confirm: body.confirm ?? null };
-      const deleted = yield* deleteLeftover({ userId: caller.userId, organizationId: caller.organization.id }, input, gated(caller));
+      const deleted = yield* deleteLeftover({ userId: caller.userId, organizationId: caller.organization.id }, input, gated(caller, request));
       return deleted.ok ? { run: deleted.run } : cliRefusalResponse(deleted.refusal);
     }),
   "POST volumes/:id/runs": ({ caller, request, id }) =>

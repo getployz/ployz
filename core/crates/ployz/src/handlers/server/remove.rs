@@ -15,11 +15,10 @@ use crate::cloud::account::{Credential, Release, StoreCallError};
 use crate::cloud::login::{CredentialStore, LoginError};
 use crate::cluster::{CloudHold, DeadConfirmed, Reply, refuse_last_managed};
 use crate::connect::Client;
-use crate::context::ConnectionSource;
-use crate::drain::{movable_services_on, replicated_services_on, services_on};
+use crate::drain::{movable_services_on, replicated_services_on};
 use crate::handlers::{
     Error,
-    data_loss::{Typed, VolumeLabels, refusal_from_rpc, volume_label},
+    data_loss::{VolumeLabels, refusal_from_rpc, volume_label},
     leaf_matches, store,
 };
 use ployz_core::{DataLoss, EnvironmentValues};
@@ -42,6 +41,13 @@ impl Removal {
         match self {
             Self::Remove => "Removing",
             Self::Forget => "Forgetting",
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Remove => "Remove",
+            Self::Forget => "Forget",
         }
     }
 
@@ -122,7 +128,7 @@ impl Chosen {
         self.machines.len() == 1
     }
 
-    /// The Server did not answer, so `dead` is what it needs typed.
+    /// The Server did not answer, so the removal can't list what only it holds.
     fn dead(&self) -> bool {
         matches!(self.reply, Reply::Dead)
     }
@@ -133,16 +139,16 @@ struct Surveyed {
     /// Cloud, when it manages the Server and so removes it itself.
     cloud: Option<Credential>,
     observed: ployz_core::ObservedDataLoss,
-    services: Vec<QualifiedService>,
     movable: Vec<QualifiedService>,
     short: LeftShort,
 }
 
-/// What the operator typed, and the words that retry it.
+/// The Data Loss the operator accepted, and what they call each Volume of it.
 struct Confirmed {
     confirmation: ployz_core::DataLossConfirmation,
-    accepting: Rerun,
     labels: VolumeLabels,
+    /// This command again, which asks again.
+    retry: Rerun,
 }
 
 /// Where the removal went after the operator confirmed.
@@ -222,7 +228,7 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
     warn_before(matches, &chosen, &surveyed);
     // The Store reads block on their own runtime, so they run between the two.
     let confirmed = confirm(removal, root, &client, &chosen, &surveyed)?;
-    let started = start(removal, &runtime, &chosen, &surveyed, &confirmed)?;
+    let started = start(removal, (root, &runtime), &chosen, &surveyed, &confirmed)?;
     let run = match started {
         Started::Run(run) => run,
         Started::CloudHasNone(refused) => {
@@ -282,7 +288,6 @@ async fn survey(
         .live_services_from(machines, EnvironmentValues::Redacted)
         .await?;
     let last = chosen.last();
-    let services = services_on(&selected.id, &live);
     let movable = if last {
         Vec::new()
     } else {
@@ -292,7 +297,6 @@ async fn survey(
     Ok(Surveyed {
         cloud,
         observed,
-        services,
         movable,
         short,
     })
@@ -303,7 +307,7 @@ fn warn_before(matches: &ArgMatches, chosen: &Chosen, surveyed: &Surveyed) {
     if let Some((warning, drain)) = running_services(
         selected.name.as_str(),
         &surveyed.movable,
-        matches.get_one::<String>("confirm").is_some(),
+        crate::yes::said(matches),
     ) {
         crate::ui::warn(warning);
         if let Some(drain) = drain {
@@ -318,6 +322,8 @@ fn warn_before(matches: &ArgMatches, chosen: &Chosen, surveyed: &Surveyed) {
     }
 }
 
+/// The Volumes only the Server holds, accepted. Cloud asks the person itself when it
+/// removes the Server; through a Device, with no Cloud in the way, this asks here.
 fn confirm(
     removal: Removal,
     root: &ArgMatches,
@@ -335,81 +341,44 @@ fn confirm(
             .map(DataLoss::name)
             .collect::<Vec<_>>(),
     );
-    let dead = chosen.dead();
-    let unanswered = format!(
-        "Server {} did not answer in {}s, so Ployz can't list the Volumes only it holds",
-        selected.name,
-        crate::connect::target_read_timeout().as_secs()
-    );
-    if dead && crate::ui::can_prompt() {
-        crate::ui::warn(format!("{unanswered}."));
-    }
-    let (confirmation, accepting) = super::super::data_loss::confirm_removal(
-        root,
-        client,
-        match &surveyed.cloud {
-            Some(_) => &ConnectionSource::Cloud,
-            None => client.connection_source(),
-        },
-        observed,
-        if dead {
-            Typed::dead(selected.name.as_str())
+    if surveyed.cloud.is_none() {
+        let mut lines = Vec::new();
+        if chosen.dead() {
+            lines.push(format!(
+                "Server {} did not answer in {}s, so Ployz can't list the Volumes only it holds.",
+                selected.name,
+                crate::connect::target_read_timeout().as_secs()
+            ));
         } else {
-            Typed::name(selected.name.as_str())
-        },
-        &labels,
-        |retry, why| {
-            let volumes = if observed.data_loss.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " Server {} holds the only copy of Volumes: {}.",
-                    selected.name,
-                    observed
-                        .data_loss
-                        .iter()
-                        .map(|loss| volume_label(&labels, loss))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
-            Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
-                if dead {
-                    format!("{unanswered}. It needs dead typed, and {why}. No changes made.")
-                } else {
-                    format!(
-                        "{} Server {} needs its name typed, and {why}.{volumes} No changes made.",
-                        removal.doing(),
-                        selected.name
-                    )
-                },
-                json!({
-                    "server": { "id": selected.id, "name": selected.name },
-                    "services": surveyed.services,
-                    "data_loss": observed.data_loss,
-                    "answered": !dead,
-                }),
-            )
-            // A Server that doesn't answer lists no Volumes, so nothing is left to accept.
-            .hint(if dead {
-                retry.without("accept-volume-loss")
-            } else {
-                retry
-            })
-        },
-    )?;
+            lines.push(super::super::data_loss::loss(
+                observed,
+                &labels,
+                selected.name.as_str(),
+                client.connection_source(),
+            ));
+        }
+        crate::yes::ask(
+            leaf_matches(root),
+            &lines,
+            &format!("{} Server {}?", removal.verb(), selected.name),
+            "Nothing removed.",
+            Rerun::again(root),
+        )?;
+    }
+    let confirmation = observed
+        .confirm_names(observed.data_loss.iter().map(DataLoss::name))
+        .map_err(|unconfirmed| refusal_from_rpc(unconfirmed.into_rpc_error()))?;
     Ok(Confirmed {
         confirmation,
-        accepting,
         labels,
+        retry: Rerun::again(root),
     })
 }
 
-/// Cloud's removal.
+/// Cloud's removal, once the person says yes to what Cloud asks.
 fn start(
     removal: Removal,
-    runtime: &tokio::runtime::Runtime,
+    (root, runtime): (&ArgMatches, &tokio::runtime::Runtime),
     chosen: &Chosen,
     surveyed: &Surveyed,
     confirmed: &Confirmed,
@@ -419,19 +388,31 @@ fn start(
         return Ok(Started::Run(None));
     };
     let key = uuid::Uuid::new_v4().to_string();
-    let started = runtime.block_on(async {
-        match removal {
-            Removal::Remove => {
-                cloud::account::start_removal(credential, selected, &confirmed.confirmation, &key)
-                    .await
-                    .map(Ok)
+    let started = crate::yes::answered(leaf_matches(root), &confirmed.retry, |approval| {
+        let carried = cloud::http::Carried {
+            key: Some(&key),
+            approval,
+        };
+        runtime.block_on(async {
+            match removal {
+                Removal::Remove => cloud::account::start_removal(
+                    credential,
+                    selected,
+                    &confirmed.confirmation,
+                    carried,
+                )
+                .await
+                .map(Ok),
+                Removal::Forget => {
+                    match cloud::account::start_forget(credential, selected, carried).await {
+                        Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => {
+                            Ok(Err(refused))
+                        }
+                        started => started.map(Ok),
+                    }
+                }
             }
-            Removal::Forget => match cloud::account::start_forget(credential, selected, &key).await
-            {
-                Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => Ok(Err(refused)),
-                started => started.map(Ok),
-            },
-        }
+        })
     })?;
     Ok(match started {
         Ok(id) => Started::Run(Some(id)),
@@ -487,13 +468,7 @@ async fn depart(
             if !late_dead {
                 return error;
             }
-            error.hint(
-                confirmed
-                    .accepting
-                    .clone()
-                    .set("confirm", "dead")
-                    .without("accept-volume-loss"),
-            )
+            error.hint(confirmed.retry.clone())
         })?;
     Ok(None)
 }
@@ -715,7 +690,7 @@ fn left_short(removed: &MachineId, live: &LiveServices<RpcError>, last: bool) ->
 }
 
 /// Each of the `docker` Volumes that keeps a Volume's data, by that Volume's name, so
-/// the list and `--accept-volume-loss` speak Volume names. Best effort: without a
+/// the list speaks Volume names. Best effort: without a
 /// reachable Store, or for a Docker Volume no Environment owns, the Docker name stays.
 fn volume_labels(root: &ArgMatches, docker: &[&str]) -> VolumeLabels {
     let mut owners = Vec::new();
@@ -804,8 +779,9 @@ mod tests {
 
     use super::{
         VolumeOwner, left_short, movable_services_on, qualified_labels, replicated_services_on,
-        running_services, services_on,
+        running_services,
     };
+    use crate::drain::services_on;
     use ployz_core::Hint;
 
     #[test]

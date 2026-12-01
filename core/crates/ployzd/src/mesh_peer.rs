@@ -12,9 +12,9 @@ use std::{
 
 use ployz_core::{
     CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
-    InspectContainerRequest, ListMachinesRequest, MACHINE_API_PORT, Machine, MachineId,
-    MachineRpcClient, RUNTIME_WATCH_MESSAGE_SIZE_LIMIT, RequestedServiceSpec, ResolvedServiceSpec,
-    SpecChange, compare_specs, op,
+    InspectContainerRequest, ListMachinesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
+    Machine, MachineId, MachineRpcClient, RequestedServiceSpec, ResolvedServiceSpec, SpecChange,
+    compare_specs, op,
 };
 use tonic::transport::Endpoint;
 
@@ -89,7 +89,7 @@ async fn inspect_on(
         .await?;
     let request = InspectContainerRequest { container_id };
     Ok(MachineRpcClient::new(channel)
-        .max_decoding_message_size(RUNTIME_WATCH_MESSAGE_SIZE_LIMIT)
+        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
         .inspect_container(op::InspectContainer::into_request(request).encode()?)
         .await?
         .into_inner()

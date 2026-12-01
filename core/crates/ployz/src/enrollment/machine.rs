@@ -431,7 +431,7 @@ fn unconfirmed_removal(departing: &MachineDetails, reason: &str) -> String {
             reason,
         ),
         &format!(
-            "If that Cluster still shows it, whoever manages it can remove it there with `ployz server forget {id} --confirm dead`."
+            "If that Cluster still shows it, whoever manages it can remove it there with `ployz server forget {id}`."
         ),
     )
 }
