@@ -186,24 +186,18 @@ impl ConfigStore {
         )]
         let command = ployz_store::Command::sent(whole_numbers(command)).map_err(rpc_to_napi)?;
         let trusted = evidence(trusted)?;
-        let span = if matches!(command, ployz_store::Command::Admit(_)) {
+        let span = if let ployz_store::Command::Admit(admit) = &command {
             tracing::info_span!(
                 target: ployz_store::trace::TARGET,
                 "admit",
-                ployz.deployment = tracing::field::Empty,
+                ployz.deployment = admit.id().as_str(),
             )
         } else {
             tracing::Span::none()
         };
-        self.run(move |store| {
-            let committed = store.commit(&who, &command, &trusted)?;
-            if let ployz_store::Written::Deployment(admitted) = &committed.written {
-                tracing::Span::current().record("ployz.deployment", admitted.id.as_str());
-            }
-            Ok(committed)
-        })
-        .instrument(span)
-        .await
+        self.run(move |store| store.commit(&who, &command, &trusted))
+            .instrument(span)
+            .await
     }
 
     /// What retiring Conditional Syncs did (`Converted`) when opening this
