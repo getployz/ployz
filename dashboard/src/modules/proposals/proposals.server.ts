@@ -368,7 +368,6 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   return { ok: true as const, value: { ...view, steps: progress } };
 });
 
-/** Where a proposal the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits when it ships one. */
 export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
@@ -383,7 +382,6 @@ export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (cal
     ));
   if (row === undefined) return undefined;
   const deployment = row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
-  // An approved step that couldn't start never will: the CLI reads it as denied, with why.
   const standing = row.halt === null ? { status: row.status, reason: row.reason } : { status: "denied" as const, reason: row.halt.reason };
   return deployment === undefined ? standing : { ...standing, deployment_id: deployment };
 });

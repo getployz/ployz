@@ -4,7 +4,6 @@ import { approvalUrl } from "#/modules/proposals/proposal-link.server";
 import { askedStanding } from "#/modules/proposals/proposals.server";
 import { AppConfig } from "#/server/config.server";
 
-/** A Deploy, redeploy or other call the CLI can't run itself follows its proposal here until a person approves or denies it. Only the credential that asked reads it. */
 export const proposalsCliRoutes = {
   "GET proposals/:id": ({ caller, id }) =>
     Effect.gen(function* () {
