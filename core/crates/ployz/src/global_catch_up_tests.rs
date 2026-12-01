@@ -623,8 +623,6 @@ async fn interruption_stops_before_the_next_global_and_reports_it_unresolved() {
     assert!(client.door_calls.is_empty());
 }
 
-// Catches a Server showing its Ingress Proxy before its router, which lets a later
-// joiner plan from that answer and never start its own router.
 #[tokio::test(start_paused = true)]
 async fn the_router_is_placed_before_the_ingress_proxy() {
     let joiner = machine('1', "joiner");
@@ -659,8 +657,6 @@ async fn the_router_is_placed_before_the_ingress_proxy() {
     );
 }
 
-// Catches a joiner that must open the declared Tunnel Door planning from a Server whose
-// Caddy runs without its Tunnel Connector, so the joiner has no tunnel token.
 #[test]
 fn an_ingress_server_without_its_tunnel_connector_does_not_vouch_for_a_tunnel() {
     let joiner = machine('1', "joiner");
