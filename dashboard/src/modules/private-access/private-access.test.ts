@@ -1,14 +1,14 @@
 import type { ContainerObservation, ServiceId } from "@ployz/sdk";
 import { expect, it } from "vitest";
-import { runtimeWatchContainerFixture, runtimeWatchFrameFixture } from "#/modules/runtime/runtime-watch-frame.test-fixture";
+import { containerFixture, runtimeViewFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { routersOn, TAILSCALE } from "./private-access";
 
 const frame = (...routers: (readonly [string, ContainerObservation["runtime"]])[]) =>
-  runtimeWatchFrameFixture({
+  runtimeViewFixture({
     services: [{
       identity: TAILSCALE,
       service_id: "t".repeat(32) as ServiceId,
-      containers: routers.map(([machine, runtime], index) => ({ ...runtimeWatchContainerFixture(machine, `router-${index}`), runtime })),
+      containers: routers.map(([machine, runtime], index) => ({ ...containerFixture(machine, `router-${index}`), runtime })),
       hook_containers: [],
     }],
   });

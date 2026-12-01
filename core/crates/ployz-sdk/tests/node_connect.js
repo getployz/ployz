@@ -36,6 +36,7 @@ native.exports = {
   Client: NativeClient,
   ConfigStore: class {},
   SealedNames: class {},
+  RuntimeRows: class {},
   startConnections: (_connections, _sampled, correlation, expect) => {
     nativeCorrelation = correlation;
     nativeExpect = expect;

@@ -63,12 +63,28 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     assert!(certificate_bodies(&cluster, 0).contains("BEGIN CERTIFICATE"));
     wait_https(&cluster, 0, "app.example.com").await;
 
-    // A stopped Container keeps its site (answering 503 NOT_RUNNING); removal drops the hostname.
+    // A stopped Container keeps its site (answering 503 NOT_RUNNING); removal drops the route.
+    // The certificate stays pinned, so HTTPS still completes the handshake and answers 404
+    // NOT_DEPLOYED like HTTP, until the material is gone.
     containers::remove_routed(&client, first.id, custom)
         .await
         .unwrap();
-    wait_config(&cluster, 0, |config| !pins_tls(config, "app.example.com")).await;
+    poll_until(
+        Duration::from_secs(90),
+        "HTTPS answers NOT_DEPLOYED",
+        async || {
+            let answer = https_error(&cluster, 0, "app.example.com");
+            if answer == "404 NOT_DEPLOYED" {
+                Ok(())
+            } else {
+                Err(answer)
+            }
+        },
+    )
+    .await
+    .unwrap();
     delete_certificate(&cluster, 0, "app.example.com");
+    wait_config(&cluster, 0, |config| !pins_tls(config, "app.example.com")).await;
     let tick_id = ServiceId::random();
     create_and_start(
         &mut client,
@@ -166,16 +182,17 @@ async fn down_machine_does_not_block_ordering() {
     } else {
         (0, &first, 1)
     };
+    let direct = cluster.api_address(living_index).unwrap();
+    let mut client = connect(&direct).await;
+    // Turning ingress on refuses while a Server that still reads up can't list its
+    // Containers, so the Ingress Proxy starts on both before the other Server stops.
+    cli(&direct, &ingress_role(living));
+    wait_service(&mut client, "ingress", 2).await;
     cluster.stop(down_index).unwrap();
     let living_ip = cluster.endpoint(living_index).unwrap().0.ip();
     publish_public_ip(&cluster, living_index, living, living_ip).await;
     ca.set_validation(validation_host(living_ip), 80);
     point_hostname(&cluster, [living_index], "app.example.com", &[living_ip]);
-
-    let direct = cluster.api_address(living_index).unwrap();
-    let mut client = connect(&direct).await;
-    cli(&direct, &ingress_role(living));
-    wait_service(&mut client, "ingress", 1).await;
 
     let app_id = ServiceId::random();
     create_and_start(
@@ -447,13 +464,18 @@ async fn published_material_is_served_never_renewed_and_clear_returns_it_to_acme
     wait_running(&mut client, &app_id, 1).await;
     let published_config =
         wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
+    let published =
+        ployz_testkit::pinned_certificate(&published_config, "app.example.com").unwrap();
     wait_https(&cluster, 0, "app.example.com").await;
     hold_orders(&ca, Duration::from_secs(5), &[]).await;
     assert!(certificate_bodies(&cluster, 0).contains(r#"\"published\":true"#));
 
+    // Any rewrite of the configuration can differ from the published one, so only a new pin
+    // shows the ACME material.
     clear_material(&mut client, "app.example.com").await;
     wait_config(&cluster, 0, |config| {
-        pins_tls(config, "app.example.com") && config != published_config
+        ployz_testkit::pinned_certificate(config, "app.example.com")
+            .is_some_and(|pin| pin != published)
     })
     .await;
     assert_eq!(ca.ordered(), vec!["app.example.com".to_owned()]);
@@ -935,6 +957,22 @@ fn corrosion_exec(cluster: &Cluster, index: usize, path: &str, payload: &str) ->
 }
 
 fn curl_https(cluster: &Cluster, index: usize, hostname: &str) -> String {
+    curl_pinned(cluster, index, hostname, "-fsS")
+}
+
+/// The status and `ployz-error` header HTTPS answers `hostname` with.
+fn https_error(cluster: &Cluster, index: usize, hostname: &str) -> String {
+    curl_pinned(
+        cluster,
+        index,
+        hostname,
+        "-sS -o /dev/null -w '%{http_code} %header{ployz-error}'",
+    )
+}
+
+/// `curl` over HTTPS to `hostname` through Machine `index`'s Ingress Proxy, trusting the
+/// certificate it pins.
+fn curl_pinned(cluster: &Cluster, index: usize, hostname: &str, flags: &str) -> String {
     let Some(cert) = cluster
         .ingress_proxy_config(index)
         .ok()
@@ -947,7 +985,7 @@ fn curl_https(cluster: &Cluster, index: usize, hostname: &str) -> String {
         .machine_shell(
             index,
             &format!(
-                r#"curl -fsS --cacert {cert} --resolve {hostname}:443:127.0.0.1 https://{hostname} || true"#
+                r#"curl {flags} --cacert {cert} --resolve {hostname}:443:127.0.0.1 https://{hostname} || true"#
             ),
         )
         .unwrap_or_default()

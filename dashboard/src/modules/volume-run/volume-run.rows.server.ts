@@ -11,7 +11,7 @@ import type { JsonObject, JsonValue } from "#/db/tables";
 import type { InngestRunStatus } from "#/modules/inngest/client";
 import { volumeRunRequested, volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
-import { ClusterOutOfTime, clusterRead, firstRuntimeFrame, OrganizationRuntime, RUNTIME_FRAME_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { ClusterOutOfTime, clusterRead, firstRuntimeRows, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
 import { newestGuid, type Planned, planForwardRelease, type Refusal, type RefusalCode, type ReleaseFrom } from "#/modules/volume-run/plan";
 import { type DeploymentsSeen, deployingMessage, gb } from "#/modules/volume-run/resize";
@@ -23,7 +23,7 @@ import { type VolumeRunKind, type VolumeRunPhase, type VolumeRunState } from "#/
 import { Database } from "#/server/database.server";
 import { NotFound } from "#/server/public-error";
 import { uuidFrom } from "#/server/uuid-from";
-import { frameServers } from "#/modules/runtime/daemon-compat";
+import { viewServers } from "#/modules/runtime/daemon-compat";
 import { checkedNow } from "#/db/tables";
 
 type VolumeRunRow = typeof volumeRun.$inferSelect;
@@ -532,9 +532,9 @@ export const unanswered = serversUnanswered("unavailable");
 export const readOrigins = Effect.fn("VolumeRun.readOrigins")(function* (
   organizationId: string, dockerVolume: string | null, servers: readonly string[], named: VolumeRunArgs["mirror"] | null = null,
 ) {
-  const frame = yield* firstRuntimeFrame(organizationId).pipe(Effect.orElseSucceed(() => null));
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed(() => null));
   if (frame === null) return { kind: "unanswered" } as const;
-  const machines = frameServers(frame);
+  const machines = viewServers(frame);
   const target = named === null ? undefined : machines.find((machine) => namesServer(named, machine));
   if (named !== null && target === undefined) return { kind: "unknown", server: named.to } as const;
   const holders = frame.volumes.filter((entry) => entry.id.name === dockerVolume).map((entry) => entry.id.machine_id);
@@ -891,7 +891,7 @@ export const holdDeployLane = Effect.fn("VolumeRun.holdDeployLane")(function* (c
 /** The Machines the Cluster names now; none when it does not answer. */
 export const namedMachines = Effect.fn("VolumeRun.namedMachines")(function* (organizationId: string) {
   const frame = yield* openSession(organizationId).pipe(
-    Effect.flatMap((session) => session.watchFirstFrame(RUNTIME_FRAME_TIMEOUT_MS).pipe(clusterRead)),
+    Effect.flatMap((session) => session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead)),
     Effect.option,
   );
   return Option.match(frame, {

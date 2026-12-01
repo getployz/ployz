@@ -1,4 +1,4 @@
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { Effect, Redacted, type Schema } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -98,20 +98,20 @@ const writesOf = (calls: readonly Call[]) => calls.filter(({ method, body }) => 
 
 type Set = { readonly doors: readonly string[]; readonly token: string | undefined };
 
-const frameOf = asTestDouble<RuntimeWatchView>();
+const frameOf = asTestDouble<RuntimeView>();
 /** A Cluster that never declared its Doors, as one founded before the declaration, so the Servers and the founder's instruction decide. */
 const UNDECLARED = { network: "10.42.0.0/16", machines: [], target_versions: {} };
-const NO_SERVER_FRAME = frameOf({ machines: [], services: [], containers: [], incomplete_ids: { machines: [], containers: [], certificates: [] }, unanswered: [] });
+const NO_SERVER_FRAME = frameOf({ machines: [], services: [], containers: [], incomplete: [], unanswered: [] });
 /** One Server taking web traffic and running no door Container, as a Cluster founded closed is before its tunnel opens. */
 const CLOSED_FRAME = frameOf({ ...NO_SERVER_FRAME, machines: [{ machine: { id: "m1", name: "s1", accepts_ingress: true, runtime: { running_builds: 0 } }, membership: "up" }] });
 
 /** A Cluster whose Servers take any doors they are told, unless `take` says otherwise, showing `frame` when watched. */
-function cluster(take: (doors: readonly string[]) => readonly string[] = (doors) => doors, frame: RuntimeWatchView = NO_SERVER_FRAME) {
+function cluster(take: (doors: readonly string[]) => readonly string[] = (doors) => doors, frame: RuntimeView = NO_SERVER_FRAME) {
   const sets: Set[] = [];
   const session: ScopedRuntimeClientSession = {
     status: "connected",
     connected: asTestDouble<PloyzSession>()({
-      watchFirstFrame: () => Effect.succeed(frame),
+      runtimeRows: () => Effect.succeed(frame),
       observeEnrollment: () => Effect.succeed(UNDECLARED),
       setIngressDoors: (doors: readonly string[], token?: Redacted.Redacted<string>) => {
         sets.push({ doors, token: token === undefined ? undefined : Redacted.value(token) });
@@ -233,7 +233,7 @@ it("falls back to the ports on a Cluster founded closed when its servers don't t
 it("refuses on a Cluster founded closed while a Server isn't seen, opening no Door, since that Server may hold the ports", async () => {
   await foundedClosed();
   const { http, calls } = cloudflare();
-  const { runtime, sets } = cluster((doors) => doors, frameOf({ ...CLOSED_FRAME, incomplete_ids: { machines: [], containers: ["m2"], certificates: [] } }));
+  const { runtime, sets } = cluster((doors) => doors, frameOf({ ...CLOSED_FRAME, incomplete: [{ kind: "container" as const, key: "m2" }] }));
   await expect(setUp("example.com", http, runtime)).rejects.toMatchObject({ message: expect.stringMatching(/^Your servers aren't answering/) });
   expect(sets).toEqual([]);
   expect(writesOf(calls)).toEqual([]);
@@ -266,7 +266,7 @@ it("refuses on a Cluster founded closed when its Servers can't be read at all, o
     open: () => Effect.succeed({
       status: "connected" as const,
       connected: asTestDouble<PloyzSession>()({
-        watchFirstFrame: () => Effect.fail(new Error("no frame")),
+        runtimeRows: () => Effect.fail(new Error("no frame")),
         observeEnrollment: () => Effect.succeed(UNDECLARED),
         setIngressDoors: (doors: readonly string[]) => Effect.sync(() => { sets.push({ doors, token: undefined }); return { machines: [], failures: [] }; }),
       }),
@@ -335,7 +335,7 @@ it("says the ports may be open when the fallback reached only some servers of a 
   await foundedClosed();
   const sets: Set[] = [];
   const session = asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => Effect.succeed(CLOSED_FRAME),
+    runtimeRows: () => Effect.succeed(CLOSED_FRAME),
     observeEnrollment: () => Effect.succeed(UNDECLARED),
     setIngressDoors: (doors: readonly string[]) => Effect.sync(() => {
       sets.push({ doors, token: undefined });
@@ -367,7 +367,7 @@ it("says what a setup that died left behind, ports opened included", async () =>
   await foundedClosed();
   const sets: Set[] = [];
   const session = asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => Effect.succeed(CLOSED_FRAME),
+    runtimeRows: () => Effect.succeed(CLOSED_FRAME),
     observeEnrollment: () => Effect.succeed(UNDECLARED),
     setIngressDoors: (doors: readonly string[]) => {
       sets.push({ doors, token: undefined });
@@ -613,9 +613,9 @@ it("lists the zone names a token can see without changing anything", async () =>
 
 it("never marks a Cluster founded closed active from a look taken before a first Deployment kept the Hosted domain", async () => {
   await foundedClosed();
-  let frame: RuntimeWatchView = CLOSED_FRAME;
+  let frame: RuntimeView = CLOSED_FRAME;
   const session = asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => Effect.sync(() => frame),
+    runtimeRows: () => Effect.sync(() => frame),
     observeEnrollment: () => Effect.succeed(UNDECLARED),
     setIngressDoors: (doors: readonly string[]) => Effect.succeed({ machines: [{ server: "s1", doors }], failures: [] }),
   });

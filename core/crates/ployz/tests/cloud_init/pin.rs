@@ -15,7 +15,7 @@ fn entry_device() -> DeviceKey {
     Signer::from_seed(&[11; 32]).public().into()
 }
 
-/// Write `seed` as this computer's device key beside `config`, as `ployz device request` does.
+/// Write `seed` as this computer's device key beside `config`, as `ployz login` does.
 fn own_device(config: &Path, seed: [u8; 32]) -> DeviceKey {
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let mut file = std::fs::OpenOptions::new()

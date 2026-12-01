@@ -8,8 +8,8 @@ mod boundary;
 pub mod config_store;
 
 use boundary::{
-    call_to_napi, from_js, invalid_argument, parse_connections, parse_expect, rpc_to_napi, to_json,
-    whole_numbers,
+    call_to_napi, from_js, from_js_echo, invalid_argument, parse_connections, parse_expect,
+    rpc_to_napi, to_json, whole_numbers,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -195,6 +195,12 @@ pub struct Client {
 #[napi]
 pub struct WatchStream {
     inner: sdk::Watch,
+}
+
+/// Native runtime changes stream. The package façade exposes this as `runtime.changes()`.
+#[napi]
+pub struct RuntimeChangesStream {
+    inner: sdk::RuntimeChanges,
 }
 
 /// Planned Deploy that has not executed. `confirm` runs these operations.
@@ -505,6 +511,33 @@ impl Client {
     pub async fn watch(&self) -> Result<WatchStream> {
         let inner = self.inner.watch().await.map_err(rpc_to_napi)?;
         Ok(WatchStream { inner })
+    }
+
+    /// Open `ployz.runtime.changes.v1`: a snapshot, the rows, ready, then row ops. Fold
+    /// every message with one `RuntimeRows`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload, `unsupported` with
+    /// `details.capability` when the entry does not advertise the route, or when the
+    /// session is closed or the stream cannot be opened.
+    #[napi]
+    pub async fn runtime_changes(&self) -> Result<RuntimeChangesStream> {
+        let inner = self.inner.runtime_changes().await.map_err(rpc_to_napi)?;
+        Ok(RuntimeChangesStream { inner })
+    }
+
+    /// Every Machine the entry lists, from `ListMachines`, which every 0.3 and later
+    /// daemon serves.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed or the
+    /// call fails.
+    #[napi(ts_return_type = "Promise<MachineList>")]
+    pub async fn list_machines(&self) -> Result<serde_json::Value> {
+        let machines = self.inner.list_machines().await.map_err(rpc_to_napi)?;
+        Ok(serde_json::json!({ "machines": to_json(&machines)? }))
     }
 
     /// Start preparation from frozen Cloud settings and checked-out source paths.
@@ -1157,6 +1190,132 @@ impl WatchStream {
     #[napi]
     pub fn cancel(&self) {
         self.inner.cancel();
+    }
+}
+
+#[napi]
+impl RuntimeChangesStream {
+    /// The next message, or `null` when this stream was cancelled.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the stream fails or ends
+    /// without cancellation: reconnect and keep folding into the same `RuntimeRows`.
+    #[napi(ts_return_type = "Promise<RuntimeChange | null>")]
+    pub async fn next(&self) -> Result<Option<serde_json::Value>> {
+        match self.inner.next().await {
+            Ok(Some(change)) => to_json(&change).map(Some),
+            Ok(None) => Ok(None),
+            Err(error) => Err(rpc_to_napi(error)),
+        }
+    }
+
+    /// End this stream. The Client stays usable.
+    #[napi]
+    pub fn cancel(&self) {
+        self.inner.cancel();
+    }
+}
+
+/// Folds runtime changes across reconnects. Feed every message of every stream to one fold.
+#[napi]
+pub struct RuntimeRows {
+    inner: std::sync::Mutex<ployz_core::RuntimeRows>,
+}
+
+#[napi]
+impl RuntimeRows {
+    #[napi(constructor)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(ployz_core::RuntimeRows::new()),
+        }
+    }
+
+    /// The ops a reader of `view()` applies to stay equal: none during a snapshot, the
+    /// diff at ready, each effective live op after.
+    ///
+    /// # Errors
+    ///
+    /// Throws `invalid_argument` for a message that isn't a runtime change, and
+    /// `unavailable` when the stream broke its order: reconnect, keeping this fold.
+    #[napi(ts_return_type = "RowOp[]")]
+    pub fn apply(
+        &self,
+        #[napi(ts_arg_type = "RuntimeChange")] change: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let change: ployz_core::RuntimeChange = from_js_echo(change).map_err(|error| {
+            rpc_to_napi(RpcError::invalid_argument("not a runtime change").with_cause(&error))
+        })?;
+        let ops = self.rows().apply(change).map_err(|error| {
+            rpc_to_napi(RpcError::caused(
+                ployz_core::RpcErrorCode::Unavailable,
+                &error,
+            ))
+        })?;
+        to_json(&ops)
+    }
+
+    /// Whether a snapshot has completed since this fold was made.
+    #[napi]
+    pub fn ready(&self) -> bool {
+        self.rows().ready()
+    }
+
+    /// The current rows, with the Services, build concurrency and join times they derive.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the view does not serialize.
+    #[napi(ts_return_type = "RuntimeView")]
+    pub fn view(&self) -> Result<serde_json::Value> {
+        let rows = self.rows();
+        let view = rows.view();
+        let incomplete: Vec<_> = [
+            ployz_core::RowKind::Machine,
+            ployz_core::RowKind::Container,
+            ployz_core::RowKind::Volume,
+            ployz_core::RowKind::Certificate,
+        ]
+        .into_iter()
+        .flat_map(|kind| {
+            view.incomplete(kind)
+                .map(move |key| serde_json::json!({ "kind": kind, "key": key }))
+        })
+        .collect();
+        let effective_build_concurrency: std::collections::BTreeMap<_, _> = view
+            .machines()
+            .map(|row| (row.machine.id, row.machine.effective_build_concurrency()))
+            .collect();
+        let joined_at: std::collections::BTreeMap<_, _> = view
+            .machines()
+            .filter_map(|row| Some((row.machine.id, row.machine.joined_at()?)))
+            .collect();
+        to_json(&serde_json::json!({
+            "entry": view.entry(),
+            "at": view.at(),
+            "machines": view.machines().collect::<Vec<_>>(),
+            "containers": view.containers().collect::<Vec<_>>(),
+            "volumes": view.volumes().collect::<Vec<_>>(),
+            "certificates": view.certificates().collect::<Vec<_>>(),
+            "incomplete": incomplete,
+            "services": view.services(),
+            "effective_build_concurrency": effective_build_concurrency,
+            "joined_at": joined_at,
+        }))
+    }
+
+    fn rows(&self) -> std::sync::MutexGuard<'_, ployz_core::RuntimeRows> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Default for RuntimeRows {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

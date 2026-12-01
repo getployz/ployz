@@ -28,13 +28,13 @@ const SNAPSHOT = { network: "10.42.0.0/16", machines: [], target_versions: {} };
 let enrollment: Effect.Effect<unknown, Error> = Effect.succeed(SNAPSHOT);
 
 /** A Cluster publishing no hostname, so a switch finds nothing to move and starts nothing. */
-const EMPTY_FRAME = { machines: [], services: [], containers: [], incomplete_ids: { machines: [], containers: [], certificates: [] }, unanswered: [] };
+const EMPTY_FRAME = { machines: [], services: [], containers: [], incomplete: [], unanswered: [] };
 /** A look that missed a Server: what it publishes is unknown. */
-const PARTIAL_FRAME = { ...EMPTY_FRAME, incomplete_ids: { machines: ["m2"], containers: [], certificates: [] } };
+const PARTIAL_FRAME = { ...EMPTY_FRAME, incomplete: [{ kind: "machine" as const, key: "m2" }] };
 /** A Server taking web traffic, as the frame lists it. */
-const server = (id: string, membership: string) => ({ machine: { id, name: id, accepts_ingress: true, runtime: { running_builds: 0 } }, membership });
+const server = (id: string, membership: string, heard = "answered") => ({ machine: { id, name: id, accepts_ingress: true, runtime: { running_builds: 0 } }, membership, heard });
 /** A look where a Server stopped answering the probes: its rows are as it last reported them, so what it serves now is unknown. */
-const SILENT_FRAME = { ...EMPTY_FRAME, machines: [server("m1", "up"), server("m2", "up")], unanswered: ["m2"] };
+const SILENT_FRAME = { ...EMPTY_FRAME, machines: [server("m1", "up"), server("m2", "up", "unanswered")] };
 /** A look where gossip reads a Server down. */
 const DOWN_FRAME = { ...EMPTY_FRAME, machines: [server("m1", "up"), server("m2", "down")] };
 
@@ -42,7 +42,7 @@ const DOWN_FRAME = { ...EMPTY_FRAME, machines: [server("m1", "up"), server("m2",
 const answering = (held: (doors: readonly string[]) => readonly string[] = (doors) => doors, frame: Effect.Effect<unknown, Error> = Effect.succeed(EMPTY_FRAME)): ScopedRuntimeClientSession => ({
   status: "connected",
   connected: asTestDouble<PloyzSession>()({
-    watchFirstFrame: () => frame,
+    runtimeRows: () => frame,
     observeEnrollment: () => enrollment,
     setIngressDoors: (doors: readonly string[]) => {
       sets.push([...doors]);
@@ -173,7 +173,7 @@ it("switches a Cluster founded closed with only the tunnel, never the ports, and
 it("leaves a Cluster founded closed set up, with the switch free to ask again, when its Servers aren't all seen", async () => {
   await setup("set_up");
   await foundedClosed();
-  session = answering((doors) => doors, Effect.succeed({ ...CLOSED_FRAME, incomplete_ids: { machines: ["m2"], containers: [], certificates: [] } }));
+  session = answering((doors) => doors, Effect.succeed({ ...CLOSED_FRAME, incomplete: [{ kind: "machine" as const, key: "m2" }] }));
   const request = await asked("tunnel");
   expect(await run(executeDoorsOnce(request, RUN))).toEqual({ attemptId: request.attemptId, state: "failed" });
   expect(sets).toEqual([]);

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 import { Effect } from "effect";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { sealingKeyEnsureRequested } from "#/modules/sealing/sealing.events";
@@ -8,14 +8,14 @@ import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server"
 
 /**
  * Asks the ensure job to record the key the Servers of `generation` report, or to share it with one that lacks it.
- * Reads the key row through the leaf, since the frame recorder sits under the Organization Runtime.
+ * Reads the key row through the leaf, since the runtime recorder sits under the Organization Runtime.
  */
 export const requestSealingKeyEnsure = Effect.fn("SealingKey.requestEnsure")(function* (
   organizationId: string,
   generation: string,
-  frame: Pick<RuntimeWatchView, "machines">,
+  rows: Pick<RuntimeView, "machines">,
 ) {
-  const { held, lacking } = sealingHolders(frame);
+  const { held, lacking } = sealingHolders(rows);
   if (held.length === 0) return "settled";
   // Uninterruptible though its caller times it out, since interrupting pooled SQL can cancel a later statement.
   if (lacking.length === 0 && (yield* Effect.uninterruptible(readSealingPublicKey(organizationId, generation))) !== undefined) return "settled";

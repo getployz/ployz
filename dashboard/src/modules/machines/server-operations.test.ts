@@ -1,4 +1,4 @@
-import type { ConfigStore, MachineId, RuntimeWatchView } from "@ployz/sdk";
+import type { ConfigStore, MachineId, RuntimeView } from "@ployz/sdk";
 import { RpcError } from "#/modules/runtime/ployz.server";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
@@ -46,12 +46,14 @@ const frame = (services: Record<string, Slot[]>, unanswered: string[] = [], answ
       })),
     };
   });
-  return asTestDouble<RuntimeWatchView>()({
-    machines: [{ machine: { id: here, name: "fra-1" } }, { machine: { id: there, name: "fra-2" } }],
+  return asTestDouble<RuntimeView>()({
+    machines: [here, there].map((id) => ({
+      machine: { id, name: id === here ? "fra-1" : "fra-2" },
+      heard: unanswered.includes(id) ? "unanswered" : answered.includes(id) ? "answered" : undefined,
+    })),
     services: listed,
     containers: listed.flatMap((service) => service.containers),
-    unanswered,
-    answered,
+    incomplete: [],
   });
 };
 
@@ -109,12 +111,7 @@ describe("drainPlan", () => {
     );
   });
 
-  it("leaves a Server an entry too old to name who answered to the Engine's listing", () => {
-    const { answered: _, ...older } = frame({ "shop/web": [{ machine: here }] });
-    const plan = drainPlan(asTestDouble<RuntimeWatchView>()(older), new Set(["shop"]), here);
 
-    expect(plan === null ? "no plan" : drainRefusal(plan)).toBeNull();
-  });
 
   it("weighs a Service by its newest slot on the Server", () => {
     const plan = drainPlan(frame({
@@ -205,13 +202,13 @@ describe("cleanPlan and removePlan", () => {
 describe("forgetLoses", () => {
   const elsewhere = "c".repeat(32);
   type Copy = { machine: string; name: string; plain?: boolean; role?: "writer" | "slot" | "switching"; slot?: "mirror" | "old_copy" };
-  const copies = (volumes: Copy[]) => asTestDouble<RuntimeWatchView>()({
+  const copies = (volumes: Copy[]) => asTestDouble<RuntimeView>()({
     volumes: volumes.map(({ machine, name, plain, role, slot }) => ({
       id: { machine_id: machine, name },
       storage: plain ? { kind: "plain", driver: "local" } : { kind: "provisioned", role, slot_role: slot },
     })),
   });
-  const names = (frame: RuntimeWatchView) => forgetLoses(frame, here).map(({ id }) => `${id.machine_id === here ? "here" : id.machine_id}/${id.name}`).sort();
+  const names = (frame: RuntimeView) => forgetLoses(frame, here).map(({ id }) => `${id.machine_id === here ? "here" : id.machine_id}/${id.name}`).sort();
 
   it("loses each Volume whose writer is on the Server and has no mirror or writer on another Server", () => {
     expect(names(copies([
@@ -265,11 +262,11 @@ describe("ingressOffPlan", () => {
     ingress: { here: readonly [boolean, string | null]; there: readonly [boolean, string | null] },
     thereMembership = "up",
     unanswered: string[] = [],
-  ) => asTestDouble<RuntimeWatchView>()({
-    unanswered,
+  ) => asTestDouble<RuntimeView>()({
+    incomplete: [],
     machines: [
-      { membership: "up", machine: { id: here, name: "fra-1", accepts_ingress: ingress.here[0], public_ip: ingress.here[1], runtime: { running_builds: 0 } } },
-      { membership: thereMembership, machine: { id: there, name: "fra-2", accepts_ingress: ingress.there[0], public_ip: ingress.there[1], runtime: { running_builds: 0 } } },
+      { membership: "up", heard: unanswered.includes(here) ? "unanswered" : "answered", machine: { id: here, name: "fra-1", accepts_ingress: ingress.here[0], public_ip: ingress.here[1], runtime: { running_builds: 0 } } },
+      { membership: thereMembership, heard: unanswered.includes(there) ? "unanswered" : "answered", machine: { id: there, name: "fra-2", accepts_ingress: ingress.there[0], public_ip: ingress.there[1], runtime: { running_builds: 0 } } },
     ],
     certificates: [{ hostname: "shop.example.com" }, { hostname: "api.example.com" }, { hostname: "shop.example.com" }],
   });

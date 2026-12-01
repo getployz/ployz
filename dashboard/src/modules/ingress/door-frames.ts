@@ -1,4 +1,4 @@
-import type { RuntimeWatchView } from "@ployz/sdk";
+import type { RuntimeView } from "@ployz/sdk";
 
 /** The Ingress Proxy's Service identity. */
 export const INGRESS = "ployz-system/ingress";
@@ -15,7 +15,7 @@ const PUBLIC_PORTS = new Set([80, 443]);
  * Whether any holder or proxy container is specified to publish host port 80 or 443, running or not: one restarting,
  * just created or stopped still owns the ports the moment it runs.
  */
-export function publicSpecifiedAnywhere(frame: Pick<RuntimeWatchView, "services">): boolean {
+export function publicSpecifiedAnywhere(frame: Pick<RuntimeView, "services">): boolean {
   return frame.services.some((service) => (service.identity === INGRESS || service.identity === INGRESS_HOLDER)
     && service.containers.some((container) => container.resolved_spec.ports.some((port) => port.mode === "host" && PUBLIC_PORTS.has(port.published_port))));
 }
@@ -25,7 +25,7 @@ export function publicSpecifiedAnywhere(frame: Pick<RuntimeWatchView, "services"
  * proxy publishing host port 80 or 443 opens the Public Door, a running connector the Tunnel Door. A Machine with
  * neither running is absent.
  */
-export function doorsOpenOn(frame: Pick<RuntimeWatchView, "services">): Map<string, Set<"public" | "tunnel">> {
+export function doorsOpenOn(frame: Pick<RuntimeView, "services">): Map<string, Set<"public" | "tunnel">> {
   const doors = new Map<string, Set<"public" | "tunnel">>();
   for (const service of frame.services) {
     if (service.identity !== INGRESS && service.identity !== INGRESS_HOLDER && service.identity !== TUNNEL) continue;

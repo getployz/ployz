@@ -6,6 +6,11 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { SSH_UPGRADE } from "#/modules/machines/installer";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { UnreachableReason } from "#/modules/runtime/runtime.collection";
+import { useRoleGate } from "#/modules/organization/members.queries";
+import { newestAttempt } from "#/modules/server-upgrade/server-upgrade";
+import { UPGRADE_REFUSED, useRequestUpgrade } from "#/modules/server-upgrade/server-upgrade.hooks";
+import { useQuery } from "@tanstack/react-query";
+import { latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
 import { ForgetServersDialog, useForgetServersGate } from "../../../-components/forget-servers-dialog";
 
 /** Why Cloud can't use a Server that answers, by which older Ployz it runs, and what its upgrade brings. */
@@ -23,7 +28,7 @@ const OLDER = {
  * is up too, and is used once a Server that holds the key is back.
  */
 export function ServersUnreachable({ organizationSlug, reason = null }: {
-  organizationSlug: string; reason?: UnreachableReason | null;
+  organizationSlug: string; reason?: UnreachableReason | "needs_upgrade" | null;
 }) {
   const [forgetting, setForgetting] = useState(false);
   const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
@@ -42,6 +47,7 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
       </Empty>
     );
   }
+  if (reason === "needs_upgrade") return <NeedsUpgrade organizationSlug={organizationSlug} />;
   if (reason === "older_relay" || reason === "predates_sealing") {
     return (
       <Empty variant="first-run">
@@ -81,5 +87,30 @@ export function ServersStaleAlert() {
       <AlertTitle>Can’t reach your servers right now</AlertTitle>
       <AlertDescription>Showing what they last reported.</AlertDescription>
     </Alert>
+  );
+}
+
+/** The entry runs a Ployz without live status. Cloud still upgrades it, since upgrades read the Servers another way. */
+function NeedsUpgrade({ organizationSlug }: { organizationSlug: string }) {
+  const gate = useRoleGate(organizationSlug, "servers:operate", UPGRADE_REFUSED);
+  const latest = useQuery(latestServerUpgradesQueryOptions(organizationSlug)).data?.servers ?? {};
+  const { pendingFrom, upgrade } = useRequestUpgrade(organizationSlug, newestAttempt(Object.values(latest))?.attemptId ?? null, null);
+  return (
+    <Empty variant="first-run">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><ArrowUpCircleIcon /></EmptyMedia>
+        <EmptyTitle>Server needs upgrade</EmptyTitle>
+        <EmptyDescription>
+          A server runs a Ployz too old to show live status. Your services keep running. Upgrade your servers here, or
+          on your computer run:
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="max-w-xl text-left">
+        <Button disabled={!gate.allowed || pendingFrom !== undefined} title={gate.reason} onClick={upgrade}>
+          {pendingFrom === undefined ? "Upgrade servers" : "Upgrading…"}
+        </Button>
+        <CopyBlock value={SSH_UPGRADE} />
+      </EmptyContent>
+    </Empty>
   );
 }

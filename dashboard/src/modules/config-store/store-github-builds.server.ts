@@ -20,7 +20,7 @@ import { sendInngestEvent } from "#/modules/inngest/client";
 import { createGithubBuildRunCompletedEvent } from "#/modules/github/github.events";
 import type { ConfigDeploymentAdmittedEventData } from "#/modules/config-store/config-store.events";
 import { requirements } from "#/modules/runtime/daemon-compat";
-import { firstRuntimeFrame } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { bearerToken } from "#/server/bearer";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -170,7 +170,7 @@ export type StoreGithubTarget = {
  * Whether any Server takes builds now, as the Cluster reports it. No answer reads as yes: the runner then says why the
  * Servers couldn't build.
  */
-const serversBuild = (organizationId: string) => firstRuntimeFrame(organizationId).pipe(
+const serversBuild = (organizationId: string) => firstRuntimeRows(organizationId).pipe(
   Effect.map((frame) => frame === null || frame.machines.some(({ machine }) => machine.accepts_builds)),
   Effect.orElseSucceed(() => true),
 );

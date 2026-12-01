@@ -4,9 +4,9 @@
 //! All policy lives in ployz-core.
 use ployz_core::OperationId;
 use ployz_core::authority::{
-    AutoDeployRule, CommitApproval, JoinApproval, Passkey, PasskeyPublicKey, PreviewBasis,
-    PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey, Timestamp,
-    TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    AutoDeployRule, CommitApproval, JoinApproval, KeyMember, KeyStep, Passkey, PasskeyPublicKey,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey,
+    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -239,6 +239,38 @@ pub fn passkey_join_step(input: &str) -> Result<String, JsError> {
         .join
         .passkey_step(input.operation, input.issued_at, input.expires_at)
         .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceInput {
+    cluster: SealingPublicKey,
+    key: DeviceKey,
+    members: Vec<KeyMember>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Trusting the Device `key` on each of `members` as step 0 of a bundle a passkey answers,
+/// as [`KeyStep::passkey_device`] builds it: the step body, the bundle and the Device's
+/// full code.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_device_step(input: &str) -> Result<String, JsError> {
+    let input: DeviceInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_device(
+        input.cluster,
+        input.key,
+        input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 

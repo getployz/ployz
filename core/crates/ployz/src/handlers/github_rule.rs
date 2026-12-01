@@ -134,8 +134,8 @@ fn signer(root: &ArgMatches) -> Result<Signer, Error> {
         Some(secret) => Ok(Signer::from_seed(&secret)),
         None => Err(Error::coded(
             RpcErrorCode::Unauthenticated,
-            "This CLI has no device key, so it can't sign a rule. Run ployz device request, \
-             then approve it from a device your servers trust.",
+            "This CLI has no device key, so it can't sign a rule. Run ployz login \
+             and approve this computer with your passkey.",
         )),
     }
 }

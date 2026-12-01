@@ -140,6 +140,18 @@ fn fake_cloud(browser: Arc<Mutex<Browser>>, routes: Arc<Mutex<Vec<String>>>) -> 
                 "POST /api/auth/organization/set-active" => {
                     (200, json!({ "id": "o2", "slug": "dev" }))
                 }
+                "POST /api/cli/server-access" => (
+                    200,
+                    json!({ "connections": [], "unreachable": [], "refused": [], "names": {} }),
+                ),
+                "POST /api/cli/device-requests" => {
+                    let sent: Value = serde_json::from_slice(&sent).unwrap();
+                    let key = ployz_core::DeviceKey::try_from(
+                        sent.pointer("/key").unwrap().as_str().unwrap().to_owned(),
+                    )
+                    .unwrap();
+                    (200, json!({ "code": key.code(), "expires_at": "x" }))
+                }
                 "DELETE /api/cli/organizations/o1" => (
                     200,
                     json!({
@@ -326,11 +338,18 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         .remove("expires_in")
         .unwrap();
     assert!(expires_in.as_u64().unwrap() > 1700, "{expires_in}");
+    // The same page approves this computer's Device once it signs in.
+    let url = pending.as_object_mut().unwrap().remove("url").unwrap();
+    assert!(
+        url.as_str()
+            .unwrap()
+            .starts_with("http://cloud/device?user_code=ABCD2345&device="),
+        "{url}"
+    );
     assert_eq!(
         pending,
         json!({
             "status": "pending",
-            "url": "http://cloud/device?user_code=ABCD2345",
             "code": "ABCD2345",
             "next": "ployz login --wait",
         })
@@ -340,8 +359,16 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
     *browser.lock().unwrap() = Browser::Approved;
     let finished = ployz(&config, &["login", "--json"]);
     assert!(finished.status.success());
+    let mut finished_json = json_of(&finished);
+    let device = finished_json
+        .as_object_mut()
+        .unwrap()
+        .remove("device")
+        .unwrap();
+    // An Organization with no Servers yet has nothing to approve the Device on.
+    assert_eq!(device.pointer("/status").unwrap(), "no_servers");
     assert_eq!(
-        json_of(&finished),
+        finished_json,
         json!({
             "status": "signed_in",
             "cloud": cloud,
@@ -382,6 +409,8 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
             "POST /api/auth/device/code",
             "POST /api/auth/device/token",
             "GET /api/auth/get-session",
+            "POST /api/cli/server-access",
+            "POST /api/cli/device-requests",
             "POST /api/cli/logout",
         ]
     );

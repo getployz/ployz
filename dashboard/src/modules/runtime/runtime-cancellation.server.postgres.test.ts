@@ -8,7 +8,7 @@ import { InngestClient } from "#/modules/inngest/client";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { disableOrganizationPairing } from "#/modules/machines/pairing-removal.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { OrganizationRuntimeLive } from "#/modules/machines/runtime-frame-records.server";
+import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";

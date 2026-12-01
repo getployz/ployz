@@ -744,14 +744,13 @@ async fn only_a_device_execs_or_tunnels() {
         // A v0.3.4 CLI drops the details and prints only the message.
         assert_eq!(
             refused.message(),
-            "ployz.container.exec.v1 needs Full access: run `ployz device request` \
-             (update ployz first if it has no `device` command)",
+            "ployz.container.exec.v1 needs Full access: run `ployz login` on your computer",
         );
         assert_eq!(
             ployz_core::rpc::status_details(refused.details()),
             Some(serde_json::json!({
                 "capability": "ployz.container.exec.v1",
-                "next": "ployz device request",
+                "next": "ployz login",
             })),
         );
     }
@@ -776,8 +775,7 @@ async fn only_a_device_execs_or_tunnels() {
         );
         assert_eq!(
             String::from_utf8_lossy(&close.reason),
-            "tunnels need Full access: run `ployz device request` \
-             (update ployz first if it has no `device` command)",
+            "tunnels need Full access: run `ployz login` on your computer",
         );
     }
     connector

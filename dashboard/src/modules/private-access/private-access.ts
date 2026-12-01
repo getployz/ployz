@@ -1,7 +1,8 @@
-import type { AccessChanged, ContainerObservation, RuntimeWatchView } from "@ployz/sdk";
+import type { AccessChanged, ContainerObservation, RuntimeView } from "@ployz/sdk";
 import { Schema } from "effect";
 import { asRecord } from "#/lib/json";
 import { offlineServers } from "#/modules/machines/server-status";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 export const TAILSCALE = "ployz-system/tailscale";
 
@@ -59,7 +60,7 @@ export function routerProblem(error: AccessChanged["failures"][number]["error"])
   return problem === "key_refused" ? "key_refused" : "not_running";
 }
 
-type RouterFrame = Pick<RuntimeWatchView, "services">;
+type RouterFrame = Pick<RuntimeView, "services">;
 
 const routerContainers = (frame: RouterFrame): readonly ContainerObservation[] =>
   frame.services.find((service) => service.identity === TAILSCALE)?.containers ?? [];
@@ -80,15 +81,15 @@ export function routersOn(frame: RouterFrame): Map<string, RouterState> {
 
 export const routerCount = (servers: readonly RouterRow[]) => servers.filter((server) => server.router).length;
 
-type ObservedFrame = Pick<RuntimeWatchView, "services" | "machines" | "incomplete_ids" | "unanswered">;
+type ObservedFrame = Pick<RuntimeView, "services" | "machines" | "incomplete">;
 
 /** Each Server's router, and whether the frame leaves some Server or container unseen. */
 export function privateAccessObservation(frame: ObservedFrame): PrivateAccessObservation {
   const routers = routersOn(frame);
-  const offline = offlineServers(frame.machines.map(({ machine, membership }) =>
-    ({ id: machine.id, membership, runningBuilds: machine.runtime.running_builds, unanswered: frame.unanswered.includes(machine.id) })));
+  const offline = offlineServers(frame.machines.map(({ machine, membership, heard }) =>
+    ({ id: machine.id, membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" })));
   return {
     servers: frame.machines.map(({ machine }) => ({ id: machine.id, name: machine.name, router: routers.get(machine.id) ?? "none" })),
-    partial: frame.incomplete_ids.machines.length > 0 || frame.incomplete_ids.containers.length > 0 || offline.size > 0,
+    partial: incompleteKeys(frame, "machine").length > 0 || incompleteKeys(frame, "container").length > 0 || offline.size > 0,
   };
 }
