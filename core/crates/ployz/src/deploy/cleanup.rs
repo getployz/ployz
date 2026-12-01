@@ -651,7 +651,7 @@ pub(crate) async fn gone<C: CopyLifecycle>(
             .ensure_unsettled(machine_id, want.clone(), budget)
             .await
         {
-            Err(error) if error.reply_lost() && !resent => resent = true,
+            Err(error) if error.reply_lost() && !error.timed_out() && !resent => resent = true,
             ensured => break ensured,
         }
     };
