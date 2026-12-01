@@ -108,12 +108,12 @@ pub(in crate::handlers) fn pinned(
         .collect()
 }
 
-/// The agent login's key when this process acts as the agent, else the CI key `PLOYZ_KEY`
-/// holds, or `None` when it is unset or holds a Cloud token.
+/// The agent login's key when this process acts as the agent, else the key `PLOYZ_KEY`
+/// holds, or `None` when it is unset.
 ///
 /// # Errors
-/// Returns a usage error when `PLOYZ_KEY` holds neither a key's 64 hex digits nor a Cloud
-/// token, and the agent login's error. A key is never echoed.
+/// Returns why `PLOYZ_KEY` holds no key, and the agent login's error. A key is never
+/// echoed.
 pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSigning>, Error> {
     if crate::agent_login::acting()
         && let Some(login) =
@@ -124,17 +124,16 @@ pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSign
     if crate::agent_login::named() {
         return Ok(None);
     }
-    let seed = match crate::ci_key::from_env() {
-        None | Some(crate::ci_key::EnvKey::Token(_)) => return Ok(None),
-        Some(crate::ci_key::EnvKey::Key(seed)) => seed,
-        Some(crate::ci_key::EnvKey::Malformed(_)) => {
-            return Err(Error::usage(format!(
-                "{} must be the key's 64 hex digits, as ployz printed them when the key was made",
-                crate::env::KEY
-            )));
+    match crate::ci_key::from_env() {
+        None => Ok(None),
+        Some(crate::ci_key::EnvKey::Key(seed)) => Ok(Some(DeviceSigning::from_seed(&seed))),
+        Some(crate::ci_key::EnvKey::Legacy) => {
+            Err(crate::cloud::login::LoginError::LegacyToken.into())
         }
-    };
-    Ok(Some(DeviceSigning::from_seed(&seed)))
+        Some(crate::ci_key::EnvKey::Malformed) => {
+            Err(crate::cloud::login::LoginError::TokenMalformed.into())
+        }
+    }
 }
 
 /// Refuse `--forget-older` before a CI or agent key reads anything: only a person forgets.

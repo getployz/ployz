@@ -9,7 +9,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Reach:** `ployz project ls`, `ployz project ls --json`
 - **Proof:** one row per Project, `shop` among them; after `ployz project rm` finishes, the Project is gone from the list
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard (CLI with `PLOYZ_KEY=$(jq -r .cliToken .verify/run/seed.json)`)
+- **Drive:** verify-dashboard (CLI with `PLOYZ_CONFIG=$(scripts/verify/cli-as.sh ada)`)
 - **Compat:** CLI→Cloud: read; none expected
 - **Docs:** **undocumented** (only --help; cli/overview.md names it in passing)
 
@@ -127,17 +127,17 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-23 Members ask an owner or admin in a Protected environment
 - **Surface:** dashboard
-- **Reach:** `scripts/verify/as.sh linus`, open `/cloud/ada/shop/production` → **Request deploy**, inspector ⋮ → **Request restart** / **Request stop**; then as Grace, **Waiting on you** in the Agent panel → approve; also `ployz deploy` with `PLOYZ_KEY=$(jq -r .linusToken …)`
+- **Reach:** `scripts/verify/as.sh linus`, open `/cloud/ada/shop/production` → **Request deploy**, inspector ⋮ → **Request restart** / **Request stop**; then as Grace, **Waiting on you** in the Agent panel → approve; also `ployz deploy` with `PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`
 - **Proof:** Linus sees **Waiting on an owner or admin.** with a link; the CLI prints the link and waits; once Grace approves it runs as Linus; Linus's **Sync** and volume **Storage limit** are disabled, and `ployz env shutdown`, `volume move`, connecting a repository or changing the deploy branch refuse with **An owner or admin does this.**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1 for the restart to run)
 - **Compat:** none
 - **Docs:** environments/environments.md#protect-an-environment
 
-### ENV-24 A Deploy token in a Protected environment can't destroy
+### ENV-24 A CI key in a Protected environment can't destroy
 - **Surface:** CLI
-- **Reach:** as Ada make a Deploy token for production (account area); with it, `ployz deploy` a change, then a staged `ployz service rm extra` and `ployz deploy`, and `ployz deployment redeploy <N>` of a removal; as Linus try to make one
-- **Proof:** the plain deploy runs without asking; the removal is refused with `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`; a redeploy that removes again is refused with `An owner or admin does this.`; Linus sees `production is Protected; only an owner or admin can make a Deploy token for it.`
+- **Reach:** as Ada make a CI key for production (`ployz key add --ci --env production`, run as Ada via `scripts/verify/cli-as.sh ada`); with it, `ployz deploy` a change, then a staged `ployz service rm extra` and `ployz deploy`, and `ployz deployment redeploy <N>` of a removal; as Linus try to make one
+- **Proof:** the plain deploy runs without asking; the removal is refused with `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`; a redeploy that removes again is refused with `An owner or admin does this.`; Linus sees `production is Protected; only an owner or admin can make a CI key for it.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none

@@ -175,8 +175,8 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-02 `ployz login --agent` adds an agent login beside yours
 - **Surface:** CLI
-- **Reach:** `ployz login --agent --env staging`; `ployz token ls`; `ployz key ls`; `PLOYZ_LOGIN=agent ployz deploy`, with and without `--approve link` and `--yes`; `ployz logout --agent`
-- **Proof:** `token ls` shows one KIND `agent` row and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
+- **Reach:** `ployz login --agent --env staging`; **Organization → Tokens**; `ployz key ls`; `PLOYZ_LOGIN=agent ployz deploy`, with and without `--approve link` and `--yes`; `ployz logout --agent`
+- **Proof:** **Tokens** shows the agent login's token and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Docs:** cli/overview.md#log-an-agent-in

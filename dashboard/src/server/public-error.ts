@@ -55,6 +55,12 @@ export class Unauthorized extends Data.TaggedError("Unauthorized") {
   readonly publicErrorCategory = "unauthorized" as const;
 }
 
+/** A Cloud token Cloud doesn't know: unknown, revoked or expired, or an Organization Token from before CI keys. */
+export class UnknownToken extends Unauthorized {
+  override readonly message = "Ployz Cloud doesn't know this token: it is unknown, revoked or expired, or an Organization Token, which no longer works. Make a CI key with `ployz key add --ci --env ENV`.";
+  readonly userFacing = true;
+}
+
 /** The Cluster could not mint a GitHub run's Build Grant. The cause stays in the server log. */
 export class BuildGrantUnavailable extends Data.TaggedError("BuildGrantUnavailable")<{
   readonly cause: unknown;

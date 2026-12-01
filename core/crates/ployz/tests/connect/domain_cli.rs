@@ -55,7 +55,10 @@ async fn ployz(store: &Path, address: std::net::SocketAddr, reach: Reach, args: 
                 ),
             )
             .unwrap();
-            command.env("PLOYZ_KEY", "ployz_pat_not_this_cluster");
+            command.env(
+                "PLOYZ_KEY",
+                "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+            );
         }
     }
     let output = command.args(args).output().await.unwrap();

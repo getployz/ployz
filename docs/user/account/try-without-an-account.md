@@ -3,7 +3,7 @@ title: Try Ployz without an account
 description: An agent gets its own organization with one call, deploys to your server, and hands you a link to keep it.
 ---
 
-An agent can start on Ployz before anyone signs in. One call gives it a token and an
+An agent can start on Ployz before anyone signs in. One call gives it a key and an
 organization of its own, named Agent sandbox. It can add a server and deploy right away. To keep
 what it built, a person opens the claim link and signs in with GitHub within 24 hours.
 
@@ -15,22 +15,26 @@ what it built, a person opens the claim link and signs in with GitHub within 24 
    curl -fsS -X POST https://ployz.dev/api/agent/signup
    ```
 
-   The reply holds a `token`, the `organization`, a `claimUrl` and `expiresAt`, 24 hours from now.
-2. Give the token to `ployz`. Every command after this acts in the sandbox.
+   The reply holds a `key`, the `organization`, a `claimUrl` and `expiresAt`, 24 hours from now.
+   The key is shown once. Ployz Cloud keeps only a hash of what it acts with.
+2. Give the key to `ployz`. Every command after this acts in the sandbox.
 
    ```sh
-   export PLOYZ_KEY=ployz_...
+   export PLOYZ_KEY=<key>
    ```
+
+   The key acts only in Ployz Cloud. Your servers never trust it to sign anything, and it can't
+   make or change keys.
 
 One address gets 5 sandboxes an hour and 20 a day. Past that, the call answers `429`. Try again
 later.
 
 ## Add a server and deploy
 
-1. On the server, as root, set the token, install Ployz and add the server.
+1. On the server, as root, set the key, install Ployz and add the server.
 
    ```sh
-   export PLOYZ_KEY=ployz_...
+   export PLOYZ_KEY=<key>
    curl -fsSL https://ployz.sh | sh
    ployz server add
    ```
@@ -59,7 +63,7 @@ approval while only the agent owns the organization.
 Send the person the `claimUrl`. They open it and sign in with GitHub, and they keep the sandbox
 on their way back. A person who is already signed in clicks **Keep this Organization** instead.
 The organization, its servers and its projects are theirs now, and they become its owner. The
-agent's token keeps working for 90 more days.
+agent's key keeps working for 90 more days.
 
 If the link says **This sandbox expired**, the 24 hours are up. Run the agent again for a new
 sandbox. If someone already kept it, its owner can invite you.

@@ -181,6 +181,13 @@ fn serve(
         stream.flush().unwrap();
         return None;
     }
+    if first.split_whitespace().nth(1) == Some("/api/cli/organizations") {
+        // The key is an Agent sandbox's, so the deploy goes unsigned.
+        let body = json!({ "organizations": [], "via": "agent" }).to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        stream.flush().unwrap();
+        return None;
+    }
     let body: Value = serde_json::from_slice(&body).unwrap();
     let kind = body
         .get("query")
@@ -290,7 +297,10 @@ fn scripted_run(
         .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_CONTEXT")
-        .env("PLOYZ_KEY", "ployz_test-follow-token")
+        .env(
+            "PLOYZ_KEY",
+            "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        )
         .env("PLOYZ_CLOUD_URL", url)
         .envs(env.iter().copied())
         .arg("--ployz-config")

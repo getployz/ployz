@@ -329,7 +329,7 @@ const OTHER_TOKENS: [(&str, &str); 3] = [
     ("pflt_", "a Fleet Token, which Ployz Cloud no longer takes"),
     (
         "ployz_",
-        "a Cloud token. Set PLOYZ_KEY instead: Cloud commands read it there",
+        "a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints",
     ),
     ("ppair_", "a pairing secret, which no command takes"),
 ];

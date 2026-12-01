@@ -155,7 +155,7 @@ fn undo(person: &Credential, token: &str, code: ployz_core::DeviceCode) {
         runtime().map(|runtime| runtime.block_on(cloud::account::remove_token(person, token)));
     if !matches!(revoked, Ok(Ok(_))) {
         ui::warn(format!(
-            "Couldn't revoke the agent token {token}. Run ployz token rm {token}."
+            "Couldn't revoke the agent token {token}. Revoke it in Ployz Cloud under Organization → Tokens."
         ));
     }
     ui::warn(format!(

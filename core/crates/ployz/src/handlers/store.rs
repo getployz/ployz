@@ -133,6 +133,20 @@ impl<'m> Store<'m> {
         }
     }
 
+    /// Whether Cloud hears this CLI as an agent, as it hears an Agent sandbox's key. The
+    /// in-process Store hears no one so.
+    ///
+    /// # Errors
+    /// Returns a Cloud failure.
+    pub(crate) fn heard_as_agent(&self) -> Result<bool, Error> {
+        match &self.backend {
+            Backend::Local(..) => Ok(false),
+            Backend::Cloud(runtime, credential) => {
+                Ok(runtime.block_on(crate::cloud::account::heard_as_agent(credential))?)
+            }
+        }
+    }
+
     /// The subcommand words of this command, `deploy`.
     pub(crate) fn command_path(&self) -> String {
         crate::cli::command_path(self.root)

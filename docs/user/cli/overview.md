@@ -38,8 +38,7 @@ On macOS, run `brew install minisign` first. Without either, it stops with
 This computer starts in the organization the page names. Switching organization in the dashboard
 later doesn't move it, and `ployz org use ORGANIZATION` does. `ployz logout` signs this computer out.
 If Cloud can't be reached, or refuses because you've left the sign-in's organization, `ployz logout`
-still forgets the sign-in here and warns that Cloud may still honour it until you remove it with
-`ployz token rm`. An unreadable sign-in is forgotten too, and `ployz login` replaces it. While it
+still forgets the sign-in here and warns that Cloud may still honour it until it expires. An unreadable sign-in is forgotten too, and `ployz login` replaces it. While it
 is unreadable, `PLOYZ_KEY` also needs `PLOYZ_CLOUD_URL`.
 
 When a command says `Cloud ended this device's sign-in`, run `ployz login` again. A computer
@@ -143,7 +142,8 @@ ployz login --agent --env staging --env production
 
 It shows where the key may deploy and asks before it makes it. `--env`, `--service`, `--volume`
 and `--name` work as they do for [CI keys](../servers/manage-servers.md). The token acts as you in
-that organization, expires after 365 days, and shows as `agent` under KIND in `ployz token ls`.
+that organization, expires after 365 days, and shows under **Organization → Tokens** in the
+dashboard.
 
 `ployz mcp`, and any command run with `PLOYZ_LOGIN=agent`, acts as the agent login:
 
@@ -428,22 +428,18 @@ servers still take its deploys only in the ones it names. See
 deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key).
 
 Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
-into a secret or `.env` file often leaves. A value that is neither a key nor a Cloud token fails,
-and Ployz never prints it. A key made before Ployz 0.4 isn't known to Cloud: make a new one.
+into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints
+it. A key made before Ployz 0.4 isn't known to Cloud, and an Organization Token (`ployz_…`) no
+longer works: make a CI key instead.
 
 The key's Cloud token lasts 365 days. It stops working at once if you leave the organization, are
 removed from it, or the organization is deleted. `ployz key rm` stops trusting the key on every
 server and revokes its Cloud token. While `PLOYZ_KEY` is set, Ployz acts with the key even after
 `ployz login`: run `unset PLOYZ_KEY && ployz login` to act as yourself.
 
-`ployz token ls` lists the Cloud tokens of your organization: each CI key's, as KIND `cli`, and
-each [agent login](#log-an-agent-in)'s, as `agent`. It also lists each computer where you ran
-`ployz login` as KIND `device`, named for the day it signed in, such as `ployz login 2026-10-18`.
-`ployz token rm` with a token's name or ID revokes it, and with a device's ID signs that computer
-out. Owners and admins see and can revoke every token in the organization, members only theirs.
-Only your login can revoke one: a token can't. You can also see and revoke tokens under
-**Organization → Tokens** in the dashboard. Organization tokens made before CI keys keep working
-in `PLOYZ_KEY` until they expire or you revoke them, and no new ones are made.
+Each CI key's and [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
+Tokens** in the dashboard. Owners and admins see and can revoke every token in the organization,
+members only theirs.
 
 When a command fails, Ployz prints what went wrong, then a `cause:` line with the underlying
 error, such as the operating system's or the server's own message.

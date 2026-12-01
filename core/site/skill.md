@@ -19,7 +19,7 @@ This file tracks the latest Ployz release. The installed CLI is the source of tr
 - Commands act on your only Project and its default Environment. With more than one, pass `--project my-app --env production`, set `PLOYZ_PROJECT` and `PLOYZ_ENV`, or run `ployz link --project my-app --env production` once in the app's directory.
 - `ployz status` shows who is signed in, where commands act, and what is staged, deploying or needs attention.
 - `ployz login` signs in through the browser. With `--json` it prints the approval URL and code at once; show them to the user, then run `ployz login --wait`.
-- `PLOYZ_KEY` (a CI key, or a sandbox's token) authenticates without `ployz login`.
+- `PLOYZ_KEY` (a CI key, or a sandbox's key) authenticates without `ployz login`.
 
 ## Deploy and change Services
 

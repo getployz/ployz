@@ -50,7 +50,7 @@ as it came.
 See what someone else gets with `--as`:
 
 - `--as agent` shows an agent acting as you, such as one you connected with `ployz mcp login`.
-- `--as <token ID>` shows a token from `ployz token ls`. Owners and admins can check any token in
+- `--as <token ID>` shows a token from **Organization → Tokens**. Owners and admins can check any token in
   the organization; anyone else can check their own.
 
 ## Set your organization's own rules

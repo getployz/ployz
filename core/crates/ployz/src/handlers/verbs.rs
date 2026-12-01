@@ -750,20 +750,6 @@ pub(crate) const STATUS: Verb = Verb::cloud(
     super::status::status,
 )
 .docs("cli/overview.md");
-pub(crate) const TOKEN_LS: Verb = Verb::cloud(
-    "token ls",
-    Never,
-    account::token_list_command,
-    account::token_list,
-)
-.docs("cli/overview.md");
-pub(crate) const TOKEN_RM: Verb = Verb::cloud(
-    "token rm",
-    Always,
-    account::token_remove_command,
-    account::token_remove,
-)
-.docs("cli/overview.md");
 pub(crate) const UNSET: Verb =
     Verb::cloud("unset", Never, config::unset_command, config::unset).docs("services/variables.md");
 pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, up::up).docs("cli/overview.md");
@@ -1010,8 +996,6 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVICE_STOP,
     SET,
     STATUS,
-    TOKEN_LS,
-    TOKEN_RM,
     UNSET,
     UP,
     VOLUME_ADD,
@@ -1111,10 +1095,6 @@ const GROUPS: &[Group] = &[
     Group {
         path: "service",
         command: service::group,
-    },
-    Group {
-        path: "token",
-        command: account::token_group,
     },
     Group {
         path: "volume",

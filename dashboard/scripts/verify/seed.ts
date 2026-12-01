@@ -1,8 +1,7 @@
 // Seeds a verification database through the app's own Config Store commands. up.sh runs it with runner.mjs, so
 // `#/` imports resolve against this checkout. Typechecked with the app: a refactor that breaks it fails `pnpm typecheck`.
-// Prints one line, `VERIFY_SEED <json>`: the organization slug, a session cookie and an Organization Token for the CLI per
-// person (Ada's `cookie` and `cliToken`, `graceCookie` and `graceToken`, `linusCookie` and `linusToken`), every write's
-// outcome and what was skipped.
+// Prints one line, `VERIFY_SEED <json>`: the organization slug, a session cookie per person (Ada's `cookie`,
+// `graceCookie` and `linusCookie`), every write's outcome and what was skipped. cli-as.sh signs a CLI in with a cookie.
 //
 // Ada Lovelace owns organization `ada`; Grace Hopper is an admin and Linus Torvalds a member there. It holds project
 // `shop`, on public images so a real Server can run it:
@@ -31,7 +30,6 @@ import type { Change, ConfigCommand, PullRequest, SystemEvent } from "@ployz/sdk
 import { callStore, storeSystem } from "#/modules/config-store/config-store.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { linkGithubInstallation, upsertCachedGithubRepositories, upsertGithubInstallation } from "#/modules/github/github.repository";
-import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { account, session, user } from "#/modules/identity/tables";
 import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
@@ -121,12 +119,10 @@ const seed = Effect.gen(function* () {
       activeOrganizationId: organizationId, activeOrganizationSlug: organizationSlug,
     }).returning({ id: session.id });
     if (!signedIn) return yield* Effect.die("No session.");
-    const cookie = encodeURIComponent(`${token}.${createHmac("sha256", env("BETTER_AUTH_SECRET")).update(token).digest("base64")}`);
-    const { secret } = yield* mintOrganizationTokenUnchecked({ organizationId, userId, name: "verify", kind: "cli", expiresAt: new Date(Date.now() + 30 * 24 * 3600_000) });
-    return { cookie, cliToken: secret };
+    return encodeURIComponent(`${token}.${createHmac("sha256", env("BETTER_AUTH_SECRET")).update(token).digest("base64")}`);
   });
   const token = env("VERIFY_SESSION_TOKEN");
-  const { cookie, cliToken } = yield* signIn(ada.id, token);
+  const cookie = yield* signIn(ada.id, token);
   // Colleagues sign up with their own personal organization, then join Ada's. Their session tokens derive from Ada's, so
   // their cookies also keep their values across a reseed.
   const colleague = (name: string, email: string, role: "admin" | "member") => Effect.gen(function* () {
@@ -349,8 +345,7 @@ const seed = Effect.gen(function* () {
   yield* drizzle.insert(organizationSetup).values(organizations.map((o) => ({ ...o, completedAt: new Date() })));
 
   return {
-    organizationSlug, cookie, cliToken, graceCookie: grace.cookie, graceToken: grace.cliToken,
-    linusCookie: linus.cookie, linusToken: linus.cliToken, bob, writes, skipped,
+    organizationSlug, cookie, graceCookie: grace, linusCookie: linus, bob, writes, skipped,
   };
 });
 

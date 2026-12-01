@@ -485,7 +485,7 @@ fn a_cluster_name_past_63_characters_or_not_one_label_is_refused_before_any_serv
 fn naming_the_cluster_signed_in_asks_cloud_and_with_a_context_skips_it() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes.clone(), FakeCloud::default());
-    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
 
     run_json_with(&["cluster", "name", "beta", "--yes", "--json"], &token);
     assert_eq!(
@@ -704,10 +704,9 @@ fn a_group_without_its_subcommand_prints_its_help_like_bare_ployz() {
 }
 
 #[test]
-fn cloud_commands_act_with_ployz_token_or_the_signed_in_device() {
+fn cloud_commands_act_with_a_ci_key_or_the_signed_in_device() {
     for args in [
-        &["token", "ls", "--json"][..],
-        &["org", "ls", "--json"],
+        &["org", "ls", "--json"][..],
         &["github", "ls", "--json"],
         // Store and live commands fail the same way instead of naming a config file.
         &["get", "--json"],
@@ -731,19 +730,19 @@ fn cloud_commands_act_with_ployz_token_or_the_signed_in_device() {
         );
     }
 
-    // A token needs no sign-in: it goes straight to its Cloud (here, nothing listens).
+    // A key needs no sign-in: it goes straight to its Cloud (here, nothing listens).
     let token = [
-        ("PLOYZ_KEY", "ployz_secret"),
+        ("PLOYZ_KEY", KEY),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:1"),
     ];
-    let (code, json, _) = run_json_with(&["token", "ls", "--json"], &token);
+    let (code, json, _) = run_json_with(&["org", "ls", "--json"], &token);
     assert_eq!(code, Some(1));
     assert_eq!(
         json.pointer("/error/code").unwrap(),
         "unavailable",
         "{json}"
     );
-    assert!(!json.to_string().contains("ployz_secret"), "{json}");
+    assert!(!json.to_string().contains(KEY), "{json}");
 
     let (code, json, _) = run_json_with(&["org", "use", "acme", "--json"], &token);
     assert_eq!(code, Some(2));
@@ -757,7 +756,7 @@ fn cloud_commands_act_with_ployz_token_or_the_signed_in_device() {
 #[test]
 fn server_clean_signed_in_refuses_another_clusters_servers() {
     let token = [
-        ("PLOYZ_KEY", "ployz_secret"),
+        ("PLOYZ_KEY", KEY),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:1"),
     ];
     for args in [
@@ -872,7 +871,7 @@ fn fake_cloud(routes: std::sync::Arc<std::sync::Mutex<Vec<String>>>, cloud: Fake
 fn server_ls_lists_an_organization_without_servers_as_empty() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes, FakeCloud::default());
-    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, stderr) = run_json_with(&["server", "ls", "--json"], &token);
     assert_eq!(code, Some(0), "{json} {stderr}");
@@ -894,7 +893,7 @@ fn server_ls_lists_an_organization_without_servers_as_empty() {
 fn ps_lists_an_organization_without_servers_as_empty() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes, FakeCloud::default());
-    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, stderr) = run_json_with(&["ps", "--json"], &token);
     assert_eq!(code, Some(0), "{json} {stderr}");
@@ -946,7 +945,7 @@ fn a_server_that_is_not_answering_yet_is_named_with_when_to_try_again() {
             ..FakeCloud::default()
         },
     );
-    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, _) = run_json_with(&["server", "ls", "--json"], &token);
     assert_eq!(code, Some(1), "{json}");
@@ -978,7 +977,7 @@ fn a_server_cloud_handed_a_connection_for_that_does_not_answer_is_named() {
                 ..FakeCloud::default()
             },
         );
-        let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+        let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
         let (code, _, stderr) = run_output(&["ps"], &token);
         assert_eq!(code, Some(1), "{stderr}");
         let (_, json, _) = run_json_with(&["ps", "--json"], &token);
@@ -1022,7 +1021,7 @@ fn removing_a_server_that_refused_cloud_says_why_and_not_to_forget_it() {
             ..FakeCloud::default()
         },
     );
-    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, _) = run_json_with(&["server", "rm", "web-1", "--json"], &token);
     assert_eq!(code, Some(1), "{json}");
@@ -1042,7 +1041,7 @@ fn removing_a_server_that_refused_cloud_says_why_and_not_to_forget_it() {
 #[test]
 fn removing_a_server_when_cloud_does_not_answer_says_to_retry_not_forget() {
     let token = [
-        ("PLOYZ_KEY", "ployz_secret"),
+        ("PLOYZ_KEY", KEY),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:9"),
     ];
 
@@ -1174,7 +1173,7 @@ fn every_error_field_the_agent_skill_names_appears_in_real_output() {
     let (code, _, stderr) = run_json_with(&["project", "new", "blog", "--json"], &with_store);
     assert_eq!(code, Some(0), "{stderr}");
     let outputs = [
-        run_json(&["token", "ls", "--json"]).1,
+        run_json(&["org", "ls", "--json"]).1,
         run_json(&["explain", "web.restart_policy", "--json"]).1,
         run_json_with(&["project", "rm", "blog", "--json"], &with_store).1,
     ];
@@ -1538,6 +1537,9 @@ fn no_error_derive_interpolates_its_source() {
 /// its value comes from. None comes from a command line or a variable: a value typed there
 /// reaches a message only once it parsed into its type, or as a `Shown`, since a value
 /// refused as one kind may be a credential typed in the wrong place.
+/// A CI key's seed, as `PLOYZ_KEY` holds it.
+const KEY: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+
 const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     (
         "BuildCommandError::Docker.command",
@@ -1651,11 +1653,6 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "a file Ployz keeps beside its config",
     ),
     ("LogError::Message.0", "text a Server's daemon sent"),
-    ("LoginError::AmbiguousCredential.ids", "text Cloud sent"),
-    (
-        "LoginError::AmbiguousCredential.name",
-        "a token name typed that matched more than one Cloud lists",
-    ),
     ("LoginError::AwaitingApproval.url", "text Cloud sent"),
     (
         "LoginError::Corrupt.path",

@@ -96,7 +96,10 @@ fn signed_out_ctx_names_no_sign_in_and_login() {
 
 #[test]
 fn token_ctx_keeps_the_unknown_organization_and_cloud_route() {
-    let human = ctx(false, Some("ployz_example"));
+    let human = ctx(
+        false,
+        Some("5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"),
+    );
     let stdout = String::from_utf8(human.stdout).unwrap();
     let stderr = String::from_utf8(human.stderr).unwrap();
     assert!(
@@ -105,8 +108,14 @@ fn token_ctx_keeps_the_unknown_organization_and_cloud_route() {
     );
     assert!(stdout.contains("servers = via cloud\n"), "{stdout}");
     assert_eq!(stderr, "next: ployz link --project PROJECT\n");
-    let json: serde_json::Value =
-        serde_json::from_slice(&ctx(true, Some("ployz_example")).stdout).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(
+        &ctx(
+            true,
+            Some("5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"),
+        )
+        .stdout,
+    )
+    .unwrap();
     assert_eq!(
         json.pointer("/organization"),
         Some(&serde_json::Value::Null)

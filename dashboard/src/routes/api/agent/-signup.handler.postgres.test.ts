@@ -3,6 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import { resolveCaller } from "#/modules/identity/caller.server";
+import { keyToken } from "#/modules/identity/organization-token.server";
 import { organizationToken, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { rateLimitEvent } from "#/server/rate-limit.tables";
@@ -15,7 +16,7 @@ import { storeTestCloudWith } from "#/test/store-cloud";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface SignupBody {
-  readonly token: string;
+  readonly key: string;
   readonly organization: { readonly id: string; readonly slug: string };
   readonly claimUrl: string;
   readonly expiresAt: string;
@@ -31,9 +32,10 @@ const signUp = Effect.fn(function* (ip: string) {
   return { status: response.status, headers: response.headers, body };
 });
 
-const bearer = (token: string) => new Headers({ authorization: `Bearer ${token}` });
+/** What `ployz` sends with the sandbox's key in `PLOYZ_KEY`. */
+const bearer = (key: string) => new Headers({ authorization: `Bearer ${keyToken(Buffer.from(key, "hex"))}` });
 
-it.live("signs up an agent with a token that acts as the owner of a fresh sandbox for 24 hours", () =>
+it.live("signs up an agent with a key that acts as the owner of a fresh sandbox for 24 hours, and Cloud keeps only its token's hash", () =>
   inCloud(Effect.gen(function* () {
     const before = Date.now();
     const { status, headers, body } = yield* signUp("203.0.113.1");
@@ -46,8 +48,10 @@ it.live("signs up an agent with a token that acts as the owner of a fresh sandbo
     expect(expiresAt).toBeGreaterThanOrEqual(before + DAY_MS);
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + DAY_MS);
 
-    const caller = yield* resolveCaller(bearer(body.token));
+    expect(body.key).toMatch(/^[0-9a-f]{64}$/);
+    const caller = yield* resolveCaller(bearer(body.key));
     expect(caller.organization).toEqual(sandbox);
+    expect(caller.via).toBe("agent");
     expect(caller.role).toBe("owner");
 
     const { drizzle } = yield* Database;
@@ -88,8 +92,9 @@ it.live("refuses the token once it expires", () =>
     const { body } = yield* signUp("203.0.113.2");
     const { drizzle } = yield* Database;
     yield* drizzle.update(organizationToken).set({ expiresAt: new Date(Date.now() - 1000) });
-    const refused = yield* resolveCaller(bearer(body.token)).pipe(Effect.flip);
+    const refused = yield* resolveCaller(bearer(body.key)).pipe(Effect.flip);
     expect(refused._tag).toBe("Unauthorized");
+    expect(refused.message).toContain("ployz key add --ci");
   })));
 
 it.live("admits five signups an hour from one address, then refuses with Retry-After and makes nothing", () =>

@@ -163,28 +163,19 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
             error.to_string()
         };
         crate::ui::warn(format!(
-            "{why} Signed out here only: Cloud may still honour this device's sign-in until you remove it with ployz token rm."
+            "{why} Signed out here only: Cloud may still honour this device's sign-in until it expires."
         ));
     }
-    let next = out.as_ref().and_then(|out| {
-        let device = out.device.as_deref()?;
-        // Run from another signed-in device or with PLOYZ_KEY: this one is signed out.
-        super::account::retry_clears(&out.servers, || {
-            crate::cli::Rerun::then(root, &["token", "rm", device])
-        })
-    });
-    let line = next.as_ref().map(crate::cli::Rerun::line);
     let report = LogoutReport {
         signed_out: out.is_some(),
         cloud: out.as_ref().map(|out| out.cloud.as_str()),
         device: out.as_ref().and_then(|out| out.device.as_deref()),
         servers: out.as_ref().map(|out| &out.servers),
-        next: line.as_deref(),
     };
     crate::ui::finish(&report, || match &out {
         Some(out) => {
             crate::ui::stream(format_args!("Signed out of {}.", out.cloud));
-            super::account::say_clears(&out.servers, next.as_ref());
+            super::account::say_clears(&out.servers);
         }
         None => crate::ui::stream(format_args!("Not signed in.")),
     })?;
@@ -209,8 +200,6 @@ struct LogoutReport<'a> {
     cloud: Option<&'a str>,
     device: Option<&'a str>,
     servers: Option<&'a crate::cloud::account::ServerClears>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    next: Option<&'a str>,
 }
 
 pub(super) fn open_browser(url: &str) {

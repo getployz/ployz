@@ -651,7 +651,10 @@ fn ployz_with(
 }
 
 const SIGNED_IN: [(&str, &str); 2] = [
-    ("PLOYZ_KEY", "ployz_token"),
+    (
+        "PLOYZ_KEY",
+        "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    ),
     ("PLOYZ_CLOUD_URL", "http://127.0.0.1:9"),
 ];
 

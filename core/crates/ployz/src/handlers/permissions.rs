@@ -31,7 +31,7 @@ pub(super) fn show_command(command: Command) -> Command {
             value("as", None)
                 .value_name("WHO")
                 .global(true)
-                .help("agent for an agent acting as you, or a token's ID from ployz token ls"),
+                .help("agent for an agent acting as you, or a token's ID from Organization → Tokens in Ployz Cloud"),
         )
         .subcommand_required(false)
         .after_help(

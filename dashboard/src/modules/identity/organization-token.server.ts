@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
 import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
 import { Effect } from "effect";
@@ -73,6 +73,21 @@ export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint"
   const created = yield* insertToken(input, hashOrganizationTokenSecret(secret));
   if (created === null) return yield* Effect.die("insert returned no row");
   return { ...created, secret };
+});
+
+/** Keeps a key's derived token apart from every other use of its seed, as `ployz` does. */
+const KEY_TOKEN_DOMAIN = "ployz ci key cloud token v1\0";
+
+/** The Cloud token a key's seed acts in Cloud with, as `ployz` derives it from `PLOYZ_KEY`. */
+export const keyToken = (seed: Uint8Array) =>
+  `${ORGANIZATION_TOKEN_PREFIX}${createHash("sha256").update(KEY_TOKEN_DOMAIN).update(seed).digest("base64url")}`;
+
+/** Makes a key whose seed Cloud makes, as an Agent sandbox's, keeping only its token's hash, and returns the seed here and never again. */
+export const mintKeyUnchecked = Effect.fn("OrganizationToken.mintKey")(function* (input: NewTokenRow) {
+  const seed = randomBytes(32);
+  const created = yield* insertToken(input, hashOrganizationTokenSecret(keyToken(seed)));
+  if (created === null) return yield* Effect.die("insert returned no row");
+  return { ...created, key: seed.toString("hex") };
 });
 
 /**
@@ -167,7 +182,7 @@ const tokensReachableBy = (caller: Caller) => {
   return decide({ ...caller, support: null }, "tokens:manage").effect === "allow" ? inOrganization : and(inOrganization, eq(organizationToken.userId, caller.userId));
 };
 
-/** Who token `id` acts as, or null when the Caller can't reach it as `ployz token ls` lists it. */
+/** Who token `id` acts as, or null when the Caller can't reach it as Organization → Tokens lists it. */
 export const tokenActor = Effect.fn("OrganizationToken.actor")(function* (caller: Caller, id: string) {
   const database = yield* Database;
   const [row] = yield* database.drizzle

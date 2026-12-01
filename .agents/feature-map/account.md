@@ -1,6 +1,6 @@
 # Account (ACC)
 
-Who you are and what you may do in Ployz Cloud: signing in from a browser and from the CLI, your Account page (profile, sessions, passkeys, emails), Organizations and their settings, members and roles, CI keys and their tokens, the yes a person gives before something is removed, billing and Production, deleting an Organization, and the Agent sandbox an agent makes before anyone signs in. Verifiers start on a verify-dashboard instance (`dashboard/scripts/verify/up.sh`, signed in as Ada, owner of `ada`; `as.sh grace` is an admin, `as.sh linus` a member) and drive the CLI against it with the seed's tokens (`PLOYZ_KEY=$(jq -r .cliToken .verify/run/seed.json)`, `PLOYZ_CLOUD_URL` from `.verify/run/info`). Signing in with GitHub itself goes to real github.com, so the seeded cookie stands in for it. Agent tools, the Agent sidebar and approvals an agent asks for are in [cli-and-agents.md](cli-and-agents.md); Integrations (Tailscale, Cloudflare) and the cluster name are in [networking.md](networking.md); Forget all servers and devices are in [servers.md](servers.md).
+Who you are and what you may do in Ployz Cloud: signing in from a browser and from the CLI, your Account page (profile, sessions, passkeys, emails), Organizations and their settings, members and roles, CI keys and their tokens, the yes a person gives before something is removed, billing and Production, deleting an Organization, and the Agent sandbox an agent makes before anyone signs in. Verifiers start on a verify-dashboard instance (`dashboard/scripts/verify/up.sh`, signed in as Ada, owner of `ada`; `as.sh grace` is an admin, `as.sh linus` a member) and drive the CLI against it signed in as one of them (`PLOYZ_CONFIG=$(scripts/verify/cli-as.sh ada)`). Signing in with GitHub itself goes to real github.com, so the seeded cookie stands in for it. Agent tools, the Agent sidebar and approvals an agent asks for are in [cli-and-agents.md](cli-and-agents.md); Integrations (Tailscale, Cloudflare) and the cluster name are in [networking.md](networking.md); Forget all servers and devices are in [servers.md](servers.md).
 
 ### ACC-01 Sign in to Ployz Cloud with GitHub
 - **Surface:** dashboard
@@ -14,7 +14,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-02 Sign the CLI in with `ployz login`
 - **Surface:** CLI
 - **Reach:** `PLOYZ_CLOUD_URL=<local> ployz login`, then in the browser open `/device`, check the code and click **Approve** on **Sign in the Ployz CLI**; also **Deny**
-- **Proof:** terminal returns signed in; `ployz --json ctx` shows `credential: "device"` and the Organization the page named; `ployz token ls` lists a KIND `device` row named `ployz login <date>`; the page reads **Your terminal is signed in**. Deny reads **Sign-in denied** and the CLI exits non-zero; reusing a code reads **This code was already used. Run ployz login again.**
+- **Proof:** terminal returns signed in; `ployz --json ctx` shows `credential: "device"` and the Organization the page named; **Account → Sessions** lists a **CLI** row; the page reads **Your terminal is signed in**. Deny reads **Sign-in denied** and the CLI exits non-zero; reusing a code reads **This code was already used. Run ployz login again.**
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (seeded cookie approves the code); verify-sign-in-store for two logins, logout and the browser racing over cloud.json
 - **Compat:** CLI→Cloud: a computer signed in before November 2026 gets `Cloud ended this device's sign-in` once and must run `ployz login` again (see ACC-05)
@@ -32,7 +32,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-04 Sign this computer out with `ployz logout`
 - **Surface:** CLI
 - **Reach:** `ployz logout`; repeat with Cloud unreachable (`PLOYZ_CLOUD_URL` to a closed port, or stop vite) and after leaving the sign-in's Organization
-- **Proof:** `ployz --json ctx` then shows `credential: null` and `organization = (none: not signed in)`; the `device` row is gone from `ployz token ls` (run from another sign-in) and from **Account → Sessions**; offline it still forgets the sign-in and warns Cloud may honour it until `ployz token rm`; agents connected only from this sign-in are disconnected (AGT-05)
+- **Proof:** `ployz --json ctx` then shows `credential: null` and `organization = (none: not signed in)`; the **CLI** row is gone from **Account → Sessions**; offline it still forgets the sign-in and warns Cloud may honour it until it expires; agents connected only from this sign-in are disconnected (AGT-05)
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard; verify-sign-in-store
 - **Compat:** none
@@ -176,7 +176,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-20 Change a role or remove a member in the dashboard
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~/settings?section=members`: role select beside Linus → **Admin**; **Remove** on Linus; as Grace (admin) try to change Ada (owner)
-- **Proof:** no yes/no is asked; Linus's role reads Admin after reload; once removed, Linus's next page load refuses the Organization, his `linusToken` gets refused, and reopening his invite reads **Membership ended**; Grace can't make, change or remove an owner
+- **Proof:** no yes/no is asked; Linus's role reads Admin after reload; once removed, Linus's next page load refuses the Organization, his CLI signed in with `scripts/verify/cli-as.sh linus` gets refused, and reopening his invite reads **Membership ended**; Grace can't make, change or remove an owner
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -193,7 +193,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-22 Ployz says which role can do it
 - **Surface:** CLI
-- **Reach:** as Linus (`PLOYZ_KEY=$(jq -r .linusToken …)`): `ployz env protect production --off`, `ployz server ls`, `ployz deploy --help`; in the dashboard as Linus open **Organization → General**
+- **Reach:** as Linus (`PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`): `ployz env protect production --off`, `ployz server ls`, `ployz deploy --help`; in the dashboard as Linus open **Organization → General**
 - **Proof:** refusals read `Only an owner or admin of this Organization can do this.` or `Server access needs an admin. Ask an owner or admin of ada.` with exit 1; `ployz deploy --help` ends with `Needs changes:deploy`; a config change the role can't make reads `Needs environment:delete`
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
@@ -212,7 +212,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-24 A CI key acts in Cloud by itself
 - **Surface:** CLI
 - **Reach:** on an approved, signed-in device: `ployz key add --ci --env staging --name gh`; then, with only `PLOYZ_KEY` and `PLOYZ_CLOUD_URL` set, `ployz status` and `ployz deploy web --image web=<image>`; then `ployz key rm <code>`
-- **Proof:** `ployz token ls` shows the key's token as KIND `cli`, SCOPE `Deploy shop/staging`; the deploy runs with no other secret; after `key rm` the same `PLOYZ_KEY` is refused by Cloud; a key for a Protected Environment is refused for Linus; the dashboard's **Tokens** has no **New token**
+- **Proof:** **Organization → Tokens** shows the key's token as `Deploy shop/staging`; the deploy runs with no other secret; after `key rm` the same `PLOYZ_KEY` is refused by Cloud; a key for a Protected Environment is refused for Linus; the dashboard's **Tokens** has no **New token**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
 - **Compat:** a CI key made before 0.4 isn't known to Cloud: make a new one
@@ -227,18 +227,18 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Compat:** none
 - **Docs:** account/permissions.md#give-ci-one-job
 
-### ACC-26 List and revoke tokens and signed-in computers
+### ACC-26 A Cloud token in `PLOYZ_KEY` is refused
 - **Surface:** CLI
-- **Reach:** `ployz token ls`, `ployz --json token ls`; `ployz token rm ci`; make two tokens named `ci` and `ployz token rm ci`; `ployz token rm <device-id>`
-- **Proof:** rows show OWNER (`you` or a teammate, `Full as Grace`), SCOPE, KIND `cli`/`agent`/`device`; `--json` gives `owner.{id,name,email,you}`; an admin sees everyone's tokens, a member only theirs; duplicate names list IDs and remove neither; removing a device ID signs that computer out (its next command needs `ployz login`)
+- **Reach:** `PLOYZ_KEY=ployz_<anything> ployz status`; an Organization Token made before CI keys sent as a bearer to `/api/cli/organizations`
+- **Proof:** the CLI refuses before it calls Cloud, saying Cloud tokens no longer work and to make a CI key with `ployz key add --ci --env ENV`; Cloud answers the bearer 401 naming `ployz key add --ci`; the upgrade's migration revoked every Organization Token and Agent sandbox token made before CI keys
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
-- **Compat:** CLI→Cloud: a Cloud older than 0.3.2 leaves OWNER empty
+- **Compat:** CLI→Cloud: a CLI older than 0.4 with `PLOYZ_TOKEN` is refused by Cloud
 - **Docs:** cli/overview.md#deploy-from-ci
 
 ### ACC-27 A token can't make or revoke tokens
 - **Surface:** CLI
-- **Reach:** `PLOYZ_KEY=<key> ployz key add --ci --env staging`; `… ployz token rm <other>`; `ployz login` with `PLOYZ_KEY` still set, then `ployz status`
+- **Reach:** `PLOYZ_KEY=<key> ployz key add --ci --env staging`; `ployz login` with `PLOYZ_KEY` still set, then `ployz status`
 - **Proof:** each is refused; with `PLOYZ_KEY` set Ployz keeps acting as the key after login, until `unset PLOYZ_KEY`; `ployz logout` leaves keys you made working
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
@@ -248,7 +248,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-28 `PLOYZ_KEY` tolerates paste whitespace
 - **Surface:** CLI
 - **Reach:** `PLOYZ_KEY="  $T\n" ployz status`; `PLOYZ_KEY="ab\ncd" ployz status`
-- **Proof:** the padded token works; the broken one fails with `PLOYZ_KEY is neither a CI key's 64 hex digits nor a Cloud token` and the value never prints
+- **Proof:** the padded key works; the broken one fails with `PLOYZ_KEY isn't a key's 64 hex digits` and the value never prints
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -311,9 +311,9 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-35 Get an Agent sandbox without an account
 - **Surface:** CLI
 - **Reach:** `curl -fsS -X POST <local>/api/agent/signup`; repeat 6 times within an hour from one address
-- **Proof:** the reply has `token`, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<token> ployz status` acts in an Organization named Agent sandbox; the sixth call answers `429`; a deploy there asks nobody
+- **Proof:** the reply has a 64-hex `key`, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<key> ployz status` acts in an Organization named Agent sandbox; `server add` and a deploy through Cloud work and sign nothing; `ployz key add --ci` with the key set is refused; the sixth call answers `429`; a deploy there asks nobody
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server (`--cloud`, `server add` with the sandbox token)
+- **Drive:** verify-server (`--cloud`, `server add` with the sandbox key)
 - **Compat:** none
 - **Docs:** account/try-without-an-account.md
 

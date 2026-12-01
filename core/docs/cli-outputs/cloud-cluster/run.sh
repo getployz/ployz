@@ -91,9 +91,7 @@ if [ ! -t 1 ] && [ -z "${PLOYZ_CLOUD_DIRECT:-}" ]; then
 fi
 t=${PLOYZ_CLOUD_TIMEOUT:-}
 for v in $(env | sed -n 's/^\(PLOYZ_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
-token=$(cat "$run/private/cloud-token")
-export PLOYZ_CONFIG="$run/private/config.yaml" PATH="$run/private/bin:$PATH"
-export PLOYZ_KEY="$token" PLOYZ_CLOUD_URL="$url"
+export PLOYZ_CONFIG="$run/private/device/config.yaml" PATH="$run/private/bin:$PATH" PLOYZ_CLOUD_URL="$url"
 cd "$run/workspace" || exit 1
 exec ${t:+timeout "$t"} "$run/artifacts/ployz" "$@"
 WRAP

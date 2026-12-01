@@ -81,12 +81,12 @@ pub(crate) async fn credential(
     })
 }
 
-/// The Cloud token `PLOYZ_KEY` acts with: the one a CI key derives, or the token it
-/// holds. A value that is neither goes as set, for [`credential`] to refuse.
-pub(crate) fn env_token() -> Option<String> {
+/// The Cloud token the key in `PLOYZ_KEY` derives, or why it holds no key.
+pub(crate) fn env_token() -> Option<Result<String, LoginError>> {
     crate::ci_key::from_env().map(|key| match key {
-        crate::ci_key::EnvKey::Key(seed) => crate::ci_key::cloud_token(&seed),
-        crate::ci_key::EnvKey::Token(token) | crate::ci_key::EnvKey::Malformed(token) => token,
+        crate::ci_key::EnvKey::Key(seed) => Ok(crate::ci_key::cloud_token(&seed)),
+        crate::ci_key::EnvKey::Legacy => Err(LoginError::LegacyToken),
+        crate::ci_key::EnvKey::Malformed => Err(LoginError::TokenMalformed),
     })
 }
 
@@ -134,11 +134,11 @@ pub(crate) async fn from_env(store: &CredentialStore) -> Result<Credential, Logi
     if crate::agent_login::acting() {
         return agent(store).await;
     }
-    credential(store, env_token(), CloudOrigin::named_by_env()).await
+    credential(store, env_token().transpose()?, CloudOrigin::named_by_env()).await
 }
 
 /// What an agent acts with: this computer's agent login, else, for `ployz mcp` without
-/// `PLOYZ_LOGIN`, `PLOYZ_KEY`, as an Agent sandbox's token is; never the sign-in.
+/// `PLOYZ_LOGIN`, the key in `PLOYZ_KEY`, as an Agent sandbox's is; never the sign-in.
 ///
 /// # Errors
 ///
@@ -148,7 +148,7 @@ pub(crate) async fn agent(store: &CredentialStore) -> Result<Credential, LoginEr
         return Ok(login.credential());
     }
     match env_token().filter(|_| !crate::agent_login::named()) {
-        Some(token) => credential(store, Some(token), CloudOrigin::named_by_env()).await,
+        Some(token) => credential(store, Some(token?), CloudOrigin::named_by_env()).await,
         None => Err(LoginError::NoAgentLogin),
     }
 }

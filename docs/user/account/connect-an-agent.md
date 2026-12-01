@@ -95,7 +95,7 @@ you allowed it. It stops at once. The next time it needs Ployz, it asks you to c
 
 Any active sign-out or session revoke disconnects your agents that no remaining signed-in browser
 connected. That includes logging out of Ployz Cloud, clicking **Sign out** on a browser under
-**Account**, and signing a computer's CLI out with `ployz logout`, `ployz token rm`, or under
+**Account**, and signing a computer's CLI out with `ployz logout`, or under
 **Organization → Tokens**. So signing out of the browser you connected an agent from disconnects
 that agent, even if you connected the same app from another browser too. Leaving the organization
 disconnects your agents in it. The next time the agent needs Ployz, it asks you to connect again.

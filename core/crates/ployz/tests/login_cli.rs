@@ -11,8 +11,6 @@ use std::{
 
 use serde_json::{Value, json};
 
-const TOKEN_NAME: &str = "soak\nspoof\t\u{1b}[31mX café";
-
 #[derive(Clone, Copy, PartialEq)]
 enum Browser {
     Waiting,
@@ -97,28 +95,6 @@ fn fake_cloud(browser: Arc<Mutex<Browser>>, routes: Arc<Mutex<Vec<String>>>) -> 
                         "servers": { "confirmed": ["1".repeat(32)], "unconfirmed": ["2".repeat(32)] },
                     }),
                 ),
-                "GET /api/cli/tokens" => (
-                    200,
-                    json!({
-                        "tokens": [{ "id": "t1", "name": TOKEN_NAME,
-                            "created_at": "2026-01-01", "expires_at": "2030-01-01",
-                            "expired": false, "current": false, "scope": "Full as you" },
-                            { "id": "t2", "name": "grace-ci",
-                            "created_at": "2026-01-01", "expires_at": "2030-01-01",
-                            "expired": false, "current": false, "scope": "Full as Grace",
-                            "owner": { "id": "u2", "name": "Grace", "email": "grace@example.test", "you": false } }],
-                        "devices": [{ "id": "d1", "created_at": "2026-10-18T02:49:32.724Z",
-                            "expires_at": "2026-10-25T02:49:32.724Z", "current": true }],
-                        "revoking": [],
-                    }),
-                ),
-                "DELETE /api/cli/tokens/t2" => (
-                    200,
-                    json!({
-                        "removed": { "id": "t2", "kind": "token" },
-                        "servers": { "confirmed": ["1".repeat(32)], "unconfirmed": ["2".repeat(32)] },
-                    }),
-                ),
                 "GET /api/cli/organizations" => (
                     200,
                     json!({ "organizations": [
@@ -195,122 +171,6 @@ fn json_of(output: &Output) -> Value {
 }
 
 #[test]
-fn token_names_cannot_inject_terminal_controls_but_json_preserves_them() {
-    let cloud = fake_cloud(Arc::new(Mutex::new(Browser::Approved)), Arc::default());
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.yaml");
-    for args in [
-        vec!["login", "--json", "--cloud-url", &cloud],
-        vec!["login", "--json"],
-    ] {
-        assert!(ployz(&config, &args).status.success());
-    }
-
-    let args = ["token", "ls"];
-    let human = ployz(&config, &args);
-    assert!(human.status.success());
-    let shown = [human.stdout, human.stderr].concat();
-    let shown = String::from_utf8(shown).unwrap();
-    assert!(
-        shown.contains(&TOKEN_NAME.escape_debug().to_string()),
-        "{shown:?}"
-    );
-    assert!(!shown.contains('\u{1b}'), "{shown:?}");
-    let json = ployz(&config, &[args.as_slice(), &["--json"]].concat());
-    assert!(json.status.success());
-    assert_eq!(
-        json_of(&json).pointer("/tokens/0/name").unwrap(),
-        TOKEN_NAME
-    );
-}
-
-#[test]
-fn token_ls_says_which_login_each_device_is_and_what_it_can_do() {
-    let cloud = fake_cloud(Arc::new(Mutex::new(Browser::Approved)), Arc::default());
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.yaml");
-    for args in [
-        vec!["login", "--json", "--cloud-url", &cloud],
-        vec!["login", "--json"],
-    ] {
-        assert!(ployz(&config, &args).status.success());
-    }
-    let listed = ployz(&config, &["token", "ls"]);
-    assert!(listed.status.success());
-    let stdout = String::from_utf8(listed.stdout).unwrap();
-    assert!(
-        stdout.lines().any(|line| line
-            == "device\td1\tployz login 2026-10-18\tyou\tFull as you\t2026-10-25T02:49:32.724Z\tcurrent"),
-        "{stdout}"
-    );
-}
-
-#[test]
-fn token_ls_names_whose_each_token_is() {
-    let cloud = fake_cloud(Arc::new(Mutex::new(Browser::Approved)), Arc::default());
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.yaml");
-    for args in [
-        vec!["login", "--json", "--cloud-url", &cloud],
-        vec!["login", "--json"],
-    ] {
-        assert!(ployz(&config, &args).status.success());
-    }
-    let listed = ployz(&config, &["token", "ls"]);
-    assert!(listed.status.success());
-    let stdout = String::from_utf8(listed.stdout).unwrap();
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line == "cli\tt2\tgrace-ci\tGrace\tFull as Grace\t2030-01-01\t-"),
-        "{stdout}"
-    );
-    let json = ployz(&config, &["--json", "token", "ls"]);
-    assert!(json.status.success());
-    let json = json_of(&json);
-    assert_eq!(json.pointer("/tokens/1/owner/name").unwrap(), "Grace");
-    assert_eq!(
-        json.pointer("/tokens/0/owner"),
-        None,
-        "an older Cloud names no owner"
-    );
-}
-
-#[test]
-fn token_rm_revokes_a_token_by_the_name_token_ls_shows() {
-    let routes = Arc::new(Mutex::new(Vec::new()));
-    let (_dir, config) = signed_in(routes.clone());
-    routes.lock().unwrap().clear();
-
-    let removed = ployz(&config, &["--json", "token", "rm", "grace-ci"]);
-    // A Server hasn't confirmed its Clear yet: the result is partial, and the rerun names
-    // the ID, which still finds the token once it leaves the list.
-    assert_eq!(removed.status.code(), Some(3), "{removed:?}");
-    assert_eq!(
-        json_of(&removed),
-        json!({
-            "removed": { "id": "t2", "kind": "token" },
-            "servers": { "confirmed": ["1".repeat(32)], "unconfirmed": ["2".repeat(32)] },
-            "next": shell_words::join([
-                "ployz",
-                "--ployz-config",
-                config.to_str().unwrap(),
-                "--json",
-                "--why",
-                "<REASON>",
-                "token",
-                "rm",
-                "t2",
-            ]),
-        })
-    );
-    assert_eq!(
-        routes.lock().unwrap().as_slice(),
-        ["GET /api/cli/tokens", "DELETE /api/cli/tokens/t2"]
-    );
-}
-
-#[test]
 fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
     let browser = Arc::new(Mutex::new(Browser::Waiting));
     let routes = Arc::new(Mutex::new(Vec::new()));
@@ -377,14 +237,6 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
             "cloud": cloud,
             "device": "d1",
             "servers": { "confirmed": ["1".repeat(32)], "unconfirmed": ["2".repeat(32)] },
-            "next": shell_words::join([
-                "ployz",
-                "--ployz-config",
-                config.to_str().unwrap(),
-                "token",
-                "rm",
-                "d1",
-            ]),
         })
     );
     let again = ployz(&config, &["logout", "--json"]);

@@ -56,9 +56,9 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Compat:** none
 - **Docs:** deploy/deployments.md#deploy-your-changes
 
-### DEP-07 A Deploy token can't prune, and an agent's prune asks first
+### DEP-07 A CI key can't prune, and an agent's prune asks first
 - **Surface:** CLI
-- **Reach:** with a staging CI key in `PLOYZ_KEY`, run `ployz deploy` while an extra service runs; then an agent `deploy` (MCP) with the same extra service
+- **Reach:** with a staging CI key in `PLOYZ_KEY` (`ployz key add --ci --env staging`, run as Ada via `scripts/verify/cli-as.sh ada`), run `ployz deploy` while an extra service runs; then an agent `deploy` (MCP) with the same extra service
 - **Proof:** refused with `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`; redeploying a pruning deployment says `Have an owner or admin redeploy #16.`; the agent's review lists **Removes service extra2**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
@@ -139,7 +139,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-16 Each Server admits only signed versions of services that reach data
 - **Surface:** daemon
-- **Reach:** deploy a volume-mounting service from an approved device; then deploy it with an Organization token only (or `ployz up`); then deploy from a device whose clock runs 11 minutes ahead
+- **Reach:** deploy a volume-mounting service from an approved device; then deploy it with an Agent sandbox's key only (or `ployz up`); then deploy from a device whose clock runs 11 minutes ahead
 - **Proof:** `journalctl -u ployz` logs `web admitted by signed version from [Device(…)] digest=…`; the unsigned deploy fails with `This service mounts a volume, so this server runs it only from a deploy an approved device signed.` and the old container keeps running; the future-clock signature is refused
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server --cloud; verify-approval-binding; verify-service-floor

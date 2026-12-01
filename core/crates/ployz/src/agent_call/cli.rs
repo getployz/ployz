@@ -139,9 +139,12 @@ async fn credential(config: &std::path::Path) -> Option<Credential> {
             .map(|login| login.credential());
     }
     match cloud::account::env_token() {
-        Some(token) => cloud::account::credential(&store, Some(token), CloudOrigin::named_by_env())
-            .await
-            .ok(),
+        Some(Ok(token)) => {
+            cloud::account::credential(&store, Some(token), CloudOrigin::named_by_env())
+                .await
+                .ok()
+        }
+        Some(Err(_)) => None,
         None => store.stored_sign_in().map(Credential::Device),
     }
 }

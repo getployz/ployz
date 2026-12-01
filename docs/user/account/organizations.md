@@ -29,7 +29,7 @@ ployz org new "Acme Corp" --slug acme
 The slug comes from `--slug`, or from the name when you leave it out. If another organization
 already has that slug, Ployz adds a short suffix, and the command prints the slug it picked. The
 CLI then acts in the new organization. Your browser and your other signed-in CLIs stay where they
-were. An organization token can't make an organization, so sign in with `ployz login` first.
+were. A CI key can't make an organization, so sign in with `ployz login` first.
 
 In the sidebar, click **Organization** for its settings:
 
@@ -58,7 +58,7 @@ everything the role below it can, and more:
 
 | Role   | Can do |
 | ------ | ------ |
-| Member | See the organization, its members, projects, servers, volumes, variables, logs and metrics. Create projects and environments, edit projects, stage changes, deploy, destroy and merge them, restart and stop services, and make their own organization tokens. |
+| Member | See the organization, its members, projects, servers, volumes, variables, logs and metrics. Create projects and environments, edit projects, stage changes, deploy, destroy and merge them, restart and stop services, and make their own CI keys. |
 | Admin  | Also change the organization's settings and support access, invite people, change roles and remove members, manage everyone's tokens and agents, connect GitHub, delete projects and environments, protect and unprotect environments, delete volume copies, and add, operate, open a shell on and remove servers. |
 | Owner  | Also manage billing, delete the organization, and make or remove an owner. |
 
@@ -84,7 +84,7 @@ an owner. `ployz org member rm` refuses to remove the last owner, and `ployz org
 refuses to give them another role. Each refuses at once, before it asks for a yes.
 
 When someone leaves or is removed, they lose the organization at once: its dashboard, their
-organization tokens, and their signed-in CLIs' access to its servers. If they joined by invite and
+CI keys, and their signed-in CLIs' access to its servers. If they joined by invite and
 open it again, it says their membership ended.
 
 ## Let Ployz support in

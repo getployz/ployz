@@ -303,13 +303,13 @@ pub(super) async fn revoke_ci_tokens(leaf: &ArgMatches, code: DeviceCode) -> Opt
         Ok(Some(revoked)) => Some(revoked),
         Ok(None) => {
             ui::note(format_args!(
-                "This computer isn't signed in to Ployz Cloud, so if key {code} is a CI key, its Cloud token may still work. Revoke it with ployz token rm from a signed-in computer."
+                "This computer isn't signed in to Ployz Cloud, so if key {code} is a CI key, its Cloud token may still work. Revoke it in Ployz Cloud under Organization → Tokens."
             ));
             Some(Vec::new())
         }
         Err(error) => {
             ui::warn(format!(
-                "Couldn't confirm Ployz Cloud revoked key {code}'s token ({error}), so it may still work in Cloud. Find it with ployz token ls and revoke it with ployz token rm."
+                "Couldn't confirm Ployz Cloud revoked key {code}'s token ({error}), so it may still work in Cloud. Revoke it under Organization → Tokens."
             ));
             None
         }

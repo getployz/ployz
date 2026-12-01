@@ -18,7 +18,7 @@ const NewToken = Schema.Struct({
 
 const NewTokenName = Schema.Struct({ name: NewToken.fields.name });
 
-/** Rerunning `token rm` on a credential already gone retries the Clears its Servers haven't confirmed. */
+/** Rerunning a revoke on a credential already gone retries the Clears its Servers haven't confirmed. */
 const pendingRevocation = Effect.fn("Cli.pendingRevocation")(function* (organizationId: string, id: string, missing: NotFound) {
   const pending = (yield* pendingServerRevocations(organizationId)).find((entry) => entry.id === id);
   if (pending === undefined) return yield* missing;
@@ -71,7 +71,7 @@ export const tokensCliRoutes = {
   "POST logout": ({ caller }) =>
     Effect.gen(function* () {
       if (caller.credential.kind !== "session") {
-        return yield* new Validation({ message: "A token isn't signed in; revoke it with `ployz token rm`.", userFacing: true });
+        return yield* new Validation({ message: "A token isn't signed in; revoke it under Organization → Tokens.", userFacing: true });
       }
       yield* revokeCredential(caller, caller.credential.id);
       return { signed_out: { id: caller.credential.id }, servers: yield* retireServerAccess(caller.credential.id) };

@@ -1,6 +1,9 @@
 //! `ployz server add` join and initialize paths against fake enroll HTTP.
 
 mod catch_up;
+#[expect(dead_code, reason = "Each test file uses only some of these.")]
+#[path = "../support/ci_key.rs"]
+mod ci_key;
 mod daemon_sync;
 mod founder_resumption;
 mod harness;
