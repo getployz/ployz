@@ -925,7 +925,10 @@ impl Opens {
         if retries {
             return if url { Self::OnRetry } else { Self::Never };
         }
-        if context.protocol_version() == Some(ProtocolVersion::V_2025_11_25)
+        if context
+            .peer
+            .peer_info()
+            .is_some_and(|hello| hello.protocol_version == ProtocolVersion::V_2025_11_25)
             && context
                 .peer
                 .supported_elicitation_modes()
