@@ -3700,3 +3700,71 @@ fn a_run_of_a_cancelling_deployment_cannot_check_in() {
         RpcErrorCode::Conflict
     );
 }
+
+/// What a Deployment in flight does to `web`, by its stage and effect.
+fn web_rollout(
+    store: &ConfigStore,
+    who: &Actor,
+) -> Option<(ployz_store::RolloutStage, ployz_store::RolloutEffect)> {
+    store
+        .read(who, &ployz_store::ServicesQuery::default())
+        .unwrap()
+        .services
+        .into_iter()
+        .find(|listing| listing.service.name.as_str() == "web")
+        .unwrap()
+        .rollout
+        .map(|rollout| (rollout.stage, rollout.effect))
+}
+
+#[test]
+fn a_redeploy_of_an_unchanged_git_service_decides_by_its_build() {
+    use ployz_store::RolloutEffect::{Deciding, Restarts, Starts};
+    use ployz_store::RolloutStage::{Queued, Running};
+    let (store, who) = shop();
+    store
+        .write_trusted(&who, &create("acme/web", None), &evidence())
+        .unwrap();
+    let runner = RunnerId::parse("cloud-1").unwrap();
+    let a = backend::sha(&"a".repeat(40));
+    let b = backend::sha(&"b".repeat(40));
+    // A first start starts, whatever it builds.
+    let first = admit(&store, &who, 1, &[]);
+    assert_eq!(web_rollout(&store, &who), Some((Queued, Starts)));
+    store
+        .pin_as(&first, &pins(&a), &backend::members(), ATTEMPT)
+        .unwrap();
+    applied(&store, &first, &runner);
+    assert_eq!(web_rollout(&store, &who), None);
+
+    // Unchanged, it waits on its build: a new image restarts it.
+    let second = admit(&store, &who, 2, &[]);
+    assert_eq!(web_rollout(&store, &who), Some((Queued, Deciding)));
+    store
+        .pin_as(&second, &pins(&b), &backend::members(), ATTEMPT)
+        .unwrap();
+    store.claim(&second, &runner).unwrap();
+    assert_eq!(web_rollout(&store, &who), Some((Running, Deciding)));
+    store
+        .record(&second, &runner, report(BuildStatus::Building, None, ""))
+        .unwrap();
+    assert_eq!(web_rollout(&store, &who), Some((Running, Deciding)));
+    store
+        .record(&second, &runner, report(BuildStatus::Built, None, "done\n"))
+        .unwrap();
+    assert_eq!(web_rollout(&store, &who), Some((Running, Restarts)));
+    store
+        .record(&second, &runner, RunEvidence::NotExecuted("stopped".into()))
+        .unwrap();
+
+    // An image an earlier build made leaves it running as it is.
+    let third = admit(&store, &who, 3, &[]);
+    store
+        .pin_as(&third, &pins(&a), &backend::members(), ATTEMPT)
+        .unwrap();
+    store.claim(&third, &runner).unwrap();
+    store
+        .record(&third, &runner, report(BuildStatus::Reused, None, ""))
+        .unwrap();
+    assert_eq!(web_rollout(&store, &who), None);
+}
