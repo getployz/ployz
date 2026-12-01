@@ -59,6 +59,7 @@ use crate::review::history::NotSetVariable;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 use crate::storage::ranked::{self, Lock};
+use crate::trusted::Evidence;
 use crate::{Actor, Trusted, review};
 
 /// Why a pull request's head didn't deploy.
@@ -840,7 +841,7 @@ pub(crate) fn pull_request(
             // Environment from before previews closes with its pull request.
             if preview::of(tx, environment)?.is_none() {
                 let because = crate::removal::mark::Closed::PullRequest;
-                crate::removal::close(tx, who, environment, because, (trusted, &mut automated))?;
+                crate::removal::close(tx, who, environment, because, &mut automated)?;
             }
         }
     } else {
@@ -1132,7 +1133,7 @@ fn make(
     let latest = review::latest_saved(tx, &id)?;
     review::publish(
         tx,
-        trusted,
+        Evidence::Caller(trusted),
         who,
         &id,
         environment.working.clone(),
@@ -1200,7 +1201,7 @@ fn retrack(
         let tracked = track(latest.intent.clone(), event);
         review::publish(
             tx,
-            trusted,
+            Evidence::Caller(trusted),
             who,
             id,
             tracked,
@@ -1235,7 +1236,7 @@ pub(crate) fn sweep(
     let previews = preview::Locked::of(tx, who, plans)?;
     let settled = settling.members(tx, who)?;
     scope::lock_all(tx, previews.ids().chain(settled))?;
-    let mut automated = crate::removal::sweep(tx, who, &settling, trusted)?;
+    let mut automated = crate::removal::sweep(tx, who, &settling)?;
     preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
     Ok(automated)
 }

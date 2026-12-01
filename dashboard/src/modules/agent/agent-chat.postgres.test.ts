@@ -19,7 +19,6 @@ import { serviceAct } from "#/modules/service-act/tables";
 import type { Caller } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { protectAs } from "#/modules/policy/protection.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { AuthLive } from "#/modules/identity/auth.server";
@@ -82,7 +81,7 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
   }));
   yield* provided(enrollStoreServer(ORGANIZATION));
   const store: ConfigStore = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
-  if (options.asks !== undefined) yield* provided(protectAs(ORGANIZATION, null, ENVIRONMENT));
+  if (options.asks !== undefined) yield* Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: here, protected: true }));
   const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command));
   yield* Effect.promise(() => store.write(ORGANIZATION, {
     command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],

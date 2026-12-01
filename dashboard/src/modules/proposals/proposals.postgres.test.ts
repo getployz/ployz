@@ -12,7 +12,6 @@ import { findService } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
 import { session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { protectAs } from "#/modules/policy/protection.server";
 import {
   advanceProposal,
   fillDeploy,
@@ -87,7 +86,7 @@ const shop = Effect.fn(function* () {
       from config_saved, lateral jsonb_array_elements(intent::jsonb->'services') service where environment_id = ${ENVIRONMENT}`);
   })));
   const found = (yield* provided(findService(ORGANIZATION, ENVIRONMENT, "web"))) ?? expect.fail("no web");
-  const protect = provided(protectAs(ORGANIZATION, null, ENVIRONMENT));
+  const protect = Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: { project: null, environment: null }, protected: true }));
   const agent: AgentCaller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: BROWSER }, role: "owner", support: null, via: "agent" };
   const owner: Caller = { ...agent, via: "dashboard" };
   const capabilities: string[] = [];
@@ -259,7 +258,8 @@ it.live("a step with more than one run reads as its newest", () =>
 // Catches a member's approval, given while production was unprotected, still restarting web after an admin protected it.
 it.live("a step whose Environment was protected after a member approved halts for an owner or admin", () =>
   Effect.gen(function* () {
-    const { call, acts, cluster, provided, owner, ended, protect, agent } = yield* shop();
+    const { call, acts, cluster, provided, owner, ended, protect, agent, write } = yield* shop();
+    yield* write({ command: "set_environment_protected", environment: { project: null, environment: null }, protected: false });
     const id = idOf(yield* call("proposal_create", {}));
     yield* call("service_stop", { service: "web", proposal: id });
     yield* call("service_restart", { service: "web", proposal: id });
@@ -636,12 +636,13 @@ it.live("a member's CLI Deploy to a Protected Environment drops the automatic de
 it.live("a member's dashboard Deploy to a Protected Environment needs no passkey of theirs, so it reaches the proposal", () =>
   Effect.gen(function* () {
     const shopped = yield* deployable();
-    const { cluster, provided, protect, enforce } = shopped;
+    const { cluster, provided, protect, enforce, write } = shopped;
     yield* withCache(shopped);
     enforce(true);
     const ada = yield* provided(memberAgent);
     const plan = cluster(prepareDeployTap({ userId: ada.userId }, { organizationSlug: "shop", environment: production, services: [] }));
     // Unprotected, the member signs it, so the Servers' gate applies to them.
+    yield* write({ command: "set_environment_protected", environment: { project: null, environment: null }, protected: false });
     expect(yield* plan).toMatchObject({ kind: "plan", tap: { kind: "refused" } });
     yield* protect;
     expect(yield* plan).toMatchObject({ kind: "plan", tap: { kind: "off" } });

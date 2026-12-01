@@ -276,16 +276,9 @@ fn deploying_a_staged_destroy_needs_changes_destroy() {
     if let Admit::Deploy(deploy) = &mut keeping {
         deploy.no_prune = true;
     }
-    // Production is Protected, so only an owner or admin can deploy what it destroys.
-    let protected = Trusted {
-        protection: [(
-            ployz_store::EnvironmentId::parse(PRODUCTION).unwrap(),
-            ployz_store::Protection::Asks,
-        )]
-        .into(),
-        ..holding(&[Permission::ChangesDeploy])
-    };
-    let refused = store.write_trusted(&who, &keeping, &protected).unwrap_err();
+    let refused = store
+        .write_trusted(&who, &keeping, &holding(&[Permission::ChangesDeploy]))
+        .unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
@@ -637,6 +630,7 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
             { "command": "create_service", "id": "00000000-0000-4000-8000-000000000013", "name": "worker", "image": "nginx:1" },
         ] })),
         at(json!({ "command": "publish", "id": "00000000-0000-4000-8000-000000000014" })),
+        at(json!({ "command": "set_environment_protected", "protected": true })),
         json!({ "command": "create_environment", "id": QA, "name": "qa" }),
     ];
     for command in writes {

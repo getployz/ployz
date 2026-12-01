@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use ployz_core::MachineName;
 use serde_json::json;
 
-use super::{Fence, Gate, Pruning};
+use super::{Gate, Protection, Pruning};
 use crate::id::ApprovalDigest;
 use crate::review::{DestructiveEffect, DestructiveKind, DiffView};
 use crate::{Approval, Trusted};
@@ -42,10 +42,10 @@ fn asked(protected: bool, pruning: &Pruning) -> ployz_core::RpcError {
     };
     let gate = Gate {
         trusted: &trusted,
-        fence: if protected {
-            Fence::Asks
+        protection: if protected {
+            Protection::Asks
         } else {
-            Fence::Unasked
+            Protection::Unasked
         },
     };
     let effects = effects();
@@ -157,6 +157,7 @@ fn a_destructive_kind_names_what_it_does_in_the_words_the_release_tool_lists() {
         RevokesInvite,
         StopsService,
         RestartsService,
+        UnprotectsEnvironment,
         RemovesOrganization,
         RestoresVolume,
     ]
@@ -175,6 +176,7 @@ fn a_destructive_kind_names_what_it_does_in_the_words_the_release_tool_lists() {
             "revokes invite",
             "stops service",
             "restarts service",
+            "unprotects environment",
             "removes organization",
             "restores volume",
         ]

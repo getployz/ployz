@@ -40,7 +40,7 @@ use crate::review::{ApprovalRequired, ApprovalSubject, DestructiveEffect, approv
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 use crate::teardown::{EnvironmentRemoval, RemovedBecause};
-use crate::trusted::Approval;
+use crate::trusted::{Approval, Evidence};
 use crate::{Actor, Trusted};
 
 /// Take an Environment, or a whole Project, off the Servers and out of the Store.
@@ -300,7 +300,7 @@ pub(crate) fn remove(
                     environment: Some(name.clone()),
                 },
             )?;
-            guard(tx, &environment, trusted)?;
+            guard(tx, &environment)?;
             (
                 Target::Environment(environment.summary.id.clone()),
                 format!("{}/{}", project.name, name),
@@ -314,7 +314,7 @@ pub(crate) fn remove(
             for member in scope::members(tx, &project.id)? {
                 members.push(scope::lock_id(tx, who, &member.id)?);
             }
-            guard_project(tx, trusted, &project.id)?;
+            guard_project(tx, Evidence::Caller(trusted), &project.id)?;
             (
                 Target::Project(project.id.clone()),
                 project.name.to_string(),
@@ -876,8 +876,8 @@ pub(crate) fn cancel(
     id: &DeploymentId,
     trusted: &Trusted,
 ) -> Result<DeploymentSummary, RpcError> {
-    // Read it and the removal it may stop under the locks the cancel writes under, so
-    // neither can change between the ask and the cancel: its
+    // Read it, the Environment's protection and the removal it may stop under the locks
+    // the cancel writes under, so none can change between the ask and the cancel: its
     // Project, then the Environment and every member of that removal, in ID order. The
     // Project lock holds the removal's members still, as `remove` takes it too.
     let environment = deployment::owned(tx, who, id)?.summary.environment_id;
@@ -1025,16 +1025,13 @@ pub(crate) fn guard_removal(tx: &mut dyn Tx, environment: &Environment) -> Resul
 }
 
 const PROTECTED: &str = "protected";
-const DEFAULT: &str = "default";
 
 /// What goes before an Environment the Store won't remove alone, as its refusal's
-/// `details` name it.
+/// `details` name it. A refusal naming none is about a Default Environment.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GoesFirst {
-    /// The rule that protects it.
+    /// Its protection.
     Protection(EnvironmentName),
-    /// Its place as the Default Environment, which another must take.
-    Default(EnvironmentName),
 }
 
 impl GoesFirst {
@@ -1042,22 +1039,15 @@ impl GoesFirst {
         json!({ PROTECTED: environment })
     }
 
-    fn default(environment: &EnvironmentName) -> Value {
-        json!({ DEFAULT: environment })
-    }
-
     /// What `details` name to go first, if they name one.
     #[must_use]
     pub fn of(details: &Value) -> Option<Self> {
-        let name = |key: &str| {
-            details
-                .get(key)
+        let name = |value: Option<&Value>| {
+            value
                 .and_then(Value::as_str)
                 .and_then(|name| EnvironmentName::parse(name).ok())
         };
-        name(PROTECTED)
-            .map(Self::Protection)
-            .or_else(|| name(DEFAULT).map(Self::Default))
+        name(details.get(PROTECTED)).map(Self::Protection)
     }
 }
 
@@ -1083,13 +1073,8 @@ fn still_running<'a>(
 }
 
 /// Refuse to remove the Default Environment or a Protected one on its own: the
-/// Default goes with its Project, and a Protected one stays until a rule no longer
-/// protects it, as Cloud says in `trusted`.
-pub(crate) fn guard(
-    tx: &mut dyn Tx,
-    environment: &Environment,
-    trusted: &Trusted,
-) -> Result<(), RpcError> {
+/// Default goes with its Project.
+pub(crate) fn guard(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
     let summary = &environment.summary;
     let default = tx.query(
         "SELECT name FROM config_project WHERE default_environment_id = ?1",
@@ -1101,13 +1086,13 @@ pub(crate) fn guard(
                 "{} is the Default Environment: it goes only with Project {}",
                 summary.name, summary.project
             ),
-            show(&summary.project, &summary.name).within(GoesFirst::default(&summary.name)),
+            show(&summary.project, &summary.name).details(),
         ));
     }
-    if trusted.protects(&summary.id) {
+    if crate::scope::protected(tx, &summary.id)? {
         return Err(error::unsupported(
             format!("{} is Protected: unprotect it first", summary.name),
-            FollowUp::ShowPermissions {
+            FollowUp::UnprotectEnvironment {
                 place: Place::of(summary),
             }
             .within(GoesFirst::protection(&summary.name)),
@@ -1118,29 +1103,27 @@ pub(crate) fn guard(
 
 /// Refuse a caller who may not protect from removing a Project that holds a
 /// Protected Environment: removing the Project removes it too.
-fn guard_project(tx: &mut dyn Tx, trusted: &Trusted, project: &ProjectId) -> Result<(), RpcError> {
-    trusted.admit_protect(|| protected_in(tx, trusted, project))
+fn guard_project(
+    tx: &mut dyn Tx,
+    evidence: Evidence<'_>,
+    project: &ProjectId,
+) -> Result<(), RpcError> {
+    crate::storage::admit_protect(tx, evidence, |tx| protected_in(tx, project))
 }
 
 /// The Protected Environments in `project`, if it holds any.
-fn protected_in(
-    tx: &mut dyn Tx,
-    trusted: &Trusted,
-    project: &ProjectId,
-) -> Result<Option<Value>, RpcError> {
+fn protected_in(tx: &mut dyn Tx, project: &ProjectId) -> Result<Option<Value>, RpcError> {
     let rows = tx.query(
-        "SELECT id, name FROM config_environment WHERE project_id = ?1 ORDER BY name",
+        "SELECT name FROM config_environment WHERE project_id = ?1 AND protected <> 0 ORDER BY name",
         &[project.as_str().into()],
     )?;
-    let mut protected = Vec::new();
-    for row in rows {
-        if trusted.protects(&row.parse::<EnvironmentId>(0, "Environment")?) {
-            protected.push(row.parse::<EnvironmentName>(1, "Environment")?);
-        }
-    }
-    if protected.is_empty() {
+    if rows.is_empty() {
         return Ok(None);
     }
+    let protected = rows
+        .iter()
+        .map(|row| row.parse::<EnvironmentName>(0, "Environment"))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(json!({ "protected": protected })))
 }
 

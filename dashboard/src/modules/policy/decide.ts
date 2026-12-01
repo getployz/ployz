@@ -18,8 +18,8 @@ export type Who = Pick<Caller, "role" | "support"> & {
 export const STORE_CHANGES = ["deploy", "retry", "save", "sync", "remove", "cancel", "shut_down"] as const;
 export type StoreChange = (typeof STORE_CHANGES)[number];
 
-/** The Cloud operations. */
-export type Operation = keyof typeof OPERATIONS;
+/** The Cloud operations, and unprotecting an Environment, which asks as they do. */
+export type Operation = keyof typeof OPERATIONS | "environment.unprotect";
 
 /** A change asks whether someone must say yes first. Its permission is checked where it lands: the gate, or the Store. */
 export type Change = StoreChange | Operation;
@@ -248,6 +248,17 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     covers: isPermission,
     holds: ({ who, action, place }) => isPermission(action) && beyondEnvironment(grantOf(who)?.environment, landsOf(action, place)) !== null,
     reason: () => OUTSIDE_ENVIRONMENT,
+  },
+  {
+    id: "unprotect:permission",
+    effect: "deny",
+    action: "environment.unprotect",
+    who: "anyone who can't protect it",
+    place: null,
+    source: "built-in",
+    covers: (action) => action === "environment.unprotect",
+    holds: ({ who, place }) => decide(who, "environments:protect", { lands: place.lands }).effect !== "allow",
+    reason: ({ who, place }) => denied(decide(who, "environments:protect", { lands: place.lands })) ?? "",
   },
   {
     id: "protected:remove",

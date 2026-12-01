@@ -1950,6 +1950,42 @@
       "title": "Create an Environment"
     },
     {
+      "description": "Protect an Environment so it can't be removed, or unprotect it. Takes effect right away. Unprotecting asks a human to approve, and PR Environments can't be Protected. May need a person.",
+      "destructive": false,
+      "gate": "cloud",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "protected": {
+            "description": "`true` to block removing this Environment, `false` to allow it again.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "protected"
+        ],
+        "type": "object"
+      },
+      "name": "environment_protect",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": false,
+      "title": "Protect or unprotect an Environment"
+    },
+    {
       "description": "Set the region an Environment's Services run in. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.",
       "destructive": false,
       "gate": "never",

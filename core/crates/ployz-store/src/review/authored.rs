@@ -6,6 +6,7 @@ use crate::scope::{Environment, EnvironmentSummary};
 use crate::seal_scrub::ledger::{SealLedger, sealed};
 use crate::settings::{Access, NodeName, ServiceSetting, SettingPath, Target, access, shown};
 use crate::storage::Tx;
+use crate::trusted::Evidence;
 use crate::{Trusted, error, scope};
 use ployz_core::config::{
     At, AuthoredServiceConfig, ChangeKind, CompiledNodeConfig, ConfigAttachment,
@@ -2092,11 +2093,11 @@ impl Prepared {
     pub(super) fn persist(
         self,
         tx: &mut dyn Tx,
-        trusted: &crate::Trusted,
+        evidence: Evidence<'_>,
     ) -> Result<(EnvironmentSummary, bool), RpcError> {
         match self.state {
             PreparedState::Unchanged(summary) => Ok((summary, false)),
-            PreparedState::Changed { working } => Ok(((*working).persist(tx, trusted)?, true)),
+            PreparedState::Changed { working } => Ok(((*working).persist(tx, evidence)?, true)),
         }
     }
     fn from_target(

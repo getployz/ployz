@@ -77,11 +77,6 @@ fn cloud() -> Trusted {
         sealing: Some(SealingRecipient {
             public_key: cluster(),
         }),
-        protection: [(
-            EnvironmentId::parse(uuid(2)).unwrap(),
-            ployz_store::Protection::Unasked,
-        )]
-        .into(),
         ..backend::members()
     }
 }

@@ -13,3 +13,14 @@ export const placesOf = Effect.fn("ConfigStore.placesOf")(function* (organizatio
     where e.organization_id = ${organizationId} and e.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`, "objects");
   return new Map(rows.map((row) => [row.id, `${row.project}/${row.environment}`]));
 });
+
+/** Each Protected Environment's place as PROJECT/ENV, read from the Config Store's rows, in order. */
+export const protectedPlaces = Effect.fn("ConfigStore.protectedPlaces")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.execute<{ project: string; environment: string }>(sql`
+    select p.name as project, e.name as environment
+    from config_environment e join config_project p on p.id = e.project_id
+    where e.organization_id = ${organizationId} and e.protected <> 0
+    order by p.name, e.name`, "objects");
+  return rows.map((row) => `${row.project}/${row.environment}`);
+});

@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useParams } from "@tanstack/react-router";
 import { environmentsQuery, projectsQuery, storeViewPrefix } from "#/modules/config-store/store-view.queries";
 import * as functions from "#/modules/config-store/store.functions";
-import { protectedEnvironmentsQueryOptions } from "#/modules/policy/protection.queries";
 import { Crumbs, EnvironmentCrumbs } from "./environment-breadcrumbs";
 
 beforeEach(() => {
@@ -24,13 +23,12 @@ function TopBar() {
 }
 
 const listing = (name: string, extra: Partial<EnvironmentListing> = {}): EnvironmentListing =>
-  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, ...extra });
+  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, protected: false, protections: 0, ...extra });
 
 async function renderAt(path: string, options: { environmentsFail?: boolean } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } });
   const seed = (query: ConfigQuery, value: ConfigView) =>
     queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", query], { ok: true, value });
-  queryClient.setQueryData(protectedEnvironmentsQueryOptions("acme").queryKey, ["id-production"]);
   seed(projectsQuery(), { view: "projects", projects: [
     { id: "store", name: "store", default_environment: "production", environments: ["fix-web", "pr-142", "pr-146", "production", "staging"] },
     { id: "docs", name: "docs", default_environment: "preview", environments: ["preview", "production"] },
@@ -40,7 +38,7 @@ async function renderAt(path: string, options: { environmentsFail?: boolean } = 
     listing("fix-web", { copied_from: "production" }),
     listing("pr-142", { removal: { kind: "deployment", id: "d", number: 3, status: "running", saved: 0, services: [], ships: [], runner: null, upload: null, remove: true, admitted_by: null, admitted_at: 0, started_at: null, ended_at: null, message: null, push: null, ci: null, held: false, environment_id: "pr-142", in_flight: true, outcome: null } }),
     listing("pr-146", { merged: true }),
-    listing("production", { default: true }),
+    listing("production", { default: true, protected: true }),
     listing("staging"),
   ] });
   seed(environmentsQuery("docs"), { view: "environments", project: { id: "docs", name: "docs" }, environments: [

@@ -222,7 +222,7 @@ queries! {
     Consented(crate::ConsentedQuery) -> crate::ConsentedView
         => crate::removal::consented(tx, who);
     /// The Environments whose removal Deployment may be admitted now.
-    Due(crate::DueQuery) -> Vec<crate::Due> => crate::removal::due(tx, who, trusted);
+    Due(crate::DueQuery) -> Vec<crate::Due> => crate::removal::due(tx, who);
     /// What a finished removal left on old servers.
     Removed(crate::RemovedQuery) -> crate::RemovedView
         => crate::removal::mark::residuals(tx, who, &q.id)

@@ -160,14 +160,12 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
 /// repository whose Parent is the plan's start-from, in its Namespace, and that Parent can't
 /// be production. Servers can't tell production, so the Store refuses here what could be:
 /// a Project without a Protected Environment, which hasn't said which one production is,
-/// and a Parent that is Protected or a Branch. Which are Protected is Cloud's word in
-/// `trusted`.
+/// and a Parent that is Protected or a Branch.
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,
     (project, plan, repository_id): (&crate::id::ProjectId, &Stored, RepositoryId),
     rule: &Signed<AutoDeployRule>,
-    trusted: &Trusted,
 ) -> Result<AutoDeployRule, RpcError> {
     let refuse = |message: &str| Err(error::invalid(message, json!({})));
     let Ok(terms) = rule.open() else {
@@ -191,20 +189,16 @@ pub(super) fn fit(
             "The preview rule's Parent isn't the Environment previews start from: sign it again",
         );
     }
-    let environments = tx.query(
-        "SELECT id FROM config_environment WHERE project_id = ?1",
+    let protects = tx.query(
+        "SELECT id FROM config_environment WHERE project_id = ?1 AND protected <> 0",
         &[project.as_str().into()],
     )?;
-    let mut protects = false;
-    for row in &environments {
-        protects |= trusted.protects(&row.parse::<EnvironmentId>(0, "Environment")?);
-    }
-    if !protects {
+    if protects.is_empty() {
         return refuse(
             "Protect production first: previews need a Project that has a Protected Environment",
         );
     }
-    if trusted.protects(parent) {
+    if scope::protected(tx, parent)? {
         return refuse("Previews never start from a Protected Environment");
     }
     if crate::pr_environment::of(tx, parent)?.is_some() {
@@ -463,7 +457,7 @@ pub(super) fn reconcile(
         };
         // Read first: a close of one that never ran deletes it at once.
         let pr = crate::pr_environment::of(tx, &open.environment)?;
-        crate::removal::close(tx, who, &open.environment, because, (trusted, automated))?;
+        crate::removal::close(tx, who, &open.environment, because, automated)?;
         if let (crate::removal::mark::Closed::Moved, Some(pr)) = (because, pr) {
             moved.push((open.project, pr));
         }
@@ -602,13 +596,7 @@ fn open_one(
     let Some(preview) = plan.preview.as_ref() else {
         return Err(off());
     };
-    let terms = fit(
-        tx,
-        who,
-        (project, plan, repository_id),
-        &preview.rule,
-        trusted,
-    )?;
+    let terms = fit(tx, who, (project, plan, repository_id), &preview.rule)?;
     if terms.ended {
         return Err(off());
     }
@@ -635,7 +623,7 @@ fn open_one(
         match (theirs, shown) {
             (true, Shown::Failed(_)) => {
                 let because = crate::removal::mark::Closed::Person;
-                crate::removal::close(tx, who, &open.environment, because, (trusted, automated))?;
+                crate::removal::close(tx, who, &open.environment, because, automated)?;
             }
             (true, Shown::Deploying(..) | Shown::Live) => {
                 let (Some(approval), Some(asked)) = (approval, &asked) else {
@@ -767,7 +755,6 @@ pub(crate) fn close(
     tx: &mut dyn Tx,
     who: &Actor,
     asked: &ClosePreview,
-    trusted: &Trusted,
 ) -> Result<Automated, RpcError> {
     let at = EnvironmentRef {
         project: asked.project.clone(),
@@ -793,7 +780,7 @@ pub(crate) fn close(
     let mut automated = Automated::default();
     if live(tx, who)?.iter().any(|open| open.environment == id) {
         let because = crate::removal::mark::Closed::Person;
-        crate::removal::close(tx, who, &id, because, (trusted, &mut automated))?;
+        crate::removal::close(tx, who, &id, because, &mut automated)?;
     }
     automated.checks.push(pr);
     Ok(automated)

@@ -82,6 +82,7 @@ const OPERATION_OF = {
   remove_mirror: "volume.remove_mirror",
   stop: "service.stop",
   restart: "service.restart",
+  unprotect: "environment.unprotect",
   move: "volume.move",
   restore: "volume.restore",
   resize: "volume.resize",

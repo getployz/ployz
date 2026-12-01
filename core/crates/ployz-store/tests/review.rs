@@ -4469,18 +4469,12 @@ fn publishing_a_removal_waits_for_a_human_to_approve_exactly_it() {
 fn approving_a_removal_needs_changes_destroy_but_a_plain_deploy_does_not() {
     let (store, who) = shop();
     apply_all(&store, &who, &Trusted::default());
-    // Nothing runs that a prune removes, and production is Protected for a caller who
-    // can't protect it.
+    // Nothing runs that a prune removes.
     let holding = |permissions: &[Permission], approval: Approval, asks: Asks| Trusted {
         permissions: Some(permissions.iter().copied().collect()),
         approval,
         asks,
         running: Some(RunningObservation::default()),
-        protection: [(
-            EnvironmentId::parse(ENVIRONMENT).unwrap(),
-            ployz_store::Protection::Asks,
-        )]
-        .into(),
         ..Trusted::default()
     };
     let stages = [Permission::ChangesStage, Permission::ChangesDeploy];

@@ -189,7 +189,8 @@ export function viewForSupport<V extends ConfigView>(view: V, shows: SupportShow
 export function writtenForSupport(written: ConfigWritten, shows: SupportShows): ConfigWritten {
   switch (written.written) {
     case "deployment": return redactions(shows).summary(written);
-    case "default_environment": return redactions(shows).environments(written);
+    case "default_environment":
+    case "protected": return redactions(shows).environments(written);
     case "removal": return redactions(shows).removal(written);
     case "automated": return redactions(shows).automated(written);
     case "synced": return redactions(shows).synced(written);

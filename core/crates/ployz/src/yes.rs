@@ -101,6 +101,7 @@ pub(crate) fn line(effect: &DestructiveEffect) -> String {
         DestructiveKind::RevokesInvite => format!("revokes the invite for {name}"),
         DestructiveKind::StopsService => format!("stops Service {name} until started again"),
         DestructiveKind::RestartsService => format!("restarts Service {name}"),
+        DestructiveKind::UnprotectsEnvironment => format!("unprotects Environment {name}"),
         DestructiveKind::RemovesOrganization => format!("removes Organization {name}"),
         DestructiveKind::RestoresVolume => format!("restores Volume {name} to a snapshot"),
     }

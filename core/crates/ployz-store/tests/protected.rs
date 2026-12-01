@@ -2,9 +2,10 @@
     clippy::indexing_slicing,
     reason = "Fixed test fixtures use indexing; missing entries must fail the test."
 )]
-//! Protected Environments, on SQLite and on Postgres (see `backend`): where Cloud says an
-//! Environment's protection asks the caller, every write that ships asks an admin, and
-//! no write saves it a new repository or deploy branch, however it was staged.
+//! Protected Environments, on SQLite and on Postgres (see `backend`): a new Project's
+//! Default starts Protected, the switch flips either way, only a Project's own
+//! Environments take it, and only a caller holding `environments:protect` saves one a new repository
+//! or deploy branch, however it was staged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,8 +14,10 @@ use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::{
     Actor, Approval, ApprovalDigest, AuthorizedRepository, Change, ConfigStore, CreateEnvironment,
     CreateGitService, CreateProject, CreateService, DiffQuery, Edit, EnvironmentId,
-    EnvironmentName, EnvironmentRef, OrganizationId, Permission, Principal, ProjectId, ProjectName,
-    Protection, Publish, Published, ServiceLineageId, SettingPath, SyncChanges, SyncQuery, Trusted,
+    EnvironmentName, EnvironmentRef, EnvironmentsQuery, OrganizationId, Permission, Principal,
+    ProjectId, ProjectName, Publish, Published, SeenProtection, ServiceLineageId,
+    SetDefaultEnvironment, SetEnvironmentProtected, SettingPath, SyncChanges, SyncQuery, Trusted,
+    Written,
 };
 use serde_json::{Value, json};
 
@@ -103,13 +106,172 @@ fn shop() -> (ConfigStore, Actor) {
     (store, who)
 }
 
+/// Each Environment's name and whether it is Protected.
+fn protection(store: &ConfigStore, who: &Actor) -> Vec<(String, bool)> {
+    store
+        .read(who, &EnvironmentsQuery::default())
+        .unwrap()
+        .environments
+        .into_iter()
+        .map(|listing| (listing.name.to_string(), listing.protected))
+        .collect()
+}
+
+fn set(environment: &str, protected: bool) -> SetEnvironmentProtected {
+    SetEnvironmentProtected {
+        environment: at(environment),
+        protected,
+        seen: None,
+    }
+}
+
+#[test]
+fn a_new_projects_default_environment_starts_protected() {
+    let (store, who) = shop();
+
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), true), ("staging".into(), false)]
+    );
+}
+
+#[test]
+fn protecting_flips_either_way_and_returns_the_projects_environments() {
+    let (store, who) = shop();
+
+    let Written::Protected(view) = store
+        .write(
+            &who,
+            &ployz_store::Command::SetEnvironmentProtected(set("staging", true)),
+        )
+        .unwrap()
+    else {
+        panic!("protecting writes Protected")
+    };
+    assert_eq!(view.environment, EnvironmentId::parse(uuid(4)).unwrap());
+    let listed: Vec<_> = view
+        .view
+        .environments
+        .iter()
+        .map(|listing| (listing.name.to_string(), listing.protected))
+        .collect();
+    assert_eq!(
+        listed,
+        [("production".into(), true), ("staging".into(), true)]
+    );
+
+    store.write(&who, &set("production", false)).unwrap();
+    store.write(&who, &set("staging", false)).unwrap();
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), false), ("staging".into(), false)]
+    );
+
+    store.write(&who, &set("staging", false)).unwrap();
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), false), ("staging".into(), false)]
+    );
+}
+
+/// A token holding only `environments:protect`, limited to the Environment `n`.
+fn protecting_only(n: u8) -> Trusted {
+    Trusted {
+        permissions: Some([Permission::EnvironmentsProtect].into()),
+        environment: Some(EnvironmentId::parse(uuid(n)).unwrap()),
+        ..Trusted::default()
+    }
+}
+
+#[test]
+fn a_token_limited_to_an_environment_protects_it_and_no_other() {
+    let (store, who) = shop();
+    let who = person(&who);
+    let token = protecting_only(4);
+
+    store
+        .write_trusted(&who, &set("staging", true), &token)
+        .unwrap();
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), true), ("staging".into(), true)]
+    );
+    store
+        .write_trusted(&who, &set("staging", false), &token)
+        .unwrap();
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), true), ("staging".into(), false)]
+    );
+
+    for protected in [false, true] {
+        let refused = store
+            .write_trusted(&who, &set("production", protected), &token)
+            .unwrap_err();
+        assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+        assert_eq!(
+            refused.message,
+            "This token can deploy only to the Environment it was made for."
+        );
+    }
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), true), ("staging".into(), false)]
+    );
+}
+
+#[test]
+fn each_protection_counts_once_so_an_unprotect_approval_holds_for_one() {
+    let (store, who) = shop();
+    let protections = || {
+        store
+            .read(&who, &EnvironmentsQuery::default())
+            .unwrap()
+            .environments
+            .into_iter()
+            .map(|listing| (listing.name.to_string(), listing.protections))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        protections(),
+        [("production".into(), 1), ("staging".into(), 0)]
+    );
+
+    store.write(&who, &set("production", true)).unwrap();
+    store.write(&who, &set("staging", false)).unwrap();
+    assert_eq!(
+        protections(),
+        [("production".into(), 1), ("staging".into(), 0)]
+    );
+
+    store.write(&who, &set("production", false)).unwrap();
+    store.write(&who, &set("production", true)).unwrap();
+    store.write(&who, &set("staging", true)).unwrap();
+    assert_eq!(
+        protections(),
+        [("production".into(), 2), ("staging".into(), 1)]
+    );
+}
+
+#[test]
+fn a_copy_stands_alone_and_can_be_protected() {
+    let (store, who) = shop();
+    fix_web(&store, &who);
+    store.write(&who, &set("fix-web", true)).unwrap();
+    assert!(
+        protection(&store, &who)
+            .iter()
+            .any(|(name, protected)| name == "fix-web" && *protected)
+    );
+}
+
 // Catches a protected member's Device signing an automatic deploy rule into a Deploy that
 // waits for an owner or admin, who never sees it.
 #[test]
 fn a_staged_rule_read_says_whether_an_owner_or_admin_decides_the_readers_deploy() {
     let (store, who) = shop();
     let who = person(&who);
-    let decides = |trusted: &Trusted| {
+    let decides = |protects| {
         let view: ployz_store::RuleView = store
             .read_trusted(
                 &who,
@@ -117,15 +279,14 @@ fn a_staged_rule_read_says_whether_an_owner_or_admin_decides_the_readers_deploy(
                     environment: at("production"),
                     staged: true,
                 },
-                trusted,
+                &acme_as(protects),
             )
             .unwrap();
         view.protector_decides
     };
 
-    assert_eq!(decides(&acme_as(false)), Some(true));
-    assert_eq!(decides(&acme_as(true)), Some(false));
-    assert_eq!(decides(&protectors_token()), Some(false));
+    assert_eq!(decides(false), Some(true));
+    assert_eq!(decides(true), Some(false));
 }
 
 /// `who` as a person, rather than the Store's own automation.
@@ -163,31 +324,11 @@ fn holding(protects: bool) -> Option<BTreeSet<Permission>> {
     )
 }
 
-/// Production, Protected by the Organization's rules.
-fn production_id() -> EnvironmentId {
-    EnvironmentId::parse(uuid(2)).unwrap()
-}
-
-/// Cloud's evidence for `acme`, for a caller who holds `environments:protect` or not:
-/// production is Protected, and its protection asks one who doesn't.
+/// Cloud's evidence for `acme`, for a caller who holds `environments:protect` or not.
 fn acme_as(protects: bool) -> Trusted {
-    let asks = if protects {
-        Protection::Unasked
-    } else {
-        Protection::Asks
-    };
     Trusted {
         permissions: holding(protects),
-        protection: [(production_id(), asks)].into(),
         ..acme()
-    }
-}
-
-/// [`acme_as`], once no rule protects any Environment.
-fn unprotected(protects: bool) -> Trusted {
-    Trusted {
-        protection: BTreeMap::new(),
-        ..acme_as(protects)
     }
 }
 
@@ -306,6 +447,14 @@ fn assert_forbidden<T: std::fmt::Debug>(result: Result<T, RpcError>, details: Va
         .unwrap()
         .extend(details.as_object().unwrap().clone());
     assert_eq!(error.details, expected);
+}
+
+/// Whether `result` got past the protection check, refused or not for another reason.
+fn passed<T>(result: &Result<T, RpcError>) -> bool {
+    result.as_ref().map_or_else(
+        |error| error.code != RpcErrorCode::from("forbidden"),
+        |_| true,
+    )
 }
 
 /// Production's staged value at `path`.
@@ -446,20 +595,16 @@ fn restoring_an_old_branch_from_history_needs_environments_protect() {
 fn a_source_staged_before_protecting_still_publishes_only_for_environments_protect() {
     let (store, system) = shop();
     let who = person(&system);
-    store
-        .write_trusted(
-            &who,
-            &Edit {
-                environment: at("production"),
-                expect: None,
-                changes: vec![Change::Set {
-                    path: SettingPath::parse("web.branch").unwrap(),
-                    value: json!("dev"),
-                }],
-            },
-            &unprotected(false),
-        )
-        .unwrap();
+    store.write(&system, &set("production", false)).unwrap();
+    edit(
+        &store,
+        &who,
+        "production",
+        &[("web.branch", Some(json!("dev")))],
+        false,
+    )
+    .unwrap();
+    store.write(&system, &set("production", true)).unwrap();
 
     assert_forbidden(
         publish(&store, &who, "production", false),
@@ -488,6 +633,13 @@ fn a_save_into_protected_production_asks_an_admin_even_when_cloud_requires_nothi
 
     let refused = publish(&store, &who, "production", false).unwrap_err();
     let approved = admin_approved(refused, "deploy");
+    // The member's own CLI carrying the same digest is not an admin's yes.
+    let own = Trusted {
+        from_cli: true,
+        ..approved.clone()
+    };
+    let asked = publish_as(&store, &who, "production", &own).unwrap_err();
+    assert_eq!(asked.details["protected"], json!(true), "{asked:?}");
     assert!(
         publish_as(&store, &who, "production", &approved)
             .unwrap()
@@ -512,11 +664,8 @@ fn a_save_into_protected_production_asks_an_admin_even_when_cloud_requires_nothi
 #[test]
 fn a_yes_to_a_first_save_asks_again_once_its_draft_is_discarded() {
     let (store, system) = shop();
+    store.write(&system, &set("staging", true)).unwrap();
     let who = person(&system);
-    let staging_asks = Trusted {
-        protection: [(EnvironmentId::parse(uuid(4)).unwrap(), Protection::Asks)].into(),
-        ..acme_as(false)
-    };
     store
         .write_trusted(
             &who,
@@ -530,7 +679,7 @@ fn a_yes_to_a_first_save_asks_again_once_its_draft_is_discarded() {
             &acme_as(false),
         )
         .unwrap();
-    let asked = publish_as(&store, &who, "staging", &staging_asks).unwrap_err();
+    let asked = publish(&store, &who, "staging", false).unwrap_err();
     assert_eq!(asked.code, RpcErrorCode::from("approval_required"));
     store
         .write_trusted(
@@ -549,7 +698,7 @@ fn a_yes_to_a_first_save_asks_again_once_its_draft_is_discarded() {
         approval: Approval::Approved(
             ApprovalDigest::parse(refused.details["approval"].as_str().unwrap()).unwrap(),
         ),
-        ..staging_asks.clone()
+        ..acme_as(false)
     };
     let stale = publish_as(&store, &who, "staging", &carrying(&asked)).unwrap_err();
     assert_eq!(
@@ -561,19 +710,14 @@ fn a_yes_to_a_first_save_asks_again_once_its_draft_is_discarded() {
     // A yes to the Save as it stands, or none, saves nothing, as before.
     let matching = publish_as(&store, &who, "staging", &carrying(&stale)).unwrap();
     assert_eq!(matching.saved, None);
-    assert_eq!(
-        publish_as(&store, &who, "staging", &staging_asks)
-            .unwrap()
-            .saved,
-        None
-    );
+    assert_eq!(publish(&store, &who, "staging", false).unwrap().saved, None);
 }
 
 /// Cloud's evidence for a token of someone who can protect, whose grant leaves
 /// `environments:protect` out: an owner's or admin's Deploy token.
 fn protectors_token() -> Trusted {
     Trusted {
-        protection: [(production_id(), Protection::Exempt)].into(),
+        protector: true,
         ..acme_as(false)
     }
 }
@@ -722,30 +866,147 @@ fn cloud_itself_and_an_unprotected_environment_save_any_branch() {
     );
 
     let who = person(&system);
-    store
-        .write_trusted(
+    store.write(&system, &set("production", false)).unwrap();
+    edit(
+        &store,
+        &who,
+        "production",
+        &[("web.branch", Some(json!("dev")))],
+        false,
+    )
+    .unwrap();
+    assert!(publish(&store, &who, "production", false).unwrap().created);
+}
+
+#[test]
+fn only_environments_protect_flips_protection_even_after_another_protects() {
+    let (store, system) = shop();
+    let who = person(&system);
+    let flip = |environment, protected, protects| {
+        store.write_trusted(
             &who,
-            &Edit {
-                environment: at("production"),
-                expect: None,
-                changes: vec![Change::Set {
-                    path: SettingPath::parse("web.branch").unwrap(),
-                    value: json!("dev"),
-                }],
+            &set(environment, protected),
+            &Trusted {
+                permissions: holding(protects),
+                ..Trusted::default()
             },
-            &unprotected(false),
+        )
+    };
+
+    flip("staging", true, true).unwrap();
+    assert_forbidden(flip("staging", false, false), json!({}));
+    assert_forbidden(flip("production", true, false), json!({}));
+    assert_eq!(
+        protection(&store, &who),
+        [("production".into(), true), ("staging".into(), true)]
+    );
+
+    flip("staging", false, true).unwrap();
+    assert!(protection(&store, &who).contains(&("staging".into(), false)));
+}
+
+#[test]
+fn an_unprotect_decided_on_an_earlier_protection_refuses() {
+    let (store, system) = shop();
+    let admin = Trusted {
+        permissions: holding(true),
+        ..Trusted::default()
+    };
+    let unprotect = |seen| {
+        store.write_trusted(
+            &person(&system),
+            &SetEnvironmentProtected {
+                seen: Some(seen),
+                ..set("staging", false)
+            },
+            &admin,
+        )
+    };
+    let stale = |result: Result<_, RpcError>, protected, protections| {
+        let error = result.unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert_eq!(
+            error.details,
+            json!({
+                "project": "shop",
+                "environment": "staging",
+                "protected": protected,
+                "protections": protections,
+            })
+        );
+    };
+    let seen = |protected, protections| SeenProtection {
+        environment: EnvironmentId::parse(uuid(4)).unwrap(),
+        protected,
+        protections,
+    };
+
+    // A human approved lifting the first protection; staging was unprotected and
+    // protected again before the agent's write landed.
+    store.write(&system, &set("staging", true)).unwrap();
+    store.write(&system, &set("staging", false)).unwrap();
+    store.write(&system, &set("staging", true)).unwrap();
+    stale(unprotect(seen(true, 1)), true, 2);
+    assert!(protection(&store, &system).contains(&("staging".into(), true)));
+
+    unprotect(seen(true, 2)).unwrap();
+    assert!(protection(&store, &system).contains(&("staging".into(), false)));
+
+    // The agent saw staging unprotected, so no one was asked; a person protected it
+    // before the write landed.
+    store.write(&system, &set("staging", true)).unwrap();
+    stale(unprotect(seen(false, 2)), true, 3);
+    assert!(protection(&store, &system).contains(&("staging".into(), true)));
+}
+
+#[test]
+fn an_unprotect_decided_on_another_environment_refuses() {
+    let (store, system) = shop();
+    // Both Protected once, so only which Environment it is tells them apart.
+    store.write(&system, &set("staging", true)).unwrap();
+    let production = SeenProtection {
+        environment: EnvironmentId::parse(uuid(2)).unwrap(),
+        protected: true,
+        protections: 1,
+    };
+    // A human approved unprotecting the Default, production; staging became the
+    // Default before the agent's write landed.
+    store
+        .write(
+            &system,
+            &SetDefaultEnvironment {
+                environment: at("staging"),
+            },
         )
         .unwrap();
-    assert!(
-        publish_as(&store, &who, "production", &unprotected(false))
-            .unwrap()
-            .created
+    let error = store
+        .write_trusted(
+            &person(&system),
+            &SetEnvironmentProtected {
+                environment: EnvironmentRef::default(),
+                protected: false,
+                seen: Some(production),
+            },
+            &Trusted {
+                permissions: holding(true),
+                ..Trusted::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::Conflict);
+    assert_eq!(
+        error.details,
+        json!({"project": "shop", "environment": "staging"})
+    );
+    assert_eq!(
+        protection(&store, &system),
+        vec![("production".into(), true), ("staging".into(), true)]
     );
 }
 
 #[test]
 fn removing_a_project_with_a_protected_environment_needs_environments_protect() {
-    let remove = |store: &ConfigStore, who: &Actor, trusted: &Trusted| {
+    let remove = |store: &ConfigStore, who: &Actor, protects| {
         store.write_trusted(
             who,
             &ployz_store::Remove {
@@ -755,33 +1016,27 @@ fn removing_a_project_with_a_protected_environment_needs_environments_protect() 
                 accept_volume_loss: BTreeMap::new(),
                 every_copy: BTreeMap::new(),
             },
-            trusted,
+            &Trusted {
+                permissions: holding(protects),
+                ..Trusted::default()
+            },
         )
     };
     let (store, system) = shop();
     let who = person(&system);
 
-    let refused = remove(&store, &who, &acme_as(false)).unwrap_err();
-    assert_eq!(refused.code, RpcErrorCode::from("forbidden"));
-    assert_eq!(refused.message, "Needs environments:protect");
-    assert_eq!(
-        refused.details,
-        json!({"permission": "environments:protect", "protected": ["production"]})
+    assert_forbidden(
+        remove(&store, &who, false),
+        json!({"protected": ["production"]}),
     );
-    let unprotected = remove(&store, &who, &unprotected(false));
+    assert_eq!(protection(&store, &who).len(), 2);
+    store.write(&system, &set("production", false)).unwrap();
+    let unprotected = remove(&store, &who, false);
     assert!(passed(&unprotected), "{unprotected:?}");
 
     let (store, system) = shop();
-    let admin = remove(&store, &person(&system), &acme_as(true));
+    let admin = remove(&store, &person(&system), true);
     assert!(passed(&admin), "{admin:?}");
-}
-
-/// Whether `result` got past the protection check, refused or not for another reason.
-fn passed<T>(result: &Result<T, RpcError>) -> bool {
-    result.as_ref().map_or_else(
-        |error| error.code != RpcErrorCode::from("forbidden"),
-        |_| true,
-    )
 }
 
 #[test]
@@ -798,16 +1053,13 @@ fn a_yes_to_a_sync_asks_again_once_production_is_unprotected() {
     )
     .unwrap();
     let approved = admin_approved(sync_up(&store, &who, false).unwrap_err(), "sync");
-    let approved = Trusted {
-        protection: BTreeMap::new(),
-        ..approved
-    };
+    store.write(&system, &set("production", false)).unwrap();
 
     let stale = sync_as(&store, &who, &approved).unwrap_err();
     assert_eq!(stale.code, RpcErrorCode::from("approval_required"));
     assert_eq!(stale.message, "A human must approve this sync first.");
     assert!(production_env(&store, &who).is_none());
     // Without a yes, nothing asks there now.
-    sync_as(&store, &who, &unprotected(false)).unwrap();
+    sync_up(&store, &who, false).unwrap();
     assert_eq!(production_env(&store, &who), Some(json!("on")));
 }

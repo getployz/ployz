@@ -356,6 +356,10 @@ pub(crate) const ENV_NEW: Verb = Verb::cloud("env new", Never, env::new_command,
     .docs("environments/environments.md");
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, env::pr::pr).needs(Permission::ProjectEdit);
+pub(crate) const ENV_PROTECT: Verb =
+    Verb::cloud("env protect", Depends, env::protect_command, env::protect)
+        .docs("environments/environments.md")
+        .needs(Permission::EnvironmentsProtect);
 pub(crate) const ENV_REGION: Verb =
     Verb::cloud("env region", Never, env::region_command, env::region).docs("services/regions.md");
 pub(crate) const ENV_RM: Verb = Verb::cloud("env rm", Always, env::rm_command, env::rm)
@@ -453,13 +457,6 @@ pub(crate) const PERMISSIONS_DENY: Verb = Verb::cloud(
     Never,
     permissions::deny_command,
     permissions::deny,
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_PROTECT: Verb = Verb::cloud(
-    "permissions protect",
-    Never,
-    permissions::protect_command,
-    permissions::protect,
 )
 .docs("account/permissions.md");
 pub(crate) const PERMISSIONS_RM: Verb = Verb::cloud(
@@ -941,6 +938,7 @@ pub(crate) const VERBS: &[Verb] = &[
     ENV_LS,
     ENV_NEW,
     ENV_PR,
+    ENV_PROTECT,
     ENV_REGION,
     ENV_RM,
     ENV_SHUTDOWN,
@@ -984,7 +982,6 @@ pub(crate) const VERBS: &[Verb] = &[
     PERMISSIONS_ASK,
     PERMISSIONS_CHECK,
     PERMISSIONS_DENY,
-    PERMISSIONS_PROTECT,
     PERMISSIONS_RM,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,

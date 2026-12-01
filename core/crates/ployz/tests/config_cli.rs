@@ -2596,6 +2596,24 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
 
         let moved = ok(store, &["env", "default", "staging"]);
         assert_eq!(moved["environments"][1]["default"], json!(true));
+        let protected = error(
+            store,
+            &["env", "rm", "production", "--confirm", "shop/production"],
+        );
+        assert_eq!(protected["code"], json!("unsupported"));
+        assert_eq!(
+            protected["details"]["next"],
+            json!("ployz env protect production --off --project shop")
+        );
+        // Unprotecting asks yes or no; without a terminal, --yes answers.
+        let asked = error(store, &["env", "protect", "production", "--off"]);
+        assert_eq!(asked["code"], json!("confirmation_required"), "{asked}");
+        assert_eq!(
+            asked["details"]["retry"],
+            json!("ployz --json --why '<REASON>' env protect production --off --yes")
+        );
+        let unprotected = ok(store, &["env", "protect", "production", "--off", "--yes"]);
+        assert_eq!(unprotected["environments"][0]["protected"], json!(false));
         // Nothing of production ever ran, so it goes without a Server.
         let removed = ok(
             store,
@@ -8080,13 +8098,13 @@ fn an_unreadable_input_keeps_its_error_code() {
     assert_eq!(refused["message"], "stdin: an env file is UTF-8 text");
 }
 
-/// `env default`, `rm` and `shutdown` judge the Environment name before the
+/// `env default`, `protect`, `rm` and `shutdown` judge the Environment name before the
 /// Project, so a name that is no name is refused even where the Project is no name either.
 #[test]
 fn an_environment_name_is_judged_before_the_project_it_is_in() {
     let store = &Target::Local(tempfile::tempdir().unwrap());
     shop_with_web(store);
-    for verb in ["default", "rm", "shutdown"] {
+    for verb in ["default", "protect", "rm", "shutdown"] {
         let name = error(store, &["env", verb, "Bad Name"]);
         let both = error(
             store,

@@ -1,5 +1,4 @@
 import "@tanstack/react-start/server-only";
-import { isProtected } from "#/modules/policy/protection.server";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
@@ -8,6 +7,7 @@ import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
 import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
+import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
@@ -94,7 +94,10 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
   // A member who can't protect this Protected Environment signs nothing here: their Deploy becomes a proposal, and the
   // owner or admin who approves it signs it there.
-  const asks = input.classify !== true && access.kind === "member" && unsigned.length > 0 && (yield* guarded(access, plan.environment.id));
+  const asks = input.classify !== true && access.kind === "member" && unsigned.length > 0 && !mayProtect(access, plan.environment.id)
+    && (yield* environmentProtected(access.organization.id, plan.environment.project, plan.environment.id).pipe(
+      Effect.catchTag("StoreRefused", () => Effect.succeed(false)),
+    ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
   let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan.version, actor.userId, signer === null);
@@ -133,7 +136,8 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (access: Access, enviro
   const unread: DeploySource = { kind: "held", reason: "Couldn't check automatic deploys.", unchecked: true };
   if (!read.ok) return unread;
   const view = read.value;
-  if (view.sources.length === 0 || view.version !== version || (!classify && (yield* guarded(access, view.environment.id)))) return null;
+  // Read with the view: a protection Cloud couldn't read never reads as none.
+  if (view.sources.length === 0 || view.version !== version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
   let need: ReturnType<typeof sourceNeed>;
   try {
     need = sourceNeed(view);
@@ -178,7 +182,8 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   // Only a Save that could carry a rule waits on the read.
   if (!read.ok) return deploys ? { kind: "refused", message: read.refusal.message } satisfies SaveTap : { kind: "off" } satisfies SaveTap;
   const view = read.value;
-  if (view.sources.length === 0 || (yield* guarded(access, view.environment.id))) {
+  // Read with the view: a protection Cloud couldn't read never reads as none.
+  if (view.sources.length === 0 || (view.protected !== false && !mayProtect(access, view.environment.id))) {
     return { kind: "off" } satisfies SaveTap;
   }
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;
@@ -186,11 +191,8 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   return { kind: "view", view, tap } satisfies SaveTap;
 });
 
-/** Whether Environment `environment` is Protected and `access` can't protect it, so a protector decides its writes there. */
-const guarded = (access: Access, environment: string) =>
-  access.permissions.includes("environments:protect") && beyondEnvironment(access.environment, { environment }) === null
-    ? Effect.succeed(false)
-    : isProtected(access.organization.id, environment);
+const mayProtect = (access: Omit<Access, "organization">, environment: string) =>
+  access.permissions.includes("environments:protect") && beyondEnvironment(access.environment, { environment }) === null;
 
 /** `userId` null only classifies a Deploy someone else signs: no one's passkeys, and no digest lookups. */
 export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string | null, organizationId: string, tags: readonly string[], asked: {

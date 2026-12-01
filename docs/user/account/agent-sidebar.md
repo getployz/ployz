@@ -15,7 +15,8 @@ can create or rename a project, add, change and rename services, [configs](../se
 and volumes, add and change domains, check a domain and list the DNS records it still needs,
 review what's staged, restore or undo a saved version, save without deploying, and deploy. It can
 also remove services, volumes, domains and configs, discard staged changes, remove an environment
-or a project with its volumes' data, and turn preview environments on or off. It can list an
+or a project with its volumes' data, protect or unprotect a project's own environment, and turn
+preview environments on or off. It can list an
 environment's deployments, follow one to its end and say which variables it left out, as
 `ployz deploy` does, redeploy a failed, cancelled or unknown one, start
 a queued one now, and cancel one, like the
@@ -110,7 +111,8 @@ Anything else the agent would do that removes something waits for you too, as a 
 **Proposal** titled by what it does, like **Forget fra-1** or **Release pg-data**. That covers a
 save that removes a running service, deletes or detaches a volume or removes a domain, a redeploy,
 removing, forgetting or cleaning up a server, turning web traffic off on a server, a volume command
-that deletes data, restoring a volume, taking an environment or a project off your servers, renaming the cluster, switching web traffic, and changing a member's
+that deletes data, restoring a volume, taking an environment or a project off your servers,
+unprotecting an environment, renaming the cluster, switching web traffic, and changing a member's
 role or removing a member. The card lists what it destroys, like **Removes server fra-1**.
 
 1. Read what it destroys.

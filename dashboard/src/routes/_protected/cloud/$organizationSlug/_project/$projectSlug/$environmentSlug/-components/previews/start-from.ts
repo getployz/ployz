@@ -5,11 +5,11 @@ import type { EnvironmentListing } from "@ployz/sdk";
  * secrets pull request code nobody reviewed must never run with. A PR Environment, which the Store refuses, and one being
  * deleted aren't listed.
  */
-export function startFromChoices(environments: readonly EnvironmentListing[], protectedIds: readonly string[]) {
+export function startFromChoices(environments: readonly EnvironmentListing[]) {
   return environments
     .filter((environment) => environment.pull_request === undefined && environment.removal === null)
     .map((environment) => ({
       name: environment.name,
-      never: protectedIds.includes(environment.id) ? "Protected" : environment.name === "production" ? "not allowed" : null,
+      never: environment.protected ? "Protected" : environment.name === "production" ? "not allowed" : null,
     }));
 }

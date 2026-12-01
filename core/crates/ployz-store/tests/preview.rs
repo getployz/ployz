@@ -18,7 +18,8 @@ use ployz_store::{
     EnvironmentId, EnvironmentName, EnvironmentRef, GithubBuildId, GithubRule, NotDeployed,
     OpenPreviewsQuery, OrganizationId, PrPlansQuery, PreviewOutcome, PreviewsQuery, ProjectId,
     ProjectName, PullRequest, PullRequestQuery, RuleQuery, RunEvidence, RunnerId, SealingRecipient,
-    ServiceLineageId, SetPrPlan, ShutDown, Signers, Sweep, SystemEvent, Trusted, Written,
+    ServiceLineageId, SetEnvironmentProtected, SetPrPlan, ShutDown, Signers, Sweep, SystemEvent,
+    Trusted, Written,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -155,22 +156,9 @@ fn cluster() -> ployz_core::SealingPublicKey {
     ployz_core::SealingPublicKey::from_bytes([3; 32])
 }
 
-/// `trusted` with Cloud's word that `production` is Protected, as its rules say: previews
-/// need a Project that has said which Environment is production.
-fn protecting_production(trusted: Trusted) -> Trusted {
-    Trusted {
-        protection: [(
-            EnvironmentId::parse(uuid(2)).unwrap(),
-            ployz_store::Protection::Unasked,
-        )]
-        .into(),
-        ..trusted
-    }
-}
-
 /// Cloud's evidence that the Servers of [`cluster`] trust `signer`.
 fn trusting_key(signer: &Signer) -> Trusted {
-    protecting_production(Trusted {
+    Trusted {
         signers: Some(Signers {
             devices: vec![ployz_core::DeviceKey::from_bytes(
                 *signer.public().as_bytes(),
@@ -181,7 +169,7 @@ fn trusting_key(signer: &Signer) -> Trusted {
             public_key: cluster(),
         }),
         ..Trusted::default()
-    })
+    }
 }
 
 /// Cloud's evidence that the Servers trust [`device`].
@@ -317,10 +305,10 @@ fn facts(number: u64, open: bool, target: &str, updated: &str) -> PullRequest {
 }
 
 fn homes(homes: &[char]) -> Trusted {
-    protecting_production(Trusted {
+    Trusted {
         preview_homes: Some(homes.iter().copied().map(machine).collect()),
         ..backend::members()
-    })
+    }
 }
 
 fn observe(store: &ConfigStore, who: &Actor, event: SystemEvent, trusted: &Trusted) -> Automated {
@@ -416,6 +404,18 @@ fn a_preview_rule_is_kept_only_for_a_parent_that_cannot_be_production() {
         assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
         error.message
     };
+    let unprotect = |environment: &str, protected: bool| {
+        store
+            .write(
+                &who,
+                &SetEnvironmentProtected {
+                    environment: at(environment),
+                    protected,
+                    seen: None,
+                },
+            )
+            .unwrap();
+    };
 
     // Production as the Parent: it is Protected.
     let production = rule(&store, &who, (2, "production"));
@@ -426,25 +426,13 @@ fn a_preview_rule_is_kept_only_for_a_parent_that_cannot_be_production() {
     assert!(message.contains("Protected"), "{message}");
 
     // A Project that never said which Environment is production.
-    let unprotected = Trusted {
-        protection: std::collections::BTreeMap::new(),
-        ..trusting()
-    };
-    let error = store
-        .write_trusted(
-            &who,
-            &SetPrPlan {
-                preview_rule: Some(rule(&store, &who, (3, "staging"))),
-                ..plan("staging")
-            },
-            &unprotected,
-        )
-        .unwrap_err();
-    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
-    assert!(
-        error.message.contains("Protect production first"),
-        "{error:?}"
-    );
+    unprotect("production", false);
+    let message = refused(SetPrPlan {
+        preview_rule: Some(rule(&store, &who, (3, "staging"))),
+        ..plan("staging")
+    });
+    assert!(message.contains("Protect production first"), "{message}");
+    unprotect("production", true);
 
     // A Copy of staging stands alone, so it may be a start-from too.
     store
@@ -573,7 +561,7 @@ fn a_preview_opens_on_the_emptiest_server_and_again_elsewhere_once_its_server_le
     assert!(preview_of(&store, &who, 6).unwrap().homed_on(&machine('b')));
 
     // Cloud couldn't tell which Servers hold previews: nothing moves.
-    let unknown = protecting_production(backend::members());
+    let unknown = backend::members();
     let quiet = observe(&store, &who, SystemEvent::Sweep(Sweep { now: 0 }), &unknown);
     assert!(quiet.closing.is_empty());
 

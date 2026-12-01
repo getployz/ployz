@@ -105,3 +105,8 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
   const { names } = yield* readStore(organizationId, { query: "sealed_names", environment: { project: owned.project, environment: owned.environment } });
   return names;
 });
+
+export const environmentProtected = Effect.fn("ConfigStore.environmentProtected")(function* (organizationId: string, project: string, environmentId: string) {
+  const { environments } = yield* readStore(organizationId, { query: "environments", project });
+  return environments.find(({ id }) => id === environmentId)?.protected === true;
+});

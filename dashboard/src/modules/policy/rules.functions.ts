@@ -2,12 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect, Schema } from "effect";
 import { environmentNamed } from "#/modules/identity/organization-token.server";
 import { KINDS, RULE_ACTIONS } from "#/modules/policy/decide";
-import { listRules, removeRule, setRule } from "#/modules/policy/rules.server";
+import { listAllRules, removeRule, setRule } from "#/modules/policy/rules.server";
 import { callerMiddleware, OrganizationSlugInput, runActor } from "#/server/tanstack";
 
 export const listRulesServerFn = createServerFn({ method: "GET" })
   .middleware([callerMiddleware(OrganizationSlugInput)])
-  .handler(({ context }) => runActor(context, listRules(context.caller.organization.id)));
+  .handler(({ context }) => runActor(context, listAllRules(context.caller.organization.id)));
 
 export const setRuleServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(Schema.Struct({

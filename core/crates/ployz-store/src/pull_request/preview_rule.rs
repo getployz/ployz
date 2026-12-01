@@ -90,7 +90,7 @@ pub(crate) fn view(
         },
     )?;
     let id = &parent.summary.id;
-    if trusted.protects(id) {
+    if scope::protected(tx, id)? {
         return Err(error::invalid(
             "Previews never start from a Protected Environment",
             json!({ "start_from": q.start_from }),

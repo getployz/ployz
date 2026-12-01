@@ -9,7 +9,7 @@ import { gatherRunning } from "#/modules/config-store/running-evidence.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
-import { fenced, guardSource, dropProtection, projectExists, protectAs, type ProtectionGate, storeProtection } from "#/modules/policy/protection.server";
+import { guardProtected } from "#/modules/config-store/protected.server";
 import { resolvePreferredBuilders } from "#/modules/config-store/preferred-builder.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
@@ -122,17 +122,13 @@ export const storeSystem = Effect.fn("ConfigStore.system")(function* (organizati
   const volumes = deploys[event.event]
     ? yield* systemVolumeEvidence(yield* connectionsLoader(organizationId), (query) => store.read(organizationId, query))
     : undefined;
-  const trusted: Pick<ConfigTrusted, "servers" | "domains" | "volumes" | "members" | "preview_homes" | "protection"> = { servers, domains };
+  const trusted: Pick<ConfigTrusted, "servers" | "domains" | "volumes" | "members" | "preview_homes"> = { servers, domains };
   if (volumes !== undefined) trusted.volumes = volumes;
   if (deploys[event.event]) trusted.members = yield* githubMembers(organizationId);
   // A preview's homes come with the members, since moving one opens it again for its pull request.
   const homes = places[event.event] ? yield* gatherPreviewHomes(organizationId, (query) => store.read(organizationId, query)) : undefined;
   if (homes !== undefined) Object.assign(trusted, homes);
-  // A preview never opens from a Protected Environment, nor in a Project without one.
-  return yield* fenced(organizationId, true, Effect.gen(function* () {
-    trusted.protection = yield* storeProtection(organizationId, {});
-    return yield* storeTry(() => store.system(organizationId, event, trusted));
-  }));
+  return yield* storeTry(() => store.system(organizationId, event, trusted));
 });
 
 /**
@@ -216,15 +212,14 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
  * One Store read or write by user `userId` (null: Cloud itself) as `organizationId`: the answer, or the Store's refusal verbatim. It first
  * gathers the trusted evidence the call needs (`gatherTrusted`), and a Deploy meets the Volume copies it takes
  * (`writeAdmitted`) before the Store sees it; `gate` is what a human approved and which Deploys ask, which only a CLI
- * or agent write in an Organization that asks before destructive actions carries, and who calls, from which Cloud
- * tells the Store what each Protected Environment asks of them. Anything else (the Store failing to open, a broken
+ * or agent write in an Organization that asks before destructive actions carries. Anything else (the Store failing to open, a broken
  * binding) is a defect.
  */
 export const callStore = <C extends StoreCall>(
   organizationId: string,
   userId: string | null,
   asked: C,
-  { protector, ...gate }: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> & Pick<ProtectionGate, "protector"> = { approval: "not_required" },
+  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "protector" | "environment" | "from_cli"> = { approval: "not_required" },
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;
   const read: StoreRead = (query) => store.read(organizationId, query);
@@ -233,30 +228,16 @@ export const callStore = <C extends StoreCall>(
     const call: StoreCall = asked.operation === "write"
       ? { operation: "write", command: yield* resolvePreferredBuilders(organizationId, asked.command) }
       : asked;
-    if (call.operation === "write") yield* guardSource(organizationId, gate.permissions, call.command, read);
+    if (call.operation === "write") yield* guardProtected(gate.permissions, call.command, read);
     const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) trusted.user = userId;
-    const protection = storeProtection(organizationId, { ...gate, protector });
-    if (call.operation === "read") {
-      const protecting = yield* protection;
-      return { ok: true, value: yield* storeTry(() => store.read(organizationId, call.query, { ...trusted, protection: protecting })) };
-    }
+    if (call.operation === "read") return { ok: true, value: yield* storeTry(() => store.read(organizationId, call.query, trusted)) };
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);
-    // A new Project's Default Environment starts Protected: its rule commits before the Project can, and goes again only
-    // when the Store surely refused the create and the rule is this call's own. A replay finds the Project and adds none.
-    const command = call.command;
-    const rule = command.command === "create_project" && !(yield* projectExists(command.id))
-      ? yield* protectAs(organizationId, userId, command.default_environment).pipe(Effect.orDie)
-      : null;
-    // The protection sent is read inside the fence with the write, so no protection change lands between them.
-    const written = yield* writeAdmitted(organizationId, call.command, (command) => fenced(organizationId, true, Effect.gen(function* () {
-      const protecting = yield* protection;
-      return yield* storeTry(() => store.write(organizationId, command, { ...trusted, protection: protecting }, principal));
-    }))).pipe(Effect.tapError((error) =>
-      rule?.inserted === true && error._tag === "StoreRefused" && error.refusal.code !== "unavailable" ? dropProtection(organizationId, rule.id) : Effect.void));
+    const written = yield* writeAdmitted(organizationId, call.command, (command) =>
+      storeTry(() => store.write(organizationId, command, trusted, principal)));
     // The write committed: nothing after it may answer as its refusal. What failed is logged; sweeps redo it.
     yield* afterWrite(organizationId, call.command, written).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Cloud's follow-up to a committed Store write failed.", cause)),
@@ -317,10 +298,11 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
 }).pipe(Effect.map((answer): StoreWriteResult => answer), Effect.withSpan("ConfigStore.writeAsMember"));
 
 /**
- * Deleting an Environment or a Project takes its delete permission, the Build Order the
+ * Deleting an Environment or a Project takes its delete permission, protecting one its own, the Build Order the
  * Organization's settings, and naming a region operating Servers, as the Store asks; every other write only staging.
  */
 export const writePermission = (command: ConfigCommand): Permission => {
+  if (command.command === "set_environment_protected") return "environments:protect";
   if (command.command === "set_build_order") return "org:settings";
   if (command.command === "name_region") return "servers:operate";
   if (command.command === "deploy_preview" || command.command === "close_preview") return "changes:deploy";

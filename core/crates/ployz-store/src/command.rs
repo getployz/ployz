@@ -495,6 +495,11 @@ commands! {
         needs ProjectEdit
         agent none "No tool sets the default Environment."
         => crate::teardown::set_default(tx, who, c);
+    /// Protect a Project's own Environment from removal, or unprotect it.
+    SetEnvironmentProtected(crate::SetEnvironmentProtected) -> Protected(crate::ProtectedView)
+        needs EnvironmentsProtect
+        agent [environment_protect]
+        => crate::teardown::set_protected(tx, who, c);
     /// Remove an Environment or a Project: off the Servers, then out of the Store.
     Remove(crate::Remove) -> Removal(crate::Removal)
         needs EnvironmentDelete
@@ -529,7 +534,7 @@ commands! {
     ClosePreview(crate::ClosePreview) -> Automated(crate::Automated)
         needs ChangesDeploy
         agent none "No tool closes previews yet."
-        => crate::pull_request::close_preview(tx, who, c, trusted);
+        => crate::pull_request::close_preview(tx, who, c);
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage
@@ -729,6 +734,8 @@ written! {
     Synced(crate::Synced),
     /// The Default Environment changed: the Project's Environments after it.
     DefaultEnvironment(crate::EnvironmentsView),
+    /// An Environment was protected or unprotected: which, and the Project's Environments after it.
+    Protected(crate::ProtectedView),
     /// Where a removal stands.
     Removal(crate::Removal),
     RemovalCancelled(crate::RemovalCancelled),
@@ -750,6 +757,8 @@ impl Written {
 pub(crate) enum Touched<'a> {
     /// Its config: Working State, Saved State or a Deployment.
     Config(&'a crate::EnvironmentId),
+    /// Whether it is protected, which is no config.
+    Protection(&'a crate::EnvironmentId),
 }
 
 /// A command's answer, naming every Environment the command touched. A token
@@ -762,8 +771,10 @@ pub(crate) trait Answer {
     fn config(&self) -> Option<&crate::EnvironmentId> {
         self.touched()
             .into_iter()
-            .next()
-            .map(|Touched::Config(id)| id)
+            .find_map(|touched| match touched {
+                Touched::Config(id) => Some(id),
+                Touched::Protection(_) => None,
+            })
     }
 }
 
@@ -810,6 +821,7 @@ touched! {
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
+    crate::ProtectedView => |it| [Touched::Protection(&it.environment)];
 }
 
 impl Answer for Batched {

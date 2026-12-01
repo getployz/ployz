@@ -28,7 +28,7 @@ const EFFECTS: ReadonlyArray<{ value: Effect; label: string; says: string }> = [
 const KIND_LABELS = { full: "People signed in", agent: "Agents", ci: "Tokens" } satisfies Record<Kind, string>;
 
 export function PermissionsSettings({ organizationSlug }: { organizationSlug: string }) {
-  const { data: rules } = useSuspenseQuery(organizationRulesQueryOptions(organizationSlug));
+  const { data: { rules, protected: protectedPlaces } } = useSuspenseQuery(organizationRulesQueryOptions(organizationSlug));
   const mayEdit = useYouMay(organizationSlug, "org:settings") === true;
   const timeZone = useTimeZone();
   const [adding, setAdding] = useState(false);
@@ -37,17 +37,26 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
 
   return (
     <SettingsSection id="permissions" title="Permissions">
-      {rules.length > 0 ? (
+      {rules.length > 0 || protectedPlaces.length > 0 ? (
         <SettingsList label="Rules">
+          {protectedPlaces.map((place) => (
+            <SettingsListItem
+              key={`protected\n${place}`}
+              media={<ShieldIcon />}
+              commit="none"
+              label="Protected"
+              hint={[place, "Built in", "Change it in the Environment's settings"].join(" · ")}
+            />
+          ))}
           {rules.map((rule) => (
             <SettingsListItem
               key={rule.id}
               media={<ShieldIcon />}
               commit="change"
-              label={rule.effect === "protect" ? "Protected" : `${EFFECTS.find((effect) => effect.value === rule.effect)?.label ?? rule.effect}: ${rule.action}`}
+              label={`${EFFECTS.find((effect) => effect.value === rule.effect)?.label ?? rule.effect}: ${rule.action}`}
               hint={[
                 rule.place === null ? "Every environment" : rule.place === "removed" ? "A removed environment" : rule.place,
-                ...rule.effect === "protect" ? [] : [rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind]],
+                rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind],
                 `Set by ${rule.setBy ?? "someone who left"} on ${calendarDay(timeZone).format(new Date(rule.setAt))}`,
               ].join(" · ")}
               actions={mayEdit ? (
@@ -59,7 +68,7 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
           ))}
         </SettingsList>
       ) : (
-        <SettingsEmpty title="No rules">Ployz's built-in rules apply. Add one to ask first, refuse or allow a change, or protect an environment in its settings.</SettingsEmpty>
+        <SettingsEmpty title="No rules">Ployz's built-in rules apply. Add one to ask first, refuse or allow a change.</SettingsEmpty>
       )}
       {mayEdit ? (
         <SettingsFoot>

@@ -25,7 +25,6 @@ import { operationRequest } from "#/modules/operations/tables";
 import { serviceAct } from "#/modules/service-act/tables";
 import { operationProposals } from "#/modules/proposals/tables";
 import { isCall } from "#/modules/proposals/proposal";
-import { protectAs } from "#/modules/policy/protection.server";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { session } from "#/modules/identity/tables";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
@@ -1009,7 +1008,7 @@ describe("callCloud", () => {
   // Catches a member stopping a Service in a protected Environment on their own, now that a person's CLI stop runs at once.
   it.live("a member's stop in a protected Environment becomes a proposal, from the CLI or an agent, whatever yes it carries", () =>
     Effect.gen(function* () {
-      const { services, drizzle, caller } = yield* deployedWeb;
+      const { services, drizzle, caller, store } = yield* deployedWeb;
       const cli: Caller = { ...caller, role: "member", via: "cli" };
       const stop = (attempt: string): Act => ({
         attempt: attempt.repeat(32),
@@ -1017,7 +1016,7 @@ describe("callCloud", () => {
         action: { action: "service", environment: ENVIRONMENT, service: "web", only: null, verb: "stop" },
       });
 
-      yield* protectAs(ORGANIZATION, null, ENVIRONMENT).pipe(Effect.provide(services));
+      yield* Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: { project: null, environment: null }, protected: true }));
 
       for (const [asker, attempt, approved] of [
         [cli, "2", "d".repeat(64)], [cli, "3", null], [{ ...cli, via: "agent" }, "4", null], [{ ...cli, via: "agent" }, "5", "d".repeat(64)],

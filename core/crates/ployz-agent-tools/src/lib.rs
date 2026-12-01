@@ -111,6 +111,7 @@ tools! {
     deployment::DeploymentStart,
     deployment::DeploymentCancel,
     environment::EnvironmentCreate,
+    environment::EnvironmentProtect,
     environment::EnvironmentRegion,
     environment::EnvironmentSetup,
     github::GithubLs,

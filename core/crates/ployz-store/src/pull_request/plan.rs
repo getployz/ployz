@@ -34,7 +34,7 @@ pub(crate) fn set_plan(
     }
     if let Some(rule) = &set.preview_rule {
         super::preview::signed(rule, trusted)?;
-        super::preview::fit(tx, who, (&project.id, &plan, *repository_id), rule, trusted)?;
+        super::preview::fit(tx, who, (&project.id, &plan, *repository_id), rule)?;
         let cap = plan
             .preview
             .as_ref()

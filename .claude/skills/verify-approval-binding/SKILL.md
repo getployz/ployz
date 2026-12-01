@@ -36,7 +36,7 @@ Green is 24 passing tests, in three groups:
 | #4558 | `installed_trusts_arrival` | Machine, installed route |
 | #4567 | `engine_skips_globals` (drains beside a user Global, as `main` did) | Drain |
 | #4567, round 4 | `engine_global_scoped`, `cloud_reads_unanswered`, `volume_moves_global` | Drain |
-| guard, Cloud's | `member_yes_answers_protected` (`handleConfigRequest` forwards a member's own CLI yes into a Protected ask; the Store, which reads protection only from Cloud's `Trusted::protection`, takes it) | Save |
+| guard | `member_yes_answers_protected` | Save |
 | guard | `engine_reads_unlisted_empty` | Drain |
 | guard | `move_skips_holder` (the holder check at admission and each Move step) | Drain |
 
@@ -126,15 +126,15 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 
 Reread these when a diff touches them:
 
-- `core/crates/ployz-store/src/trusted.rs`: `Approval`, `Approval::carried`, `Protection`, `Trusted::protection`.
-- `core/crates/ployz-store/src/review/approval.rs`: `bound`, `Gate::new`, `Gate::retrying`, `asks_retry`, `ask`, `approve`'s shortcut, `approve_shut_down`, `approve_cancel`, `approve_retry`'s two shortcuts, `move_asks`, `approve_move`.
+- `core/crates/ployz-store/src/trusted.rs`: `Approval`, `Approval::carried`.
+- `core/crates/ployz-store/src/review/approval.rs`: `bound`, `Gate::new`, `Gate::retrying`, `asks_cli_member`, `asks_retry`, `ask`, `approve`'s shortcut, `approve_shut_down`, `approve_cancel`, `approve_retry`'s two shortcuts, `move_asks`, `approve_move`.
 - `core/crates/ployz-store/src/review/publish.rs`: `publish`'s nothing-staged return.
 - `core/crates/ployz-store/src/removal/mod.rs`: `remove`'s call to `gate`, `gate`, `cancel`, `guard`.
 - `core/crates/ployz-store/src/removal/due.rs`: `shut_down`, `ask_taking_off`.
 - `core/crates/ployz-store/src/deployment/admit.rs`: `admit`'s `Admit::Retry` arm, `retry_review`.
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `forgettable`, `cancel`.
 - `core/crates/ployz-store/src/deployment/history.rs`: `head`'s token.
-- `dashboard/src/routes/api/config/-config.handler.ts`: `handleConfigRequest`'s agent refusal, the protection it sends, the approval it never takes from a CLI request, and its one Store call.
+- `dashboard/src/routes/api/config/-config.handler.ts`: `handleConfigRequest`'s agent refusal and its one Store call.
 - `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.
 - `dashboard/src/modules/operations/operations.server.ts`: `drainServer`.
 - `dashboard/src/modules/machines/server-drain.server.ts`: `stillCovered`, `executeDrainOnce`, `requestServerDrain`, `previewServerDrain`.

@@ -219,8 +219,8 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
             call("environment_show", json!({ "project": "shop" })),
         ),
         (
-            FollowUp::ShowPermissions { place: staging() },
-            json!("ployz permissions --env staging --project shop"),
+            FollowUp::UnprotectEnvironment { place: staging() },
+            json!({ "tool": "environment_protect", "input": { "project": "shop", "environment": "staging", "protected": false } }),
             fix(DashboardPage::Environments),
         ),
         (

@@ -60,7 +60,7 @@ pub use preview::{
     observe_preview_homes, observe_signers,
 };
 pub use running::Running;
-pub use store_call::{store_call, store_call_to_end};
+pub use store_call::store_call;
 pub(crate) use store_runner::RunLease;
 pub use store_runner::{Sources, run_deployment, run_deployment_expecting};
 pub use trash::TrashRestores;

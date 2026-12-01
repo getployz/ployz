@@ -18,8 +18,8 @@ import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, type Lands, landsIn } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
-import { environmentIdOf } from "#/modules/config-store/store-lookup.server";
-import { isProtected as protectedNow, protectorOnly } from "#/modules/policy/protection.server";
+import { environmentIdOf, environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { protectorOnly } from "#/modules/config-store/protected.server";
 import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun, type VolumeRunPlan } from "#/modules/volume-run/volume-run.rows.server";
@@ -208,7 +208,7 @@ const guardedVolume = Effect.fn("Operations.guardedVolume")(function* (
 ) {
   if (guard === null) return asked;
   if (protectorOnly(caller, volume.environmentId) === null) return asked;
-  if (!(yield* protectedNow(caller.organization.id, volume.environmentId))) return asked;
+  if (!(yield* environmentProtected(caller.organization.id, environment.project, volume.environmentId))) return asked;
   return { ...guard, protected: environment.name } satisfies OperationAsked;
 });
 
@@ -285,7 +285,7 @@ const proposes = Effect.fn("Operations.proposes")(function* (
   if (input.verb === "start" || input.proposal !== undefined) return false;
   const lands = { environment: input.environmentId };
   const isProtected = decide(caller, "environments:protect", { lands }).effect === "deny"
-    && (yield* protectedNow(caller.organization.id, input.environmentId));
+    && (yield* environmentProtected(caller.organization.id, input.project, input.environmentId));
   const approver = caller.via === "agent" && !isProtected && (yield* hasApprover(caller.organization.id));
   return decide(caller, `service.${input.verb}`, { lands, protected: isProtected, guarded: true, approver, destroys: true }).effect === "ask";
 });

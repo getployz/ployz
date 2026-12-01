@@ -32,6 +32,7 @@ const destroys = {
   revokes_invite: { verb: "Revokes", noun: "invite for", after: "" },
   stops_service: { verb: "Stops", noun: "service", after: " until started again" },
   restarts_service: { verb: "Restarts", noun: "service", after: "" },
+  unprotects_environment: { verb: "Unprotects", noun: "environment", after: "" },
   removes_organization: { verb: "Removes", noun: "organization", after: ". Not recoverable." },
   restores_volume: { verb: "Restores", noun: "volume", after: "" },
 } satisfies Record<DestructiveKind, { verb: string; noun: string; after: string }>;

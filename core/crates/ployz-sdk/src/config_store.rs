@@ -1,7 +1,6 @@
 //! The Config Store for Cloud: `read` and `write` as Promises. Every Store call,
 //! the runner's and GitHub's included, goes through `ployz::sdk::store_call`: on a
-//! worker thread, bounded, ending `unavailable` when it waits or runs too long; a write and
-//! a system event wait for their outcome instead, since Cloud fences them.
+//! worker thread, bounded, ending `unavailable` when it waits or runs too long.
 //! The Store's in-process-only operations are never bound here without their own caller checks: Cloud's worker
 //! runs a Deployment in one call, so its secrets and evidence never reach JavaScript.
 
@@ -186,7 +185,7 @@ impl ConfigStore {
         )]
         let command = ployz_store::Command::sent(whole_numbers(command)).map_err(rpc_to_napi)?;
         let trusted = evidence(trusted)?;
-        self.run_to_end(move |store| store.commit(&who, &command, &trusted))
+        self.run(move |store| store.commit(&who, &command, &trusted))
             .await
     }
 
@@ -480,7 +479,7 @@ impl ConfigStore {
         let who = actor(organization, None)?;
         let event: ployz_store::SystemEvent = decode(event, "Expected a system event")?;
         let trusted = evidence(trusted)?;
-        self.run_to_end(move |store| store.system(&who.organization, &event, &trusted))
+        self.run(move |store| store.system(&who.organization, &event, &trusted))
             .await
     }
 
@@ -1011,17 +1010,6 @@ impl ConfigStore {
         + 'static,
     ) -> Result<serde_json::Value> {
         to_json(ployz::sdk::store_call(&self.store, work).await)
-    }
-
-    /// Like `run`, answering only once the work committed or rolled back: Cloud holds its protection fence across
-    /// a write until then.
-    async fn run_to_end<T: serde::Serialize + Send + 'static>(
-        &self,
-        work: impl FnOnce(&ployz_store::ConfigStore) -> std::result::Result<T, RpcError>
-        + Send
-        + 'static,
-    ) -> Result<serde_json::Value> {
-        to_json(ployz::sdk::store_call_to_end(&self.store, work).await)
     }
 }
 

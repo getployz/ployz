@@ -388,7 +388,6 @@ fn a_member_cancelling_a_hold_in_protected_production_asks_an_admin() {
                 .filter(|held| *held != ployz_store::Permission::EnvironmentsProtect)
                 .collect(),
         ),
-        protection: [(hold.environment_id.clone(), ployz_store::Protection::Asks)].into(),
         ..Trusted::default()
     };
     let refused = store

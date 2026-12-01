@@ -6,10 +6,9 @@ import { refusal, type StoreRefusal } from "#/lib/refusal";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { commandEnvironment } from "#/modules/config-store/store.contract";
 import type { Caller } from "#/modules/identity/actor";
-import { placesOf } from "#/modules/config-store/environment-places.server";
+import { placesOf, protectedPlaces } from "#/modules/config-store/environment-places.server";
 import { user } from "#/modules/identity/tables";
 import { ASKABLE, decide, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
-import { fenced, mayProtect, protections } from "#/modules/policy/protection.server";
 import { organizationPolicy } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden, Validation } from "#/server/public-error";
@@ -46,11 +45,8 @@ const NO_REF = { project: null, environment: null };
  */
 const landing = Effect.fn("Policy.landing")(function* (organizationId: string, command: ConfigCommand) {
   const store = yield* cloudStore;
-  const protecting = yield* protections(organizationId);
   const listed = (project: string, only?: string) => storeTry(() => store.read(organizationId, { query: "environments", project })).pipe(
-    Effect.map((found) => found.environments.flatMap((environment) => only === undefined || environment.id === only
-      ? [{ id: environment.id, protected: protecting.has(environment.id) }]
-      : [])),
+    Effect.map((found) => found.environments.filter((environment) => only === undefined || environment.id === only)),
   );
   const at = (environment: EnvironmentRef) => storeTry(() => store.read(organizationId, { query: "namespace", environment })).pipe(
     Effect.flatMap((found) => listed(found.environment.project, found.environment.id)),
@@ -105,14 +101,17 @@ export const ruleRefusal = (decision: Decision | null): StoreRefusal | null =>
 
 /**
  * A rule as `ployz permissions` and Settings show it: where it holds as PROJECT/ENV (null for every Environment, and
- * `removed` once its Environment is gone), who set it, and when. A `protect` rule names one Environment and no action.
+ * `removed` once its Environment is gone), who set it, and when.
  */
-export type ListedRule = (OrganizationRule | ProtectRule) & { readonly place: string | null; readonly setBy: string | null; readonly setAt: string };
+export type ListedRule = OrganizationRule & { readonly place: string | null; readonly setBy: string | null; readonly setAt: string };
 
-/** A rule that makes its Environment a Protected Environment. */
-export type ProtectRule = { readonly id: string; readonly effect: "protect"; readonly action: null; readonly environment: string; readonly kind: null };
-
-const isProtect = Schema.is(Schema.Struct({ id: Schema.String, effect: Schema.Literal("protect"), action: Schema.Null, environment: Schema.String, kind: Schema.Null }));
+/**
+ * The Organization's rules as Settings and `ployz permissions` show them: those an owner or admin set, and the built-in
+ * Protected rule's places, one per Protected Environment.
+ */
+export const listAllRules = Effect.fn("Policy.listAll")(function* (organizationId: string) {
+  return { rules: yield* listRules(organizationId), protected: yield* protectedPlaces(organizationId) };
+});
 
 export const listRules = Effect.fn("Policy.list")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -126,7 +125,7 @@ export const listRules = Effect.fn("Policy.list")(function* (organizationId: str
     .where(eq(organizationPolicy.organizationId, organizationId))
     .orderBy(asc(organizationPolicy.action), asc(organizationPolicy.createdAt));
   const places = yield* placesOf(organizationId, rows.flatMap((row) => row.environment === null ? [] : [row.environment]));
-  return rows.flatMap((row): ListedRule[] => isStored(row) || isProtect(row) ? [{
+  return rows.flatMap((row): ListedRule[] => isStored(row) ? [{
     ...row,
     place: row.environment === null ? null : places.get(row.environment) ?? "removed",
     setAt: row.setAt.toISOString(),
@@ -169,23 +168,12 @@ export const setRule = Effect.fn("Policy.set")(function* (caller: Caller, rule: 
   return { id: row?.id ?? (yield* Effect.die("an upsert returned no row")) };
 });
 
-/** Remove rule `id`; false when the Organization has no such rule. Lifting a protection takes someone who may protect. */
+/** Remove rule `id`; false when the Organization has no such rule. */
 export const removeRule = Effect.fn("Policy.remove")(function* (caller: Caller, id: string) {
+  yield* mayChangeRules(caller);
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ effect: organizationPolicy.effect, environment: organizationPolicy.environmentId })
-    .from(organizationPolicy)
-    .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)));
-  if (row === undefined) return false;
-  const protecting = row.effect === "protect" ? row.environment : null;
-  if (protecting !== null) yield* mayProtect(caller, protecting);
-  else yield* mayChangeRules(caller);
-  const remove = Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const removed = yield* drizzle.delete(organizationPolicy)
-      .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)))
-      .returning({ id: organizationPolicy.id });
-    return removed.length > 0;
-  });
-  // Lifting a protection waits for the Store writes that read it, as unprotect does.
-  return yield* protecting !== null ? fenced(caller.organization.id, false, remove) : remove;
+  const removed = yield* drizzle.delete(organizationPolicy)
+    .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)))
+    .returning({ id: organizationPolicy.id });
+  return removed.length > 0;
 });

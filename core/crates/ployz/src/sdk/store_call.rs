@@ -29,31 +29,13 @@ pub async fn store_call<T: Send + 'static>(
     work: impl FnOnce(&ConfigStore) -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
     let store = Arc::clone(store);
-    bounded(&PERMITS, QUEUE_TIMEOUT, Some(RUN_TIMEOUT), move || {
-        work(&store)
-    })
-    .await
-}
-
-/// Run `work` on `store` like [`store_call`], but wait for it to end however long it
-/// takes, so the caller learns the outcome: what Cloud holds while the call runs is
-/// held until the work committed or rolled back. The database's own statement and
-/// lock timeouts still end the work.
-///
-/// # Errors
-/// Returns `work`'s error, or `unavailable` when the Store is too busy.
-pub async fn store_call_to_end<T: Send + 'static>(
-    store: &Arc<ConfigStore>,
-    work: impl FnOnce(&ConfigStore) -> Result<T, RpcError> + Send + 'static,
-) -> Result<T, RpcError> {
-    let store = Arc::clone(store);
-    bounded(&PERMITS, QUEUE_TIMEOUT, None, move || work(&store)).await
+    bounded(&PERMITS, QUEUE_TIMEOUT, RUN_TIMEOUT, move || work(&store)).await
 }
 
 async fn bounded<T: Send + 'static>(
     permits: &'static Semaphore,
     queue: Duration,
-    run: Option<Duration>,
+    run: Duration,
     work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
     let permit = tokio::time::timeout(queue, permits.acquire())
@@ -66,13 +48,12 @@ async fn bounded<T: Send + 'static>(
         let _permit = permit;
         work()
     });
-    let ended = match run {
-        Some(run) => tokio::time::timeout(run, work).await.map_err(|_| {
+    tokio::time::timeout(run, work)
+        .await
+        .map_err(|_| {
             RpcError::unavailable("The Config Store did not answer in time; the outcome is unknown")
-        })?,
-        None => work.await,
-    };
-    ended.map_err(|_| RpcError::unavailable("The Config Store call stopped unexpectedly"))?
+        })?
+        .map_err(|_| RpcError::unavailable("The Config Store call stopped unexpectedly"))?
 }
 
 #[cfg(test)]
@@ -84,14 +65,9 @@ mod tests {
     async fn a_call_waiting_past_its_turn_is_busy() {
         static ONE: Semaphore = Semaphore::const_new(1);
         let _held = ONE.acquire().await.unwrap();
-        let error = bounded(
-            &ONE,
-            Duration::from_millis(10),
-            Some(RUN_TIMEOUT),
-            || Ok(()),
-        )
-        .await
-        .unwrap_err();
+        let error = bounded(&ONE, Duration::from_millis(10), RUN_TIMEOUT, || Ok(()))
+            .await
+            .unwrap_err();
         assert_eq!(error.code, RpcErrorCode::Unavailable);
         assert!(error.message.contains("busy"), "{}", error.message);
     }
@@ -101,16 +77,11 @@ mod tests {
         static ONE: Semaphore = Semaphore::const_new(1);
         let (release, released) = std::sync::mpsc::channel::<()>();
         let (done, finished) = std::sync::mpsc::channel();
-        let error = bounded(
-            &ONE,
-            QUEUE_TIMEOUT,
-            Some(Duration::from_millis(10)),
-            move || {
-                released.recv().unwrap();
-                done.send(()).unwrap();
-                Ok(())
-            },
-        )
+        let error = bounded(&ONE, QUEUE_TIMEOUT, Duration::from_millis(10), move || {
+            released.recv().unwrap();
+            done.send(()).unwrap();
+            Ok(())
+        })
         .await
         .unwrap_err();
         assert!(error.message.contains("in time"), "{}", error.message);

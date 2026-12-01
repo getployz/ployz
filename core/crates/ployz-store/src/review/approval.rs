@@ -16,7 +16,7 @@ use crate::id::{ApprovalDigest, DeploymentId, EnvironmentId, Hostname, VolumeNam
 use crate::review::{ApprovalRequired, ApprovalSubject, DiffView, Head, Review, Shipping};
 use crate::scope::{Environment, EnvironmentSummary};
 use crate::storage::Tx;
-use crate::{Actor, Approval, Asks, Permission, Protection, RunningObservation, Trusted};
+use crate::{Actor, Approval, Asks, Permission, RunningObservation, Trusted};
 
 /// One thing a publication destroys, by the node it changes and the row.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, TS)]
@@ -73,6 +73,8 @@ pub enum DestructiveKind {
     StopsService,
     /// A running Service's containers restart, dropping requests in flight.
     RestartsService,
+    /// A Protected Environment can be removed, and anyone who can stage can change its source.
+    UnprotectsEnvironment,
     /// An Organization is deleted, with its tokens, settings and Servers' pairing.
     RemovesOrganization,
     /// A Volume goes back to a snapshot, and the writes after it are lost.
@@ -94,6 +96,7 @@ impl DestructiveKind {
             Self::RevokesInvite => "revokes invite",
             Self::StopsService => "stops service",
             Self::RestartsService => "restarts service",
+            Self::UnprotectsEnvironment => "unprotects environment",
             Self::RemovesOrganization => "removes organization",
             Self::RestoresVolume => "restores volume",
         }
@@ -117,6 +120,7 @@ impl DestructiveEffect {
             DestructiveKind::RevokesInvite => format!("revoke the invite for {name}"),
             DestructiveKind::StopsService => format!("stop Service {name}"),
             DestructiveKind::RestartsService => format!("restart Service {name}"),
+            DestructiveKind::UnprotectsEnvironment => format!("unprotect Environment {name}"),
             DestructiveKind::RemovesOrganization => format!("remove Organization {name}"),
             DestructiveKind::RestoresVolume => format!("restore Volume {name}"),
         }
@@ -374,23 +378,23 @@ impl ApprovalDigest {
     }
 }
 
-/// What a write into one Environment must clear. Cloud says who asks; where its
-/// Organization's rules say the Environment's protection asks this caller
-/// ([`Trusted::protection`]), every write that ships asks a protector, and Cloud's word
-/// that nothing is required does not exempt it. Cloud's own writes name no protection,
-/// so they never ask here.
+/// What a write into one Environment must clear. Cloud says who asks; in a Protected
+/// Environment a caller without `environments:protect`, nor a token of someone who
+/// can protect, asks for every write that ships, and Cloud's word that nothing is
+/// required does not exempt it. Cloud's own
+/// writes name no caller, so they never ask here.
 ///
-/// A protector's token is [`Fence::Exempt`] rather than unasked everywhere: its grant
-/// still decides what it may destroy, and a retry, which may replay what someone else
-/// destroyed, still asks unless it destroys nothing.
+/// A protector's token is [`Protection::Exempt`] rather than unasked everywhere: its
+/// grant still decides what it may destroy, and a retry, which may replay what someone
+/// else destroyed, still asks unless it destroys nothing.
 pub(crate) struct Gate<'a> {
     trusted: &'a Trusted,
-    fence: Fence,
+    protection: Protection,
 }
 
 /// What an Environment's protection asks of one caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Fence {
+enum Protection {
     /// It asks nothing: the Environment isn't Protected, or the caller may protect it.
     Unasked,
     /// Every write that ships asks an admin.
@@ -402,37 +406,57 @@ enum Fence {
     AsksUnlessHarmless,
 }
 
-impl Fence {
+impl Protection {
     const fn asks(self) -> bool {
         matches!(self, Self::Asks | Self::AsksUnlessHarmless)
     }
 }
 
 impl<'a> Gate<'a> {
-    /// The gate into `environment`, protected as Cloud says in `trusted`.
-    pub(crate) fn new(trusted: &'a Trusted, environment: &EnvironmentId) -> Self {
-        let fence = match trusted.protection.get(environment) {
-            None | Some(Protection::Unasked) => Fence::Unasked,
-            Some(Protection::Asks) => Fence::Asks,
-            Some(Protection::Exempt) => Fence::Exempt,
+    pub(crate) fn new(
+        tx: &mut dyn Tx,
+        environment: &EnvironmentId,
+        trusted: &'a Trusted,
+    ) -> Result<Self, RpcError> {
+        let asks = trusted
+            .permissions
+            .as_ref()
+            .is_some_and(|held| !held.contains(&Permission::EnvironmentsProtect))
+            && crate::scope::protected(tx, environment)?;
+        // An agent asks on every deploy anyway; its ask stays Protected, so only an
+        // admin answers it.
+        let protector = trusted.protector && trusted.asks != Asks::EveryDeploy;
+        let protection = match (asks, protector) {
+            (false, _) => Protection::Unasked,
+            (true, false) => Protection::Asks,
+            (true, true) => Protection::Exempt,
         };
-        Self { trusted, fence }
+        Ok(Self {
+            trusted,
+            protection,
+        })
     }
 
-    /// Whether the Environment's protection asks this caller's write of a protector.
-    pub(crate) const fn asks_protector(&self) -> bool {
-        self.fence.asks()
+    /// Whether the Environment's protection asks this caller.
+    pub(crate) const fn protected(&self) -> bool {
+        self.protection.asks()
     }
 
     /// The gate a Deploy's retry passes: a protector's token asks there too, unless
     /// its retry destroys nothing.
     pub(crate) const fn retrying(self) -> Self {
-        let fence = match self.fence {
-            Fence::Unasked => Fence::Unasked,
-            Fence::Exempt => Fence::AsksUnlessHarmless,
-            Fence::Asks | Fence::AsksUnlessHarmless => Fence::Asks,
+        let protection = match self.protection {
+            Protection::Unasked => Protection::Unasked,
+            Protection::Exempt => Protection::AsksUnlessHarmless,
+            Protection::Asks | Protection::AsksUnlessHarmless => Protection::Asks,
         };
-        Self { fence, ..self }
+        Self { protection, ..self }
+    }
+
+    /// Whether this is a member's CLI write that a Protected Environment asks of an
+    /// owner or admin.
+    fn asks_cli_member(&self) -> bool {
+        self.protection == Protection::Asks && self.trusted.from_cli
     }
 
     /// Whether the caller carried a person's yes: then no shortcut lets the write
@@ -443,7 +467,7 @@ impl<'a> Gate<'a> {
 
     /// Whether a retry asks a human at all.
     pub(crate) fn asks_retry(&self) -> bool {
-        self.asks_protector()
+        self.protected()
             || (self.trusted.asks == Asks::EveryDeploy
                 && self.trusted.approval != Approval::NotRequired)
     }
@@ -466,15 +490,19 @@ impl<'a> Gate<'a> {
         message: String,
         (effects, diff): (&BTreeSet<DestructiveEffect>, &'d DiffView),
     ) -> Result<(), Asking<'d>> {
-        if self.asks_protector()
+        if self.protected()
             && let Some(bound) = bound.as_object_mut()
         {
             bound.insert("protected".to_owned(), json!(true));
         }
         let digest = ApprovalDigest::bind(&diff.version, &bound);
         match &self.trusted.approval {
-            Approval::NotRequired if !self.asks_protector() => Ok(()),
-            Approval::Approved(approved) if *approved == digest => Ok(()),
+            Approval::NotRequired if !self.protected() => Ok(()),
+            // A member's own yes over the CLI never answers what a Protected
+            // Environment asks of an owner or admin; only the proposal decision does.
+            Approval::Approved(approved) if *approved == digest && !self.asks_cli_member() => {
+                Ok(())
+            }
             Approval::NotRequired | Approval::Required | Approval::Approved(_) => Err(Asking {
                 message,
                 required: Box::new(ApprovalRequired {
@@ -483,7 +511,7 @@ impl<'a> Gate<'a> {
                     effects: effects.iter().cloned().collect(),
                     subject: ApprovalSubject::Diff(diff),
                     organization: None,
-                    protected: self.asks_protector().then_some(json!(true)),
+                    protected: self.protected().then_some(json!(true)),
                     prunes: false,
                     dropped: Vec::new(),
                     redeploy: None,
@@ -493,7 +521,7 @@ impl<'a> Gate<'a> {
     }
 
     fn message(&self, diff: &DiffView, what: &str, otherwise: impl FnOnce() -> String) -> String {
-        if self.asks_protector() {
+        if self.protected() {
             let name = &diff.environment.name;
             format!("{name} is Protected; an admin must approve this {what}.")
         } else {
@@ -520,9 +548,11 @@ fn refuse_destroying(
         .map(DestructiveEffect::describe)
         .collect::<Vec<_>>()
         .join(", ");
-    let who = match gate.fence {
-        Fence::Unasked => "a member, owner or admin",
-        Fence::Asks | Fence::Exempt | Fence::AsksUnlessHarmless => "an owner or admin",
+    let who = match gate.protection {
+        Protection::Unasked => "a member, owner or admin",
+        Protection::Asks | Protection::Exempt | Protection::AsksUnlessHarmless => {
+            "an owner or admin"
+        }
     };
     Err(error::forbidden(
         format!("Needs {destroy}: {what} would {destroys}. Have {who} {then}."),
@@ -556,8 +586,8 @@ pub(crate) fn approve(
         .as_ref()
         .is_some_and(|saved| saved.intent == *target);
     let asks = match shipping {
-        Shipping::Publish if gate.asks_protector() && !resaves => Asks::EveryDeploy,
-        Shipping::Deploy { .. } if gate.asks_protector() => Asks::EveryDeploy,
+        Shipping::Publish if gate.protected() && !resaves => Asks::EveryDeploy,
+        Shipping::Deploy { .. } if gate.protected() => Asks::EveryDeploy,
         Shipping::Publish => Asks::Destroys,
         Shipping::Deploy { .. } => gate.trusted.asks,
     };
@@ -565,7 +595,7 @@ pub(crate) fn approve(
         Shipping::Publish => ("this publish", "publish it"),
         Shipping::Deploy { .. } => ("this deploy", "deploy it"),
     };
-    if gate.fence == Fence::Exempt {
+    if gate.protection == Protection::Exempt {
         refuse_destroying(gate, effects, what, then)?;
     }
     // A prune's removals, named or not, are new to every Deploy, even one that resaves.
@@ -867,8 +897,8 @@ pub(crate) fn approve_cancel(
     deployment: &crate::DeploymentSummary,
     trusted: &Trusted,
 ) -> Result<(), RpcError> {
-    let gate = Gate::new(trusted, &deployment.environment_id);
-    if !gate.asks_protector() && !gate.carried() {
+    let gate = Gate::new(tx, &deployment.environment_id, trusted)?;
+    if !gate.protected() && !gate.carried() {
         return Ok(());
     }
     let environment = crate::scope::load_by_id(tx, &deployment.environment_id)?;
@@ -942,7 +972,7 @@ pub(crate) fn approve_retry(
     }
     // A protector's retry that destroys nothing, nor replays anything its source's
     // review accepted destroying, passes as its plain Deploy does.
-    if gate.fence == Fence::AsksUnlessHarmless
+    if gate.protection == Protection::AsksUnlessHarmless
         && effects.is_empty()
         && !pruning.unseen()
         && rollback.rolls_back.is_empty()
@@ -1042,8 +1072,8 @@ pub(crate) fn move_asks<'a>(
     into: &Environment,
     trusted: &'a Trusted,
 ) -> Result<Option<MoveAsks<'a>>, RpcError> {
-    let gate = Gate::new(trusted, &into.summary.id);
-    if !gate.asks_protector() && !gate.carried() {
+    let gate = Gate::new(tx, &into.summary.id, trusted)?;
+    if !gate.protected() && !gate.carried() {
         return Ok(None);
     }
     trusted.writes(&into.summary.id)?;

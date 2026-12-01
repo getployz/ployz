@@ -13,13 +13,13 @@ use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Writes, from_store};
 use super::service::source;
-use super::step::{Ask, CloudQuery, DashboardPage};
+use super::step::{Ask, CloudQuery, DashboardPage, Gate};
 use ployz_core::Region;
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
-    DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ServicesQuery, SettingPath,
-    SourceKind, VolumesQuery,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ServicesQuery,
+    SetEnvironmentProtected, SettingPath, SourceKind, VolumesQuery,
 };
 
 tool_input! {
@@ -203,6 +203,45 @@ impl Tool for EnvironmentCreate {
                     "environment": created.environment.name,
                 }),
             ),
+        }))
+    }
+}
+
+tool_input! {
+    pub(crate) struct EnvironmentProtect {
+        /// `true` to block removing this Environment, `false` to allow it again.
+        protected: bool,
+        @place(named),
+    }
+}
+
+impl Tool for EnvironmentProtect {
+    const NAME: &'static str = "environment_protect";
+    const TITLE: &'static str = "Protect or unprotect an Environment";
+    const DESCRIPTION: &'static str = "Protect an Environment so it can't be removed, or unprotect it. Takes effect right away. Unprotecting asks a human to approve, and PR Environments can't be Protected.";
+    /// Cloud asks a human before an agent unprotects one.
+    const GATE: Gate = Gate::Cloud;
+    const EFFECT: Effect = Effect::Change { idempotent: true };
+
+    fn example() -> Value {
+        json!({ "environment": "production", "protected": true })
+    }
+
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let scope = cx.scope(&self);
+        let written = cx.write(&SetEnvironmentProtected {
+            environment: scope,
+            protected: self.protected,
+            seen: None,
+        })?;
+        let listing = written
+            .view
+            .environments
+            .iter()
+            .find(|listing| listing.id == written.environment);
+        Ok(json!({
+            "at": listing.map(|listing| format!("{}/{}", written.view.project.name, listing.name)),
+            "protected": listing.is_some_and(|listing| listing.protected),
         }))
     }
 }

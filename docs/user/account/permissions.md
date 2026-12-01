@@ -69,7 +69,9 @@ ployz permissions rm <rule ID>
 ```
 
 Or use **Organization → Settings → Permissions** in the dashboard. `ployz permissions` lists every
-rule with who set it and when, and each answer names the rule behind it.
+rule with who set it and when, and each answer names the rule behind it. Both also list every
+Protected environment as a built-in Protected rule. You turn that one on and off in the
+environment's settings or with `ployz env protect`, not here.
 
 - **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
   beats allowing.
@@ -77,8 +79,6 @@ rule with who set it and when, and each answer names the rule behind it.
   In the dashboard, your own click answers it.
 - **allow** lets an agent's change go ahead without asking you first. It never lifts what a
   Protected environment asks, a refusal, or what your role or a token's grant leaves out.
-- **protect** makes one environment [Protected](#protect-production):
-  `ployz permissions protect --env production`. It takes no change or kind of login.
 
 An agent or a token can't change these rules, and none of them can loosen what asks before keys,
 members or the rules themselves change.
@@ -117,8 +117,7 @@ with `ployz mcp login` gets its own token, and that token can't approve anything
 
 A Protected environment keeps its riskiest changes for owners and admins. Only they can connect a
 repository, change the deploy branch, turn protection off, or make a Deploy token for it. A new
-project's default environment starts Protected. Protection is an organization rule:
-`ployz permissions protect --env production` adds it, and `ployz permissions rm ID` removes it. See
+project's default environment starts Protected. See
 [Protect an environment](../environments/environments.md#protect-an-environment).
 
 A member can still deploy, stop and restart there. Each waits for an owner or admin who didn't ask.
@@ -130,7 +129,7 @@ decide who can merge. See [Protected environments](../deploy/github.md#protected
 ## Say yes to what removes something
 
 A change that would delete a service, volume or domain, remove a server or the organization, take
-or take a project or environment off your servers shows what it removes first.
+a project or environment off your servers, or turn protection off shows what it removes first.
 
 - In a terminal, `ployz` asks yes or no. In a script or with `--json`, it changes nothing and
   names the command to run again with `--yes`.

@@ -2,7 +2,7 @@
 //! never caller testimony: `read` and `write` over HTTPS carry none, only what Cloud found.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ployz_core::{
     DockerVolumeId, DockerVolumeName, MachineId, MachineName, QualifiedService, Region, RpcError,
@@ -71,14 +71,13 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub permissions: Option<BTreeSet<Permission>>,
-    /// Every Protected Environment of the Organization, by ID, as Cloud read its
-    /// Organization's rules: Cloud's evidence, never the caller's testimony. A key's
-    /// presence is what makes an Environment Protected; its value is what that
-    /// protection asks of this caller. Cloud sends it with every call, system events
-    /// included; the Store keeps no protection of its own.
+    /// Whether the caller's Member role can protect Environments, though its token's grant may
+    /// leave `environments:protect` out: an owner's or admin's Deploy token. A write that
+    /// ships into a Protected Environment doesn't ask another protector for it. Every fence
+    /// that keys on the permission still reads [`Self::permissions`].
     #[serde(default)]
-    #[ts(as = "Option<BTreeMap<EnvironmentId, Protection>>", optional)]
-    pub protection: BTreeMap<EnvironmentId, Protection>,
+    #[ts(as = "Option<bool>", optional)]
+    pub protector: bool,
     /// The one Environment the caller's token may write, by ID: a write to any other,
     /// in this Project or another, is refused. None when its grant names none, so it may
     /// write any it has permission to.
@@ -194,21 +193,20 @@ pub enum Asks {
     EveryDeploy,
 }
 
-/// What a Protected Environment asks of one caller, as Cloud reads its Organization's
-/// rules. Cloud's evidence, never caller testimony.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum Protection {
-    /// The caller may protect it: nothing asks.
-    Unasked,
-    /// A protector, an owner or admin, must approve every write that ships. An agent's
-    /// every-Deploy ask is this too, even from a protector's token, so only an admin
-    /// answers it.
-    Asks,
-    /// An owner's or admin's token whose grant leaves `environments:protect` out:
-    /// nothing asks, but its grant decides what it may destroy, and a retry asks unless
-    /// it destroys nothing.
-    Exempt,
+/// Whose permissions the Protected Environment fence checks a write against: what Cloud
+/// says the caller holds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Evidence<'trusted> {
+    /// The caller `Trusted` describes.
+    Caller(&'trusted Trusted),
+}
+
+impl Evidence<'_> {
+    pub(crate) fn admit(self, permission: Permission) -> Result<(), RpcError> {
+        match self {
+            Self::Caller(trusted) => trusted.admit(permission),
+        }
+    }
 }
 
 impl Trusted {
@@ -304,33 +302,6 @@ impl Trusted {
             .is_none_or(|held| held.contains(&permission))
     }
 
-    /// Whether Environment `id` is Protected, as Cloud says.
-    pub(crate) fn protects(&self, id: &EnvironmentId) -> bool {
-        self.protection.contains_key(id)
-    }
-
-    /// The one Protected Environment fence: a caller without
-    /// [`EnvironmentsProtect`](Permission::EnvironmentsProtect) is refused when
-    /// `touches` says this write reaches into a Protected Environment, and the
-    /// refusal's details name what it reaches.
-    pub(crate) fn admit_protect(
-        &self,
-        touches: impl FnOnce() -> Result<Option<serde_json::Value>, RpcError>,
-    ) -> Result<(), RpcError> {
-        let Err(mut refused) = self.admit(Permission::EnvironmentsProtect) else {
-            return Ok(());
-        };
-        let Some(reached) = touches()? else {
-            return Ok(());
-        };
-        if let (serde_json::Value::Object(details), serde_json::Value::Object(reached)) =
-            (&mut refused.details, reached)
-        {
-            details.extend(reached);
-        }
-        Err(refused)
-    }
-
     pub(crate) fn admit(&self, permission: Permission) -> Result<(), RpcError> {
         match &self.permissions {
             Some(held) if !held.contains(&permission) => Err(crate::error::forbidden(
@@ -355,7 +326,7 @@ impl Trusted {
             return Err(outside(allowed));
         }
         for touched in touched {
-            let Touched::Config(id) = touched;
+            let (Touched::Config(id) | Touched::Protection(id)) = touched;
             if id != allowed {
                 return Err(outside(allowed));
             }

@@ -138,14 +138,14 @@ A new project's default environment starts Protected, and its header shows a **P
 On a phone, the lock shows without the word.
 In a Protected environment, only an owner or admin can connect a repository, change a service's
 deploy branch, or turn protection off. It can't be deleted until you unprotect it. Deleting the
-whole project still takes it.
+whole project still takes it, and while a project is being deleted you can't turn protection on
+for any of its environments. Environments that existed before Protected shipped start
+unprotected.
 
-Protection is an [organization rule](../account/permissions.md#set-your-organizations-own-rules). To change it,
-open the environment's **Settings → Environment** and flip **Protected**, or run
-`ployz permissions protect --env production`. `ployz permissions` lists each Protected environment
-with its rule's ID, and `ployz permissions rm ID` unprotects it. Members see the switch disabled.
-Preview environments can't be Protected. An agent or a token can't protect or unprotect an
-environment.
+To change it, open the environment's **Settings → Environment** and flip **Protected**, or run
+`ployz env protect production --off` and `ployz env protect production`. Members see the switch
+disabled. `ployz env ls` shows which are Protected. Preview environments can't be Protected. Turning protection off from the CLI shows what it changes and asks yes or no. An agent
+can't turn it off.
 
 A member can still deploy, stop and restart in a Protected environment. Their buttons read
 **Request deploy**, **Request stop** and **Request restart**, and clicking one shows **Waiting on

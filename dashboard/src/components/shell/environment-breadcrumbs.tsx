@@ -23,7 +23,6 @@ import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
 import { previewsQuery } from "#/modules/previews/previews.contract";
 import { environmentsQuery, projectsQuery, useCachedStoreRead } from "#/modules/config-store/store-view.queries";
 import { storeEnvironmentNotes } from "#/modules/config-store/store-workspace";
-import { useIsProtected } from "#/modules/policy/protection.queries";
 
 type EnvironmentScope = Extract<DashboardScope, { kind: "environment" }>;
 
@@ -94,12 +93,11 @@ export function EnvironmentCrumbs({ scope }: { scope: EnvironmentScope }) {
   const section = useDashboardSection();
   const environments = useStoreEnvironments(scope);
   const current = environments.data.find((row) => row.name === scope.environmentSlug);
-  const isProtected = useIsProtected(scope.organizationSlug, current?.id);
   return <Crumbs flush items={[
     <ProjectCrumb key="project" scope={scope} />,
     <Fragment key={`environment:${scope.projectSlug}/${scope.environmentSlug}`}>
       <EnvironmentCrumb scope={scope} />
-      {isProtected ? <Badge variant="secondary" title="Protected"><LockIcon /><span className="max-wf-nav:sr-only">Protected</span></Badge> : null}
+      {current?.protected ? <Badge variant="secondary" title="Protected"><LockIcon /><span className="max-wf-nav:sr-only">Protected</span></Badge> : null}
     </Fragment>,
     ...section === "architecture" ? [] : [<BreadcrumbPage key="place" className="px-1 font-semibold">{getDashboardSectionLabel(section)}</BreadcrumbPage>],
   ]} />;
@@ -287,7 +285,7 @@ export function PhoneEnvironmentSwitcher({ scope }: { scope: EnvironmentScope })
   const { data: environments } = useStoreEnvironments(scope);
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const isProtected = useIsProtected(scope.organizationSlug, environments.find((row) => row.name === scope.environmentSlug)?.id);
+  const isProtected = environments.find((row) => row.name === scope.environmentSlug)?.protected === true;
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger render={<Button variant="ghost" aria-label={`Switch: ${scope.projectSlug}, ${scope.environmentSlug}`}

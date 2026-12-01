@@ -126,11 +126,12 @@ pub use settings::{
 pub use storage::Converted;
 pub use teardown::{
     AppliedVolume, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView, OrganizationRemoved,
-    ProjectsQuery, ProjectsView, RemovedBecause, SetDefaultEnvironment,
+    ProjectsQuery, ProjectsView, ProtectedView, RemovedBecause, SeenProtection,
+    SetDefaultEnvironment, SetEnvironmentProtected,
 };
 pub use trusted::{
-    Approval, Asks, ObservationFailure, ObservationStage, Protection, RunningObservation,
-    SealingRecipient, Signers, Trusted, VolumeObservation,
+    Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
+    Signers, Trusted, VolumeObservation,
 };
 pub use variables::holds_secret_text;
 pub use volume::size::{Unheld, VolumeResized};

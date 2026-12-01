@@ -19,8 +19,8 @@ use ployz_store::{
     DeploymentStatus, DeploymentSummary, DueQuery, EnvironmentId, EnvironmentName, EnvironmentRef,
     EnvironmentsQuery, LeftStatus, Mount, OrganizationId, ProjectId, ProjectName, Publish, Removal,
     RemovalsQuery, Remove, RemovedQuery, RunEvidence, RunnerId, ServiceLineageId,
-    SetDefaultEnvironment, ShutDown, Sweep, SyncChanges, SystemEvent, Trusted, VolumeId,
-    VolumeName, VolumeObservation, Written,
+    SetDefaultEnvironment, SetEnvironmentProtected, ShutDown, Sweep, SyncChanges, SystemEvent,
+    Trusted, VolumeId, VolumeName, VolumeObservation, Written,
 };
 use serde_json::json;
 
@@ -71,6 +71,8 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
             .unwrap();
     }
     volume(&store, &who, 5, "data");
+    // These tests take `production` off once it is no longer the Default.
+    protect(&store, &who, "production", false);
     store
         .write(
             &who,
@@ -84,6 +86,19 @@ fn shop_in(store: ConfigStore) -> (ConfigStore, Actor) {
         )
         .unwrap();
     (store, who)
+}
+
+fn protect(store: &ConfigStore, who: &Actor, environment: &str, protected: bool) {
+    store
+        .write(
+            who,
+            &SetEnvironmentProtected {
+                environment: at(environment),
+                protected,
+                seen: None,
+            },
+        )
+        .unwrap();
 }
 
 /// Give `production`'s `db` Volume `name`, with ID `uuid(n)`.
@@ -597,38 +612,25 @@ fn environments_list_and_an_undeployed_one_is_removed_without_servers() {
     );
 }
 
-/// Cloud's evidence that `environments` are Protected, for a caller who may protect
-/// them.
-fn protecting(environments: &[u8]) -> Trusted {
-    Trusted {
-        protection: environments
-            .iter()
-            .map(|n| {
-                (
-                    EnvironmentId::parse(uuid(*n)).unwrap(),
-                    ployz_store::Protection::Unasked,
-                )
-            })
-            .collect(),
-        ..Trusted::default()
-    }
-}
-
 #[test]
 fn a_protected_environment_refuses_removal_until_it_is_unprotected() {
     let (store, who) = shop();
-    let staging = protecting(&[6]);
+    protect(&store, &who, "staging", true);
 
-    let refused = refusal(store.write_trusted(&who, &request(Some("staging")), &staging));
+    let refused = refusal(store.write(&who, &request(Some("staging"))));
     assert_eq!(refused.code, RpcErrorCode::Unsupported);
     assert_eq!(refused.message, "staging is Protected: unprotect it first");
     assert_eq!(refused.details["protected"], "staging");
     assert_eq!(
         refused.details["next"],
-        json!("ployz permissions --env staging --project shop")
+        json!({
+            "tool": "environment_protect",
+            "input": { "project": "shop", "environment": "staging", "protected": false },
+        })
     );
     assert_eq!(listed(&store, &who), ["production*", "staging"]);
 
+    protect(&store, &who, "staging", false);
     store.write(&who, &request(Some("staging"))).unwrap();
     assert_eq!(listed(&store, &who), ["production*"]);
 }
@@ -636,8 +638,10 @@ fn a_protected_environment_refuses_removal_until_it_is_unprotected() {
 #[test]
 fn a_protected_environment_goes_with_its_project() {
     let (store, who) = shop();
-    let removed = store.write_trusted(&who, &request(None), &protecting(&[2, 6]));
-    assert!(residuals(removed.unwrap()).is_empty());
+    protect(&store, &who, "production", true);
+    protect(&store, &who, "staging", true);
+
+    assert!(residuals(store.write(&who, &request(None)).unwrap()).is_empty());
     assert!(
         store
             .read(&who, &ployz_store::ProjectsQuery {})
@@ -1738,8 +1742,7 @@ fn a_shutdown_that_takes_services_off_asks_a_human() {
     assert!(due(&store, &who).is_empty());
 }
 
-/// `who` as a person holding every permission, or every one but `environments:protect`,
-/// whom production's protection then asks, as Cloud says.
+/// `who` as a person holding every permission, or every one but `environments:protect`.
 fn person(who: &Actor, protects: bool, approval: Approval) -> (Actor, Trusted) {
     calling(who, protects, (approval, ployz_store::Asks::Destroys))
 }
@@ -1760,20 +1763,10 @@ fn calling(
         .copied()
         .filter(|held| protects || *held != ployz_store::Permission::EnvironmentsProtect)
         .collect();
-    let protection = [(
-        EnvironmentId::parse(uuid(2)).unwrap(),
-        if protects {
-            ployz_store::Protection::Unasked
-        } else {
-            ployz_store::Protection::Asks
-        },
-    )]
-    .into();
     let trusted = Trusted {
         approval,
         asks,
         permissions: Some(permissions),
-        protection,
         ..observing(observed())
     };
     (person, trusted)
@@ -1783,6 +1776,7 @@ fn calling(
 fn a_member_shutting_down_protected_production_asks_an_admin_even_when_cloud_requires_nothing() {
     let (store, system) = shop();
     deploy(&store, &system, "production", 1, &["web", "db"]);
+    protect(&store, &system, "production", true);
     let (member, trusted) = person(&system, false, Approval::NotRequired);
 
     let asked = refusal(shut_down(
@@ -1824,6 +1818,7 @@ fn a_member_shutting_down_protected_production_asks_an_admin_even_when_cloud_req
 fn an_admin_shutting_down_protected_production_from_ployz_asks_like_a_removal() {
     let (store, system) = shop();
     deploy(&store, &system, "production", 1, &["web", "db"]);
+    protect(&store, &system, "production", true);
     let (admin, trusted) = person(&system, true, Approval::Required);
 
     let asked = refusal(shut_down(
@@ -1851,6 +1846,7 @@ fn every_caller_but_cloud_is_asked_before_a_protected_shutdown_takes_anything_of
     use ployz_store::Asks::{Destroys, EveryDeploy};
     let (store, system) = shop();
     deploy(&store, &system, "production", 1, &["web", "db"]);
+    protect(&store, &system, "production", true);
     // As Cloud sends them: a member's sign-in or token, a member's `ployz mcp`
     // token, an admin's or owner's sign-in or token, and an admin's MCP token.
     for (protects, approval, asks, protected) in [
@@ -2307,6 +2303,28 @@ fn a_project_removal_deletes_no_member_alone() {
             .projects
             .is_empty()
     );
+}
+
+#[test]
+fn an_environment_its_project_is_removing_cannot_be_protected_midway() {
+    let (store, who) = branched();
+    deploy(&store, &who, "staging", 3, &[]);
+    protect(&store, &who, "production", false);
+    let removing = confirmed(&store, &who, accepting_data(None), &observing(observed())).unwrap();
+    assert!(!left(removing).is_empty());
+
+    let refused = refusal(store.write(
+        &who,
+        &SetEnvironmentProtected {
+            environment: at("production"),
+            protected: true,
+            seen: None,
+        },
+    ));
+    assert_eq!(refused.code, RpcErrorCode::Conflict);
+    assert_eq!(refused.message, "production is being removed");
+    // Unprotecting takes nothing away from a removal, so it still goes.
+    protect(&store, &who, "staging", false);
 }
 
 /// Once `removing` left `production`'s mark live with nothing of it on the Servers,

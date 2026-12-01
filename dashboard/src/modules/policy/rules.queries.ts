@@ -25,9 +25,6 @@ export function useRemoveOrganizationRule(organizationSlug: string) {
   return useMutation({
     mutationFn: (id: string) => removeRuleServerFn({ data: { organizationSlug, id } }),
     onError: (cause) => toast.error(toErrorMessage(cause, "Couldn't remove the rule.")),
-    onSettled: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: rulesKey(organizationSlug) }),
-      queryClient.invalidateQueries({ queryKey: ["protected-environments", organizationSlug] }),
-    ]),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: rulesKey(organizationSlug) }),
   });
 }
