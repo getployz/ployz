@@ -1675,6 +1675,11 @@ pub enum DeployEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional, type = "number")]
         live_at: Option<i64>,
+        /// When the Deploy sent it, in Unix milliseconds, so a reader that falls behind
+        /// still dates each change by when it happened.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        sent_ms: Option<i64>,
     },
     /// Runtime outcome, before any remaining cleanup.
     Outcome {

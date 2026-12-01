@@ -1150,14 +1150,25 @@ impl Run {
     > {
         let mut confirmed = std::collections::BTreeSet::new();
         let mut tracker = RowTracker::default();
-        let mut pending = BTreeMap::new();
+        let mut pending = Vec::new();
+        // Numbers each row change as it is held, within this execution, so a batch
+        // sent again is known as one.
+        let exec = uuid::Uuid::new_v4().simple().to_string();
+        let mut seq = 0;
+        let mut done = Vec::new();
         let mut warnings = Vec::new();
         let mut stopped = BTreeMap::new();
         let mut ended = None;
         while let Some(event) = running.next().await {
-            let mut rows = match event {
-                ployz_core::DeployEvent::Progress { rows, live_at, .. } => {
+            let (mut rows, sent) = match event {
+                ployz_core::DeployEvent::Progress {
+                    rows,
+                    live_at,
+                    sent_ms,
+                    ..
+                } => {
                     if let Some(at) = live_at {
+                        self.flush(&mut pending, &done, &mut confirmed).await;
                         let (decision, cancel) = self
                             .commit_switch(at, &running.cancel)
                             .await
@@ -1173,7 +1184,7 @@ impl Run {
                             let _ = acknowledge.send(decision);
                         }
                     }
-                    rows
+                    (rows, sent_ms.unwrap_or_else(now_ms))
                 }
                 ployz_core::DeployEvent::Warning { warning } => {
                     if let DeployWarning::LeftRunning { service, .. } = &warning {
@@ -1186,6 +1197,7 @@ impl Run {
                 }
                 // Traffic moved: the old copies retiring after it hold up nothing.
                 ployz_core::DeployEvent::Outcome { outcome, .. } => {
+                    self.flush(&mut pending, &done, &mut confirmed).await;
                     if let Err(error) = self.record(RunEvidence::Finishing { live_at: None }).await
                     {
                         tracing::warn!(%error, "couldn't record the start of cleanup");
@@ -1208,7 +1220,7 @@ impl Run {
             let changes = tracker.changes(&rows);
             {
                 let mut steps = self.steps();
-                steps.rows(&changes, now_ms());
+                steps.rows(&changes, sent);
                 // Its old copies retire after the Outcome, and the step waits for them.
                 for row in &rows {
                     if let (
@@ -1222,6 +1234,7 @@ impl Run {
                     }
                 }
             }
+            let at = sent / 1000;
             for mut row in changes {
                 let container = tracker.container(&row);
                 if let (RowState::Failed { log: Some(log), .. }, Some(container), Ok(client)) =
@@ -1236,40 +1249,31 @@ impl Run {
                         }
                     };
                 }
-                pending.insert((row.service.clone(), row.machine), row);
+                row.at = Some(at);
+                seq += 1;
+                row.exec = Some(exec.clone());
+                row.seq = Some(seq);
+                pending.push(row);
             }
-            if !pending.is_empty()
-                && self
-                    .record(RunEvidence::Progress(pending.values().cloned().collect()))
-                    .await
-                    .is_ok()
-            {
-                pending.clear();
-            }
-            let mut done: BTreeMap<&ServiceName, bool> = BTreeMap::new();
+            let mut completed: BTreeMap<&ServiceName, bool> = BTreeMap::new();
             for row in &rows {
                 if let Some(service) = &row.service_name {
-                    *done.entry(service).or_insert(true) &=
+                    *completed.entry(service).or_insert(true) &=
                         matches!(row.status, ployz_core::OperationStatus::Completed);
                 }
             }
-            let new: Vec<ServiceName> = done
+            done = completed
                 .into_iter()
-                .filter(|(service, done)| *done && !confirmed.contains(*service))
+                .filter(|(_, done)| *done)
                 .map(|(service, _)| service.clone())
                 .collect();
-            if new.is_empty() {
-                continue;
-            }
-            // ponytail: a refused record leaves these to the outcome, which confirms them too.
-            if self
-                .record(RunEvidence::Confirmed(new.clone()))
-                .await
-                .is_ok()
-            {
-                confirmed.extend(new);
+            // Each event is a full snapshot, so one already waiting carries this one's
+            // Services too: record once the run caught up, not once per event.
+            if !running.behind() {
+                self.flush(&mut pending, &done, &mut confirmed).await;
             }
         }
+        self.flush(&mut pending, &done, &mut confirmed).await;
         let mut outcome = match ended {
             Some(outcome) => outcome,
             None => running.finished().await?,
@@ -1285,7 +1289,42 @@ impl Run {
             self.fill_last_run(&client, scrub, machine, error, &mut stopped)
                 .await;
         }
-        Ok((outcome, pending.into_values().collect(), warnings))
+        Ok((outcome, pending, warnings))
+    }
+
+    /// Record the row changes held in `pending`, in the order they happened, then
+    /// confirm each Service of `done` not yet `confirmed`. A refused record keeps
+    /// them for the next.
+    async fn flush(
+        &self,
+        pending: &mut Vec<ployz_store::ServerProgress>,
+        done: &[ServiceName],
+        confirmed: &mut std::collections::BTreeSet<ServiceName>,
+    ) {
+        if !pending.is_empty()
+            && self
+                .record(RunEvidence::Progress(pending.clone()))
+                .await
+                .is_ok()
+        {
+            pending.clear();
+        }
+        let new: Vec<ServiceName> = done
+            .iter()
+            .filter(|service| !confirmed.contains(*service))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        // ponytail: a refused record leaves these to the outcome, which confirms them too.
+        if self
+            .record(RunEvidence::Confirmed(new.clone()))
+            .await
+            .is_ok()
+        {
+            confirmed.extend(new);
+        }
     }
 
     /// Record each held warning, keeping the ones the store refused for the next try.

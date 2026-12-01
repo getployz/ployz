@@ -300,6 +300,12 @@ pub struct RowTransition {
     pub at: i64,
     #[serde(flatten)]
     pub state: RowState,
+    /// The highest change number each runner execution recorded into the row while
+    /// this was its latest state: a batch recorded again is known by it, so the Store
+    /// keeps each change once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(skip)]
+    pub marks: BTreeMap<String, u64>,
 }
 
 impl RowTransition {
@@ -308,7 +314,11 @@ impl RowTransition {
         if let RowState::Failed { log, .. } = &mut state {
             *log = None;
         }
-        Self { at, state }
+        Self {
+            at,
+            state,
+            marks: BTreeMap::new(),
+        }
     }
 }
 
@@ -336,6 +346,17 @@ pub struct ServerProgress {
     /// its runner, and leaves it Failed otherwise.
     #[serde(default)]
     pub stopped: bool,
+    /// When the Deploy reported the change, in Unix seconds; the Store's clock when
+    /// absent. A runner that records several changes at once keeps each one's own time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+    /// The runner's execution, a random token, and its number for this change,
+    /// rising through that execution. Both are kept when it records the change again,
+    /// so the Store records each change once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
 }
 
 /// Why something failed, as users read it: our sentence, then what it came from,
@@ -822,6 +843,9 @@ impl RowTracker {
                 server,
                 state,
                 stopped,
+                at: None,
+                exec: None,
+                seq: None,
             });
         }
         changes

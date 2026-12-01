@@ -39,6 +39,7 @@ pub(super) fn record(
             *stopped_by = if row.stopped { by } else { StoppedBy::Nothing };
         }
         let state = &state;
+        let now = row.at.unwrap_or(now);
         let started = matches!(
             state,
             RowState::Running { .. } | RowState::Completed | RowState::Failed { .. }
@@ -58,8 +59,27 @@ pub(super) fn record(
         let history = match kept.first() {
             None => Some(Vec::new()),
             Some(kept) => history(kept, 0)?,
+        };
+        // A batch recorded again, after its first write committed unacknowledged,
+        // carries changes its execution numbered no higher than the row holds.
+        let replayed = match (&row.exec, row.seq) {
+            (Some(exec), Some(seq)) => history
+                .iter()
+                .flatten()
+                .any(|transition| transition.marks.get(exec).is_some_and(|kept| *kept >= seq)),
+            _ => false,
+        };
+        if replayed {
+            continue;
         }
-        .map(|history| json_text(&entered(history, now, state)));
+        let history = history.map(|history| {
+            let mut history = entered(history, now, state);
+            if let (Some(exec), Some(seq), Some(latest)) = (&row.exec, row.seq, history.last_mut())
+            {
+                latest.marks.insert(exec.clone(), seq);
+            }
+            json_text(&history)
+        });
         tx.execute(
             "INSERT INTO config_deployment_row \
              (deployment_id, service, machine, organization_id, server, state, started, finished, history) \
