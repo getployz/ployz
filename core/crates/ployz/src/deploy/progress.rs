@@ -78,11 +78,13 @@ pub(super) struct Progress {
 
 type StepKey = (StepName, Option<ServiceName>);
 
-/// How many guards hold a step open, and whether one of them failed.
+/// How many guards hold a step open, whether one of them failed, and its span while
+/// it's open.
 #[derive(Default)]
 struct Running {
     open: usize,
     failed: bool,
+    span: Option<tracing::Span>,
 }
 
 /// One piece of work or one wait inside a step, from [`Progress::step`]. The step ends
@@ -125,8 +127,19 @@ impl Progress {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let running = steps.entry(key.clone()).or_default();
         running.open += 1;
-        if running.open == 1 && !running.failed {
-            self.send_step(&key, false);
+        if running.open == 1 {
+            running.span = Some(ployz_store::trace::under_current(|| {
+                tracing::info_span!(
+                    target: crate::trace::TARGET,
+                    "step",
+                    otel.name = name.as_str(),
+                    ployz.service = service.map(ServiceName::as_str),
+                    otel.status_code = tracing::field::Empty,
+                )
+            }));
+            if !running.failed {
+                self.send_step(&key, false);
+            }
         }
         drop(steps);
         StepGuard {
@@ -152,9 +165,15 @@ impl Progress {
             return;
         };
         running.open = running.open.saturating_sub(1);
+        if !done && let Some(span) = &running.span {
+            span.record("otel.status_code", "error");
+        }
         running.failed |= !done;
-        if running.open == 0 && !running.failed {
-            self.send_step(key, true);
+        if running.open == 0 {
+            running.span = None;
+            if !running.failed {
+                self.send_step(key, true);
+            }
         }
     }
 
