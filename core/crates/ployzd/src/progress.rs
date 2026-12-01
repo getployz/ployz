@@ -282,10 +282,12 @@ pub(crate) enum Probed {
     Answered { slow_disk: bool },
 }
 
+type SyncedWrite = Shared<BoxFuture<'static, Option<Duration>>>;
+
 #[derive(Default)]
 pub(crate) struct Liveness {
     running: Mutex<Option<WeakShared<BoxFuture<'static, Probed>>>>,
-    writing: Arc<Mutex<Option<Shared<BoxFuture<'static, Option<Duration>>>>>>,
+    writing: Arc<Mutex<Option<SyncedWrite>>>,
 }
 
 impl Liveness {
