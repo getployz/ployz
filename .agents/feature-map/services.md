@@ -570,3 +570,12 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Drive:** verify-server; verify-service-floor
 - **Compat:** Server upgrade: after 0.3→0.4 every Service needs one signed deploy before its containers can be started again (#4557, #4458)
 - **Docs:** deploy/deployments.md#after-a-server-upgrade-deploy-each-service-once
+
+### SVC-64 Run replicas on the servers a row picks
+- **Surface:** CLI
+- **Reach:** `ployz server set <m1> --pool boat`, `ployz server set <m2> --label-add disk=nvme`; `ployz set api.replicas='[{"pool":"boat","count":1},{"labels":{"disk":"nvme"},"count":1}]'`, `ployz deploy --plan`, `ployz deploy`; then `ployz set web.replicas=3`; then `ployz server set <m1> --pool ''` and deploy again
+- **Proof:** `ployz ps --sort machine` shows one api replica on m1 and one on m2; web skips m1; with m1 out of the pool the deploy keeps the running api replica and reports `pool boat: 1 waiting (no matching Server)`, exiting 3; `'[{"count":1,"cuont":2}]'` is refused with `replicas[0]: unknown field ...`
+- **Needs:** 3 Machines · Volumes: none · Cloud: no (Standalone)
+- **Drive:** verify-server; verify-region-placement
+- **Compat:** CLI→Server: an older Server drops rows from stored specs, so each deploy rewrites placement on it
+- **Docs:** services/scaling.md#run-replicas-on-chosen-servers

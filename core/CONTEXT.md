@@ -34,6 +34,14 @@ _Avoid_: Machine in user-facing copy, node, host
 An operator-assigned key/value classification of a Machine used to select placement candidates. It is metadata, not evidence of runtime capability or permission to accept work.
 _Avoid_: Machine tag, Machine Role
 
+**Server Pool**:
+A group of Servers named by their `pool` Machine Label, such as `boat`, that only Replica Rows naming that pool place replicas on. A Replicated Service without a row skips pooled Servers; Global Services still run on them. It holds no storage.
+_Avoid_: Machine Pool, node pool, server group
+
+**Replica Row**:
+One entry of a Service's `replicas` list: a count of replicas on the Servers in one region that match its pool, labels and `without` keys. Rows that fit the same Server share it, and each new replica goes to the row with the fewest of its Servers taken.
+_Avoid_: placement rule, constraint, selector
+
 **Machine Role**:
 One of a Machine's independently enabled permissions to accept Builds, application Services, or the Ingress Proxy. These roles may be combined; an explicit placement target does not override their permissions.
 _Avoid_: Swarm manager/worker role, runtime capability, Machine Label

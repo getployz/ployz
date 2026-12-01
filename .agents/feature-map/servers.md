@@ -373,8 +373,8 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-42 Set a server's region from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz server set web-1 --label-add region=fsn` (`--label-rm region` clears it)
-- **Proof:** `ployz server ls` REGION column reads `fsn` (`-` when cleared); no container restarts; the Servers page shows it on next refresh
+- **Reach:** `ployz server set web-1 --label-add region=fsn` (`--label-rm region` clears it); `--pool boat` (`--pool ''` clears it) the same way
+- **Proof:** `ployz server ls` REGION column reads `fsn` (`-` when cleared) and POOL reads `boat`; no container restarts; the Servers page shows it on next refresh
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: works the same from 0.3.19
