@@ -242,6 +242,8 @@ pub struct ApprovedChange {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub confirm: Vec<String>,
+    #[serde(skip)]
+    #[ts(skip)]
     pub summary: ChangeSummary,
 }
 
