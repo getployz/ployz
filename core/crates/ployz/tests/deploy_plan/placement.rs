@@ -5184,3 +5184,22 @@ fn a_preference_the_spread_cannot_honour_never_fails_the_deploy() {
     }
     assert!(fitted > 0);
 }
+
+#[test]
+fn a_replacement_leaves_an_avoided_server_while_a_region_waits() {
+    let api = by_region(replicated("api", 1), &[("fsn", 1), ("lhr", 1)]);
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            in_region(machine('1', "n1"), "fsn"),
+            in_region(machine('2', "n2"), "fsn"),
+        ],
+        containers: vec![container('a', '1', &image(&api, "old"), &service_id('e'))],
+        ..Default::default()
+    };
+    let api = steered(api, serde_json::json!({"avoid": {"servers": ["n1"]}}));
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert_eq!(copies_of(&preview, "api"), [machine_id('2')]);
+    assert_eq!(preview.waiting.len(), 1, "{:?}", preview.waiting);
+}

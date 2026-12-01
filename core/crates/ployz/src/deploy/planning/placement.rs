@@ -1427,10 +1427,10 @@ fn select_replicated(
     } else {
         &[true, false]
     };
-    let rounds = holders
+    let rounds = skip_avoided_first
         .iter()
-        .flat_map(|&holders_only| {
-            skip_avoided_first.iter().map(move |&skip_avoided| Round {
+        .flat_map(|&skip_avoided| {
+            holders.iter().map(move |&holders_only| Round {
                 holders_only,
                 skip_avoided,
             })
