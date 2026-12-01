@@ -58,6 +58,21 @@ impl Answer {
         self.reply(value, || super::stream(sentence))
     }
 
+    /// The JSON result of a command whose text already said it.
+    pub(crate) fn said<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
+        super::emit(value).map(|()| Done(()))
+    }
+
+    /// A committed `result`, then `follow_up` as the failure when a step after the commit
+    /// failed.
+    pub(crate) fn committed(
+        self,
+        result: serde_json::Value,
+        follow_up: Result<(), Failure>,
+    ) -> Result<Done, Failure> {
+        super::emit_committed(result, follow_up).map(|()| Done(()))
+    }
+
     pub(crate) fn fanout(
         self,
         key: &str,

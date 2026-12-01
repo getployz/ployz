@@ -31,7 +31,7 @@ use crate::ui::{self, Fields};
 #[derive(Debug)]
 pub(crate) struct Enrolled {
     /// Printing the committed result, or Global catch-up, failed after the join.
-    pub(crate) follow_up: Option<Error>,
+    pub(crate) printed: Result<ui::Done, Error>,
 }
 
 /// One Cloud enrollment: what it asks, the token Cloud issued, and
@@ -45,7 +45,7 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) organization: Option<&'a str>,
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
-    pub(crate) progress: &'a dyn Fn(EnrollStage),
+    pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
 }
 
 /// The Server this enrollment asked Cloud for, as its daemon reported it.
@@ -64,9 +64,9 @@ where
 {
     /// Enroll, reporting Joining only after the daemon accepts enrollment, then send Cloud
     /// the best-effort setup report for the outcome.
-    pub(crate) async fn run(&self) -> Result<Enrolled, Error> {
+    pub(crate) async fn run(&self, out: ui::Follow) -> Result<Enrolled, Error> {
         let mut report = SetupReport::start();
-        let setup = self.steps(&mut report).await;
+        let setup = self.steps(out, &mut report).await;
         report
             .send(
                 &CloudOrigin::new(self.cloud_url).report_url(),
@@ -77,7 +77,7 @@ where
         setup
     }
 
-    async fn steps(&self, report: &mut SetupReport) -> Result<Enrolled, Error> {
+    async fn steps(&self, out: ui::Follow, report: &mut SetupReport) -> Result<Enrolled, Error> {
         let plan = self.plan;
         // First, so a failed first install still reports what it ran on.
         if dials_this_host(plan) {
@@ -92,7 +92,7 @@ where
         let token_request = plan.shaping().token_request()?;
         let pinned = machine::pinned(&token_request);
 
-        (self.progress)(EnrollStage::Installing);
+        (self.progress)(&out, EnrollStage::Installing);
         if let Some(remote) = plan.remote_target()
             && !plan.no_install()
         {
@@ -126,6 +126,7 @@ where
         report.step(Step::Enroll);
         let (identified, outcome) = self
             .identify(
+                &out,
                 &mut client,
                 token_request,
                 requested_name,
@@ -144,11 +145,12 @@ where
                 if plan.shaping().ingress_closed() {
                     super::plan::joined_open();
                 }
-                self.join(client, identified, *join, pinned, report).await
+                self.join(out, client, identified, *join, pinned, report)
+                    .await
             }
             Outcome::Initialize(initialize) => {
                 report.enrolled(initialize.storage.choice(), true);
-                self.found(client, identified, pinned, initialize, report)
+                self.found(out, client, identified, pinned, initialize, report)
                     .instrument(crate::trace::phase("found"))
                     .await
             }
@@ -157,13 +159,15 @@ where
 
     async fn identify(
         &self,
+        out: &ui::Follow,
         client: &mut Client,
         token_request: InspectRequest,
         requested_name: Option<MachineName>,
         requested_storage: StorageChoice,
         asked: &AskedPolicy,
     ) -> Result<(Identified, Outcome), Error> {
-        let (plan, token, progress) = (self.plan, self.token, self.progress);
+        let (plan, token) = (self.plan, self.token);
+        let progress = |stage| (self.progress)(out, stage);
         let url = CloudOrigin::new(self.cloud_url).enroll_url();
         let (details, machine_token) = machine::inspect_token(client, token_request)
             .instrument(crate::trace::phase("joiner.inspect"))
@@ -294,13 +298,15 @@ where
 
     async fn join(
         &self,
+        out: ui::Follow,
         mut client: Client,
         identified: Identified,
         join: Join,
         pinned: PinnedAddresses,
         report: &mut SetupReport,
     ) -> Result<Enrolled, Error> {
-        let (plan, token, progress) = (self.plan, self.token, self.progress);
+        let (plan, token) = (self.plan, self.token);
+        let progress = |stage| (self.progress)(&out, stage);
         let Identified {
             details,
             initial_policy,
@@ -446,7 +452,7 @@ where
         .await?;
         ui::stream(format_args!("Joined Server {}.", assigned.name));
         // The join is committed; a catch-up failure makes it partial.
-        let printed = ui::emit_committed(
+        let printed = out.answer().committed(
             serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
             catch_up.map_err(|error| {
                 super::catch_up::joined_catch_up_error(error, &assigned, |args| {
@@ -454,9 +460,7 @@ where
                 })
             }),
         );
-        Ok(Enrolled {
-            follow_up: printed.err(),
-        })
+        Ok(Enrolled { printed })
     }
 
     async fn trust_passkeys(
@@ -495,13 +499,15 @@ where
 
     async fn found(
         &self,
+        out: ui::Follow,
         mut client: Client,
         identified: Identified,
         pinned: PinnedAddresses,
         initialize: Initialize,
         report: &mut SetupReport,
     ) -> Result<Enrolled, Error> {
-        let (plan, token, progress) = (self.plan, self.token, self.progress);
+        let (plan, token) = (self.plan, self.token);
+        let progress = |stage| (self.progress)(&out, stage);
         let cloud_url = self.cloud_url;
         let Identified {
             details,
@@ -721,10 +727,8 @@ where
         }
         let passkeys = self.trust_passkeys(&ready, &machine).await;
         let printed = founder_result(&machine, founding, code, &passkeys)
-            .and_then(|result| ui::emit_committed(result, partial.map_or(Ok(()), Err)));
-        Ok(Enrolled {
-            follow_up: printed.err(),
-        })
+            .and_then(|result| out.answer().committed(result, partial.map_or(Ok(()), Err)));
+        Ok(Enrolled { printed })
     }
 }
 

@@ -19,6 +19,7 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 }
 
 const CALLS: &[Call] = &[
+    call("server add", &["server", "add"]),
     call("server ls", &["server", "ls"]),
     Call {
         command: "deploy",
