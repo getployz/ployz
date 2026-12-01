@@ -424,7 +424,7 @@ fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
 }
 
 /// A copy whose Server still matches its row refills that row, though another row was
-/// already short and narrower.
+/// already short and narrower, and stays put when that row has no other Server.
 #[test]
 fn a_drained_copy_refills_the_row_its_server_still_matches() {
     let drained = labelled('a', &[("region", "fsn"), ("pool", "red")], false);
@@ -435,19 +435,26 @@ fn a_drained_copy_refills_the_row_its_server_still_matches() {
         {"region": "fsn", "pool": "blue", "count": 1},
     ]));
     let moved = copy_of('1', &drained, &spec);
-    let snapshot = DeploySnapshot {
+    let mut snapshot = DeploySnapshot {
         containers: vec![moved.clone()],
         machines: vec![drained, red.clone(), blue],
         ..Default::default()
     };
-    assert_eq!(
+    let to = |snapshot: &DeploySnapshot| {
         destination_in(
             &spec,
-            &shares(&spec, &snapshot, &moved),
+            &shares(&spec, snapshot, &moved),
             &moved.namespace,
-            &snapshot,
-            false
-        ),
-        Ok(red.machine.id)
-    );
+            snapshot,
+            false,
+        )
+    };
+    assert_eq!(to(&snapshot), Ok(red.machine.id));
+    snapshot
+        .machines
+        .retain(|observed| observed.machine.id != red.machine.id);
+    assert!(matches!(
+        to(&snapshot),
+        Err(StayReason::NoDestination { .. })
+    ));
 }

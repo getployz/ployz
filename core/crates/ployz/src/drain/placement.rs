@@ -683,8 +683,9 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
 
 /// `spec` held to each share of its replicas a move of `copy` may fill, the first to try
 /// first. Of its rows, those the Service's other copies leave short, each copy counted in
-/// the narrowest row that matches its Server, as a Deploy fills them: the ones `copy`'s
-/// Server still matches first, then narrowest first. None when they leave no row short.
+/// the narrowest row that matches its Server, as a Deploy fills them: only the ones
+/// `copy`'s Server still matches when there are any, narrowest first. None when they leave
+/// no row short.
 fn shares(
     spec: &ResolvedServiceSpec,
     snapshot: &DeploySnapshot,
@@ -733,7 +734,10 @@ fn shares(
         .map(|(row, _)| row)
         .collect::<Vec<_>>();
     let source = machine(snapshot, &copy.machine_id);
-    short.sort_by_key(|row| (!row.admits(source), matched(row)));
+    if short.iter().any(|row| row.admits(source)) {
+        short.retain(|row| row.admits(source));
+    }
+    short.sort_by_key(|row| matched(row));
     short
         .into_iter()
         .map(|row| requested.held_to_row(row))
