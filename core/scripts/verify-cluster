@@ -526,6 +526,8 @@ def install_host(run, backend, node, daemon):
                         "--version", "beta" if local else daemon["version"], "--storage", "zfs"], timeout=1200)
     if local:
         install(run, backend, node, daemon)
+    # The staged copies duplicate /usr/local/bin; on an 8 GiB root they'd eat the Pool's room.
+    backend.exec(node, ["rm", "-rf", "/opt/ployz-verify"])
 
 
 def require_running(run, backend, nodes):
