@@ -108,7 +108,7 @@ async function renderProvider(organizationSlug: string) {
 
 const machine: RuntimeMachineRecord = {
   id: "machine-a", name: "edge-a", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [],
-  acceptsBuilds: true, acceptsServices: true, storage: null, buildConcurrency: null, region: null, labels: {}, memoryAvailableBytes: null, effectiveBuildConcurrency: 1,
+  acceptsBuilds: true, acceptsServices: true, storage: null, buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1,
   runningBuilds: 0, daemonVersion: "0.4.0", capabilities: [], poolCommittableBytes: null, sealing: null, membership: "up",
   heard: "answered", unanswered: false, observedContainerCount: 1, observedAt: "2026-11-30T00:00:00.000Z",
 };
