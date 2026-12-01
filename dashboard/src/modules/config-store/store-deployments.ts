@@ -420,11 +420,6 @@ export function deploymentByline(deployment: DeploymentView, service: string | u
   ].filter(Boolean).join(" · ");
 }
 
-/** A synced write's time as the CLI prints it: tenths of a millisecond below 10 ms. */
-function syncMillis(micros: number) {
-  return micros < 10_000 ? `${(micros / 1000).toFixed(1)} ms` : `${Math.floor(micros / 1000)} ms`;
-}
-
 /**
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken
  * reference left out, where a Config file left one empty, a Server left without ingress, ingress it couldn't check, an
@@ -471,9 +466,6 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
       // A Server that didn't answer or is down is skipped, and the Service's copies start on the others.
       case "moved_off":
         return `${name ?? runtimeName(found.service)}: ${found.machine} was skipped, so its new copies started on ${found.started_on.join(", ")}. Any copy still on ${found.machine} keeps answering until a deploy reaches it`;
-      // The planner ranks a Server far slower than the Cluster's median last, and still uses it when nothing else fits.
-      case "slow_disk":
-        return `${name ?? found.machine} has a slow disk (${syncMillis(found.write_micros)} per synced write, Cluster median ${syncMillis(found.median_micros)}), so this deployment puts new copies of ${found.services.join(", ")} on other Servers`;
       // Only a Deploy with no_prune keeps it, so this one did.
       case "not_in_store":
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;

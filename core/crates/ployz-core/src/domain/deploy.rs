@@ -15,7 +15,6 @@ use super::{
 use crate::{
     ContainerId, DockerVolumeId, DockerVolumeName, IngressHost, MachineId, MachineName, Namespace,
     Operator, ProvisionedVolumeMaximumBytes, QualifiedService, RpcError, ServiceId, ServiceName,
-    sync_millis,
 };
 use thiserror::Error;
 
@@ -1213,15 +1212,6 @@ pub enum DeployWarning {
         machine: MachineName,
         started_on: Vec<MachineName>,
     },
-    /// `machine`'s disk is slow next to the Cluster's, as [`SlowDisks`](crate::SlowDisks) reads it from
-    /// this plan's snapshot, so the plan put new copies of `services` that `machine` could
-    /// have taken on other Servers. It still takes a copy when no other Server can.
-    SlowDisk {
-        machine: MachineName,
-        write_micros: u32,
-        median_micros: u32,
-        services: Vec<ServiceName>,
-    },
     /// `service` runs in the Namespace, and neither the target nor the removals
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
@@ -1263,7 +1253,6 @@ impl DeployWarning {
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
-            | Self::SlowDisk { .. }
             | Self::NotInStore { .. }
             | Self::Unrecognized => None,
         }
@@ -1290,7 +1279,6 @@ impl DeployWarning {
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
-            | Self::SlowDisk { .. }
             | Self::NotInStore { .. }
             | Self::Unrecognized => None,
         }
@@ -1384,22 +1372,6 @@ impl Display for DeployWarning {
                 started_on
                     .iter()
                     .map(MachineName::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            Self::SlowDisk {
-                machine,
-                write_micros,
-                median_micros,
-                services,
-            } => write!(
-                f,
-                "{machine} has a slow disk ({} per synced write, Cluster median {}), so this deploy puts new copies of {} on other Servers.",
-                sync_millis(*write_micros),
-                sync_millis(*median_micros),
-                services
-                    .iter()
-                    .map(ServiceName::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
