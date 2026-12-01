@@ -56,6 +56,13 @@ fn host() -> HostFacts {
     }
 }
 
+fn root_only(mut facts: HostFacts) -> HostFacts {
+    if let Some(disks) = &mut facts.disks {
+        disks.retain(|disk| matches!(disk.role, DiskRole::Root { .. }));
+    }
+    facts
+}
+
 fn codes(blockers: &[Blocker]) -> Vec<&str> {
     blockers
         .iter()
@@ -221,11 +228,12 @@ fn no_systemd_blocks() {
 }
 
 #[test]
-fn a_root_disk_under_30_gib_blocks() {
-    for (gib, blocked) in [(29, true), (31, false)] {
+fn a_root_disk_under_7_gib_blocks_and_an_8_gb_one_does_not() {
+    // An "8 GB" disk sold in decimal bytes holds 7.45 GiB.
+    for (bytes, blocked) in [(6 * GIB, true), (8_000_000_000, false), (8 * GIB, false)] {
         let mut facts = host();
         if let Some(disk) = facts.disks.iter_mut().flatten().next() {
-            disk.size_bytes = gib * GIB;
+            disk.size_bytes = bytes;
         }
         let blockers = assess(&facts).blockers;
         if blocked {
@@ -233,11 +241,11 @@ fn a_root_disk_under_30_gib_blocks() {
                 blockers,
                 [Blocker::new(
                     BlockerCode::DiskTooSmall,
-                    "Disk is 29 GiB. Ployz needs 30 GiB."
+                    "Disk is 6 GiB. Ployz needs 7 GiB."
                 )]
             );
         } else {
-            assert!(blockers.is_empty(), "{gib} GiB: {blockers:?}");
+            assert!(blockers.is_empty(), "{bytes} bytes: {blockers:?}");
         }
     }
 }
@@ -384,7 +392,7 @@ fn secure_boot_stops_zfs_only_where_the_module_is_built() {
 fn zfs_validation_preserves_the_host_root_reserve() {
     let size_bytes = 100 * GIB;
     let reserve = ployz_core::storage_host_reserve(size_bytes);
-    let mut facts = host();
+    let mut facts = root_only(host());
     facts.root_filesystem = Filesystem {
         size_bytes,
         available_bytes: reserve + ZFS_SMOKE_BYTES - 1,
@@ -396,14 +404,43 @@ fn zfs_validation_preserves_the_host_root_reserve() {
         reason,
         Blocker::new(
             BlockerCode::RootReserve,
-            format!(
-                "Host root has {} bytes available; ZFS validation needs {ZFS_SMOKE_BYTES} bytes while preserving the {reserve}-byte host-root reserve",
-                reserve + ZFS_SMOKE_BYTES - 1
-            )
+            "The disk has 25.1 GiB free, and managed volumes need 25.1 GiB, as Ployz keeps 25.0 GiB of it for the system. Free some space, use a bigger disk, or add `--storage none` to start without managed volumes."
         )
     );
     facts.root_filesystem.available_bytes = reserve + ZFS_SMOKE_BYTES;
     assert_eq!(zfs_refusal(&facts), None);
+}
+
+#[test]
+fn an_8_gib_aws_root_takes_a_pool_and_a_6_gib_one_takes_only_a_disk() {
+    let mut facts = root_only(host());
+    // A fresh 8 GiB EBS root under Ubuntu 24.04: a 7.6 GiB filesystem with 5.4 GiB free.
+    facts.root_filesystem = Filesystem {
+        size_bytes: 7_600 * GIB / 1000,
+        available_bytes: 5_400 * GIB / 1000,
+    };
+    assert_eq!(zfs_refusal(&facts), None);
+    facts.root_filesystem = Filesystem {
+        size_bytes: 6 * GIB,
+        available_bytes: GIB,
+    };
+    assert_eq!(zfs_refusal(&facts), Some(BlockerCode::RootReserve));
+    let empty = Disk {
+        path: "/dev/nvme1n1".into(),
+        by_id: Some("nvme-Amazon_Elastic_Block_Store_vol1".into()),
+        size_bytes: 20 * GIB,
+        role: DiskRole::Empty,
+    };
+    facts.disks.get_or_insert_default().push(empty);
+    let ZfsEligibility::Eligible { targets, .. } = assess(&facts).zfs else {
+        panic!("a Pool on its own disk needs the root reserve");
+    };
+    assert_eq!(
+        targets,
+        [ZfsTarget::Disk {
+            by_id: "nvme-Amazon_Elastic_Block_Store_vol1".into()
+        }]
+    );
 }
 
 #[test]

@@ -303,20 +303,27 @@ fn unknown(message: &str) -> StorageCapacityError {
     }
 }
 
+/// The least headroom a Pool keeps beside its commitments, small enough that a 1 GiB Volume
+/// fits on an 8 GiB disk.
+const MINIMUM_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The least root space kept for the operating system, its images and logs on a small disk.
+const MINIMUM_HOST_RESERVE_BYTES: u64 = 2 * STORAGE_GIB;
+
 /// Pool headroom applied consistently when planning, creating, and growing.
 ///
 /// # Errors
 /// Returns unknown capacity if arithmetic overflows.
 pub fn storage_with_headroom(commitment: u64) -> Result<u64, StorageCapacityError> {
     commitment
-        .checked_add((commitment / 10).max(STORAGE_GIB))
+        .checked_add((commitment / 10).max(MINIMUM_HEADROOM_BYTES))
         .ok_or_else(|| unknown("commitments overflow u64"))
 }
 
 /// Root space preserved for the operating system.
 #[must_use]
 pub fn storage_host_reserve(total: u64) -> u64 {
-    (total / 4).max(10 * STORAGE_GIB)
+    (total / 4).max(MINIMUM_HOST_RESERVE_BYTES)
 }
 
 /// Rounded backing growth, preserving the difference between backing length and ZFS size.
@@ -597,7 +604,7 @@ mod tests {
         };
         capacity.unmanaged_used_bytes = 0;
         let error = capacity
-            .budget(&BTreeMap::from([(name, maximum(3))]))
+            .budget(&BTreeMap::from([(name, maximum(4))]))
             .unwrap_err()
             .into_rpc_error();
         assert_eq!(error.details.get("shortfall_bytes").unwrap(), STORAGE_GIB);
@@ -735,7 +742,7 @@ mod tests {
     fn committable_bytes_is_the_largest_bound_a_fixed_pool_admits() {
         let mut capacity = StorageCapacity {
             backing: StorageBacking::Fixed {
-                pool_size_bytes: 10 * STORAGE_GIB,
+                pool_size_bytes: 2 * STORAGE_GIB,
             },
             unmanaged_used_bytes: 0,
             slot_bound_bytes: 0,
@@ -744,7 +751,7 @@ mod tests {
         };
         assert_eq!(
             assert_committable_is_the_admission_edge(&capacity),
-            10 * STORAGE_GIB - STORAGE_GIB
+            2 * STORAGE_GIB - MINIMUM_HEADROOM_BYTES
         );
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 100 * STORAGE_GIB,
@@ -805,17 +812,43 @@ mod tests {
     }
 
     #[test]
+    fn a_first_volume_fits_beside_the_system_on_an_8_gib_disk() {
+        // Each disk after install: about 3 GiB of system, Docker and Ployz.
+        for (disk_gib, hint_gib) in [(8, 1), (16, 7), (30, 16), (100, 64)] {
+            let capacity = StorageCapacity {
+                backing: StorageBacking::Unallocated {
+                    host_total_bytes: disk_gib * STORAGE_GIB,
+                    host_available_bytes: (disk_gib - 3) * STORAGE_GIB,
+                },
+                unmanaged_used_bytes: 0,
+                slot_bound_bytes: 0,
+                volumes: BTreeMap::new(),
+                copies: BTreeMap::new(),
+            };
+            assert_committable_is_the_admission_edge(&capacity);
+            assert_eq!(
+                capacity.committable_hint_bytes().unwrap(),
+                hint_gib * STORAGE_GIB,
+                "{disk_gib} GiB disk"
+            );
+        }
+    }
+
+    #[test]
     fn slot_bounds_count_against_committable_bytes() {
         let capacity = StorageCapacity {
             backing: StorageBacking::Fixed {
-                pool_size_bytes: 10 * STORAGE_GIB,
+                pool_size_bytes: 2 * STORAGE_GIB,
             },
             unmanaged_used_bytes: 0,
-            slot_bound_bytes: 2 * STORAGE_GIB,
+            slot_bound_bytes: STORAGE_GIB,
             volumes: BTreeMap::new(),
             copies: BTreeMap::new(),
         };
-        assert_eq!(capacity.committable_bytes().unwrap(), 7 * STORAGE_GIB);
+        assert_eq!(
+            capacity.committable_bytes().unwrap(),
+            STORAGE_GIB - MINIMUM_HEADROOM_BYTES
+        );
     }
 
     #[test]
@@ -850,11 +883,14 @@ mod tests {
             volumes: BTreeMap::new(),
             copies: BTreeMap::new(),
         };
-        let roomy = fixed(10 * STORAGE_GIB, 0);
-        assert_eq!(roomy.committable_bytes().unwrap(), 9 * STORAGE_GIB);
-        assert_eq!(roomy.committable_hint_bytes().unwrap(), 8 * STORAGE_GIB);
-        let drifting = fixed(10 * STORAGE_GIB, 1000);
-        assert_eq!(drifting.committable_hint_bytes().unwrap(), 8 * STORAGE_GIB);
+        let roomy = fixed(2 * STORAGE_GIB, 0);
+        assert_eq!(
+            roomy.committable_bytes().unwrap(),
+            2 * STORAGE_GIB - MINIMUM_HEADROOM_BYTES
+        );
+        assert_eq!(roomy.committable_hint_bytes().unwrap(), STORAGE_GIB);
+        let drifting = fixed(2 * STORAGE_GIB, 1000);
+        assert_eq!(drifting.committable_hint_bytes().unwrap(), STORAGE_GIB);
         assert_eq!(
             fixed(STORAGE_GIB + 1, 0).committable_hint_bytes().unwrap(),
             0

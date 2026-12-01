@@ -15,8 +15,8 @@ use ployz_core::StoragePreparation;
 use ployz_core::probe_document::{OsRelease, Virtualization};
 
 use super::assess::{
-    ZFS_SMOKE_BYTES, read_root_filesystem, read_secure_boot_variable, read_virtualization,
-    root_reserve_blocker,
+    PoolPlace, ZFS_SMOKE_BYTES, read_root_filesystem, read_secure_boot_variable,
+    read_virtualization, root_room_blocker,
 };
 use super::packages::PackageManager;
 use super::zfs_route::{RouteStop, ZfsRoute, choose};
@@ -37,7 +37,7 @@ pub(super) fn prepare_storage(
     match storage {
         StoragePreparation::None => Ok(()),
         StoragePreparation::Zfs { device: None } => {
-            prepare_zfs(paths)?;
+            prepare_zfs(paths, PoolPlace::RootFile)?;
             reconcile_device_pool_marker(paths)?;
             println!("ZFS storage preparation validated; no Machine Pool was created");
             Ok(())
@@ -63,7 +63,7 @@ pub(super) fn prepare_storage(
                 return remember_device_pool(paths);
             }
             super::assess::empty_device(device)?;
-            prepare_zfs(paths)?;
+            prepare_zfs(paths, PoolPlace::Device)?;
             if !existing_device_pool(device, &paths.sys_class_block)? {
                 let assessed = super::assess::empty_device(device)?;
                 create_device_pool(device, &assessed, paths)?;
@@ -315,16 +315,16 @@ fn install_route(
     )
 }
 
-fn prepare_zfs(paths: &InstallPaths) -> Result<(), Error> {
+fn prepare_zfs(paths: &InstallPaths, place: PoolPlace) -> Result<(), Error> {
     let (os, route) = zfs_preflight(paths)?;
     let kernel = uname("-r", "read running kernel")?;
     // ZFS this Machine installed or built earlier stays, so a retry skips the package refresh.
     let install = !zfs_installed(&kernel);
-    // Before the host-root reserve, which reads the real disk, so tests can reach this refusal.
+    // Before the host-root check, which reads the real disk, so tests can reach this refusal.
     if install && matches!(route, ZfsRoute::AmazonLinux) {
         require_kernel_devel(&os, &kernel)?;
     }
-    require_host_root_reserve()?;
+    require_host_root_room(place)?;
     let cap = zfs_arc_max(paths)?;
     if install {
         let started = Instant::now();
@@ -336,7 +336,7 @@ fn prepare_zfs(paths: &InstallPaths) -> Result<(), Error> {
     persist_zfs_arc_max(paths, cap)?;
     run_host("load ZFS kernel module", "modprobe", ["zfs"])?;
     set_and_verify_zfs_arc_max(paths, cap)?;
-    validate_zfs(paths)?;
+    validate_zfs(paths, place)?;
     finished("Loaded ZFS and tested it with a scratch Pool", started);
     Ok(())
 }
@@ -747,8 +747,8 @@ pub(super) fn uname(arg: &str, stage: &str) -> Result<String, Error> {
     }
 }
 
-fn require_host_root_reserve() -> Result<(), Error> {
-    match root_reserve_blocker(read_root_filesystem()?) {
+fn require_host_root_room(place: PoolPlace) -> Result<(), Error> {
+    match root_room_blocker(read_root_filesystem()?, place) {
         Some(blocker) => Err(refuse(STAGE, blocker.message)),
         None => Ok(()),
     }
@@ -948,8 +948,8 @@ fn set_and_verify_zfs_arc_max(paths: &InstallPaths, cap: u64) -> Result<(), Erro
     }
 }
 
-fn validate_zfs(paths: &InstallPaths) -> Result<(), Error> {
-    require_host_root_reserve()?;
+fn validate_zfs(paths: &InstallPaths, place: PoolPlace) -> Result<(), Error> {
+    require_host_root_room(place)?;
     let stage = staging_directory(&paths.staging_dir)?;
     let backing = stage.path().join("backing");
     write_private(&backing, b"", "create ZFS smoke backing file")?;

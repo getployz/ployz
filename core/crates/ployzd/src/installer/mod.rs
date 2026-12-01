@@ -332,8 +332,9 @@ async fn install_locked(
         } => {
             // Before the ZFS build or any change: Ployz can't use every Docker it would retain.
             let started = Instant::now();
+            assess::verify_disk()?;
             verify_docker()?;
-            finished("Checked Docker", started);
+            finished("Checked the disk and Docker", started);
             prepare_storage(storage, paths)?;
             let started = Instant::now();
             install_prerequisites()?;
