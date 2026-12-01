@@ -9,6 +9,7 @@ use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::machine_calls::SlotPolicy;
 use crate::deploy::machine_calls::{Outstanding, RESTART_WAIT, RestartTolerant};
 use crate::deploy::progress::Progress;
+use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, AnswerWhen, ContainerId, ContainerKind, ContainerLocator, ContainerNow,
     ContainerRefusalReason, ContainerWant, CopyRotation, CreationKey, DeploymentLogId, Drain,
@@ -111,6 +112,7 @@ pub(super) async fn remove_stray<C: MachineOperations>(
     (service, machine_id, container_id): (&QualifiedService, &MachineId, ContainerId),
     cancellation: &CancellationToken,
 ) {
+    let stopping = progress.step(StepName::StoppingOld, Some(&service.name));
     let removed = within_restart(
         machine_id,
         cleanup::gone(
@@ -130,7 +132,10 @@ pub(super) async fn remove_stray<C: MachineOperations>(
         }
     };
     let error = match answer {
-        Ok(cleanup::Gone::Removed) => return,
+        Ok(cleanup::Gone::Removed) => {
+            stopping.done();
+            return;
+        }
         Ok(cleanup::Gone::InRotation { .. }) => {
             shared.report.name_left(
                 progress,
