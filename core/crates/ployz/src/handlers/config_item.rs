@@ -122,7 +122,7 @@ fn id_flag(name: &'static str, help: &'static str) -> clap::Arg {
         .help(help)
 }
 
-pub(super) fn create(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn create(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let mounts = matches
         .get_many::<String>("mount")
@@ -147,10 +147,10 @@ pub(super) fn create(root: &ArgMatches) -> Result<(), Error> {
         name: config_name(matches, "name")?,
         mounts,
     })?;
-    staged(matches, &created, "Staged new Config", "")
+    staged(matches, out, &created, "Staged new Config", "")
 }
 
-pub(super) fn put(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn put(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let source = matches
         .get_one::<String>("from")
@@ -189,20 +189,23 @@ pub(super) fn put(root: &ArgMatches) -> Result<(), Error> {
         uid: matches.get_one("uid").copied(),
         gid: matches.get_one("gid").copied(),
     })?;
-    staged(matches, &put, "Staged Config", &unchanged)
+    staged(matches, out, &put, "Staged Config", &unchanged)
 }
 
-pub(super) fn remove_file(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn remove_file(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let removed = store::store(root)?.write(&RemoveConfigFile {
         environment: store::environment(matches)?,
         config: config_name(matches, "config")?,
         file: file_name(matches)?,
     })?;
-    staged(matches, &removed, "Staged Config", "")
+    staged(matches, out, &removed, "Staged Config", "")
 }
 
-pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let view = store::store(root)?.read(&ConfigsQuery {
         environment: store::environment(matches)?,
@@ -220,7 +223,7 @@ pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
                 .map_or_else(|| Cell::from(""), |word| Cell::status(word, Tone::Change)),
         ]);
     }
-    crate::ui::list(&view, &table)
+    out.list(&view, &table)
 }
 
 fn next_deploy(listing: &ConfigListing) -> Option<String> {
@@ -242,7 +245,7 @@ fn next_deploy(listing: &ConfigListing) -> Option<String> {
     (!mounts.is_empty()).then(|| mounts.join(", "))
 }
 
-pub(super) fn inspect(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let view = store::store(root)?.read(&ConfigItemQuery {
         environment: store::environment(matches)?,
@@ -261,7 +264,7 @@ pub(super) fn inspect(root: &ArgMatches) -> Result<(), Error> {
             format_args!("{} at {}", mount.service, mount.dir),
         );
     }
-    crate::ui::finish(&view, || {
+    out.reply(&view, || {
         crate::ui::record(&record);
         for file in &listing.config.files {
             crate::ui::stream(format_args!(
@@ -279,7 +282,7 @@ pub(super) fn inspect(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let renamed = store::store(root)?.write(&RenameConfig {
         environment: store::environment(matches)?,
@@ -287,19 +290,25 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
         name: config_name(matches, "name")?,
     })?;
     let unchanged = format!("Config {} already has that name", renamed.config.name);
-    staged(matches, &renamed, "Staged rename of Config", &unchanged)
+    staged(
+        matches,
+        out,
+        &renamed,
+        "Staged rename of Config",
+        &unchanged,
+    )
 }
 
-pub(super) fn delete(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn delete(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let deleted = store::store(root)?.write(&DeleteConfig {
         environment: store::environment(matches)?,
         config: config_name(matches, "config")?,
     })?;
-    staged(matches, &deleted, "Staged delete of Config", "")
+    staged(matches, out, &deleted, "Staged delete of Config", "")
 }
 
-pub(super) fn mount(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn mount(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let dir = mount_dir(matches)?;
     let service = store::service_name(matches, "service")?;
@@ -313,7 +322,7 @@ pub(super) fn mount(root: &ArgMatches) -> Result<(), Error> {
         "{service} already mounts Config {} there",
         mounted.config.name
     );
-    staged(matches, &mounted, "Staged mount of Config", &unchanged)
+    staged(matches, out, &mounted, "Staged mount of Config", &unchanged)
 }
 
 /// `DIR`, or for `config add`'s `SERVICE:/DIR` typed here, the order this takes.
@@ -337,7 +346,7 @@ fn mount_dir(matches: &ArgMatches) -> Result<String, Error> {
     )))
 }
 
-pub(super) fn unmount(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn unmount(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let service = store::service_name(matches, "service")?;
     let unmounted = store::store(root)?.write(&DetachConfig {
@@ -346,7 +355,13 @@ pub(super) fn unmount(root: &ArgMatches) -> Result<(), Error> {
         config: config_name(matches, "config")?,
     })?;
     let unchanged = format!("{service} does not mount Config {}", unmounted.config.name);
-    staged(matches, &unmounted, "Staged unmount of Config", &unchanged)
+    staged(
+        matches,
+        out,
+        &unmounted,
+        "Staged unmount of Config",
+        &unchanged,
+    )
 }
 
 fn files_word(config: &ConfigSummary) -> String {
@@ -370,19 +385,20 @@ fn mounts_word(mounts: &[ConfigMountAt]) -> String {
 /// so says nothing changed and why: `unchanged`.
 fn staged(
     matches: &ArgMatches,
+    out: crate::ui::Answer,
     result: &ConfigStaged,
     what: &str,
     unchanged: &str,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     // A person is never told the next command here; `--json` carries it.
-    StagedReport::of(
+    let (_, done) = StagedReport::of(
         matches,
         result,
         format!("{what} {}", result.config.name),
         unchanged.to_owned(),
         Then::Diff,
     )
-    .print_changes(|| {
+    .reply_changes(out, || {
         for file in &result.config.files {
             crate::ui::stream(format_args!(
                 "  {} ({} bytes, mode {})",
@@ -392,7 +408,7 @@ fn staged(
             ));
         }
     })?;
-    Ok(())
+    Ok(done)
 }
 
 fn config_name(matches: &ArgMatches, arg: &str) -> Result<ConfigName, Error> {

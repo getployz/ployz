@@ -160,7 +160,7 @@ pub(super) fn expected(matches: &ArgMatches) -> Result<Option<Revision>, Error> 
         .transpose()
 }
 
-pub(super) fn get(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn get(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let path = matches
         .get_one::<String>("path")
@@ -216,7 +216,7 @@ pub(super) fn get(root: &ArgMatches) -> Result<(), Error> {
         view: &view,
         domains: domains.as_deref(),
     };
-    crate::ui::finish(&got, || {
+    out.reply(&got, || {
         if view.settings.is_empty() && only.is_none() {
             ui::note(format_args!(
                 "No Services in {}/{} yet.",
@@ -296,10 +296,10 @@ fn got(settings: &[SettingRow], domains: &[DomainRow], every: bool) -> Vec<Strin
     lines
 }
 
-pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     if let Some(file) = matches.get_one::<String>("from-env-file") {
-        return set_from_env_file(root, file);
+        return set_from_env_file(root, file, out);
     }
     if let Some(patch) = matches.get_one::<Withheld>("patch").map(Withheld::typed) {
         let inline = patch != "-";
@@ -332,6 +332,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
                 path: SettingPath::parse(&service)?,
                 value,
             }],
+            out,
         );
     }
     if let Some(to) = matches.get_one::<String>("rename") {
@@ -351,6 +352,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
                 to: to.clone(),
                 update_references: matches.get_flag("update-references"),
             }],
+            out,
         );
     }
     if matches.get_flag("secret") {
@@ -378,6 +380,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
                 path: setting,
                 value,
             }],
+            out,
         );
     }
     let assignments = matches
@@ -419,7 +422,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
             Ok(Change::Set { path, value })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    edit(root, changes)
+    edit(root, changes, out)
 }
 
 /// `value` as `set` sends it for `path`: a Server named as a Preferred Builder becomes
@@ -566,7 +569,7 @@ fn read_secret(path: &str, stdin: impl Read, stdin_is_terminal: bool) -> Result<
 /// `set SERVICE --from-env-file FILE [--secret]`: every variable in the file, in one
 /// edit. A variable the Service already holds as a secret is sealed again, never
 /// made plain.
-fn set_from_env_file(root: &ArgMatches, file: &str) -> Result<(), Error> {
+fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let service = one_service(
         matches,
@@ -643,7 +646,7 @@ fn set_from_env_file(root: &ArgMatches, file: &str) -> Result<(), Error> {
     if changes.is_empty() {
         return Err(Error::usage("The env file sets no variables"));
     }
-    edit(root, changes)
+    edit(root, changes, out)
 }
 
 /// `KEY=VALUE` lines of a .env file, read by core's one parser (the dashboard's raw editor uses it too).
@@ -666,7 +669,7 @@ fn lowercase_first(text: &str) -> String {
     })
 }
 
-pub(super) fn unset(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn unset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let changes = matches
         .get_many::<String>("path")
@@ -678,11 +681,20 @@ pub(super) fn unset(root: &ArgMatches) -> Result<(), Error> {
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    edit(root, changes)
+    edit(root, changes, out)
 }
 
-pub(super) fn edit(root: &ArgMatches, changes: Vec<Change>) -> Result<(), Error> {
-    edit_or_discard(root, changes, |_, _| Ok(false))
+fn edit(root: &ArgMatches, changes: Vec<Change>, out: ui::Answer) -> Result<ui::Done, Error> {
+    edit_with(
+        root,
+        changes,
+        |_, _| Ok(false),
+        |report, details| {
+            let (followed, done) = report.reply(out, details)?;
+            followed.say();
+            Ok(done)
+        },
+    )
 }
 
 /// `edit`, which says `Discarded` when `discarded` finds the edit put its paths back
@@ -692,6 +704,18 @@ pub(super) fn edit_or_discard(
     changes: Vec<Change>,
     discarded: impl FnOnce(&Store<'_>, &Edited) -> Result<bool, Error>,
 ) -> Result<(), Error> {
+    edit_with(root, changes, discarded, |report, details| {
+        report.print(details)?.say();
+        Ok(())
+    })
+}
+
+fn edit_with<T>(
+    root: &ArgMatches,
+    changes: Vec<Change>,
+    discarded: impl FnOnce(&Store<'_>, &Edited) -> Result<bool, Error>,
+    print: impl FnOnce(StagedReport<'_, typed_address::Reported<'_>>, &dyn Fn()) -> Result<T, Error>,
+) -> Result<T, Error> {
     let matches = leaf_matches(root);
     let unchanged = unchanged(&changes);
     let removes = changes
@@ -716,15 +740,15 @@ pub(super) fn edit_or_discard(
         ("Staged", Then::Deploy)
     };
     let shown = typed_address::Reported::of(&edited);
-    let followed = StagedReport::of(
+    let report = StagedReport::of(
         matches,
         &edited,
         format!("{verb} {}", super::joined(&edited.staged)),
         unchanged,
         then,
     )
-    .shown(&shown)
-    .print(|| {
+    .shown(&shown);
+    print(report, &|| {
         if !edited.immediate.is_empty() {
             crate::ui::stream(format_args!(
                 "Applied {} in {}.",
@@ -738,9 +762,7 @@ pub(super) fn edit_or_discard(
         for note in noted(edited.notes.iter().map(|noted| &noted.note)) {
             ui::note(note);
         }
-    })?;
-    followed.say();
-    Ok(())
+    })
 }
 
 /// Why an edit that changed nothing had nothing to change.

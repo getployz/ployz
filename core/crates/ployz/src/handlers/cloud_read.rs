@@ -644,7 +644,8 @@ pub(super) fn processes(
     credential: &Credential,
     scoped: Option<Scoped>,
     sort: super::service::ProcessOrder,
-) -> Result<(), Error> {
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     use super::service::ProcessOrder;
     let scoped = scoped.ok_or_else(|| Error::usage(NO_SCOPE))?;
     let mut answer: ContainersAnswer = ask(
@@ -682,8 +683,9 @@ pub(super) fn processes(
         "No containers run in this Environment.",
         chrono::Utc::now(),
     );
-    ui::finish(&json!({ "containers": answer }), || ui::rows(&table))?;
-    ui::unanswered(&answer.seen.unanswered)
+    let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
+    ui::unanswered(&answer.seen.unanswered)?;
+    Ok(done)
 }
 
 /// A container's state in the words the Servers' `ps` uses: `running, unhealthy`,

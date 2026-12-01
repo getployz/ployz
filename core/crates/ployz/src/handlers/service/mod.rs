@@ -22,7 +22,7 @@ use ployz_core::EnvironmentValues;
 use super::{Error, cancellation_on_ctrl_c, leaf_matches, with_client, with_lister};
 
 /// List observed Service and hook Containers.
-pub fn processes(root: &ArgMatches) -> Result<(), Error> {
+pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let sort = *matches
         .get_one::<ProcessOrder>("sort")
@@ -30,7 +30,7 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
     let scoped = super::operator::scope(root)?;
     let namespace = scoped.as_ref().map(|scoped| scoped.namespace.clone());
     let labels = scoped.clone();
-    let credential = with_lister(root, no_processes, |client| {
+    let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
             let live = client.observe_services(&machines).await?;
@@ -62,14 +62,15 @@ pub fn processes(root: &ArgMatches) -> Result<(), Error> {
                 &retiring,
                 chrono::Utc::now(),
             );
-            crate::ui::finish_fanout("containers", &observations, &gaps, || {
+            out.fanout("containers", &observations, &gaps, || {
                 crate::ui::rows(&table);
             })
         })
     })?;
-    credential.map_or(Ok(()), |credential| {
-        super::cloud_read::processes(&credential, scoped, sort)
-    })
+    match asked {
+        Ok(done) => Ok(done),
+        Err((credential, out)) => super::cloud_read::processes(&credential, scoped, sort, out),
+    }
 }
 
 /// How `ps --sort` orders its rows.
@@ -89,7 +90,7 @@ impl ProcessOrder {
 }
 
 /// What `ps` lists for an Organization with no Servers yet.
-fn no_processes() -> Result<(), Error> {
+fn no_processes(out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let table = process_table(
         &[],
         None,
@@ -97,7 +98,7 @@ fn no_processes() -> Result<(), Error> {
         &HashSet::new(),
         chrono::Utc::now(),
     );
-    crate::ui::finish_fanout(
+    out.fanout(
         "containers",
         &Vec::<Process>::new(),
         &Gaps::default(),
@@ -392,16 +393,16 @@ fn runtime_health_rank(runtime: &ContainerRuntimeObservation) -> u8 {
 /// Restart the addressed Environment's Services one Container at a time. A Container is
 /// started again even when stopping it failed, and the first one that does not come back
 /// ends the restart, so the Containers not yet restarted keep serving.
-pub(super) fn restart(root: &ArgMatches) -> Result<(), Error> {
-    lifecycle(root, Lifecycle::Restart)
+pub(super) fn restart(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    lifecycle(root, Lifecycle::Restart, out)
 }
 
-pub(super) fn start(root: &ArgMatches) -> Result<(), Error> {
-    lifecycle(root, Lifecycle::Start)
+pub(super) fn start(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    lifecycle(root, Lifecycle::Start, out)
 }
 
-pub(super) fn stop(root: &ArgMatches) -> Result<(), Error> {
-    lifecycle(root, Lifecycle::Stop)
+pub(super) fn stop(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    lifecycle(root, Lifecycle::Stop, out)
 }
 
 /// What start, stop and restart do to a Container.
@@ -423,7 +424,11 @@ impl From<Lifecycle> for ContainerAction {
 }
 
 /// Start or stop the addressed Environment's Services.
-fn lifecycle(root: &ArgMatches, action: Lifecycle) -> Result<(), Error> {
+fn lifecycle(
+    root: &ArgMatches,
+    action: Lifecycle,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let namespace = super::operator::scope(root)?;
     let selectors = change_selectors(leaf, namespace.as_ref())?;
@@ -510,12 +515,12 @@ fn lifecycle(root: &ArgMatches, action: Lifecycle) -> Result<(), Error> {
                     "Stopped the restart. The rest are untouched: {rest}."
                 ));
             }
-            crate::ui::emit(&ServiceActionResult {
+            let done = out.json_only(&ServiceActionResult {
                 next: outcome.finish().is_err().then_some(hint.as_str()),
                 untouched: &untouched,
                 ..outcome.result(&live)
             })?;
-            outcome.finish()
+            outcome.finish().map(|()| done)
         })
     })
 }
