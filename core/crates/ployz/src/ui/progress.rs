@@ -823,7 +823,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ObservationOmitted { .. }
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
@@ -1359,7 +1359,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     }
                     DeployWarning::ObservationOmitted { gap: None, .. }
                     | DeployWarning::StorageHeadroom { .. }
-                    | DeployWarning::UnbudgetedDiskUsage
+                    | DeployWarning::RetiredDiskDisclaimer
                     | DeployWarning::StorageObservationUnknown { .. }
                     | DeployWarning::IngressHostname { .. }
                     | DeployWarning::ObserverRelativeHostnameConflict

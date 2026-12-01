@@ -102,7 +102,7 @@ pub(super) fn warnings(
                 gap,
             } => (*kind, *machine_id, gap, false),
             DeployWarning::StorageHeadroom { .. }
-            | DeployWarning::UnbudgetedDiskUsage
+            | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::IngressHostname { .. }
             | DeployWarning::ObserverRelativeHostnameConflict

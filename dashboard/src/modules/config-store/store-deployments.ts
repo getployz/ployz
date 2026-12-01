@@ -1,5 +1,5 @@
 import type {
-  BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
+  BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
   ServiceListing,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
@@ -425,6 +425,10 @@ function syncMillis(micros: number) {
   return micros < 10_000 ? `${(micros / 1000).toFixed(1)} ms` : `${Math.floor(micros / 1000)} ms`;
 }
 
+type ShownDeploymentWarning =
+  | Exclude<DeploymentWarning, { warning: DeployWarning }>
+  | { warning: Exclude<DeployWarning, { type: "unbudgeted_disk_usage" }> };
+
 /**
  * What a Deployment shipped despite, in words: "TOKEN not set", with the variable without a value it reads, a broken
  * reference left out, where a Config file left one empty, a Server left without ingress, ingress it couldn't check, an
@@ -432,7 +436,7 @@ function syncMillis(micros: number) {
  * Server's replaced copies may do once it is back, and every other finding the Engine reports. `name` is the shown
  * name of the Service or Server it is about, when the caller knows it.
  */
-export function deploymentWarningText(warning: DeploymentWarning, name?: string) {
+export function deploymentWarningText(warning: ShownDeploymentWarning, name?: string) {
   if ("warning" in warning) {
     const found = warning.warning;
     switch (found.type) {
@@ -456,8 +460,6 @@ export function deploymentWarningText(warning: DeploymentWarning, name?: string)
       // The planner warns only below 1 GiB.
       case "storage_headroom":
         return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
-      case "unbudgeted_disk_usage":
-        return "Volumes have their disk set aside, but image pulls and app writes may need more";
       case "storage_observation_unknown":
         return `${found.machine_name ?? found.machine_id} didn't report its storage, so this deployment put no Managed volume on it`;
       case "ingress_hostname":
