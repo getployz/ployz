@@ -151,12 +151,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     // Before Cloud mints a token, so a bad flag costs none.
     let shape = Shaping::from_matches(matches).pasted_args()?;
-    let servers = match super::super::cloud_read::servers(&acting.credential) {
-        Err(error) if matches.get_one::<String>("destination").is_some() => {
-            return Err(error);
-        }
-        servers => servers,
-    };
+    let servers = super::super::cloud_read::servers(&acting.credential);
     let founds = servers
         .as_ref()
         .is_ok_and(|answer| answer.servers.is_empty());
