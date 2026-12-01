@@ -8,7 +8,6 @@ export type ReplicaRow = {
   readonly labels?: Readonly<Record<string, string>>;
   readonly without?: readonly string[];
   readonly count: number;
-  /** The row names no region of its own, so it runs in the Environment's. */
   readonly followsHome?: boolean;
 };
 
@@ -90,14 +89,6 @@ const rowValue = (row: ReplicaRow): JsonValue => ({
   count: row.count,
 });
 
-/**
- * The `replicas` value that says `rows`, from what is true now: `current` as the next Deploy has it, `deployed` as the
- * Service last ran with it. Rows that say what was deployed write the deployed value as it was, which stages nothing,
- * but a list goes back only to a list.
- * Otherwise a value that names its regions keeps naming them, so a later change of the Environment's region doesn't move
- * it. A bare count stays bare while its one row is in the Environment's region. A list stays a list, each row naming its
- * region only where it did.
- */
 export function replicaValue(rows: readonly ReplicaRow[], home: string, current: JsonValue, deployed: JsonValue): JsonValue {
   const listed = listRows(current, home) !== null;
   const deployedListed = listRows(deployed, home) !== null;

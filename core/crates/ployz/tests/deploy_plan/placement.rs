@@ -4733,9 +4733,6 @@ fn advertising(mut machine: MachineObservation, capabilities: &[&str]) -> Machin
     machine
 }
 
-/// An older daemon drops a Service's rows, so a row's copies go only to a Server that
-/// says it reads them. A row whose only Server doesn't waits for its upgrade, and a
-/// Service without rows still runs there.
 #[test]
 fn a_row_waits_for_its_server_to_read_rows_and_a_counted_service_does_not() {
     let older = advertising(
@@ -4790,7 +4787,6 @@ fn a_row_waits_for_its_server_to_read_rows_and_a_counted_service_does_not() {
     assert_eq!(copies_of(&preview, "web"), vec![machine_id('1')]);
 }
 
-/// A Server two rows match is one place to spread to, whichever row comes first.
 #[test]
 fn a_server_two_rows_match_takes_one_copy_before_any_takes_a_second() {
     let narrow = serde_json::json!({"labels": {"disk": "nvme"}, "count": 1});
@@ -4830,8 +4826,6 @@ fn a_server_two_rows_match_takes_one_copy_before_any_takes_a_second() {
     }
 }
 
-/// Two waiting rows can't both count one copy. With the only copy in eu on a Server both
-/// rows match and a second copy elsewhere, the second stays in the other row's place.
 #[test]
 fn two_waiting_rows_never_count_one_copy_twice() {
     let api = by_rows(
@@ -4869,8 +4863,6 @@ fn two_waiting_rows_never_count_one_copy_twice() {
     );
 }
 
-/// While every row waits, the copies are counted narrowest row first, so a copy on the
-/// only NVMe Server fills the NVMe row and the one beside it fills the broad row.
 #[test]
 fn waiting_rows_keep_an_assignment_that_fills_them_all() {
     let api = by_rows(
@@ -4905,8 +4897,6 @@ fn waiting_rows_keep_an_assignment_that_fills_them_all() {
     );
 }
 
-/// Copies fill waiting rows as a matching, so two rows as wide as each other that share a
-/// Server are both filled when their copies allow it.
 #[test]
 fn waiting_rows_sharing_a_server_are_filled_by_the_copies_that_fit_them() {
     let api = by_rows(

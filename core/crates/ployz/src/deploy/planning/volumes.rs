@@ -187,14 +187,10 @@ impl<'snapshot> VolumePlan<'snapshot> {
         })
     }
 
-    /// Refuse `spec` when a Volume it mounts is on a Server not every row of its replicas
-    /// matches, or is shared with a Service whose configuration keeps it away from `spec`'s
-    /// region. A Server joining or coming back changes neither, so this is settled before
-    /// anything asks whether its region or rows have one.
-    ///
-    /// # Errors
-    /// Returns the Volume's refusal.
-    pub(super) fn refuse_kept_apart(&self, spec: &RequestedServiceSpec) -> Result<(), PlanError> {
+    pub(super) fn refuse_volume_conflicts(
+        &self,
+        spec: &RequestedServiceSpec,
+    ) -> Result<(), PlanError> {
         if !matches!(spec.mode, ServiceMode::Replicated { .. }) {
             return Ok(());
         }
@@ -1165,7 +1161,7 @@ fn volume_eligible_machine_ids(
     plan: &VolumePlan<'_>,
     options: &PlanOptions,
 ) -> Result<Vec<MachineId>, PlanError> {
-    plan.refuse_kept_apart(spec)?;
+    plan.refuse_volume_conflicts(spec)?;
     let mut machines = super::eligible_machines(spec, &plan.namespace, snapshot, options)?;
     planned_volume_constraints(spec, snapshot, plan, &mut machines)?;
     Ok(machines

@@ -24,9 +24,7 @@ pub(super) enum Exclusion {
     /// The Service mounts a born Volume, and the Machine doesn't advertise that it checks
     /// where a Volume's data began.
     ChecksNoOrigins,
-    /// The Service sets its replicas by rows, and the Machine's daemon says it doesn't
-    /// read them.
-    ReadsNoRows,
+    DeniesRows,
     /// The Service's new Containers carry a Free receipt, and the Machine doesn't take one.
     TakesNoFreeReceipt,
     /// Membership is neither up nor down: no RPC goes to the Machine. A refusal names
@@ -85,7 +83,7 @@ impl DeploySnapshot {
                     } else if !requested.rows.is_empty()
                         && machine.machine.runtime.claim(PLACEMENT_ROWS_CAPABILITY) == Claim::Lacks
                     {
-                        Candidacy::Excluded(Exclusion::ReadsNoRows)
+                        Candidacy::Excluded(Exclusion::DeniesRows)
                     } else if born
                         && machine.machine.runtime.claim(VOLUME_ORIGIN_CAPABILITY)
                             != Claim::Advertises
@@ -148,7 +146,7 @@ impl<'snapshot> Candidates<'snapshot> {
                     Candidacy::Excluded(Exclusion::Silent) => ServerAway::Silent,
                     Candidacy::Excluded(Exclusion::WorkNotAccepted) => ServerAway::TakesNoServices,
                     Candidacy::Excluded(Exclusion::Unreached) => ServerAway::Unreached,
-                    Candidacy::Excluded(Exclusion::ReadsNoRows) => ServerAway::Outdated,
+                    Candidacy::Excluded(Exclusion::DeniesRows) => ServerAway::Outdated,
                     Candidacy::Excluded(
                         Exclusion::PlacementMismatch
                         | Exclusion::ChecksNoOrigins

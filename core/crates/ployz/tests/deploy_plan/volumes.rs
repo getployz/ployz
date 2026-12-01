@@ -1134,9 +1134,6 @@ fn a_volume_on_a_server_no_row_matches_stops_its_service_as_a_conflict() {
     );
 }
 
-/// A row that matches no Server waits, but the Volume's Server not matching it is a
-/// conflict now: no Server joining fixes it. A row in the Volume's region but another
-/// pool is refused the same way, not as a Volume outside the region.
 #[test]
 fn a_volume_outside_its_row_is_a_conflict_before_the_row_waits_or_the_region_is_checked() {
     let (web, db) = web_and_db();
@@ -1185,8 +1182,6 @@ fn a_volume_outside_its_row_is_a_conflict_before_the_row_waits_or_the_region_is_
     }
 }
 
-/// Services that share a Volume run on its one Server, so a Service whose rows that
-/// Server can't all fill is refused rather than given every copy there.
 #[test]
 fn a_service_sharing_a_volume_with_a_row_its_server_cant_fill_is_refused() {
     let api = by_rows(

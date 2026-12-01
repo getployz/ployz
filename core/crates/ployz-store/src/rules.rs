@@ -202,7 +202,7 @@ pub(crate) fn check_write(
         Problem::Writers { volume, replicas } => refusing.writers(volume, *replicas),
         Problem::StartFirst { service, volume } => refusing.start_first(service, volume),
         Problem::Regions { service, volume } => refusing.regions(service, volume, "region"),
-        Problem::Rows { service, volume } => refusing.regions(service, volume, "row"),
+        Problem::RowsSplitVolume { service, volume } => refusing.regions(service, volume, "row"),
         Problem::Cycle(members) => refusing.cycle(members),
     })
 }
@@ -211,16 +211,26 @@ pub(crate) fn check_write(
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Problem {
     /// A Volume without Shared Writes, by lineage, and how many replicas write it.
-    Writers { volume: String, replicas: u32 },
+    Writers {
+        volume: String,
+        replicas: u32,
+    },
     /// A Service that updates start-first mounts a Volume without Shared Writes, both
     /// by lineage: its old and new replicas would write it at once.
-    StartFirst { service: String, volume: String },
+    StartFirst {
+        service: String,
+        volume: String,
+    },
     /// A Service counts its replicas in several regions and mounts a Volume, both by
     /// lineage: the Volume is on one Server.
-    Regions { service: String, volume: String },
-    /// A Service sets its replicas in several rows and mounts a Volume, both by lineage:
-    /// the Volume is on one Server, which can't fill every row.
-    Rows { service: String, volume: String },
+    Regions {
+        service: String,
+        volume: String,
+    },
+    RowsSplitVolume {
+        service: String,
+        volume: String,
+    },
     /// Variables, as (Service lineage, key), that reference each other in a cycle:
     /// one strongly connected group, so an unrelated edit finds the same one.
     Cycle(BTreeSet<(String, String)>),
@@ -308,7 +318,7 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
         let replicas = &service.config.replicas;
         let problem: fn(String, String) -> Problem =
             if replicas.rows().is_some_and(|rows| rows.len() > 1) {
-                |service, volume| Problem::Rows { service, volume }
+                |service, volume| Problem::RowsSplitVolume { service, volume }
             } else if replicas.regions().nth(1).is_some() {
                 |service, volume| Problem::Regions { service, volume }
             } else {
@@ -639,8 +649,6 @@ impl<'a> Refusing<'a> {
         )
     }
 
-    /// Service `service` counts its replicas in several of `place` (a region or a row)
-    /// and mounts Volume `volume` (lineages).
     fn regions(&self, service: &str, volume: &str, place: &str) -> RpcError {
         let service = self.name(service);
         let volume = self.volume(volume);
