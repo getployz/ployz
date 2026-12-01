@@ -948,11 +948,12 @@ fn founder_result(
 }
 
 /// Enroll a joiner with its Collector already pointed at Cloud, so the spans of the join after
-/// its restart wait in the Collector's queue until Cloud publishes the Machine and takes them.
-/// The Server records the target and answers; its Collector starts on its own, off the join's
-/// path. Cloud sets the same target once it publishes the Machine, so a target that fails to
-/// set only loses those spans. A failed Enroll that left the Server
-/// uninitialized takes the target back, so it doesn't keep pushing to this Cloud.
+/// its restart can wait in the Collector's queue until Cloud publishes the Machine and takes
+/// them. The Server records the target and answers; its Collector starts on its own, off the
+/// join's path, so spans sent before it runs are lost. Cloud sets the same target once it
+/// publishes the Machine, so a target that fails to set only loses those spans. A failed Enroll
+/// that left the Server uninitialized takes the target back, so it doesn't keep pushing to this
+/// Cloud.
 async fn enroll_pushing(
     client: &mut Client,
     cloud_url: &str,
