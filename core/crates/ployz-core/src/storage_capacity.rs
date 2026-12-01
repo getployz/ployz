@@ -312,10 +312,18 @@ const MINIMUM_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
 const MINIMUM_HOST_RESERVE_BYTES: u64 = STORAGE_GIB;
 const MAXIMUM_HOST_RESERVE_BYTES: u64 = 20 * STORAGE_GIB;
 
-/// What ZFS keeps of a new file-backed Pool's backing for itself: the space past its last whole
-/// metaslab, up to 256 MiB on a Pool of a few GiB, and its labels. A first Pool allocates it up
-/// front, so a small one doesn't grow by a whole GiB the moment it's created.
-pub const FIRST_POOL_ZFS_BYTES: u64 = 384 * 1024 * 1024;
+/// What ZFS keeps for itself of a new file-backed Pool's backing of `size` bytes: the space past
+/// its last whole metaslab, plus labels. Below 8 GiB a metaslab is at most 256 MiB; up to 100 GiB
+/// it's 512 MiB, and beyond that at most a hundredth of the Pool. A first Pool allocates this up
+/// front, so it doesn't grow by a whole GiB the moment it's created.
+#[must_use]
+pub fn first_pool_zfs_bytes(size: u64) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    if size < 7 * STORAGE_GIB + 512 * MIB {
+        return 384 * MIB;
+    }
+    (size / 100).max(512 * MIB) + 128 * MIB
+}
 
 /// Pool headroom applied consistently when planning, creating, and growing.
 ///
@@ -457,7 +465,7 @@ impl StorageCapacity {
                         0
                     } else {
                         minimum
-                            .checked_add(FIRST_POOL_ZFS_BYTES)
+                            .checked_add(first_pool_zfs_bytes(minimum))
                             .ok_or_else(|| unknown("initial Pool estimate overflows u64"))?
                     },
                     host_available_bytes,
@@ -827,7 +835,7 @@ mod tests {
             (gib(68), gib(31), 1),
             (gib(160), gib(130), 9),
             (gib(1000), gib(970), 78),
-            (gib(10240), gib(10200), 908),
+            (gib(10240), gib(10200), 899),
         ] {
             let capacity = StorageCapacity {
                 backing: StorageBacking::Unallocated {
@@ -958,9 +966,9 @@ mod tests {
         assert_eq!(error.details.get("code").unwrap(), "insufficient_storage");
         assert_eq!(
             error.details.get("shortfall_bytes").unwrap(),
-            5_986_110_668u64
+            6_331_855_535u64
         );
-        assert!(error.message.contains("5.58 GiB"));
+        assert!(error.message.contains("5.90 GiB"));
         capacity.backing = StorageBacking::Fixed {
             pool_size_bytes: 60 * STORAGE_GIB,
         };

@@ -258,7 +258,7 @@ async fn growth_extends_non_aligned_backing_in_whole_gibibytes() {
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert!(
         log.contains(&format!(
-            "fallocate -l 14468671078 {}",
+            "fallocate -l 14737106534 {}",
             test.0.join(POOL_BACKING_FILE).display()
         )),
         "{log}"
@@ -800,7 +800,7 @@ async fn initial_capacity_uses_ten_percent_when_it_exceeds_one_gibibyte() {
         json!({"Err":""})
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("fallocate -l 13394929254 ").count(), 1);
+    assert_eq!(log.matches("fallocate -l 13663364710 ").count(), 1);
     assert_eq!(log.matches("fallocate -l ").count(), 1);
     assert!(!log.contains("zpool online -e"));
     assert!(log.contains("-o ashift=12 -o autotrim=off -O canmount=off"));

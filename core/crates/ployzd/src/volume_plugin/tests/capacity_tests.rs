@@ -184,7 +184,7 @@ async fn batch_preparation_reserves_capacity_before_docker_creates_volumes() {
         fake_first_pool(&test.0, 4096),
     ));
     // Each 40 GiB Volume fits individually; the combined estimate (88 GiB plus
-    // 384 MiB for initial ZFS size loss) exceeds the 80 GiB beyond the reserve.
+    // ZFS's share of a Pool that size) exceeds the 80 GiB beyond the reserve.
     let response = post(
         &socket,
         "/Storage.Prepare",
@@ -198,7 +198,7 @@ async fn batch_preparation_reserves_capacity_before_docker_creates_volumes() {
     );
     assert_eq!(
         response.pointer("/Err/details/shortfall_bytes").unwrap(),
-        8992587776u64
+        9669045125u64
     );
     assert!(!test.0.join(POOL_BACKING_FILE).exists());
     assert!(!test.0.join("volume").exists());

@@ -553,8 +553,9 @@ impl PoolStorage {
                 "device Machine Pool is unavailable; refusing to create a root-backed Pool".into(),
             );
         }
-        let capacity = ployz_core::storage_with_headroom(requested)?
-            .checked_add(ployz_core::FIRST_POOL_ZFS_BYTES)
+        let headroomed = ployz_core::storage_with_headroom(requested)?;
+        let capacity = headroomed
+            .checked_add(ployz_core::first_pool_zfs_bytes(headroomed))
             .ok_or("Machine Pool size overflows u64")?;
         let host = self.check_host_root(capacity).await?;
         let ashift = self.host_root_ashift(&host)?;

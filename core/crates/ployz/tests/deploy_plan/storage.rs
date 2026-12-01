@@ -47,13 +47,13 @@ fn complete_plan_reports_all_four_volumes_before_any_deployment() {
     assert_eq!(error.details.get("machine").unwrap(), "machine1");
     assert_eq!(
         error.details.get("required_growth_bytes").unwrap(),
-        61_820_685_516u64
+        62_166_430_383u64
     );
     assert_eq!(
         error.details.get("shortfall_bytes").unwrap(),
-        5_986_110_668u64
+        6_331_855_535u64
     );
-    assert!(error.message.contains("5.58 GiB"));
+    assert!(error.message.contains("5.90 GiB"));
 }
 
 #[test]
