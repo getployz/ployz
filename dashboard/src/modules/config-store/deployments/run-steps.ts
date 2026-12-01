@@ -1,4 +1,4 @@
-import type { DeploymentView, RowTransition, ServerRow, StepName } from "@ployz/sdk";
+import type { DeploymentView, RowTransition, ServerRow, StepName as AnyStepName } from "@ployz/sdk";
 import { rowTiming, type RunGraph, type RunNode } from "./run-graph";
 import { formatRunSpan } from "./run-waterfall";
 
@@ -56,6 +56,9 @@ export function rowSpans(row: ServerRow, t0: number, now: number, live: boolean)
     return [{ kind, start: transition.at - t0, end: Math.max(stop, transition.at) - t0, open: !next && open }];
   });
 }
+
+/** A step this build knows how to draw; one a newer runner added is left out. */
+export type StepName = Exclude<AnyStepName, "unrecognized">;
 
 /** How each step of a Deploy reads, and whether it is time spent waiting rather than working. */
 export const stepNames = {
@@ -123,6 +126,7 @@ export function makeRunTimeline(deployment: DeploymentView, graph: RunGraph, now
   const tidying = deployment.cleanup === "pending";
   const byName = new Map<StepName, StepItem[]>();
   for (const step of deployment.steps) {
+    if (step.name === "unrecognized") continue;
     const unended = step.ended_at === undefined;
     const running = live || (tidying && step.name === "stopping_old");
     const item = {
