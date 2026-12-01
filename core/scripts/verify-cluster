@@ -750,6 +750,9 @@ def host_runs():
 def preflight(args):
     """Refuse a launch the shared host cannot hold, naming the runs that hold it."""
     module = importlib.import_module(args.provider)
+    most = 128 if args.provider == "aws" else 8
+    if not 1 <= args.machines <= most:
+        raise RuntimeError(f"--machines must be 1 to {most} with --provider {args.provider}")
     if args.provider == "boat":
         if args.memory or args.disk:
             raise RuntimeError("--memory and --disk size Incus VMs; every Boat sandbox is the small type, so add --provider incus")
@@ -861,6 +864,7 @@ def launch(args, run, private, total_started):
     paired = args.cloud or args.cloud_attach
     if paired:
         run["cloud_relay"] = True  # Cloud reaches a new Server only through the relay, so Boat leaves it open.
+    cloud = None
     try:
         select_daemons(run, commands, args.daemon or [], default="checkout")
         # Cloud enrollment needs a daemon that speaks this CLI's protocol and reports its version; a release with
@@ -881,6 +885,8 @@ def launch(args, run, private, total_started):
         if not run["cli"] and any(node["daemon"]["source"] not in LOCAL for node in run["machines"]):
             print("This checkout's CLI needs daemons that serve its wire (ployz.serving.routes.v1), "
                   "so release daemons in this mixed cluster may refuse it", file=sys.stderr)
+        if run["provider"] == "aws":
+            backend.choose_addressing()
         # The context joins compilation and the dashboard before failure cleanup can remove resources.
         with ThreadPoolExecutor(max_workers=2) as builder:
             binaries = builder.submit(build, run, commands, daemon=local_daemon(
@@ -946,7 +952,7 @@ def launch(args, run, private, total_started):
     except BaseException:
         print(f"Setup failed; cleaning up. Evidence: {commands.evidence}", file=sys.stderr)
         teardown(run, commands, backend)
-        if args.cloud and "cloud" not in run:
+        if args.cloud and cloud and "cloud" not in run:
             commands([DASHBOARD / "scripts" / "verify" / "down.sh"], check=False)
         raise
 
@@ -1155,7 +1161,7 @@ def main():
     launch = actions.add_parser("up", help="Boot a new disposable cluster")
     launch.add_argument("--provider", choices=PROVIDERS, default="boat",
                         help="Where Machines run: boat sandboxes (default), aws EC2 spot instances, or incus VMs on this host")
-    launch.add_argument("--machines", type=int, choices=range(1, 9), default=1)
+    launch.add_argument("--machines", type=int, default=1, help="1 to 8, or to 128 with --provider aws")
     daemon_help = ("[MACHINE=]SOURCE, repeatable. SOURCE is checkout, main (main's CI build, stale), stable, beta or an exact release version. "
                    "When every Machine runs one release, that release's CLI drives the run, otherwise this checkout's CLI. "
                    "A bare SOURCE sets every Machine and MACHINE=SOURCE overrides one")
