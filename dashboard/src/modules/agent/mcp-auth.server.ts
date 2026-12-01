@@ -186,7 +186,7 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
-export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
+export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
     jwt({ jwt: { issuer }, disableSettingJwtHeader: true }),

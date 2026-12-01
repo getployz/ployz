@@ -248,13 +248,12 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
 const LISTED_TOOLS = [...AGENT_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
 
 /**
- * `/mcp`, the remote agent endpoint on a hosted Cloud: a stateless streamable HTTP MCP server behind the OAuth grant a
+ * `/mcp`, the remote agent endpoint: a stateless streamable HTTP MCP server behind the OAuth grant a
  * member made on /connect. Each request verifies its token, acts as the grant's member in the grant's Organization,
  * and answers from a fresh server, so any instance serves any request.
  */
 export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: Request) {
   const auth = yield* Auth;
-  if (auth.mcp === null) return notFound();
   if (request.method === "OPTIONS") return preflight();
   if (request.method !== "POST") return withHeaders(new Response(null, { status: 405 }), { ...CORS, Allow: "POST, OPTIONS" });
   const { app } = yield* AppConfig;
@@ -299,7 +298,6 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
 /** The OAuth metadata documents an MCP client discovers from `/mcp`; the bare authorization-server path names `/api/auth`'s. */
 export const serveMcpMetadata = Effect.fn("RemoteMcp.metadata")(function* (request: Request) {
   const auth = yield* Auth;
-  if (auth.mcp === null) return notFound();
   if (request.method === "OPTIONS") return preflight();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { ...CORS, Allow: "GET, HEAD, OPTIONS" } });
   const url = new URL(request.url);
@@ -311,8 +309,7 @@ export const serveMcpMetadata = Effect.fn("RemoteMcp.metadata")(function* (reque
 const REGISTRY_PROOF = "v=MCPv1; k=ed25519; p=Nrlq1rzb7NtaJi4Kc+sxSE4ual9vUlqy79z/O0trwxo=";
 
 export const serveRegistryProof = Effect.fn("RemoteMcp.registryProof")(function* (request: Request) {
-  const auth = yield* Auth;
-  if (auth.mcp === null) return notFound();
+  if ((yield* AppConfig).polar.mode === "self_hosted") return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   return new Response(REGISTRY_PROOF, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 });
@@ -350,13 +347,13 @@ const withApplicationType = async (request: Request) => {
   });
 };
 
-/** `/api/auth/*`; on a hosted Cloud, the token, registration and key endpoints also answer browser-based agents. */
+/** `/api/auth/*`; the token, registration and key endpoints also answer browser-based agents. */
 export const serveAuth = Effect.fn("RemoteMcp.auth")(function* (request: Request) {
   const auth = yield* Auth;
   const pathname = new URL(request.url).pathname;
-  const cors = auth.mcp !== null && CORS_AUTH_PATHS.has(pathname);
+  const cors = CORS_AUTH_PATHS.has(pathname);
   if (request.method === "OPTIONS") return cors ? preflight() : notFound();
-  const registering = auth.mcp !== null && request.method === "POST" && pathname === REGISTER;
+  const registering = request.method === "POST" && pathname === REGISTER;
   const sent = registering ? yield* Effect.promise(() => withApplicationType(request)) : request;
   const response = yield* auth.handler(sent);
   return cors ? withHeaders(response, CORS) : response;

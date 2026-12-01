@@ -136,7 +136,7 @@ export function SessionList({ sessions, currentSessionId, onSignOut }: {
   );
 }
 
-/** The agents you allowed on /connect. Self-hosted Cloud takes none, so the section shows only once there is one. */
+/** The agents you allowed on /connect, shown only once there is one. */
 function ConnectedAgentsSection() {
   const scope = useCollectionScope();
   const { data } = useLiveSuspenseQuery(getConnectedAgentsCollection(scope));

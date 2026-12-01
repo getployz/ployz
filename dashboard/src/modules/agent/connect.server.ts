@@ -6,7 +6,7 @@ import { forgetSignedOutGrant, linkConsentSession, withAgentGrants } from "#/mod
 import { member, organization } from "#/modules/organization/tables";
 import { Auth, type RemoteMcpAuth } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
-import { Forbidden, NotFound, Unauthorized } from "#/server/public-error";
+import { Forbidden, Unauthorized } from "#/server/public-error";
 
 const memberships = Effect.fn("Connect.memberships")(function* (userId: string) {
   const database = yield* Database;
@@ -16,18 +16,6 @@ const memberships = Effect.fn("Connect.memberships")(function* (userId: string) 
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(eq(member.userId, userId))
     .orderBy(organization.slug);
-});
-
-const hostedMcp = Effect.gen(function* () {
-  const auth = yield* Auth;
-  if (auth.mcp === null) return yield* new NotFound({ message: "Remote agents connect only to Ployz Cloud." });
-  return { auth, mcp: auth.mcp };
-});
-
-/** Whether this Cloud takes remote agents. A Self-hosted Cloud answers every request to /connect with a 404. */
-export const remoteAgentsEnabled = Effect.gen(function* () {
-  const auth = yield* Auth;
-  return auth.mcp !== null;
 });
 
 /**
@@ -54,10 +42,10 @@ const askingAgent = Effect.fn("Connect.askingAgent")(function* (mcp: RemoteMcpAu
  * page's signed query names; null when signed out.
  */
 export const connectChoices = Effect.fn("Connect.choices")(function* (headers: Headers, pageQuery: string) {
-  const { auth, mcp } = yield* hostedMcp;
+  const auth = yield* Auth;
   const signedIn = yield* auth.getSession(headers);
   if (signedIn === null) return null;
-  const [organizations, agent] = yield* Effect.all([memberships(signedIn.user.id), askingAgent(mcp, pageQuery)], { concurrency: 2 });
+  const [organizations, agent] = yield* Effect.all([memberships(signedIn.user.id), askingAgent(auth.mcp, pageQuery)], { concurrency: 2 });
   const active = organizations.find((choice) => choice.id === signedIn.session.activeOrganizationId);
   return { email: signedIn.user.email, organizations, selected: (active ?? organizations[0])?.id ?? null, agent };
 });
@@ -87,7 +75,7 @@ export const connectAgent = Effect.fn("Connect.decide")(function* (
   headers: Headers,
   input: { readonly organizationId: string; readonly accept: boolean; readonly oauthQuery: string },
 ) {
-  const { auth, mcp } = yield* hostedMcp;
+  const auth = yield* Auth;
   const signedIn = yield* auth.getSession(headers);
   if (signedIn === null) return yield* new Unauthorized();
   const database = yield* Database;
@@ -108,7 +96,7 @@ export const connectAgent = Effect.fn("Connect.decide")(function* (
   }
   const oauthQuery = signedOAuthQuery(input.oauthQuery);
   const grant = { clientId: new URLSearchParams(oauthQuery).get("client_id") ?? "", userId: signedIn.user.id, organizationId: membership.organizationId };
-  const decide = mcp.consent(
+  const decide = auth.mcp.consent(
     headers,
     { oauthQuery, accept: input.accept },
     { userId: signedIn.user.id, sessionId: signedIn.session.id, organizationId: membership.organizationId },

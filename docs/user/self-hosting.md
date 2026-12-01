@@ -227,6 +227,10 @@ store the URL and print it.
 In CI, set `PLOYZ_CLOUD_URL` next to `PLOYZ_KEY`; see
 [Deploy from CI](cli/overview.md#deploy-from-ci).
 
+Agent apps such as Claude connect to `https://cloud.example.com/mcp`; see
+[Connect an agent](account/connect-an-agent.md). Ployz Cloud gives agents the address in
+`APP_URL`, so set it to the one they reach.
+
 ## Keep logs and metrics in Cloud (optional)
 
 By default your servers keep their own logs, and Ployz Cloud keeps no logs and no metrics, so
