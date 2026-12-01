@@ -19,8 +19,8 @@ import uuid
 REGION = os.environ.get("PLOYZ_VERIFY_AWS_REGION", "eu-north-1")
 PROFILE = os.environ.get("PLOYZ_VERIFY_AWS_PROFILE", "ployz-verify")
 INSTANCE_TYPE = os.environ.get("PLOYZ_VERIFY_AWS_TYPE", "t3.micro")
-# EC2's default root. A checkout daemon keeps a quarter of it, at least 2 GiB, free beside the Machine Pool, which leaves
-# room for a 1 GB Volume; a release before that keeps 10 GiB and refuses ZFS on it, so a run with one gets RELEASE_DISK_GIB.
+# EC2's default root. A checkout daemon keeps a tenth of it, at least 1 GiB, free beside the Machine Pool, which leaves
+# room for a 1 GB Volume; a release or main build before that keeps 10 GiB and refuses ZFS on it, so those get RELEASE_DISK_GIB.
 SMALL_DISK_GIB = 8
 RELEASE_DISK_GIB = 24
 DISK_GIB = os.environ.get("PLOYZ_VERIFY_AWS_DISK_GIB")
@@ -253,7 +253,7 @@ class Provider:
     def disk_gib(self):
         if DISK_GIB:
             return int(DISK_GIB)
-        local = all(node.get("daemon", {}).get("source") in ("checkout", "main") for node in self.run["machines"])
+        local = all(node.get("daemon", {}).get("source") == "checkout" for node in self.run["machines"])
         return SMALL_DISK_GIB if local else RELEASE_DISK_GIB
 
     def discard(self, name, why):
