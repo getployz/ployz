@@ -9,6 +9,9 @@ const Match = Schema.Struct({
 
 const Preferences = Schema.Struct({ prefer: Schema.optionalKey(Match), avoid: Schema.optionalKey(Match) });
 
+const NAMES = new Set(["server", "service"]);
+const LABEL = "label:";
+
 export type Side = "prefer" | "avoid";
 
 export type Terms = { readonly prefer: readonly string[]; readonly avoid: readonly string[] };
@@ -16,7 +19,7 @@ export type Terms = { readonly prefer: readonly string[]; readonly avoid: readon
 const termsOf = (match: typeof Match.Type | undefined): string[] => [
   ...(match?.servers ?? []).map((server) => `server=${server}`),
   ...(match?.services ?? []).map((service) => `service=${service}`),
-  ...Object.entries(match?.labels ?? {}).map(([key, value]) => `${key}=${value}`),
+  ...Object.entries(match?.labels ?? {}).map(([key, value]) => `${NAMES.has(key) ? LABEL : ""}${key}=${value}`),
 ];
 
 export function placementTerms(value: JsonValue | undefined): Terms {
@@ -25,7 +28,7 @@ export function placementTerms(value: JsonValue | undefined): Terms {
   return { prefer: termsOf(preferences?.prefer), avoid: termsOf(preferences?.avoid) };
 }
 
-const LABEL_KEY = /^[A-Za-z0-9_.-]+$/;
+const LABEL_KEY = /^(label:)?[A-Za-z0-9_.-]+$/;
 
 export function termProblem(term: string): string | null {
   const [key, value, ...rest] = term.split("=");
@@ -39,18 +42,18 @@ export function termProblem(term: string): string | null {
 function matchOf(terms: readonly string[]): JsonValue | null {
   const servers: string[] = [];
   const services: string[] = [];
-  const labels: Record<string, string> = {};
+  const labels: [string, string][] = [];
   for (const term of terms) {
     const [key = "", value = ""] = term.split("=");
     if (key === "server") servers.push(value);
     else if (key === "service") services.push(value);
-    else labels[key] = value;
+    else labels.push([key.startsWith(LABEL) ? key.slice(LABEL.length) : key, value]);
   }
-  if (servers.length + services.length + Object.keys(labels).length === 0) return null;
+  if (servers.length + services.length + labels.length === 0) return null;
   return {
     ...(servers.length > 0 && { servers }),
     ...(services.length > 0 && { services }),
-    ...(Object.keys(labels).length > 0 && { labels }),
+    ...(labels.length > 0 && { labels: Object.fromEntries(labels) }),
   };
 }
 

@@ -9,6 +9,11 @@ describe("placement terms", () => {
     expect(placementValue(terms)).toEqual(value);
   });
 
+  it("keeps a label keyed server or service a label", () => {
+    const value = { avoid: { servers: ["db-1"], labels: { server: "east", service: "batch" } } };
+    expect(placementValue(placementTerms(value))).toEqual(value);
+  });
+
   it("clears to null when both sides are empty", () => {
     expect(placementValue({ prefer: [], avoid: ["spot=true"] })).toEqual({ avoid: { labels: { spot: "true" } } });
     expect(placementValue({ prefer: [], avoid: [] })).toBeNull();
