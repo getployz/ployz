@@ -85,6 +85,39 @@ const CALLS: &[Call] = &[
     call("service stop", &["service", "stop", "web"]),
     call("set", &["set", "web.replicas=3"]),
     call("unset", &["unset", "web.replicas"]),
+    call("volume add", &["volume", "add", "data"]),
+    call("volume inspect", &["volume", "inspect", "data"]),
+    call("volume leftovers", &["volume", "leftovers"]),
+    call(
+        "volume leftovers rm",
+        &["volume", "leftovers", "rm", "data", "--on", "web-1"],
+    ),
+    call("volume ls", &["volume", "ls"]),
+    call(
+        "volume mirror",
+        &["volume", "mirror", "data", "--to", "web-2"],
+    ),
+    call(
+        "volume mirror rm",
+        &["volume", "mirror", "rm", "data-web-2"],
+    ),
+    call("volume move", &["volume", "move", "data", "--to", "web-2"]),
+    call("volume release", &["volume", "release", "data"]),
+    call("volume rename", &["volume", "rename", "data", "files"]),
+    call(
+        "volume restore",
+        &["volume", "restore", "data", "--from", "web-1"],
+    ),
+    call("volume rm", &["volume", "rm", "data"]),
+    call("volume runs", &["volume", "runs", "data"]),
+    call("volume set", &["volume", "set", "data", "--size", "10GB"]),
+    call("volume sync", &["volume", "sync", "data"]),
+    call("volume trash empty", &["volume", "trash", "empty"]),
+    call("volume trash ls", &["volume", "trash", "ls"]),
+    call(
+        "volume trash restore",
+        &["volume", "trash", "restore", "aaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    ),
     Call {
         command: "deploy",
         setup: &[

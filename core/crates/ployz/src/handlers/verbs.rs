@@ -944,117 +944,134 @@ pub(crate) const UNSET: Verb = Verb::cloud_as(
 .docs("services/variables.md");
 pub(crate) const UP: Verb =
     Verb::cloud_as("up", Depends, up::command, Run::Events(up::up)).docs("cli/overview.md");
-pub(crate) const VOLUME_ADD: Verb =
-    Verb::cloud("volume add", Never, volume::add_command, volume::add);
-pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
+pub(crate) const VOLUME_ADD: Verb = Verb::cloud_as(
+    "volume add",
+    Never,
+    volume::add_command,
+    Run::Result(volume::add),
+);
+pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud_as(
     "volume inspect",
     Never,
     volume::inspect_command,
-    volume::inspect,
+    Run::Result(volume::inspect),
 );
-pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud(
+pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud_as(
     "volume leftovers",
     Never,
     volume::leftovers::list_command,
-    volume::leftovers::list,
+    Run::Result(volume::leftovers::list),
 )
 .docs("services/volumes.md");
-pub(crate) const VOLUME_LEFTOVERS_RM: Verb = Verb::cloud(
+pub(crate) const VOLUME_LEFTOVERS_RM: Verb = Verb::cloud_as(
     "volume leftovers rm",
     Always,
     volume::leftovers::remove_command,
-    volume::leftovers::remove,
+    Run::Result(volume::leftovers::remove),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/volumes.md");
-pub(crate) const VOLUME_LS: Verb =
-    Verb::cloud("volume ls", Never, volume::list_command, volume::list).docs("services/volumes.md");
-pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
+pub(crate) const VOLUME_LS: Verb = Verb::cloud_as(
+    "volume ls",
+    Never,
+    volume::list_command,
+    Run::Result(volume::list),
+)
+.docs("services/volumes.md");
+pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud_as(
     "volume mirror",
     Never,
     volume::run::mirror_command,
-    volume::run::mirror,
+    Run::Result(volume::run::mirror),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
+pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud_as(
     "volume mirror rm",
     Always,
     volume::run::remove_mirror_command,
-    volume::run::remove_mirror,
+    Run::Result(volume::run::remove_mirror),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MOVE: Verb = Verb::cloud(
+pub(crate) const VOLUME_MOVE: Verb = Verb::cloud_as(
     "volume move",
     Depends,
     volume::run::move_command,
-    volume::run::move_volume,
+    Run::Result(volume::run::move_volume),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/move-a-volume.md");
-pub(crate) const VOLUME_RELEASE: Verb = Verb::cloud(
+pub(crate) const VOLUME_RELEASE: Verb = Verb::cloud_as(
     "volume release",
     Always,
     volume::run::release_command,
-    volume::run::release,
+    Run::Result(volume::run::release),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/move-a-volume.md");
-pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
+pub(crate) const VOLUME_RENAME: Verb = Verb::cloud_as(
     "volume rename",
     Never,
     volume::rename_command,
-    volume::rename,
+    Run::Result(volume::rename),
 );
-pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
+pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud_as(
     "volume restore",
     Always,
     volume::run::restore_command,
-    volume::run::restore,
+    Run::Result(volume::run::restore),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/restore-a-volume.md");
-pub(crate) const VOLUME_RM: Verb =
-    Verb::cloud("volume rm", Never, volume::remove_command, volume::remove)
-        .docs("services/volumes.md");
-pub(crate) const VOLUME_RUNS: Verb = Verb::cloud(
+pub(crate) const VOLUME_RM: Verb = Verb::cloud_as(
+    "volume rm",
+    Never,
+    volume::remove_command,
+    Run::Result(volume::remove),
+)
+.docs("services/volumes.md");
+pub(crate) const VOLUME_RUNS: Verb = Verb::cloud_as(
     "volume runs",
     Never,
     volume::run::runs_command,
-    volume::run::runs,
+    Run::Result(volume::run::runs),
 )
 .docs("services/move-a-volume.md");
-pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local(
+pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local_as(
     "volume trash empty",
     Always,
     volume::trash::empty_command,
-    volume::trash::empty,
+    Run::Result(volume::trash::empty),
 )
 .docs("services/volumes.md");
-pub(crate) const VOLUME_TRASH_LS: Verb = Verb::local(
+pub(crate) const VOLUME_TRASH_LS: Verb = Verb::local_as(
     "volume trash ls",
     Never,
     volume::trash::list_command,
-    volume::trash::list,
+    Run::Result(volume::trash::list),
 )
 .docs("services/volumes.md");
-pub(crate) const VOLUME_TRASH_RESTORE: Verb = Verb::local(
+pub(crate) const VOLUME_TRASH_RESTORE: Verb = Verb::local_as(
     "volume trash restore",
     Always,
     volume::trash::restore_command,
-    volume::trash::restore,
+    Run::Result(volume::trash::restore),
 )
 .docs("services/volumes.md");
-pub(crate) const VOLUME_SET: Verb =
-    Verb::cloud("volume set", Depends, volume::set_command, volume::set)
-        .keeps_running(KeepsRunning::With("--wait"))
-        .docs("services/volumes.md");
-pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
+pub(crate) const VOLUME_SET: Verb = Verb::cloud_as(
+    "volume set",
+    Depends,
+    volume::set_command,
+    Run::Result(volume::set),
+)
+.keeps_running(KeepsRunning::With("--wait"))
+.docs("services/volumes.md");
+pub(crate) const VOLUME_SYNC: Verb = Verb::cloud_as(
     "volume sync",
     Never,
     volume::run::sync_command,
-    volume::run::sync,
+    Run::Result(volume::run::sync),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/mirror-a-volume.md");
