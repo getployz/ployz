@@ -9,6 +9,7 @@ use super::{
     birth::{Before, MountLines, StorageView},
     deploy::run_fields_cleared,
     rule_draft::others,
+    shown::Shown,
 };
 use crate::{
     EnvPart, EnvValue, HealthcheckSpec, PlacementConstraint, Region, RequestedServiceSpec,
@@ -141,20 +142,36 @@ impl ChangeSummary {
         );
         let variables = variables(spec, prior, names);
         let storage: Vec<StorageView> = mounted.mounts.clone();
-        let placement = placement(spec);
-        let command = command(spec);
-        let health = health(spec);
         let lines = |spec: &RequestedServiceSpec, lined: &[String]| -> Vec<String> {
             others(spec, lined).into_iter().map(String::from).collect()
         };
-        let command = command
-            .filter(|_| prior.is_none_or(|prior| self::command(prior) != self::command(spec)));
-        let (placement, health, other) = match prior {
-            None => (placement, health, lines(spec, &mounted.targets)),
+        let differs = |pick: fn(&RequestedServiceSpec) -> Value| {
+            prior.is_some_and(|prior| pick(prior) != pick(spec))
+        };
+        let started =
+            differs(|spec| serde_json::json!([spec.container.entrypoint, spec.container.command]));
+        let checked = differs(|spec| {
+            serde_json::to_value(&spec.container.healthcheck).unwrap_or(Value::Null)
+        });
+        let placed = prior.is_some_and(|prior| placement(prior) != placement(spec));
+        let image_default = || Some("Image default".to_owned());
+        let (placement, command, health, other) = match prior {
+            None => (
+                placement(spec),
+                command(spec),
+                health(spec),
+                lines(spec, &mounted.targets),
+            ),
             Some(prior) => {
                 let was = lines(prior, &mounted.targets);
                 let now = lines(spec, &mounted.targets);
-                let field = |line: &str| line.split(' ').next().unwrap_or_default().to_owned();
+                let field = |line: &str| {
+                    let mut words = line.split(' ');
+                    match words.next().unwrap_or_default() {
+                        "pre-deploy" => format!("pre-deploy {}", words.next().unwrap_or_default()),
+                        first => first.to_owned(),
+                    }
+                };
                 let fields: BTreeSet<String> = now.iter().map(|line| field(line)).collect();
                 let mut other: Vec<String> = (now.iter())
                     .filter(|line| !was.contains(line))
@@ -169,8 +186,13 @@ impl ChangeSummary {
                         .map(|name| format!("{name} back to default")),
                 );
                 (
-                    placement.filter(|_| self::placement(prior) != self::placement(spec)),
-                    health.filter(|_| self::health(prior) != self::health(spec)),
+                    placement(spec).filter(|_| placed),
+                    started
+                        .then(|| command(spec).or_else(image_default))
+                        .flatten(),
+                    checked
+                        .then(|| health(spec).or_else(image_default))
+                        .flatten(),
                     other,
                 )
             }
@@ -182,20 +204,13 @@ impl ChangeSummary {
         let changes = match base {
             SummaryBase::New => vec!["New service".to_owned()],
             SummaryBase::Unknown => Vec::new(),
-            SummaryBase::Update => {
-                let placed =
-                    prior.is_some_and(|prior| self::placement(prior) != self::placement(spec));
-                let checked = prior.is_some_and(|prior| self::health(prior) != self::health(spec));
-                let started =
-                    prior.is_some_and(|prior| self::command(prior) != self::command(spec));
-                changes(
-                    imaged,
-                    &variables,
-                    &storage,
-                    (placed, checked, started),
-                    other.len(),
-                )
-            }
+            SummaryBase::Update => changes(
+                imaged,
+                &variables,
+                &storage,
+                (placed, checked, started),
+                other.len(),
+            ),
         };
         Self {
             service: spec.name.clone(),
@@ -384,12 +399,26 @@ fn constraint_words(constraint: &PlacementConstraint) -> String {
 }
 
 fn command(spec: &RequestedServiceSpec) -> Option<String> {
+    let words = |argv: &[String]| {
+        argv.iter()
+            .map(|word| Shown::text(word).to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let container = &spec.container;
-    let words: Vec<&str> = (container.entrypoint.iter())
-        .chain(&container.command)
-        .map(String::as_str)
-        .collect();
-    (!words.is_empty()).then(|| words.join(" "))
+    match (
+        container.entrypoint.is_empty(),
+        container.command.is_empty(),
+    ) {
+        (true, true) => None,
+        (true, false) => Some(words(&container.command)),
+        (false, true) => Some(format!("entrypoint {}", words(&container.entrypoint))),
+        (false, false) => Some(format!(
+            "entrypoint {}, command {}",
+            words(&container.entrypoint),
+            words(&container.command)
+        )),
+    }
 }
 
 fn health(spec: &RequestedServiceSpec) -> Option<String> {
@@ -403,11 +432,15 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
         ),
         HealthcheckSpec::Configured(check) => {
             let test = check.test.as_slice();
-            let command = match test.first().map(String::as_str) {
-                Some("CMD" | "CMD-SHELL") => test.get(1..).unwrap_or_default(),
-                _ => test,
+            let mut words = match (test.first().map(String::as_str), test.get(1..)) {
+                (Some("CMD-SHELL"), Some(shell)) => shell.join(" "),
+                (Some("CMD"), Some(argv)) => argv
+                    .iter()
+                    .map(|word| Shown::text(word).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                _ => test.join(" "),
             };
-            let mut words = command.join(" ");
             if let Some(interval) = check.interval_millis {
                 words.push_str(&format!(" every {}", duration(interval)));
             }
@@ -456,11 +489,11 @@ fn changes(
         }
     }
     for mount in storage {
-        if mount.fresh {
-            changes.push(format!("Volume {} new and empty", mount.volume));
-        } else if mount.confirm {
-            changes.push(format!("Volume {} uses existing data", mount.volume));
-        }
+        changes.push(match (mount.fresh, mount.confirm) {
+            (true, _) => format!("Volume {} new and empty", mount.volume),
+            (false, true) => format!("Volume {} uses existing data", mount.volume),
+            (false, false) => format!("Volume {} mount changed", mount.volume),
+        });
     }
     if placed {
         changes.push("Placement changed".to_owned());

@@ -367,6 +367,9 @@ pub struct MountLines {
 pub struct StorageView {
     pub volume: String,
     pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subpath: Option<String>,
     pub read_only: bool,
     pub data: String,
     /// A volume this approval made, which holds no data yet.
@@ -495,6 +498,7 @@ impl Mounts<'_> {
                     .or_else(|| mounted.volume.birth.map(|birth| birth.name.clone()))
                     .unwrap_or_else(|| mounted.physical.to_string()),
                 target: mounted.mount.target.as_str().to_owned(),
+                subpath: mounted.mount.subpath.as_ref().map(ToString::to_string),
                 read_only: mounted.mount.read_only,
                 data: data.to_string(),
                 fresh: self.is_minted(&mounted),

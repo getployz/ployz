@@ -501,7 +501,7 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
 }
 
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
-    use ployz_core::authority::{VariableChange, VariablePart};
+    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
     for change in approved {
         let summary = &change.summary;
@@ -524,24 +524,29 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
         row("Image", shown);
         let variables: Vec<String> = (summary.variables.iter())
             .map(|variable| {
-                let value: Vec<String> = (variable.value.iter())
+                let value: String = (variable.value.iter())
                     .map(|part| match part {
-                        VariablePart::Text { text } => text.clone(),
-                        VariablePart::Sealed { key, service, .. } => {
-                            let from = service.as_deref().unwrap_or("another service");
-                            format!("[sealed {key} from {from}]")
+                        VariablePart::Text { text } => Shown::text(text).to_string(),
+                        VariablePart::Sealed {
+                            key,
+                            service,
+                            service_id,
+                        } => {
+                            let from = match (service, service_id) {
+                                (Some(service), _) => format!(" from {}", Shown::text(service)),
+                                (None, Some(_)) => " from another service".to_owned(),
+                                (None, None) => String::new(),
+                            };
+                            format!("[sealed {}{from}]", Shown::text(key))
                         }
                     })
                     .collect();
+                let name = Shown::text(&variable.name);
                 match variable.change {
-                    Some(VariableChange::Removed) => format!("{} removed", variable.name),
-                    Some(VariableChange::Added) => {
-                        format!("{}={} (added)", variable.name, value.concat())
-                    }
-                    Some(VariableChange::Changed) => {
-                        format!("{}={} (changed)", variable.name, value.concat())
-                    }
-                    None => format!("{}={}", variable.name, value.concat()),
+                    Some(VariableChange::Removed) => format!("{name} removed"),
+                    Some(VariableChange::Added) => format!("{name}={value} (added)"),
+                    Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
+                    None => format!("{name}={value}"),
                 }
             })
             .collect();

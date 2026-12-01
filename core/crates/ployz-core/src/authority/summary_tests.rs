@@ -153,8 +153,13 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
         .remove("PGDATA");
     was["container"]["environment"]["OLD"] = json!("gone");
     was["container"]["stop_timeout_secs"] = json!(60);
+    was["container"]["command"] = json!(["postgres", "-c", "max_connections 200"]);
+    was["container"]["healthcheck"]["retries"] = json!(4);
     let mut now = approved(postgres("18"));
     now.container.image = PIN.to_owned();
+    now.container.command = ["postgres", "-c", "max_connections", "200"]
+        .map(String::from)
+        .to_vec();
     let before = BTreeMap::from([(
         now.name.clone(),
         Before::Approved(Approved::unchecked(approved(was))),
@@ -186,7 +191,11 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
         ]
     );
     assert_eq!(summary.placement, None);
-    assert_eq!(summary.health, None);
+    assert_eq!(
+        summary.command.as_deref(),
+        Some("postgres -c max_connections 200")
+    );
+    assert!(summary.health.is_some());
     assert_eq!(summary.other, ["stop_timeout_secs back to default"]);
     assert_eq!(
         summary.changes,
@@ -195,6 +204,8 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
             "1 variable added",
             "1 variable removed",
             "Volume app_postgres-data uses existing data",
+            "Start command changed",
+            "Health check changed",
             "1 other setting changed"
         ]
     );

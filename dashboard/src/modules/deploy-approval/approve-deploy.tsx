@@ -152,7 +152,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {summary !== undefined && <RuleSummaryList summary={summary} />}
-        {prepared.kind === "ask" && <ChangeSummaryList draft={prepared.ask.draft} names={prepared.ask.names} />}
+        {prepared.kind === "ask" && <ChangeSummaryList draft={prepared.ask.draft} names={prepared.ask.names} named />}
         {review !== undefined && <ReviewDestroys review={review} />}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>

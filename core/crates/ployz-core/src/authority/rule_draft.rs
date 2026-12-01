@@ -794,7 +794,12 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     let mut container = object(fields.remove("container"));
     let mut hook = fields.remove("pre_deploy").map(|hook| object(Some(hook)));
     let mut lines = Vec::new();
-    variables(&mut lines, "variables ", container.remove("environment"));
+    variables(
+        &mut lines,
+        "variables ",
+        container.remove("environment"),
+        true,
+    );
     if let Some(hook) = &mut hook {
         if let Some(command) = hook.remove("command") {
             lines.push(Shown::words("pre-deploy ").and_value(&command));
@@ -803,6 +808,7 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
             &mut lines,
             "pre-deploy variables ",
             hook.remove("environment"),
+            true,
         );
     }
     lines.extend(mounted.lines);
@@ -846,6 +852,7 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String]) -> Vec<Shown
             &mut lines,
             "pre-deploy variables ",
             hook.remove("environment"),
+            false,
         );
         changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
     }
@@ -1000,7 +1007,12 @@ fn changed(
 
 /// `label` and each variable of `environment`: its text, a Sealed value by the name it
 /// was sealed as, and a template's parts joined by `+`.
-fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Value>) {
+fn variables(
+    lines: &mut Vec<Shown>,
+    label: &'static str,
+    environment: Option<Value>,
+    scoped: bool,
+) {
     let environment = object(environment);
     if environment.is_empty() {
         return;
@@ -1012,7 +1024,7 @@ fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Va
             Ok(EnvValue::Sealed(sealed)) if sealed.key == name && plain_seal(&sealed) => {
                 shown.and_words(" (sealed)")
             }
-            Ok(EnvValue::Sealed(sealed)) => shown.and_words("=").and(sealed_part(&sealed)),
+            Ok(EnvValue::Sealed(sealed)) => shown.and_words("=").and(sealed_part(&sealed, scoped)),
             Ok(EnvValue::Template(template)) => {
                 let mut shown = shown.and_words("=");
                 for (index, part) in template.template.iter().enumerate() {
@@ -1021,7 +1033,7 @@ fn variables(lines: &mut Vec<Shown>, label: &'static str, environment: Option<Va
                     }
                     shown = match part {
                         EnvPart::Text(text) => shown.and_value(text),
-                        EnvPart::Sealed(sealed) => shown.and(sealed_part(sealed)),
+                        EnvPart::Sealed(sealed) => shown.and(sealed_part(sealed, scoped)),
                     };
                 }
                 shown
@@ -1037,9 +1049,9 @@ fn plain_seal(sealed: &SealedValue) -> bool {
 }
 
 /// `(sealed KEY)`, with the Service it was authored on when that is not the Container's own.
-fn sealed_part(sealed: &SealedValue) -> Shown {
+fn sealed_part(sealed: &SealedValue, scoped: bool) -> Shown {
     let mut shown = Shown::words("(sealed ").and_value(&sealed.key);
-    if let SealedScope::Service(service) = sealed.scope {
+    if let (true, SealedScope::Service(service)) = (scoped, sealed.scope) {
         shown = shown
             .and_words(" of service ")
             .and_text(&service.to_string());

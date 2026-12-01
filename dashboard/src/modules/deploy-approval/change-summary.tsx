@@ -21,12 +21,12 @@ export function changeLine({ summaries }: VersionsDraft) {
     .filter((part) => !part.startsWith("0 ")).join(" · ");
 }
 
-export function ChangeSummaryList({ draft, names }: { draft: VersionsDraft; names: ServiceNames }) {
-  const many = draft.summaries.length > 1;
+export function ChangeSummaryList({ draft, names, named = false }: { draft: VersionsDraft; names: ServiceNames; named?: boolean }) {
+  const rows = named || draft.summaries.length > 1;
   return (
     <div className="flex flex-col gap-4">
-      {draft.summaries.map((summary) => many ? (
-        <Collapsible key={summary.service} className="rounded-lg border">
+      {draft.summaries.map((summary) => rows ? (
+        <Collapsible key={summary.service} className="rounded-lg border" defaultOpen={draft.summaries.length === 1}>
           <CollapsibleTrigger className="group flex w-full items-center gap-2 p-3 text-left text-sm">
             <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
             <span className="font-medium">{summary.service}</span>
@@ -40,7 +40,7 @@ export function ChangeSummaryList({ draft, names }: { draft: VersionsDraft; name
         </Collapsible>
       ) : <ServiceSummary key={summary.service} summary={summary} names={names} />)}
       <NeedsYes draft={draft} />
-      <Collapsible>
+      {draft.lines.length === 0 ? null : <Collapsible>
         <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
           Exact text your passkey signs
@@ -50,7 +50,7 @@ export function ChangeSummaryList({ draft, names }: { draft: VersionsDraft; name
             {draft.lines.map((line, index) => <li key={index}>{line}</li>)}
           </ul>
         </CollapsibleContent>
-      </Collapsible>
+      </Collapsible>}
     </div>
   );
 }
@@ -81,6 +81,7 @@ function ServiceSummary({ summary, names }: { summary: Summary; names: ServiceNa
               <span className="font-mono">{mount.volume}</span>
               <span className="text-muted-foreground">at</span>
               <span className="font-mono break-all">{mount.target}</span>
+              {mount.subpath === undefined ? null : <span className="text-muted-foreground">subpath <span className="font-mono">{mount.subpath}</span></span>}
               {mount.read_only ? <span className="text-muted-foreground">read-only</span> : null}
               {mount.fresh ? <Badge variant="outline">New, empty</Badge>
                 : <Badge variant={mount.confirm ? "warning" : "outline"}>{mount.data}</Badge>}
