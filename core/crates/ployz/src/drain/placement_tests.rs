@@ -479,3 +479,46 @@ fn a_drain_counts_the_other_copies_into_rows_as_a_deploy_does() {
     };
     assert!(shares(&spec, &snapshot, &moved).is_empty());
 }
+
+/// A drained copy goes to a Server its Service prefers, and to one it avoids only when
+/// no other Server can take it.
+#[test]
+fn a_drained_copy_follows_its_preferences_without_ever_staying_put_for_them() {
+    let image = format!("app@sha256:{}", "7".repeat(64));
+    let mut spec = spec(&image);
+    spec.preferences = Some(
+        serde_json::from_value(json!({
+            "prefer": {"servers": ["server-c"]},
+            "avoid": {"labels": {"spot": "true"}},
+        }))
+        .unwrap(),
+    );
+    let spot = |hex| {
+        let mut server = server(hex, None);
+        server
+            .machine
+            .labels
+            .insert("spot".parse().unwrap(), "true".parse().unwrap());
+        server
+    };
+    let to = |servers: Vec<MachineObservation>| {
+        destination(
+            &spec,
+            &spec.to_requested(),
+            &Namespace::parse("app").unwrap(),
+            &DeploySnapshot {
+                machines: servers,
+                ..Default::default()
+            },
+            false,
+        )
+    };
+    let id = |hex: char| MachineId::parse(hex.to_string().repeat(32)).unwrap();
+    assert_eq!(to(vec![spot('a'), server('b', None)]), Ok(id('b')));
+    assert_eq!(to(vec![server('b', None), spot('a')]), Ok(id('b')));
+    assert_eq!(to(vec![spot('a')]), Ok(id('a')));
+    assert_eq!(
+        to(vec![server('b', None), server('c', None), spot('a')]),
+        Ok(id('c'))
+    );
+}

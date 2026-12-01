@@ -4933,3 +4933,207 @@ fn waiting_rows_sharing_a_server_are_filled_by_the_copies_that_fit_them() {
     assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
     assert!(preview.blocked.is_empty(), "{:?}", preview.blocked);
 }
+
+fn steered(mut spec: RequestedServiceSpec, preferences: serde_json::Value) -> RequestedServiceSpec {
+    spec.preferences = Some(serde_json::from_value(preferences).unwrap());
+    spec
+}
+
+fn shares(preview: &DeployPreview) -> Vec<String> {
+    preview
+        .warnings
+        .iter()
+        .filter(|warning| matches!(warning, ployz_core::DeployWarning::CopiesShare { .. }))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn preferred_servers_take_the_new_copies_and_the_rest_spill_over() {
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            machine('1', "n1"),
+            machine('2', "n2"),
+            with_label(machine('3', "n3"), "disk", "NVMe"),
+            machine('4', "n4"),
+        ],
+        ..Default::default()
+    };
+    let preferences =
+        serde_json::json!({"prefer": {"servers": ["n2"], "labels": {"disk": "nvme"}}});
+    for seed in 0..8 {
+        let options = PlanOptions {
+            placement_seed: seed,
+            ..runner_options()
+        };
+        let two = steered(replicated("web", 2), preferences.clone());
+        let mut started = copies_of(
+            &plan_deploy([&two], &snapshot, options.clone()).unwrap(),
+            "web",
+        );
+        started.sort();
+        assert_eq!(
+            started,
+            vec![machine_id('2'), machine_id('3')],
+            "seed {seed}"
+        );
+
+        let three = steered(replicated("web", 3), preferences.clone());
+        let started = copies_of(&plan_deploy([&three], &snapshot, options).unwrap(), "web");
+        let distinct = started.iter().collect::<BTreeSet<_>>();
+        assert_eq!(distinct.len(), 3, "seed {seed}: {started:?}");
+        assert!(
+            distinct.contains(&machine_id('2')) && distinct.contains(&machine_id('3')),
+            "seed {seed}: {started:?}"
+        );
+    }
+}
+
+#[test]
+fn avoided_servers_take_no_copy_while_another_can_and_every_copy_when_none_can() {
+    let web = steered(
+        replicated("web", 2),
+        serde_json::json!({"avoid": {"labels": {"spot": "true"}}}),
+    );
+    for seed in 0..8 {
+        let options = PlanOptions {
+            placement_seed: seed,
+            ..runner_options()
+        };
+        let mixed = DeploySnapshot {
+            machines: vec![
+                with_label(machine('1', "n1"), "spot", "TRUE"),
+                machine('2', "n2"),
+                with_label(machine('3', "n3"), "spot", "true"),
+            ],
+            ..Default::default()
+        };
+        let preview = plan_deploy([&web], &mixed, options.clone()).unwrap();
+        assert_eq!(
+            copies_of(&preview, "web"),
+            vec![machine_id('2'), machine_id('2')],
+            "seed {seed}"
+        );
+        assert_eq!(
+            shares(&preview),
+            ["web: 2 copies share n2, it avoids the other matching Servers"]
+        );
+
+        let all_spot = DeploySnapshot {
+            machines: vec![
+                with_label(machine('1', "n1"), "spot", "true"),
+                with_label(machine('3', "n3"), "spot", "true"),
+            ],
+            ..Default::default()
+        };
+        let preview = plan_deploy([&web], &all_spot, options).unwrap();
+        let mut started = copies_of(&preview, "web");
+        started.sort();
+        assert_eq!(
+            started,
+            vec![machine_id('1'), machine_id('3')],
+            "seed {seed}"
+        );
+        assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
+    }
+}
+
+#[test]
+fn avoiding_a_service_skips_the_servers_it_runs_on_now_and_the_ones_this_deploy_gave_it() {
+    let web = steered(
+        replicated("web", 1),
+        serde_json::json!({"avoid": {"services": ["db"]}}),
+    );
+    let db = replicated("db", 1);
+    for seed in 0..8 {
+        let options = PlanOptions {
+            placement_seed: seed,
+            ..runner_options()
+        };
+        let running = DeploySnapshot {
+            machines: vec![machine('1', "n1"), machine('2', "n2")],
+            containers: vec![container('a', '1', &db, &service_id('d'))],
+            ..Default::default()
+        };
+        let preview = plan_deploy([&web], &running, options.clone()).unwrap();
+        assert_eq!(
+            copies_of(&preview, "web"),
+            vec![machine_id('2')],
+            "seed {seed}"
+        );
+
+        let fresh = DeploySnapshot {
+            machines: vec![machine('1', "n1"), machine('2', "n2")],
+            ..Default::default()
+        };
+        let preview = plan_deploy([&db, &web], &fresh, options).unwrap();
+        let [on] = copies_of(&preview, "db")[..] else {
+            panic!("{:?}", operations(&preview))
+        };
+        let [web_on] = copies_of(&preview, "web")[..] else {
+            panic!("{:?}", operations(&preview))
+        };
+        assert_ne!(on, web_on, "seed {seed}");
+    }
+}
+
+#[test]
+fn new_preferences_move_no_running_copy() {
+    let web = replicated("web", 2);
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            records_placements(machine('1', "n1")),
+            records_placements(machine('2', "n2")),
+            records_placements(machine('3', "n3")),
+        ],
+        containers: vec![
+            container('a', '1', &web, &service_id('e')),
+            container('b', '2', &web, &service_id('e')),
+        ],
+        ..Default::default()
+    };
+    let steered = steered(
+        web,
+        serde_json::json!({"prefer": {"servers": ["n3"]}, "avoid": {"servers": ["n1", "n2"]}}),
+    );
+
+    let preview = plan_deploy([&steered], &snapshot, runner_options()).unwrap();
+
+    let operations = operations(&preview);
+    assert!(copies_of(&preview, "web").is_empty(), "{operations:?}");
+    assert!(
+        !operations
+            .iter()
+            .any(|operation| matches!(operation, DeployOperation::RemoveContainer { .. })),
+        "{operations:?}"
+    );
+    assert!(shares(&preview).is_empty());
+}
+
+#[test]
+fn a_row_with_one_matching_server_says_its_copies_share_it() {
+    let api = by_rows(
+        replicated("api", 1),
+        serde_json::json!([{"pool": "boat", "count": 2}]),
+        "eu",
+    );
+    let snapshot = DeploySnapshot {
+        machines: vec![
+            in_pool(in_region(machine('1', "first"), "eu"), "boat"),
+            in_region(machine('2', "second"), "eu"),
+        ],
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert_eq!(
+        copies_of(&preview, "api"),
+        vec![machine_id('1'), machine_id('1')]
+    );
+    assert_eq!(
+        shares(&preview),
+        ["api → eu · pool boat: 2 copies share first, no other matching Server can take one"]
+    );
+    assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
+}

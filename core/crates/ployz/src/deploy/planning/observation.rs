@@ -113,6 +113,7 @@ pub(super) fn warnings(
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
             | DeployWarning::SlowDisk { .. }
+            | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
             | DeployWarning::Unrecognized => continue,
         };

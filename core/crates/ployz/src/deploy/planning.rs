@@ -1385,7 +1385,7 @@ fn assemble_plan(
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
         volumes: volume_plan,
-        placement: reservations.into_placement(snapshot),
+        placement: reservations.into_placement(snapshot, &intent.namespace),
     };
     let mut service_operations = Vec::new();
     let mut waiting = Vec::new();
@@ -1572,6 +1572,7 @@ fn assemble_plan(
     // entry is the earliest root cause, which is the one the Deployment reports.
     blocked.sort_by_key(|entry| requested.iter().position(|spec| spec.name == entry.service));
     warnings.extend(slow_disks_ranked_last(snapshot, &budget.placement));
+    warnings.extend(budget.placement.shared().cloned());
     let before_volumes = service_operations.len();
     let volumes = budget.volumes.finish(&mut service_operations)?;
     let mut operations = service_operations;
@@ -2397,7 +2398,8 @@ fn address_parts(
 }
 
 /// The Machine for one more Container of a running replicated Service: one of
-/// [`destinations`], holding the fewest of this Service's Containers.
+/// [`destinations`], one its Placement Preferences prefer first and one they avoid only
+/// when no other is left, holding the fewest of this Service's Containers.
 pub(crate) fn place_one(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -2416,9 +2418,26 @@ pub(crate) fn place_one(
             })
             .count()
     };
-    let machine = destinations(requested, namespace, snapshot, options)?
+    let mut machines = destinations(requested, namespace, snapshot, options)?;
+    let steer = placement::Steer::of(
+        requested,
+        machines.iter().map(|machine| &machine.machine),
+        &placement::hosts(snapshot, namespace),
+    );
+    if machines
+        .iter()
+        .any(|machine| !steer.avoided.contains(&machine.machine.id))
+    {
+        machines.retain(|machine| !steer.avoided.contains(&machine.machine.id));
+    }
+    let machine = machines
         .into_iter()
-        .min_by_key(occupancy)
+        .min_by_key(|machine| {
+            (
+                std::cmp::Reverse(steer.preferred.contains(&machine.machine.id)),
+                occupancy(machine),
+            )
+        })
         .expect("destinations names at least one Machine");
     Ok(machine.machine.id)
 }
