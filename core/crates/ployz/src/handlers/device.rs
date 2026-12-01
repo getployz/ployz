@@ -98,8 +98,8 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
     let code = CheckCode::parse(typed(leaf))?;
     runtime()?.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
-        if let Some((yours, organization)) = passkey::named(&credential, code).await? {
-            return approve_passkey(root, &yours, &organization).await;
+        if let Some(yours) = passkey::named(&credential, code).await? {
+            return approve_passkey(root, &yours).await;
         }
         let settled = approve_with(&credential, code, async |request| {
             confirm_device(root, code)?;
@@ -114,21 +114,18 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-async fn approve_passkey(
-    root: &ArgMatches,
-    yours: &passkey::Yours,
-    organization: &str,
-) -> Result<(), Error> {
+async fn approve_passkey(root: &ArgMatches, yours: &passkey::Yours) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
         Error::conflict("Approving a passkey needs this computer's approved device.")
             .hint(request_hint())
     })?;
-    passkey::confirm(root, yours, organization)?;
     let mut client = route::connect_full(leaf, context(leaf)).await?;
-    passkey::trust_everywhere(&mut client, &signing, &yours.passkey)
-        .await?
-        .finish()
+    passkey::trust_everywhere(&mut client, &signing, &yours.passkey, |servers| {
+        passkey::confirm(root, yours, servers)
+    })
+    .await?
+    .finish()
 }
 
 /// Approve this computer's Device key, made now if it has none, on the Server `client` reaches

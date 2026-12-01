@@ -113,14 +113,13 @@ fn predates_passkey_list(error: &LoginError) -> bool {
 pub(super) async fn named(
     credential: &Credential,
     code: CheckCode,
-) -> Result<Option<(Yours, String)>, LoginError> {
+) -> Result<Option<Yours>, LoginError> {
     let organization = cloud::account::acting_in(credential).await?;
     Ok(yours(credential, &organization.id, None)
         .await?
         .passkeys
         .into_iter()
-        .find(|yours| yours.check_code() == code)
-        .map(|yours| (yours, organization.slug)))
+        .find(|yours| yours.check_code() == code))
 }
 
 pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>, Error> {
@@ -264,9 +263,16 @@ pub(super) async fn trust_everywhere(
     client: &mut Client,
     signing: &DeviceSigning,
     passkey: &Passkey,
+    confirm: impl FnOnce(&[&str]) -> Result<(), Error>,
 ) -> Result<Settled, Error> {
     let roster = Roster::read(client).await?;
     let cluster = roster.cluster()?;
+    let servers: Vec<&str> = roster
+        .members
+        .iter()
+        .map(|member| member.name.as_str())
+        .collect();
+    confirm(&servers)?;
     let (held, lacking): (Vec<&Member>, Vec<&Member>) = roster
         .members
         .iter()
@@ -312,12 +318,13 @@ fn trust(passkey: &Passkey, members: Vec<ployz_core::authority::KeyMember>) -> K
     }
 }
 
-pub(super) fn confirm(root: &ArgMatches, yours: &Yours, organization: &str) -> Result<(), Error> {
+pub(super) fn confirm(root: &ArgMatches, yours: &Yours, servers: &[&str]) -> Result<(), Error> {
     let code = yours.check_code();
     ui::note(format!(
-        "Passkey {code} ({}, added {}) can then approve server joins, deploy rules, Private Access and trash restores on every server in Organization {organization}.",
+        "Passkey {code} ({}, added {}) can then approve server joins, deploy rules, Private Access and trash restores on {}.",
         yours.passkey.account,
-        shown_time(&yours.added)
+        shown_time(&yours.added),
+        servers.join(", ")
     ));
     if leaf_matches(root).get_flag("yes") {
         return Ok(());
