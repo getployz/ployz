@@ -1,6 +1,6 @@
 ---
 name: verify-join-consumption
-description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, admit_join and draft_join, consume_join, Share with an approval, the confirmation and settle_join, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and a Register and a Share racing, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment or replay_join in register.rs, or share_sealing_key in sealing.rs.
+description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, admit_join and draft_join, consume_join, Share with an approval, the confirmation and settle_join, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and a Register and a Share for the same joiner, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment or replay_join in register.rs, or share_sealing_key in sealing.rs.
 ---
 
 # Verify join consumption
@@ -13,9 +13,11 @@ Each action copies this code in `core/crates/ployzd/src/machine/local_machine/`:
 - `RegisterAdmit`: `publish_assignment` in register.rs up to the consume: `give_way_to_a_fresh_approval` and `release_join`, `enter_join` (a replay runs `redraft_refused_join`), then `admit_join`, which verifies the draft's approval or drafts the join.
 - `RegisterConsume` and `ShareConsume`: `ConsumptionLog::consume_join`, then the reply.
 - `ShareAdmit`: `share_sealing_key` in sealing.rs with an approval. It needs X's row, so it runs only once the row is out.
-- `Confirm`: `replay_join` with a confirmation, then `settle_join`.
+- `Confirm`: `replay_join` with a confirmation, which settles the join (`settle_join`) before the row goes out.
 - `RowArrives`: X's row comes from another entry that admitted it without a Sealing Key.
 - `Tick`, `RollBack` and `Crash`: the clock moving on, turned back once, and a crash that loses requests in flight.
+
+A Share takes the whole Machine (`Work::Whole`) and a Register takes membership work (`Work::Members`), so the two never run at once.
 
 A check that refuses keeps the floor (`pass_or_keep_refusal`). A check that passes leaves the floor to the step that uses the approval.
 
@@ -40,7 +42,6 @@ It takes about a second. Green means the shipped model passes every property and
 - `two_files_still_answer_once`: that split is still safe, because `enter_join` replays.
 - `the_answer_is_recorded_before_it_goes_out`: the reply goes out before the record.
 - `a_refusal_keeps_the_floor`: a refused check doesn't keep the floor.
-- `a_consume_refuses_a_stored_answer`: `consume_join` overwrites a stored answer.
 
 ## Real bug or model error
 

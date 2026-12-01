@@ -664,7 +664,7 @@ impl ConsumptionLog {
 
     pub(crate) fn consume_join(&self, result: JoinResult, now: Timestamp) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
-            let now = floored(tx, now)?;
+            let at = floored(tx, now)?;
             let machine = match result.approval.open() {
                 Ok(approval) => approval.machine.id,
                 Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
@@ -672,8 +672,8 @@ impl ConsumptionLog {
             if stored_join(tx, machine)?.is_some() {
                 return Ok(Refuse(Error::JoinConsumed(machine)));
             }
-            keep_floor(tx, now)?;
-            if let Err(refusal) = ployz_core::authority::join::windows(&result.approval, now) {
+            keep_floor(tx, at)?;
+            if let Err(refusal) = ployz_core::authority::join::windows(&result.approval, at) {
                 return Ok(Commit(Err(Error::JoinRefused(refusal))));
             }
             write_join(tx, machine, &result)?;
@@ -693,9 +693,11 @@ impl ConsumptionLog {
         &self,
         machine: MachineId,
         fresh: &Signed<JoinApproval>,
+        now: Timestamp,
     ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
             if stored_join(tx, machine)?.is_some_and(|stored| &stored.approval != fresh) {
+                keep_floor(tx, floored(tx, now)?)?;
                 tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
             }
             Ok(Commit(()))
@@ -820,8 +822,7 @@ impl ConsumptionLog {
         now: Timestamp,
     ) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
-            let now = floored(tx, now)?;
-            keep_floor(tx, now)?;
+            keep_floor(tx, floored(tx, now)?)?;
             tx.execute(
                 "INSERT INTO join_drafts (machine, body, approval, first_key, expires_at)
                  VALUES (?1, ?2, ?3, NULL, ?4)
@@ -843,8 +844,7 @@ impl ConsumptionLog {
 
     pub(crate) fn settle_join(&self, machine: MachineId, now: Timestamp) -> Result<(), Error> {
         self.transact(Error::JoinRecord, |tx| {
-            let now = floored(tx, now)?;
-            keep_floor(tx, now)?;
+            keep_floor(tx, floored(tx, now)?)?;
             tx.execute(
                 "DELETE FROM join_drafts WHERE machine = ?1",
                 [machine.as_str()],

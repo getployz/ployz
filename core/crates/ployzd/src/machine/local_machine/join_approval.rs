@@ -142,7 +142,8 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.approvals.release_join(machine, &fresh)
+        self.approvals
+            .release_join(machine, &fresh, Timestamp::now())
     }
 
     /// Refuse a join for a Member this Machine saw removed: in its own record, or by its

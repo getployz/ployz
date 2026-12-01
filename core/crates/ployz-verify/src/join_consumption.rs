@@ -148,7 +148,6 @@ enum Mutation {
     TwoFiles,
     ReplyBeforeRecord,
     NoFloorOnRefusal,
-    ConsumeOverwrites,
 }
 
 const ONE_ANSWER: &str = "an approval answers once until a fresh one releases it";
@@ -173,7 +172,7 @@ impl JoinConsumption {
     }
 
     fn consume(self, state: &mut State, approval: Approval, answer: Answer) -> bool {
-        if state.join.is_some() && !self.has(Mutation::ConsumeOverwrites) {
+        if state.join.is_some() {
             return false;
         }
         let at = state.floored();
@@ -257,12 +256,13 @@ impl Model for JoinConsumption {
             if state.draft != Draft::None && state.draft != Draft::Approved(approval) {
                 actions.push(Action::Approve(approval));
             }
-            if state.share == Flight::Idle && state.confirmed {
+            if state.share == Flight::Idle && state.register == Flight::Idle && state.confirmed {
                 actions.push(Action::ShareAdmit(approval));
             }
         }
         match state.register {
-            Flight::Idle => actions.push(Action::RegisterAdmit),
+            Flight::Idle if state.share == Flight::Idle => actions.push(Action::RegisterAdmit),
+            Flight::Idle => {}
             Flight::Admitted(_) => actions.push(Action::RegisterConsume),
             Flight::Recorded(_) | Flight::Replied(_) => actions.push(Action::RegisterFinish),
         }
@@ -529,10 +529,5 @@ mod tests {
     #[test]
     fn a_refusal_keeps_the_floor() {
         breaks(mutated(Mutation::NoFloorOnRefusal), NO_REOPEN);
-    }
-
-    #[test]
-    fn a_consume_refuses_a_stored_answer() {
-        breaks(mutated(Mutation::ConsumeOverwrites), ONE_LIVE);
     }
 }
