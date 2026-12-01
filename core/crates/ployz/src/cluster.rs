@@ -274,9 +274,9 @@ impl Client {
             .or_else(|| self.session.entry().map(|machine| machine.to_string()))
     }
 
-    /// Every call from now on joins `deployment`'s trace: see [`Session::trace`].
-    pub(crate) fn trace(&mut self, deployment: &ployz_store::DeploymentId) {
-        self.session.trace(deployment.trace_id());
+    /// Every call from now on joins a Deploy run's trace: see [`Session::trace`].
+    pub(crate) fn trace(&mut self, root: String) {
+        self.session.trace(root);
     }
 
     /// The transition a Deploy's shared client makes: see [`Session::redial_shared`].
