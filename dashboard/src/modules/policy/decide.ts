@@ -336,7 +336,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     place: null,
     source: "built-in",
     covers: (action) => isStore(action) || asksYou(action),
-    holds: ({ who, place }) => kindOf(who) === "ci" && place.destroys === true,
+    holds: ({ who, place }) => kindsOf(who).includes("ci") && place.destroys === true,
     reason: () => "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.",
   },
   {

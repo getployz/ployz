@@ -2273,7 +2273,7 @@ it.live(
 );
 
 it.live(
-  "an agent token's destroy is refused with where a person does it, whatever header it sends",
+  "an agent token's destroy is refused with where a person does it, and a CI token's however it says it came, whatever header it sends",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-agent-token-test" });
@@ -2307,11 +2307,17 @@ it.live(
         // A yes an agent copies into its own request counts for nothing.
         const approval = "d".repeat(64);
         const remedy = "This clean of left-behind needs a person. Do it in Ployz Cloud (or run `ployz server clean left-behind`).";
-        for (const as of [{ bearer: agent }, { bearer: agent, via: "cli" }, { bearer: ci, via: "agent" }]) {
+        for (const as of [{ bearer: agent }, { bearer: agent, via: "cli" }]) {
           for (const carried of [{}, { approval }]) {
             const refused = yield* cli("POST", "namespaces/left-behind/clean", { ...as, ...carried });
             assert.deepStrictEqual(refusedWith(refused), [403, remedy], refused.text);
           }
+        }
+        // A CI token stays CI when it says it came through an agent: a destroy is refused outright, with no proposal.
+        const ciRefusal = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
+        for (const carried of [{}, { approval }]) {
+          const refused = yield* cli("POST", "namespaces/left-behind/clean", { bearer: ci, via: "agent", ...carried });
+          assert.deepStrictEqual(refusedWith(refused), [403, ciRefusal], refused.text);
         }
         assert.lengthOf(yield* drizzle.select().from(namespaceCleanup), 0);
       }).pipe(Effect.provide(layer));
