@@ -1100,11 +1100,19 @@ impl Lifecycle {
         slot: &CreationSlot,
         container_id: &ContainerId,
     ) -> Result<bool, Error> {
-        let (listed, _claims) = self.observation.claimed_slots(Some(slot)).await?;
+        let unrecorded = self
+            .specs
+            .unrecorded_slots(self.observation.managed_slots().await?)
+            .await?;
+        let (listed, claims) = self
+            .observation
+            .claimed_slots(unrecorded, Some(slot))
+            .await?;
         let present = listed.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         for (old, new) in self.specs.adopt_restored(listed).await? {
             eprintln!("adopted restored container {new}, which replaces {old}");
         }
+        drop(claims);
         if self.specs.get(container_id).await?.is_some() {
             return Ok(false);
         }

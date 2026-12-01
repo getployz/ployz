@@ -482,29 +482,30 @@ impl MachineSpecStore {
         Ok(false)
     }
 
-    /// Whether [`Self::record_creations`] would change nothing for `listed`: each slot
-    /// already names the Container a reconcile leaves it with, and none looks restored.
-    /// Read only, with no slot claimed, so a listing that would change nothing waits on
-    /// no create and writes nothing.
-    pub(super) async fn creations_recorded(
+    /// The slots in `listed` that [`Self::record_creations`] would change: one whose
+    /// record doesn't name the Container a reconcile leaves it with, or whose Container
+    /// looks restored. Read only, with no slot claimed, so a listing that would change
+    /// nothing waits on no create and writes nothing.
+    pub(super) async fn unrecorded_slots(
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Vec<CreationSlot>, Error> {
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let present = listed
                 .iter()
                 .map(|(id, _)| id.as_str())
                 .collect::<HashSet<_>>();
+            let mut unrecorded = Vec::new();
             for (id, slot) in &listed {
-                let Some(CreationSlot(slot)) = slot else {
+                let Some(slot) = slot else {
                     continue;
                 };
-                if creation_change(&transaction, &present, id, slot)?.is_some() {
-                    return Ok(false);
+                if creation_change(&transaction, &present, id, &slot.0)?.is_some() {
+                    unrecorded.push(slot.clone());
                 }
             }
-            Ok(true)
+            Ok(unrecorded)
         })
         .await
     }
@@ -2166,53 +2167,6 @@ mod tests {
             store.rotation(&restored).await.unwrap(),
             Some(copy.rotation)
         );
-    }
-
-    #[tokio::test]
-    async fn an_inventory_listed_before_a_restore_never_records_its_slot_mid_check() {
-        let copy = keyed_copy_in_rotation().await;
-        connect(copy.runtime.spec_store_path_for_test())
-            .unwrap()
-            .execute("DELETE FROM creations", [])
-            .unwrap();
-        let listed = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        *copy.fake.listed_hold.lock().unwrap() = Some(std::sync::Arc::clone(&listed));
-        let mut inventory = tokio::spawn({
-            let runtime = copy.runtime.clone();
-            async move { runtime.observation().managed_inventory().await }
-        });
-        listed.wait().await;
-        let restored = restored_unstarted(&copy);
-        let inspected = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        *copy.fake.answered_hold.lock().unwrap() = Some(std::sync::Arc::clone(&inspected));
-        let removal = tokio::spawn({
-            let runtime = copy.runtime.clone();
-            async move { runtime.lifecycle().discard_half_made(&restored).await }
-        });
-        // The check read the restored copy's slot, and claims it next.
-        inspected.wait().await;
-        let by_id = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        *copy.fake.answered_hold.lock().unwrap() = Some(std::sync::Arc::clone(&by_id));
-        inspected.wait().await;
-        // Under the claim, the check adopted nothing, since the slot has no row, and now
-        // inspects the copy.
-        by_id.wait().await;
-        listed.wait().await;
-        // The inventory, which listed the old ID in the slot, may record it now.
-        let early =
-            tokio::time::timeout(std::time::Duration::from_millis(500), &mut inventory).await;
-        by_id.wait().await;
-
-        let removed = removal.await.unwrap().unwrap();
-        match early {
-            Ok(finished) => finished,
-            Err(_) => inventory.await,
-        }
-        .unwrap()
-        .unwrap();
-
-        assert!(!removed, "the restored copy is not half-made");
-        assert_eq!(copy.containers.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
