@@ -113,13 +113,14 @@ fn predates_passkey_list(error: &LoginError) -> bool {
 pub(super) async fn named(
     credential: &Credential,
     code: CheckCode,
-) -> Result<Option<Yours>, LoginError> {
+) -> Result<Option<(Yours, String)>, LoginError> {
     let organization = cloud::account::acting_in(credential).await?;
     Ok(yours(credential, &organization.id, None)
         .await?
         .passkeys
         .into_iter()
-        .find(|yours| yours.check_code() == code))
+        .find(|yours| yours.check_code() == code)
+        .map(|yours| (yours, organization.slug)))
 }
 
 pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>, Error> {
@@ -311,10 +312,10 @@ fn trust(passkey: &Passkey, members: Vec<ployz_core::authority::KeyMember>) -> K
     }
 }
 
-pub(super) fn confirm(root: &ArgMatches, yours: &Yours) -> Result<(), Error> {
+pub(super) fn confirm(root: &ArgMatches, yours: &Yours, organization: &str) -> Result<(), Error> {
     let code = yours.check_code();
     ui::note(format!(
-        "Passkey {code} ({}, added {}) can then approve server joins, deploy rules, Private Access and trash restores on every server.",
+        "Passkey {code} ({}, added {}) can then approve server joins, deploy rules, Private Access and trash restores on every server in Organization {organization}.",
         yours.passkey.account,
         shown_time(&yours.added)
     ));
