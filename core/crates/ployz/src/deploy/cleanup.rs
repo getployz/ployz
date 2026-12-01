@@ -236,6 +236,23 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     .await
 }
 
+/// Waits until `copy`'s owner reads every proxy routing some other copy of its Service:
+/// the owner refuses the copy's Out (LastIn) on its own view, which may trail the entry's.
+pub(crate) async fn wait_listed_other<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    cancellation: &CancellationToken,
+) -> Result<Waited, RpcError> {
+    wait_routes(
+        || client.read_routes(Some(&copy.machine_id), &copy.service),
+        |routed| routed.iter().any(|id| *id != copy.container_id),
+        &BTreeSet::new(),
+        cancellation,
+        |_| {},
+    )
+    .await
+}
+
 /// Read through the entry Machine: every Machine reads the same replicated ack rows,
 /// so a cut-off owner in the group does not stop the wait.
 pub(crate) async fn wait_none_listed<C: CopyLifecycle>(

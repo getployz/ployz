@@ -1149,20 +1149,8 @@ impl<'a> PlanFacts<'a> {
     /// The Machines that can hold `service`'s copies a health wait counts: where this run
     /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
     fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
-        let started = self
-            .operations
-            .iter()
-            .filter(|operation| {
-                matches!(
-                    operation,
-                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
-                ) && service.namespace == *self.namespace
-                    && operation
-                        .spec()
-                        .is_some_and(|spec| spec.name == service.name)
-            })
-            .map(DeployOperation::machine_id);
-        started
+        self.starts(service)
+            .map(DeployOperation::machine_id)
             .chain(
                 self.facts
                     .serving
@@ -1173,6 +1161,20 @@ impl<'a> PlanFacts<'a> {
             )
             .chain(self.facts.unobserved_containers.iter().copied())
             .collect()
+    }
+
+    /// The operations of this run that start a copy of `service`.
+    fn starts(&self, service: &QualifiedService) -> impl Iterator<Item = &'a DeployOperation> {
+        let (namespace, service) = (self.namespace, service.clone());
+        self.operations.iter().filter(move |operation| {
+            matches!(
+                operation,
+                DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
+            ) && service.namespace == *namespace
+                && operation
+                    .spec()
+                    .is_some_and(|spec| spec.name == service.name)
+        })
     }
 
     fn run(&self) -> &'a DeploymentLogId {

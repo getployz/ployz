@@ -3959,6 +3959,45 @@ async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_moved_copys_owner_sees_the_new_copy_listed_before_its_out() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![
+        DeployOperation::RunContainer {
+            machine_id: second,
+            spec: spec(None, None, None),
+            skip_health_monitor: true,
+        },
+        DeployOperation::RemoveContainer {
+            machine_id: first,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let client = Scripted {
+        lagging: Mutex::new(BTreeMap::from([(first, 3)])),
+        ..Scripted::new(vec![
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(first, old), running()),
+            ok(Call::Remove(first, old)),
+        ])
+    }
+    .with_copy(&first, &old, CopyRotation::In);
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(client.rotation(&old), None, "the old copy retired");
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
 async fn old_copies_on_lagging_servers_wait_for_their_listing_side_by_side() {
     let (first, second, third) = (machine('1'), machine('2'), machine('3'));
     let (one, two, three) = (container('a'), container('b'), container('c'));

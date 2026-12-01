@@ -364,6 +364,23 @@ pub(super) async fn remove_container<C: MachineOperations>(
     let retired = if copy.drains() && unreached.may_keep_route() {
         cleanup::retire_unconfirmed(client, &copy, empty, anonymous_volumes).await
     } else {
+        // The entry saw this run's new copies acked, but the owner checks its own view.
+        if empty == EmptyPolicy::RequireOtherIn
+            && copy.rotation == CopyRotation::In
+            && shared.plan.routed(&copy.service)
+            && shared.plan.starts(&copy.service).next().is_some()
+        {
+            let left = match cleanup::wait_listed_other(client, &copy, cancellation).await {
+                Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => None,
+                Ok(cleanup::Waited::TimedOut(_)) => Some(Left::NotListed),
+                Ok(cleanup::Waited::Cancelled) => Some(Left::Interrupted),
+                Err(error) => Some(Left::Failed(error)),
+            };
+            if let Some(left) = left {
+                shared.report.leave_running(progress, &copy, left);
+                return Ok(Ran::default());
+            }
+        }
         cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
     };
     match retired.map(cleanup::Rotated::failure) {
