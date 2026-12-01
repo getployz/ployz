@@ -653,8 +653,6 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        // Failed groups restore side by side, each on its own Servers, while every other
-        // Service keeps going. A group restores again only for what its tasks left since.
         for group in schedule.failed_groups() {
             let record = records.remove(&group);
             if !restored.insert(group) && record.is_none() {
@@ -664,8 +662,12 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 .group(group)
                 .service()
                 .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-            let tasks: BTreeSet<usize> = (0..operations.len())
-                .filter(|task| schedule.group_of(*task) == group)
+            let tasks: BTreeSet<usize> = schedule
+                .group(group)
+                .steps
+                .iter()
+                .flat_map(Stage::tasks)
+                .copied()
                 .collect();
             restoring.push(async move {
                 shared
@@ -705,7 +707,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         shared.late_strays.abandon(progress, shared);
         return outcome;
     }
-    if !matches!(outcome, DeployOutcome::Success { .. }) {
+    if !matches!(outcome, DeployOutcome::Success { .. })
+        || *switches.gate.borrow() != Some(Permission::Committed)
+    {
         shared.late_strays.abandon(progress, shared);
     }
     let retiring = shared

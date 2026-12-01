@@ -1020,9 +1020,6 @@ fn plan_web(client: &Scripted, ended: &[&str]) -> crate::deploy::DeployPlan {
     crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap()
 }
 
-/// A runner that lost its claim still acts until it next polls, so the copy it
-/// left Pending can come In after the next Deploy read it. That Deploy keeps it
-/// serving until its own copies serve, then takes it out like any old copy.
 #[tokio::test(start_paused = true)]
 async fn a_left_copy_that_came_in_before_its_removal_goes_out_once_the_deploy_serves() {
     let machine = machine('1');
@@ -1038,10 +1035,9 @@ async fn a_left_copy_that_came_in_before_its_removal_goes_out_once_the_deploy_se
     .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
     .with_key(&promoted, "superseded:0123456789abcdef:0");
     let plan = plan_web(&client, &["superseded"]);
-    promote(&client, &promoted);
+    bring_in_after_planned_removal(&client, &promoted);
 
-    let (outcome, warnings) =
-        super::flip::reported_warnings(&plan, &client, &CancellationToken::new()).await;
+    let (outcome, warnings) = committed_warnings(&plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
@@ -1052,8 +1048,6 @@ async fn a_left_copy_that_came_in_before_its_removal_goes_out_once_the_deploy_se
     assert_eq!(client.rotation(&promoted), None);
 }
 
-/// A Deploy that fails leaves a late left copy serving and names it: its own new
-/// copies may not serve.
 #[tokio::test(start_paused = true)]
 async fn a_left_copy_that_came_in_stays_serving_when_the_deploy_fails() {
     let machine = machine('1');
@@ -1071,7 +1065,7 @@ async fn a_left_copy_that_came_in_stays_serving_when_the_deploy_fails() {
     .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
     .with_key(&promoted, "superseded:0123456789abcdef:0");
     let plan = plan_web(&client, &["superseded"]);
-    promote(&client, &promoted);
+    bring_in_after_planned_removal(&client, &promoted);
 
     let (outcome, warnings) =
         super::flip::reported_warnings(&plan, &client, &CancellationToken::new()).await;
@@ -1092,8 +1086,51 @@ async fn a_left_copy_that_came_in_stays_serving_when_the_deploy_fails() {
     assert_eq!(client.rotation(&promoted), Some(CopyRotation::In));
 }
 
-/// The left copy's runner brings it In once this Deploy has planned its removal.
-fn promote(client: &Scripted, copy: &ContainerId) {
+async fn committed_warnings(
+    plan: &crate::deploy::DeployPlan,
+    client: &Scripted,
+) -> (DeployOutcome<ExecutionError>, Vec<DeployWarning>) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (acknowledge, commit) = tokio::sync::oneshot::channel();
+    let mut acknowledge = Some(acknowledge);
+    let cancellation = CancellationToken::new();
+    let id = run_id();
+    let work = super::super::execute_with_switch_commit(
+        plan,
+        &id,
+        client,
+        &cancellation,
+        Some(tx),
+        Some(commit),
+        super::super::test_start(),
+    );
+    tokio::pin!(work);
+    let mut warnings = Vec::new();
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            event = rx.recv() => match event {
+                Some(DeployEvent::Progress { live_at: Some(_), .. }) => {
+                    if let Some(acknowledge) = acknowledge.take() {
+                        let _ = acknowledge.send(crate::deploy::SwitchDecision::Committed);
+                    }
+                }
+                Some(DeployEvent::Warning { warning }) => warnings.push(warning),
+                Some(_) => {}
+                None => break work.await,
+            },
+            outcome = &mut work => break outcome,
+        }
+    };
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Warning { warning } = event {
+            warnings.push(warning);
+        }
+    }
+    (outcome, warnings)
+}
+
+fn bring_in_after_planned_removal(client: &Scripted, copy: &ContainerId) {
     client
         .copies
         .lock()

@@ -84,7 +84,7 @@ pub(crate) use create::container_log_config;
 use create::effective_healthcheck;
 pub(crate) use lifecycle::{ContainerCreated, ContainerRequest, require_eligible, same_creation};
 pub use limits::UnappliedLimits;
-pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
+pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService, ProcessIdentity};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
 pub use spec_store::{Error as SpecStoreError, FloorTurn, MachineSpecStore};
