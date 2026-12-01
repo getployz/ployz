@@ -1,6 +1,6 @@
 # CLI plumbing (CLI) and agent surfaces (AGT)
 
-CLI covers what every `ployz` command shares: where commands act (`ctx`, contexts, `link`), `ployz status`, the offline docs, completion, the commands Ployz Cloud publishes, and the output contract (`--json`, stdout and stderr, `retry:` lines, masking, colors, typed-name confirms, lost replies). AGT covers the agent surfaces: `ployz mcp` over stdio with its own agent token, the remote MCP at `/mcp` with its `/connect` OAuth grant, the dashboard's Agent sidebar, the `intent`/`--why` requirement, and the approval links and proposals an agent hands a person. Verifiers start offline with a scratch `PLOYZ_CONFIG` for CLI-01 to CLI-14, then a verify-dashboard instance or `verify-cluster up --cloud` for anything that talks to Cloud or Servers. An MCP client is any stdio or streamable-HTTP MCP client (Claude Code's `claude mcp add`, or the MCP Inspector). Logs and metrics tools (`service_logs`, `server_logs`, `service_metrics`, `server_metrics`) and `uptime_*` are in [observe.md](observe.md); approving with `ployz org approval` and the yes/no in a terminal are in [account.md](account.md). Settings catalog commands (`get`, `set`, `explain`, `schema`) are in [services.md](services.md).
+CLI covers what every `ployz` command shares: where commands act (`ctx`, contexts, `link`), `ployz status`, the offline docs, completion, the commands Ployz Cloud publishes, and the output contract (`--json`, stdout and stderr, `retry:` lines, masking, colors, typed-name confirms, lost replies). AGT covers the agent surfaces: `ployz mcp` over stdio with its own agent token, the remote MCP at `/mcp` with its `/connect` OAuth grant, the dashboard's Agent sidebar, the `intent`/`--why` requirement, and the approval links and proposals an agent hands a person. Verifiers start offline with a scratch `PLOYZ_CONFIG` for CLI-01 to CLI-14, then a verify-dashboard instance or `verify-cluster up --cloud` for anything that talks to Cloud or Servers. An MCP client is any stdio or streamable-HTTP MCP client (Claude Code's `claude mcp add`, or the MCP Inspector). Logs and metrics tools (`service_logs`, `server_logs`, `service_metrics`, `server_metrics`) and `uptime_*` are in [observe.md](observe.md); the yes/no in a terminal is in [account.md](account.md). Settings catalog commands (`get`, `set`, `explain`, `schema`) are in [services.md](services.md).
 
 ### CLI-01 See where commands act (`ployz ctx`)
 - **Surface:** CLI
@@ -103,8 +103,8 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### CLI-12 Commands published by Ployz Cloud
 - **Surface:** CLI
-- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime show web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster name`, `cluster private-access`, `cluster web-traffic`, `org approval ls/show/approve/deny`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role`, `server upgrade-policy show/set` and `uptime show/check` (`dashboard/src/modules/*/*.commands.server.ts`)
-- **Proof:** `--help` lists `server upgrade-policy`, `org approval`, `org member`, `org invite`, `uptime`, `cluster rename`; schema marks them `"origin": "cloud"`; offline `--help` still lists them from the cache; a dropped one fails `unknown_command`; signed out (Standalone) none exist
+- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime show web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster name`, `cluster private-access`, `cluster web-traffic`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role`, `server upgrade-policy show/set` and `uptime show/check` (`dashboard/src/modules/*/*.commands.server.ts`)
+- **Proof:** `--help` lists `server upgrade-policy`, `org member`, `org invite`, `uptime`, `cluster rename`; schema marks them `"origin": "cloud"`; offline `--help` still lists them from the cache; a dropped one fails `unknown_command`; signed out (Standalone) none exist
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud: 0.3.19 has the manifest route too; check a 0.3.19 CLI lists main Cloud's commands and runs `uptime show`
@@ -183,7 +183,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-03 An agent token can't approve anything
 - **Surface:** MCP
-- **Reach:** through `ployz mcp`: `deploy` a change that removes a service; then `PLOYZ_TOKEN=<agent token> ployz org approval approve <id>` and `… ployz volume release data --yes`
+- **Reach:** through `ployz mcp`: `deploy` a change that removes a service; then `PLOYZ_TOKEN=<agent token> ployz volume release data --yes`
 - **Proof:** the tool returns an approval link, never a yes; the CLI with the agent token is refused; no tool takes an approval argument
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`); verify-approval-binding
