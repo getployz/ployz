@@ -97,8 +97,9 @@ replica while another server can take one; when none can, the replicas go there 
 rather run on. Changing `placement` never restarts a replica where it runs, and never moves one off
 a server just because that server is now avoided. Replicas that had to share a server because the
 others were avoided spread out again on the next deploy. `services` sees where that service has a
-running replica now, plus where this deploy has placed it if it deploys first, and a drain moves a
-replica by the same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
+running replica now, plus where this deploy has placed it if it deploys first; a volume that
+several services share picks its first server by running replicas alone. A drain moves a replica by
+the same rules. Rows still decide which servers a replica may run on: `region` and `pool` belong in a
 row, not in `labels`. `ployz deploy --plan` shows each service's rules on one line, as in
 `web: prefers db-1 · avoids postsell-mysql, spot=true`. `ployz unset web.placement` drops them.
 
