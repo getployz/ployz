@@ -401,6 +401,7 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         management_identity: None,
         leaving: false,
         storage: None,
+        disk_sync: None,
     })
     .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();

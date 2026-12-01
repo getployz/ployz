@@ -561,7 +561,29 @@ pub fn plan_deploy(
     intent: &DeployIntent,
     snapshot: &DeploySnapshot,
 ) -> Result<DeployPlan, PlanError> {
-    Ok(admit(intent, snapshot, plan_operations(intent, snapshot)?))
+    let planned = match plan_operations(intent, snapshot) {
+        Ok(planned) => planned,
+        // Ranking slow disks last never refuses a Deploy: one that doesn't fit with the rank
+        // is planned again as the plain spread.
+        Err(error) => plan_operations(intent, &unranked(snapshot).ok_or(error)?)?,
+    };
+    Ok(admit(intent, snapshot, planned))
+}
+
+/// `snapshot` without its disk readings, so no Server ranks last for a slow disk, when any
+/// Server in it is slow.
+pub(crate) fn unranked(snapshot: &DeploySnapshot) -> Option<DeploySnapshot> {
+    if ployz_core::SlowDisks::of(&snapshot.machines)
+        .machines
+        .is_empty()
+    {
+        return None;
+    }
+    let mut unranked = snapshot.clone();
+    for machine in &mut unranked.machines {
+        machine.machine.runtime.disk_sync = None;
+    }
+    Some(unranked)
 }
 
 fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned) -> DeployPlan {
@@ -1552,6 +1574,7 @@ fn assemble_plan(
     // Shared components were blocked before the loop; in `requested` order the first
     // entry is the earliest root cause, which is the one the Deployment reports.
     blocked.sort_by_key(|entry| requested.iter().position(|spec| spec.name == entry.service));
+    warnings.extend(slow_disks_ranked_last(snapshot, &budget.placement));
     let before_volumes = service_operations.len();
     let volumes = budget.volumes.finish(&mut service_operations)?;
     let mut operations = service_operations;
@@ -1681,6 +1704,27 @@ fn moved_off(
             service: QualifiedService::new(namespace.clone(), requested.name.clone()),
             machine: machine.machine.name.clone(),
             started_on: started_on.iter().cloned().collect(),
+        })
+        .collect()
+}
+
+/// One warning per slow-disk Server whose rank kept new copies off it, naming the
+/// Services whose copies started elsewhere.
+fn slow_disks_ranked_last(
+    snapshot: &DeploySnapshot,
+    placement: &PlacementState,
+) -> Vec<DeployWarning> {
+    let slow = ployz_core::SlowDisks::of(&snapshot.machines);
+    placement
+        .ranked_last()
+        .iter()
+        .filter_map(|(machine_id, services)| {
+            Some(DeployWarning::SlowDisk {
+                machine: snapshot.machine(*machine_id)?.machine.name.clone(),
+                write_micros: slow.machines.get(machine_id)?.write_micros,
+                median_micros: slow.median_micros,
+                services: services.iter().cloned().collect(),
+            })
         })
         .collect()
 }

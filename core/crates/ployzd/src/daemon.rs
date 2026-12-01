@@ -365,6 +365,12 @@ impl Daemon {
             UnixListenerStream::new(UnixListener::from_std(socket.listener)?),
             shutdown.clone().cancelled_owned(),
         );
+        let (disk_sync, disk_syncs) = tokio::sync::watch::channel(None);
+        tokio::spawn(crate::host_facts::time_disk_syncs(
+            config.data_dir.clone(),
+            disk_sync,
+            shutdown.clone(),
+        ));
         let publisher = run_machine_publisher(
             link.as_ref().map(ClusterLink::observed),
             local.clone(),
@@ -378,6 +384,7 @@ impl Daemon {
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::storage_reading,
                 ),
+                disk_syncs,
             ),
             shutdown.clone(),
         );
