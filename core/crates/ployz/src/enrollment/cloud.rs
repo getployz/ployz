@@ -26,10 +26,6 @@ use crate::provisioning::Installation;
 use crate::setup_report::{SetupReport, Step};
 use crate::ui::{self, Fields};
 
-/// How long a joiner's Collector may take to start before its enroll goes ahead without it:
-/// the Collector's own health wait, and a little for Docker to start it.
-const COLLECTOR_START: Duration = Duration::from_secs(15);
-
 /// An enrollment whose final callback succeeded: the Server is enrolled even when what
 /// followed failed.
 #[derive(Debug)]
@@ -951,11 +947,13 @@ fn founder_result(
     Ok(result)
 }
 
-/// Enroll a joiner with its Collector already pointed at Cloud, so the spans of its enroll
-/// and of the join after its restart wait in the Collector's queue until Cloud publishes
-/// the Machine and takes them. Cloud sets the same target once it publishes the Machine, so
-/// a target that fails to set only loses those spans. A failed Enroll that left the Server
-/// uninitialized takes the target back, so it doesn't keep pushing to this Cloud.
+/// Enroll a joiner with its Collector already pointed at Cloud, so the spans of the join after
+/// its restart can wait in the Collector's queue until Cloud publishes the Machine and takes
+/// them. The Server records the target and answers; its Collector starts on its own, off the
+/// join's path, so spans sent before it runs are lost. Cloud sets the same target once it
+/// publishes the Machine, so a target that fails to set only loses those spans. A failed Enroll
+/// that left the Server uninitialized takes the target back, so it doesn't keep pushing to this
+/// Cloud.
 async fn enroll_pushing(
     client: &mut Client,
     cloud_url: &str,
@@ -983,24 +981,17 @@ async fn enroll_pushing(
     enrolled
 }
 
-/// Set the Server's push target, waiting no longer than its Collector takes to start. The
-/// Server may have taken it even when no answer came.
+/// Set the Server's push target. The Server may have taken it even when no answer came.
 async fn set_push_target(client: &mut Client, url: Option<url::Url>) {
     let _ = client
-        .call::<op::SetPushTarget>(
-            SetPushTargetRequest { url },
-            Call::keyed().budget(COLLECTOR_START),
-        )
+        .call::<op::SetPushTarget>(SetPushTargetRequest { url }, Call::keyed())
         .await;
 }
 
 /// Whether the Server reads as never enrolled, after an Enroll that failed.
 async fn never_enrolled(client: &mut Client) -> bool {
     client
-        .call::<op::Inspect>(
-            InspectRequest::default(),
-            Call::read().budget(COLLECTOR_START),
-        )
+        .call::<op::Inspect>(InspectRequest::default(), Call::read())
         .await
         .is_ok_and(|details| details.phase == LocalMachinePhase::Uninitialized)
 }
