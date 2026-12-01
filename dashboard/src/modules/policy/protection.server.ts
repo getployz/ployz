@@ -56,6 +56,24 @@ export const storeProtection = Effect.fn("Policy.storeProtection")(function* (or
   return Object.fromEntries(rows.flatMap((row) => row.environment === null ? [] : [[row.environment, asks] as const]));
 });
 
+/**
+ * Runs `write` while no protection of the Organization changes: a Store write holds it shared, each protect and
+ * unprotect alone. The write reads the protection it sends inside, so a protection added first is what it sends, and
+ * one added after it waits for it to commit.
+ */
+export const fenced = <A, E, R>(organizationId: string, shared: boolean, write: Effect.Effect<A, E, R>): Effect.Effect<A, E, Database | Exclude<R, Database>> =>
+  Effect.gen(function* () {
+    const database = yield* Database;
+    const key = `protection\n${organizationId}`;
+    return yield* database.transaction(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      yield* (shared
+        ? drizzle.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${key}))`)
+        : drizzle.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)).pipe(Effect.orDie);
+      return yield* Effect.exit(write);
+    })).pipe(Effect.catchTags({ SqlError: Effect.die, DatabasePostCommitFailure: Effect.die }), Effect.flatten);
+  });
+
 /** Refuses unless `caller` may protect Environment `environmentId`: an owner or admin, signed in as themselves. */
 export const mayProtect = (caller: Caller, environmentId: string) => Effect.gen(function* () {
   if (kindOf(caller) !== "full") return yield* new Forbidden({ message: "Only a person protects or unprotects an Environment, not an agent or a token.", userFacing: true });
@@ -66,6 +84,10 @@ export const mayProtect = (caller: Caller, environmentId: string) => Effect.gen(
 /** Protect Environment `environmentId` of the caller's Organization; protecting one twice keeps the first rule. */
 export const protect = Effect.fn("Policy.protect")(function* (caller: Caller, environmentId: string) {
   yield* mayProtect(caller, environmentId);
+  return yield* fenced(caller.organization.id, false, protectChecked(caller, environmentId));
+});
+
+const protectChecked = (caller: Caller, environmentId: string) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
   const [found] = yield* drizzle.execute<{ id: string; preview: boolean }>(sql`
     select e.id, exists (select 1 from config_pr_environment pr where pr.environment_id = e.id) as preview
@@ -99,11 +121,13 @@ export const protectAs = Effect.fn("Policy.protectAs")(function* (organizationId
 /** Lift the protection of `environmentId`, as `caller` may; false when it wasn't Protected. */
 export const unprotect = Effect.fn("Policy.unprotect")(function* (caller: Caller, environmentId: string) {
   yield* mayProtect(caller, environmentId);
-  const { drizzle } = yield* Database;
-  const removed = yield* drizzle.delete(organizationPolicy)
-    .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.effect, "protect"), eq(organizationPolicy.environmentId, environmentId)))
-    .returning({ id: organizationPolicy.id });
-  return removed.length > 0;
+  return yield* fenced(caller.organization.id, false, Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    const removed = yield* drizzle.delete(organizationPolicy)
+      .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.effect, "protect"), eq(organizationPolicy.environmentId, environmentId)))
+      .returning({ id: organizationPolicy.id });
+    return removed.length > 0;
+  }));
 });
 
 /**
@@ -145,9 +169,9 @@ export const guardSource = Effect.fn("Policy.guardSource")(function* (
   return yield* new StoreRefused({ code: "forbidden", message: refusalFor("environments:protect"), details: null });
 });
 
-/** Protect the Default Environment `create` makes, unless its Project already exists: a replay protects nothing again. */
-export const protectNewProject = Effect.fn("Policy.protectNewProject")(function* (organizationId: string, userId: string | null, create: { readonly id: string; readonly default_environment: string }) {
+/** Whether Project `id` exists in the Store. */
+export const projectExists = (id: string) => Effect.gen(function* () {
   const { drizzle } = yield* Database;
-  const [exists] = yield* drizzle.execute<{ id: string }>(sql`select id from config_project where id = ${create.id}`, "objects");
-  if (exists === undefined) yield* protectAs(organizationId, userId, create.default_environment);
-});
+  const [row] = yield* drizzle.execute<{ id: string }>(sql`select id from config_project where id = ${id}`, "objects");
+  return row !== undefined;
+}).pipe(Effect.orDie);
