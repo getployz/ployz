@@ -1577,8 +1577,6 @@ async fn an_approval_that_closes_before_the_install_commits_installs_nothing() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// A join its own `ployz server add` said it approves reads as that CLI's while its window
-/// runs; one nobody said so for waits on a person.
 #[tokio::test]
 async fn a_join_its_adding_cli_approves_reads_as_approving() {
     let (entry, _, _, directory, server) = participating().await;
@@ -1591,7 +1589,7 @@ async fn a_join_its_adding_cli_approves_reads_as_approving() {
     let pending = entry.pending_joins().await.unwrap();
     assert_eq!(pending.joins.len(), 2);
     assert_eq!(
-        pending.approving,
+        pending.cli_approving,
         std::collections::BTreeSet::from([by_cli.machine_id])
     );
     server.abort();
@@ -1599,7 +1597,6 @@ async fn a_join_its_adding_cli_approves_reads_as_approving() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// A draft left on one Server while the joiner joined through another, under the drafted\n/// key, waits for nothing.
 #[tokio::test]
 async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     let (entry, replicated, founder, directory, server) = participating().await;

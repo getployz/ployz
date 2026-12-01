@@ -20,8 +20,7 @@ export type PendingJoin = {
   readonly expected: FirstKeyHint | null;
   /** This person's passkey the Server waits for. Null when it waits for no key it named, or for someone else's. */
   readonly credentialId: string | null;
-  /** The `ployz server add` that started the join is still approving it, so no person needs to act yet. */
-  readonly approving: boolean;
+  readonly cliApproving: boolean;
 };
 
 /**
@@ -49,7 +48,7 @@ export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (a
       code: joinCode(join.machine.id, join.machine.public_key),
       expected,
       credentialId: expected?.kind === "passkey" ? own.get(expected.code) ?? null : null,
-      approving: pending.approving?.includes(join.machine.id) ?? false,
+      cliApproving: pending.cli_approving?.includes(join.machine.id) ?? false,
     };
   });
 }, Effect.scoped);

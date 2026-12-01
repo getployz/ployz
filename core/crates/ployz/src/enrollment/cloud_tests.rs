@@ -824,8 +824,6 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
     );
 }
 
-/// The Server reports a join as this CLI's own until the approval window ends, so the CLI
-/// stops there and names the command a person runs instead.
 #[tokio::test(start_paused = true)]
 async fn an_approval_past_its_window_stops_and_names_the_person_command() {
     let name = MachineName::parse("s011").unwrap();

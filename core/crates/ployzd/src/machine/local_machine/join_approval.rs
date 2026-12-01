@@ -25,7 +25,6 @@ struct Proposal {
     /// The key the joiner said its First Key file waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_key: Option<FirstKeyHint>,
-    /// Until when the `ployz server add` that started the join may still approve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adding_cli_until: Option<Timestamp>,
 }
@@ -71,10 +70,6 @@ impl LocalMachine {
         .map_err(Error::JoinRecord)
     }
 
-    /// The joins waiting for approval: drafted and not yet approved, or answered under a key
-    /// other than the one the joiner said it waits for, which that joiner refuses. A joiner
-    /// already a Member under the drafted key waits for nothing, wherever it joined. Those
-    /// its own `ployz server add` is still approving are `approving`.
     pub(crate) async fn pending_joins(&self) -> Result<PendingJoins, Error> {
         let now = Timestamp::now();
         let mut pending = PendingJoins::default();
@@ -88,15 +83,13 @@ impl LocalMachine {
                 continue;
             }
             if self
-                .replicated()?
-                .machine(machine.as_str())
+                .member_under(machine, proposal.body.machine.public_key)
                 .await?
-                .is_some_and(|row| row.public_key == proposal.body.machine.public_key)
             {
                 continue;
             }
             if proposal.adding_cli_until.is_some_and(|until| now < until) {
-                pending.approving.insert(machine);
+                pending.cli_approving.insert(machine);
             }
             if let Some(hint) = proposal.first_key {
                 pending.first_keys.insert(machine, hint);
@@ -104,6 +97,18 @@ impl LocalMachine {
             pending.joins.push(proposal.body);
         }
         Ok(pending)
+    }
+
+    async fn member_under(
+        &self,
+        machine: MachineId,
+        public_key: WireGuardPublicKey,
+    ) -> Result<bool, Error> {
+        Ok(self
+            .replicated()?
+            .machine(machine.as_str())
+            .await?
+            .is_some_and(|row| row.public_key == public_key))
     }
 
     /// Whether `stored` answered a joiner that waits for `first_key` under an approval some

@@ -249,8 +249,6 @@ pub(crate) struct EnrollIdentity {
     /// whoever approves the join signs with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     first_key: Option<ployz_core::first_key::FirstKeyHint>,
-    /// This CLI approves the join itself, with its own Device, when Cloud says it waits
-    /// for approval. Cloud relays it in Register.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approves_join: bool,
 }
@@ -292,7 +290,6 @@ impl EnrollIdentity {
         }
     }
 
-    /// The same identity, saying this CLI approves the join itself.
     pub(crate) fn approving(&self) -> Self {
         Self {
             approves_join: true,

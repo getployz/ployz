@@ -1,6 +1,7 @@
-import type { JoinApproval, MachineId } from "@ployz/sdk";
+import type { JoinApproval } from "@ployz/sdk";
 import type { PendingJoin } from "#/modules/machines/add-server/passkey-join.server";
 import { joinCode } from "#/modules/machines/join-code.server";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 
 const join = (id: string, name: string, seed: number): JoinApproval => {
   const now = Date.now();
@@ -8,8 +9,7 @@ const join = (id: string, name: string, seed: number): JoinApproval => {
   return {
     cluster: "verify-cluster",
     machine: {
-      // SAFETY: a fixed 32-digit hex ID, the shape a Machine ID has.
-      id: id as MachineId,
+      id: machineFixture(id, name).id,
       name, subnet: `10.210.${seed}.0/24`, public_key: publicKey, advertised_endpoints: [],
       policy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
     },
@@ -29,12 +29,8 @@ const pending = (approval: JoinApproval, rest: Omit<PendingJoin, "join" | "code"
 
 const DEVICE = { kind: "device", code: "fqbdglu2gu" } as const;
 
-/**
- * The joins `FAKE_SERVERS` shows: s011 still approved by the `ployz server add` that started it, s012 whose CLI stopped
- * before approving it, and s013 from an install line, waiting for anyone's passkey.
- */
 export const verifyPendingJoins = (): PendingJoin[] => [
-  pending(join("a011a011a011a011a011a011a011a011", "s011", 11), { expected: DEVICE, credentialId: null, approving: true }),
-  pending(join("a012a012a012a012a012a012a012a012", "s012", 12), { expected: DEVICE, credentialId: null, approving: false }),
-  pending(join("a013a013a013a013a013a013a013a013", "s013", 13), { expected: null, credentialId: null, approving: false }),
+  pending(join("a011a011a011a011a011a011a011a011", "s011", 11), { expected: DEVICE, credentialId: null, cliApproving: true }),
+  pending(join("a012a012a012a012a012a012a012a012", "s012", 12), { expected: DEVICE, credentialId: null, cliApproving: false }),
+  pending(join("a013a013a013a013a013a013a013a013", "s013", 13), { expected: null, credentialId: null, cliApproving: false }),
 ];

@@ -180,9 +180,6 @@ where
         progress(EnrollStage::Enrolling);
         let config = plan.reach().config();
         let approves = device::key::load(&device::key::path(&config))?.is_some();
-        // Before Cloud hears this CLI approves, so the CLI stops before the Server's window
-        // for it, counted from the draft it makes later, ends.
-        let started = tokio::time::Instant::now();
         let asking = if approves {
             identity.approving()
         } else {
@@ -195,6 +192,7 @@ where
             Err(error)
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
+                let refused_after_draft = tokio::time::Instant::now();
                 if approves {
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
@@ -218,7 +216,7 @@ where
                         machine_token.id,
                         machine_token.public_key,
                     );
-                    let signed = within_approval_window(started, &name, &code, async {
+                    let signed = within_approval_window(refused_after_draft, &name, &code, async {
                         for every in [false, true] {
                             let mut entry = if every {
                                 plan.reach()
@@ -233,7 +231,6 @@ where
                                     .await
                                 {
                                     Ok(entry) => entry,
-                                    // An entry Cloud handed over that doesn't answer leaves the others.
                                     Err(error)
                                         if error.connect_error().is_some()
                                             || error.connect_failure().is_some() =>
@@ -243,7 +240,6 @@ where
                                     Err(error) => return Err(error),
                                 }
                             };
-                            // This join's pin is this computer's Device alone, whatever the route.
                             let from = if crate::sealing_pin::SealTo::direct(&entry) {
                                 JoinEntry::Chosen {
                                     pins_its_devices: false,
@@ -788,9 +784,6 @@ fn cli_join_pin(
     }
 }
 
-/// `approve`, this CLI approving the join it started, held to the window from `started` in
-/// which the admitting Server reports the CLI still at work: past it the CLI stops, and the
-/// Server reports the join as waiting for a person.
 async fn within_approval_window(
     started: tokio::time::Instant,
     name: &MachineName,

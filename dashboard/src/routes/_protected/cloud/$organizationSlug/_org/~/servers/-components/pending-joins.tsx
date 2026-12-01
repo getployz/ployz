@@ -28,13 +28,11 @@ export async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = D
   }
 }
 
-/** The Servers asking to join, for a person who may add Servers: none for anyone else. */
 export function usePendingJoins(organizationSlug: string): readonly Pending[] {
   const gate = useRoleGate(organizationSlug, "servers:add");
   return useQuery({ ...pendingJoinsQueryOptions(organizationSlug), enabled: gate.allowed }).data ?? [];
 }
 
-/** A Server its own `ployz server add` is still approving, as a row of the Servers list. */
 export function JoiningRow({ pending }: { pending: Pending }) {
   return (
     <div className={SERVER_ROW_GRID}>
@@ -49,7 +47,6 @@ export function JoiningRow({ pending }: { pending: Pending }) {
   );
 }
 
-/** Servers waiting for a person to approve their join, each approved with that person's passkey. */
 export function PendingJoins({ organizationSlug, joins }: { organizationSlug: string; joins: readonly Pending[] }) {
   if (joins.length === 0) return null;
   return (

@@ -183,9 +183,9 @@ pub struct RegisterRequest {
     pub adding_cli_approves: bool,
 }
 
-/// How long `ployz server add` keeps approving the join it started. The CLI counts it from
-/// before it enrolls, and the admitting Machine from the draft it makes later, so the
-/// Machine never reports the CLI at work after the CLI stopped.
+/// How long `ployz server add` keeps approving the join it started. The admitting Machine
+/// counts it from its draft, and the CLI from Cloud's answer that the join waits, which
+/// comes later, so the Machine's window ends no later than the CLI gives up.
 pub const ADDING_CLI_APPROVAL_MILLIS: u64 = 2 * 60 * 1000;
 
 /// Read the join requests waiting for a Device's approval on this Machine.
@@ -207,7 +207,7 @@ pub struct PendingJoins {
     /// person needs to act yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     #[ts(optional, as = "Option<Vec<MachineId>>")]
-    pub approving: BTreeSet<MachineId>,
+    pub cli_approving: BTreeSet<MachineId>,
 }
 
 /// Carry Device authority to the Machine that will admit the join.
