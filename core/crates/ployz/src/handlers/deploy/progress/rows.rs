@@ -168,7 +168,7 @@ pub(crate) fn service_row<'a>(
         .filter(|replica| match replica.state {
             RowState::Pending => served && !replica.starts,
             RowState::Running {
-                phase: RowPhase::UpdatingContainer,
+                phase: RowPhase::UpdatingContainer | RowPhase::Unrecognized,
                 ..
             } => false,
             RowState::Running { serving, .. } => *serving || (served && !replica.starts),

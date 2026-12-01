@@ -374,10 +374,7 @@ fn rollback_and_health_waits_read_their_own_words_with_the_count() {
 fn a_phase_from_a_newer_ployz_reads_working_not_switched() {
     let frame = graph_frame(&[group("web", &[])], &[("web", &["future_serving"])]);
     assert!(frame.rows.first().unwrap().state.active());
-    assert_eq!(
-        lines(&frame),
-        ["depth 0", "  ⠋ web  working 1/1", "    draining old"]
-    );
+    assert_eq!(lines(&frame), ["depth 0", "  ⠋ web  working 1/1"]);
 }
 
 #[test]
