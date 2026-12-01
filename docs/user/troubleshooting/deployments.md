@@ -18,8 +18,9 @@ A Service whose pull policy is Never has nothing to pull and reads `waiting` unt
 When a Server is
 the one holding a row up, the row names it and what it's doing, as in
 `booting 0/3 · waiting on web-2 · creating`. It adds `(slow disk)`, as in
-`waiting on web-2 (slow disk) · creating`, when that Server's disk is the slow part. `--json`
-carries the same as the row's `wait`. See [A slow Server](#a-slow-server). A booting Service counts each Server whose new
+`waiting on web-2 (slow disk) · creating`, when that Server's liveness check found a write to
+its disk slow. That doesn't mean the disk caused the delay. `--json` carries the same as the
+row's `wait`. See [A slow Server](#a-slow-server). A booting Service counts each Server whose new
 Containers are ready, so it can read `booting 1/3` while the others boot. Once every
 Server is ready it reads `switching N/N` until they switch together, then
 `switched N/N`. Under Stop first or Rolling, a new Container that fails its health check, or

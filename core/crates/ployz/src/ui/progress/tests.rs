@@ -251,6 +251,46 @@ fn a_json_event_streams_each_phase_change_once() {
 }
 
 #[test]
+fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
+    let waiting = |slow_disk| {
+        let mut frame = frame(State::Pending);
+        frame.rows = vec![service(
+            "web",
+            0,
+            1,
+            &ployz_store::RowState::Running {
+                phase: RowPhase::CreatingContainer,
+                serving: false,
+                wait: Some(ployz_core::deploy_progress::RowWait {
+                    step: ployz_core::ServerStep::Creating,
+                    slow_disk,
+                }),
+            },
+        )];
+        frame
+    };
+    let slow = waiting(true);
+    let first = phases(None, &slow);
+    let [(_, event)] = first.as_slice() else {
+        panic!("one event: {first:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
+    assert_eq!(
+        event.get("wait"),
+        Some(&serde_json::json!({ "server": "s001", "step": "creating", "slow_disk": true }))
+    );
+    let normal = phases(Some(&slow), &waiting(false));
+    let [(_, event)] = normal.as_slice() else {
+        panic!("one event: {normal:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
+    assert_eq!(
+        event.get("wait"),
+        Some(&serde_json::json!({ "server": "s001", "step": "creating" }))
+    );
+}
+
+#[test]
 fn replacement_run_resets_row_deduplication() {
     let initial = frame(State::Pending);
     let mut replacement = initial.clone();

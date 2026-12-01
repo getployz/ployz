@@ -262,6 +262,16 @@ impl Progress {
 
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
+            Some(OperationRow { status, .. })
+                if *status == OperationStatus::Pending
+                    && matches!(reported.phase, ployz_core::ServerPhase::Pulling { .. }) =>
+            {
+                *status = OperationStatus::Running {
+                    phase: OperationPhase::PullingImage,
+                    work: Some(reported),
+                };
+                true
+            }
             Some(OperationRow {
                 status: OperationStatus::Running { work, .. },
                 ..
