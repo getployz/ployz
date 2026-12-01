@@ -368,8 +368,8 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   return { ok: true as const, value: { ...view, steps: progress } };
 });
 
-/** Where a Deploy the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits. */
-export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller: Caller, id: string) {
+/** Where a proposal the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits when it ships one. */
+export const askedProposal = Effect.fn("Proposals.asked")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
@@ -381,12 +381,11 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
       eq(operationProposals.credentialKind, caller.credential.kind),
       eq(operationProposals.credentialId, caller.credential.id),
     ));
-  const deployment = row?.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
-  if (row === undefined || deployment === undefined) return undefined;
-  // An approved redeploy that couldn't start never will: the CLI reads it as denied, with why.
-  return row.halt === null
-    ? { status: row.status, reason: row.reason, deployment_id: deployment }
-    : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
+  if (row === undefined) return undefined;
+  const deployment = row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
+  // An approved step that couldn't start never will: the CLI reads it as denied, with why.
+  const standing = row.halt === null ? { status: row.status, reason: row.reason } : { status: "denied" as const, reason: row.halt.reason };
+  return deployment === undefined ? standing : { ...standing, deployment_id: deployment };
 });
 
 /** The Deployment a step admits once approved: a Deploy's, or a redeploy an agent asked for. */
