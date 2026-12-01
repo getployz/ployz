@@ -4904,3 +4904,42 @@ fn waiting_rows_keep_an_assignment_that_fills_them_all() {
         operations(&preview)
     );
 }
+
+/// Copies fill waiting rows as a matching, so two rows as wide as each other that share a
+/// Server are both filled when their copies allow it.
+#[test]
+fn waiting_rows_sharing_a_server_are_filled_by_the_copies_that_fit_them() {
+    let api = by_rows(
+        replicated("api", 1),
+        serde_json::json!([
+            {"labels": {"red": "yes"}, "count": 1},
+            {"labels": {"blue": "yes"}, "count": 1},
+        ]),
+        "eu",
+    );
+    let closed = |machine: MachineObservation| {
+        let mut machine = in_region(machine, "eu");
+        machine.machine.accepts_services = false;
+        machine
+    };
+    let x = with_label(
+        with_label(closed(machine('1', "first")), "red", "yes"),
+        "blue",
+        "yes",
+    );
+    let y = with_label(closed(machine('2', "second")), "red", "yes");
+    let z = with_label(closed(machine('3', "third")), "blue", "yes");
+    let snapshot = DeploySnapshot {
+        machines: vec![x, y, z],
+        containers: vec![
+            container('a', '1', &api, &service_id('a')),
+            container('b', '2', &api, &service_id('a')),
+        ],
+        ..Default::default()
+    };
+
+    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
+
+    assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
+    assert!(preview.blocked.is_empty(), "{:?}", preview.blocked);
+}

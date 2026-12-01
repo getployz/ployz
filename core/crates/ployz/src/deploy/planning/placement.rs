@@ -666,24 +666,44 @@ impl<'a> Spread<'a> {
             .map(|observation| (self.standing(observation), observation))
             .collect::<Vec<_>>();
         nearest.sort_by_key(|(standing, _)| std::cmp::Reverse(*standing));
+        let candidates = nearest
+            .iter()
+            .filter(|(standing, observation)| {
+                *standing > Standing::NotServing && !placed.contains(&observation.container_id)
+            })
+            .collect::<Vec<_>>();
+        let mut narrowest = (0..self.waiting.len()).collect::<Vec<_>>();
+        narrowest.sort_by_key(|share| {
+            self.waiting
+                .get(*share)
+                .map_or(0, |share| share.labelled.len())
+        });
+        let fits = candidates
+            .iter()
+            .map(|(_, observation)| {
+                narrowest
+                    .iter()
+                    .copied()
+                    .filter(|share| {
+                        self.waiting
+                            .get(*share)
+                            .is_some_and(|share| share.labelled.contains(&observation.machine_id))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let room = self
+            .waiting
+            .iter()
+            .map(|share| share.count)
+            .collect::<Vec<_>>();
         let mut kept = BTreeSet::new();
         let mut own = vec![Vec::new(); self.waiting.len()];
-        let mut narrowest = self.waiting.iter().zip(&mut own).collect::<Vec<_>>();
-        narrowest.sort_by_key(|(share, _)| share.labelled.len());
-        for (share, own) in narrowest {
-            let held = nearest
-                .iter()
-                .filter(|(standing, observation)| {
-                    *standing > Standing::NotServing
-                        && share.labelled.contains(&observation.machine_id)
-                        && !placed.contains(&observation.container_id)
-                        && !kept.contains(&observation.container_id)
-                })
-                .take(share.count)
-                .map(|(standing, observation)| (*standing, observation.container_id))
-                .collect::<Vec<_>>();
-            kept.extend(held.iter().map(|(_, container_id)| *container_id));
-            *own = held;
+        for ((standing, observation), share) in candidates.iter().zip(match_rows(&fits, &room)) {
+            if let Some(own) = share.and_then(|share| own.get_mut(share)) {
+                own.push((*standing, observation.container_id));
+                kept.insert(observation.container_id);
+            }
         }
         let mut spare = nearest
             .iter()
@@ -765,6 +785,48 @@ impl<'a> Spread<'a> {
             .filter(|container| quota.take(&container.as_observation().machine_id))
             .count()
     }
+}
+
+/// The waiting row each copy fills, `fits` naming the rows each may fill in the order it
+/// tries them and `room` each row's count. As many copies fill a row as can, and an earlier
+/// copy never loses its row to a later one: a later copy takes a row only by moving an
+/// earlier one to another it fits.
+fn match_rows(fits: &[Vec<usize>], room: &[usize]) -> Vec<Option<usize>> {
+    let mut row_of = vec![None; fits.len()];
+    for copy in 0..fits.len() {
+        let mut seen = vec![false; room.len()];
+        augment(copy, fits, room, &mut row_of, &mut seen);
+    }
+    row_of
+}
+
+fn augment(
+    copy: usize,
+    fits: &[Vec<usize>],
+    room: &[usize],
+    row_of: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for &row in fits.get(copy).into_iter().flatten() {
+        match seen.get_mut(row) {
+            Some(seen) if !*seen => *seen = true,
+            _ => continue,
+        }
+        let holders = (0..row_of.len())
+            .filter(|other| row_of.get(*other) == Some(&Some(row)))
+            .collect::<Vec<_>>();
+        if holders.len() < room.get(row).copied().unwrap_or(0)
+            || holders
+                .into_iter()
+                .any(|other| augment(other, fits, room, row_of, seen))
+        {
+            if let Some(slot) = row_of.get_mut(copy) {
+                *slot = Some(row);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 impl RegionShare {
