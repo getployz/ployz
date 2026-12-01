@@ -482,7 +482,7 @@ async fn paste(
 ) -> Result<crate::ui::Done, Error> {
     let line = pasted_command(acting.credential.cloud(), shape, key);
     if crate::ui::json() {
-        return out.answer().said(&PendingReport {
+        return out.answer().json_only(&PendingReport {
             status: "pending",
             enrollment: &minted.id,
             command: line,
@@ -595,7 +595,7 @@ async fn wait_joined(
                     crate::ui::stream("The Server joined.");
                     return out
                         .answer()
-                        .said(&json!({ "server": { "id": machine_id }, "status": "joined" }));
+                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }));
                 }
             },
         }

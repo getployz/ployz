@@ -30,7 +30,6 @@ use crate::ui::{self, Fields};
 /// followed failed.
 #[derive(Debug)]
 pub(crate) struct Enrolled {
-    /// Printing the committed result, or Global catch-up, failed after the join.
     pub(crate) printed: Result<ui::Done, Error>,
 }
 
