@@ -62,6 +62,7 @@ fn frame(phase: ServerPhase) -> OpaquePayload {
     ProgressFrame::Progress(ServerWork {
         phase,
         busy_ms: None,
+        slow_disk: false,
     })
     .encode()
     .unwrap()
@@ -180,7 +181,7 @@ async fn a_keyed_pull_whose_server_stops_reporting_is_not_resent() {
         )
         .await
         .unwrap_err();
-    assert!(error.stalled(), "{error:?}");
+    assert!(error.stalled().is_some(), "{error:?}");
     assert_eq!(
         started.elapsed(),
         Duration::from_secs(1) + PROGRESS_IDLE_WINDOW

@@ -186,19 +186,25 @@ pub(crate) fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
     WORK.scope(current(), Box::pin(work))
 }
 
-pub(crate) type Probe = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+pub(crate) type Probe = Arc<dyn Fn() -> BoxFuture<'static, Probed> + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Probed {
+    Silent,
+    Answered { slow_disk: bool },
+}
 
 #[derive(Default)]
 pub(crate) struct Liveness {
-    running: Mutex<Option<Shared<BoxFuture<'static, bool>>>>,
+    running: Mutex<Option<Shared<BoxFuture<'static, Probed>>>>,
     syncing: Arc<AtomicBool>,
 }
 
 impl Liveness {
     pub(crate) fn check(
         &self,
-        start: impl FnOnce() -> BoxFuture<'static, bool>,
-    ) -> Shared<BoxFuture<'static, bool>> {
+        start: impl FnOnce() -> BoxFuture<'static, Probed>,
+    ) -> Shared<BoxFuture<'static, Probed>> {
         let mut running = self
             .running
             .lock()
@@ -213,33 +219,44 @@ impl Liveness {
         }
     }
 
-    pub(crate) fn synced_write(&self, path: PathBuf) -> impl Future<Output = bool> + use<> {
+    pub(crate) fn synced_write(
+        &self,
+        path: PathBuf,
+    ) -> impl Future<Output = Option<Duration>> + use<> {
         let syncing = Arc::clone(&self.syncing);
         async move {
             if syncing.swap(true, Ordering::SeqCst) {
-                return false;
+                return None;
             }
             tokio::task::spawn_blocking(move || {
-                let written = crate::host_facts::time_one_sync(&path).is_ok();
+                let written = crate::host_facts::time_one_sync(&path).ok();
                 syncing.store(false, Ordering::SeqCst);
                 written
             })
             .await
-            .unwrap_or(false)
+            .ok()
+            .flatten()
         }
     }
 }
 
 pub(crate) async fn answers(
     ping: impl Future<Output = bool>,
-    sync: impl Future<Output = bool>,
-) -> bool {
+    sync: impl Future<Output = Option<Duration>>,
+) -> Probed {
+    let micros = |took: Duration| u32::try_from(took.as_micros()).unwrap_or(u32::MAX);
+    let started = Instant::now();
+    let pinged = async { ping.await.then(|| started.elapsed()) };
     tokio::time::timeout(PROBE_WITHIN, async {
-        let (pinged, synced) = tokio::join!(ping, sync);
-        pinged && synced
+        match tokio::join!(pinged, sync) {
+            (Some(ping), Some(write)) => Probed::Answered {
+                slow_disk: ployz_core::DiskSyncReading::slow(micros(write), micros(ping)),
+            },
+            _ => Probed::Silent,
+        }
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(Probed::Silent)
 }
 
 pub struct ProgressStream {
@@ -299,7 +316,7 @@ where
 enum Due {
     Nothing,
     Moved,
-    MachineAnswered,
+    MachineAnswered { slow_disk: bool },
 }
 
 struct Cadence {
@@ -336,8 +353,8 @@ impl Cadence {
         }
     }
 
-    fn machine_answered(&mut self) {
-        self.due = Due::MachineAnswered;
+    fn machine_answered(&mut self, slow_disk: bool) {
+        self.due = Due::MachineAnswered { slow_disk };
     }
 
     fn probe_failed(&mut self) {
@@ -362,7 +379,7 @@ async fn drive(
     let mut pulses = handle.pulse.0.subscribe();
     let mut seen = 0;
     let mut cadence = Cadence::new();
-    let mut probing: Option<BoxFuture<'static, bool>> = None;
+    let mut probing: Option<BoxFuture<'static, Probed>> = None;
     loop {
         let (busy_since, waiting) = {
             let state = states.borrow();
@@ -390,8 +407,10 @@ async fn drive(
             }
             live = async { probing.as_mut().expect("probing").await }, if probing.is_some() => {
                 probing = None;
-                if live && states.borrow().busy.is_some() {
-                    cadence.machine_answered();
+                if let Probed::Answered { slow_disk } = live
+                    && states.borrow().busy.is_some()
+                {
+                    cadence.machine_answered(slow_disk);
                     handle.pulse.tick();
                 } else {
                     cadence.probe_failed();
@@ -410,8 +429,9 @@ async fn drive(
                         phase,
                         busy_ms: state
                             .busy
-                            .filter(|_| cadence.due == Due::MachineAnswered)
+                            .filter(|_| matches!(cadence.due, Due::MachineAnswered { .. }))
                             .map(|(_, since)| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
+                        slow_disk: cadence.due == Due::MachineAnswered { slow_disk: true },
                     }
                 };
                 let encoded = ployz_core::ProgressFrame::Progress(frame)

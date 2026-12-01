@@ -94,6 +94,7 @@ pub(crate) struct GraphService {
     /// Servers the Service runs on once this Deploy completed it, kept copies included;
     /// until then, and for a removal, the Servers the Deploy works on.
     pub machines: BTreeSet<MachineId>,
+    pub waiting: Option<(String, ployz_core::deploy_progress::RowWait)>,
 }
 
 /// What a Service row's running work does.
@@ -125,6 +126,17 @@ impl GraphService {
     }
 
     fn word(&self, state: &State) -> String {
+        let word = self.counted(state);
+        match (&self.waiting, state) {
+            (Some((server, wait)), State::Running(_)) => {
+                let disk = if wait.slow_disk { " (slow disk)" } else { "" };
+                format!("{word} · waiting on {server}{disk} · {}", wait.step.doing())
+            }
+            _ => word,
+        }
+    }
+
+    fn counted(&self, state: &State) -> String {
         let changed = match self.in_place_change {
             InPlaceChange::Limits => "limits",
             InPlaceChange::Placement => "placement",
@@ -144,6 +156,7 @@ impl GraphService {
                 RowPhase::Compensating => "rolling back",
                 RowPhase::WaitingForSwitch => "switching",
                 RowPhase::Unrecognized => "working",
+                RowPhase::PullingImage => "pulling",
                 RowPhase::Starting
                 | RowPhase::CreatingContainer
                 | RowPhase::StartingContainer
@@ -236,6 +249,7 @@ impl State {
             Self::Pending => "pending",
             Self::Running(phase) => match phase {
                 RowPhase::Starting => "starting",
+                RowPhase::PullingImage => "pulling",
                 RowPhase::CreatingContainer => "creating",
                 RowPhase::StartingContainer => "starting",
                 RowPhase::WaitingForHealth => "waiting for health",

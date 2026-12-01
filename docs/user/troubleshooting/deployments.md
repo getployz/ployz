@@ -13,11 +13,14 @@ name first. The page opens on the card that failed, with its servers and logs. S
 shows one row per Service, grouped under the depth at which it starts. The count on a
 row is Servers, not replicas. A deploy downloads each image only onto the Servers that run it,
 and a Service starts on a Server as soon as its own image is there, so one large image holds
-up only the Services that run it. While no Service has started yet, each row reads
-`waiting 0/3 (pulling <image>)`, or `(pulling <image> or preparing Volumes)` when the deploy
-has Volumes to create. A Service whose image is still downloading after others started
-reads plain `waiting`. A Service
-whose pull policy is Never has nothing to pull and reads plain `waiting`. A booting Service counts each Server whose new
+up only the Services that run it. A Service whose image is downloading reads `pulling 0/3`.
+Before any Service starts, a deploy with Volumes to create reads
+`waiting 0/3 (pulling <image> or preparing Volumes)`. A Service
+whose pull policy is Never has nothing to pull and reads `waiting` until it starts. When a Server is
+the one holding a row up, the row names it and what it's doing, as in
+`booting 0/3 · waiting on web-2 · creating`. It adds `(slow disk)`, as in
+`waiting on web-2 (slow disk) · creating`, when that Server's disk is the slow part. `--json`
+carries the same as the row's `wait`. See [A slow Server](#a-slow-server). A booting Service counts each Server whose new
 Containers are ready, so it can read `booting 1/3` while the others boot. Once every
 Server is ready it reads `switching N/N` until they switch together, then
 `switched N/N`. Under Stop first or Rolling, a new Container that fails its health check, or
@@ -131,6 +134,18 @@ Cloud request can take up to 15 seconds to return. For local execution, Ctrl-C r
 cancellation and waits for the steps under way and their cleanup to settle. Server enrollment that
 already committed remains committed; follow the recovery hint if Global catch-up or
 web traffic setup was interrupted.
+
+## A slow Server
+
+A slow Server just takes longer. The deploy waits for its slowest Server as long as that
+Server keeps making progress, and the row says what it's waiting on, as in
+`waiting on web-2 (slow disk) · creating`.
+
+A Server that stops making progress fails the deploy with
+`Server web-2 stopped making progress while creating`. Check that Server as in
+[Can't reach your servers right now](servers.md#cant-reach-your-servers-right-now). A real
+failure, such as an image that won't pull or a Container that fails its health check, still
+fails the deploy as soon as it happens.
 
 ## My deploy failed partway
 

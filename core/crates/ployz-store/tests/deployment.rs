@@ -858,6 +858,7 @@ fn a_live_switch_does_not_complete_a_siblings_in_place_update() {
             state: RowState::Running {
                 phase,
                 serving: service == "api",
+                wait: None,
             },
             stopped: false,
             at: None,
@@ -891,6 +892,7 @@ fn a_live_switch_does_not_complete_a_siblings_in_place_update() {
         RowState::Running {
             phase: RowPhase::UpdatingContainer,
             serving: true,
+            wait: None,
         }
     );
 }
@@ -2075,6 +2077,7 @@ fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
     let stopping = RowState::Running {
         phase: RowPhase::StoppingContainer,
         serving: true,
+        wait: None,
     };
     let batch = changes("a", &[stopping, RowState::Completed], 1);
     store
@@ -2095,10 +2098,12 @@ fn a_row_back_in_a_state_within_the_same_second_keeps_every_change() {
     let starting = RowState::Running {
         phase: RowPhase::Starting,
         serving: false,
+        wait: None,
     };
     let hook = RowState::Running {
         phase: RowPhase::WaitingForHook,
         serving: false,
+        wait: None,
     };
     // A fast pre-deploy hook on the same Server: starting, the hook, starting again.
     let batch = changes("a", &[starting.clone(), hook, starting.clone()], 1);
@@ -2120,6 +2125,7 @@ fn a_second_execution_of_the_same_runner_records_its_own_changes() {
     let state = |phase| RowState::Running {
         phase,
         serving: false,
+        wait: None,
     };
     let first = changes(
         "a",
@@ -2157,6 +2163,7 @@ fn a_replay_after_another_execution_moved_the_row_on_leaves_it_there() {
     let state = |phase| RowState::Running {
         phase,
         serving: false,
+        wait: None,
     };
     let starting = changes("a", &[state(RowPhase::Starting)], 1);
     store
@@ -2433,6 +2440,7 @@ fn a_row_history_lists_every_state_change_and_keeps_recurring_phases() {
     let health = RowState::Running {
         phase: RowPhase::WaitingForHealth,
         serving: false,
+        wait: None,
     };
     let history = || {
         let view = rows(&store, &who, 1);
@@ -2449,6 +2457,7 @@ fn a_row_history_lists_every_state_change_and_keeps_recurring_phases() {
         RowState::Running {
             phase: RowPhase::Compensating,
             serving: false,
+            wait: None,
         },
         health,
     ];
@@ -2530,7 +2539,8 @@ fn settling_a_run_ends_each_unfinished_history_at_its_finish_time() {
             (
                 RowState::Running {
                     phase: RowPhase::WaitingForHealth,
-                    serving: false
+                    serving: false,
+                    wait: None,
                 },
                 api.started_at
             ),
@@ -2815,6 +2825,7 @@ fn mounted_resource_rows_keep_distinct_machines_and_failed_mounting_services() {
             == RowState::Running {
                 phase: RowPhase::WaitingForHealth,
                 serving: false,
+                wait: None,
             }));
         assert!(volume.iter().all(|row| row.started_at.is_some()));
         assert!(
@@ -2947,6 +2958,7 @@ fn a_lost_runners_unfinished_rows_read_unknown() {
             RowState::Running {
                 phase: RowPhase::WaitingForHealth,
                 serving: false,
+                wait: None,
             }
         )
     );

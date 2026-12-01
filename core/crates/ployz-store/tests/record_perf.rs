@@ -244,6 +244,7 @@ fn services_finishing_one_by_one() {
         let stopping = RowState::Running {
             phase: RowPhase::StoppingContainer,
             serving: true,
+            wait: None,
         };
         for state in [stopping, RowState::Completed] {
             for copy in 0..COPIES {
@@ -292,6 +293,7 @@ fn services_recorded_together() {
     let stopping = RowState::Running {
         phase: RowPhase::StoppingContainer,
         serving: true,
+        wait: None,
     };
     let mut rows = Vec::new();
     for state in [stopping, RowState::Completed] {

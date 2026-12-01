@@ -56,22 +56,27 @@ fn row_state(state: &str) -> RowState {
         "booting" => RowState::Running {
             phase: RowPhase::StartingContainer,
             serving: false,
+            wait: None,
         },
         "health" => RowState::Running {
             phase: RowPhase::WaitingForHealth,
             serving: false,
+            wait: None,
         },
         "switch" => RowState::Running {
             phase: RowPhase::WaitingForSwitch,
             serving: false,
+            wait: None,
         },
         "compensating" => RowState::Running {
             phase: RowPhase::Compensating,
             serving: false,
+            wait: None,
         },
         "future_serving" => RowState::Running {
             phase: RowPhase::Unrecognized,
             serving: true,
+            wait: None,
         },
         "completed" => RowState::Completed,
         "failed" => RowState::Failed {
@@ -125,6 +130,7 @@ fn graph_frame(groups: &[ServiceGroup], services: &[(&str, &[&str])]) -> Frame {
                     None,
                     states.iter().map(|state| Replica {
                         machine: MachineId::random(),
+                        server: "s001",
                         state,
                         timing: Timing::Unavailable,
                         starts: true,

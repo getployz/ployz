@@ -15,6 +15,10 @@ use super::*;
 const WINDOW: Duration = Duration::from_secs(10);
 
 fn probe(ping: bool, sync: bool) -> Probe {
+    probe_writing(ping, sync.then_some(Duration::from_millis(1)))
+}
+
+fn probe_writing(ping: bool, write: Option<Duration>) -> Probe {
     Arc::new(move || {
         let ping = async move {
             if !ping {
@@ -22,7 +26,11 @@ fn probe(ping: bool, sync: bool) -> Probe {
             }
             true
         };
-        let sync = async move { sync };
+        let sync = async move {
+            let took = write?;
+            tokio::time::sleep(took).await;
+            Some(took)
+        };
         answers(ping, sync).boxed()
     })
 }
@@ -61,9 +69,21 @@ async fn a_docker_request_waits_on_moves_while_docker_and_the_disk_answer() {
     let frames = frames_during(&mut stream, span).await;
     assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
     assert!(
-        frames.iter().all(|(_, work)| work.busy_ms.is_some()),
+        frames
+            .iter()
+            .all(|(_, work)| work.busy_ms.is_some() && !work.slow_disk),
         "{frames:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_docker_request_on_a_slow_disk_names_the_disk() {
+    let work = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let probe = probe_writing(true, Some(Duration::from_millis(800)));
+    let mut stream = serve(Pulse::default(), probe, work).into_inner();
+    let frames = frames_during(&mut stream, WINDOW * 3).await;
+    assert!(!frames.is_empty());
+    assert!(frames.iter().all(|(_, work)| work.slow_disk), "{frames:?}");
 }
 
 #[tokio::test(start_paused = true)]

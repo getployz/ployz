@@ -1755,6 +1755,7 @@ pub enum OperationStatus {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationPhase {
     Starting,
+    PullingImage,
     CreatingContainer,
     StartingContainer,
     WaitingForHealth {

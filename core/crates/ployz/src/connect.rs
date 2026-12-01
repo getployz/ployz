@@ -1607,8 +1607,11 @@ impl ConnectError {
         matches!(self, Self::Rpc(error) if error.budget_expired)
     }
 
-    pub(crate) fn stalled(&self) -> bool {
-        matches!(self, Self::Rpc(error) if error.stalled)
+    pub(crate) fn stalled(&self) -> Option<ployz_core::Stalled> {
+        match self {
+            Self::Rpc(error) => error.stalled,
+            _ => None,
+        }
     }
 
     /// A daemon sent this status itself, so the target was not silent. A call on
@@ -1710,7 +1713,7 @@ pub struct TransportError {
     routed: Option<Routed>,
     /// The client's own deadline for the whole call elapsed.
     budget_expired: bool,
-    stalled: bool,
+    stalled: Option<ployz_core::Stalled>,
     /// The status carried details, which ployzd attaches and tonic or a proxy never does.
     detailed: bool,
     /// Why the client's connection or stream failed, below tonic's own words.
@@ -1785,10 +1788,11 @@ impl TransportError {
         }
     }
 
-    pub(crate) fn stalled() -> Self {
+    pub(crate) fn stalled(step: Option<ployz_core::ServerStep>) -> Self {
+        let stalled = ployz_core::Stalled(step);
         Self {
-            stalled: true,
-            ..Self::budget_expired("target Machine stopped making progress")
+            stalled: Some(stalled),
+            ..Self::budget_expired(&format!("target Machine {}", stalled.words()))
         }
     }
 
@@ -1873,9 +1877,9 @@ impl TransportError {
             })
             .with_causes(ployz_core::error_chain::causes(self));
         match (self.stalled, self.budget_expired) {
-            (true, _) => error.stalled_call(),
-            (false, true) => error.timed_out_call(),
-            (false, false) => error,
+            (Some(ployz_core::Stalled(step)), _) => error.stalled_call(step),
+            (None, true) => error.timed_out_call(),
+            (None, false) => error,
         }
     }
 }
@@ -1925,7 +1929,7 @@ impl From<tonic::Status> for TransportError {
                 Origin::Remote
             },
             budget_expired: false,
-            stalled: false,
+            stalled: None,
             routed,
             detailed: !status.details().is_empty(),
             cause,

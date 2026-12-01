@@ -360,8 +360,13 @@ impl DiskSyncReading {
     /// Machines are slow, the median is too, so none stands out.
     #[must_use]
     pub fn slow_next_to(&self, median_micros: u32) -> bool {
-        self.write_micros > Self::SLOW_FLOOR_MICROS
-            && self.write_micros > median_micros.saturating_mul(Self::SLOW_FACTOR)
+        Self::slow(self.write_micros, median_micros)
+    }
+
+    #[must_use]
+    pub const fn slow(write_micros: u32, beside_micros: u32) -> bool {
+        write_micros > Self::SLOW_FLOOR_MICROS
+            && write_micros > beside_micros.saturating_mul(Self::SLOW_FACTOR)
     }
 }
 

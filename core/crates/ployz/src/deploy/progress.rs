@@ -223,6 +223,37 @@ impl Progress {
         self.emit();
     }
 
+    pub(super) async fn showing<T>(&self, rows: &[usize], call: impl Future<Output = T>) -> T {
+        let (heard, mut reports) = tokio::sync::watch::channel(None);
+        let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
+        loop {
+            tokio::select! {
+                answer = &mut call => return answer,
+                Ok(()) = reports.changed() => {
+                    if let Some(work) = reports.borrow_and_update().clone() {
+                        for index in rows {
+                            self.set_work(*index, work.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn set_pending_from(&self, index: usize, phase: &OperationPhase) {
+        let changed = match self.rows().get_mut(index) {
+            Some(row) if matches!(&row.status, OperationStatus::Running { phase: now, .. } if now == phase) =>
+            {
+                row.status = OperationStatus::Pending;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
             Some(OperationRow {

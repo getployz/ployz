@@ -504,18 +504,7 @@ impl Row<'_> {
     }
 
     pub(super) async fn showing<T>(self, call: impl Future<Output = T>) -> T {
-        let (heard, mut reports) = tokio::sync::watch::channel(None);
-        let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
-        loop {
-            tokio::select! {
-                answer = &mut call => return answer,
-                Ok(()) = reports.changed() => {
-                    if let Some(work) = reports.borrow_and_update().clone() {
-                        self.progress.set_work(self.index, work);
-                    }
-                }
-            }
-        }
+        self.progress.showing(&[self.index], call).await
     }
 }
 

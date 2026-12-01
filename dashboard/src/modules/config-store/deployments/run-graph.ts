@@ -1,4 +1,4 @@
-import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, ServerRow } from "@ployz/sdk";
+import type { BuildStatus, BuildView, DeploymentView, FailedAt, NodeOutcome, NodeStatus, RowPhase, RowWait, ServerRow, ServerStep } from "@ployz/sdk";
 import { buildInterrupted, buildNodeId, nodeLight, shownNodeStatus, type NodeLight, type ShownNodeStatus } from "#/modules/config-store/store-deployments";
 
 /** Unix seconds over a node's rows; `finished` stays null until every row finished. */
@@ -32,6 +32,7 @@ export const buildLabel = (build: BuildView) => buildInterrupted(build) ? "Inter
 export function rowPhaseLabel(phase: RowPhase): string {
   switch (phase) {
     case "starting": return "Starting";
+    case "pulling_image": return "Pulling image";
     case "creating_container": return "Creating container";
     case "starting_container": return "Starting container";
     case "waiting_for_health": return "Waiting for health";
@@ -48,6 +49,17 @@ export function rowPhaseLabel(phase: RowPhase): string {
   }
 }
 
+const serverStepLabels = {
+  admitting: "checking the request", queued: "queued", pulling: "pulling", creating: "creating", starting: "starting",
+  settling: "waiting for health", rotating: "switching", stopping: "stopping", removing: "removing",
+  preparing_volumes: "preparing volumes", unrecognized: "working",
+} satisfies Record<ServerStep, string>;
+
+export function waitLabel(wait: RowWait, server?: string): string {
+  const on = server ? ` on ${server}` : "";
+  return `Waiting${on}${wait.slow_disk ? " (slow disk)" : ""} · ${serverStepLabels[wait.step]}`;
+}
+
 export const failedAtLabels = {
   build: "build", pull: "pull", create: "create", start: "start", health: "health check", hook: "hook", stop: "stop", remove: "remove",
   volume: "volume",
@@ -59,7 +71,7 @@ export const rowStopped = (row: ServerRow) => row.state === "failed" && (row.can
 export function rowLabel(row: ServerRow): string {
   switch (row.state) {
     case "pending": return "Pending";
-    case "running": return rowPhaseLabel(row.phase);
+    case "running": return row.wait ? waitLabel(row.wait) : rowPhaseLabel(row.phase);
     case "completed": return "Done";
     case "failed":
       if (row.cancelled) return "Cancelled";
