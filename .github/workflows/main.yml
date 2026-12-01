@@ -236,7 +236,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
         run: |
-          curl -fsSL https://get.docker.com | sudo sh >/dev/null
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 --max-time 30 https://get.docker.com | sudo sh >/dev/null
           docker version --format 'Docker {{.Server.Version}}'
           # Docker Hub refuses anonymous pulls at times, so pull through Google's mirror of it.
           docker pull --quiet mirror.gcr.io/library/alpine:3.23.3 || docker pull --quiet alpine:3.23.3
