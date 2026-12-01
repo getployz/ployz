@@ -123,6 +123,8 @@ pub(crate) enum ServiceSetting {
     Image,
     MaxRetries,
     MemLimit,
+    /// Servers new replicas go to first or skip.
+    Placement,
     PreDeployCommand,
     /// The name other Services reach it at; a rename keeps it.
     PrivateDns,
@@ -144,12 +146,13 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 25] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::CpuLimit,
         Self::Healthcheck,
         Self::Image,
         Self::MaxRetries,
         Self::MemLimit,
+        Self::Placement,
         Self::PreDeployCommand,
         Self::PrivateDns,
         Self::RegistryCredential,
@@ -289,6 +292,36 @@ impl ServiceSetting {
                     })
                 },
                 examples: || json!(["1GiB", "512MiB", 0.5]),
+            },
+            Self::Placement => Spec {
+                name: "placement",
+                label: "Placement",
+                description: "Servers new replicas fill first or skip. Never holds one back.",
+                field: "placement",
+                access: Some(access!(placement)),
+                core: Some(Setting::Placement),
+                apply: Apply::Staged,
+                needs: Needs::Any,
+                default: |_| Value::Null,
+                unset: None,
+                expected: || {
+                    let names = json!({ "type": "array", "items": { "type": "string" } });
+                    let servers = json!({
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "servers": names,
+                            "services": names,
+                            "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+                        },
+                    });
+                    json!({
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": { "prefer": servers, "avoid": servers },
+                    })
+                },
+                examples: || json!([{ "avoid": { "services": ["db"] } }]),
             },
             Self::PreDeployCommand => Spec {
                 name: "preDeployCommand",
@@ -541,6 +574,7 @@ impl ServiceSetting {
             | Self::Image
             | Self::MaxRetries
             | Self::MemLimit
+            | Self::Placement
             | Self::PreDeployCommand
             | Self::PrivateDns
             | Self::RegistryCredential
@@ -619,6 +653,7 @@ impl ServiceSetting {
                 | Self::Healthcheck
                 | Self::MaxRetries
                 | Self::MemLimit
+                | Self::Placement
                 | Self::PreDeployCommand
                 | Self::PrivateDns
                 | Self::Replicas
@@ -658,6 +693,7 @@ impl ServiceSetting {
             | Self::CpuLimit
             | Self::MaxRetries
             | Self::MemLimit
+            | Self::Placement
             | Self::PreDeployCommand
             | Self::PrivateDns
             | Self::Replicas
@@ -807,8 +843,7 @@ impl ServiceSetting {
             Self::CpuLimit | Self::MaxRetries | Self::StopGracePeriod => {
                 Ok(self.coerce_number(value))
             }
-            Self::Replicas => Ok(self.coerce(value)),
-            Self::StopSignal => Ok(self.coerce(value)),
+            Self::Replicas | Self::Placement | Self::StopSignal => Ok(self.coerce(value)),
             Self::PrivateDns | Self::RestartPolicy | Self::UpdateOrder | Self::Image => Ok(value),
             Self::Healthcheck
             | Self::PreDeployCommand
@@ -832,7 +867,7 @@ impl ServiceSetting {
             (Self::Replicas, Value::Object(counts)) => counts.iter().all(|(region, count)| {
                 crate::region::RegionName::parse(region.as_str()).is_ok() && count.is_number()
             }),
-            (Self::Replicas, Value::Array(_)) => self.decode::<Replicas>(value.clone()).is_ok(),
+            (Self::Replicas, Value::Array(_)) | (Self::Placement, Value::Object(_)) => true,
             (
                 Self::RestartPolicy | Self::UpdateOrder | Self::StopSignal | Self::Image,
                 Value::String(_),
@@ -951,7 +986,11 @@ impl ServiceSetting {
 
     /// A refused value: what this Setting expects and an example, never the value sent.
     pub(crate) fn invalid(self, message: &str) -> RpcError {
-        let message = if message.starts_with(&format!("{}[", self.name())) {
+        let message = if [".", "["]
+            .iter()
+            .any(|joint| message.starts_with(&format!("{}{joint}", self.name())))
+            || message.starts_with(&format!("{}: ", self.name()))
+        {
             message.to_owned()
         } else {
             format!("{}: {message}", self.name())

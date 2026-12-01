@@ -1309,6 +1309,38 @@ fn replicas_take_rows_and_a_misspelled_row_field_names_its_row() {
 }
 
 #[test]
+fn placement_takes_json_and_a_misspelled_field_names_it() {
+    for store in &targets() {
+        shop_with_web(store);
+        ok(
+            store,
+            &[
+                "set",
+                r#"web.placement={"avoid":{"services":["db"],"labels":{"spot":"TRUE"}}}"#,
+            ],
+        );
+        assert_eq!(
+            setting(store, "web.placement"),
+            json!({ "avoid": { "services": ["db"], "labels": { "spot": "true" } } })
+        );
+        let refused = failed(
+            store,
+            &["set", r#"web.placement={"avoid":{"service":["db"]}}"#],
+            2,
+        );
+        assert_eq!(refused["code"], "invalid_argument");
+        assert!(
+            refused["message"].as_str().is_some_and(
+                |message| message.starts_with("placement.avoid: unknown field `service`")
+            ),
+            "{refused}"
+        );
+        ok(store, &["unset", "web.placement"]);
+        assert_eq!(setting(store, "web.placement"), json!(null));
+    }
+}
+
+#[test]
 fn an_env_file_that_repeats_a_key_imports_its_last_value() {
     for store in &targets() {
         shop_with_web(store);
