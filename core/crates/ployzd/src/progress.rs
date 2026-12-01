@@ -165,21 +165,49 @@ pub(crate) async fn busy<T>(step: impl Future<Output = T>) -> T {
     output
 }
 
-pub(crate) async fn remote<T>(step: impl Future<Output = T>) -> T {
-    struct Away(Option<Work>);
-    impl Drop for Away {
-        fn drop(&mut self) {
-            if let Some(work) = &self.0 {
+pub(crate) struct Away {
+    work: Option<Work>,
+    away: bool,
+}
+
+impl Away {
+    pub(crate) fn begin() -> Self {
+        let mut away = Self {
+            work: current(),
+            away: false,
+        };
+        away.left();
+        away
+    }
+
+    pub(crate) fn left(&mut self) {
+        if !self.away {
+            self.away = true;
+            if let Some(work) = &self.work {
+                work.state.send_modify(|state| state.remote += 1);
+            }
+        }
+    }
+
+    pub(crate) fn arrived(&mut self) {
+        if self.away {
+            self.away = false;
+            if let Some(work) = &self.work {
                 work.state
                     .send_modify(|state| state.remote = state.remote.saturating_sub(1));
             }
         }
     }
-    let work = current();
-    if let Some(work) = &work {
-        work.state.send_modify(|state| state.remote += 1);
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        self.arrived();
     }
-    let away = Away(work);
+}
+
+pub(crate) async fn remote<T>(step: impl Future<Output = T>) -> T {
+    let away = Away::begin();
     let output = step.await;
     drop(away);
     moved();
@@ -560,4 +588,4 @@ async fn answer_of(
 
 #[cfg(test)]
 #[path = "progress_tests.rs"]
-mod tests;
+pub(crate) mod tests;

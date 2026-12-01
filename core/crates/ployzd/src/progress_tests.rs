@@ -12,9 +12,9 @@ use tokio::time::Instant;
 
 use super::*;
 
-const WINDOW: Duration = Duration::from_secs(10);
+pub(crate) const WINDOW: Duration = Duration::from_secs(10);
 
-fn probe(ping: bool, sync: bool) -> Probe {
+pub(crate) fn probe(ping: bool, sync: bool) -> Probe {
     probe_writing(ping, sync.then_some(Duration::from_millis(1)))
 }
 
@@ -35,11 +35,14 @@ fn probe_writing(ping: bool, write: Option<Duration>) -> Probe {
     })
 }
 
-fn never_answers() -> Result<tonic::Response<OpaquePayload>, Status> {
+pub(crate) fn never_answers() -> Result<tonic::Response<OpaquePayload>, Status> {
     unreachable!("the work never ends")
 }
 
-async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Duration, ServerWork)> {
+pub(crate) async fn frames_during(
+    stream: &mut ProgressStream,
+    span: Duration,
+) -> Vec<(Duration, ServerWork)> {
     let start = Instant::now();
     let mut frames = Vec::new();
     while let Ok(Some(frame)) = tokio::time::timeout_at(start + span, stream.next()).await {
@@ -51,7 +54,7 @@ async fn frames_during(stream: &mut ProgressStream, span: Duration) -> Vec<(Dura
     frames
 }
 
-fn longest_silence(frames: &[(Duration, ServerWork)], span: Duration) -> Duration {
+pub(crate) fn longest_silence(frames: &[(Duration, ServerWork)], span: Duration) -> Duration {
     let mut last = Duration::ZERO;
     let mut longest = Duration::ZERO;
     for (at, _) in frames {
@@ -227,6 +230,32 @@ async fn a_wait_on_another_machine_is_not_this_machines_progress() {
     let mut stream = serve(Pulse::default(), probe(true, true), true, work).into_inner();
     let frames = frames_during(&mut stream, WINDOW * 3).await;
     assert!(frames.is_empty(), "{frames:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pull_whose_layers_arrived_moves_while_docker_and_the_disk_answer() {
+    let remote_for = WINDOW * 3;
+    let work = busy(async move {
+        let mut away = Away::begin();
+        tokio::time::sleep(remote_for).await;
+        away.arrived();
+        std::future::pending::<()>().await;
+    })
+    .map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), probe(true, true), true, work).into_inner();
+    let span = WINDOW * 6;
+    let frames = frames_during(&mut stream, span).await;
+    let (before, after): (Vec<_>, Vec<_>) =
+        frames.iter().cloned().partition(|(at, _)| *at < remote_for);
+    assert!(before.is_empty(), "{frames:?}");
+    let local: Vec<_> = after
+        .into_iter()
+        .map(|(at, work)| (at - remote_for, work))
+        .collect();
+    assert!(
+        longest_silence(&local, span - remote_for) < WINDOW,
+        "{frames:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

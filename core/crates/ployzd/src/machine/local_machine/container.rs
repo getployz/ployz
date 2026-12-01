@@ -1103,7 +1103,7 @@ impl LocalMachine {
     /// the pull fails.
     pub(crate) async fn pull_image(&self, request: PullImageRequest) -> Result<ImagePulled, Error> {
         let request = self.pull_as(self.scope_now()?, request)?;
-        self.finish_shared(move |local| async move {
+        self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
             let credential = match &request.registry_login {
@@ -1113,10 +1113,14 @@ impl LocalMachine {
                 },
                 None => Credential::Auth(request.registry_auth.as_ref()),
             };
-            let exposed_ports = docker
-                .images()
-                .pull_image(&request.image, request.policy, credential)
-                .await?;
+            let exposed_ports = gone
+                .run_until_cancelled(docker.images().pull_image(
+                    &request.image,
+                    request.policy,
+                    credential,
+                ))
+                .await
+                .ok_or(Error::CallerLeft)??;
             Ok(ImagePulled { exposed_ports })
         })
         .await
@@ -1167,24 +1171,23 @@ impl LocalMachine {
                 })),
             ));
         }
-        self.finish_shared(move |local| async move {
+        self.finish_shared_with_caller(move |local, gone| async move {
             let images = local.docker()?.images();
-            let exposed_ports = match local.scope() {
+            let pulled = match local.scope() {
                 Scope::Full(_) => {
-                    images
-                        .pull_image(
-                            &request.image,
-                            request.policy,
-                            Credential::Auth(request.registry_auth.as_ref()),
-                        )
-                        .await?
+                    gone.run_until_cancelled(images.pull_image(
+                        &request.image,
+                        request.policy,
+                        Credential::Auth(request.registry_auth.as_ref()),
+                    ))
+                    .await
                 }
                 Scope::Operator => {
-                    images
-                        .pull_free_image(&request.image, request.policy)
-                        .await?
+                    gone.run_until_cancelled(images.pull_free_image(&request.image, request.policy))
+                        .await
                 }
             };
+            let exposed_ports = pulled.ok_or(Error::CallerLeft)??;
             Ok(ImagePulled { exposed_ports })
         })
         .await

@@ -234,7 +234,7 @@ async fn pull_image(
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
     let image = pulled_name(image);
-    let mut layers = PulledLayers::default();
+    let mut downloads = Downloads::begin();
     let pull = docker
         .create_image(
             Some(
@@ -250,39 +250,72 @@ async fn pull_image(
             }),
         )
         .try_for_each(move |event| {
-            layers.saw(&event);
+            if let (Some(id), Some(status)) = (&event.id, &event.status) {
+                downloads.saw(id, status);
+            }
+            crate::progress::phase(downloads.phase());
             std::future::ready(Ok(()))
         });
-    crate::progress::remote(crate::trace::docker("pull", pull)).await
+    let pulled = crate::trace::docker("pull", pull).await;
+    crate::progress::moved();
+    pulled
 }
 
-#[derive(Default)]
-struct PulledLayers {
+pub(crate) struct Downloads {
     announced: std::collections::BTreeSet<String>,
+    downloading: std::collections::BTreeSet<String>,
     done: std::collections::BTreeSet<String>,
+    downloaded_any: bool,
+    away: crate::progress::Away,
 }
 
-impl PulledLayers {
-    fn saw(&mut self, event: &bollard::models::CreateImageInfo) {
-        if let (Some(id), Some(status)) = (&event.id, &event.status) {
-            match status.as_str() {
-                "Pulling fs layer" | "Waiting" => {
-                    self.announced.insert(id.clone());
-                }
-                "Pull complete" | "Already exists" => {
-                    self.announced.insert(id.clone());
-                    self.done.insert(id.clone());
-                }
-                _ => {}
-            }
+impl Downloads {
+    pub(crate) fn begin() -> Self {
+        Self {
+            announced: std::collections::BTreeSet::new(),
+            downloading: std::collections::BTreeSet::new(),
+            done: std::collections::BTreeSet::new(),
+            downloaded_any: false,
+            away: crate::progress::Away::begin(),
         }
+    }
+
+    pub(crate) fn saw(&mut self, id: &str, status: &str) {
+        match status {
+            "Pulling fs layer" | "Waiting" | "Downloading" => {
+                self.downloading.insert(id.to_owned());
+            }
+            "Download complete" | "Extracting" => {
+                self.downloading.remove(id);
+                self.downloaded_any = true;
+            }
+            "Pull complete" => {
+                self.downloading.remove(id);
+                self.done.insert(id.to_owned());
+                self.downloaded_any = true;
+            }
+            "Already exists" => {
+                self.downloading.remove(id);
+                self.done.insert(id.to_owned());
+            }
+            _ => return,
+        }
+        self.announced.insert(id.to_owned());
+        if self.downloading.is_empty() && self.downloaded_any {
+            self.away.arrived();
+        } else {
+            self.away.left();
+        }
+    }
+
+    fn phase(&self) -> ployz_core::ServerPhase {
         let count = |layers: &std::collections::BTreeSet<String>| {
             u32::try_from(layers.len()).unwrap_or(u32::MAX)
         };
-        crate::progress::phase(ployz_core::ServerPhase::Pulling {
+        ployz_core::ServerPhase::Pulling {
             layers_done: count(&self.done),
             layers: count(&self.announced),
-        });
+        }
     }
 }
 
@@ -632,6 +665,93 @@ mod tests {
     use base64::Engine as _;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_whose_first_layer_is_cached_still_waits_on_the_registry() {
+        use crate::progress::tests::{WINDOW, frames_during, never_answers, probe};
+
+        let work = async move {
+            crate::progress::busy(async move {
+                let mut downloads = Downloads::begin();
+                downloads.saw("a", "Already exists");
+                std::future::pending::<()>().await;
+            })
+            .await;
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        let frames = frames_during(&mut stream, WINDOW * 3).await;
+        assert!(frames.is_empty(), "{frames:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_waits_on_the_registry_again_once_docker_names_more_to_download() {
+        use crate::progress::tests::{
+            WINDOW, frames_during, longest_silence, never_answers, probe,
+        };
+        let quiet = WINDOW * 2;
+        let work = async move {
+            crate::progress::busy(async move {
+                let mut downloads = Downloads::begin();
+                for (id, status) in [
+                    ("a", "Pulling fs layer"),
+                    ("a", "Downloading"),
+                    ("a", "Download complete"),
+                    ("b", "Pulling fs layer"),
+                    ("b", "Download complete"),
+                    ("b", "Extracting"),
+                    ("c", "Waiting"),
+                    ("c", "Pull complete"),
+                ] {
+                    downloads.saw(id, status);
+                    tokio::time::sleep(quiet).await;
+                }
+                std::future::pending::<()>().await;
+            })
+            .await;
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        let span = quiet * 9;
+        let frames = frames_during(&mut stream, span).await;
+        let during = |step: u32| -> Vec<_> {
+            let start = quiet * step;
+            frames
+                .iter()
+                .filter(|(at, _)| {
+                    *at > start + crate::progress::PROBE_WITHIN && *at < start + quiet
+                })
+                .cloned()
+                .collect()
+        };
+        for remote in [0, 1, 3, 6] {
+            assert!(during(remote).is_empty(), "step {remote}: {frames:?}");
+        }
+        for local in [2, 4, 5, 7, 8] {
+            let start = quiet * local;
+            let span: Vec<_> = frames
+                .iter()
+                .filter(|(at, _)| *at > start && *at <= start + quiet)
+                .map(|(at, work)| (*at - start, work.clone()))
+                .collect();
+            assert!(
+                longest_silence(&span, quiet) < WINDOW,
+                "step {local}: {frames:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn an_unsigned_image_comes_only_from_a_registry_at_a_public_address() {
