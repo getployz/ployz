@@ -17,9 +17,9 @@ your other servers on a private network.
 - **A main disk of 30 GiB or more.** Ployz keeps a quarter of the disk, at least 10 GiB, free for
   the system. On EC2, raise the root volume from its 8 GB default when you launch the instance.
 - **Root**, or a user that can run `sudo`.
-- **Outbound internet access over IPv4**, and a **public IP address** on at least one server so
-  visitors can reach your apps. A server with only IPv6 needs NAT64 and DNS64; see
-  [IPv6-only servers](#ipv6-only-servers).
+- **Outbound internet access** over IPv4 or IPv6, and a **public IP address** on at least one
+  server so visitors can reach your apps. A server with only IPv6 runs Ployz, but some of your
+  images and builds may need more; see [IPv6-only servers](#ipv6-only-servers).
 
 You don't need Docker: Ployz installs it if it's missing.
 
@@ -453,24 +453,33 @@ shows.
 
 ## IPv6-only servers
 
-Ployz downloads its releases from github.com, which has no IPv6 address. When a server can't reach
-github.com, the download goes through ployz.sh instead, which has one. So on a server whose only
-route out is IPv6, the install line still installs `ployz`, and setup and upgrades still download
-the Ployz daemon. Setting the server up needs more: it pulls some images from ghcr.io, which has
-no IPv6 address either, so enrolling the server or running `ployz server add` can't finish. Do one
-of these first:
+A server whose only route out is IPv6 sets up and runs Ployz like any other. The install line
+downloads `ployz` through ployz.sh when it can't reach github.com, which has no IPv6 address, and
+every image Ployz runs comes from a registry that has one. Servers join each other and Ployz Cloud
+over IPv6.
+
+Your own services need more when what they use has only IPv4 addresses:
+
+- **Images from ghcr.io**, or any registry with no IPv6 address, don't pull. A deploy says
+  `network is unreachable`. Push the image to a registry with an IPv6 address, such as Docker Hub.
+- **Builds from GitHub repositories** and builds without a Dockerfile need github.com and ghcr.io,
+  so they fail. Build on a server with IPv4, or from a Dockerfile whose base images come from
+  Docker Hub.
+- **Visitors with only IPv4** can't reach an app on a server with no IPv4 address.
+
+To reach IPv4 from the server, do one of these:
 
 - **Give the server an IPv4 address.** Most providers sell one as an add-on, such as a Hetzner
-  Primary IPv4. The server is then dual-stack and installs like any other.
+  Primary IPv4. The server is then dual-stack and works like any other.
 - **Use NAT64 and DNS64.** DNS64 answers an IPv6 address for names that only have IPv4 ones, and
   NAT64 carries that traffic to IPv4. You need both, and they must agree on the prefix: a DNS64
   resolver alone, such as a public one, gives addresses nothing answers unless a NAT64 gateway
   serves its prefix. Use your provider's NAT64 and DNS64, or a public service that runs both.
-  With both in place, the install line works and a single server sets up and runs. The server
-  advertises only its own IPv6 addresses, never the gateway's IPv4 one, and your services
-  resolve names through Ployz as on any other server. A container you start yourself with
-  `docker run` on Docker's default network has only IPv4, so it reaches neither its resolvers
-  nor anything else. Run it with `--network host`, or on a Docker network with IPv6 turned on.
+  The server advertises only its own IPv6 addresses, never the gateway's IPv4 one, and your
+  services resolve names through Ployz as on any other server. A container you start yourself
+  with `docker run` on Docker's default network has only IPv4, so it reaches neither its
+  resolvers nor anything else. Run it with `--network host`, or on a Docker network with IPv6
+  turned on.
 
 With NAT64 and DNS64, your services reach the internet over IPv6. A container's IPv6 address is
 private, so it lists a name's IPv4 addresses first, and the server can't reach those. Your app's
@@ -478,9 +487,6 @@ client must try each address, as curl and Python do. One that tries only the fir
 BusyBox `wget`, fails.
 A service that publishes a port on the server has only IPv4, so it can't reach the internet at
 all. Give it a domain instead.
-
-Keep the IPv4 address or NAT64 for as long as the server runs Ployz, because upgrades can pull new
-images from ghcr.io.
 
 ## Good to know
 

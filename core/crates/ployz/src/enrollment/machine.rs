@@ -440,7 +440,7 @@ fn unconfirmed_removal(departing: &MachineDetails, reason: &str) -> String {
 /// shows rather than prescribing a recovery for one it never observed.
 pub(crate) fn readiness_timeout_message(message: &str) -> String {
     format!(
-        "{message}; check `journalctl -u ployz` (a first Corrosion image pull can take several minutes); if it shows ployzd `refusing to` change a network, follow the safe recovery that line ends with"
+        "{message}; check `journalctl -u ployz`, which names what the daemon is stuck on, such as an image registry this Server can't reach (a first Corrosion image pull can also take several minutes); if it shows ployzd `refusing to` change a network, follow the safe recovery that line ends with"
     )
 }
 

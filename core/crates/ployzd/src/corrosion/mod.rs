@@ -58,6 +58,12 @@ pub enum Error {
     Toml(#[from] toml::ser::Error),
     #[error("Docker operation for Corrosion failed")]
     Docker(#[from] bollard::errors::Error),
+    #[error("couldn't pull Corrosion's image from {}", ployz_core::image_registry(.image).unwrap_or("Docker Hub"))]
+    ImagePull {
+        image: &'static str,
+        #[source]
+        source: bollard::errors::Error,
+    },
     #[error("Corrosion API error: {0}")]
     Api(String),
     #[error("invalid catch-up target: {0}")]
@@ -66,6 +72,15 @@ pub enum Error {
     Protocol(String),
     #[error("invalid Corrosion protocol response: subscription snapshot stalled")]
     SnapshotStalled,
+}
+
+impl Error {
+    /// Whether this Machine has no route to the registry Corrosion's image comes from, which
+    /// no restart fixes until its network changes.
+    #[must_use]
+    pub fn registry_unroutable(&self) -> bool {
+        matches!(self, Self::ImagePull { source, .. } if source.to_string().contains("network is unreachable"))
+    }
 }
 
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(10);

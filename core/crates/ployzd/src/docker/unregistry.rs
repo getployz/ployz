@@ -21,7 +21,7 @@ use super::{DesiredContainer, Error, LocalDocker, ManagedService};
 /// The helper runs with host networking and the containerd socket, and any image route
 /// can write the tag, so only the index digest names it.
 pub const IMAGE: PinnedImage = PinnedImage::new(
-    "ghcr.io/psviderski/unregistry:0.4.1@sha256:7297f3bb6f503515991e81e249dab81c23d2c350323fc209e3eaa8507a5970b1",
+    "ployz.sh/psviderski/unregistry:0.4.1@sha256:7297f3bb6f503515991e81e249dab81c23d2c350323fc209e3eaa8507a5970b1",
 );
 const NAME: &str = "ployz-unregistry";
 const CONTAINER_SOCKET_PARENT: &str = "/run/ployz-containerd";

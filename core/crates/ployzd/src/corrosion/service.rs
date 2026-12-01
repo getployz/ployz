@@ -22,12 +22,12 @@ use crate::{
     docker::{DesiredContainer, Ensure, ManagedService},
     filesystem::atomic_write,
 };
-use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage};
+use ployz_core::{CORROSION_API_ADDRESS, CORROSION_GOSSIP_PORT, PinnedImage, PullPolicy};
 
 use super::{AdminClient, ApiClient, Error, ReplicatedStore, Statement};
 
 /// Built from the `ployz` branch of getployz/corrosion: upstream plus the patches its README lists.
-pub const IMAGE: &str = "ghcr.io/getployz/corrosion:20261031-28f00b417271@sha256:384f1e20dbbe187135c4c75ae0eb41943df64c2306b5b4eecffa88ba04b46cc1";
+pub const IMAGE: &str = "ployz.sh/getployz/corrosion:20261031-28f00b417271@sha256:384f1e20dbbe187135c4c75ae0eb41943df64c2306b5b4eecffa88ba04b46cc1";
 const PINNED: PinnedImage = PinnedImage::new(IMAGE);
 pub const DEFAULT_CONTAINER_NAME: &str = "ployz-corrosion";
 const TOKEN_FILE: &str = ".api-token";
@@ -121,6 +121,11 @@ impl CorrosionConfig {
             let api = ApiClient::new(self.api_address, &files.token)?;
             let admin = AdminClient::new(self.paths.admin_socket());
             let docker = Docker::connect_with_socket_defaults()?;
+            // Pulled before the container is touched, so a registry this Machine can't
+            // reach is named and the running Corrosion keeps serving.
+            crate::docker_image::prepare_image(&docker, IMAGE, PullPolicy::Missing, None)
+                .await
+                .map_err(|source| Error::ImagePull { image: IMAGE, source })?;
             let service = DockerService {
                 service: managed(docker, self.container_name.clone()),
                 data_dir: self.paths.data_dir.clone(),
