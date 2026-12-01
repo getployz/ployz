@@ -67,7 +67,7 @@ async fn cli_exec_reports_incomplete_discovery_as_partial() {
         .current_dir(home.path())
         .env("HOME", home.path())
         .env_remove("XDG_CONFIG_HOME")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
         .env(
@@ -321,7 +321,7 @@ async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
                 "PLOYZ_STORE",
                 format!("sqlite:{}", store.path().join("store.db").display()),
             )
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV")

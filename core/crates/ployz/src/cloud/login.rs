@@ -60,7 +60,7 @@ pub(crate) enum LoginError {
         source: serde_json::Error,
     },
     #[error(
-        "The sign-in stored at {} is unreadable, so it cannot name the Cloud for PLOYZ_TOKEN. Set PLOYZ_CLOUD_URL, or forget the sign-in and sign in again.",
+        "The sign-in stored at {} is unreadable, so it cannot name the Cloud for PLOYZ_KEY. Set PLOYZ_CLOUD_URL, or forget the sign-in and sign in again.",
         .0.display()
     )]
     TokenCloudUnreadable(PathBuf),
@@ -77,7 +77,7 @@ pub(crate) enum LoginError {
     #[error("sign-in is waiting for approval at {url}")]
     AwaitingApproval { url: String },
     #[error(
-        "Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"
+        "Cloud refused PLOYZ_KEY: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted. A CI key made before 0.4 acts only with a sign-in, so make a new one with ployz key add --ci"
     )]
     TokenRefused,
     #[error(
@@ -89,12 +89,12 @@ pub(crate) enum LoginError {
     )]
     NoAgentLogin,
     #[error(
-        "PLOYZ_TOKEN is not a token: it holds a newline or other character a token never has. Copy it again from where it was made."
+        "PLOYZ_KEY is neither a CI key's 64 hex digits nor a Cloud token (ployz_…). Copy it again from where it was made."
     )]
     TokenMalformed,
     #[error("this sign-in's Organization {0} is no longer one of yours")]
     NotMember(String),
-    #[error("PLOYZ_TOKEN acts only in the Organization it was made in")]
+    #[error("PLOYZ_KEY acts only in the Organization it was made in")]
     TokenBound,
     #[error("no Organization {0} of yours")]
     UnknownOrganization(crate::cli::Shown),

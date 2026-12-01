@@ -107,10 +107,9 @@ A token acts as you, narrowed by its preset:
   [prunes](../deploy/deployments.md) a service running in the environment that the environment
   doesn't hold. Use `ployz deploy --no-prune` to keep it.
 
-Give CI a Deploy token for the environment it ships to. To keep one project's CI out of another
-project, give that environment a name no other project uses. An owner's or admin's Deploy token
-deploys into a Protected environment without waiting for another admin. See
-[Make an organization token](../cli/overview.md#make-an-organization-token). An agent you connect
+Give CI a key for the environment it ships to, with `ployz key add --ci --env`. Only an owner or
+admin can make one for a Protected environment. See
+[Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect
 with [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, and that token can't approve anything.
 
 ## Protect production

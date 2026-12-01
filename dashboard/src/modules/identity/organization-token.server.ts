@@ -4,20 +4,19 @@ import { sha256Hex } from "#/lib/hash.server";
 import { and, asc, eq, gt, isNull, like, notLike, or } from "drizzle-orm";
 import { Effect } from "effect";
 import { decide } from "#/modules/policy/decide";
-import type { Caller, TokenKind } from "#/modules/identity/actor";
+import { type Caller, ciGrant, FULL_GRANT, grantLabel, type TokenGrant, type TokenKind } from "#/modules/identity/actor";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { placesOf } from "#/modules/config-store/environment-places.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { type BoundPreset, FULL_GRANT, grantLabel, presetGrant, type TokenGrant, type TokenPreset } from "#/modules/identity/token-grant";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
 import { DAY_MS } from "#/lib/time-range";
 import { checkedNow } from "#/db/tables";
 
-/** Marks a bearer as an Organization Token rather than a session token. */
+/** Marks a bearer as a Cloud token rather than a session token. */
 export const ORGANIZATION_TOKEN_PREFIX = "ployz_";
 /** The `ployz` CLI's User-Agent prefix; a session it started is a signed-in device. */
 export const CLI_USER_AGENT_PREFIX = "ployz-cli/";
@@ -42,16 +41,18 @@ export const requireSignedIn = (caller: Caller) =>
     ? Effect.void
     : Effect.fail(new Validation({ message: "Only a signed-in person can make or revoke tokens; run `ployz login`.", userFacing: true }));
 
-export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint")(function* (input: {
+type NewTokenRow = {
   readonly organizationId: string;
   readonly userId: string;
   readonly name: string;
   readonly kind: TokenKind;
   readonly expiresAt: Date;
   readonly grant?: TokenGrant;
-}) {
+};
+
+/** Keeps a token by the hash of its secret; null when a token with that hash is already kept. */
+const insertToken = Effect.fn("OrganizationToken.insert")(function* (input: NewTokenRow, secretHash: string) {
   const database = yield* Database;
-  const secret = `${ORGANIZATION_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
   const { grant = FULL_GRANT, ...row } = input;
   const [created] = yield* database.drizzle
     .insert(organizationToken)
@@ -59,45 +60,68 @@ export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint"
       ...row,
       permissions: grant.permissions === null ? null : [...grant.permissions],
       environmentId: grant.environment,
-      secretHash: hashOrganizationTokenSecret(secret),
+      secretHash,
     })
+    .onConflictDoNothing({ target: organizationToken.secretHash })
     .returning({ id: organizationToken.id, kind: organizationToken.kind, expiresAt: organizationToken.expiresAt });
-  if (created === undefined) return yield* Effect.die("insert returned no row");
-  return { id: created.id, kind: created.kind, expiresAt: created.expiresAt, secret };
+  return created ?? null;
 });
 
-/** Makes a token in the Caller's Organization acting as the Caller. The secret is returned here and never again. */
+/** Makes a token whose secret Cloud makes, and returns the secret here and never again. */
+export const mintOrganizationTokenUnchecked = Effect.fn("OrganizationToken.mint")(function* (input: NewTokenRow) {
+  const secret = `${ORGANIZATION_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const created = yield* insertToken(input, hashOrganizationTokenSecret(secret));
+  if (created === null) return yield* Effect.die("insert returned no row");
+  return { ...created, secret };
+});
+
+/**
+ * Makes a token in the Caller's Organization acting as the Caller: an agent login's, whose secret is returned here and
+ * never again, or a CI key's, from the hash of the token the key derives, held to the key's one Environment when it
+ * names one. Cloud makes no other token.
+ */
 export const createOrganizationToken = Effect.fn("OrganizationToken.create")(function* (
   caller: Caller,
-  input: { readonly name: string; readonly expiresInDays: number; readonly kind?: TokenKind; readonly preset?: BoundPreset; readonly place?: string },
+  input: {
+    readonly name: string;
+    readonly expiresInDays: number;
+    readonly kind: TokenKind;
+    readonly secretHash?: string | undefined;
+    readonly environment?: { readonly id: string; readonly place: string } | undefined;
+  },
 ) {
   yield* requireClaimed(caller.organization.id, "mint_token");
   yield* requireSignedIn(caller);
-  const grant = presetGrant(input.preset ?? { preset: "full" });
-  const minted = yield* mintOrganizationTokenUnchecked({
+  const kind = caller.via === "agent" ? "agent" : input.kind;
+  const row = {
     organizationId: caller.organization.id,
     userId: caller.userId,
     name: input.name,
-    kind: caller.via === "agent" ? "agent" : (input.kind ?? "cli"),
+    kind,
     expiresAt: new Date(Date.now() + input.expiresInDays * DAY_MS),
-    grant,
-  });
-  return {
+    grant: kind === "cli" ? ciGrant(input.environment?.id ?? null) : FULL_GRANT,
+  };
+  const made = (minted: { readonly id: string; readonly kind: TokenKind; readonly expiresAt: Date }) => ({
     id: minted.id,
     name: input.name,
     kind: minted.kind,
     organization: caller.organization.slug,
     expires_at: minted.expiresAt.toISOString(),
-    scope: grantLabel(grant, "you", input.place),
-    secret: minted.secret,
-  };
+    scope: grantLabel(row.grant, "you", input.environment?.place),
+  });
+  if (kind === "agent") {
+    const minted = yield* mintOrganizationTokenUnchecked(row);
+    return { ...made(minted), secret: minted.secret };
+  }
+  if (input.secretHash === undefined) {
+    return yield* new Validation({ message: "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci`.", userFacing: true });
+  }
+  // A CI key's token is the one the key derives, which Cloud never sees: only its hash is kept.
+  const minted = yield* insertToken(row, input.secretHash);
+  if (minted === null) return yield* new Validation({ message: "Ployz Cloud already knows this key. No changes made.", userFacing: true });
+  return made(minted);
 });
 
-/**
- * A Deploy token's one Environment, by ID: the Environment with that name in the Project the request names, or in the
- * only Project that has one. Refused when none has it, when several do and no Project is named, or when it is Protected
- * and the Caller can't protect it: the token would deploy where its maker only asks.
- */
 /** The Environment named `name`, in Project `project` when given or the one Project that has it, with its place as PROJECT/ENV. */
 export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(function* (organizationId: string, name: string, project?: string) {
   const { projects } = yield* readStore(organizationId, { query: "projects" });
@@ -118,16 +142,19 @@ export const environmentNamed = Effect.fn("OrganizationToken.environmentNamed")(
   return { id: environment.id, protected: environment.protected, place: `${found.name}/${name}` };
 });
 
-export const knownEnvironment = Effect.fn("OrganizationToken.knownEnvironment")(function* (caller: Caller, preset: TokenPreset) {
-  if (preset.preset !== "deploy") return { preset };
-  const environment = yield* environmentNamed(caller.organization.id, preset.environment, preset.project);
-  if (environment.protected && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
-    return yield* new Validation({
-      message: `${environment.place} is Protected; only an owner or admin can make a Deploy token for it.`,
-      userFacing: true,
-    });
+/**
+ * A CI key's one Environment, by ID, with its place as PROJECT/ENV. Refused when the Organization has no such
+ * Environment, or when it is Protected and the Caller can't protect it: the key would deploy where its maker only asks.
+ */
+export const ciEnvironment = Effect.fn("OrganizationToken.ciEnvironment")(function* (caller: Caller, id: string) {
+  const place = (yield* placesOf(caller.organization.id, [id])).get(id);
+  if (place === undefined) return yield* new Validation({ message: "This Organization has no such Environment. No changes made.", userFacing: true });
+  const [project = "", name = ""] = place.split("/");
+  const { environments } = yield* readStore(caller.organization.id, { query: "environments", project });
+  if (environments.find((listed) => listed.name === name)?.protected === true && decide({ ...caller, support: null }, "environments:protect").effect !== "allow") {
+    return yield* new Validation({ message: `${place} is Protected; only an owner or admin can make a CI key for it.`, userFacing: true });
   }
-  return { preset: { preset: "deploy", environmentId: environment.id } as const, place: environment.place };
+  return { id, place };
 });
 
 /** Owners and admins reach every token in the Organization; anyone else only their own. */

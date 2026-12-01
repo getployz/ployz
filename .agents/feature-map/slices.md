@@ -292,11 +292,11 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ACC-21](account.md#acc-21-leave-an-organization) Leave an Organization
 - [ACC-22](account.md#acc-22-ployz-says-which-role-can-do-it) Ployz says which role can do it
 - [ACC-23](account.md#acc-23-let-ployz-support-in) Let Ployz support in
-- [ACC-24](account.md#acc-24-make-an-organization-token-with-a-preset) Make an Organization Token with a preset
-- [ACC-25](account.md#acc-25-a-deploy-or-read-token-is-held-to-its-preset) A Deploy or Read token is held to its preset
+- [ACC-24](account.md#acc-24-a-ci-key-acts-in-cloud-by-itself) A CI key acts in Cloud by itself
+- [ACC-25](account.md#acc-25-a-ci-keys-token-is-held-to-its-environment) A CI key's token is held to its Environment
 - [ACC-26](account.md#acc-26-list-and-revoke-tokens-and-signed-in-computers) List and revoke tokens and signed-in computers
 - [ACC-27](account.md#acc-27-a-token-cant-make-or-revoke-tokens) A token can't make or revoke tokens
-- [ACC-28](account.md#acc-28-ployz_token-tolerates-paste-whitespace) `PLOYZ_TOKEN` tolerates paste whitespace
+- [ACC-28](account.md#acc-28-ployz_key-tolerates-paste-whitespace) `PLOYZ_KEY` tolerates paste whitespace
 
 ## C2
 

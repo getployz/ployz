@@ -141,7 +141,7 @@ impl Shop {
             .env("HOME", home)
             .env("PLOYZ_CONFIG", home.join("config.yaml"))
             .env("PLOYZ_STORE", &self.url)
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV")
             .env_remove("PLOYZ_CONTEXT")

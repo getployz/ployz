@@ -132,7 +132,7 @@ fn announce(url: &str, pending: &Pending, resumed: bool) {
     crate::ui::note_inline(format_args!("Waiting for approval... "));
 }
 
-/// Refuse to sign in or out from the agent login, or with `PLOYZ_TOKEN` for the agent
+/// Refuse to sign in or out from the agent login, or with `PLOYZ_KEY` for the agent
 /// login's key and token: only your own login changes either.
 fn own_login(verb: &str, agent: bool) -> Result<(), Error> {
     if crate::agent_login::acting() {
@@ -142,7 +142,7 @@ fn own_login(verb: &str, agent: bool) -> Result<(), Error> {
     }
     if agent && cloud::account::env_token().is_some() {
         return Err(Error::usage(format!(
-            "ployz {verb} --agent runs on your own login. Unset PLOYZ_TOKEN and run it again."
+            "ployz {verb} --agent runs on your own login. Unset PLOYZ_KEY and run it again."
         )));
     }
     Ok(())
@@ -168,7 +168,7 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
     }
     let next = out.as_ref().and_then(|out| {
         let device = out.device.as_deref()?;
-        // Run from another signed-in device or with PLOYZ_TOKEN: this one is signed out.
+        // Run from another signed-in device or with PLOYZ_KEY: this one is signed out.
         super::account::retry_clears(&out.servers, || {
             crate::cli::Rerun::then(root, &["token", "rm", device])
         })

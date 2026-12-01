@@ -2,7 +2,7 @@
 //! `service add`, `get`, `set`, `unset`, `diff`, `deploy --skip-deploy`, `discard`, `schema` and
 //! `explain`, and Setting path completion. Store cases run twice: on the hidden
 //! in-process Store (`PLOYZ_STORE=sqlite:PATH`) and over HTTPS to a Cloud that hosts
-//! the Store behind `/api/config/{read,write}`, as `PLOYZ_TOKEN`. `link`, `status`
+//! the Store behind `/api/config/{read,write}`, as `PLOYZ_KEY`. `link`, `status`
 //! and `ctx` show how a directory link and overrides pick the scope.
 #![expect(
     clippy::indexing_slicing,
@@ -62,7 +62,7 @@ fn unexplained(home: &std::path::Path) -> Command {
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", home.join("config.yaml"))
         .env_remove("PLOYZ_STORE")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV");
@@ -86,9 +86,7 @@ impl Target {
                 command.env("PLOYZ_STORE", format!("sqlite:{}", store.display()));
             }
             Self::Cloud { url, token } => {
-                command
-                    .env("PLOYZ_CLOUD_URL", url)
-                    .env("PLOYZ_TOKEN", token);
+                command.env("PLOYZ_CLOUD_URL", url).env("PLOYZ_KEY", token);
                 if let Some(key) = PINNED.lock().unwrap().get(url) {
                     let organization = token.trim_start_matches("ployz_");
                     // An activated Cluster's pin. Its recipient is the same key, so the
@@ -294,8 +292,10 @@ fn serve(
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
         }
-        if let Some(value) = header.strip_prefix("authorization: bearer ployz_") {
-            // Cloud names who acts: here, the token's Organization.
+        if let Some(value) = header.strip_prefix("authorization: bearer ployz_")
+            && value.trim() != "revoked"
+        {
+            // Cloud names who acts: here, the token's Organization; `ployz_revoked` it refuses.
             organization = Some(Actor {
                 organization: OrganizationId::parse(value.trim()).unwrap(),
                 principal: Some(Principal::parse(value.trim()).unwrap()),
@@ -1836,7 +1836,7 @@ fn status_leaves_a_local_socket_cloud_hands_out_alone() {
     let (cloud, _) = server_access(access, std::time::Duration::ZERO);
     let output = store
         .command(home.path())
-        .env("PLOYZ_TOKEN", "ployz_alice")
+        .env("PLOYZ_KEY", "ployz_alice")
         .env("PLOYZ_CLOUD_URL", &cloud)
         .args(["--json", "status"])
         .output()
@@ -1893,7 +1893,7 @@ fn status_asks_cloud_for_server_access_once() {
         let (cloud, asked) = server_access(access.clone(), delay);
         let output = store
             .command(home.path())
-            .env("PLOYZ_TOKEN", "ployz_alice")
+            .env("PLOYZ_KEY", "ployz_alice")
             .env("PLOYZ_CLOUD_URL", &cloud)
             .args(["--json", "status"])
             .output()
@@ -2012,7 +2012,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
     let (cloud, asked) = server_access(access, std::time::Duration::from_secs(7));
     let output = store
         .command(home.path())
-        .env("PLOYZ_TOKEN", "ployz_alice")
+        .env("PLOYZ_KEY", "ployz_alice")
         .env("PLOYZ_CLOUD_URL", &cloud)
         .args(["--json", "status"])
         .output()
@@ -3964,14 +3964,14 @@ fn cloud_answers_only_a_credential_in_its_own_organization() {
     let refused = error(
         &Target::Cloud {
             url,
-            token: "revoked",
+            token: "ployz_revoked",
         },
         &["get"],
     );
     assert_eq!(refused.get("code"), Some(&json!("unauthenticated")));
     assert_eq!(
         refused.pointer("/details/next"),
-        Some(&json!("unset PLOYZ_TOKEN && ployz login"))
+        Some(&json!("unset PLOYZ_KEY && ployz login"))
     );
 
     let (code, json) = ployz(None, &["get"]);

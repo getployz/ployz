@@ -18,7 +18,7 @@ async fn ployz(store: &Path, address: std::net::SocketAddr, args: &[&str]) -> st
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
         .env("PLOYZ_STORE", format!("sqlite:{}", store.display()))
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")

@@ -183,7 +183,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-03 An agent token can't approve anything
 - **Surface:** MCP
-- **Reach:** through `ployz mcp`: `deploy` a change that removes a service; then `PLOYZ_TOKEN=<agent token> ployz org approval approve <id>` and `… ployz deploy --approval <digest>`
+- **Reach:** through `ployz mcp`: `deploy` a change that removes a service; then `PLOYZ_KEY=<agent token> ployz org approval approve <id>` and `… ployz deploy --approval <digest>`
 - **Proof:** the tool returns an approval link, never a yes; the CLI with the agent token is refused; no tool takes an approval argument
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`); verify-approval-binding

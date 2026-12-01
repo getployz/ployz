@@ -13,12 +13,13 @@ pub const CONTEXT: &str = "PLOYZ_CONTEXT";
 pub const DAEMON_VERSION: &str = "PLOYZ_DAEMON_VERSION";
 /// The enrollment token for `server add`, kept out of argv.
 pub const ENROLL_TOKEN: &str = "PLOYZ_ENROLL_TOKEN";
-/// A CI or agent key as 64 hex digits. `ployz deploy` signs with it, and with no person
-/// to ask, in place of this computer's Device key.
+/// A CI key as 64 hex digits: `ployz deploy` signs with it, with no person to ask, in
+/// place of this computer's Device key, and every Cloud call acts with the token it
+/// derives. Or a Cloud token (`ployz_…`), such as an Agent sandbox's, which only acts in
+/// Cloud.
 pub const KEY: &str = "PLOYZ_KEY";
 /// `agent` acts as this computer's agent login, as `ployz mcp` does.
 pub const LOGIN: &str = "PLOYZ_LOGIN";
-pub const TOKEN: &str = "PLOYZ_TOKEN";
 /// The Environment authoring commands address, as `--env`.
 pub const ENVIRONMENT: &str = "PLOYZ_ENV";
 /// The Project authoring commands address, as `--project`.
@@ -58,7 +59,6 @@ mod tests {
                 PROJECT,
                 STORE,
                 TARGET_READ_TIMEOUT_SECONDS,
-                TOKEN,
             ],
             [
                 "PLOYZ_AUTO_CONFIRM",
@@ -75,7 +75,6 @@ mod tests {
                 "PLOYZ_PROJECT",
                 "PLOYZ_STORE",
                 "PLOYZ_TARGET_READ_TIMEOUT_SECONDS",
-                "PLOYZ_TOKEN",
             ]
         );
     }

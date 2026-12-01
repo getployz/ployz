@@ -859,9 +859,9 @@ mod tests {
                 .unwrap_err();
             misplaced_flag(error, &tree, &args).to_string()
         };
-        let error = rejected(&["token", "new", "ci", "--reset", "read"]);
+        let error = rejected(&["key", "add", "--ci", "--nam", "ci"]);
         assert!(
-            error.contains("tip: a similar argument exists: '--preset'"),
+            error.contains("tip: a similar argument exists: '--name'"),
             "{error}"
         );
         assert!(!error.contains("takes no"), "{error}");

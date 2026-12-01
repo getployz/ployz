@@ -56,6 +56,7 @@ done
 check "masks JWT after \\n" '"x\neyJFAKE.eyJFAKE.FAKE"' '"x\n<redacted JWT>"'
 check "masks Bearer after \\n" '"x\nBearer FAKEFAKEFAKE"' '"x\nBearer <redacted>"'
 check "masks PLOYZ_TOKEN after \\n" '"x\nPLOYZ_TOKEN=FAKEFAKE"' '"x\nPLOYZ_TOKEN=<redacted>"'
+check "masks PLOYZ_KEY after \\n" '"x\nPLOYZ_KEY=FAKEFAKE"' '"x\nPLOYZ_KEY=<redacted>"'
 check "masks the #3618 repro" 'x\npflt_FAKEFAKEFAKEFAKE1234 "a\nployz_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' 'x\npflt_<redacted> "a\nployz_<redacted>"'
 # Fleet Tokens and enrollment tokens in every form a soak transcript has shown them.
 esc=$'\e'

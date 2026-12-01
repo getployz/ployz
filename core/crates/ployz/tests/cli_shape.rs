@@ -178,7 +178,7 @@ fn run_json_with<V: AsRef<std::ffi::OsStr>>(
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("PLOYZ_CONTEXT")
         .env_remove("PLOYZ_CONNECT")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_STORE")
         .envs(envs.iter().map(|(name, value)| (name, value)))
@@ -281,7 +281,7 @@ fn an_unreadable_config_fails_the_same_way_for_every_command() {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("PLOYZ_CONTEXT")
             .env_remove("PLOYZ_CONNECT")
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
             .env_remove("PLOYZ_STORE")
             .output()
@@ -394,7 +394,7 @@ fn human_output(args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("PLOYZ_CONTEXT")
         .env_remove("PLOYZ_CONNECT")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_STORE")
         .env_remove("NO_COLOR")
@@ -485,7 +485,7 @@ fn a_cluster_name_past_63_characters_or_not_one_label_is_refused_before_any_serv
 fn naming_the_cluster_signed_in_asks_cloud_and_with_a_context_skips_it() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes.clone(), FakeCloud::default());
-    let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
     run_json_with(&["cluster", "name", "beta", "--yes", "--json"], &token);
     assert_eq!(
@@ -733,7 +733,7 @@ fn cloud_commands_act_with_ployz_token_or_the_signed_in_device() {
 
     // A token needs no sign-in: it goes straight to its Cloud (here, nothing listens).
     let token = [
-        ("PLOYZ_TOKEN", "ployz_secret"),
+        ("PLOYZ_KEY", "ployz_secret"),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:1"),
     ];
     let (code, json, _) = run_json_with(&["token", "ls", "--json"], &token);
@@ -752,37 +752,12 @@ fn cloud_commands_act_with_ployz_token_or_the_signed_in_device() {
         "invalid_argument",
         "{json}"
     );
-
-    let (code, json, _) = run_json(&["token", "new", "ci", "--expires-in", "0", "--json"]);
-    assert_eq!(code, Some(2), "{json}");
-}
-
-#[test]
-fn token_new_takes_the_three_presets_and_env_only_with_deploy() {
-    for (args, wants) in [
-        (
-            &["--preset", "admin"][..],
-            "invalid value '<VALUE>' for '--preset <preset>'",
-        ),
-        (&["--preset", "deploy"], "--env"),
-        (
-            &["--preset", "read", "--env", "staging"],
-            "only --preset deploy takes --env and --project",
-        ),
-    ] {
-        let mut full = vec!["token", "new", "ci"];
-        full.extend_from_slice(args);
-        full.push("--json");
-        let (code, json, _) = run_json(&full);
-        assert_eq!(code, Some(2), "{args:?}: {json}");
-        assert!(message(&json).contains(wants), "{args:?}: {json}");
-    }
 }
 
 #[test]
 fn server_clean_signed_in_refuses_another_clusters_servers() {
     let token = [
-        ("PLOYZ_TOKEN", "ployz_secret"),
+        ("PLOYZ_KEY", "ployz_secret"),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:1"),
     ];
     for args in [
@@ -897,7 +872,7 @@ fn fake_cloud(routes: std::sync::Arc<std::sync::Mutex<Vec<String>>>, cloud: Fake
 fn server_ls_lists_an_organization_without_servers_as_empty() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes, FakeCloud::default());
-    let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, stderr) = run_json_with(&["server", "ls", "--json"], &token);
     assert_eq!(code, Some(0), "{json} {stderr}");
@@ -919,7 +894,7 @@ fn server_ls_lists_an_organization_without_servers_as_empty() {
 fn ps_lists_an_organization_without_servers_as_empty() {
     let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let cloud = fake_cloud(routes, FakeCloud::default());
-    let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, stderr) = run_json_with(&["ps", "--json"], &token);
     assert_eq!(code, Some(0), "{json} {stderr}");
@@ -971,7 +946,7 @@ fn a_server_that_is_not_answering_yet_is_named_with_when_to_try_again() {
             ..FakeCloud::default()
         },
     );
-    let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, _) = run_json_with(&["server", "ls", "--json"], &token);
     assert_eq!(code, Some(1), "{json}");
@@ -1003,7 +978,7 @@ fn a_server_cloud_handed_a_connection_for_that_does_not_answer_is_named() {
                 ..FakeCloud::default()
             },
         );
-        let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+        let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
         let (code, _, stderr) = run_output(&["ps"], &token);
         assert_eq!(code, Some(1), "{stderr}");
         let (_, json, _) = run_json_with(&["ps", "--json"], &token);
@@ -1047,7 +1022,7 @@ fn removing_a_server_that_refused_cloud_says_why_and_not_to_forget_it() {
             ..FakeCloud::default()
         },
     );
-    let token = [("PLOYZ_TOKEN", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
+    let token = [("PLOYZ_KEY", "ployz_secret"), ("PLOYZ_CLOUD_URL", &cloud)];
 
     let (code, json, _) = run_json_with(&["server", "rm", "web-1", "--json"], &token);
     assert_eq!(code, Some(1), "{json}");
@@ -1067,7 +1042,7 @@ fn removing_a_server_that_refused_cloud_says_why_and_not_to_forget_it() {
 #[test]
 fn removing_a_server_when_cloud_does_not_answer_says_to_retry_not_forget() {
     let token = [
-        ("PLOYZ_TOKEN", "ployz_secret"),
+        ("PLOYZ_KEY", "ployz_secret"),
         ("PLOYZ_CLOUD_URL", "http://127.0.0.1:9"),
     ];
 
@@ -1238,7 +1213,7 @@ fn a_daemon_that_hangs_up_is_one_json_error_on_piped_stdout() {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("PLOYZ_CONTEXT")
         .env_remove("PLOYZ_CONNECT")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_STORE")
         .stdin(Stdio::null())
@@ -2054,7 +2029,7 @@ fn results_on_stdout_side_channel_on_stderr() {
                 format!("sqlite:{}", home.path().join("store.db").display()),
             )
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV")
             .output()
@@ -2227,7 +2202,7 @@ fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("PLOYZ_CONTEXT")
         .env_remove("PLOYZ_CONNECT")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_STORE")
         .stdin(Stdio::piped())

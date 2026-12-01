@@ -12,7 +12,7 @@ import { manifest } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Caller } from "#/modules/identity/actor";
-import { createOrganizationToken } from "#/modules/identity/organization-token.server";
+import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { user } from "#/modules/identity/tables";
 import { invitation, member } from "#/modules/organization/tables";
 import { createInvite } from "#/modules/organization/invitation.server";
@@ -53,7 +53,7 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
   const userId = yield* provided(seedStoreOrganization(ORGANIZATION));
   if (billing === "production") yield* provided(holdProduction(ORGANIZATION));
   const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "dashboard" };
-  const { secret } = yield* provided(createOrganizationToken(caller, { name: "parity", expiresInDays: 1 }));
+  const { secret } = yield* provided(mintOrganizationTokenUnchecked({ organizationId: ORGANIZATION, userId, name: "parity", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000) }));
   const store = yield* provided(cloudStore);
   const here = { project: null, environment: null };
   yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT }));

@@ -79,7 +79,7 @@ smoke_cli() {
     grep -Fq '"value": 1' <<<"$setting" || fail "$archive read back the wrong Setting: $setting"
     unset PLOYZ_STORE
     set +e
-    cloud=$(PLOYZ_TOKEN=ployz_release_smoke ployz project ls)
+    cloud=$(PLOYZ_KEY=ployz_release_smoke ployz project ls)
     set -e
     code=$(printf '%s' "$cloud" | sed -n 's/.*"code":"\([a-z_]*\)".*/\1/p')
     case "$code" in

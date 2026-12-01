@@ -174,7 +174,7 @@ class Add(unittest.TestCase):
 
 
 class CloudCredentials(unittest.TestCase):
-    """On a --cloud run, `cli` holds the Organization Token, and --device the seeded owner's approved device."""
+    """On a --cloud run, `cli` holds the seeded Cloud token, and --device the seeded owner's approved device."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -186,10 +186,10 @@ class CloudCredentials(unittest.TestCase):
 
     def test_the_device_cli_holds_no_token_and_its_own_config(self):
         _, environment, _ = cluster.cli_environment(self.run_, device=True)
-        self.assertNotIn("PLOYZ_TOKEN", environment)
+        self.assertNotIn("PLOYZ_KEY", environment)
         self.assertEqual(environment["PLOYZ_CONFIG"], str(cluster.device_config(self.run_)))
         _, environment, _ = cluster.cli_environment(self.run_)
-        self.assertEqual(environment["PLOYZ_TOKEN"], "token")
+        self.assertEqual(environment["PLOYZ_KEY"], "token")
 
     def test_approving_types_the_organization_at_a_terminal(self):
         commands = unittest.mock.Mock()

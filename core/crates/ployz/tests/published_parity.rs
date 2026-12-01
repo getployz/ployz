@@ -101,7 +101,7 @@ impl Fixture {
             .env("HOME", self.home.path())
             .env_remove("XDG_CONFIG_HOME")
             .env("PLOYZ_CONFIG", self.home.path().join("config.yaml"))
-            .env("PLOYZ_TOKEN", "ployz_test_token")
+            .env("PLOYZ_KEY", "ployz_test_token")
             .env("PLOYZ_CLOUD_URL", &self.url)
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1")

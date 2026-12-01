@@ -250,7 +250,7 @@ def device_config(run):
 
 
 def cli_environment(run, *, device=False, as_caller=False):
-    """The CLI that drives the run: on a --cloud run it holds the Organization Token, or with `device` the seeded
+    """The CLI that drives the run: on a --cloud run it holds the seeded Cloud token in PLOYZ_KEY, or with `device` the seeded
     owner's signed-in, approved device, which exec and port-forward need. Its own commands run with agent detection
     off, since no agent chose them and the CLI would demand a `--why` for each; `as_caller` keeps the caller's
     environment for the commands the caller types."""
@@ -265,7 +265,7 @@ def cli_environment(run, *, device=False, as_caller=False):
     if device:
         environment.update(PLOYZ_CONFIG=str(device_config(run)), PLOYZ_CLOUD_URL=run["cloud"]["url"])
     elif "cloud" in run:
-        environment.update(PLOYZ_TOKEN=(directory / "private" / "cloud-token").read_text(), PLOYZ_CLOUD_URL=run["cloud"]["url"])
+        environment.update(PLOYZ_KEY=(directory / "private" / "cloud-token").read_text(), PLOYZ_CLOUD_URL=run["cloud"]["url"])
     else:
         environment.update(PLOYZ_CONTEXT="verify", PLOYZ_STORE="sqlite:" + str(directory / "private" / "store.sqlite"))
     ployz = Path(directory, "artifacts", *(["runtime", run["cli"]] if run.get("cli") else []), "ployz")
@@ -278,7 +278,7 @@ def cli(run, commands, args, *, device=False, as_caller=False, **kwargs):
 
 
 def approve_device(run, commands):
-    """Sign a second CLI in as the seeded owner and approve its device on every Server. An Organization Token can't
+    """Sign a second CLI in as the seeded owner and approve its device on every Server. A Cloud token can't
     request a device, and exec and port-forward need an approved one. The login code and the owner's session cookie
     go straight to Cloud, never to argv or evidence."""
     ployz, environment, workspace = cli_environment(run, device=True)
@@ -317,7 +317,7 @@ def approve_device(run, commands):
 
 
 def answer(run, commands, approval, *, approve, reason=None):
-    """Approve or deny a pending approval with the Organization Token. Approving asks for the Organization's slug at
+    """Approve or deny a pending approval with the run's Cloud token in PLOYZ_KEY. Approving asks for the Organization's slug at
     a terminal, which `cli` doesn't give, so it runs under `script` with the slug typed."""
     if "cloud" not in run:
         raise RuntimeError("approve and deny need a --cloud run")
@@ -1183,13 +1183,13 @@ def main():
         if action == "exec":
             command.add_argument("machine", help="machine-1, machine-2, …")
         if action in ["approve", "deny"]:
-            command.description = f"{action.capitalize()} a pending approval with the Organization Token; --cloud runs only"
+            command.description = f"{action.capitalize()} a pending approval with the seeded Cloud token; --cloud runs only"
             command.add_argument("approval", help="The approval id, from: cli RUN -- org approval ls")
         if action == "deny":
             command.add_argument("--reason", help="Why not, passed back to whoever asked")
         if action == "cli":
             command.add_argument("--device", action="store_true",
-                                 help="Act as the seeded owner's approved device, not the Organization Token; "
+                                 help="Act as the seeded owner's approved device, not the seeded Cloud token; "
                                       "exec and port-forward need it on --cloud runs")
         if action in ["exec", "cli"]:
             command.add_argument("--timeout", type=float, default=300, help="Command deadline in seconds")

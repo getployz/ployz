@@ -116,7 +116,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
-    // PLOYZ_TOKEN or this device's sign-in, as every Cloud command: one Organization.
+    // PLOYZ_KEY or this device's sign-in, as every Cloud command: one Organization.
     let credential = match runtime.block_on(cloud::account::from_env(&store)) {
         Err(LoginError::SignedOut)
             if !matches.get_flag("command") && matches.get_one::<String>("wait").is_none() =>
@@ -329,7 +329,7 @@ const OTHER_TOKENS: [(&str, &str); 3] = [
     ("pflt_", "a Fleet Token, which Ployz Cloud no longer takes"),
     (
         "ployz_",
-        "an Organization Token. Set PLOYZ_TOKEN instead: Cloud commands read it there",
+        "a Cloud token. Set PLOYZ_KEY instead: Cloud commands read it there",
     ),
     ("ppair_", "a pairing secret, which no command takes"),
 ];

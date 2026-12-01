@@ -11,10 +11,9 @@ before anyone signs in, named Agent sandbox. Open its claim link within 24 hours
 ## Your organization
 
 You can invite people to work in your organization with you. See
-[Invite people](#invite-people). To let a CI job act for you, make an
-[organization token](../cli/overview.md#make-an-organization-token) under **Organization →
-Tokens**. Pick **Deploy** and an Environment for a token that can only deploy there, **Read only**
-for one that can't change anything, or **Full as you** for one that can do whatever you can.
+[Invite people](#invite-people). To let a CI job act for you, make a
+[CI key](../cli/overview.md#deploy-from-ci) with `ployz key add --ci`. Its token shows under
+**Organization → Tokens**, where you can revoke it.
 **Deploy** needs an Environment, so in an organization without one the dialog starts at **Read
 only**.
 
@@ -46,8 +45,8 @@ In the sidebar, click **Organization** for its settings:
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
-- **Tokens**: organization tokens. See
-  [Make an organization token](../cli/overview.md#make-an-organization-token).
+- **Tokens**: the Cloud tokens of CI keys and agent logins. See
+  [Deploy from CI](../cli/overview.md#deploy-from-ci).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Builds**: where builds run. See [Where builds run](../builds/where-builds-run.md).
 - **Billing** (when billing is on): your plan.

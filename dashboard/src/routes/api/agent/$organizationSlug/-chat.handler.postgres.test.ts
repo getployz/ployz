@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import type { PageContext } from "#/modules/agent/page-context";
 import { agentPersistence } from "#/modules/agent/persistence.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
-import { createOrganizationToken } from "#/modules/identity/organization-token.server";
+import { createOrganizationToken, hashOrganizationTokenSecret } from "#/modules/identity/organization-token.server";
 import { member } from "#/modules/organization/tables";
 import { handleAgentChat } from "#/routes/api/agent/$organizationSlug/-chat.handler";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
@@ -84,8 +84,9 @@ it.live("the sidebar answers a page on another origin sign-in trusts, from a bro
 it.live("an Organization Token cannot drive the sidebar, even in its own Organization", () =>
   inCloud(Effect.gen(function* () {
     const ada = yield* signUp("ada");
-    const token = yield* createOrganizationToken(ada.caller, { name: "ci", expiresInDays: 1 });
-    expect(yield* chat(ada.caller.organization.slug, { authorization: `Bearer ${token.secret}`, "sec-fetch-site": "same-origin" }, "thread-ci")).toBe(401);
+    const secret = `ployz_${crypto.randomUUID()}`;
+    yield* createOrganizationToken(ada.caller, { name: "ci", expiresInDays: 1, kind: "cli", secretHash: hashOrganizationTokenSecret(secret) });
+    expect(yield* chat(ada.caller.organization.slug, { authorization: `Bearer ${secret}`, "sec-fetch-site": "same-origin" }, "thread-ci")).toBe(401);
   })));
 
 it.live("a member's sidebar answers in whichever of their Organizations the URL names", () =>

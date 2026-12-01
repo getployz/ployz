@@ -757,13 +757,6 @@ pub(crate) const TOKEN_LS: Verb = Verb::cloud(
     account::token_list,
 )
 .docs("cli/overview.md");
-pub(crate) const TOKEN_NEW: Verb = Verb::cloud(
-    "token new",
-    Always,
-    account::token_new_command,
-    account::token_new,
-)
-.docs("cli/overview.md");
 pub(crate) const TOKEN_RM: Verb = Verb::cloud(
     "token rm",
     Always,
@@ -1018,7 +1011,6 @@ pub(crate) const VERBS: &[Verb] = &[
     SET,
     STATUS,
     TOKEN_LS,
-    TOKEN_NEW,
     TOKEN_RM,
     UNSET,
     UP,

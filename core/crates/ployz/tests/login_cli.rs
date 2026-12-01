@@ -97,14 +97,6 @@ fn fake_cloud(browser: Arc<Mutex<Browser>>, routes: Arc<Mutex<Vec<String>>>) -> 
                         "servers": { "confirmed": ["1".repeat(32)], "unconfirmed": ["2".repeat(32)] },
                     }),
                 ),
-                "POST /api/cli/tokens" => (
-                    200,
-                    json!({ "token": {
-                        "id": "t1", "name": TOKEN_NAME, "organization": "acme",
-                        "expires_at": "2030-01-01", "secret": "test-token-secret",
-                        "scope": "Full as you",
-                    } }),
-                ),
                 "GET /api/cli/tokens" => (
                     200,
                     json!({
@@ -214,25 +206,22 @@ fn token_names_cannot_inject_terminal_controls_but_json_preserves_them() {
         assert!(ployz(&config, &args).status.success());
     }
 
-    for args in [vec!["token", "new", TOKEN_NAME], vec!["token", "ls"]] {
-        let human = ployz(&config, &args);
-        assert!(human.status.success());
-        let shown = [human.stdout, human.stderr].concat();
-        let shown = String::from_utf8(shown).unwrap();
-        assert!(
-            shown.contains(&TOKEN_NAME.escape_debug().to_string()),
-            "{shown:?}"
-        );
-        assert!(!shown.contains('\u{1b}'), "{shown:?}");
-        let json = ployz(&config, &[args.as_slice(), &["--json"]].concat());
-        assert!(json.status.success());
-        let pointer = if args.get(1) == Some(&"new") {
-            "/token/name"
-        } else {
-            "/tokens/0/name"
-        };
-        assert_eq!(json_of(&json).pointer(pointer).unwrap(), TOKEN_NAME);
-    }
+    let args = ["token", "ls"];
+    let human = ployz(&config, &args);
+    assert!(human.status.success());
+    let shown = [human.stdout, human.stderr].concat();
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(
+        shown.contains(&TOKEN_NAME.escape_debug().to_string()),
+        "{shown:?}"
+    );
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    let json = ployz(&config, &[args.as_slice(), &["--json"]].concat());
+    assert!(json.status.success());
+    assert_eq!(
+        json_of(&json).pointer("/tokens/0/name").unwrap(),
+        TOKEN_NAME
+    );
 }
 
 #[test]
@@ -745,7 +734,7 @@ fn a_cloud_url_that_holds_a_credential_is_refused_before_it_is_stored() {
             .args(["--ployz-config", config.to_str().unwrap()])
             .args(&args)
             .env_remove("PLOYZ_CLOUD_URL")
-            .env_remove("PLOYZ_TOKEN")
+            .env_remove("PLOYZ_KEY")
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1")
             .env("NO_COLOR", "1")

@@ -230,7 +230,7 @@ async fn leave_server(
     };
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .envs(env.iter().copied())
         .args(&connect)
@@ -341,7 +341,7 @@ fn fake_cloud_settling(status: &'static str, settled: &'static str) -> (String, 
 async fn cloud_removes_its_last_server_for_the_cli() {
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
     let (output, service) = remove_last_cloud_server(
-        &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
+        &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
     )
     .await;
@@ -384,7 +384,7 @@ async fn cloud_removes_its_last_server_for_the_cli() {
 async fn removal_ran_out(refusal: &'static str) -> serde_json::Value {
     let (cloud, _, _) = fake_cloud_settling("503 Service Unavailable", refusal);
     let (output, _) = remove_last_cloud_server(
-        &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
+        &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
     )
     .await;
@@ -451,7 +451,7 @@ async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
         &service,
         Dial::Context,
         "one",
-        &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
+        &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
     )
     .await;
@@ -481,7 +481,7 @@ async fn a_context_removes_a_server_cloud_does_not_manage_without_cloud() {
         &service,
         Dial::Context,
         "one",
-        &[("PLOYZ_TOKEN", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
+        &[("PLOYZ_KEY", "ployz_acme"), ("PLOYZ_CLOUD_URL", &cloud)],
         &["--confirm", "one", "--accept-volume-loss", "data"],
     )
     .await;
@@ -529,7 +529,7 @@ async fn the_entry_server_is_removed_through_another_server() {
     .unwrap();
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .args(["--ployz-config", config.to_str().unwrap(), "--json"])
         .args(["server", "rm", "one", "--context", "lab"])
@@ -596,7 +596,7 @@ async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
     .unwrap();
     let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
-        .env("PLOYZ_TOKEN", "ployz_acme")
+        .env("PLOYZ_KEY", "ployz_acme")
         .env("PLOYZ_CLOUD_URL", &cloud)
         .args([
             "--ployz-config",
@@ -674,7 +674,7 @@ async fn at_a_terminal_a_managed_removal_dialled_directly_shows_what_cloud_loses
         .kill_on_drop(true)
         .env("TERM", "xterm")
         .env_remove("CI")
-        .env("PLOYZ_TOKEN", "ployz_acme")
+        .env("PLOYZ_KEY", "ployz_acme")
         .env("PLOYZ_CLOUD_URL", cloud)
         .args(["--quiet", "--return", "--command", &command, "/dev/null"])
         .stdin(std::process::Stdio::piped())

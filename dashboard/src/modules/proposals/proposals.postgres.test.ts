@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
 import type { JsonObject } from "#/db/tables";
 import { asTestDouble } from "#/lib/test-double";
-import type { AgentCaller } from "#/modules/identity/actor";
+import { type AgentCaller, FULL_GRANT } from "#/modules/identity/actor";
 import { runAsAgent } from "#/test/agent-call";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -40,7 +40,6 @@ import { envPath } from "#/modules/config-store/setting-paths";
 import { type DeployLink, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { createOrganizationToken, revokeCredential } from "#/modules/identity/organization-token.server";
-import { FULL_GRANT } from "#/modules/identity/token-grant";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { serviceAct } from "#/modules/service-act/tables";
@@ -760,7 +759,7 @@ it.live("a Deploy a Server on Ployz 0.3 would refuse unsigned gets no link, and 
 it.live("an agent token revoked before the tap gets nothing run, though its owner is still a member", () =>
   Effect.gen(function* () {
     const { cluster, provided, owner, admitted } = yield* deployable();
-    const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1 }));
+    const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1, kind: "agent" }));
     const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "cli" } }, admitDeploy(production, ASKED))));
     yield* provided(revokeCredential(owner, minted.id));
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });

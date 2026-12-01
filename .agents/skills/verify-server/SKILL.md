@@ -154,7 +154,7 @@ scripts/verify-cluster cli "$run" -- deploy writer
 
 Find its Machine with `cli "$run" -- --json ps`, read its log there with `docker logs $(docker ps -q --filter name=^writer)`, and the table with `cli --device "$run" -- exec -T db -- psql -U postgres -At -c 'select id from ack'`. Count only `ACK <time> <id>` lines whose id is a number; psql's `INSERT 0 1` tags and errors get the `ACK` prefix too. A numeric id missing from the table is a lost write, and the longest step between consecutive numeric `ACK` times is the gap. Report both measures with the baseline's beside them.
 
-A release CLI, such as N-1's, reaches a `--cloud` run's Cloud with `PLOYZ_TOKEN` from `private/cloud-token` and `PLOYZ_CLOUD_URL` from the manifest's `cloud.url`, in its own `PLOYZ_CONFIG`.
+A release CLI, such as N-1's, reaches a `--cloud` run's Cloud with `PLOYZ_KEY` from `private/cloud-token` and `PLOYZ_CLOUD_URL` from the manifest's `cloud.url`, in its own `PLOYZ_CONFIG`.
 
 ## Fault builds
 

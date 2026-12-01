@@ -55,7 +55,7 @@ EOF
 printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/xdg-open"
 chmod +x "$WORK/bin/ployz" "$WORK/bin/xdg-open"
 export PATH=$WORK/bin:$PATH PLOYZ_BIN=$WORK/bin/ployz
-unset PLOYZ_TOKEN PLOYZ_CONTEXT PLOYZ_PROJECT PLOYZ_ENV PLOYZ_CONFIG PLOYZ_STORE PLOYZ_CONNECT XDG_CONFIG_HOME
+unset PLOYZ_KEY PLOYZ_CONTEXT PLOYZ_PROJECT PLOYZ_ENV PLOYZ_CONFIG PLOYZ_STORE PLOYZ_CONNECT XDG_CONFIG_HOME
 P=$PLOYZ_BIN
 
 c() { "$cap" "$CAPTURES/$1.md" "$2" -- "${@:3}"; }          # read-only: pipe + TTY
@@ -108,14 +108,14 @@ c errors "logout when not signed in --json" $P logout --json
 note errors "## Unreachable Cloud"
 PLOYZ_CLOUD_URL=http://127.0.0.1:9 c errors "login, Cloud unreachable" $P login
 PLOYZ_CLOUD_URL=http://127.0.0.1:9 c errors "login, Cloud unreachable --json" $P login --json
-PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_TOKEN=ployz_x c errors "token ls, token against unreachable Cloud" $P token ls
-PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_TOKEN=ployz_x c errors "token ls, token against unreachable Cloud --json" $P token ls --json
+PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "token ls, token against unreachable Cloud" $P token ls
+PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "token ls, token against unreachable Cloud --json" $P token ls --json
 PLOYZ_CLOUD_URL=https://example.com c errors "login --json, URL that is not a Ployz Cloud" $P login --json
 
-note errors "## Bad PLOYZ_TOKEN"
+note errors "## Bad PLOYZ_KEY"
 for cmd in "status" "token ls" "org ls" "deployment ls"; do
-  PLOYZ_TOKEN=ployz_bogus c errors "bogus PLOYZ_TOKEN: $cmd" $P $cmd
-  PLOYZ_TOKEN=ployz_bogus c errors "bogus PLOYZ_TOKEN: $cmd --json" $P $cmd --json
+  PLOYZ_KEY=ployz_bogus c errors "bogus PLOYZ_KEY: $cmd" $P $cmd
+  PLOYZ_KEY=ployz_bogus c errors "bogus PLOYZ_KEY: $cmd --json" $P $cmd --json
 done
 
 note errors "## Usage errors (clap)"
@@ -165,18 +165,18 @@ c token "token rm, already revoked ID" $P token rm "$tid"
 c token "token rm, unknown ID" $P token rm 00000000-0000-0000-0000-000000000000
 c token "token rm, unknown ID --json" $P token rm 00000000-0000-0000-0000-000000000000 --json
 c token "token rm, not a UUID" $P token rm ci
-note token "## acting with PLOYZ_TOKEN"
+note token "## acting with PLOYZ_KEY"
 secret=$("$REAL" token new env-test --json | jq -r .token.secret)
 revoked=$("$REAL" token new revoked --json | jq -r .token.secret)
 "$REAL" token rm "$("$REAL" token ls | awk '$3=="revoked"{print $2; exit}')" >/dev/null
-PLOYZ_TOKEN=$secret c token "status with PLOYZ_TOKEN" $P status
-PLOYZ_TOKEN=$secret c token "status with PLOYZ_TOKEN --json" $P status --json
-PLOYZ_TOKEN=$secret c token "token ls with PLOYZ_TOKEN" $P token ls
-PLOYZ_TOKEN=$secret c token "org ls with PLOYZ_TOKEN" $P org ls
-PLOYZ_TOKEN=$secret c token "org use with PLOYZ_TOKEN (refused)" $P org use babbage
-PLOYZ_TOKEN=$secret c token "token new with PLOYZ_TOKEN" $P token new nested
-PLOYZ_TOKEN=$revoked c token "status with a revoked PLOYZ_TOKEN" $P status
-PLOYZ_TOKEN=$revoked c token "token ls with a revoked PLOYZ_TOKEN --json" $P token ls --json
+PLOYZ_KEY=$secret c token "status with PLOYZ_KEY" $P status
+PLOYZ_KEY=$secret c token "status with PLOYZ_KEY --json" $P status --json
+PLOYZ_KEY=$secret c token "token ls with PLOYZ_KEY" $P token ls
+PLOYZ_KEY=$secret c token "org ls with PLOYZ_KEY" $P org ls
+PLOYZ_KEY=$secret c token "org use with PLOYZ_KEY (refused)" $P org use babbage
+PLOYZ_KEY=$secret c token "token new with PLOYZ_KEY" $P token new nested
+PLOYZ_KEY=$revoked c token "status with a revoked PLOYZ_KEY" $P status
+PLOYZ_KEY=$revoked c token "token ls with a revoked PLOYZ_KEY --json" $P token ls --json
 
 sql "WITH o AS (INSERT INTO organization (name, slug) VALUES ('Babbage Labs', 'babbage') RETURNING id)
   INSERT INTO member (user_id, organization_id, role) SELECT u.id, o.id, 'owner' FROM o, \"user\" u WHERE u.email = 'ada@example.com'" >/dev/null \

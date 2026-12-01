@@ -260,7 +260,7 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
   const { app } = yield* AppConfig;
   const { resource } = mcpEndpoints(app.url);
   if (request.headers.get("authorization")?.startsWith(`Bearer ${ORGANIZATION_TOKEN_PREFIX}`) === true) {
-    return withHeaders(challenge(resource, "/mcp takes a Connect sign-in, not a Ployz token. For a token, run ployz mcp with PLOYZ_TOKEN."), CORS);
+    return withHeaders(challenge(resource, "/mcp takes a Connect sign-in, not a Ployz token. For a token, run ployz mcp with PLOYZ_KEY."), CORS);
   }
   const run: Run = Effect.runPromiseWith(yield* Effect.context<RemoteServices>());
   const keys: Array<string> = [];

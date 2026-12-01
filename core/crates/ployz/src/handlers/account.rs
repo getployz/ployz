@@ -1,5 +1,5 @@
 //! `ployz token` and `ployz org`: acting in Cloud as this device's
-//! sign-in or `PLOYZ_TOKEN`. None of them needs a Server.
+//! sign-in or `PLOYZ_KEY`. None of them needs a Server.
 
 use crate::cloud;
 use crate::ui::Next;
@@ -10,46 +10,13 @@ use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::{Rerun, positional, switch, value};
 use ployz_core::RpcErrorCode;
 
-use crate::cloud::account::{Credential, PresetKind, ServerClears, TokenKind, TokenPreset};
+use crate::cloud::account::{Credential, ServerClears};
 use crate::cloud::login::{CredentialStore, LoginError};
 use crate::ui::{self, Cell, Table, Tone};
 use ployz_core::Hint;
 
 pub(super) fn token_group(command: Command) -> Command {
-    command.about("Manage Organization Tokens and signed-in devices")
-}
-
-pub(super) fn token_new_command(command: Command) -> Command {
-    command
-        .about("Make a token for PLOYZ_TOKEN; its secret is shown once")
-        .arg(positional("name", true).help("What the token is for, e.g. ci"))
-        .arg(
-            value("expires-in", None)
-                .value_name("DAYS")
-                .value_parser(clap::value_parser!(u16).range(1..=365))
-                .default_value("90")
-                .help("Days until the token stops working"),
-        )
-        .arg(
-            value("preset", None)
-                .value_parser(PossibleValuesParser::new(
-                    PresetKind::ALL.map(PresetKind::as_str),
-                ))
-                .default_value(PresetKind::Full.as_str())
-                .help("What it may do: full acts as you, read only reads, deploy stages and deploys one Environment"),
-        )
-        .arg(
-            value("env", None)
-                .value_name("ENVIRONMENT")
-                .required_if_eq("preset", PresetKind::Deploy.as_str())
-                .help("The one Environment a deploy token may change, by name"),
-        )
-        .arg(
-            value("project", None)
-                .value_name("PROJECT")
-                .help("The Project of --env, needed when several have an Environment by that name"),
-        )
-        .after_help("Examples:\n  ployz token new ci\n  ployz token new ci --preset deploy --env staging --project shop")
+    command.about("List and revoke Cloud tokens and signed-in devices")
 }
 
 pub(super) fn token_list_command(command: Command) -> Command {
@@ -136,7 +103,7 @@ pub(super) fn org_remove_command(command: Command) -> Command {
         .arg(crate::cli::approval())
 }
 
-/// Run `work` with `PLOYZ_TOKEN` or this device's sign-in.
+/// Run `work` with `PLOYZ_KEY` or this device's sign-in.
 pub(super) fn in_cloud<T>(
     root: &ArgMatches,
     work: impl AsyncFnOnce(&CredentialStore, &Credential) -> Result<T, LoginError>,
@@ -145,37 +112,6 @@ pub(super) fn in_cloud<T>(
     runtime()?.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
         Ok(work(&store, &credential).await?)
-    })
-}
-
-pub(super) fn token_new(root: &ArgMatches) -> Result<(), Error> {
-    let matches = leaf_matches(root);
-    let name = matches.get_one::<String>("name").expect("name is required");
-    let days = *matches
-        .get_one::<u16>("expires-in")
-        .expect("expires-in has a default");
-    let kind = matches
-        .get_one::<String>("preset")
-        .map_or(Ok(PresetKind::Full), |name| name.parse())
-        .map_err(|()| Error::usage("unknown --preset"))?;
-    let preset = TokenPreset::of(
-        kind,
-        matches.get_one::<String>("env").cloned(),
-        matches.get_one::<String>("project").cloned(),
-    )
-    .ok_or_else(|| Error::usage("only --preset deploy takes --env and --project"))?;
-    let token = in_cloud(root, async |_, credential| {
-        cloud::account::new_token(credential, name, TokenKind::Cli, &preset, days).await
-    })?;
-    ui::finish(&serde_json::json!({ "token": token }), || {
-        ui::note(format_args!(
-            "Made token {} ({}) in Organization {}, expiring {}. Its secret is shown only now; set it as PLOYZ_TOKEN:",
-            token.name.escape_debug(),
-            token.scope,
-            token.organization,
-            token.expires_at
-        ));
-        ui::stream(&token.secret);
     })
 }
 

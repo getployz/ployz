@@ -358,14 +358,13 @@ with their passkey. Under a coding agent it names only the link, and with `--for
 A CI key ships a new image of a version a person approved, without a device. Make one from your
 approved device with `ployz key add --ci`; see
 [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). It prints
-`PLOYZ_KEY=...` once. Store that value and a `PLOYZ_TOKEN` as secrets in your CI, and deploy with
-`--image`:
+`PLOYZ_KEY=...` once. Store that value as a secret in your CI, and deploy with `--image`. The key
+also acts in Ployz Cloud, so CI needs no other secret:
 
 ```yaml
 # GitHub Actions
 - run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }}
   env:
-    PLOYZ_TOKEN: ${{ secrets.PLOYZ_TOKEN }}
     PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
 ```
 

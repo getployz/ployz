@@ -9,8 +9,7 @@ import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { asRecord } from "#/lib/json";
 import { asTestDouble } from "#/lib/test-double";
 import { callCloud, NO_SERVERS_MESSAGE } from "#/modules/agent/call-cloud.server";
-import type { Caller } from "#/modules/identity/actor";
-import { presetGrant } from "#/modules/identity/token-grant";
+import { type Caller, ciGrant, READ_GRANT, type TokenGrant } from "#/modules/identity/actor";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { requestMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
@@ -637,9 +636,9 @@ describe("callCloud", () => {
           values (${ORGANIZATION}, 'shop-prod', ${ENVIRONMENT}), (${ORGANIZATION}, 'shop-staging', ${STAGING})`);
       }).pipe(Effect.provide(services), Effect.orDie);
       const [production, staging] = ["shop-prod", "shop-staging"];
-      const token = (grant: ReturnType<typeof presetGrant>): Caller => ({ ...member, credential: { kind: "token", id: "t", grant, made: "cli" } });
-      const reader = token(presetGrant({ preset: "read" }));
-      const deployer = token(presetGrant({ preset: "deploy", environmentId: STAGING }));
+      const token = (grant: TokenGrant): Caller => ({ ...member, credential: { kind: "token", id: "t", grant, made: "cli" } });
+      const reader = token(READ_GRANT);
+      const deployer = token(ciGrant(STAGING));
       const logs = (namespace: string): CloudQuery => ({ ...LOGS, namespace });
       const metrics = (namespace: string): CloudQuery => ({ query: "metrics", subject: { kind: "service", namespace, service: "web" }, since: { kind: "minutes_ago", minutes: 10 }, deployment: null });
       const containers = (namespace: string): CloudQuery => ({ query: "containers", namespace, service: null });
@@ -698,7 +697,7 @@ describe("callCloud", () => {
     Effect.gen(function* () {
       const services = yield* storeTestCloud();
       yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: presetGrant({ preset: "deploy", environmentId: "00000000-0000-4000-8000-00000000c109" }), made: "cli" } };
+      const deployer: Caller = { ...member, credential: { kind: "token", id: "t", grant: ciGrant("00000000-0000-4000-8000-00000000c109"), made: "cli" } };
       const to: ServerRef = { machine: MACHINE, name: "web-2" };
       const volume = (run: VolumeRun): Act => ({ attempt: "c".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run } });
       const lacking = (permission: string) =>

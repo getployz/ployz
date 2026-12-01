@@ -290,7 +290,7 @@ fn scripted_run(
         .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_CONNECT")
         .env_remove("PLOYZ_CONTEXT")
-        .env("PLOYZ_TOKEN", "test-follow-token")
+        .env("PLOYZ_KEY", "ployz_test-follow-token")
         .env("PLOYZ_CLOUD_URL", url)
         .envs(env.iter().copied())
         .arg("--ployz-config")

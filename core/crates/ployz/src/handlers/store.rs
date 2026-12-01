@@ -42,7 +42,7 @@ use ployz_core::Hint;
 /// How long a read of the Servers waits on them before it reads them as unobserved.
 const OBSERVE_SERVERS_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Where the Config Store is: Cloud's over HTTPS, as `PLOYZ_TOKEN` or this device's
+/// Where the Config Store is: Cloud's over HTTPS, as `PLOYZ_KEY` or this device's
 /// sign-in, or the hidden in-process SQLite Store when `PLOYZ_STORE` is set.
 pub(crate) enum Backend {
     Local(std::sync::Arc<ConfigStore>, Actor),
@@ -602,7 +602,7 @@ pub(crate) fn store(root: &ArgMatches) -> Result<Store<'_>, Error> {
     reachable(root)?.ok_or_else(|| LoginError::SignedOut.into())
 }
 
-/// The Store, or `None` when there's none to reach: signed out, no `PLOYZ_TOKEN`
+/// The Store, or `None` when there's none to reach: signed out, no `PLOYZ_KEY`
 /// and no `PLOYZ_STORE`.
 pub(crate) fn reachable(root: &ArgMatches) -> Result<Option<Store<'_>>, Error> {
     let matches = leaf_matches(root);

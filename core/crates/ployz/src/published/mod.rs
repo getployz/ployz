@@ -168,7 +168,7 @@ impl Coded for PublishError {
 #[derive(Debug, Clone)]
 pub(crate) struct Setup {
     pub(crate) cloud: String,
-    /// Whether anything names a Cloud: `PLOYZ_CLOUD_URL`, `PLOYZ_TOKEN`, or a sign-in.
+    /// Whether anything names a Cloud: `PLOYZ_CLOUD_URL`, `PLOYZ_KEY`, or a sign-in.
     /// Without one, a command line that misses never costs a network round trip.
     pub(crate) configured: bool,
     config: PathBuf,
@@ -183,7 +183,7 @@ const FEATURE_UNAVAILABLE: &str = "feature_unavailable";
 
 impl Setup {
     /// The Cloud the credential acts in, as [`cloud::account::named_cloud`] picks it from
-    /// `PLOYZ_TOKEN`, `cloud` (`PLOYZ_CLOUD_URL`) and the sign-in beside `config`.
+    /// `PLOYZ_KEY`, `cloud` (`PLOYZ_CLOUD_URL`) and the sign-in beside `config`.
     pub(crate) fn beside(config: &Path, cloud: Option<String>) -> Self {
         let store = CredentialStore::beside(config);
         let token = cloud::account::acts_with_token();

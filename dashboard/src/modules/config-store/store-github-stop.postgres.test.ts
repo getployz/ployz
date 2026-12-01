@@ -1,4 +1,3 @@
-import { FULL_GRANT } from "#/modules/identity/token-grant";
 import { it } from "@effect/vitest";
 import type { ConfigCommand } from "@ployz/sdk";
 import { Effect } from "effect";
@@ -9,7 +8,7 @@ import { failStoreDeploymentUnrun, recordStoreDeploymentRun, type StoreServices 
 import type { EffectRunner } from "#/modules/inngest/run.server";
 import { disconnectGithub } from "#/modules/config-store/store-github-repositories.server";
 import { executeProcessGithubInstallationReceived } from "#/modules/github/inngest-sync/webhook";
-import type { Caller } from "#/modules/identity/actor";
+import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
 import type { PloyzStepTools } from "#/modules/inngest/client";
 import { githubBuildRunCompleted, githubInstallationReceived } from "#/modules/github/github.events";
 import { fakeGithubApi, fakeGithubAuthority } from "#/test/fake-github";

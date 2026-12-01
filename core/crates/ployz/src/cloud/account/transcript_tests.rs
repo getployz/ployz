@@ -279,7 +279,7 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
         ),
         Entry::RemoveToken => shown_login(remove_token(credential, "t1").await),
         Entry::NewToken => shown_login(
-            new_token(credential, "ci", TokenKind::Cli, &TokenPreset::Read, 30)
+            new_token(credential, "ci", TokenKind::Agent, 30, None)
                 .await
                 .map(|made| (made.id, made.secret, made.scope)),
         ),

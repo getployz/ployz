@@ -9,7 +9,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Reach:** `ployz project ls`, `ployz project ls --json`
 - **Proof:** one row per Project, `shop` among them; after `ployz project rm` finishes, the Project is gone from the list
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard (CLI with `PLOYZ_TOKEN=$(jq -r .cliToken .verify/run/seed.json)`)
+- **Drive:** verify-dashboard (CLI with `PLOYZ_KEY=$(jq -r .cliToken .verify/run/seed.json)`)
 - **Compat:** CLI→Cloud: read; none expected
 - **Docs:** **undocumented** (only --help; cli/overview.md names it in passing)
 
@@ -127,7 +127,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-23 Members ask an owner or admin in a Protected environment
 - **Surface:** dashboard
-- **Reach:** `scripts/verify/as.sh linus`, open `/cloud/ada/shop/production` → **Request deploy**, inspector ⋮ → **Request restart** / **Request stop**; then as Grace, **Waiting on you** in the Agent panel → approve; also `ployz deploy` with `PLOYZ_TOKEN=$(jq -r .linusToken …)`
+- **Reach:** `scripts/verify/as.sh linus`, open `/cloud/ada/shop/production` → **Request deploy**, inspector ⋮ → **Request restart** / **Request stop**; then as Grace, **Waiting on you** in the Agent panel → approve; also `ployz deploy` with `PLOYZ_KEY=$(jq -r .linusToken …)`
 - **Proof:** Linus sees **Waiting on an owner or admin.** with a link; the CLI prints the link and waits; once Grace approves it runs as Linus; Linus's **Sync** and volume **Storage limit** are disabled, and `ployz env shutdown`, `volume move`, connecting a repository or changing the deploy branch refuse with **An owner or admin does this.**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1 for the restart to run)

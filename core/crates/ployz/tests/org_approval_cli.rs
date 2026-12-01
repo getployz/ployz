@@ -139,7 +139,7 @@ fn ployz(cloud: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().unwrap();
     let mut command = run(&dir.path().join("config.yaml"), args);
     command
-        .env("PLOYZ_TOKEN", "ployz_acme")
+        .env("PLOYZ_KEY", "ployz_acme")
         .env("PLOYZ_CLOUD_URL", cloud)
         .output()
         .unwrap()
@@ -164,7 +164,7 @@ fn run(config: &std::path::Path, args: &[&str]) -> Command {
     command
         .args(["--ployz-config", config.to_str().unwrap()])
         .args(args)
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env_remove("PLOYZ_CLOUD_URL")
         .env_remove("HTTP_PROXY")
         .env_remove("http_proxy")
@@ -375,7 +375,7 @@ fn context_config_org_removal_hint_ignores_the_context_environment() {
             .env("XDG_CONFIG_HOME", dir.path())
             .env("PLOYZ_CONFIG", &path)
             .env("PLOYZ_CONTEXT", "b")
-            .env("PLOYZ_TOKEN", "ployz_acme")
+            .env("PLOYZ_KEY", "ployz_acme")
             .env("PLOYZ_CLOUD_URL", &cloud)
             .output()
             .unwrap()

@@ -58,7 +58,7 @@ curl -fsS -X POST https://ployz.dev/api/agent/signup
 ```
 
 Put the `token` from the reply before every `ployz` command, as in
-`PLOYZ_TOKEN=ployz_... ployz deploy`. A command with the token acts in the sandbox. Set it on each
+`PLOYZ_KEY=ployz_... ployz deploy`. A command with the token acts in the sandbox. Set it on each
 command, because a shell you open later doesn't keep an `export`. Give the user the `claimUrl`.
 They open it and sign in with GitHub to keep what you built. Ployz starts removing the sandbox and
 its projects 24 hours after the call unless someone keeps it. Custom domains, tokens, invites,
@@ -69,10 +69,10 @@ and register `ployz mcp` with the sandbox token instead. If `ployz` is already r
 it first with `claude mcp remove -s user ployz`.
 
 ```sh
-claude mcp add -s user ployz -e PLOYZ_TOKEN=ployz_... -- ployz mcp
+claude mcp add -s user ployz -e PLOYZ_KEY=ployz_... -- ployz mcp
 ```
 
-In Codex, run `codex mcp add ployz --env PLOYZ_TOKEN=ployz_... -- ployz mcp` instead, after
+In Codex, run `codex mcp add ployz --env PLOYZ_KEY=ployz_... -- ployz mcp` instead, after
 `codex mcp remove ployz` if it is already registered.
 
 ## 4. Add the Ployz tools

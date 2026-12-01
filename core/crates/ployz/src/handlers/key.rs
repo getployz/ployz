@@ -158,12 +158,20 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(typed);
     }
-    let (made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
+    let (mut made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
+    let seed = <[u8; 32]>::try_from(hex::decode(&made.ployz_key).expect("a made key is hex"))
+        .expect("a made key is 32 bytes");
+    made.cloud_token = register(leaf, &seed, made.name.as_ref(), &made.environments)?;
     let partial = !gaps.is_complete();
     ui::finish_fanout("key", &made, &gaps, || {
         ui::rows(&results(&made.servers));
         ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
         ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
+        if made.cloud_token.is_none() {
+            ui::note(
+                "This computer isn't signed in to Ployz Cloud, so the key deploys only over --connect.",
+            );
+        }
         if partial {
             ui::note(format_args!(
                 "To trust it on the servers that missed it, run ployz key scope {} with the same flags.",
@@ -171,6 +179,102 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
             ));
         }
     })
+}
+
+/// How long a CI key's Cloud token lasts, the longest Cloud gives one.
+const CI_TOKEN_DAYS: u16 = 365;
+
+/// What Cloud calls CI key `code`'s token, so `ployz key rm` finds it.
+fn ci_token_name(code: DeviceCode, name: Option<&KeyName>) -> String {
+    name.map_or_else(|| format!("ci {code}"), |name| format!("{name} ({code})"))
+}
+
+/// Whether Cloud token `name` is CI key `code`'s.
+fn ci_token_of(name: &str, code: DeviceCode) -> bool {
+    name == format!("ci {code}") || name.ends_with(&format!(" ({code})"))
+}
+
+/// This computer's sign-in, as a Cloud credential, or `None` when it isn't signed in.
+async fn person(leaf: &ArgMatches) -> Result<Option<crate::cloud::account::Credential>, Error> {
+    let store = crate::cloud::login::CredentialStore::beside(&config_path(leaf)?);
+    match crate::cloud::login::signed_in(&store).await {
+        Ok(signed_in) => Ok(Some(crate::cloud::account::Credential::Device(signed_in))),
+        Err(crate::cloud::login::LoginError::SignedOut) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Give the CI key `seed` its Cloud token, so `PLOYZ_KEY` alone acts in Ployz Cloud,
+/// held to its one Environment when it names one. Cloud keeps only the hash of the token
+/// the key derives. A key that has one already keeps it. `None` when this computer isn't
+/// signed in to Cloud.
+///
+/// # Errors
+/// Returns Cloud's failure, after saying the key is trusted on the Servers that answered.
+pub(super) fn register(
+    leaf: &ArgMatches,
+    seed: &[u8; 32],
+    name: Option<&KeyName>,
+    places: &[uuid::Uuid],
+) -> Result<Option<String>, Error> {
+    let code = SigningPublicKey::from(device::key::public(seed)).code();
+    let runtime = runtime()?;
+    let refused = |error: crate::cloud::login::LoginError| {
+        ui::warn(format!(
+            "Every server that answered trusts CI key {code}, but Ployz Cloud refused it, so it can't deploy through Cloud. Run ployz key rm {code}, then make it again."
+        ));
+        Error::from(error)
+    };
+    let Some(person) = runtime.block_on(person(leaf))? else {
+        return Ok(None);
+    };
+    let listed = runtime
+        .block_on(crate::cloud::account::credentials(&person))
+        .map_err(refused)?;
+    if let Some(held) = listed.tokens.iter().find(|token| {
+        token.kind == crate::cloud::account::TokenKind::Cli && ci_token_of(&token.name, code)
+    }) {
+        return Ok(Some(held.id.clone()));
+    }
+    let ci = crate::cloud::account::CiToken {
+        secret_hash: crate::ci_key::token_hash(&crate::ci_key::cloud_token(seed)),
+        environment_id: match places {
+            [one] => Some(one.to_string()),
+            _ => None,
+        },
+    };
+    let token = runtime
+        .block_on(crate::cloud::account::new_token(
+            &person,
+            &ci_token_name(code, name),
+            crate::cloud::account::TokenKind::Cli,
+            CI_TOKEN_DAYS,
+            Some(&ci),
+        ))
+        .map_err(refused)?;
+    Ok(Some(token.id))
+}
+
+/// Revoke CI key `code`'s Cloud tokens, when this computer is signed in to Cloud.
+///
+/// # Errors
+/// Returns Cloud's failure to list or revoke them.
+pub(super) async fn revoke_ci_tokens(
+    leaf: &ArgMatches,
+    code: DeviceCode,
+) -> Result<Vec<String>, Error> {
+    let Some(person) = person(leaf).await? else {
+        return Ok(Vec::new());
+    };
+    let listed = crate::cloud::account::credentials(&person).await?;
+    let mut revoked = Vec::new();
+    for token in listed.tokens.iter().filter(|token| {
+        token.kind == crate::cloud::account::TokenKind::Cli && ci_token_of(&token.name, code)
+    }) {
+        crate::cloud::account::remove_token(&person, &token.id).await?;
+        revoked.push(token.id.clone());
+    }
+    Ok(revoked)
 }
 
 /// Make a key of `kind` with the scope the flags name: show it, ask, sign its Grant with
@@ -192,6 +296,10 @@ pub(super) fn make(
     let signing = own_signing(leaf)?;
     let store = super::store::store(root)?;
     let places = wanted::places(&store, &typed)?;
+    let environments = places
+        .iter()
+        .map(|resolved| resolved.place.environment)
+        .collect();
     let runtime = runtime()?;
     let mut client = runtime.block_on(route::connect_full(leaf, context(leaf)))?;
     let roster = runtime.block_on(Roster::read(&mut client))?;
@@ -231,6 +339,8 @@ pub(super) fn make(
         name: wanted.name,
         ployz_key: hex::encode(seed),
         servers: answered(&roster.reach, answers),
+        environments,
+        cloud_token: None,
     };
     Ok((made, gaps))
 }
@@ -816,6 +926,11 @@ pub(super) struct Made {
     pub(super) name: Option<KeyName>,
     pub(super) ployz_key: String,
     pub(super) servers: Vec<Answer>,
+    #[serde(skip)]
+    environments: Vec<uuid::Uuid>,
+    /// The ID of the CI key's Cloud token; none for an agent key, or off Cloud.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cloud_token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -904,7 +1019,13 @@ pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<(), Erro
             rotate::forget(&config_path(leaf)?, code)?;
         }
         let servers = answered(&reach, removed);
-        ui::finish_fanout("servers", &servers, &gaps, || ui::rows(&results(&servers)))
+        let cloud_tokens = revoke_ci_tokens(leaf, code).await?;
+        ui::finish_fanout("servers", &servers, &gaps, || {
+            ui::rows(&results(&servers));
+            if !cloud_tokens.is_empty() {
+                ui::note("Revoked its Ployz Cloud token.");
+            }
+        })
     })
 }
 

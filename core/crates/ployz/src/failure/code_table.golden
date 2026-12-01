@@ -140,7 +140,7 @@ login/expired | unauthenticated | {"next":"ployz login"}
 login/denied | unauthenticated | {"next":"ployz login"}
 login/ended | unauthenticated | {"next":"ployz login"}
 login/awaiting-approval | unauthenticated | {"next":"ployz login --wait"}
-login/token-refused | unauthenticated | {"next":"unset PLOYZ_TOKEN && ployz login"}
+login/token-refused | unauthenticated | {"next":"unset PLOYZ_KEY && ployz login"}
 login/agent-token-refused | unauthenticated | null
 login/no-agent-login | unauthenticated | null
 login/token-malformed | unauthenticated | null

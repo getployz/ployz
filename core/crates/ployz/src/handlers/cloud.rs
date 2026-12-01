@@ -29,7 +29,7 @@ pub(super) fn reset(root: &ArgMatches) -> Result<(), Error> {
     }
     let store = crate::cloud::login::CredentialStore::beside(&config_path(matches)?);
     runtime()?.block_on(async {
-        // PLOYZ_TOKEN or this device's sign-in, as every Cloud command: one Organization.
+        // PLOYZ_KEY or this device's sign-in, as every Cloud command: one Organization.
         let credential = crate::cloud::account::from_env(&store).await?;
         let organization = crate::cloud::account::acting_in(&credential).await?;
         let _: serde_json::Value = crate::cloud::account::call(

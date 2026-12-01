@@ -356,11 +356,11 @@ async fn cloud_reset_with_ployz_token_acts_in_the_tokens_organization() {
     );
     cloud.reply_cli("/api/cli/cloud/reset", [json!({ "reset": true })]);
     let directory = tempfile::tempdir().unwrap();
-    // Signed in to acme, but PLOYZ_TOKEN wins, as it does for every Cloud command.
+    // Signed in to acme, but PLOYZ_KEY wins, as it does for every Cloud command.
     let config = sign_in(directory.path(), &cloud.url);
 
     let output = harness::cli()
-        .env("PLOYZ_TOKEN", "ployz_beta")
+        .env("PLOYZ_KEY", "ployz_beta")
         .env("PLOYZ_CLOUD_URL", &cloud.url)
         .args([
             "--ployz-config",

@@ -44,13 +44,13 @@ fn ctx_with(
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
         .env_remove("PLOYZ_STORE")
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9");
     if json {
         command.arg("--json");
     }
     if let Some(token) = token {
-        command.env("PLOYZ_TOKEN", token);
+        command.env("PLOYZ_KEY", token);
     }
     command.envs(environment.iter().copied());
     command.args(args);

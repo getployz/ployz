@@ -19,7 +19,7 @@ what it built, a person opens the claim link and signs in with GitHub within 24 
 2. Give the token to `ployz`. Every command after this acts in the sandbox.
 
    ```sh
-   export PLOYZ_TOKEN=ployz_...
+   export PLOYZ_KEY=ployz_...
    ```
 
 One address gets 5 sandboxes an hour and 20 a day. Past that, the call answers `429`. Try again
@@ -30,7 +30,7 @@ later.
 1. On the server, as root, set the token, install Ployz and add the server.
 
    ```sh
-   export PLOYZ_TOKEN=ployz_...
+   export PLOYZ_KEY=ployz_...
    curl -fsSL https://ployz.sh | sh
    ployz server add
    ```
@@ -51,7 +51,7 @@ later.
 
 4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
 
-Steps 2 to 4 work from any computer with `PLOYZ_TOKEN` set. A deploy doesn't wait for an
+Steps 2 to 4 work from any computer with `PLOYZ_KEY` set. A deploy doesn't wait for an
 approval while only the agent owns the organization.
 
 ## Hand over the claim link
@@ -69,7 +69,7 @@ sandbox. If someone already kept it, its owner can invite you.
 Until someone keeps the sandbox, these wait for a claim.
 
 - add a custom domain
-- create a token
+- make a CI key or an agent login
 - invite a member
 - manage billing
 - connect GitHub

@@ -109,11 +109,11 @@ pub(in crate::handlers) fn pinned(
 }
 
 /// The agent login's key when this process acts as the agent, else the CI key `PLOYZ_KEY`
-/// holds, or `None` when it is unset.
+/// holds, or `None` when it is unset or holds a Cloud token.
 ///
 /// # Errors
-/// Returns a usage error when `PLOYZ_KEY` holds something other than a key's 64 hex digits,
-/// and the agent login's error. A key is never echoed.
+/// Returns a usage error when `PLOYZ_KEY` holds neither a key's 64 hex digits nor a Cloud
+/// token, and the agent login's error. A key is never echoed.
 pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSigning>, Error> {
     if crate::agent_login::acting()
         && let Some(login) =
@@ -124,19 +124,16 @@ pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSign
     if crate::agent_login::named() {
         return Ok(None);
     }
-    let Some(value) = std::env::var_os(crate::env::KEY) else {
-        return Ok(None);
-    };
-    let seed = value
-        .to_str()
-        .and_then(|text| hex::decode(text.trim()).ok())
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-        .ok_or_else(|| {
-            Error::usage(format!(
+    let seed = match crate::ci_key::from_env() {
+        None | Some(crate::ci_key::EnvKey::Token(_)) => return Ok(None),
+        Some(crate::ci_key::EnvKey::Key(seed)) => seed,
+        Some(crate::ci_key::EnvKey::Malformed(_)) => {
+            return Err(Error::usage(format!(
                 "{} must be the key's 64 hex digits, as ployz printed them when the key was made",
                 crate::env::KEY
-            ))
-        })?;
+            )));
+        }
+    };
     Ok(Some(DeviceSigning::from_seed(&seed)))
 }
 
@@ -168,7 +165,7 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
         return Err(Error::coded(
             RpcErrorCode::InvalidArgument,
-            "A CI or agent key deploys through Ployz Cloud. Set PLOYZ_TOKEN or sign in. \
+            "A CI or agent key deploys through Ployz Cloud. Set PLOYZ_KEY or sign in. \
              Nothing signed or deployed.",
         ));
     };

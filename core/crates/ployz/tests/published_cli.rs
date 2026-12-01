@@ -141,7 +141,7 @@ impl Fixture {
             .env("HOME", self.home.path())
             .env_remove("XDG_CONFIG_HOME")
             .env("PLOYZ_CONFIG", self.config())
-            .env("PLOYZ_TOKEN", "ployz_test_token")
+            .env("PLOYZ_KEY", "ployz_test_token")
             .env("PLOYZ_CLOUD_URL", &self.url)
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1")
@@ -398,7 +398,7 @@ fn a_command_line_that_misses_without_a_cloud_never_touches_the_network() {
         .env("HOME", cloud.home.path())
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", cloud.config())
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env_remove("PLOYZ_CLOUD_URL")
         .output()
         .unwrap();
@@ -429,7 +429,7 @@ fn a_device_signed_in_to_one_cloud_never_reads_commands_from_the_cloud_url_names
         .env("HOME", signed_in.home.path())
         .env_remove("XDG_CONFIG_HOME")
         .env("PLOYZ_CONFIG", signed_in.config())
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", &named.url)
         .env("NO_PROXY", "127.0.0.1")
         .env("no_proxy", "127.0.0.1")
@@ -632,7 +632,7 @@ fn a_typed_project_skips_a_link_made_in_another_organization() {
     let output = cloud
         .command_in(dir.path())
         .args(&args)
-        .env_remove("PLOYZ_TOKEN")
+        .env_remove("PLOYZ_KEY")
         .output()
         .unwrap();
 
