@@ -171,19 +171,23 @@ impl FailedAt {
             | None => None,
         };
         match error {
-            ExecutionError::Machine { action, .. } => match action {
-                MachineAction::PrepareVolumes | MachineAction::RemoveVolume => Some(Self::Volume),
-                MachineAction::CreateContainer => Some(Self::Create),
-                MachineAction::StartContainer => Some(Self::Start),
-                MachineAction::StopContainer => Some(Self::Stop),
-                MachineAction::RemoveContainer => Some(Self::Remove),
-                MachineAction::PullImage => Some(Self::Pull),
-                MachineAction::InspectContainer
-                | MachineAction::UpdateContainerLimits
-                | MachineAction::UpdateContainerPlacement
-                | MachineAction::ListContainers
-                | MachineAction::ReadRoutes => from_phase(),
-            },
+            ExecutionError::Machine { action, error } => {
+                stalled_at(error).or_else(|| match action {
+                    MachineAction::PrepareVolumes | MachineAction::RemoveVolume => {
+                        Some(Self::Volume)
+                    }
+                    MachineAction::CreateContainer => Some(Self::Create),
+                    MachineAction::StartContainer => Some(Self::Start),
+                    MachineAction::StopContainer => Some(Self::Stop),
+                    MachineAction::RemoveContainer => Some(Self::Remove),
+                    MachineAction::PullImage => Some(Self::Pull),
+                    MachineAction::InspectContainer
+                    | MachineAction::UpdateContainerLimits
+                    | MachineAction::UpdateContainerPlacement
+                    | MachineAction::ListContainers
+                    | MachineAction::ReadRoutes => from_phase(),
+                })
+            }
             ExecutionError::Health { .. } | ExecutionError::DependencyHealth { .. } => {
                 Some(Self::Health)
             }
@@ -191,6 +195,22 @@ impl FailedAt {
             ExecutionError::NewerServing { .. } => None,
             ExecutionError::Cancelled => from_phase(),
         }
+    }
+}
+
+fn stalled_at(error: &RpcError) -> Option<FailedAt> {
+    match error.stalled_in()? {
+        ServerStep::Pulling => Some(FailedAt::Pull),
+        ServerStep::Creating => Some(FailedAt::Create),
+        ServerStep::Starting => Some(FailedAt::Start),
+        ServerStep::Settling => Some(FailedAt::Health),
+        ServerStep::Stopping => Some(FailedAt::Stop),
+        ServerStep::Removing => Some(FailedAt::Remove),
+        ServerStep::PreparingVolumes => Some(FailedAt::Volume),
+        ServerStep::Admitting
+        | ServerStep::Queued
+        | ServerStep::Rotating
+        | ServerStep::Unrecognized => None,
     }
 }
 

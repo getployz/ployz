@@ -100,6 +100,31 @@ async fn a_hung_dockerd_or_a_dead_disk_is_no_progress() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_disk_is_progress_however_long_its_write_takes() {
+    let slow: Probe = Arc::new(|| {
+        let sync = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Some(Duration::from_secs(5))
+        };
+        answers(async { true }, sync).boxed()
+    });
+    let work = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), slow, true, work).into_inner();
+    let span = WINDOW * 6;
+    let frames = frames_during(&mut stream, span).await;
+    assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_that_never_returns_is_no_progress() {
+    let wedged: Probe =
+        Arc::new(|| answers(async { true }, std::future::pending::<Option<Duration>>()).boxed());
+    let work = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let mut stream = serve(Pulse::default(), wedged, true, work).into_inner();
+    assert!(frames_during(&mut stream, WINDOW * 3).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_step_outside_docker_and_the_disk_never_moves_on_a_timer() {
     let work = std::future::pending::<()>().map(|()| never_answers());
     let mut stream = serve(Pulse::default(), probe(true, true), true, work).into_inner();
@@ -280,6 +305,43 @@ async fn a_dropped_wait_or_busy_step_does_not_pulse_the_machine() {
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(!pulses.has_changed().unwrap());
     assert!(line.0.lock().unwrap().1.is_empty());
+}
+
+#[tokio::test]
+async fn a_write_that_finished_with_nobody_waiting_is_not_handed_to_the_next() {
+    let liveness = Liveness::default();
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let first = {
+        let writes = Arc::clone(&writes);
+        liveness.write(move || {
+            held.recv().unwrap();
+            writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(Duration::ZERO)
+        })
+    };
+    assert!(first.now_or_never().is_none());
+    release.send(()).unwrap();
+    let finished = || {
+        liveness
+            .writing
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|write| write.task.is_finished())
+    };
+    while !finished() {
+        tokio::task::yield_now().await;
+    }
+    let second = {
+        let writes = Arc::clone(&writes);
+        liveness.write(move || {
+            writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        })
+    };
+    assert!(second.await.is_none());
+    assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
 #[tokio::test(start_paused = true)]

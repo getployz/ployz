@@ -1016,6 +1016,7 @@ struct Pull<'a> {
     owner: usize,
     spec: &'a ResolvedServiceSpec,
     tasks: BTreeSet<usize>,
+    consumers: Vec<usize>,
 }
 
 impl Pull<'_> {
@@ -1026,17 +1027,9 @@ impl Pull<'_> {
         auth: &BTreeMap<ServiceName, SealedLogin>,
         holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
-        let rows: Vec<usize> = if self.spec.container.pull_policy == PullPolicy::Never {
-            Vec::new()
-        } else {
-            self.tasks.iter().copied().collect()
-        };
-        for index in &rows {
-            progress.set_running(*index, OperationPhase::PullingImage);
-        }
         let pulled = progress
             .showing(
-                rows.clone(),
+                self.consumers.clone(),
                 client.ensure_image(
                     &self.machine,
                     self.spec,
@@ -1044,12 +1037,11 @@ impl Pull<'_> {
                     holders,
                 ),
             )
-            .await
-            .map_err(|error| machine_error(MachineAction::PullImage, error))?;
-        for index in &rows {
-            progress.set_pending_from(*index, &OperationPhase::PullingImage);
+            .await;
+        for index in &self.consumers {
+            progress.set_pending_after_pull(*index);
         }
-        Ok(pulled)
+        pulled.map_err(|error| machine_error(MachineAction::PullImage, error))
     }
 }
 
@@ -1071,8 +1063,10 @@ fn pulls<'a>(operations: &'a [DeployOperation], groups: &[ServiceGroup]) -> Vec<
                 owner: index,
                 spec,
                 tasks: BTreeSet::new(),
+                consumers: Vec::new(),
             });
         pull.tasks.insert(index);
+        pull.consumers.push(index);
         if strength(spec.container.pull_policy) > strength(pull.spec.container.pull_policy) {
             pull.owner = index;
             pull.spec = spec;

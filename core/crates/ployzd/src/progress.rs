@@ -3,10 +3,7 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -24,7 +21,6 @@ use tonic::{Response, Status};
 
 const FRAME_EVERY: Duration = Duration::from_secs(1);
 const PROBE_AFTER: Duration = Duration::from_secs(2);
-pub(crate) const PROBE_WITHIN: Duration = Duration::from_secs(4);
 
 tokio::task_local! {
     static WORK: Option<Work>;
@@ -289,7 +285,12 @@ pub(crate) enum Probed {
 #[derive(Default)]
 pub(crate) struct Liveness {
     running: Mutex<Option<WeakShared<BoxFuture<'static, Probed>>>>,
-    syncing: Arc<AtomicBool>,
+    writing: Arc<Mutex<Option<Write>>>,
+}
+
+struct Write {
+    task: tokio::task::AbortHandle,
+    written: Shared<BoxFuture<'static, Option<Duration>>>,
 }
 
 impl Liveness {
@@ -315,19 +316,32 @@ impl Liveness {
         &self,
         path: PathBuf,
     ) -> impl Future<Output = Option<Duration>> + use<> {
-        let syncing = Arc::clone(&self.syncing);
+        self.write(move || crate::host_facts::time_one_sync(&path).ok())
+    }
+
+    fn write<W>(&self, write: W) -> impl Future<Output = Option<Duration>> + use<W>
+    where
+        W: FnOnce() -> Option<Duration> + Send + 'static,
+    {
+        let writing = Arc::clone(&self.writing);
         async move {
-            if syncing.swap(true, Ordering::SeqCst) {
-                return None;
-            }
-            tokio::task::spawn_blocking(move || {
-                let written = crate::host_facts::time_one_sync(&path).ok();
-                syncing.store(false, Ordering::SeqCst);
-                written
-            })
-            .await
-            .ok()
-            .flatten()
+            let write = {
+                let mut writing = writing.lock().expect("the synced write is never poisoned");
+                match writing.as_ref() {
+                    Some(write) if !write.task.is_finished() => write.written.clone(),
+                    _ => {
+                        let task = tokio::task::spawn_blocking(write);
+                        let started = task.abort_handle();
+                        let written = task.map(|written| written.ok().flatten()).boxed().shared();
+                        *writing = Some(Write {
+                            task: started,
+                            written: written.clone(),
+                        });
+                        written
+                    }
+                }
+            };
+            write.await
         }
     }
 }
@@ -339,16 +353,12 @@ pub(crate) async fn answers(
     let micros = |took: Duration| u32::try_from(took.as_micros()).unwrap_or(u32::MAX);
     let started = Instant::now();
     let pinged = async { ping.await.then(|| started.elapsed()) };
-    tokio::time::timeout(PROBE_WITHIN, async {
-        match tokio::join!(pinged, sync) {
-            (Some(ping), Some(write)) => Probed::Answered {
-                slow_disk: ployz_core::DiskSyncReading::slow(micros(write), micros(ping)),
-            },
-            _ => Probed::Silent,
-        }
-    })
-    .await
-    .unwrap_or(Probed::Silent)
+    match tokio::join!(pinged, sync) {
+        (Some(ping), Some(write)) => Probed::Answered {
+            slow_disk: ployz_core::DiskSyncReading::slow(micros(write), micros(ping)),
+        },
+        _ => Probed::Silent,
+    }
 }
 
 pub struct ProgressStream {

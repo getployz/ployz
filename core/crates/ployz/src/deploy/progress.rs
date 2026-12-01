@@ -246,9 +246,16 @@ impl Progress {
         }
     }
 
-    pub(super) fn set_pending_from(&self, index: usize, phase: &OperationPhase) {
+    pub(super) fn set_pending_after_pull(&self, index: usize) {
         let changed = match self.rows().get_mut(index) {
-            Some(row) if matches!(&row.status, OperationStatus::Running { phase: now, .. } if now == phase) =>
+            Some(row)
+                if matches!(
+                    row.status,
+                    OperationStatus::Running {
+                        phase: OperationPhase::Starting | OperationPhase::PullingImage,
+                        ..
+                    }
+                ) =>
             {
                 row.status = OperationStatus::Pending;
                 true
@@ -261,11 +268,26 @@ impl Progress {
     }
 
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
+        let pulling = matches!(reported.phase, ployz_core::ServerPhase::Pulling { .. });
         let changed = match self.rows().get_mut(index) {
+            Some(OperationRow { status, .. }) if *status == OperationStatus::Pending => {
+                *status = OperationStatus::Running {
+                    phase: if pulling {
+                        OperationPhase::PullingImage
+                    } else {
+                        OperationPhase::Starting
+                    },
+                    work: Some(reported),
+                };
+                true
+            }
             Some(OperationRow {
-                status: OperationStatus::Running { work, .. },
+                status: OperationStatus::Running { phase, work },
                 ..
             }) if work.as_ref() != Some(&reported) => {
+                if pulling && *phase == OperationPhase::Starting {
+                    *phase = OperationPhase::PullingImage;
+                }
                 *work = Some(reported);
                 true
             }

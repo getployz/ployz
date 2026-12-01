@@ -592,6 +592,160 @@ async fn a_private_image_is_pulled_with_its_services_credentials_only() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_from_its_first_frame() {
+    use ployz_core::{OpaquePayload, ProgressFrame, ServerPhase, ServerWork};
+    use std::sync::Arc;
+    use tonic::{Request, Response};
+
+    let release = Arc::new(tokio::sync::Notify::new());
+    let next_after = Arc::clone(&release);
+    let (client, server) =
+        crate::connect::test_support::rpc_stream_client(move |_: Request<OpaquePayload>| {
+            let next_after = Arc::clone(&next_after);
+            async move {
+                let (sender, receiver) = tokio::sync::mpsc::channel(4);
+                let work = |phase, slow_disk| {
+                    ProgressFrame::Progress(ServerWork {
+                        phase,
+                        busy_ms: None,
+                        slow_disk,
+                    })
+                    .encode()
+                    .unwrap()
+                };
+                let frames = [
+                    work(ServerPhase::Queued { ahead: None }, false),
+                    work(
+                        ServerPhase::Pulling {
+                            layers_done: 0,
+                            layers: 2,
+                        },
+                        true,
+                    ),
+                    ployz_core::RpcResponse::from(ployz_core::ImagePulled::default())
+                        .encode()
+                        .unwrap(),
+                ];
+                tokio::spawn(async move {
+                    for (at, frame) in frames.into_iter().enumerate() {
+                        if at > 0 {
+                            next_after.notified().await;
+                        }
+                        let _ = sender.send(Ok(frame)).await;
+                    }
+                });
+                Ok::<_, tonic::Status>(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+                    receiver,
+                )))
+            }
+        })
+        .await;
+    let mut web = spec(None, None, None);
+    web.container.pull_policy = ployz_core::PullPolicy::Always;
+    let plan = vec![
+        run(&machine('1'), web.clone(), false),
+        DeployOperation::StopContainer {
+            machine_id: machine('2'),
+            container_id: container('a'),
+            purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
+        },
+    ];
+    let groups = vec![crate::deploy::schedule::ServiceGroup {
+        role: GroupRole::Service {
+            service: web.name.clone(),
+            dependencies: Vec::new(),
+            drained: Vec::new(),
+            publish: true,
+        },
+        steps: vec![Stage::Serial(1), Stage::Serial(0)],
+    }];
+    let rows = plan
+        .iter()
+        .enumerate()
+        .map(|(index, operation)| OperationRow {
+            index: u32::try_from(index).unwrap(),
+            machine_id: operation.machine_id(),
+            machine_name: None,
+            operation: operation.clone(),
+            display_name: None,
+            service_name: None,
+            status: OperationStatus::Pending,
+        })
+        .collect();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let progress = super::Progress::new(rows, Some(tx));
+    let pulls = super::pulls(&plan, &groups);
+    let [pull] = pulls.as_slice() else {
+        panic!("one pull: {}", pulls.len());
+    };
+    let (mut run_rows, mut stop_rows) = (Vec::new(), Vec::new());
+    let mut record = |event| {
+        if let DeployEvent::Progress { rows, .. } = event
+            && let [run, stop] = rows.as_slice()
+        {
+            run_rows.push(run.status.clone());
+            stop_rows.push(stop.status.clone());
+            if let OperationStatus::Running { phase, .. } = &run.status {
+                return Some(phase.clone());
+            }
+        }
+        None
+    };
+    let watching = async {
+        let mut shown = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let Some(phase) = record(event)
+                && shown.last() != Some(&phase)
+            {
+                shown.push(phase.clone());
+                release.notify_one();
+                if phase == OperationPhase::PullingImage {
+                    return;
+                }
+            }
+        }
+    };
+    let (logins, holders) = (
+        std::collections::BTreeMap::new(),
+        crate::image::ImageHolders::default(),
+    );
+    let pulling = pull.run(&client, &progress, &logins, &holders);
+    let (pulled, ()) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(pulling, watching)
+    })
+    .await
+    .expect("the pull showed on its row");
+    pulled.unwrap();
+    server.abort();
+    while let Ok(event) = rx.try_recv() {
+        record(event);
+    }
+    run_rows.dedup();
+    let [
+        OperationStatus::Running {
+            phase: OperationPhase::Starting,
+            work: Some(queued),
+        },
+        OperationStatus::Running {
+            phase: OperationPhase::PullingImage,
+            work: Some(pulling),
+        },
+        OperationStatus::Pending,
+    ] = run_rows.as_slice()
+    else {
+        panic!("{run_rows:?}");
+    };
+    assert_eq!(queued.phase, ServerPhase::Queued { ahead: None });
+    assert!(pulling.slow_disk, "{pulling:?}");
+    assert!(
+        stop_rows
+            .iter()
+            .all(|status| *status == OperationStatus::Pending),
+        "{stop_rows:?}"
+    );
+}
+
 /// What the Machine is asked to want for a Container a plan removes, asking `anonymous_volumes`.
 async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<ContainerWant> {
     use ployz_core::{EnsureContainerRequest, EnsuredContainer, OpaquePayload, RpcRequestBody};

@@ -216,23 +216,20 @@ impl Mark for Stalled {
     const CREATES_OBJECT: bool = true;
 
     fn insert(&self, fields: &mut Map<String, Value>) {
-        let value = self
-            .0
-            .and_then(|step| serde_json::to_value(step).ok())
-            .unwrap_or(Value::Bool(true));
-        fields.insert("stalled".into(), value);
+        fields.insert("stalled".into(), Value::Bool(true));
+        if let Some(step) = self.0.and_then(|step| serde_json::to_value(step).ok()) {
+            fields.insert("stalled_in".into(), step);
+        }
     }
 
     fn read(details: &Value) -> Option<Self> {
-        match details.get("stalled")? {
-            Value::Bool(true) => Some(Self(None)),
-            step @ Value::String(_) => Some(Self(ServerStep::deserialize(step).ok())),
-            Value::Null
-            | Value::Bool(false)
-            | Value::Number(_)
-            | Value::Array(_)
-            | Value::Object(_) => None,
-        }
+        (details.get("stalled").and_then(Value::as_bool) == Some(true)).then(|| {
+            Self(
+                details
+                    .get("stalled_in")
+                    .and_then(|step| ServerStep::deserialize(step).ok()),
+            )
+        })
     }
 }
 
@@ -442,5 +439,13 @@ mod tests {
                 .evidence::<Keyed>(),
             None
         );
+    }
+
+    #[test]
+    fn a_stall_in_a_known_step_still_reads_as_stalled_to_an_older_reader() {
+        let error = RpcError::conflict("m").stalled_call(Some(ServerStep::Creating));
+        assert_eq!(error.details.get("stalled"), Some(&json!(true)));
+        assert!(error.stalled());
+        assert_eq!(error.stalled_in(), Some(ServerStep::Creating));
     }
 }
