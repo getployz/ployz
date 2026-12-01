@@ -713,7 +713,7 @@ fn flatten(services: &[ServiceObservation]) -> Vec<ContainerObservation> {
 }
 
 impl CatchUpClient for FakeCatchUpClient {
-    async fn live_services(&mut self) -> Result<Observed, Failure> {
+    async fn live_services(&mut self, _joiner: &MachineId) -> Result<Observed, Failure> {
         self.listings += 1;
         let (failures, omissions) = if self.answer_on_relist && self.listings > 1 {
             (Vec::new(), Vec::new())

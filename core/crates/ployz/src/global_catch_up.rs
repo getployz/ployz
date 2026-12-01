@@ -12,9 +12,9 @@
 
 use ployz_core::error_chain;
 use ployz_core::{
-    Ciphertext, EnvironmentValues, IngressDoors, IngressDoorsSet, LiveServices, Machine, MachineId,
-    PartialResult, PrivateAccessSet, QualifiedService, RpcError, ServiceId, ServiceObservation,
-    SetIngressDoorsRequest, SetPrivateAccessRequest,
+    Ciphertext, ContainerObservation, EnvironmentValues, IngressDoors, IngressDoorsSet,
+    LiveServices, Machine, MachineId, PartialResult, PrivateAccessSet, QualifiedService, RpcError,
+    ServiceId, ServiceObservation, SetIngressDoorsRequest, SetPrivateAccessRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -59,7 +59,8 @@ pub(crate) struct Observed {
 }
 
 pub(crate) trait CatchUpClient {
-    async fn live_services(&mut self) -> Result<Observed, Failure>;
+    /// What the Servers run, as soon as the answers hold `joiner`'s plan.
+    async fn live_services(&mut self, joiner: &MachineId) -> Result<Observed, Failure>;
     /// Set `machine_id`'s Doors to the Cluster's for the Ingress Proxy `proxy_service`,
     /// or remove its Ingress Proxy when it doesn't hold the ingress role, answering `None`.
     async fn run_doors(
@@ -78,12 +79,22 @@ pub(crate) trait CatchUpClient {
 }
 
 impl CatchUpClient for Client {
-    async fn live_services(&mut self) -> Result<Observed, Failure> {
+    async fn live_services(&mut self, joiner: &MachineId) -> Result<Observed, Failure> {
         let list = self.machine_list().await.map_err(Failure::from)?;
         let declared = list.enrollment.and_then(|snapshot| snapshot.doors);
         let machines = list.machines;
+        let servers: Vec<Machine> = machines
+            .iter()
+            .filter(|observed| !observed.unarrived())
+            .map(|observed| observed.machine.clone())
+            .collect();
         let services = self
-            .live_services_from(&machines, EnvironmentValues::Included)
+            .live_services_until(
+                &machines,
+                EnvironmentValues::Included,
+                crate::connect::target_read_timeout(),
+                |live| planned(&live.containers, &servers, joiner),
+            )
             .await
             .map_err(Failure::from)?;
         Ok(Observed {
@@ -91,11 +102,7 @@ impl CatchUpClient for Client {
                 services,
                 names: ServerNames::of(&machines),
             },
-            servers: machines
-                .iter()
-                .filter(|observed| !observed.unarrived())
-                .map(|observed| observed.machine.clone())
-                .collect(),
+            servers,
             declared,
             dead_links: crate::deploy::dead_links(&machines, self.entry_machine()),
         })
@@ -210,22 +217,18 @@ fn sources(
 /// What the answers lack for the joiner's plan, if anything: its own answer, another
 /// Server's, and an ingress Server's when another Server takes ingress. Any ingress Server
 /// shows the Ingress Proxy and any Server the router, so the silent rest hide nothing.
-fn missing(observed: &Observed, joiner: &MachineId) -> Option<&'static str> {
+fn missing(
+    containers: &PartialResult<Vec<ContainerObservation>, RpcError>,
+    servers: &[Machine],
+    joiner: &MachineId,
+) -> Option<&'static str> {
     let answered = |id: &MachineId| {
-        observed
-            .live
-            .services
-            .containers
+        containers
             .successes
             .iter()
             .any(|success| success.machine_id == *id)
     };
-    let others = || {
-        observed
-            .servers
-            .iter()
-            .filter(|server| server.id != *joiner)
-    };
+    let others = || servers.iter().filter(|server| server.id != *joiner);
     if !answered(joiner) {
         return Some("the new Server didn't answer");
     }
@@ -238,6 +241,39 @@ fn missing(observed: &Observed, joiner: &MachineId) -> Option<&'static str> {
         return Some("no other Server that takes web traffic answered");
     }
     None
+}
+
+/// Whether the answers so far hold the plan, so the Servers yet to answer can't change
+/// it: [`missing`] lacks nothing, and another Server that answered shows a Global. A
+/// Server still joining answers before it runs any, so only a Global vouches for it: an
+/// ingress Server's Ingress Proxy when another Server takes ingress, else a router.
+fn planned(
+    containers: &PartialResult<Vec<ContainerObservation>, RpcError>,
+    servers: &[Machine],
+    joiner: &MachineId,
+) -> bool {
+    if missing(containers, servers, joiner).is_some() {
+        return false;
+    }
+    let others: Vec<&Machine> = servers
+        .iter()
+        .filter(|server| server.id != *joiner)
+        .collect();
+    let ingress = others.iter().any(|server| server.accepts_ingress);
+    let global = if ingress {
+        QualifiedService::system_ingress()
+    } else {
+        QualifiedService::system_tailscale()
+    };
+    others.is_empty()
+        || containers.successes.iter().any(|success| {
+            others.iter().any(|server| {
+                server.id == success.machine_id && (server.accepts_ingress || !ingress)
+            }) && success
+                .value
+                .iter()
+                .any(|container| container.identity() == global)
+        })
 }
 
 /// What fixes a partial listing. An answer this ployz can't read comes from a newer
@@ -298,11 +334,15 @@ async fn observe_enough<C: CatchUpClient>(
         let observed = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(cancelled()),
-            live = client.live_services() => {
+            live = client.live_services(this_machine) => {
                 live.map_err(|error| CatchUpError::new(error, Vec::new()))?
             }
         };
-        let Some(missing) = missing(&observed, this_machine) else {
+        let Some(missing) = missing(
+            &observed.live.services.containers,
+            &observed.servers,
+            this_machine,
+        ) else {
             return Ok((observed.live.services, observed.declared));
         };
         if attempt == OBSERVATION_ATTEMPTS {
