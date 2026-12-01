@@ -24,7 +24,6 @@ import { ENVIRONMENT_RESOURCE_ROUTE_TO } from "#/lib/environment-routes";
  */
 export function StoreReplicasRows({ options, servers, value, deployed, home, capped, oneRegion, sharing, changed, onChange }: {
   options: readonly RegionOption[];
-  /** The Servers there are with their labels, which each row's where matches. */
   servers: readonly Server[];
   /** The `replicas` value as the next Deploy has it. */
   value: JsonValue;
@@ -120,12 +119,10 @@ export function StoreReplicasRows({ options, servers, value, deployed, home, cap
 
 type Server = { readonly name: string; readonly region: string | null; readonly labels: Readonly<Record<string, string>> };
 
-/** One place a row can run: a region's Servers outside any pool, or one pool in it. */
 type Where = { readonly region: string; readonly pool?: string };
 
 const FILTER = "filter";
 
-/** Where a row runs, grouped by region: `Falkenstein`, `Falkenstein · boat`, each with the Servers it matches. */
 function WhereSelect({ label, wheres, row, taken, nameOf, matching, changed, disabled, onChange, onFilter }: {
   label: string;
   wheres: readonly Where[];
@@ -136,7 +133,6 @@ function WhereSelect({ label, wheres, row, taken, nameOf, matching, changed, dis
   changed: boolean;
   disabled: boolean;
   onChange: (where: Where) => void;
-  /** Null when no Server has a label to filter by. */
   onFilter: (() => void) | null;
 }) {
   const keyOf = (where: Where) => whereText(where);
@@ -182,13 +178,11 @@ function WhereSelect({ label, wheres, row, taken, nameOf, matching, changed, dis
   );
 }
 
-/** A row's labels as one line: `disk=nvme` for a label a Server must have, `!spot` for one it must not. */
 const filterText = (row: ReplicaRow) =>
   [...Object.entries(row.labels ?? {}).map(([key, value]) => `${key}=${value}`), ...(row.without ?? []).map((key) => `!${key}`)].join(" ");
 
 const LABEL_KEY = /^[A-Za-z0-9_.-]+$/;
 
-/** The labels a line says, or null when a word is neither `key=value` nor `!key`. */
 function parseFilter(text: string): { labels: Record<string, string>; without: string[] } | null {
   const labels: Record<string, string> = {};
   const without: string[] = [];

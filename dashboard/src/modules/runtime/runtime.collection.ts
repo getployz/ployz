@@ -99,9 +99,7 @@ export const runtimeMachineRowSchema = Schema.Struct({
   /** Explicit build concurrency; null means automatic. */
   buildConcurrency: Schema.NullOr(Schema.Number),
   region: Schema.NullOr(Schema.String),
-  /** The Server's labels, its region and pool among them, as placement matches replica rows against them. */
   labels: Schema.Record(Schema.String, Schema.String),
-  /** Memory the Server reports free, in bytes; null when it reports none, as from an older daemon. */
   memoryAvailableBytes: Schema.NullOr(Schema.Number),
   /** The build concurrency the Server enforces: the explicit value or the automatic one. */
   effectiveBuildConcurrency: Schema.Number,

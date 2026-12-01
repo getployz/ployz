@@ -29,7 +29,6 @@ const project = (ops: RowOp[]): RuntimeRow[] => {
 
 const BOATS = ["b0a70000000000000000000000000001", "b0a70000000000000000000000000002", "b0a70000000000000000000000000003"];
 
-/** The rows `FAKE_SERVERS=kin` shows: the kin/postsell Cluster in eu, with three Servers in a `boat` pool. */
 export const verifyKinRuntimeRows = (): RuntimeRow[] => {
   const live = [requirements.liveLogs.capability];
   const ops: RowOp[] = [

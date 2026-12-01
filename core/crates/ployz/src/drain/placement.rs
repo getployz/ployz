@@ -34,7 +34,7 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
-    destinations, health_error, is_active_runtime, move_container, place_one, region_waits,
+    destinations, health_error, is_active_runtime, move_container, place_one, share_waits,
 };
 
 /// A Server as a move names it.
@@ -542,7 +542,7 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    let moved = kept_in_region(spec, machine(snapshot, &placed.machine_id));
+    let moved = kept_in_share(spec, machine(snapshot, &placed.machine_id));
     // Whether the copy carries a Free receipt is the Config Store's to say, which this
     // plan doesn't read; the move asks before it picks a Server.
     destination(spec, &moved, &service.namespace, snapshot, false).err()
@@ -661,7 +661,7 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     }
     stranded.iter().any(|container| {
         destinations(
-            &kept_in_region(
+            &kept_in_share(
                 &container.resolved_spec,
                 machine(snapshot, &container.machine_id),
             ),
@@ -673,9 +673,7 @@ pub(crate) fn needs_version(snapshot: &DeploySnapshot, service: &QualifiedServic
     })
 }
 
-/// The spec a move of a copy on `source` places: held to the region or row the copy
-/// counts toward, so it lands on a Server that same share takes.
-fn kept_in_region(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
+fn kept_in_share(spec: &ResolvedServiceSpec, source: &Machine) -> RequestedServiceSpec {
     let requested = spec.to_requested();
     requested.held_on(source).unwrap_or(requested)
 }
@@ -700,7 +698,7 @@ fn newest<'a>(
 }
 
 /// Whether the last Deploy left `copy` as it was: it runs an older Serving Shape in a region
-/// of the Service's counts, or a row of it, where no Server can run the Service now. No Deploy replaces it
+/// of the Service's counts where no Server can run the Service now. No Deploy replaces it
 /// and no move has a destination until one can, so it holds nothing else.
 fn left_behind(
     snapshot: &DeploySnapshot,
@@ -714,7 +712,7 @@ fn left_behind(
     newest
         .to_requested()
         .held_on(machine(snapshot, &copy.machine_id))
-        .is_some_and(|held| region_waits(&held, &service.namespace, snapshot))
+        .is_some_and(|held| share_waits(&held, &service.namespace, snapshot))
 }
 
 /// The first Server whose Containers the snapshot could not list, if any.
@@ -1012,7 +1010,7 @@ async fn move_one(
     let free = client.carries_free(&container.namespace, spec).await;
     let dest = destination(
         spec,
-        &kept_in_region(spec, source),
+        &kept_in_share(spec, source),
         &container.namespace,
         snapshot,
         free,

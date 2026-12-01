@@ -335,8 +335,6 @@ pub(super) fn with_label(
     machine
 }
 
-/// `spec` with its replicas set by the authored `rows`, lowered as a Deploy lowers them in
-/// an Environment in `region`.
 pub(super) fn by_rows(
     mut spec: RequestedServiceSpec,
     rows: serde_json::Value,

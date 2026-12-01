@@ -27,7 +27,6 @@ export const ServerPolicyChangeSchema = Schema.Struct({
   acceptsIngress: Schema.optionalKey(Schema.Literal(false)),
   /** Null clears the Server's region. */
   region: Schema.optionalKey(Schema.NullOr(RegionSchema)),
-  /** Null takes the Server out of its pool. */
   pool: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
 });
 

@@ -685,8 +685,6 @@ impl RequestedServiceSpec {
             .then(|| self.held_to(&region))
     }
 
-    /// This Service on the Servers of `row` alone, to find the Servers that take one
-    /// row's replicas.
     #[must_use]
     pub fn held_to_row(&self, row: &crate::ReplicaRowSpec) -> Self {
         let mut held = self.clone();

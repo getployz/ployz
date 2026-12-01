@@ -36,7 +36,7 @@ pub use planning::{
     DeployPlan, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan, plan_deploy,
     plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
 };
-pub(crate) use planning::{destinations, place_one, region_waits};
+pub(crate) use planning::{destinations, place_one, share_waits};
 pub use ployz_core::{
     DeployEvent, DeployIntent, DeployOperation, DeployOutcome, DeployPreview, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, HookFailure, MachineAction, ObservationKind,
@@ -878,19 +878,13 @@ pub enum ServerAway {
     Unreached,
 }
 
-/// A region none of whose Servers can run a Service now, or a row of its replicas none
-/// of whose Servers can.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegionAway {
     pub region: Region,
-    /// The row that waits, when the Service sets its replicas by rows.
     pub row: Option<RowAway>,
-    /// The Servers in the region, or of the row, each with why it can't run the
-    /// Service. Empty when there is none.
     pub servers: Vec<(MachineName, ServerAway)>,
 }
 
-/// A row of a Service's replicas that waits, with how many of its replicas don't run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RowAway {
     pub row: ployz_core::ReplicaRowSpec,
@@ -991,8 +985,6 @@ fn region_unmatched(regions: &[RegionAway]) -> String {
     clauses.join("; ")
 }
 
-/// Each Server of `region`, or of a row, a refusal names, with why it can't run the
-/// Service. The Servers it doesn't name are covered by one closing clause.
 fn servers_away(region: &str, servers: &[(MachineName, ServerAway)]) -> String {
     let mut clauses = servers
         .iter()
@@ -1148,13 +1140,10 @@ pub enum PlanError {
         /// The replicas the Service asks for, to run beside the Volume with.
         replicas: Option<std::num::NonZeroU32>,
     },
-    /// The Service sets its replicas by rows, and its Volume is on a Server none of them
-    /// match.
     #[error(
         "its Volume {volume} is on {machine}, which none of its rows of replicas match. Move it with ployz volume move {volume} --to <a server a row matches>, or add a row that matches {machine}"
     )]
     VolumeOutsideRows {
-        /// The Volume, as its owner named it.
         volume: String,
         machine: MachineName,
     },

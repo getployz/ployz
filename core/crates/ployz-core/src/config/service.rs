@@ -108,8 +108,7 @@ pub const fn default_replicas() -> Replicas {
 
 /// How many replicas a Service runs. A count runs in the Environment's region, or on
 /// any Server when it has none. Counts by region run in those regions instead, and rows
-/// each on the Servers they match. A count is written as a bare number, so documents from
-/// before regions hash the same.
+/// each on the Servers they match.
 ///
 /// Read by the JSON type of the value, so each form refuses in its own words, a row's
 /// prefixed with its index.
@@ -210,12 +209,8 @@ impl Replicas {
         }
     }
 
-    /// `count` replicas where one count goes: when the counts are by region, in the
-    /// region with the most, the first by name of several, and with rows, in the row with
-    /// the most, the first written of several, so a PR Environment's one replica runs where
-    /// most of the Service does.
     #[must_use]
-    pub fn only(&self, count: NonZeroU8) -> Self {
+    pub fn in_first_largest_share(&self, count: NonZeroU8) -> Self {
         match self {
             Self::Count(_) => Self::Count(count.get()),
             Self::PerRegion(regions) => Self::PerRegion(RegionReplicas(
@@ -243,7 +238,6 @@ impl Replicas {
     }
 }
 
-/// One row of a Service's replicas: `count` of them on the Servers that match the rest.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReplicaRow {
@@ -269,7 +263,6 @@ pub struct ReplicaRow {
 }
 
 impl ReplicaRow {
-    /// Everything but the count: two rows with the same where are one row.
     fn place(
         &self,
     ) -> (
@@ -303,7 +296,6 @@ fn row_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NonZer
 #[serde(transparent)]
 pub struct ReplicaRows(Vec<ReplicaRow>);
 
-/// Why replicas as rows were refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplicaRowsError {
     #[error("replicas: a list of rows names at least one row, such as [{{\"count\": 2}}]")]
@@ -929,7 +921,7 @@ mod tests {
     fn one_replica_of_counts_by_region_runs_in_the_region_with_the_most() {
         let one = |counts: &str| {
             let counts: Replicas = serde_json::from_str(counts).unwrap();
-            json!(counts.only(NonZeroU8::MIN)).to_string()
+            json!(counts.in_first_largest_share(NonZeroU8::MIN)).to_string()
         };
         assert_eq!(one(r#"{"fsn":1,"syd":3}"#), r#"{"syd":1}"#);
         assert_eq!(one(r#"{"lhr":2,"fsn":2,"syd":1}"#), r#"{"fsn":1}"#);

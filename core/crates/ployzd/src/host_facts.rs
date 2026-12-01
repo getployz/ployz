@@ -78,15 +78,8 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
 }
 
 const MEMORY_AVAILABLE_EVERY: Duration = Duration::from_secs(30);
-/// Readings that move the published one less than this stay unpublished: `MemAvailable`
-/// moves by tens of MiB as the page cache does, and each Machine row change wakes every
-/// Server's Machine view. A quarter of the 1 GiB a deploy compares headroom in.
 const MEMORY_AVAILABLE_DRIFT_BYTES: u64 = 256 << 20;
 
-/// Read this host's `MemAvailable` now and every 30 seconds, and send it on `published`
-/// whenever it is 256 MiB or more from the value last sent; a failed read clears it.
-/// Measured from the published value rather than fixed boundaries, so a reading that
-/// wobbles across one never republishes. Runs until `shutdown`.
 pub(crate) async fn read_memory_available(
     published: tokio::sync::watch::Sender<Option<u64>>,
     shutdown: CancellationToken,

@@ -546,8 +546,6 @@ fn on_machine(
         .filter(move |container| container.as_observation().machine_id == machine_id)
 }
 
-/// What each waiting region, or row with its region, is still short of on its own
-/// Servers.
 pub(super) type Shortfall = BTreeMap<(Region, Option<ReplicaRowSpec>), RegionWait>;
 
 /// A replicated Service's counts by region: the regions that start replicas, and the ones
@@ -559,8 +557,7 @@ pub(super) type Shortfall = BTreeMap<(Region, Option<ReplicaRowSpec>), RegionWai
 /// none of the counted regions, those nearest this Deploy's version first. A replica that
 /// fills no count is removed. So a Server's label alone neither moves nor removes a replica
 /// while a region waits, and a replica kept in a waiting region's place goes once that
-/// region starts its own. A Service that sets its replicas by rows has a share for each
-/// row in place of each region, and the same rule holds row by row.
+/// region starts its own.
 pub(super) struct Spread<'a> {
     requested: &'a RequestedServiceSpec,
     /// Whether this Deploy signs the Service, so a copy admitted unsigned is outdated.
@@ -580,7 +577,6 @@ enum Standing {
 
 pub(super) struct RegionShare {
     pub(super) region: Region,
-    /// The row this share places, when the Service sets its replicas by rows.
     pub(super) row: Option<ReplicaRowSpec>,
     pub(super) spec: RequestedServiceSpec,
     count: usize,
@@ -768,15 +764,11 @@ impl<'a> Spread<'a> {
 }
 
 impl RegionShare {
-    /// Whether `away` names this share: its region, or its row.
     pub(super) fn is(&self, away: &super::RegionAway) -> bool {
         away.region == self.region && away.row.as_ref().map(|away| &away.row) == self.row.as_ref()
     }
 }
 
-/// What each share still takes. A copy on a Server several open rows match counts toward
-/// the one that matches the fewest Servers, the first written of those, so a wide row
-/// doesn't use up the Servers a narrow one needs.
 struct Quota<'a> {
     spread: &'a Spread<'a>,
     left: Vec<usize>,
@@ -790,7 +782,7 @@ impl<'a> Quota<'a> {
         }
     }
 
-    fn share(&self, machine: &MachineId) -> Option<usize> {
+    fn narrowest_open_share(&self, machine: &MachineId) -> Option<usize> {
         self.spread
             .regions
             .iter()
@@ -804,7 +796,7 @@ impl<'a> Quota<'a> {
     }
 
     fn open(&self, machine: &MachineId) -> bool {
-        self.spread.regions.is_empty() || self.share(machine).is_some()
+        self.spread.regions.is_empty() || self.narrowest_open_share(machine).is_some()
     }
 
     fn take(&mut self, machine: &MachineId) -> bool {
@@ -812,7 +804,7 @@ impl<'a> Quota<'a> {
             return false;
         }
         if let Some(left) = self
-            .share(machine)
+            .narrowest_open_share(machine)
             .and_then(|share| self.left.get_mut(share))
         {
             *left -= 1;

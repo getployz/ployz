@@ -505,8 +505,7 @@ fn lower_snapshot(
 
 /// Where a Service with `replicas` runs, as lowering writes it: counts by region set
 /// the per-region counts and no constraint; one count runs in the Environment's
-/// `region`. Rows set each row, a row with no region in `region`, and per region the sum
-/// of its rows, so a reader that knows no rows still runs the right number there.
+/// `region`.
 #[must_use]
 pub fn lower_placement(
     replicas: &super::Replicas,
@@ -603,7 +602,7 @@ fn lower_limits(
     replicas_override: Option<u8>,
 ) -> Result<Limits, ConfigError> {
     let replicas = match replicas_override.map(std::num::NonZeroU8::new) {
-        Some(Some(count)) => config.replicas.only(count),
+        Some(Some(count)) => config.replicas.in_first_largest_share(count),
         Some(None) => super::Replicas::Count(0),
         None => config.replicas.clone(),
     };

@@ -214,7 +214,7 @@ enum Problem {
     /// A Service that updates start-first mounts a Volume without Shared Writes, both
     /// by lineage: its old and new replicas would write it at once.
     StartFirst { service: String, volume: String },
-    /// A Service counts its replicas, or runs its rows, in several regions and mounts a Volume, both by
+    /// A Service counts its replicas in several regions and mounts a Volume, both by
     /// lineage: the Volume is on one Server.
     Regions { service: String, volume: String },
     /// Variables, as (Service lineage, key), that reference each other in a cycle:

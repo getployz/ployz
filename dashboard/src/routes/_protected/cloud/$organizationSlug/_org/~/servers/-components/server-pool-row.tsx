@@ -12,7 +12,6 @@ const GENERAL = "general";
 const NEW_POOL = "new pool";
 const POOL_NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
-/** A Server's pool: with none it takes any Service; in a pool, only those whose replicas name it. */
 export function ServerPoolRow({ machine, machines, organizationSlug, gate }: {
   machine: RuntimeMachineRecord;
   machines: readonly RuntimeMachineRecord[];

@@ -348,7 +348,6 @@ impl std::fmt::Display for Region {
 pub struct Pool(String);
 
 impl Pool {
-    /// The Machine Label a pool is read from.
     pub const LABEL: &'static str = "pool";
 
     /// # Errors
@@ -370,7 +369,6 @@ impl Pool {
         &self.0
     }
 
-    /// The pool `machine` is in, when its Labels name one.
     #[must_use]
     pub fn of(machine: &crate::Machine) -> Option<Self> {
         machine
@@ -403,8 +401,6 @@ impl std::fmt::Display for Pool {
     }
 }
 
-/// One row of a Service's replicas as lowering writes it: `count` copies on the Servers
-/// of `region` that match the rest of the row.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 pub struct ReplicaRowSpec {
     pub region: Region,
@@ -425,8 +421,6 @@ pub struct ReplicaRowSpec {
 }
 
 impl ReplicaRowSpec {
-    /// Whether `machine` is one of this row's Servers: in its region and pool, carrying
-    /// each of its labels and none of the ones it runs without.
     #[must_use]
     pub fn admits(&self, machine: &crate::Machine) -> bool {
         Region::of(machine) == self.region
@@ -443,7 +437,6 @@ impl ReplicaRowSpec {
                 .all(|key| !machine.labels.contains_key(key))
     }
 
-    /// This row with `count`, the same where.
     #[must_use]
     pub fn with_count(&self, count: std::num::NonZeroU32) -> Self {
         Self {
@@ -453,7 +446,6 @@ impl ReplicaRowSpec {
     }
 }
 
-/// Where a row runs, as a Wait names it: `eu · pool boat · disk=nvme · without spot`.
 impl std::fmt::Display for ReplicaRowSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.region)?;

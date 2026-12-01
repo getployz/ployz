@@ -1448,8 +1448,6 @@ fn outside_region(
     })
 }
 
-/// The refusal for a Volume none of whose Servers a row of the Service's replicas
-/// matches: its pool or labels leave the Volume out, and nothing moves it for them.
 fn outside_rows(
     spec: &RequestedServiceSpec,
     snapshot: &DeploySnapshot,

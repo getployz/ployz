@@ -4495,7 +4495,6 @@ fn a_slow_disk_never_refuses_a_deploy_that_fits() {
     assert!(fitted > 0);
 }
 
-/// The Machines `preview` starts `service` on, in plan order.
 fn copies_of(preview: &DeployPreview, service: &str) -> Vec<MachineId> {
     started_on(preview)
         .remove(&ServiceName::parse(service).unwrap())

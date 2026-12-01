@@ -170,18 +170,13 @@ impl RoleGate {
     }
 }
 
-/// Which Servers a spec may run on, beside its storage and role.
 struct Where<'a> {
     placement: &'a Placement,
     regions: &'a BTreeMap<Region, NonZeroU32>,
     rows: &'a [ReplicaRowSpec],
-    /// Whether a pooled Server is left out unless a row names its pool.
     skips_pools: bool,
 }
 
-/// A pooled Server takes only the copies a row naming its pool places there. That holds
-/// for a user's replicated Service alone: a Global Service, Ployz's own Services and
-/// builds run on every Server they did before.
 fn skips_pools(mode: &crate::ServiceMode, namespace: &crate::Namespace) -> bool {
     matches!(mode, crate::ServiceMode::Replicated { .. }) && !namespace.is_system()
 }

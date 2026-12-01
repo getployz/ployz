@@ -1,7 +1,6 @@
 //! Region placement: what a Deploy run by a runner does to a Service's replicas as Servers
-//! change region, join, leave, stop taking new starts and enter or leave the pool `boat`, and
-//! as the Environment's region, a Service's counts (one Replica Row naming the pool among
-//! them) and its version change between Deploys.
+//! change region, join, leave and stop taking new starts, and as the Environment's region,
+//! a Service's counts and its version change between Deploys.
 //!
 //! Each Deploy calls the real planner, `ployz::deploy::preview_deploy`, with the runner's
 //! options (`block_unmountable`), on a `DeploySnapshot` built from the model's world. The
@@ -12,8 +11,7 @@
 //! are checked as written. Three pieces are copies, and drift unless kept in step:
 //!
 //! - lowering a Service's counts and the Environment's region into its spec, as
-//!   `lower_snapshot` in ployz-core config/lowering.rs does (its `placement`, `regions` and
-//!   `rows`);
+//!   `lower_snapshot` in ployz-core config/lowering.rs does (its `placement` and `regions`);
 //! - the Store's rule that a Service with a Volume counts replicas in one region
 //!   (`Problem::Regions` in `problems`, ployz-store rules.rs), by never offering such counts;
 //! - the Store's record of the Deploy: each Service's node outcome (`node_outcomes` in
@@ -113,14 +111,9 @@ pub(crate) struct Server {
     label: Label,
     /// `accepts_services`: whether it takes new starts. What runs there keeps running.
     accepts: bool,
-    /// Whether its `pool` label is `boat`. A pooled Server takes only the copies of a row
-    /// that names its pool.
     pooled: bool,
 }
 
-/// A Service's `replicas`: one count, a count in each region (`Replicas::PerRegion`
-/// in ployz-core config/service.rs), or one row naming the pool `boat` in the
-/// Environment's region (`Replicas::Rows`). A region at zero is not in the counts.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Replicas {
     Count(u8),
@@ -168,7 +161,6 @@ impl Replicas {
         }
     }
 
-    /// Whether its copies run on pooled Servers, and only there.
     const fn pooled(self) -> bool {
         matches!(self, Self::Pooled(_))
     }
@@ -303,7 +295,6 @@ pub(crate) enum Action {
     Counts(u8, Replicas),
     Region(Label),
     Bump(u8),
-    /// Put a Server in the pool `boat`, or take it out.
     Repool(u8),
 }
 
@@ -963,7 +954,6 @@ impl RegionPlacement {
 
 const VOLUME_BYTES: u64 = 1_073_741_824;
 
-/// The one pool the model's Servers and rows name.
 fn pool() -> Pool {
     Pool::parse("boat").expect("a pool")
 }
@@ -1266,8 +1256,6 @@ impl Verdict<'_> {
         self.state.config.regions(service).contains(&label)
     }
 
-    /// Whether `server` is one `service`'s pool rule lets it run on: pooled for a pooled
-    /// row, and in no pool otherwise.
     fn in_pool(&self, service: usize, server: usize) -> bool {
         self.state.server(server).pooled == self.state.config.service(service).replicas.pooled()
     }

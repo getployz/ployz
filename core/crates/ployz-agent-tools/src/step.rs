@@ -221,7 +221,6 @@ pub enum Subject {
     },
 }
 
-/// Set a Server's label to a value, or clear it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case", tag = "action", content = "value")]
 pub enum LabelChange {

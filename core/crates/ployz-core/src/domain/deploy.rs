@@ -899,7 +899,6 @@ pub struct RegionWait {
     pub outdated: u32,
 }
 
-/// The replicas of one row a Deploy left as they were.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RowWait {
     pub row: crate::ReplicaRowSpec,

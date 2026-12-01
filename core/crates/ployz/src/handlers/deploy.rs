@@ -1493,8 +1493,6 @@ struct Planned<'p> {
     /// replicas there waiting.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     waiting: BTreeMap<&'p ServiceName, Vec<&'p Region>>,
-    /// Each row of each Service set by rows, with how many Servers it matches; empty when
-    /// the Servers didn't list themselves.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     matches: BTreeMap<&'p ServiceName, Vec<RowMatch<'p>>>,
     /// Whether it also removes every other Service running in the Environment,
@@ -1502,7 +1500,6 @@ struct Planned<'p> {
     prunes: bool,
 }
 
-/// One row of a Service's replicas, with how many of the listed Servers it matches.
 #[derive(serde::Serialize)]
 struct RowMatch<'p> {
     #[serde(flatten)]
@@ -1510,7 +1507,6 @@ struct RowMatch<'p> {
     servers: usize,
 }
 
-/// Each of `rows` with how many of `machines` it matches.
 fn matched<'p>(rows: &'p [ReplicaRowSpec], machines: &[ployz_core::Machine]) -> Vec<RowMatch<'p>> {
     rows.iter()
         .map(|row| RowMatch {
@@ -1541,10 +1537,7 @@ fn plan(
         .without("plan")
         .set("expect-version", plan.version.as_str())
         .line();
-    let placed = plan.regions.values().any(Option::is_some)
-        || !plan.replicas.is_empty()
-        || !plan.rows.is_empty();
-    let (ingress, ingress_unchecked, machines) = match ingress_check(matches, placed) {
+    let (ingress, ingress_unchecked, machines) = match ingress_check(matches) {
         Ok((check, machines)) => (Some(check.repairs), check.unchecked, machines),
         Err(Unchecked { cause, silent }) => {
             if let Some(silent) = silent {
@@ -1716,10 +1709,6 @@ fn waits(
     )
 }
 
-/// The plan's line for each of a Service's rows, by how many Servers it matches:
-/// `web → eu · pool boat 3: on 2 Servers`, and when none does,
-/// `web → eu · pool boat 3: won't start (no matching Server)`, or `3 replicas wait` when
-/// another row runs.
 fn row_lines(service: &ServiceName, matched: &[RowMatch<'_>]) -> Vec<String> {
     let none = matched.iter().all(|row| row.servers == 0);
     matched
@@ -1777,11 +1766,8 @@ struct Unchecked {
     silent: Option<super::route::Silent>,
 }
 
-/// What the ingress step would do, read from the Servers; with `listed`, the Servers
-/// too, or `None` when they didn't list themselves.
 fn ingress_check(
     matches: &ArgMatches,
-    listed: bool,
 ) -> Result<
     (
         crate::ingress::IngressCheck,
@@ -1811,15 +1797,12 @@ fn ingress_check(
             let check = crate::ingress::planned_slots(&mut client)
                 .await
                 .map_err(|error| unchecked(crate::ingress::unchecked(&error, server, None)))?;
-            let machines = match listed {
-                true => client.machines().await.ok().map(|machines| {
-                    machines
-                        .into_iter()
-                        .map(|machine| machine.machine)
-                        .collect()
-                }),
-                false => None,
-            };
+            let machines = client.machines().await.ok().map(|machines| {
+                machines
+                    .into_iter()
+                    .map(|machine| machine.machine)
+                    .collect()
+            });
             Ok((check, machines))
         })
 }
@@ -2611,7 +2594,6 @@ mod tests {
         );
     }
 
-    /// A row no Server matches, such as one with a misspelt pool, shows before the deploy.
     #[test]
     fn the_plan_names_each_row_and_the_servers_it_matches() {
         let server = |seed: u8, labels: serde_json::Value| ployz_core::Machine {

@@ -127,9 +127,6 @@ impl<'snapshot> Candidates<'snapshot> {
             .all(|(_, candidacy)| *candidacy == Candidacy::Excluded(Exclusion::PlacementMismatch))
     }
 
-    /// The Machines `of` holds, as of a region or a row, each with why it can't take the
-    /// Service. `None` when one of them can, or is left out by another placement
-    /// constraint.
     pub(super) fn away_in(
         &self,
         of: impl Fn(&ployz_core::Machine) -> bool,

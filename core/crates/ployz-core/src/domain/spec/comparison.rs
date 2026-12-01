@@ -64,7 +64,7 @@ pub fn compare_observed(
     compare_specs(&observation.resolved_spec, requested)
 }
 
-/// The counts by region and the rows are placement too: they say which Machines may hold a
+/// The counts by region are placement too: they say which Machines may hold a
 /// replica. A Global Container's Creation Key is fixed when it is created and
 /// carries its serving shape, placement included, so a Global Service's placement
 /// changes only with new Containers.

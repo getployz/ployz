@@ -2,10 +2,6 @@ import type { JsonValue } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { asRecord } from "#/lib/json";
 
-/**
- * One line of a Service's replicas: how many run where. Where is a region, and optionally a pool, labels a Server must
- * have and labels it must not have, as the Engine's replica row reads them.
- */
 export type ReplicaRow = {
   readonly region: string;
   readonly pool?: string;
@@ -14,10 +10,8 @@ export type ReplicaRow = {
   readonly count: number;
 };
 
-/** Whether `row` says more than a region: a pool or labels, which only the rows form can say. */
 const narrowed = (row: ReplicaRow) => row.pool !== undefined || Object.keys(row.labels ?? {}).length > 0 || (row.without?.length ?? 0) > 0;
 
-/** A row's where as people read it: `eu`, `eu · boat`, `eu · disk=nvme · !spot`. */
 export function whereText(row: Omit<ReplicaRow, "count">): string {
   return [
     row.region,
@@ -27,13 +21,8 @@ export function whereText(row: Omit<ReplicaRow, "count">): string {
   ].join(" · ");
 }
 
-/** The pool label a Server carries; a pooled Server runs only rows that name its pool. */
 export const POOL = "pool";
 
-/**
- * Whether a Server with `labels` in `region` takes `row`'s replicas, as the Engine's placement reads it: same region, the
- * pool the row names or none when it names none, every label of the row (values without case), and none it is without.
- */
 export function admits(row: Omit<ReplicaRow, "count">, server: { readonly region: string; readonly labels: Readonly<Record<string, string>> }): boolean {
   if (server.region.toLowerCase() !== row.region.toLowerCase()) return false;
   if ((server.labels[POOL]?.toLowerCase() ?? undefined) !== row.pool?.toLowerCase()) return false;
@@ -41,7 +30,6 @@ export function admits(row: Omit<ReplicaRow, "count">, server: { readonly region
   return !(row.without ?? []).some((key) => key in server.labels);
 }
 
-/** A row as the Engine's rows form writes it; one with no region runs in the Environment's. */
 const AuthoredRows = Schema.NonEmptyArray(Schema.Struct({
   region: Schema.optionalKey(Schema.String),
   pool: Schema.optionalKey(Schema.String),
@@ -50,7 +38,6 @@ const AuthoredRows = Schema.NonEmptyArray(Schema.Struct({
   count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 }));
 
-/** The rows of a `replicas` list, or null when it isn't one. */
 function listRows(value: JsonValue, home: string): ReplicaRow[] | null {
   const rows = Schema.decodeUnknownOption(AuthoredRows)(value);
   if (Option.isNone(rows)) return null;
@@ -91,7 +78,6 @@ export function replicaRows(value: JsonValue, home: string): ReplicaRow[] {
 const sameRows = (a: readonly ReplicaRow[], b: readonly ReplicaRow[]) =>
   a.length === b.length && a.every((row, at) => b[at] !== undefined && whereText(row) === whereText(b[at]) && row.count === b[at].count);
 
-/** A row as the Engine's rows form writes it, each field only when it says something. */
 const rowValue = (row: ReplicaRow): JsonValue => ({
   region: row.region,
   ...(row.pool !== undefined && { pool: row.pool }),
@@ -134,7 +120,6 @@ export function desiredReplicas(value: JsonValue | undefined): number | null {
   return (listRows(value, "") ?? namedRows(value))?.reduce((sum, row) => sum + row.count, 0) ?? null;
 }
 
-/** The value as Details words it: `fsn 2`, `fsn 2 · syd 1`, or `eu · boat 3, eu 1`. A bare count names the Environment's region. */
 function replicaText(value: JsonValue, home: string): string {
   if (value === null) return "";
   const rows = replicaRows(value, home);

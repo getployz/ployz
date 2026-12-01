@@ -9648,7 +9648,6 @@ fn a_plan_lists_the_counts_of_a_service_that_sets_them_by_region_changed_or_not(
     assert_eq!(counts(), json!({ "web": { "fsn": 2, "syd": 1 } }));
 }
 
-/// A row that names no region runs in the Environment's, so the plan says which.
 #[test]
 fn a_plan_lists_the_rows_of_a_service_that_sets_its_replicas_by_rows() {
     let (store, who) = shop();

@@ -2466,9 +2466,7 @@ pub(crate) fn destinations<'snapshot>(
     }
 }
 
-/// Whether `held`, a Service held to one region or row, waits for a Server: none of
-/// its Servers can run it now, so a Deploy leaves its replicas there as they are.
-pub(crate) fn region_waits(
+pub(crate) fn share_waits(
     held: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,

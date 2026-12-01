@@ -218,7 +218,6 @@ const seed = Effect.gen(function* () {
       where d.id = ${deployment}`);
   }
 
-  // kin: the placement scenario `FAKE_SERVERS=kin` runs beside, deployed as if it had finished, in region eu.
   if (process.env["PLOYZ_VERIFY_RUNTIME"] === "kin" && process.env["VERIFY_REAL_SERVERS"] !== "1") {
     const kin = (environment: string | null) => ({ project: "kin", environment });
     yield* write("project kin", { command: "create_project", id: randomUUID(), name: "kin", default_environment: randomUUID() });

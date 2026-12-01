@@ -887,14 +887,10 @@ impl ServiceSetting {
     }
 
     /// Text that spells a number becomes the number, for numeric Settings, and text
-    /// that spells an object becomes the object, for object Settings. Replicas take a list
-    /// of rows spelled as text too.
+    /// that spells an object becomes the object, for object Settings.
     pub(crate) fn coerce(self, value: Value) -> Value {
         if self == Self::Replicas {
-            return match value.as_str().map(serde_json::from_str::<Value>) {
-                Some(Ok(rows @ Value::Array(_))) => rows,
-                _ => Self::coerce_object(self.coerce_number(value)),
-            };
+            return self.coerce_replicas(value);
         }
         if self == Self::StopSignal {
             return Self::signal_name(value);
@@ -903,6 +899,13 @@ impl ServiceSetting {
             Some("integer" | "number") => self.coerce_number(value),
             Some("object") => Self::coerce_object(value),
             _ => value,
+        }
+    }
+
+    fn coerce_replicas(self, value: Value) -> Value {
+        match value.as_str().map(serde_json::from_str::<Value>) {
+            Some(Ok(rows @ Value::Array(_))) => rows,
+            _ => Self::coerce_object(self.coerce_number(value)),
         }
     }
 
