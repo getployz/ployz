@@ -1,5 +1,3 @@
-//! `ployz service move`: the CLI's face on [`crate::service_move`].
-
 use clap::{ArgMatches, Command};
 use ployz_core::{Hint, MachineTarget, RpcError, ServiceSelector};
 
@@ -27,19 +25,21 @@ pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
         .get_one::<String>("from")
         .map(MachineTarget::parse)
         .transpose()?;
-    // The Config Store keeps what each Device signed; the Server the copy moves to checks
-    // those versions, as a drain hands them on.
-    let kept = store::reachable(root)?.map(|store| store.into_backend().kept_versions());
+    let signed_versions = store::reachable(root)?.map(|store| store.into_backend().kept_versions());
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
         let mut client = route::connect(leaf, context).await?;
+        let Some(signed_versions) = signed_versions else {
+            let refusal = client.check_move(&service, &to, from.as_ref()).await;
+            return Err(refused(leaf, refusal));
+        };
         let cancellation = crate::cancellation::on_ctrl_c();
         let report = client
             .move_copy(
                 &service,
                 &to,
                 from.as_ref(),
-                kept.map(Approvals::kept),
+                Approvals::kept(signed_versions),
                 &cancellation,
             )
             .await

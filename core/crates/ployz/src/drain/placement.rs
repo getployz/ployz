@@ -1126,7 +1126,6 @@ async fn move_one(
     move_onto(client, snapshot, container, &dest, cancellation).await
 }
 
-/// Move `container` to `dest`, start-first, keeping the image ID it runs.
 pub(crate) async fn move_onto(
     client: &Approved,
     snapshot: &DeploySnapshot,

@@ -1,7 +1,3 @@
-//! `ployz service move`: start one copy of a replicated Service on a named Server, switch
-//! traffic to it, then stop the old copy, on a Drain's move path. It records nothing, so
-//! the next Deploy plans as it would have.
-
 use std::fmt;
 
 use ployz_core::{
@@ -21,7 +17,6 @@ use crate::drain::placement::{
     self, ConvergenceClient, MachineRef, MoveFailure, Moving, OldCopyEnd, StayReason,
 };
 
-/// What one move did.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ServiceMoveReport {
     pub service: QualifiedService,
@@ -126,7 +121,6 @@ pub enum MoveRefusal {
     Cancelled,
 }
 
-/// Why a Server takes no new copies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoServices {
     RoleOff,
@@ -192,20 +186,15 @@ impl From<MoveRefusal> for RpcError {
     }
 }
 
-/// The copy a move takes and where it goes, decided before anything changes.
 #[derive(Debug)]
 pub(crate) struct Planned {
     pub(crate) copy: ContainerObservation,
     pub(crate) to: Machine,
-    /// The Service held to the share of its replicas `to` would count for.
-    pub(crate) held: RequestedServiceSpec,
-    /// The copy an earlier move of `copy` already brought In on `to`.
-    pub(crate) promoted: Option<ContainerObservation>,
+    pub(crate) share_on_to: RequestedServiceSpec,
+    pub(crate) already_in_on_to: Option<ContainerObservation>,
     pub(crate) avoids: Option<String>,
 }
 
-/// One copy of `service` from `from`, or its only Server, to `to`: the newest copy In
-/// there.
 pub(crate) fn plan(
     snapshot: &DeploySnapshot,
     service: &ServiceSelector,
@@ -342,7 +331,7 @@ pub(crate) fn plan(
         });
     }
     let requested = newest.to_requested();
-    let held = if requested.rows.is_empty() {
+    let share_on_to = if requested.rows.is_empty() {
         match requested.held_on(&to.machine) {
             Some(held) => held,
             None if requested.regions.is_empty() => requested.clone(),
@@ -370,7 +359,7 @@ pub(crate) fn plan(
             }
         }
     };
-    let promoted = placement::promoted(snapshot, &service, &copy)
+    let already_in_on_to = placement::promoted(snapshot, &service, &copy)
         .filter(|new| new.machine_id == to.machine.id)
         .cloned();
     let avoids = requested
@@ -392,18 +381,15 @@ pub(crate) fn plan(
     Ok(Planned {
         copy,
         to: to.machine,
-        held,
-        promoted,
+        share_on_to,
+        already_in_on_to,
         avoids,
     })
 }
 
 impl Planned {
-    /// Refuse a move `to` can't admit: its host ports, its capacity, a Server that can't
-    /// run the copy's image by ID, or, when the copy carries a Free receipt (`free`), one
-    /// that takes none. A copy an earlier move already brought In needs no room.
     pub(crate) fn fits(&self, snapshot: &DeploySnapshot, free: bool) -> Result<(), MoveRefusal> {
-        if self.promoted.is_some() {
+        if self.already_in_on_to.is_some() {
             return Ok(());
         }
         let mut onto = snapshot.clone();
@@ -412,7 +398,7 @@ impl Planned {
         let service = self.copy.identity();
         placement::destination(
             &self.copy.resolved_spec,
-            &self.held,
+            &self.share_on_to,
             &service.namespace,
             &onto,
             free,
@@ -427,34 +413,39 @@ impl Planned {
 }
 
 impl Client {
-    /// Move one copy of `service` to `to`, handing `to` the signed versions `approvals`
-    /// keeps for it. Without them, it refuses once the move is planned.
-    ///
-    /// Cancelling `cancellation` before the new copy is In removes it again and leaves the
-    /// old copy running.
-    ///
-    /// # Errors
-    ///
-    /// Before anything changed, with the fix in its message, or when the new copy never
-    /// went In.
+    pub(crate) async fn check_move(
+        &mut self,
+        service: &ServiceSelector,
+        to: &MachineTarget,
+        from: Option<&MachineTarget>,
+    ) -> MoveRefusal {
+        let planned = async {
+            let machines = self.machines().await?;
+            let snapshot = self.deploy_snapshot(machines).await?;
+            let planned = plan(&snapshot, service, to, from)?;
+            planned.fits(&snapshot, false)?;
+            Ok::<_, MoveRefusal>(planned)
+        };
+        match planned.await {
+            Ok(planned) => MoveRefusal::SignedOut {
+                service: planned.copy.identity(),
+                to: planned.to.name,
+            },
+            Err(refusal) => refusal,
+        }
+    }
+
     pub(crate) async fn move_copy(
         &mut self,
         service: &ServiceSelector,
         to: &MachineTarget,
         from: Option<&MachineTarget>,
-        approvals: Option<Approvals>,
+        approvals: Approvals,
         cancellation: &CancellationToken,
     ) -> Result<ServiceMoveReport, MoveRefusal> {
         let machines = self.machines().await?;
         let snapshot = self.deploy_snapshot(machines).await?;
         let planned = plan(&snapshot, service, to, from)?;
-        let Some(approvals) = approvals else {
-            planned.fits(&snapshot, false)?;
-            return Err(MoveRefusal::SignedOut {
-                service: planned.copy.identity(),
-                to: planned.to.name,
-            });
-        };
         let mut approved = Approved::new(self.clone(), approvals);
         let free = approved
             .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
@@ -465,7 +456,7 @@ impl Client {
             return Err(MoveRefusal::Cancelled);
         }
         let service = planned.copy.identity();
-        let moved = match &planned.promoted {
+        let moved = match &planned.already_in_on_to {
             Some(new) => {
                 approved
                     .take_over(&snapshot, &planned.copy, new, cancellation)
@@ -500,7 +491,6 @@ impl Client {
         })
     }
 
-    /// Refuse a move whose Servers can't read route acks in batches, as a Drain does.
     async fn readers_batch_routes(
         &mut self,
         snapshot: &DeploySnapshot,

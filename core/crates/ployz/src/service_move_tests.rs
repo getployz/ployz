@@ -1,5 +1,3 @@
-//! Which copy a move takes, and the refusals that leave it where it runs.
-
 use std::collections::BTreeMap;
 
 use ployz_core::{
