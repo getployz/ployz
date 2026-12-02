@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { DrainReport, DrainScope, MachineId, MachineName, QualifiedService, RuntimeView } from "@ployz/sdk";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { Clock, Data, Effect, Option } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
@@ -26,6 +26,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { deployDialOf } from "#/modules/config-store/store-sdk.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { clusterRead, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { checkedNow } from "#/db/tables";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
 
@@ -407,11 +408,14 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
     }),
     call: ({ scope, store, connections, expect }) =>
       storeTry(() => store.drainMachine(request.organizationId, request.machineId, scope, connections, expect)).pipe(
-        // The answer is kept on the running row while the drain moves its Volumes. A row a cancellation already ended
-        // unknown ends finished with it instead, and moves nothing.
+        // The answer is kept on the running row while the drain moves its Volumes. A row whose run was cancelled, or
+        // that ended unknown, ends finished with it instead, and moves nothing.
         Effect.map((report) => ({
           report: untried(report),
-          state: sql<DrainState>`case when ${serverDrainAttempt.state} = 'unknown' then 'finished' else ${serverDrainAttempt.state} end`,
+          state: sql<DrainState>`case when ${serverDrainAttempt.state} = 'unknown' or ${serverDrainAttempt.cancelledAt} is not null
+            then 'finished' else ${serverDrainAttempt.state} end`,
+          endedAt: sql`case when ${serverDrainAttempt.state} = 'running' and ${serverDrainAttempt.cancelledAt} is not null
+            then ${checkedNow()} else ${serverDrainAttempt.endedAt} end`,
           endCode: null,
           refusalMessage: null,
         })),
@@ -425,30 +429,49 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
   return { attemptId: id, state } satisfies DrainRunReply;
 }, Effect.scoped);
 
-/** How a run that ended for good closes its row: by whether the row ever asked the Engine. */
-const RUN_ENDS = {
-  failure: { pending: "not_started", running: "lost" },
-  cancellation: { pending: "cancelled", running: "interrupted" },
-} as const satisfies Record<string, Record<"pending" | "running", DrainEndCodeWithoutMessage>>;
+/** How a run that ended for good closes its pending row, which never asked the Engine. */
+const PENDING_ENDS = { failure: "not_started", cancellation: "cancelled" } as const satisfies Record<string, DrainEndCodeWithoutMessage>;
 
 /**
- * A run that failed for good or was cancelled must not leave its row active. A pending row never asked the Engine
- * (`not_started`, `cancelled`); a running one may have, so it ends `lost` or `interrupted`, both unknown: Cloud can't
- * undo what the Engine did, and Running here shows it. A running row that kept the Engine's answer ends finished with
- * it: a Volume move it admitted runs on, and the read gives each Volume's line from that move. A run cancelled before
- * it bound its row names the row by `attemptId` from its event. How many rows this call ended.
+ * A run that failed for good or was cancelled must not leave its row active, nor free it while the Engine may still
+ * drain. A pending row never asked the Engine (`not_started`, `cancelled`). A running row that kept the Engine's answer
+ * ends finished with it: a Volume move it admitted runs on, and the read gives each Volume's line from that move. A
+ * failed run's call has ended, so a running row without an answer ends `lost`. A cancelled run's call may still be
+ * working, so its row stays running, marked cancelled, until the Engine's answer finishes it or the sweep ends it
+ * `interrupted`. A run cancelled before it bound its row names the row by `attemptId` from its event. How many rows
+ * this call ended or marked.
  */
-export const closeDrainRun = (runId: string, reason: keyof typeof RUN_ENDS, attemptId?: string) => {
-  const { pending, running } = RUN_ENDS[reason];
-  return rows.closeRun(runId, attemptId, (whenPending) => ({
-    state: sql<DrainState>`case when ${keepsReport} then 'finished' else ${whenPending(DRAIN_END_CODES[pending], DRAIN_END_CODES[running])} end`,
-    endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else ${whenPending(pending, running)} end`,
-  }));
-};
+export const closeDrainRun = Effect.fn("ServerDrain.closeRun")(function* (runId: string, reason: keyof typeof PENDING_ENDS, attemptId?: string) {
+  const { drizzle } = yield* Database;
+  const table = serverDrainAttempt;
+  const pending = yield* drizzle.update(table).set(ended(PENDING_ENDS[reason])).where(and(
+    eq(table.state, "pending"),
+    or(
+      eq(table.inngestRunId, runId),
+      attemptId === undefined ? undefined : and(eq(table.id, attemptId), isNull(table.inngestRunId)),
+    ),
+  )).returning({ id: table.id });
+  const running = yield* drizzle.update(table).set(reason === "failure"
+    ? {
+      state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
+      endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else 'lost' end`,
+      endedAt: sql`now()`,
+    }
+    : {
+      state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'running' end`,
+      endedAt: sql`case when ${keepsReport} then ${checkedNow()} end`,
+      cancelledAt: sql`case when ${keepsReport} then null else now() end`,
+    }).where(and(
+    eq(table.inngestRunId, runId),
+    eq(table.state, "running"),
+    reason === "failure" ? undefined : or(keepsReport, isNull(table.cancelledAt)),
+  )).returning({ id: table.id });
+  return pending.length + running.length;
+});
 
 /**
  * The hourly sweep: a request no run picked up in time never starts; a Drain running for a day lost its run, and ends
- * finished when it kept the Engine's answer. A request waits its turn while a Drain runs in its Organization or an
+ * finished when it kept the Engine's answer, else `interrupted` when its run was cancelled and `lost` when not. A request waits its turn while a Drain runs in its Organization or an
  * earlier request is ahead of it, and its time runs from when the Drain before it ended. A Drain gives its turn back
  * while it waits on a Volume move, so another may run then, and that one plans again before it asks the Engine.
  */
@@ -458,7 +481,8 @@ export const closeStaleDrains = Effect.fn("ServerDrain.closeStale")(function* ()
       limitMs: DRAIN_RUNNING_LIMIT_MS,
       end: {
         state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
-        endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else 'lost' end`,
+        endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null
+          when ${serverDrainAttempt.cancelledAt} is not null then 'interrupted' else 'lost' end`,
         refusalMessage: null,
         endedAt: sql`now()`,
       },

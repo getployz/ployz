@@ -739,12 +739,15 @@ describe("drain-server", () => {
     expect((await rows())[0]?.report).toEqual(keptReport);
   });
 
-  it("a cancel while the Engine works ends the row unknown, and the report that arrives after replaces it", async () => {
+  // Catches a cancel freeing the Server for a second Drain while the Engine still drains it.
+  it("a cancel while the Engine works keeps the row running, so the Server isn't drained twice, until the report finishes it", async () => {
     await request();
     drainAnswer = async () => {
       const [{ inngest_run_id: runId } = { inngest_run_id: null }] = await rows();
       expect((await cancel(String(runId))).result).toEqual({ closed: 1 });
-      expect(await rows()).toMatchObject([{ state: "unknown", end_code: "interrupted" }]);
+      expect((await cancel(String(runId))).result).toEqual({ closed: 0 });
+      expect(await rows()).toMatchObject([{ state: "running", end_code: null, ended_at: null }]);
+      expect(await request(secondTab)).toMatchObject({ drain: { attemptId: requestId, state: "running" } });
       return partialReport;
     };
 
@@ -774,14 +777,14 @@ describe("drain-server", () => {
     expect(await runEffect(readCliServerDrain(organizationId, requestId))).toEqual({ state: "finished", report: partialReport });
   });
 
-  it("the cancel handler ends its own run's row once: a running one unknown, a pending one cancelled", async () => {
+  it("the cancel handler marks its own run's running row once and ends a pending one cancelled", async () => {
     await request();
     await claim(requestId, "run-1");
 
     expect((await cancel("run-1", "test-roll-out-server-upgrade")).result).toEqual({ skipped: true });
     expect((await cancel("run-1")).result).toEqual({ closed: 1 });
     expect((await cancel("run-1")).result).toEqual({ closed: 0 });
-    expect(await rows()).toMatchObject([{ state: "unknown", end_code: "interrupted", ended_at: expect.any(Date) }]);
+    expect(await rows()).toMatchObject([{ state: "running", end_code: null, ended_at: null }]);
 
     await request(secondTab, otherMachineId);
     await harness.pool.query(`update server_drain_attempt set inngest_run_id = 'run-2' where id = $1`, [secondTab]);
@@ -891,6 +894,24 @@ describe("drain-server", () => {
     expect((await sweep()).result).toEqual({ failed: 1, unknown: 0 });
     expect((await sweep()).result).toEqual({ failed: 0, unknown: 0 });
     expect(states(await rows())).toEqual({ b1: "failed", b2: "unknown" });
+  });
+
+  it("the hourly sweep ends a cancelled Drain the Engine never answered interrupted, and an Engine failure after the cancel failed", async () => {
+    await request();
+    await claim(requestId, "run-1");
+    await cancel("run-1");
+    await harness.pool.query(`update server_drain_attempt set started_at = now() - interval '25 hours'`);
+
+    expect((await sweep()).result).toEqual({ failed: 0, unknown: 1 });
+    expect(await rows()).toMatchObject([{ state: "unknown", end_code: "interrupted", ended_at: expect.any(Date) }]);
+
+    await request(secondTab);
+    drainAnswer = async () => {
+      await cancel("run-2", "test-drain-server", secondTab);
+      throw new RpcError({ code: "not_found", message: "no server named web-2", details: null });
+    };
+    await drain(secondTab, machineId, "run-2");
+    expect((await rows())[1]).toMatchObject({ state: "failed", end_code: "refused", refusal_message: "no server named web-2" });
   });
 
   it("the hourly sweep leaves a request waiting its turn: behind a running Drain, an earlier request, or one that just ended", async () => {

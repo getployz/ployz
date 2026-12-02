@@ -164,6 +164,8 @@ export const serverDrainAttempt = pgTable(
     approved: boolean("approved").default(false).notNull(),
     /** A try found the servers silent, so the pending row waits for them rather than for another Drain. */
     serversSilent: boolean("servers_silent").default(false).notNull(),
+    /** Its run was cancelled while the Engine worked: the row stays running until the Engine answers. */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   },
   (table) => [
     // One Drain per Server at a time: a second click returns the active one.
@@ -183,10 +185,12 @@ export const serverDrainAttempt = pgTable(
       "server_drain_attempt_state_shape_check",
       sql`(
         (${table.state} = 'pending'
-          and ${table.startedAt} is null and ${table.endedAt} is null and ${table.report} is null and ${table.endCode} is null)
+          and ${table.startedAt} is null and ${table.endedAt} is null and ${table.report} is null and ${table.endCode} is null
+          and ${table.cancelledAt} is null)
         or (${table.state} = 'running' and ${table.inngestRunId} is not null
           and ${table.startedAt} is not null and ${table.endedAt} is null
-          and (${table.report} is null or jsonb_typeof(${table.report}) = 'object') and ${table.endCode} is null)
+          and (${table.report} is null or jsonb_typeof(${table.report}) = 'object') and ${table.endCode} is null
+          and (${table.cancelledAt} is null or ${table.report} is null))
         or (${table.state} = 'finished' and ${table.inngestRunId} is not null
           and ${table.startedAt} is not null and ${table.endedAt} is not null
           and jsonb_typeof(${table.report}) = 'object' and ${table.endCode} is null)

@@ -14,7 +14,7 @@ export const DRAIN_END_CODES = {
   not_started: "failed",
   /** Its run was cancelled before it asked the Engine. */
   cancelled: "cancelled",
-  /** Its run was cancelled while the Engine worked: it may have moved anything. */
+  /** Its run was cancelled while the Engine worked, and no answer came in a day: it may have moved anything. */
   interrupted: "unknown",
   /** Cloud lost track of a Drain it had started, or got no answer in a day: it may have moved anything. */
   lost: "unknown",
