@@ -823,13 +823,7 @@ pub(crate) async fn fill_slots(
     if missing.is_empty() {
         return Ok(check);
     }
-    let (proxy, cluster) = match stored_doors(client, system).await? {
-        Some(stored) => stored,
-        None => {
-            let doors = observe_doors(client).await?;
-            (doors.proxy, doors.cluster)
-        }
-    };
+    let (proxy, cluster) = repair_doors(client, system).await?;
     let answers = set_doors(&*client, &missing, proxy, &cluster, REPAIRS_AT_ONCE, cancel).await;
     let mut answered = missing
         .iter()
@@ -851,36 +845,32 @@ pub(crate) async fn fill_slots(
     Ok(filled)
 }
 
-/// The Ingress Proxy and Doors a repaired Server follows, from the Containers the repair
-/// was planned from, when they show the Proxy the Cluster runs, the Cluster declares its
-/// Doors, and they carry the tunnel's token when those include the Tunnel Door. `None`
-/// sends the caller to observe every Server, so nothing missing from the store picks a
-/// fresh Proxy or opens a Door.
-async fn stored_doors(
+async fn repair_doors(
     client: &mut Client,
     system: Vec<ContainerObservation>,
-) -> Result<Option<(ServiceId, ClusterDoors)>, Failure> {
+) -> Result<(ServiceId, ClusterDoors), Failure> {
     let services = derive_services(system);
-    if !services
+    let runs_a_proxy = services
         .iter()
-        .any(|service| service.identity == QualifiedService::system_ingress())
-    {
-        return Ok(None);
-    }
-    let Some(declared) = client
-        .machine_list(ListedProjection::Doors)
-        .await?
-        .enrollment
-        .and_then(|snapshot| snapshot.doors)
-        .filter(IngressDoors::is_known)
-    else {
-        return Ok(None);
+        .any(|service| service.identity == QualifiedService::system_ingress());
+    let declared = if runs_a_proxy {
+        client
+            .machine_list(ListedProjection::Doors)
+            .await?
+            .enrollment
+            .and_then(|snapshot| snapshot.doors)
+            .filter(IngressDoors::is_known)
+    } else {
+        None
     };
-    let cluster = cluster_doors(Some(declared), &services);
-    if cluster.doors.has(IngressDoor::Tunnel) && cluster.sealed_token.is_none() {
-        return Ok(None);
+    if let Some(declared) = declared {
+        let cluster = cluster_doors(Some(declared), &services);
+        if !cluster.doors.has(IngressDoor::Tunnel) || cluster.sealed_token.is_some() {
+            return Ok((proxy_service(&services), cluster));
+        }
     }
-    Ok(Some((proxy_service(&services), cluster)))
+    let doors = observe_doors(client).await?;
+    Ok((doors.proxy, doors.cluster))
 }
 
 /// One Server's repair from its answer: `None` when its Ingress Proxy already ran as
