@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { Connection, MachineId, RowOp, RuntimeView } from "@ployz/sdk";
-import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Data, Deferred, type Duration, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
 import {
   Ployz,
   PloyzProviderError,
@@ -40,7 +40,6 @@ export const RUNTIME_ROWS_TIMEOUT_MS = 10_000;
 
 const LOOK_ONCE_CLUSTER_MS = 5_000;
 
-/** How long a shared read waits for its pairing check once the rows came back; past it the read is unreachable. */
 export const PAIRING_RECHECK_TIMEOUT = "5 seconds";
 
 /**
@@ -100,6 +99,12 @@ export const clusterRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effec
       })),
     );
   });
+
+/** `self` run to its end in a fiber of its own, uninterrupted, while its caller waits for it only `duration`: None past it. */
+const finishedAloneWithin = (duration: Duration.Input) => <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+  const running = yield* Effect.forkDetach(Effect.uninterruptible(self));
+  return yield* Fiber.join(running).pipe(Effect.timeoutOption(duration));
+});
 
 export type ConnectedRuntimeClient = PloyzSession;
 
@@ -391,8 +396,8 @@ export function makeOrganizationRuntimeLayer(
         return { cursor, access: yield* loadConnections(organizationId) } satisfies Loaded;
       });
       const openSession = Effect.fn("OrganizationRuntime.open")(function* (
-        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loading?: Effect.Effect<Loaded, Error>, closeWithin = clusterRead,
-        watched = true,
+        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loading?: Effect.Effect<Loaded, Error>,
+        { closeWithin = clusterRead, watchPairing: watched = true }: { readonly closeWithin?: typeof clusterRead; readonly watchPairing?: boolean } = {},
       ) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
@@ -506,7 +511,7 @@ export function makeOrganizationRuntimeLayer(
             shared.set(organizationId, opening);
             held = opening;
             held.users += 1;
-            yield* openSession(organizationId, undefined, unshare(organizationId, opening), Effect.succeed(loaded), closeWithinOwnBudget).pipe(
+            yield* openSession(organizationId, undefined, unshare(organizationId, opening), Effect.succeed(loaded), { closeWithin: closeWithinOwnBudget }).pipe(
               Effect.map(toClient),
               Effect.provideService(Scope.Scope, opening.scope),
               outsideCallers,
@@ -554,10 +559,8 @@ export function makeOrganizationRuntimeLayer(
           ? loaded
           : { ...loaded, access: { kind: "ready", generation: cohort.witnessed.generation, connections: [] } };
       };
-      // Detached so a check that never returns holds neither the deadline, an interrupt, nor the layer's close.
       const stillPaired = (organizationId: string, cohort: Cohort) => Effect.gen(function* () {
-        const checking = yield* Effect.forkDetach(Effect.uninterruptible(witness(organizationId)));
-        const now = yield* Fiber.join(checking).pipe(Effect.timeoutOption(PAIRING_RECHECK_TIMEOUT));
+        const now = yield* witness(organizationId).pipe(finishedAloneWithin(PAIRING_RECHECK_TIMEOUT));
         if (cohort.removed) return "unpaired" as const;
         if (Option.isNone(now)) return "unreachable" as const;
         if (now.value === null) return "unpaired" as const;
@@ -568,9 +571,8 @@ export function makeOrganizationRuntimeLayer(
           Effect.map(pinnedTo(cohort)),
           Effect.ensuring(Deferred.succeed(cohort.clusterClockStarts, undefined)),
         );
-        // Unwatched: `cancel` and the recheck below fence what a session this short hands over.
         const folded = yield* Effect.scoped(Effect.gen(function* () {
-          const opened = yield* openSession(organizationId, undefined, Effect.void, loading, closeWithinOwnBudget, false);
+          const opened = yield* openSession(organizationId, undefined, Effect.void, loading, { closeWithin: closeWithinOwnBudget, watchPairing: false });
           if (opened.status === "no_connection") return { kind: "unpaired" } as const;
           if (opened.status === "unreachable") return { kind: "unreachable" } as const;
           cohort.joinable = false;
@@ -677,7 +679,10 @@ export const operationRuntimeRows = Effect.fn("OrganizationRuntime.operationRows
   return yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS, settle).pipe(clusterRead);
 }, Effect.scoped);
 
-/** The Organization's Cluster's runtime rows from a read overlapping callers share: null when none is paired or it didn't connect. */
+/**
+ * The Organization's Cluster's runtime rows from a read overlapping callers share: null when none is paired, it didn't
+ * connect, its pairing changed during the read, or the pairing couldn't be rechecked in time.
+ */
 export const sharedRuntimeRows = Effect.fn("OrganizationRuntime.sharedRows")(function* (organizationId: string) {
   const read = yield* (yield* OrganizationRuntime).rows(organizationId);
   return read.kind === "rows" ? read.view : null;

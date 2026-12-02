@@ -13,7 +13,6 @@ export const noPairingChanges: PairingChanges = {
   changedSince: () => Effect.succeed({ cursor: "0", changed: false }),
 };
 
-/** A stubbed runtime whose rows are read through its own `open`, one session per read, as before reads shared one. */
 export const withRows = <S extends Pick<OrganizationRuntimeService, "open">>(runtime: S): S & Pick<OrganizationRuntimeService, "rows"> => ({
   ...runtime,
   rows: (organizationId) => Effect.scoped(Effect.gen(function* () {

@@ -1252,7 +1252,6 @@ it.effect("a pairing check that outlasts the budget after the rows came back sti
   }),
 );
 
-/** `cluster`'s witness answers the first check and never the one after the rows came back, which it announces on the queue it returns. */
 const stallingRecheck = (cluster: Effect.Success<typeof fleetRuntime>) => Effect.gen(function* () {
   const rechecking = yield* Queue.unbounded<void>();
   let witnessed = 0;
