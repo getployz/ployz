@@ -10,23 +10,25 @@ use rustix::fs::{FlockOperation, flock};
 use sha2::{Digest as _, Sha256};
 use tokio::time::Instant;
 
+use super::ConnectError;
 use crate::context::SshDestination;
 
 /// Sessions this computer keeps open at once over one Server's shared SSH connection. sshd
 /// refuses an eleventh by default (`MaxSessions 10`), and ssh then opens a connection of
-/// its own for it: the login a 1 GB Server can't take ninety of.
+/// its own for it.
 pub(super) const SESSIONS: usize = 8;
 
 const SLOT_WAIT: Duration = Duration::from_secs(20);
 const SLOT_POLL: Duration = Duration::from_millis(250);
 
-/// The locks that keep this computer's sessions to one Server within its shared connection,
-/// across every `ployz` process running here. Each is a file lock, so a process that dies
-/// gives its own back.
 pub(super) struct SessionLocks {
     directory: PathBuf,
     key: String,
 }
+
+pub(super) struct SessionSlot(#[expect(dead_code, reason = "held for its lock")] File);
+
+pub(super) struct SharedConnectionTurn(#[expect(dead_code, reason = "held for its lock")] File);
 
 impl SessionLocks {
     pub(super) fn beside(control_path: &Path, destination: &SshDestination) -> Option<Self> {
@@ -44,34 +46,25 @@ impl SessionLocks {
         Some(Self { directory, key })
     }
 
-    /// One of [`SESSIONS`] places, held until the returned file drops. A dial that finds
-    /// none free for 20 seconds fails as one to retry, so a caller can try another Server.
-    pub(super) async fn session(&self) -> io::Result<File> {
+    pub(super) async fn session(&self) -> Result<SessionSlot, ConnectError> {
         let until = Instant::now() + SLOT_WAIT;
         loop {
             for place in 0..SESSIONS {
                 if let Some(held) = self.try_lock(&format!("session{place}"))? {
-                    return Ok(held);
+                    return Ok(SessionSlot(held));
                 }
             }
             if Instant::now() >= until {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    format!(
-                        "all {SESSIONS} SSH sessions this computer keeps to the Server are in use"
-                    ),
-                ));
+                return Err(ConnectError::SshSessionsInUse);
             }
             tokio::time::sleep(SLOT_POLL).await;
         }
     }
 
-    /// The right to start the shared connection, so that processes dialing at once share
-    /// the first one's connection instead of each opening its own.
-    pub(super) async fn master(&self) -> io::Result<File> {
+    pub(super) async fn shared_connection_turn(&self) -> io::Result<SharedConnectionTurn> {
         loop {
             if let Some(held) = self.try_lock("master")? {
-                return Ok(held);
+                return Ok(SharedConnectionTurn(held));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

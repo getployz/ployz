@@ -213,16 +213,16 @@ impl SystemConnector {
                     ),
                 )
                 .await
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "SSH connection to {} timed out after {} seconds; a slow or distant Server may need --ssh-timeout 60",
-                        destination.target(),
-                        self.ssh_timeout.as_secs()
-                    ),
-                )
-            })?
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!(
+                            "SSH connection to {} timed out after {} seconds; a slow or distant Server may need --ssh-timeout 60",
+                            destination.target(),
+                            self.ssh_timeout.as_secs()
+                        ),
+                    )
+                })?
             }
         }
     }
@@ -423,11 +423,11 @@ async fn connect_ssh(
     timeout: Duration,
     master: SshMaster,
     locks: Option<&ssh_sessions::SessionLocks>,
-    session: Option<std::fs::File>,
+    session: Option<ssh_sessions::SessionSlot>,
 ) -> Result<Channel, ConnectError> {
     let control_path = control_path();
     let starting = match (locks, master) {
-        (Some(locks), SshMaster::Share) => Some(locks.master().await?),
+        (Some(locks), SshMaster::Share) => Some(locks.shared_connection_turn().await?),
         _ => None,
     };
     let mut probe_args = ssh_base_args(
@@ -572,7 +572,7 @@ fn spawn_child(program: &Path, args: &[String]) -> io::Result<ChildIo> {
 fn spawn_session(
     program: &Path,
     args: &[String],
-    session: Option<std::fs::File>,
+    session: Option<ssh_sessions::SessionSlot>,
 ) -> io::Result<ChildIo> {
     let (reader, writer, mut child) = spawn_piped(program, args, Stdio::piped())?;
     let stderr = child
@@ -683,7 +683,7 @@ struct ChildIo {
     reader: ChildStdout,
     writer: Option<ChildStdin>,
     exit: Option<ChildExit>,
-    _session: Option<std::fs::File>,
+    _session: Option<ssh_sessions::SessionSlot>,
 }
 
 impl ChildIo {
@@ -834,6 +834,7 @@ pub(crate) fn rpc_error(error: ConnectError) -> RpcError {
         error @ (ConnectError::Attempt(_)
         | ConnectError::Exhausted(_)
         | ConnectError::EntryNotReady
+        | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
         | ConnectError::Dial(_)
         | ConnectError::MissingMachineDetails
@@ -1290,6 +1291,11 @@ pub enum ConnectError {
     EntryNotReady,
     #[error("Couldn't open a connection to the Server.")]
     Io(#[from] io::Error),
+    #[error(
+        "All {} SSH sessions this computer keeps to the Server are in use.",
+        ssh_sessions::SESSIONS
+    )]
+    SshSessionsInUse,
     #[error("Couldn't open a connection to the Server.")]
     Dial(#[from] tonic::transport::Error),
     #[error("connection attempt failed: inspect response omitted Machine details")]
@@ -1389,6 +1395,7 @@ impl Coded for ConnectError {
             ConnectError::Attempt(_)
             | ConnectError::Exhausted(_)
             | ConnectError::EntryNotReady
+            | ConnectError::SshSessionsInUse
             | ConnectError::Io(_)
             | ConnectError::Dial(_)
             | ConnectError::MissingMachineDetails
@@ -1547,6 +1554,12 @@ impl ConnectError {
             },
             Self::Rpc(error) => error.facts(),
             // A socket-activated daemon accepts before it serves.
+            Self::SshSessionsInUse => Facts {
+                retry: Retry::Now,
+                unreachable: true,
+                unreached: true,
+                ..none
+            },
             Self::EntryNotReady => Facts {
                 retry: Retry::AfterRestart,
                 unreachable: true,

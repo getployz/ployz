@@ -2611,7 +2611,7 @@ fn an_enforcement_refusal_is_read_by_its_code_and_capability_whatever_else_it_ca
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dials_past_a_servers_session_limit_wait_instead_of_opening_their_own_login() {
     let dir = tempfile::tempdir().unwrap();
     let control = dir.path().join("ployz_ssh_%C.sock");
@@ -2622,8 +2622,6 @@ async fn dials_past_a_servers_session_limit_wait_instead_of_opening_their_own_lo
         held.push(locks().session().await.unwrap());
     }
     let next = tokio::spawn(async move { locks().session().await });
-    // real-wait: the place is a file lock another process could hold, which signals no
-    // release to wait on.
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(!next.is_finished(), "a dial past the limit took a session");
     held.pop();
