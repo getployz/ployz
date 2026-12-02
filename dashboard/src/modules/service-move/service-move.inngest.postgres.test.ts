@@ -10,7 +10,8 @@ import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/innges
 import { moveService } from "#/modules/operations/operations.server";
 import { requestServiceAct } from "#/modules/service-act/service-act.server";
 import { createCancelServiceMove, createMoveService } from "#/modules/service-move/service-move.inngest";
-import { bindServiceMoveRun, executeServiceMoveOnce, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
+import { SERVICE_MOVE_RUNNING_LIMIT_MS } from "#/modules/service-move/service-move";
+import { bindServiceMoveRun, closeStaleServiceMoves, executeServiceMoveOnce, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -185,6 +186,42 @@ describe("move-service", () => {
     expect((await Promise.all(invocations)).map(({ state }) => state).sort()).toEqual(["moved", "running"]);
     expect(calls).toHaveLength(1);
     expect(await latest()).toMatchObject({ state: "moved" });
+  });
+
+  it("keeps a move still retiring its old copy past its deadline running until the sweep's bound", async () => {
+    let settle: (moved: ServiceMoveReport) => void = () => undefined;
+    answer = () => new Promise((resolve) => { settle = resolve; });
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    const request_ = { attemptId: admitted.id, organizationId };
+    await runEffect(bindServiceMoveRun(request_, "run-retiring"));
+    const first = runEffect(executeServiceMoveOnce(request_, "run-retiring"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const startedAgo = (ms: number) =>
+      harness.pool.query("update service_move set started_at = now() - make_interval(secs => $1) where id = $2", [ms / 1000, admitted.id]);
+
+    await startedAgo(70 * 60_000);
+    expect(await runEffect(executeServiceMoveOnce(request_, "run-retiring"))).toEqual({ attemptId: admitted.id, state: "running" });
+    expect(await runEffect(closeStaleServiceMoves())).toEqual({ failed: 0, unknown: 0 });
+    expect(await latest()).toMatchObject({ state: "running" });
+    expect(await request()).toMatchObject({ ok: false, refusal: { message: "web is already moving." } });
+
+    settle(report({ kind: "stopped" }));
+    expect(await first).toEqual({ attemptId: admitted.id, state: "moved" });
+  });
+
+  it("lets the sweep end a running move only past the longest a retiring call can take", async () => {
+    answer = () => new Promise(() => undefined);
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    const request_ = { attemptId: admitted.id, organizationId };
+    await runEffect(bindServiceMoveRun(request_, "run-gone"));
+    void runEffect(executeServiceMoveOnce(request_, "run-gone"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await harness.pool.query("update service_move set started_at = now() - make_interval(secs => $1) where id = $2", [SERVICE_MOVE_RUNNING_LIMIT_MS / 1000 + 60, admitted.id]);
+
+    expect(await runEffect(closeStaleServiceMoves())).toEqual({ failed: 0, unknown: 1 });
+    expect(await latest()).toMatchObject({ state: "unknown", endCode: "lost" });
   });
 
   it("admits only one of a move and a restart asked at the same instant", async () => {

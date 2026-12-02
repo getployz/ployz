@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, Operation } from "@ployz/sdk";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { Clock, Effect } from "effect";
+import { Effect } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { cloudStore, deployDialOf, storeTry } from "#/modules/config-store/store-sdk.server";
 import { attemptRows, ready, settled, within } from "#/modules/inngest/attempt-row.server";
@@ -10,7 +10,6 @@ import type { Admission } from "#/modules/operations/keyed.server";
 import { busyRefusal } from "#/modules/service-act/service-act";
 import { serviceAct } from "#/modules/service-act/tables";
 import {
-  SERVICE_MOVE_ALIVE_MS,
   SERVICE_MOVE_CALL_LIMIT_MS,
   SERVICE_MOVE_END_CODES,
   SERVICE_MOVE_PENDING_LIMIT_MS,
@@ -126,9 +125,8 @@ export const bindServiceMoveRun = (request: MoveRequest, runId: string) =>
   rows.bind(request.attemptId, runId, [eq(serviceMove.organizationId, request.organizationId)]);
 
 /**
- * Ask the Engine once (see `attemptRows`' `executeOnce`), with the deadline inside the native call. A row this run
- * claimed stays running while that call may still be alive, so a retried step waits rather than ending it and freeing
- * the Service mid-move. Only the Engine's own refusal ends it refused; `unavailable` may come after the new copy
+ * Ask the Engine once (see `attemptRows`' `executeOnce`), with the deadline inside the native call. A running row is
+ * never ended here: a retried step waits on the call, and only the sweep ends a row whose call is surely gone. Only the Engine's own refusal ends it refused; `unavailable` may come after the new copy
  * started, so it ends lost.
  */
 export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function* (request: MoveRequest, runId: string) {
@@ -155,11 +153,7 @@ export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function*
         Effect.catchDefect(() => Effect.succeed(ended("lost"))),
       ),
   });
-  if (state !== "running") return { attemptId: id, state };
-  const [running] = yield* drizzle.select({ startedAt: serviceMove.startedAt }).from(serviceMove).where(rows.owned(id, runId));
-  const now = yield* Clock.currentTimeMillis;
-  if (running?.startedAt == null || now < running.startedAt.getTime() + SERVICE_MOVE_ALIVE_MS) return { attemptId: id, state };
-  return { attemptId: id, state: (yield* rows.end(id, runId, ended("lost"), ["running"])) ?? (yield* rows.stateOf(id)) };
+  return { attemptId: id, state };
 });
 
 const RUN_ENDS = { failure: "not_started", cancellation: "cancelled" } as const satisfies Record<string, Exclude<ServiceMoveEndCode, "refused">>;
