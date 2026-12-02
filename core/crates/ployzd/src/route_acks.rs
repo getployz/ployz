@@ -98,12 +98,26 @@ pub(crate) async fn load_down(
         ))
     })?;
     let states = admin.sample_membership().await?;
-    Ok(machines
-        .observations
-        .iter()
-        .filter(|machine| reported_down(machine, local, Some(&states)))
-        .map(|machine| machine.id)
-        .collect())
+    Ok(reported_down_at(
+        machines
+            .observations
+            .iter()
+            .map(|machine| (machine.id, machine.management_address())),
+        local,
+        &states,
+    ))
+}
+
+pub(crate) fn reported_down_at(
+    addresses: impl IntoIterator<Item = (MachineId, ManagementAddress)>,
+    local: &MachineId,
+    states: &BTreeMap<ManagementAddress, MembershipEvidence>,
+) -> BTreeSet<MachineId> {
+    addresses
+        .into_iter()
+        .filter(|(machine, address)| reported_down(machine, *address, local, Some(states)))
+        .map(|(machine, _)| machine)
+        .collect()
 }
 
 pub(crate) fn required_ackers(
@@ -111,10 +125,10 @@ pub(crate) fn required_ackers(
     local: &MachineId,
     states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
 ) -> Membership {
-    let (down, up): (Vec<&Machine>, Vec<&Machine>) = machines
-        .observations
-        .iter()
-        .partition(|machine| reported_down(machine, local, states));
+    let (down, up): (Vec<&Machine>, Vec<&Machine>) =
+        machines.observations.iter().partition(|machine| {
+            reported_down(&machine.id, machine.management_address(), local, states)
+        });
     let named = up
         .into_iter()
         .map(|machine| (machine.id, machine.name.clone()))
@@ -135,14 +149,13 @@ pub(crate) fn required_ackers(
 
 /// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.
 fn reported_down(
-    machine: &Machine,
+    machine: &MachineId,
+    address: ManagementAddress,
     local: &MachineId,
     states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
 ) -> bool {
-    &machine.id != local
-        && states.is_some_and(|states| {
-            states.get(&machine.management_address()) == Some(&MembershipEvidence::Down)
-        })
+    machine != local
+        && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
 }
 
 pub(crate) fn routed(

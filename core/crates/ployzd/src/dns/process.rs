@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     forward::{Handler, Upstreams, run_server},
     listeners::{Keeper, Listeners, SystemdKeeper, adopt, names},
+    machines::MachineAddresses,
     projection::{Answers, ProjectionInputs, Snapshot},
     service::{Probe, Successor},
     spec::{CorrosionEndpoint, DnsSpec, SpecFile},
@@ -26,10 +27,9 @@ use super::{
 use crate::{
     backoff::Doubling,
     corrosion::{
-        AdminClient, ApiClient, Error as CorrosionError, MachineView, REFRESH_INTERVAL,
-        ReplicatedStore, Subscription,
+        AdminClient, ApiClient, Error as CorrosionError, REFRESH_INTERVAL, ReplicatedStore,
+        Subscription,
     },
-    route_acks::load_down,
     runtime_unit::process_identity::InstalledExe,
 };
 
@@ -98,7 +98,6 @@ pub(crate) struct Fixture<'a> {
     pub(crate) resolv_conf: PathBuf,
     pub(crate) exe: InstalledExe,
     pub(crate) tick: Duration,
-    /// How often the Container snapshot is re-read with no change reported.
     pub(crate) refresh: Duration,
     pub(crate) backoff: Doubling,
 }
@@ -140,7 +139,12 @@ pub(crate) async fn serve_with(
         upstreams: upstreams.clone(),
         every: fixture.tick,
     };
-    let mut session = Session::new(spec.machine, spec.corrosion.clone(), fixture.backoff);
+    let mut session = Session::new(
+        spec.machine,
+        spec.corrosion.clone(),
+        fixture.backoff,
+        fixture.refresh,
+    );
     let (answers, connection) = tokio::select! {
         loaded = session.first_load(spec.local_subnet, fixture.keeper, &shutdown) => match loaded? {
             Some(loaded) => loaded,
@@ -165,7 +169,7 @@ pub(crate) async fn serve_with(
     tokio::pin!(server);
     let exit = tokio::select! {
         served = &mut server => return served.map(|()| DnsExit::Stopped),
-        followed = session.follow(&answers, connection, fixture.tick, fixture.refresh, fixture.keeper, &shutdown) => {
+        followed = session.follow(&answers, connection, fixture.tick, fixture.keeper, &shutdown) => {
             followed?;
             DnsExit::Stopped
         }
@@ -180,6 +184,7 @@ struct Session {
     endpoint: CorrosionEndpoint,
     inputs: ProjectionInputs,
     backoff: Doubling,
+    refresh: Duration,
 }
 
 struct Connection {
@@ -188,7 +193,7 @@ struct Connection {
     /// Names kept signed, which can arrive with no Container change: a name whose
     /// signed copy was made and removed between two of its Machine's scans.
     kept: Subscription,
-    machines: MachineView,
+    machines: MachineAddresses,
     admin: AdminClient,
     token: String,
     view_shutdown: CancellationToken,
@@ -212,11 +217,17 @@ impl From<CorrosionError> for Attempt {
 }
 
 impl Session {
-    fn new(machine: MachineId, endpoint: CorrosionEndpoint, backoff: Doubling) -> Self {
+    fn new(
+        machine: MachineId,
+        endpoint: CorrosionEndpoint,
+        backoff: Doubling,
+        refresh: Duration,
+    ) -> Self {
         Self {
             endpoint,
             inputs: ProjectionInputs::new(machine),
             backoff,
+            refresh,
         }
     }
 
@@ -253,7 +264,6 @@ impl Session {
         answers: &Answers,
         mut connection: Connection,
         tick: Duration,
-        refresh: Duration,
         keeper: &dyn Keeper,
         shutdown: &CancellationToken,
     ) -> io::Result<()> {
@@ -264,7 +274,7 @@ impl Session {
                 &mut self.inputs,
                 &self.endpoint.token_file,
                 tick,
-                refresh,
+                self.refresh,
                 shutdown,
             )
             .await?
@@ -302,7 +312,8 @@ impl Session {
         let replicated = ReplicatedStore::new(ApiClient::new(self.endpoint.api, &token)?);
         let (changes, kept, snapshot) = subscribe_then_snapshot(&replicated).await?;
         let view_shutdown = CancellationToken::new();
-        let machines = MachineView::start(replicated.clone(), view_shutdown.clone());
+        let machines =
+            MachineAddresses::start(replicated.clone(), self.refresh, view_shutdown.clone());
         let admin = AdminClient::new(&self.endpoint.admin_socket);
         Ok((
             Connection {
@@ -393,7 +404,8 @@ async fn watch_projection(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `Then` retains an in-flight membership read when another select branch wins, so slow
     // membership I/O never delays Container-change withdrawal.
-    let membership = IntervalStream::new(interval).then(|_| load_down(machines, admin, &local_id));
+    let machines: &MachineAddresses = machines;
+    let membership = IntervalStream::new(interval).then(|_| machines.load_down(admin, &local_id));
     tokio::pin!(membership);
     let replicated: &ReplicatedStore = replicated;
     // A quiet subscription and a stalled one look alike, so the snapshot is

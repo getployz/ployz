@@ -14,9 +14,10 @@ use hickory_server::{
     },
 };
 use ployz_core::{
-    Admission, ClusterName, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
-    ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, KeptNames,
-    MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName,
+    Admission, AdvertisedEndpoint, ClusterName, ContainerAddress, ContainerId, ContainerKind,
+    ContainerObservation, ContainerRuntimeObservation, CopyRotation, DeploymentLogId,
+    HealthObservation, KeptNames, Machine, MachineId, MachineName, MachineRuntime, Namespace,
+    ResolvedServiceSpec, ServiceId, ServiceName, WireGuardPublicKey,
 };
 use serde_json::json;
 use tokio::{
@@ -1367,6 +1368,26 @@ pub(super) fn replica_observations(count: u16) -> Vec<ContainerObservation> {
             observation
         })
         .collect()
+}
+
+pub(super) fn machine(key: u8) -> Machine {
+    Machine {
+        labels: BTreeMap::new(),
+        accepts_builds: true,
+        accepts_services: true,
+        accepts_ingress: true,
+        id: MachineId::random(),
+        name: MachineName::parse(format!("machine-{key}")).unwrap(),
+        subnet: format!("10.210.{key}.0/24").parse().unwrap(),
+        public_key: WireGuardPublicKey([key; 32]),
+        public_ip: None,
+        advertised_endpoints: vec![AdvertisedEndpoint(
+            format!("192.0.2.{key}:51820").parse().unwrap(),
+        )],
+        runtime: MachineRuntime::default(),
+        join_approval: None,
+        build_concurrency: None,
+    }
 }
 
 /// Writes an executable `#!/bin/sh` script from a child process. A file this
