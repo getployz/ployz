@@ -82,7 +82,11 @@ pub(crate) async fn sign_waiting_join(
     expected: &ployz_core::RegisterRequest,
     entry: JoinEntry,
 ) -> Result<bool, Error> {
-    let Some(approval) = signed_waiting_join(client, config, expected, &entry, None).await? else {
+    let Some(signing) = DeviceSigning::load(&key::path(config))? else {
+        return Ok(false);
+    };
+    let Some(approval) = signed_waiting_join(client, &signing, expected, &entry, None).await?
+    else {
         return Ok(false);
     };
     client
@@ -91,18 +95,13 @@ pub(crate) async fn sign_waiting_join(
     Ok(true)
 }
 
-/// The join waiting at `admitter`, or the entry, for `expected`, signed with this computer's
-/// Device. None when this computer holds no Device key or no such join waits.
 pub(crate) async fn signed_waiting_join(
     client: &mut Client,
-    config: &Path,
+    signing: &DeviceSigning,
     expected: &ployz_core::RegisterRequest,
     entry: &JoinEntry,
     admitter: Option<ployz_core::MachineId>,
 ) -> Result<Option<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>>, Error> {
-    let Some(signing) = DeviceSigning::load(&key::path(config))? else {
-        return Ok(None);
-    };
     let target = admitter.as_ref().map(ployz_core::MachineTarget::from);
     let pending = client
         .call::<op::PendingJoins>(
@@ -119,7 +118,7 @@ pub(crate) async fn signed_waiting_join(
     else {
         return Ok(None);
     };
-    sign_offered_join(&signing, expected, body, entry, admitter).map(Some)
+    sign_offered_join(signing, expected, body, entry, admitter).map(Some)
 }
 
 fn sign_offered_join(

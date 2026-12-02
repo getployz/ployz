@@ -163,13 +163,20 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                     } else {
                         crate::device::JoinEntry::relayed(config.path()).await?
                     };
+                    let next = || Hint::Next(format!("ployz device approve --join {code}"));
+                    let Some(signing) = crate::device::DeviceSigning::load(
+                        &crate::device::key::path(config.path()),
+                    )?
+                    else {
+                        return Err(Error::from(error).hint(next()));
+                    };
                     let approval = crate::device::within_approval_window(
                         refused_after_draft,
                         &assigned.name,
                         &code,
                         crate::device::signed_waiting_join(
                             &mut entry,
-                            config.path(),
+                            &signing,
                             &expected,
                             &join_entry,
                             admitter,
@@ -177,8 +184,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                     )
                     .await?;
                     let Some(approval) = approval else {
-                        return Err(Error::from(error)
-                            .hint(Hint::Next(format!("ployz device approve --join {code}"))));
+                        return Err(Error::from(error).hint(next()));
                     };
                     let mut approved = assignment.clone();
                     approved.request.join_approval = Some(approval);
