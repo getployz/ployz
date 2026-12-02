@@ -1054,6 +1054,36 @@ async fn lost_register_reply_is_recovered_after_restart_with_the_same_capsule() 
 }
 
 #[tokio::test]
+async fn a_subnet_stays_taken_while_its_lapsed_approval_can_still_be_confirmed() {
+    let (entry, _, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let mut first = request("joiner", joiner.record().private_key().public_key());
+    first.machine_id = joiner.record().id();
+    assert!(entry.register(first.clone()).await.is_err());
+    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
+    body.signer = signer.public().into();
+    body.expires_at = Timestamp::now().plus(500);
+    first.join_approval = Some(Signed::sign(&body, &signer).unwrap());
+    entry.register(first.clone()).await.unwrap();
+    // real-wait: approval expiry reads the wall clock, which paused time does not move.
+    tokio::time::sleep(std::time::Duration::from_millis(510)).await;
+    let mut second = request("second", WireGuardPublicKey([3; 32]));
+    second.assigned_subnet = first.assigned_subnet;
+    assert!(matches!(
+        entry.register(second).await,
+        Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::UnusedSubnet
+        }))
+    ));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
 async fn enrollment_replay_does_not_revalidate_an_expired_approval_or_change_state() {
     let (entry, _, _, directory, server) = participating().await;
     let signer = Signer::from_seed(&[1; 32]);
@@ -1107,6 +1137,27 @@ async fn enforcing_register_refuses_an_overlapping_allocation_before_proposing()
         }))
     ));
     assert!(entry.pending_joins().await.unwrap().joins.is_empty());
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_subnet_admitted_but_not_yet_published_is_not_admitted_again() {
+    let (entry, _, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let (first, _) = approved_registration(&entry, &joiner, &signer).await;
+    let mut second = request("second", WireGuardPublicKey([3; 32]));
+    second.assigned_subnet = first.assigned_subnet;
+    assert!(matches!(
+        entry.register(second).await,
+        Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::UnusedSubnet
+        }))
+    ));
     server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();

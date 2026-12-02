@@ -689,6 +689,33 @@ impl ConsumptionLog {
         self.read(Error::JoinRecord, |tx| stored_join(tx, machine))
     }
 
+    pub(crate) fn unexpired_admissions(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<ployz_core::authority::join::JoinAllocation>, Error> {
+        self.read(Error::JoinRecord, |tx| {
+            let at = floored(tx, now)?;
+            let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut admitted = Vec::new();
+            for row in rows {
+                let (approval, reply) = row?;
+                if !matches!(parsed::<JoinReply>(&reply)?, JoinReply::Register(_)) {
+                    continue;
+                }
+                let approval: Signed<JoinApproval> = parsed(&approval)?;
+                if let Ok(body) = approval.open()
+                    && ployz_core::authority::join::windows(&approval, at).is_ok()
+                {
+                    admitted.push(body.machine);
+                }
+            }
+            Ok(admitted)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn require_unused_join(&self, machine: MachineId) -> Result<(), Error> {
         match self.join_result(machine)? {
