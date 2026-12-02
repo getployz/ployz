@@ -2,7 +2,7 @@
 
 use super::{HTTP, HTTPS, ingress, observation, projection};
 use crate::ingress::{
-    caddy::trace::{CLOUDFLARE_LINES, TRACE_PATH, ployz_headers, prelude},
+    caddy::trace::{CLOUDFLARE_LINES_VAR, TRACE_PATH, ployz_headers, prepare_trace},
     projection::IngressProjection,
     publication_trace::PublicationTrace,
 };
@@ -290,27 +290,25 @@ fn count_and_label_changes_change_the_projection() {
     assert_ne!(derive(base()), derive(relabeled));
 }
 
-/// The trace page's two bodies on a site, the one for Cloudflare peers first, as Caddy
-/// answers them once the listener's prelude has set the Cloudflare lines.
 fn bodies(site: &[Value]) -> [String; 2] {
     let page = site
         .iter()
         .find(|route| route["match"] == json!([{"method": ["GET"], "path": [TRACE_PATH]}]))
         .expect("the site answers the trace page");
     let body = page["handle"][0]["body"].as_str().unwrap();
-    let prelude = prelude();
-    let handlers = prelude["handle"].as_array().unwrap();
+    let prepare = prepare_trace();
+    let handlers = prepare["handle"].as_array().unwrap();
     let cloudflare = &handlers.last().unwrap()["routes"][0];
     assert_eq!(
         cloudflare["match"][0]["remote_ip"]["ranges"][0],
         "173.245.48.0/20"
     );
-    let lines = |vars: &Value| vars[CLOUDFLARE_LINES].as_str().unwrap().to_owned();
+    let lines = |vars: &Value| vars[CLOUDFLARE_LINES_VAR].as_str().unwrap().to_owned();
     let unset = handlers
         .iter()
         .find(|handler| handler["handler"] == "vars")
-        .expect("the prelude empties the Cloudflare lines");
-    let placeholder = format!("{{http.vars.{CLOUDFLARE_LINES}}}");
+        .expect("the page starts with no Cloudflare lines");
+    let placeholder = format!("{{http.vars.{CLOUDFLARE_LINES_VAR}}}");
     assert!(body.ends_with(&placeholder), "{body}");
     [
         body.replace(&placeholder, &lines(&cloudflare["handle"][0])),
@@ -408,7 +406,7 @@ fn every_site_and_the_error_page_set_the_ployz_headers() {
             shared[0]["handle"].as_array().unwrap().contains(&headers),
             "{server}"
         );
-        assert!(shared.contains(&prelude()), "{server}");
+        assert!(shared.contains(&prepare_trace()), "{server}");
         for route in super::sites(&config, listen) {
             bodies(route["handle"][0]["routes"].as_array().unwrap());
             sites += 1;

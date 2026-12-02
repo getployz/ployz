@@ -18,7 +18,6 @@ pub(crate) const TRACE_PATH: &str = "/.well-known/ployz/trace";
 struct TraceField {
     key: &'static str,
     value: Fact,
-    cloudflare_only: bool,
 }
 
 /// Where a line's value comes from: a fact the projection knows, or a Caddy placeholder.
@@ -31,22 +30,10 @@ enum Fact {
 }
 
 const fn field(key: &'static str, value: Fact) -> TraceField {
-    TraceField {
-        key,
-        value,
-        cloudflare_only: false,
-    }
+    TraceField { key, value }
 }
 
-const fn cloudflare(key: &'static str, value: Fact) -> TraceField {
-    TraceField {
-        key,
-        value,
-        cloudflare_only: true,
-    }
-}
-
-/// The page's schema. Both the direct and the Cloudflare body walk it.
+/// The page's schema. A Cloudflare peer's page adds [`CLOUDFLARE_FIELDS`].
 const TRACE_FIELDS: &[TraceField] = &[
     field("server", Fact::Server),
     field("deploy", Fact::Deploy),
@@ -58,9 +45,12 @@ const TRACE_FIELDS: &[TraceField] = &[
     field("sni", Fact::Placeholder("{ployz_trace_sni}")),
     field("request_id", Fact::Placeholder("{http.request.uuid}")),
     field("ts", Fact::Placeholder("{time.now.unix}")),
-    cloudflare("via", Fact::Placeholder("cloudflare")),
-    cloudflare("cf_ray", Fact::Placeholder("{ployz_trace_ray}")),
-    cloudflare("client_ip", Fact::Placeholder("{http.vars.client_ip}")),
+];
+
+const CLOUDFLARE_FIELDS: &[(&str, &str)] = &[
+    ("via", "cloudflare"),
+    ("cf_ray", "{ployz_trace_ray}"),
+    ("client_ip", "{http.vars.client_ip}"),
 ];
 
 /// What a routed hostname's trace page reports as `status`.
@@ -128,8 +118,6 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// The `handle` route that answers the page. Its listener's [`prelude`] has already
-    /// read the request.
     pub(super) fn route(&self) -> Value {
         json!({
             "match": [{"method": ["GET"], "path": [TRACE_PATH]}],
@@ -137,11 +125,9 @@ impl<'a> Trace<'a> {
         })
     }
 
-    /// The facts, then each request line, then the Cloudflare lines the prelude filled in.
     fn body(&self) -> String {
         let body: String = TRACE_FIELDS
             .iter()
-            .filter(|field| !field.cloudflare_only)
             .map(|field| {
                 let value = match field.value {
                     Fact::Server => self.machine.as_str(),
@@ -153,26 +139,17 @@ impl<'a> Trace<'a> {
                 format!("{}={value}\n", field.key)
             })
             .collect();
-        body + "{http.vars." + CLOUDFLARE_LINES + "}"
+        body + "{http.vars." + CLOUDFLARE_LINES_VAR + "}"
     }
 }
 
-/// The variable a trace page's last lines come from: empty, or the Cloudflare lines.
-pub(super) const CLOUDFLARE_LINES: &str = "ployz_trace_cloudflare";
+pub(super) const CLOUDFLARE_LINES_VAR: &str = "ployz_trace_cloudflare";
 
-/// What every trace page on a listener shares, run once ahead of its sites: request values
-/// matched whole or left empty, the page's headers, and the Cloudflare lines for a
-/// Cloudflare peer. Per site this cost a reload a regex compile and a range parse each.
-pub(super) fn prelude() -> Value {
-    let cloudflare_lines: String = TRACE_FIELDS
+/// Request values reach the page matched whole, or left empty.
+pub(super) fn prepare_trace() -> Value {
+    let cloudflare_lines: String = CLOUDFLARE_FIELDS
         .iter()
-        .filter(|field| field.cloudflare_only)
-        .map(|field| {
-            let Fact::Placeholder(value) = field.value else {
-                unreachable!("Cloudflare lines are request values")
-            };
-            format!("{}={value}\n", field.key)
-        })
+        .map(|(key, value)| format!("{key}={value}\n"))
         .collect();
     json!({
         "match": [{"method": ["GET"], "path": [TRACE_PATH]}],
@@ -182,10 +159,10 @@ pub(super) fn prelude() -> Value {
             map("http.request.header.Cf-Ray", "ployz_trace_ray", "[0-9A-Fa-f]{16,32}-[A-Z]{3}"),
             headers_response(json!({"Content-Type": ["text/plain; charset=utf-8"]}), false),
             headers_response(json!({"Cache-Control": ["no-store"]}), false),
-            {"handler": "vars", CLOUDFLARE_LINES: ""},
+            {"handler": "vars", CLOUDFLARE_LINES_VAR: ""},
             subroute(vec![json!({
                 "match": [{"remote_ip": {"ranges": CLOUDFLARE_RANGES}}],
-                "handle": [{"handler": "vars", CLOUDFLARE_LINES: cloudflare_lines}],
+                "handle": [{"handler": "vars", CLOUDFLARE_LINES_VAR: cloudflare_lines}],
             })]),
         ],
     })
@@ -201,9 +178,7 @@ fn map(source: &str, destination: &str, pattern: &str) -> Value {
     })
 }
 
-/// A listener's first route: the access log's `request_id`, then the `ployz-server` and
-/// `ployz-request-id` headers, deferred so they replace any same-named header an app sends.
-pub(super) fn shared_handlers(machine: &MachineId) -> Value {
+pub(super) fn stamp_requests(machine: &MachineId) -> Value {
     json!({"handle": [super::log_append("request_id", "{http.request.uuid}"), ployz_headers(machine)]})
 }
 

@@ -87,7 +87,6 @@ fn server<'a>(config: &'a Value, listen: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no server listens on {listen}"))
 }
 
-/// The routes the listener on `listen` runs ahead of every site.
 fn shared<'a>(config: &'a Value, listen: &str) -> &'a [Value] {
     let routes = server(config, listen)["routes"].as_array().unwrap();
     let sites = routes
@@ -97,7 +96,6 @@ fn shared<'a>(config: &'a Value, listen: &str) -> &'a [Value] {
     &routes[..sites]
 }
 
-/// The site routes of the listener on `listen`, each terminal.
 fn sites<'a>(config: &'a Value, listen: &str) -> impl Iterator<Item = &'a Value> {
     server(config, listen)["routes"]
         .as_array()
@@ -106,8 +104,6 @@ fn sites<'a>(config: &'a Value, listen: &str) -> impl Iterator<Item = &'a Value>
         .skip(shared(config, listen).len())
 }
 
-/// The routes the listener on `listen` runs for `host`, or for any other hostname with
-/// `None`, after its shared routes.
 fn site<'a>(config: &'a Value, listen: &str, host: Option<&str>) -> Option<&'a [Value]> {
     sites(config, listen)
         .find(|route| match host {

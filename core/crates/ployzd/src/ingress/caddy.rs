@@ -34,7 +34,7 @@ use crate::{
 mod trace;
 
 pub(super) use trace::ployz_headers;
-use trace::{Trace, client_ip_route, prelude, shared_handlers};
+use trace::{Trace, client_ip_route, prepare_trace, stamp_requests};
 
 /// The JSON config a starting Caddy reads, beside the Caddyfile an older daemon wrote.
 pub const CONFIG_FILE: &str = "caddy.json";
@@ -300,7 +300,7 @@ fn config(projection: &IngressProjection) -> Value {
     http.site(
         None,
         SiteRoutes {
-            first: Vec::new(),
+            log_fields: Vec::new(),
             handles: vec![
                 verify_handle(INGRESS_VERIFY_PATH, machine),
                 hostname_verify.clone(),
@@ -315,7 +315,7 @@ fn config(projection: &IngressProjection) -> Value {
     https.site(
         None,
         SiteRoutes {
-            first: Vec::new(),
+            log_fields: Vec::new(),
             handles: vec![unpublished.route()],
             answer: vec![not_deployed()],
             logger: Logger::Default,
@@ -326,7 +326,7 @@ fn config(projection: &IngressProjection) -> Value {
     tunnel.site(
         None,
         SiteRoutes {
-            first: Vec::new(),
+            log_fields: Vec::new(),
             handles: vec![hostname_verify, unpublished.route()],
             answer: vec![not_deployed()],
             logger: Logger::Default,
@@ -345,7 +345,7 @@ fn config(projection: &IngressProjection) -> Value {
         .any(|listener| !listener.requests.is_empty());
     let https_server = json!({
         "listen": [":443"],
-        "routes": https.routes,
+        "routes": https.routes(),
         "errors": errors,
         "automatic_https": {"disable": true},
         "trusted_proxies": cloudflare,
@@ -362,7 +362,7 @@ fn config(projection: &IngressProjection) -> Value {
         "srv0": https_server,
         "srv1": {
             "listen": [":80"],
-            "routes": http.routes,
+            "routes": http.routes(),
             "errors": errors,
             "automatic_https": {"disable": true},
             "trusted_proxies": cloudflare,
@@ -372,7 +372,7 @@ fn config(projection: &IngressProjection) -> Value {
         // The origin socket's only peer is the Tunnel door, which reports the visitor.
         "srv2": {
             "listen": [tunnel_origin_listener()],
-            "routes": tunnel.routes,
+            "routes": tunnel.routes(),
             "errors": errors,
             "automatic_https": tunnel_automatic,
             "trusted_proxies_unix": true,
@@ -455,10 +455,8 @@ enum Logger {
     Requests,
 }
 
-/// One site's routes, in the order Caddy runs them after its listener's shared routes.
 struct SiteRoutes {
-    /// Handlers every request for the site runs first.
-    first: Vec<Value>,
+    log_fields: Vec<Value>,
     /// Mutually exclusive `handle` routes, each matching one path.
     handles: Vec<Value>,
     answer: Vec<Value>,
@@ -467,7 +465,7 @@ struct SiteRoutes {
 
 /// A site's answer and the facts its trace page reports, before its own `handle` routes.
 struct SiteAnswer {
-    first: Vec<Value>,
+    log_fields: Vec<Value>,
     trace: Value,
     redirect: Option<Value>,
     answer: Vec<Value>,
@@ -487,7 +485,7 @@ impl SiteAnswer {
         if endpoints.is_empty() {
             answer.answer = vec![ErrorPage::NotRunning.route()];
         } else {
-            answer.first.push(log_append(
+            answer.log_fields.push(log_append(
                 "upstream",
                 "{http.reverse_proxy.upstream.hostport}",
             ));
@@ -507,7 +505,7 @@ impl SiteAnswer {
             .expect("a routed site has a publication")
             .owner;
         Self {
-            first: vec![
+            log_fields: vec![
                 log_append("namespace", owner.namespace.as_str()),
                 log_append("service", owner.name.as_str()),
             ],
@@ -523,7 +521,7 @@ impl SiteAnswer {
         handles.push(self.trace);
         handles.extend(self.redirect);
         SiteRoutes {
-            first: self.first,
+            log_fields: self.log_fields,
             handles,
             answer: self.answer,
             logger: self.logger,
@@ -549,7 +547,7 @@ fn answer(
             answer
         }
         Serve::Unrouted(Unrouted::NotDeployed) => SiteAnswer {
-            first: Vec::new(),
+            log_fields: Vec::new(),
             trace: Trace::unpublished(&projection.machine.id).route(),
             redirect: None,
             answer: vec![ErrorPage::NotDeployed.route()],
@@ -562,42 +560,46 @@ fn answer(
 /// The routes of one listener, and the hostnames that log to the request file.
 struct Listener {
     door: Door,
-    routes: Vec<Value>,
+    shared: Vec<Value>,
+    sites: Vec<Value>,
     hosts: Vec<String>,
     requests: Vec<String>,
 }
 
 impl Listener {
-    /// A listener whose first routes are what every one of its sites runs, so a reload
-    /// provisions them once rather than once per site.
     fn new(machine: &MachineId, door: Door) -> Self {
-        let mut routes = vec![shared_handlers(machine), client_ip_route()];
+        let mut shared = vec![stamp_requests(machine), client_ip_route()];
         if door == Door::Tunnel {
-            routes.push(json!({
+            shared.push(json!({
                 "match": [{"header": {"X-Forwarded-Proto": null}}],
                 "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
             }));
         }
-        routes.push(prelude());
+        shared.push(prepare_trace());
         Self {
             door,
-            routes,
+            shared,
+            sites: Vec::new(),
             hosts: Vec::new(),
             requests: Vec::new(),
         }
     }
 
+    fn routes(&self) -> Vec<Value> {
+        [&self.shared[..], &self.sites[..]].concat()
+    }
+
     /// Add a site for `host`, or the catch-all for `None`, which must come last.
     fn site(&mut self, host: Option<&str>, site: SiteRoutes) {
         let SiteRoutes {
-            first,
+            log_fields,
             mut handles,
             answer,
             logger,
         } = site;
         let mut routes = Vec::new();
-        if !first.is_empty() {
-            routes.push(json!({"handle": first}));
+        if !log_fields.is_empty() {
+            routes.push(json!({"handle": log_fields}));
         }
         if self.door == Door::Tunnel {
             routes.push(json!({
@@ -624,7 +626,7 @@ impl Listener {
                 self.requests.push(host.to_owned());
             }
         }
-        self.routes.push(route.into());
+        self.sites.push(route.into());
     }
 
     fn logs(&self, default: &str) -> Value {
