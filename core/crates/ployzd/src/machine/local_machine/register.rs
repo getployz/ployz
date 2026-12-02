@@ -18,7 +18,7 @@ impl LocalMachine {
     /// Rejects absent assignments, invalid assignments, unavailable storage, or
     /// a Cluster network not yet published.
     pub async fn register(&self, request: RegisterRequest) -> Result<Registered, Error> {
-        let (mut registered, members) = self
+        let published = self
             .finish_members(move |local| async move {
                 local.record().require_participating()?;
                 if request.assigned_subnet.is_none() {
@@ -27,9 +27,15 @@ impl LocalMachine {
                 local.publish_assignment(request).await
             })
             .await?;
-        let members = match members {
-            Some(members) => members,
-            None => self.replicated()?.machines().await?.observations,
+        let (mut registered, members) = match published {
+            Published::Admitted {
+                registered,
+                members,
+            } => (registered, members),
+            Published::Replayed(registered) => (
+                registered,
+                self.replicated()?.machines().await?.observations,
+            ),
         };
         let joiner = registered.assigned_machine.id;
         registered.visible_peers = members
@@ -44,10 +50,7 @@ impl LocalMachine {
     /// which runs one at a time. A delete gossiped from another Member can, so the
     /// write itself refuses a row this store deleted, and a write that left no row is
     /// refused as a removal.
-    async fn publish_assignment(
-        &self,
-        request: RegisterRequest,
-    ) -> Result<(Registered, Option<Vec<Machine>>), Error> {
+    async fn publish_assignment(&self, request: RegisterRequest) -> Result<Published, Error> {
         let replicated = self.replicated()?;
         let declared = replicated
             .cluster_doors()
@@ -97,7 +100,7 @@ impl LocalMachine {
                 return self
                     .replay_join(stored, &request, replicated, &publication)
                     .await
-                    .map(|registered| (registered, None));
+                    .map(Published::Replayed);
             }
         };
         let members = replicated.machines().await?.observations;
@@ -157,7 +160,10 @@ impl LocalMachine {
                 sealed_trust: seals_trust,
             },
         )?;
-        Ok((registration.without_peers(), Some(members)))
+        Ok(Published::Admitted {
+            registered: registration.without_peers(),
+            members,
+        })
     }
 
     /// The capsule for a joiner: the Sealing Key and `approval`, then this Machine's floors
@@ -317,4 +323,12 @@ fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
     }
+}
+
+enum Published {
+    Admitted {
+        registered: Registered,
+        members: Vec<Machine>,
+    },
+    Replayed(Registered),
 }
