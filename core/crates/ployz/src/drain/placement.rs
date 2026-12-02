@@ -1495,21 +1495,21 @@ mod tests {
         }]
     }
 
-    /// A drain can't tell whether the destination admits the copy Signed or Free, so it
-    /// counts the whole bridge: a Server with room in any part takes the move.
+    /// A moved copy is admitted under the signed versions it runs, so it needs a free
+    /// address in the Signed part it takes, whatever room the bridge has elsewhere.
     #[test]
-    fn a_drain_counts_the_whole_bridge() {
+    fn a_drain_counts_the_part_its_copy_takes() {
         let service = QualifiedService::parse("app/api").unwrap();
-        for (free_endpoints, refused) in [(5, false), (0, true)] {
+        for (open, refused) in [(5, false), (0, true)] {
             let snapshot = DeploySnapshot {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
                         ployz_core::BridgeEndpointCapacity::new(
                             253,
-                            253 - free_endpoints,
+                            248,
                             ployz_core::FreeAddresses {
-                                open: 0,
+                                open,
                                 ..ployz_core::FreeAddresses::each(5)
                             },
                         ),
@@ -1521,7 +1521,7 @@ mod tests {
             assert_eq!(
                 refusal(&snapshot, &service, &movable(&snapshot, &service)).is_some(),
                 refused,
-                "{free_endpoints} free endpoints"
+                "{open} free open addresses"
             );
         }
     }
