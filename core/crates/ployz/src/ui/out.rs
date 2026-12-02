@@ -13,6 +13,7 @@
 use std::fmt::Display;
 use std::io::Write as _;
 
+use clap::ArgMatches;
 use serde::Serialize;
 
 use super::Gaps;
@@ -30,11 +31,47 @@ pub(crate) enum Output {
 #[derive(Debug)]
 pub(crate) struct Done(());
 
+/// A command's handler, by the kind of output it declares. Calling it is what hands the
+/// handler its writer.
+#[derive(Clone, Copy)]
+pub(crate) enum Run {
+    Result(fn(&ArgMatches, Answer) -> Result<Done, Failure>),
+    Events(fn(&ArgMatches, Follow) -> Result<Done, Failure>),
+    Lines(fn(&ArgMatches, Lines) -> Result<Done, Failure>),
+    Raw(fn(&ArgMatches, Raw) -> Result<Done, Failure>),
+}
+
+impl Run {
+    pub(crate) const fn output(&self) -> Output {
+        match self {
+            Self::Result(_) => Output::Result,
+            Self::Events(_) => Output::Events,
+            Self::Lines(_) => Output::Lines,
+            Self::Raw(_) => Output::Raw,
+        }
+    }
+
+    pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Failure> {
+        match self {
+            Self::Result(run) => run(matches, Answer(())).map(drop),
+            Self::Events(run) => run(matches, Follow(())).map(drop),
+            Self::Lines(run) => run(matches, Lines(())).map(drop),
+            Self::Raw(run) => run(matches, Raw(())).map(drop),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Answer(());
 
 impl Answer {
+    #[cfg(test)]
     pub(crate) const fn granted() -> Self {
+        Self(())
+    }
+
+    /// For the answers dispatch gives outside any [`Run`]: `--version` and a published command.
+    pub(crate) const fn unlisted() -> Self {
         Self(())
     }
 
@@ -106,7 +143,13 @@ impl Answer {
 pub(crate) struct Follow(());
 
 impl Follow {
+    #[cfg(test)]
     pub(crate) const fn granted() -> Self {
+        Self(())
+    }
+
+    /// For `server add` run through the installer seam, which no [`Run`] dispatches.
+    pub(crate) const fn unlisted() -> Self {
         Self(())
     }
 
@@ -138,6 +181,7 @@ pub(crate) trait Item {
 pub(crate) struct Lines(());
 
 impl Lines {
+    #[cfg(test)]
     pub(crate) const fn granted() -> Self {
         Self(())
     }
@@ -180,10 +224,6 @@ impl Lines {
 pub(crate) struct Raw(());
 
 impl Raw {
-    pub(crate) const fn granted() -> Self {
-        Self(())
-    }
-
     #[expect(
         clippy::disallowed_methods,
         reason = "what another program wrote, relayed byte for byte"

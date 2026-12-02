@@ -144,7 +144,7 @@ pub(crate) fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Va
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn finish<T: Serialize + ?Sized>(
+pub(super) fn finish<T: Serialize + ?Sized>(
     value: &T,
     human: impl FnOnce(),
 ) -> Result<(), Failure> {
@@ -157,31 +157,12 @@ pub(crate) fn finish<T: Serialize + ?Sized>(
     }
 }
 
-/// Finish with a list: `value` under `--json`, else `table` on stdout. An
-/// empty list says so on stderr, and a pipe still gets the header.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn list<T: Serialize + ?Sized>(value: &T, table: &Table) -> Result<(), Failure> {
-    finish(value, || rows(table))
-}
-
 /// A list's human form, inside a `finish` that owns the result.
 pub(crate) fn rows(table: &Table) {
     if table.is_empty() {
         note(table.empty_sentence());
     }
     let _ = table.write(&mut super::stdout(), aligned());
-}
-
-/// Finish with one record: `value` under `--json`, else `record` on stdout.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn fields<T: Serialize + ?Sized>(value: &T, fields: &Fields) -> Result<(), Failure> {
-    finish(value, || record(fields))
 }
 
 /// A record's human form, inside a `finish` that owns the result.
@@ -198,25 +179,12 @@ pub(crate) fn write_fields(record: &Fields) -> io::Result<()> {
     record.write(&mut super::stdout(), aligned())
 }
 
-/// Finish with what the command did: `value` under `--json`, else `sentence`
-/// on stdout.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn done<T: Serialize + ?Sized>(
-    value: &T,
-    sentence: impl Display,
-) -> Result<(), Failure> {
-    finish(value, || stream(sentence))
-}
-
 /// Print `value` as pretty JSON in both modes, for inspect-style commands.
 ///
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     let warnings = WARNINGS.take();
     let mut value = serde_json::to_value(value)?;
     if let (false, Some(fields)) = (warnings.is_empty(), value.as_object_mut()) {
@@ -238,7 +206,7 @@ pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     if json() {
         show(value)
     } else {
@@ -253,7 +221,7 @@ pub(crate) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or the follow-up failure.
-pub(crate) fn emit_committed(
+pub(super) fn emit_committed(
     mut result: serde_json::Value,
     follow_up: Result<(), Failure>,
 ) -> Result<(), Failure> {
@@ -269,7 +237,7 @@ pub(crate) fn emit_committed(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     if json() {
         super::Json::stdout().write(value, false)?;
     }
@@ -280,7 +248,7 @@ pub(crate) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure>
 /// Under `--json`, one event on its own stdout line as it happens: `{"event": name, "at": now}`
 /// with `fields`. The command's result still follows, as the stream's last line. A no-op
 /// without `--json`, and from any thread, so a progress worker streams too.
-pub(crate) fn event(name: &str, fields: serde_json::Value) {
+pub(super) fn event(name: &str, fields: serde_json::Value) {
     if !json() {
         return;
     }
@@ -643,7 +611,7 @@ pub(crate) fn unanswered<'a>(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or [`Failure::partial`].
-pub(crate) fn finish_fanout(
+pub(super) fn finish_fanout(
     key: &str,
     value: &impl Serialize,
     gaps: &Gaps,

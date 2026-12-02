@@ -261,11 +261,12 @@ fn kinds() -> Vec<(String, String)> {
         .and_then(Value::as_array)
         .expect("schema lists commands")
         .iter()
-        .filter_map(|command| {
-            Some((
-                command.get("command")?.as_str()?.to_owned(),
-                command.get("output")?.as_str()?.to_owned(),
-            ))
+        .map(|command| {
+            let name = command["command"].as_str().unwrap();
+            let kind = command["output"]
+                .as_str()
+                .unwrap_or_else(|| panic!("`{name}` names no kind of output"));
+            (name.to_owned(), kind.to_owned())
         })
         .collect()
 }
@@ -297,7 +298,7 @@ fn each_command_prints_what_its_kind_allows() {
     for call in CALLS {
         assert!(
             kinds.iter().any(|(command, _)| command == call.command),
-            "`{}` no longer names its kind of output",
+            "`{}` is no longer a command",
             call.command
         );
     }
