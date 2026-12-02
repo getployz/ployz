@@ -284,6 +284,11 @@ pub(super) fn snapshot_peers(
     Some(peers)
 }
 
+pub(super) struct Applied {
+    pub(super) settled: bool,
+    pub(super) routed: Result<(), NetworkError>,
+}
+
 pub(super) struct PeerChanges<'peers> {
     pub(super) updates: Vec<&'peers Peer>,
     pub(super) removals: Vec<&'peers Key>,
@@ -553,12 +558,25 @@ impl NetworkPlane {
                 PeerSet::Snapshot { answered }
             }
         };
+        if !local.record().peers_as(&record) {
+            return Ok(false);
+        }
         let selected = &record.selected_endpoints;
         let now = SystemTime::now();
         let previous = std::mem::take(&mut self.endpoint_peers);
         let (planned, roamed_while_away) =
             rebuild_selections(planned, previous, &host.peers, selected, now);
-        let settled = self.apply_peers(&planned, &set, &record)?;
+        let applied = self.apply_peers(&planned, &set, &record)?;
+        let settled = applied.settled
+            && applied
+                .routed
+                .inspect_err(|error| {
+                    eprintln!(
+                        "failed to route the mesh, trying again: {error}",
+                        error = ployz_core::error_chain::inline(error),
+                    );
+                })
+                .is_ok();
         self.endpoint_peers = planned;
         for (peer, endpoint) in roamed_while_away {
             memory.remember(peer, endpoint);
@@ -613,13 +631,12 @@ impl NetworkPlane {
         port_held_elsewhere(WIREGUARD_PORT, failure)
     }
 
-    /// Whether the plan settled, as [`PeerChanges::settled`] says, and every route was written.
     pub(super) fn apply_peers(
         &mut self,
         peers: &[MeshPeer],
         set: &PeerSet,
         record: &LocalMachineRecord,
-    ) -> Result<bool, NetworkError> {
+    ) -> Result<Applied, NetworkError> {
         let wg_peers = peers
             .iter()
             .map(|peer| wireguard_peer(peer, peer.selected()))
@@ -642,15 +659,7 @@ impl NetworkPlane {
             self.lowered.contains_key(machine_id)
                 || peers.iter().any(|peer| peer.machine_id == *machine_id)
         });
-        let routed = self
-            .routes
-            .install(&desired, &mut IpRoute)
-            .inspect_err(|error| {
-                eprintln!(
-                    "failed to route the mesh, trying again: {error}",
-                    error = ployz_core::error_chain::inline(error),
-                );
-            });
+        let routed = self.routes.install(&desired, &mut IpRoute);
         for key in changes.removals {
             self.wireguard.remove_peer(key)?;
         }
@@ -665,7 +674,10 @@ impl NetworkPlane {
                 })
                 .collect(),
         );
-        Ok(changes.settled && routed.is_ok())
+        Ok(Applied {
+            settled: changes.settled,
+            routed,
+        })
     }
 
     pub(super) fn poll_endpoints(&mut self, memory: &EndpointMemory) {
