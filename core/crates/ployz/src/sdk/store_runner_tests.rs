@@ -2111,6 +2111,7 @@ async fn a_join_failure_after_live_keeps_the_applied_result_and_marks_cleanup_un
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(None),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
 
     let result = run
@@ -2150,6 +2151,7 @@ async fn a_join_failure_before_the_outcome_is_returned_and_marks_the_run_unknown
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(None),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let error = running.finished().await.unwrap_err();
 
@@ -2229,6 +2231,7 @@ async fn a_switch_event_survives_abort_before_the_outcome() {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(Some(rx)),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let scrub = Scrub {
         environment: environment(),
@@ -2314,6 +2317,7 @@ async fn a_join_error_during_a_store_outage(expire: bool) {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(None),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let finishing = run.finish_retirement(&running, recorded, Vec::new());
     tokio::pin!(finishing);
@@ -2390,6 +2394,7 @@ async fn an_unacknowledged_finished_write_returns_applied_with_cleanup_unconfirm
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(Some(events)),
         join: tokio::sync::Mutex::new(Some(tokio::spawn(async move { Ok(outcome) }))),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let finishing = run.finish_retirement(&running, recorded, Vec::new());
     tokio::pin!(finishing);
@@ -2464,6 +2469,7 @@ async fn the_join_error_returns_when_the_store_is_unreadable_past_the_lease() {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(None),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let finishing = run.finish_retirement(&running, recorded, Vec::new());
     tokio::pin!(finishing);
@@ -2535,6 +2541,7 @@ async fn a_join_failure_records_pending_live_at_after_the_store_recovers() {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(None),
         join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
     };
 
     assert!(
@@ -2618,6 +2625,7 @@ async fn executing_behind(
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(Some(queued)),
         join: tokio::sync::Mutex::new(Some(tokio::spawn(async move { ended }))),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let scrub = Scrub {
         environment: environment(),
@@ -2753,6 +2761,7 @@ async fn rows_held_behind_a_step_are_recorded_while_the_deploy_waits() {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(Some(queued)),
         join: tokio::sync::Mutex::new(Some(tokio::spawn(async { success() }))),
+        started: crate::deploy::StartedReplicas::default(),
     };
     let scrub = Scrub {
         environment: environment(),
