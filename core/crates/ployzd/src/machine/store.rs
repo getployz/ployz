@@ -1694,12 +1694,6 @@ pub(crate) fn path(data_dir: &Path) -> PathBuf {
     data_dir.join(STATE_FILE_NAME)
 }
 
-/// Whether `data_dir` holds an entry named as the Machine record, which makes the
-/// directory Ployz's to the claim.
-///
-/// # Errors
-///
-/// Returns an error when the entry cannot be looked up.
 pub(crate) fn holds_record(data_dir: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path(data_dir)) {
         Ok(_) => Ok(true),

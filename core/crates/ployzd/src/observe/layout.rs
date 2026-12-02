@@ -43,38 +43,44 @@ pub(crate) const NANOS_PER_SEC: i64 = 1_000_000_000;
 
 /// The versioned root of the observe store, `<data_dir>/observe/v1`.
 #[derive(Clone, Debug)]
-pub struct StoreRoot(PathBuf);
+pub struct StoreRoot {
+    data_dir: PathBuf,
+    path: PathBuf,
+}
 
 impl StoreRoot {
     #[must_use]
     pub fn under(data_dir: &Path) -> Self {
-        Self(data_dir.join(STORE_DIR).join(VERSION_DIR))
+        Self {
+            data_dir: data_dir.to_path_buf(),
+            path: data_dir.join(STORE_DIR).join(VERSION_DIR),
+        }
     }
 
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 
     #[must_use]
     pub fn crash_outbox(&self) -> PathBuf {
-        self.0.join(OUTBOX_DIR).join(CRASH_DIR)
+        self.path.join(OUTBOX_DIR).join(CRASH_DIR)
     }
 
     #[must_use]
     pub fn settled(&self) -> PathBuf {
-        self.0.join(SETTLED_DIR)
+        self.path.join(SETTLED_DIR)
     }
 
     #[must_use]
     pub fn resume_from(&self) -> PathBuf {
-        self.0.join(RESUME_FILE)
+        self.path.join(RESUME_FILE)
     }
 
     /// `<data_dir>/observe`, which holds the version dirs.
     #[must_use]
     pub fn base(&self) -> &Path {
-        self.0.parent().unwrap_or(&self.0)
+        self.path.parent().unwrap_or(&self.path)
     }
 
     /// Creates the store, then deletes any version dir that is not `v1` and the dirs earlier
@@ -82,9 +88,7 @@ impl StoreRoot {
     ///
     /// The store is disposable, so a format this release does not know is
     /// thrown away rather than migrated. Only names shaped like a version
-    /// (`v` and digits) are deleted. Observe starts before the daemon claims the data dir,
-    /// and until a record makes it Ployz's, these paths are someone else's: the claim
-    /// refuses a dir holding any of them.
+    /// (`v` and digits) are deleted.
     ///
     /// # Errors
     ///
@@ -94,9 +98,8 @@ impl StoreRoot {
     pub fn prepare(&self) -> io::Result<()> {
         let parent = self.base();
         create_store_dir(parent)?;
-        create_store_dir(&self.0)?;
-        let data_dir = parent.parent().unwrap_or(parent);
-        if !crate::machine::store::holds_record(data_dir)? {
+        create_store_dir(&self.path)?;
+        if !crate::machine::store::holds_record(&self.data_dir)? {
             return Ok(());
         }
         for entry in fs::read_dir(parent)? {
@@ -113,8 +116,8 @@ impl StoreRoot {
         }
         let retired = RETIRED_OUTBOXES
             .iter()
-            .map(|name| self.0.join(OUTBOX_DIR).join(name))
-            .chain(RETIRED_DIRS.iter().map(|name| self.0.join(name)));
+            .map(|name| self.path.join(OUTBOX_DIR).join(name))
+            .chain(RETIRED_DIRS.iter().map(|name| self.path.join(name)));
         for path in retired {
             match fs::remove_dir_all(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
