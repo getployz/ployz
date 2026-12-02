@@ -892,3 +892,23 @@ fn a_runners_prune_removes_only_what_its_admission_named() {
     );
     assert!(!removes(&unrecorded, 'd'));
 }
+
+#[test]
+fn a_named_removal_needs_no_admission_beside_a_runners_prune() {
+    let (web, snapshot) = shop_with_obsolete_debug();
+    let plan = preview_deploy(
+        &DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            [&web],
+            PlanOptions {
+                removals: ServiceRemovals::from_names([ServiceName::parse("debug").unwrap()]),
+                admitted_prune: AdmittedPrune::Names(BTreeSet::new()),
+                ..PlanOptions::default()
+            },
+        ),
+        &snapshot,
+    )
+    .unwrap();
+    assert_eq!(plan.prune_refusal, None);
+    assert!(removes(&plan, 'd'));
+}

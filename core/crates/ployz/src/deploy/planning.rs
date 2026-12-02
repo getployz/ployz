@@ -1007,10 +1007,12 @@ fn prune_refusal(
     intent
         .prune_refusal(snapshot.is_observer_complete())
         .or_else(|| {
-            intent
-                .options
-                .admitted_prune
-                .refusal(&obsolete_services(intent, services))
+            intent.options.admitted_prune.refusal(
+                &obsolete_services(intent, services)
+                    .into_iter()
+                    .filter(|service| !intent.options.removals.contains(&service.name))
+                    .collect::<Vec<_>>(),
+            )
         })
 }
 
@@ -1636,7 +1638,7 @@ fn assemble_plan(
         !intent.options.removals.is_empty()
             || !retiring.is_empty()
             || (intent.prune_refusal(true).is_none()
-                && prune_refusal.is_some()
+                && prune_refusal == Some(PruneRefusal::IncompleteSnapshot)
                 && !would_remove.is_empty()),
         snapshot,
         &picked,

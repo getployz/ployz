@@ -303,6 +303,7 @@ pub(crate) fn retry(
                     .into(),
                 json_text(&Run {
                     prune: stored.run.prune,
+                    prune_grant: stored.run.prune.then_some(PruneGrant::Unbound),
                     ..Run::default()
                 })
                 .as_str()

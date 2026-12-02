@@ -77,7 +77,8 @@ is destructive, like `ployz service rm`:
   `Redeploy #16 once every server answers, or have an owner or admin redeploy it.`, or, when it
   names a service it removes, `Have an owner or admin redeploy #16.`
 
-A service started after the deploy was queued, and before it ran, is removed without being listed.
+When Ployz Cloud asked your servers before queueing, a service started after the deploy was queued
+isn't removed: the deploy skips pruning and says so. Otherwise it is removed without being listed.
 
 Removing a service while a server that may run one of its replicas is down, or can't be checked,
 still removes the replicas on the servers that answer. The service reads removed and names that
