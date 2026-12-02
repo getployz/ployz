@@ -4,6 +4,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { readPlacementBlockers } from "./volume-placement.gates.server";
+import { withRows } from "#/test/organization-runtime";
 
 const machine = (name: string, capabilities: readonly string[]) => ({ machine: { name, runtime: { capabilities } }, storage: { state: "pool" } });
 
@@ -15,12 +16,12 @@ const SERVES = [requirements.volumeMove.capability];
 const LACKS = ["ployz.logs.tail.v1"];
 
 const reading = (frame: Frame) => readPlacementBlockers("org-1").pipe(
-  Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+  Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()(withRows({
     cancel: () => Effect.void,
     open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
       runtimeRows: () => Effect.succeed(frame),
     }) }),
-  })),
+  }))),
   Effect.result,
   Effect.runPromise,
 );

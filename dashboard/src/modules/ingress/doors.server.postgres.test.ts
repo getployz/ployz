@@ -15,6 +15,7 @@ import { AppConfig } from "#/server/config.server";
 import type { SecretEncryption } from "#/utils/encrypted-secret.server";
 import type { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const ORG = "00000000-0000-4000-8000-00000000c2b1";
 const ADA = "00000000-0000-4000-8000-00000000c2b2";
@@ -50,7 +51,7 @@ const answering = (held: (doors: readonly string[]) => readonly string[] = (door
     },
   }),
 });
-const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.sync(() => session) });
+const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.sync(() => session) }));
 
 /** What the Store double answers a read with: the rows a switch looks at, and nothing for anything else. */
 type StoreRows =

@@ -53,6 +53,7 @@ import { Database } from "#/server/database.server";
 import { fakeGithubApi } from "#/test/fake-github";
 import { encodePublicError, NotFound, statusForPublicError } from "#/server/public-error";
 import { approveSigned } from "#/test/passkey-approval";
+import { withRows } from "#/test/organization-runtime";
 
 const origin = "http://localhost:3000";
 
@@ -1014,10 +1015,10 @@ it.live(
           runtimeRows: () => Effect.fail(new RuntimeConnectionFailure({ cause: "timed out" })),
           removeMachineMembership: (machine: string) => Effect.sync(() => { forgotten.push(machine); }),
         });
-        const runtime = {
+        const runtime = withRows({
           cancel: () => Effect.void, attach: () => Effect.void,
           open: () => Effect.succeed({ status: "connected" as const, connected }),
-        };
+        });
         const userId = (yield* resolveCaller(signedIn(alice))).userId;
         let runs = 0;
         const removeServer = (server: MachineId) => Effect.gen(function* () {
@@ -1121,7 +1122,7 @@ const removeDialEntry = Effect.fn(function* (otherAnswers: boolean, frameAnswers
         : replies.shift() ?? Effect.void;
     }),
   });
-  const runtime = {
+  const runtime = withRows({
     cancel: () => Effect.void, attach: () => Effect.void,
     open: (_organizationId: string, entry?: { readonly only: MachineId } | { readonly avoiding: MachineId }) =>
       Effect.succeed(entry !== undefined && "avoiding" in entry && entry.avoiding === machineId
@@ -1129,7 +1130,7 @@ const removeDialEntry = Effect.fn(function* (otherAnswers: boolean, frameAnswers
           ? { status: "connected" as const, connected: through(other) }
           : { status: "unreachable" as const, error: null }
         : { status: "connected" as const, connected: through(machineId) }),
-  };
+  });
   const removal = { organizationId, machineId, serverName: null, confirmDataLoss: [], teardown: null };
   const attempt = yield* requestMachineRemoveAttempt({ ...removal, requestedByUserId: caller.userId });
   const inngestRunId = "run-dial-entry";

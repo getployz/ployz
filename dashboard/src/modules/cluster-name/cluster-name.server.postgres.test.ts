@@ -18,6 +18,7 @@ import { operationProposals } from "#/modules/proposals/tables";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const ORG = "00000000-0000-4000-8000-00000000c1a1";
 const ADA = "00000000-0000-4000-8000-00000000c1a2";
@@ -33,7 +34,7 @@ const connected = (answer: (name: string) => Effect.Effect<string | null, PloyzS
   status: "connected",
   connected: asTestDouble<PloyzSession>()({ setClusterName: (name: string) => { named.push(name); return answer(name); } }),
 });
-const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.sync(() => session) });
+const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.sync(() => session) }));
 
 const run = <A, E>(effect: Effect.Effect<A, E, Database | InngestClient | OrganizationRuntime>) =>
   harness.runEffect(effect.pipe(Effect.provideService(InngestClient, inngest), Effect.provideService(OrganizationRuntime, runtime), Effect.provide(testConfigLayer({ DATABASE_URL: harness.databaseUrl }))));

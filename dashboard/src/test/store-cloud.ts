@@ -23,7 +23,7 @@ import { Database, DatabaseLive } from "#/server/database.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { fakeGithubApi, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
-import { noPairingChanges } from "#/test/organization-runtime";
+import { noPairingChanges, withRows } from "#/test/organization-runtime";
 import { postgresTestDatabase } from "#/test/postgres";
 import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
@@ -72,7 +72,7 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     Layer.succeed(RunningObserver, { observe: async () => ({ services: [], unanswered: [] }) }),
     fleet == null
       // No Cluster is paired: domains read as unobserved.
-      ? Layer.succeed(OrganizationRuntime, { cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }), attach: () => Effect.void })
+      ? Layer.succeed(OrganizationRuntime, withRows({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }), attach: () => Effect.void }))
       : makeOrganizationRuntimeLayer(
         () => Effect.succeed({ kind: "ready", generation: "fleet", connections: [...fleet.connections] }),
         noPairingChanges,

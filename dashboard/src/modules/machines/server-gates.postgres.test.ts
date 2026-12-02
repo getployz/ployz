@@ -21,6 +21,7 @@ import { OrganizationRuntime, type ConnectedRuntimeClient, type OrganizationRunt
 import { deleteCopy } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const LAB = "00000000-0000-4000-8000-00000000c002";
 const SLUG = "lab";
@@ -38,16 +39,16 @@ const inngest = asTestDouble<Inngest>()({
 });
 
 /** A Cluster whose first report never arrives. */
-const silentCluster = asTestDouble<OrganizationRuntimeService>()({
+const silentCluster = asTestDouble<OrganizationRuntimeService>()(withRows({
   cancel: () => Effect.void,
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ runtimeRows: () => Effect.succeed(null) }) }),
-});
+}));
 
 /** A Cluster Cloud holds no connection to. */
-const offlineCluster = asTestDouble<OrganizationRuntimeService>()({
+const offlineCluster = asTestDouble<OrganizationRuntimeService>()(withRows({
   cancel: () => Effect.void,
   open: () => Effect.succeed({ status: "no_connection" as const }),
-});
+}));
 
 type Gated = (actor: Actor) => Effect.Effect<unknown, unknown, never>;
 const at = { organizationSlug: SLUG, machineId: MACHINE } as never;

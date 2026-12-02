@@ -60,6 +60,16 @@ export const currentGeneration = Effect.fn("MachineConnections.generation")(func
   return sha256Hex(secret);
 });
 
+/**
+ * The current pairing's generation and the Sealing public key Cloud recorded for it (null while none); null without a
+ * current pairing. It decrypts only the pairing's secret, not each Server's.
+ */
+export const witnessPairing = Effect.fn("MachineConnections.witness")(function* (organizationId: string) {
+  const generation = yield* currentGeneration(organizationId);
+  if (generation === null) return null;
+  return { generation, sealingPublicKey: (yield* readSealingPublicKey(organizationId, generation)) ?? null };
+});
+
 /** The current pairing and the Machine that founded it, once one has; null without a current pairing. */
 export const currentFounder = Effect.fn("MachineConnections.founder")(function* (organizationId: string) {
   const { drizzle } = yield* Database;

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { Connection, MachineId, RowOp, RuntimeView } from "@ployz/sdk";
-import { Cause, Clock, Context, Data, Deferred, Effect, Exit, FiberSet, Layer, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Data, Deferred, Effect, Exit, type Fiber, FiberSet, Layer, Result, Schedule, Schema, Scope } from "effect";
 import {
   Ployz,
   PloyzProviderError,
@@ -12,7 +12,9 @@ import { makeRuntimeHubs, type HubSession, type RuntimeHubHook, type RuntimeTap 
 import {
   loadOrganizationConnections,
   logForeignServers,
+  witnessPairing,
 } from "#/modules/runtime/connections.server";
+import type { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
 import { currentChangeCursor, readChangeWindow, type OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
@@ -35,6 +37,9 @@ export const ORGANIZATION_CONNECT_TIMEOUT = "30 seconds";
 
 /** How long Cloud waits for a Cluster's runtime rows to be ready when it reads the Cluster once. */
 export const RUNTIME_ROWS_TIMEOUT_MS = 10_000;
+
+/** The Cluster time a read that looks once gets, so a slow Cluster never holds up what asked. */
+const LOOK_ONCE_CLUSTER_MS = 5_000;
 
 /**
  * How long a plan may spend reading the Cluster, all its reads together. The CLI gives the whole request 60 seconds,
@@ -114,6 +119,12 @@ export type RuntimeEntry = { readonly only: MachineId } | { readonly avoiding: M
  */
 export type RuntimeOpen = { readonly shared?: boolean };
 
+/** What one read of the Cluster's runtime rows found: the rows, no paired Cluster, or a paired Cluster that didn't connect. */
+export type RuntimeRowsRead =
+  | { readonly kind: "rows"; readonly view: RuntimeView }
+  | { readonly kind: "unpaired" }
+  | { readonly kind: "unreachable" };
+
 /** The Register refusals enrollment names: the entry answered, so its session still works. */
 const isRegisterRefusal = Schema.is(Schema.Struct({
   details: Schema.Union([
@@ -132,6 +143,11 @@ export interface OrganizationRuntimeService {
     entry?: RuntimeEntry,
     options?: RuntimeOpen,
   ) => Effect.Effect<ScopedRuntimeClientSession, Error, Scope.Scope>;
+  /**
+   * The Cluster's runtime rows, read from a stream issued after the call arrived. Calls that overlap while the read
+   * is still connecting share its one dial and stream; each waits within its own Cluster budget.
+   */
+  readonly rows: (organizationId: string) => Effect.Effect<RuntimeRowsRead, Error | RuntimeConnectionFailure | ClusterOutOfTime>;
   /** Attach a tab to the Organization's runtime hub until the scope closes (see `makeRuntimeHubs`). */
   readonly attach: (organizationId: string, tap: RuntimeTap) => Effect.Effect<void, never, Scope.Scope>;
 }
@@ -154,6 +170,14 @@ type LoadConnections = (
   },
   Error
 >;
+
+/**
+ * The pairing a read finds when it arrives: its generation and the Sealing public key Cloud recorded for it, null
+ * while it has none. Null while unpaired or being removed. Cheaper than `LoadConnections`, which decrypts every Server's.
+ */
+export type PairingWitness = (
+  organizationId: string,
+) => Effect.Effect<{ readonly generation: string; readonly sealingPublicKey: string | null } | null, Error>;
 
 /** The change log as a session watches its pairing: where to start, and whether `organization_pairing` changed since. */
 export type PairingChanges = {
@@ -276,11 +300,17 @@ function recordingRows(session: PloyzSession, record: (rows: MachineRows) => voi
   };
 }
 
+/**
+ * The Organization Runtime dialing what `loadConnections` loads. `witness` is what a read of the rows checks its
+ * pairing by before it joins another's; without one, it is read from a full load.
+ */
 export function makeOrganizationRuntimeLayer(
   loadConnections: LoadConnections,
   pairingChanges: PairingChanges,
   records: readonly RuntimeRecord[] = [],
   hook: RuntimeHubHook = () => () => undefined,
+  witness: PairingWitness = (organizationId) => Effect.map(loadConnections(organizationId), (access) =>
+    access.kind === "missing" ? null : { generation: access.generation, sealingPublicKey: access.sealingPublicKey ?? null }),
 ) {
   return Layer.effect(
     OrganizationRuntime,
@@ -288,6 +318,7 @@ export function makeOrganizationRuntimeLayer(
       const ployz = yield* Ployz;
       const record = yield* makeRuntimeRecorder(records);
       const layerScope = yield* Effect.scope;
+      const layerContext = yield* Effect.context<never>();
       type Session = {
         scope: Scope.Closeable;
         generation?: string;
@@ -295,11 +326,28 @@ export function makeOrganizationRuntimeLayer(
         closed: boolean;
       };
       const sessions = new Map<string, Set<Session>>();
+      type Witnessed = NonNullable<Effect.Success<ReturnType<PairingWitness>>>;
+      /** Reads of an Organization's rows that share one dial and stream: joinable until it issues the stream. */
+      type Cohort = {
+        readonly witnessed: Witnessed;
+        joinable: boolean;
+        removed: boolean;
+        leases: number;
+        leader?: Fiber.Fiber<unknown, unknown>;
+        readonly loaded: Deferred.Deferred<void>;
+        readonly read: Deferred.Deferred<RuntimeRowsRead, Error | RuntimeConnectionFailure>;
+      };
+      const cohorts = new Map<string, Cohort>();
       const close = (session: Session) => Effect.suspend(() => {
         session.closed = true;
         return Scope.close(session.scope, Exit.void);
       });
       const cancel = Effect.fn("OrganizationRuntime.cancel")(function* (organizationId: string, generation: string) {
+        const cohort = cohorts.get(organizationId);
+        if (cohort?.witnessed.generation === generation) {
+          cohort.removed = true;
+          cohorts.delete(organizationId);
+        }
         const active = sessions.get(organizationId);
         if (!active) return;
         yield* Effect.forEach([...active], (session) => {
@@ -345,7 +393,7 @@ export function makeOrganizationRuntimeLayer(
         return { cursor, access: yield* loadConnections(organizationId) } satisfies Loaded;
       });
       const openSession = Effect.fn("OrganizationRuntime.open")(function* (
-        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loaded?: Loaded, closeWithin = clusterRead,
+        organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loading?: Effect.Effect<Loaded, Error>, closeWithin = clusterRead,
       ) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
@@ -365,7 +413,7 @@ export function makeOrganizationRuntimeLayer(
           }));
           const noConnection: HubSession = { status: "no_connection" };
           return yield* Effect.gen(function* () {
-            const { cursor, access } = loaded ?? (yield* load(organizationId));
+            const { cursor, access } = yield* (loading ?? load(organizationId));
             if (session.closed || access.kind === "missing") return noConnection;
             session.generation = access.generation;
             if (session.removed.has(access.generation)) {
@@ -431,6 +479,8 @@ export function makeOrganizationRuntimeLayer(
       const hubs = yield* makeRuntimeHubs({ open: (organizationId) => openSession(organizationId, undefined, Effect.void), fold: ployz.rows, hook });
       type Shared = { users: number; readonly generation: string | null; readonly scope: Scope.Closeable; readonly opened: Deferred.Deferred<ScopedRuntimeClientSession, Error> };
       const shared = new Map<string, Shared>();
+      // No caller's budget reaches a session opened for several callers, so its close gets its own; past it the connection is aborted.
+      const closeAlone = <A, E, R>(close: Effect.Effect<A, E, R>) => clusterRead(close).pipe(withClusterBudget(SESSION_CLOSE_CLUSTER_MS));
       const unshare = (organizationId: string, held: Shared) => Effect.sync(() => {
         if (shared.get(organizationId) === held) shared.delete(organizationId);
       });
@@ -454,8 +504,7 @@ export function makeOrganizationRuntimeLayer(
             shared.set(organizationId, opening);
             held = opening;
             held.users += 1;
-            // No caller's budget reaches the shared session's close, so it gets its own; past it the connection is aborted.
-            yield* openSession(organizationId, undefined, unshare(organizationId, opening), loaded, <A, E, R>(close: Effect.Effect<A, E, R>) => clusterRead(close).pipe(withClusterBudget(SESSION_CLOSE_CLUSTER_MS))).pipe(
+            yield* openSession(organizationId, undefined, unshare(organizationId, opening), Effect.succeed(loaded), closeAlone).pipe(
               Effect.map(toClient),
               Effect.provideService(Scope.Scope, opening.scope),
               Effect.provideService(ClusterBudget, null),
@@ -496,8 +545,69 @@ export function makeOrganizationRuntimeLayer(
         };
         return { status: "connected" as const, connected: answering };
       });
+      // The leader of a cohort reads once for all its callers, in the layer's context rather than the caller's that
+      // elected it, so no caller's scope, Cluster budget or request reaches it. It is interruptible though elected
+      // without interruption, and settles `read` with however it ended.
+      const lead = (organizationId: string, cohort: Cohort) => Effect.gen(function* () {
+        const { witnessed } = cohort;
+        // Callers that witnessed one pairing never get another's rows, nor a removed one's.
+        const loading = Effect.uninterruptible(load(organizationId)).pipe(
+          Effect.map((loaded): Loaded => {
+            if (cohort.removed) return { ...loaded, access: { kind: "missing" } };
+            const { access } = loaded;
+            return access.kind === "ready" && access.generation === witnessed.generation && (access.sealingPublicKey ?? null) === witnessed.sealingPublicKey
+              ? loaded
+              : { ...loaded, access: { kind: "ready", generation: witnessed.generation, connections: [] } };
+          }),
+          Effect.ensuring(Deferred.succeed(cohort.loaded, undefined)),
+        );
+        const scope = yield* Scope.make();
+        return yield* Effect.gen(function* () {
+          const opened = yield* openSession(organizationId, undefined, Effect.void, loading, closeAlone);
+          if (opened.status === "no_connection") return { kind: "unpaired" } as const;
+          if (opened.status === "unreachable") return { kind: "unreachable" } as const;
+          cohort.joinable = false;
+          return { kind: "rows", view: yield* opened.session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS) } as const;
+        }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.onExit((exit) => Effect.sync(() => { cohort.joinable = false; }).pipe(
+            Effect.andThen(Deferred.done(cohort.read, exit)),
+            Effect.andThen(Deferred.succeed(cohort.loaded, undefined)),
+          )),
+          Effect.ensuring(Scope.close(scope, Exit.void)),
+        );
+      }).pipe(Effect.provideService(ClusterBudget, null), Effect.updateContext((_: Context.Context<never>) => layerContext), Effect.interruptible, Effect.ignore);
+      // Electing and leasing do no I/O, so callers that overlap find the same cohort.
+      const join = (organizationId: string, witnessed: Witnessed) => Effect.gen(function* () {
+        const open = cohorts.get(organizationId);
+        if (open !== undefined && open.joinable && open.witnessed.generation === witnessed.generation && open.witnessed.sealingPublicKey === witnessed.sealingPublicKey) {
+          open.leases += 1;
+          return open;
+        }
+        // A cohort that issued its stream, or read another pairing, is left to its callers.
+        const cohort: Cohort = { witnessed, joinable: true, removed: false, leases: 1, loaded: Deferred.makeUnsafe(), read: Deferred.makeUnsafe() };
+        cohorts.set(organizationId, cohort);
+        cohort.leader = yield* Effect.forkIn(lead(organizationId, cohort), layerScope);
+        return cohort;
+      });
+      const leave = (organizationId: string, cohort: Cohort) => Effect.sync(() => {
+        cohort.leases -= 1;
+        if (cohort.leases > 0) return;
+        if (cohorts.get(organizationId) === cohort) cohorts.delete(organizationId);
+        cohort.leader?.interruptUnsafe();
+      });
+      const rows = Effect.fn("OrganizationRuntime.rows")(function* (organizationId: string) {
+        // Uninterruptible like `load`: interrupting a pooled query can cancel a later statement on its connection.
+        const witnessed = yield* Effect.uninterruptible(witness(organizationId));
+        if (witnessed === null) return { kind: "unpaired" } satisfies RuntimeRowsRead;
+        const cohort = yield* Effect.acquireRelease(join(organizationId, witnessed), (cohort) => leave(organizationId, cohort));
+        // Loading the Servers is SQL, so it spends none of the caller's Cluster time.
+        yield* Deferred.await(cohort.loaded);
+        return yield* clusterRead(Deferred.await(cohort.read));
+      }, Effect.scoped);
       return {
         cancel,
+        rows,
         open: (organizationId: string, entry?: RuntimeEntry, options?: RuntimeOpen) =>
           options?.shared === true && entry === undefined ? share(organizationId) : openSession(organizationId, entry, Effect.void).pipe(Effect.map(toClient)),
         attach: hubs.attach,
@@ -528,19 +638,29 @@ export const makeOrganizationRuntimeLive = <R>(records: Effect.Effect<{ readonly
       },
       kept.records,
       kept.hook,
+      (organizationId) => witnessPairing(organizationId).pipe(
+        Effect.provideService(Database, database),
+        Effect.provideService(SecretEncryption, encryption),
+      ),
     );
   }),
 );
 
 /**
  * The Organization's Cluster's runtime rows, for an operation that refuses without them: null when no Cluster is
- * paired. A fresh connection through the relay can take longer than a glance allows, so only the connect phase and the
- * rows are bounded, each by its own ceiling. `settle` folds on to later rows, as `foldRuntimeRows` says.
+ * paired or it didn't connect. A fresh connection through the relay can take longer than a glance allows, so only the
+ * connect phase and the rows are bounded, each by its own ceiling. Without `entry` or `settle`, overlapping reads share
+ * one (see `OrganizationRuntimeService.rows`); `settle` folds on to later rows, as `foldRuntimeRows` says.
  */
 export const operationRuntimeRows = Effect.fn("OrganizationRuntime.operationRows")(function* (
   organizationId: string, entry?: RuntimeEntry, settle?: Settle,
 ) {
-  const session = yield* (yield* OrganizationRuntime).open(organizationId, entry);
+  const runtime = yield* OrganizationRuntime;
+  if (entry === undefined && settle === undefined) {
+    const read = yield* runtime.rows(organizationId);
+    return read.kind === "rows" ? read.view : null;
+  }
+  const session = yield* runtime.open(organizationId, entry);
   if (session.status !== "connected") return null;
   return yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS, settle).pipe(clusterRead);
 }, Effect.scoped);
@@ -551,4 +671,9 @@ export const operationRuntimeRows = Effect.fn("OrganizationRuntime.operationRows
  */
 export const firstRuntimeRows = Effect.fn("OrganizationRuntime.firstRows")(function* (organizationId: string, entry?: RuntimeEntry) {
   return yield* operationRuntimeRows(organizationId, entry);
-}, withClusterBudget(5_000));
+}, withClusterBudget(LOOK_ONCE_CLUSTER_MS));
+
+/** What a look at the Organization's Cluster found, as `firstRuntimeRows` looks, telling unpaired from unreachable. */
+export const runtimeRowsRead = Effect.fn("OrganizationRuntime.rowsRead")(function* (organizationId: string) {
+  return yield* (yield* OrganizationRuntime).rows(organizationId);
+}, withClusterBudget(LOOK_ONCE_CLUSTER_MS));

@@ -12,6 +12,7 @@ import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const ORG = "00000000-0000-4000-8000-00000000c2a1";
 const SLUG = "acme";
@@ -119,7 +120,7 @@ function cluster(take: (doors: readonly string[]) => readonly string[] = (doors)
       },
     }),
   };
-  const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.succeed(session) });
+  const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.succeed(session) }));
   return { sets, runtime };
 }
 
@@ -261,7 +262,7 @@ it("refuses on a Cluster founded closed when its Servers can't be read at all, o
   await foundedClosed();
   const { http, calls } = cloudflare();
   const sets: Set[] = [];
-  const unread = asTestDouble<OrganizationRuntime["Service"]>()({
+  const unread = asTestDouble<OrganizationRuntime["Service"]>()(withRows({
     cancel: () => Effect.void,
     open: () => Effect.succeed({
       status: "connected" as const,
@@ -271,7 +272,7 @@ it("refuses on a Cluster founded closed when its Servers can't be read at all, o
         setIngressDoors: (doors: readonly string[]) => Effect.sync(() => { sets.push({ doors, token: undefined }); return { machines: [], failures: [] }; }),
       }),
     }),
-  });
+  }));
   await expect(setUp("example.com", http, unread)).rejects.toMatchObject({ message: expect.stringMatching(/^Your servers aren't answering/) });
   expect(sets).toEqual([]);
   expect(writesOf(calls)).toEqual([]);
@@ -319,10 +320,10 @@ it("won't open the ports once a setup that finished while the fallback connected
   let connect!: () => void;
   const connected = new Promise<void>((resolve) => { connect = resolve; });
   const fallback = cluster((doors) => doors, CLOSED_FRAME);
-  const slow = asTestDouble<OrganizationRuntime["Service"]>()({
+  const slow = asTestDouble<OrganizationRuntime["Service"]>()(withRows({
     cancel: () => Effect.void,
     open: (organizationId: string) => Effect.promise(() => connected).pipe(Effect.andThen(fallback.runtime.open(organizationId))),
-  });
+  }));
   const opening = harness.runEffect(openPublicPorts(ORG).pipe(Effect.provideService(OrganizationRuntime, slow)));
   const { runtime } = cluster((doors) => doors, CLOSED_FRAME);
   expect(await setUp("example.com", cloudflare().http, runtime)).toMatchObject({ state: "set_up" });
@@ -344,7 +345,7 @@ it("says the ports may be open when the fallback reached only some servers of a 
         : { machines: [{ server: "s1", doors: ["public"] }], failures: [{ error: { message: "s2 unavailable" } }] };
     }),
   });
-  const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) });
+  const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) }));
   await expect(setUp("example.com", cloudflare().http, runtime)).rejects.toMatchObject({ message: expect.stringContaining("Some servers may now take web traffic on ports 80 and 443.") });
   expect(sets.map(({ doors }) => doors)).toEqual([["tunnel"], ["public"]]);
 });
@@ -374,7 +375,7 @@ it("says what a setup that died left behind, ports opened included", async () =>
       return doors.includes("tunnel") ? Effect.die(new Error("napi panic")) : Effect.succeed({ machines: [{ server: "s1", doors: ["public"] }], failures: [] });
     },
   });
-  const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) });
+  const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) }));
   await expect(setUp("example.com", cloudflare().http, runtime)).rejects.toMatchObject({ message: expect.stringContaining("Setup didn't finish. Your servers now take web traffic on ports 80 and 443.") });
   expect(sets.map(({ doors }) => doors)).toEqual([["tunnel"], ["public"]]);
   expect(await setupRows()).toEqual([]);
@@ -619,7 +620,7 @@ it("never marks a Cluster founded closed active from a look taken before a first
     observeEnrollment: () => Effect.succeed(UNDECLARED),
     setIngressDoors: (doors: readonly string[]) => Effect.succeed({ machines: [{ server: "s1", doors }], failures: [] }),
   });
-  const runtime = asTestDouble<OrganizationRuntime["Service"]>()({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) });
+  const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({ cancel: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: session }) }));
   const { http } = cloudflare({ onRecord: async () => {
     frame = frameOf({ ...CLOSED_FRAME, containers: [{ kind: "service_container", namespace: "shop", resolved_spec: { name: "web", ports: [{ mode: "ingress", hostname: "web.acme.ployz.test" }] } }] });
   } });
