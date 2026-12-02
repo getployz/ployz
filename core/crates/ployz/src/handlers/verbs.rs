@@ -319,6 +319,13 @@ pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud(
     Run::Result(deploy::cancel),
 )
 .needs(Permission::ChangesDeploy);
+pub(crate) const DEPLOYMENT_FOLLOW: Verb = Verb::cloud(
+    "deployment follow",
+    Never,
+    deploy::follow_command,
+    Run::Events(deploy::resume_follow),
+)
+.docs("cli/overview.md");
 pub(crate) const DEPLOYMENT_LS: Verb = Verb::cloud(
     "deployment ls",
     Never,
@@ -1173,6 +1180,7 @@ pub(crate) const VERBS: &[Verb] = &[
     DEBUG_VOLUME_RPC,
     DEPLOY,
     DEPLOYMENT_CANCEL,
+    DEPLOYMENT_FOLLOW,
     DEPLOYMENT_LS,
     DEPLOYMENT_REDEPLOY,
     DEPLOYMENT_SHOW,

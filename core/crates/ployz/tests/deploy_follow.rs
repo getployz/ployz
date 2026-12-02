@@ -143,6 +143,23 @@ impl Script for VecDeque<Reply> {
     }
 }
 
+struct CloudOutage {
+    before: VecDeque<Reply>,
+    number: u32,
+}
+
+impl Script for CloudOutage {
+    fn reply(&mut self, _: &str) -> Reply {
+        self.before
+            .pop_front()
+            .unwrap_or_else(|| hung_up(observed(self.number, DeploymentStatus::Running)))
+    }
+
+    fn finished(&self) {
+        self.before.finished();
+    }
+}
+
 fn serve(
     mut stream: TcpStream,
     script: &mut dyn Script,
@@ -810,11 +827,76 @@ fn a_deploy_cloud_took_but_never_answered_points_at_its_deployments() {
 }
 
 #[test]
-fn losing_cloud_while_following_says_the_deployment_keeps_running() {
+fn a_failed_cloud_read_does_not_stop_following_a_deploy() {
+    let mut failed = observed(7, DeploymentStatus::Running);
+    failed.status = 503;
+    failed.body = json!({"error": {"code": "unavailable", "message": "Store read failed", "cause": [], "details": null}});
     let (output, _) = run(vec![
         admitted(),
-        hung_up(observed(7, DeploymentStatus::Running)),
+        failed,
+        observed(7, DeploymentStatus::Applied),
     ]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(result(&output).get("status"), Some(&json!("applied")));
+}
+
+#[test]
+fn deployment_follow_watches_a_running_deployment_without_starting_it_again() {
+    let root = tempfile::tempdir().unwrap();
+    let Run { output, .. } = cli_run(
+        vec![
+            Reply {
+                kind: "numbered_deployment",
+                body: serde_json::to_value(View::NumberedDeployment(Box::new(view(
+                    7,
+                    DeploymentStatus::Running,
+                ))))
+                .unwrap(),
+                ..observed(7, DeploymentStatus::Running)
+            },
+            observed(7, DeploymentStatus::Applied),
+        ],
+        root.path(),
+        &[
+            "deployment",
+            "follow",
+            "7",
+            "--project",
+            "shop",
+            "--env",
+            "production",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(result(&output).get("number"), Some(&json!(7)));
+    assert_eq!(result(&output).get("status"), Some(&json!("applied")));
+}
+
+fn run_during_cloud_outage(before: Vec<Reply>, number: u32) -> Output {
+    let root = tempfile::tempdir().unwrap();
+    scripted_run(
+        CloudOutage {
+            before: before.into(),
+            number,
+        },
+        root.path(),
+        &[
+            "--json",
+            "deploy",
+            "--project",
+            "shop",
+            "--env",
+            "production",
+        ],
+        &[],
+        Duration::from_secs(20),
+    )
+    .output
+}
+
+#[test]
+fn losing_cloud_while_following_says_the_deployment_keeps_running() {
+    let output = run_during_cloud_outage(vec![admitted()], 7);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let error = failure(&output);
     assert_eq!(
@@ -826,7 +908,7 @@ fn losing_cloud_while_following_says_the_deployment_keeps_running() {
     );
     assert_eq!(
         inspected(&error),
-        "ployz deployment show 7 --project shop --env production"
+        "ployz deployment follow 7 --project shop --env production"
     );
 }
 
@@ -849,17 +931,16 @@ fn losing_cloud_after_an_observation_failure_prints_the_notice() {
             gap: None,
         },
     }];
-    let mut failed = observed(7, DeploymentStatus::Running);
-    failed.status = 500;
-    failed.body = json!({"error": {"code": "unavailable", "message": "Store read failed", "cause": [], "details": null}});
-    let (output, _) = run(vec![
-        admitted(),
-        Reply {
-            body: serde_json::to_value(View::Deployment(Box::new(running))).unwrap(),
-            ..observed(7, DeploymentStatus::Running)
-        },
-        failed,
-    ]);
+    let output = run_during_cloud_outage(
+        vec![
+            admitted(),
+            Reply {
+                body: serde_json::to_value(View::Deployment(Box::new(running))).unwrap(),
+                ..observed(7, DeploymentStatus::Running)
+            },
+        ],
+        7,
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(stdout.contains("volume observation failed on"), "{stdout}");
@@ -894,12 +975,14 @@ fn losing_cloud_while_looking_for_a_replacement_keeps_the_superseded_status() {
 
 #[test]
 fn losing_cloud_after_a_replacement_names_the_deployment_being_followed() {
-    let (output, _) = run(vec![
-        admitted(),
-        observed(7, DeploymentStatus::Superseded),
-        replacement(),
-        hung_up(observed(8, DeploymentStatus::Running)),
-    ]);
+    let output = run_during_cloud_outage(
+        vec![
+            admitted(),
+            observed(7, DeploymentStatus::Superseded),
+            replacement(),
+        ],
+        8,
+    );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let error = failure(&output);
     assert_eq!(
@@ -911,7 +994,7 @@ fn losing_cloud_after_a_replacement_names_the_deployment_being_followed() {
     );
     assert_eq!(
         inspected(&error),
-        "ployz deployment show 8 --project shop --env production"
+        "ployz deployment follow 8 --project shop --env production"
     );
 }
 

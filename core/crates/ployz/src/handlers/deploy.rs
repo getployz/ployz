@@ -159,13 +159,14 @@ fn detaches(matches: &ArgMatches) -> bool {
 
 /// How often `deploy` reads a Deployment Cloud runs while following it.
 pub(super) const FOLLOW_POLL: Duration = Duration::from_secs(1);
+const FOLLOW_READ_RETRIES: u8 = 3;
 /// How long a followed Deployment may sit queued before the follow says why it waits.
 fn unclaimed_wait() -> Duration {
     crate::env::seconds(crate::env::DEPLOY_UNCLAIMED_SECONDS).unwrap_or(Duration::from_secs(30))
 }
 
 pub(super) fn deployment_group(command: Command) -> Command {
-    command.about("Read, redeploy, start and cancel Deployments")
+    command.about("Read, follow, redeploy, start and cancel Deployments")
 }
 
 pub(super) fn approval_group(command: Command) -> Command {
@@ -207,6 +208,10 @@ pub(super) fn ls_command(command: Command) -> Command {
 
 pub(super) fn show_command(command: Command) -> Command {
     scoped(command.about("Show a Deployment with its Deploy Preview and Node Outcomes")).arg(id())
+}
+
+pub(super) fn follow_command(command: Command) -> Command {
+    scoped(command.about("Follow an existing Deployment until it ends")).arg(id())
 }
 
 pub(super) fn redeploy_command(command: Command) -> Command {
@@ -753,8 +758,7 @@ impl Shipped {
 fn again<'a>(store: &Store, named: &'a [&'a str], id: &DeploymentId) -> progress::Again<'a> {
     match store.command_path().as_str() {
         "deploy" => progress::Again::Typed(Box::new(store.again())),
-        // It names no Environment of its own, so `deploy` would ship whichever this directory links.
-        "approval wait" => progress::Again::Typed(Box::new(store.then(&[
+        "approval wait" | "deployment follow" => progress::Again::Typed(Box::new(store.then(&[
             "deployment",
             "redeploy",
             id.as_str(),
@@ -771,21 +775,53 @@ pub(super) fn execute(
     events: Option<std::io::BufWriter<std::fs::File>>,
     out: &ui::Follow,
 ) -> Result<Shipped, Error> {
-    let hint = hint_for(matches, admitted);
-    stream_started(out, admitted);
+    execute_deployment(
+        matches,
+        store,
+        FollowStart::Admitted(admitted),
+        source,
+        events,
+        out,
+    )
+}
+
+enum FollowStart<'a> {
+    Admitted(&'a DeploymentSummary),
+    Observed(Box<DeploymentView>),
+}
+
+impl FollowStart<'_> {
+    fn deployment(&self) -> &DeploymentSummary {
+        match self {
+            Self::Admitted(summary) => summary,
+            Self::Observed(view) => &view.deployment,
+        }
+    }
+}
+
+fn execute_deployment(
+    matches: &ArgMatches,
+    store: &Store,
+    start: FollowStart<'_>,
+    source: Option<&Path>,
+    events: Option<std::io::BufWriter<std::fs::File>>,
+    out: &ui::Follow,
+) -> Result<Shipped, Error> {
+    let deployment = start.deployment();
+    let hint = hint_for(matches, deployment);
+    stream_started(out, deployment);
     let (signal, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
-    let mut runner = match store.local() {
-        // Admission can end it at once, with nothing to run.
-        Some(local) if admitted.status.in_flight() => {
+    let mut runner = match (&start, store.local()) {
+        (FollowStart::Admitted(admitted), Some(local)) if admitted.status.in_flight() => {
             Some(run_here(matches, store, local, admitted, source)?)
         }
-        Some(_) | None => None,
+        _ => None,
     };
     let detached = runner.is_none() && detaches(matches);
     let followed = if detached {
         store
             .read(&ployz_store::DeploymentQuery {
-                id: admitted.id.clone(),
+                id: deployment.id.clone(),
             })
             .map(|view| Followed {
                 view,
@@ -794,15 +830,7 @@ pub(super) fn execute(
                 successor: None,
             })
     } else {
-        follow(
-            matches,
-            store,
-            admitted,
-            events,
-            runner.as_ref(),
-            &signal,
-            out,
-        )
+        follow(matches, store, start, events, runner.as_ref(), &signal, out)
     };
     let mut followed = match followed {
         Ok(followed) => followed,
@@ -1203,7 +1231,7 @@ fn tap(
 fn follow(
     matches: &ArgMatches,
     store: &Store,
-    admitted: &DeploymentSummary,
+    start: FollowStart<'_>,
     mut events: Option<std::io::BufWriter<std::fs::File>>,
     runner: Option<&OwnedRunner<'_, '_>>,
     signal: &tokio_util::sync::CancellationToken,
@@ -1213,31 +1241,25 @@ fn follow(
     let mut last = None;
     let mut planned = None;
     let mut followed: Option<Followed> = None;
-    let mut id = admitted.id.clone();
-    let mut tracked = admitted.clone();
-    // A Cloud Deployment runs on without this process; a lost read says which one and where to watch it.
-    let lost = |error: Error, tracked: &DeploymentSummary| {
-        if runner.is_some() || error.report().code != RpcErrorCode::Unavailable {
-            return error;
-        }
-        error
-            .context(format!(
-                "Stopped following Deployment {}; it keeps running in Ployz Cloud.",
-                tracked.label()
-            ))
-            .hint(Hint::Inspect(hint_for(matches, tracked)))
+    let mut tracked = start.deployment().clone();
+    let mut id = tracked.id.clone();
+    let mut initial = match start {
+        FollowStart::Admitted(_) => None,
+        FollowStart::Observed(view) => Some(*view),
     };
+    let mut read_retries = FOLLOW_READ_RETRIES;
     let mut unclaimed = Some(std::time::Instant::now() + unclaimed_wait());
     let mut ended = runner
         .map(|runner| runner.ended.clone())
         .unwrap_or_default();
     loop {
-        if signal.is_cancelled() {
+        if signal.is_cancelled() && initial.is_none() {
             return followed.ok_or_else(Error::cancelled);
         }
-        let read = match runner {
-            Some(runner) => runner.read(id.clone()),
-            None => store.read(&ployz_store::DeploymentQuery { id: id.clone() }),
+        let read = match (initial.take(), runner) {
+            (Some(view), _) => Ok(view),
+            (None, Some(runner)) => runner.read(id.clone()),
+            (None, None) => store.read(&ployz_store::DeploymentQuery { id: id.clone() }),
         };
         if signal.is_cancelled() {
             if let Ok(view) = read {
@@ -1256,7 +1278,10 @@ fn follow(
             return followed.ok_or_else(Error::cancelled);
         }
         let view = match read {
-            Ok(view) => view,
+            Ok(view) => {
+                read_retries = FOLLOW_READ_RETRIES;
+                view
+            }
             Err(error) => {
                 if let Some(runner) = runner
                     && followed.is_some()
@@ -1269,7 +1294,20 @@ fn follow(
                         continue;
                     }
                 }
-                return Err(lost(error, &tracked));
+                if store.local().is_none() && error.report().code == RpcErrorCode::Unavailable {
+                    if read_retries == 0 {
+                        return Err(error
+                            .context(format!(
+                                "Stopped following Deployment {}; it keeps running in Ployz Cloud.",
+                                tracked.label()
+                            ))
+                            .hint(Hint::Inspect(follow_hint(matches, &tracked))));
+                    }
+                    read_retries -= 1;
+                    wait_for_follow(&wait_runtime, signal, &ended);
+                    continue;
+                }
+                return Err(error);
             }
         };
         let current = if let Some(current) = followed.as_mut() {
@@ -2072,6 +2110,28 @@ fn id_hint(matches: &ArgMatches, id: &DeploymentId) -> String {
     Rerun::then(matches, &["deployment", "show", id.as_str()]).line()
 }
 
+fn follow_hint(matches: &ArgMatches, deployment: &DeploymentSummary) -> String {
+    if let Some(number) = deployment.number
+        && let Ok(Some(project)) = matches.try_get_one::<String>("project")
+        && let Ok(Some(env)) = matches.try_get_one::<String>("env")
+    {
+        return Rerun::then(
+            matches,
+            &[
+                "deployment",
+                "follow",
+                &number.to_string(),
+                "--project",
+                project,
+                "--env",
+                env,
+            ],
+        )
+        .line();
+    }
+    Rerun::then(matches, &["deployment", "follow", deployment.id.as_str()]).line()
+}
+
 pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let yes = matches.get_flag("yes");
@@ -2219,6 +2279,31 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let id = deployment_id(matches, &store, "id")?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
     out.reply(&Next::new(&view, None), || say_view(&view))
+}
+
+pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let store = store(root)?;
+    let given = required(matches, "id")?;
+    let view = if let Ok(number) = given.trim_start_matches('#').parse::<u64>() {
+        store.read(&ployz_store::NumberedDeploymentQuery {
+            environment: environment(matches)?,
+            number: Some(number),
+        })?
+    } else {
+        let id = DeploymentId::parse(given)
+            .map_err(|_| Error::usage("Expected a Deployment ID or number"))?;
+        store.read(&ployz_store::DeploymentQuery { id })?
+    };
+    execute_deployment(
+        matches,
+        &store,
+        FollowStart::Observed(Box::new(view)),
+        None,
+        None,
+        &out,
+    )?
+    .finish(out.answer())
 }
 
 /// A Deployment as human text.
