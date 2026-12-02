@@ -2518,7 +2518,6 @@ mod tasks {
 
     const CAPABLE: &str = "io.modelcontextprotocol/tasks";
 
-    /// A request as a 2026-07-28 client that takes tasks sends it.
     fn tasked(id: u64, method: &str, mut params: Value) -> Value {
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -2545,7 +2544,6 @@ mod tasks {
         at_once(client.reply()).await
     }
 
-    /// The local Store with one Service to deploy, and a server on it.
     fn shop_with_web() -> (Arc<ConfigStore>, Server) {
         let store = shop();
         store

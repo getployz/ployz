@@ -17,7 +17,6 @@ pub enum Followed {
     Cancelled,
 }
 
-/// A Deployment read by its ID.
 #[must_use]
 pub fn deployment(view: &DeploymentView) -> Followed {
     let deployment = &view.deployment;
@@ -49,7 +48,6 @@ pub fn deployment(view: &DeploymentView) -> Followed {
     })
 }
 
-/// The phase its first busy row is in, and how many of its Servers finished.
 fn step(view: &DeploymentView) -> String {
     let rows = || view.nodes.iter().flat_map(|node| &node.rows);
     let phase = rows().find_map(|row| match &row.state {
@@ -76,7 +74,6 @@ fn step(view: &DeploymentView) -> String {
     format!("{doing} ({done} of {} Servers done)", servers.len())
 }
 
-/// A Volume run read by its attempt.
 #[must_use]
 pub fn volume_run(operation: &Operation) -> Followed {
     let state = json!(operation.state);

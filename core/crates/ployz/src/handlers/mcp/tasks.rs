@@ -1,12 +1,9 @@
-//! The MCP Tasks extension (SEP-2663) for a client that declares it: a call whose write
-//! started a Deployment or a Volume run, or that a Proposal holds, answers with a task
-//! named for that row, and each task request reads the row again with the caller's own
-//! credential. Nothing here approves: a held task asks the person to open the Proposal,
-//! as a held call does, and only their passkey on that page decides it.
+//! The MCP Tasks extension (SEP-2663).
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use ployz_agent_tools::cloud::{OperationsAnswer, RunState};
@@ -25,6 +22,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
 use serde::Deserialize;
+use tokio::time::Instant;
 
 use super::{APPROVE, Backend, Cloud, Error, approve, rendered};
 use crate::cloud;
@@ -32,24 +30,26 @@ use crate::cloud::account::{CloudCall, StoreCallError};
 
 const POLL_INTERVAL_MS: u64 = 2000;
 
-/// Whether this request declared the extension, so it may get a task back.
-pub(super) fn declared(context: &RequestContext<RoleServer>) -> bool {
+pub(super) fn takes_tasks(context: &RequestContext<RoleServer>) -> bool {
     context
         .client_capabilities()
         .is_some_and(|capabilities| capabilities.supports_tasks())
 }
 
-/// The row a task follows, named in its `taskId` with its kind so any `ployz mcp` reads
-/// it again with no state of its own.
+pub(super) fn deadline(
+    context: &RequestContext<RoleServer>,
+    deadline: Duration,
+) -> Option<Instant> {
+    (!takes_tasks(context)).then(|| Instant::now() + deadline)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TaskId {
     Deployment(DeploymentId),
-    /// A held call's Proposal, and the tool held, which the approval prompt names.
     Proposal {
         id: uuid::Uuid,
         tool: String,
     },
-    /// Cloud reads a run by the Volume it ran on.
     VolumeRun {
         volume: VolumeId,
         attempt: AttemptId,
@@ -84,15 +84,13 @@ impl TaskId {
     }
 }
 
-/// The task a call's answer starts, `None` when it keeps today's answer: nothing landed,
-/// or what landed already ended.
-pub(super) fn begun(
+pub(super) fn started_task(
     context: &RequestContext<RoleServer>,
     tool: &str,
     wrote: Option<&Write>,
     result: &ToolResult,
 ) -> Option<CreateTaskResult> {
-    if !declared(context) {
+    if !takes_tasks(context) {
         return None;
     }
     let (task, message) = match (result, wrote) {
@@ -149,15 +147,11 @@ enum Answer {
     Declined,
 }
 
-/// What each held task's client answered to its one prompt, so it is never asked twice.
-/// Kept only while this `ployz mcp` runs: after a restart the prompt is offered again
-/// under the same key, which a client already answered and skips.
 #[derive(Default)]
 pub(super) struct Tasks {
     answered: Mutex<BTreeMap<uuid::Uuid, Answer>>,
 }
 
-/// A Proposal as `GET proposals/<id>` answers its asker.
 #[derive(Deserialize)]
 struct Asked {
     proposal: Proposal,
@@ -184,27 +178,22 @@ impl Proposal {
     }
 }
 
-/// When a row started and last changed, in the task's ISO 8601.
 struct Times {
-    created: String,
-    updated: String,
+    created: DateTime<Utc>,
+    updated: DateTime<Utc>,
 }
 
 impl Times {
     fn now() -> Self {
-        let now = Utc::now().to_rfc3339();
+        let now = Utc::now();
         Self {
-            created: now.clone(),
+            created: now,
             updated: now,
         }
     }
 
     fn of(created: i64, updated: Option<i64>) -> Self {
-        let at = |seconds: i64| {
-            DateTime::<Utc>::from_timestamp(seconds, 0)
-                .unwrap_or_default()
-                .to_rfc3339()
-        };
+        let at = |seconds: i64| DateTime::<Utc>::from_timestamp(seconds, 0).unwrap_or_default();
         Self {
             created: at(created),
             updated: at(updated.unwrap_or(created)),
@@ -235,8 +224,13 @@ impl Tasks {
                 self.held(backend, task, *id, tool, &proposal).await?
             }
         };
-        let mut seed = Task::new(task, TaskStatus::Working, times.created, times.updated)
-            .with_poll_interval_ms(POLL_INTERVAL_MS);
+        let mut seed = Task::new(
+            task,
+            TaskStatus::Working,
+            times.created.to_rfc3339(),
+            times.updated.to_rfc3339(),
+        )
+        .with_poll_interval_ms(POLL_INTERVAL_MS);
         seed.status_message = message;
         Ok(GetTaskResult::new(DetailedTask::new(seed, payload)))
     }
@@ -304,8 +298,6 @@ impl Tasks {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Note the client's answer to a held task's prompt. Accepting opens the page;
-    /// it approves nothing and writes nothing.
     pub(super) async fn update(
         &self,
         backend: &Backend<'_>,
@@ -333,8 +325,6 @@ impl Tasks {
         Ok(())
     }
 
-    /// Cancel what the task follows, as `deployment_cancel` would with this caller's
-    /// credential.
     pub(super) async fn cancel(&self, backend: &Backend<'_>, task: &str) -> Result<(), McpError> {
         let deployment = match TaskId::parse(task)? {
             TaskId::Deployment(deployment) => deployment,
@@ -458,7 +448,6 @@ fn completed(result: CallToolResult) -> TaskPayload {
     TaskPayload::Completed { result }
 }
 
-/// Proposals and Volume runs live only in Ployz Cloud.
 fn cloud_of<'a>(backend: &'a Backend<'_>, task: &str) -> Result<&'a Cloud, McpError> {
     match backend {
         Backend::Cloud(cloud) => Ok(cloud),
@@ -466,11 +455,11 @@ fn cloud_of<'a>(backend: &'a Backend<'_>, task: &str) -> Result<&'a Cloud, McpEr
     }
 }
 
-/// A row the caller can't read is no task of theirs.
 fn refused(task: &str, error: StoreCallError) -> McpError {
     match error {
         StoreCallError::Refused(refusal)
-            if refusal.code == RpcErrorCode::NotFound || refusal.code.as_str() == "forbidden" =>
+            if refusal.code == RpcErrorCode::NotFound
+                || refusal.code.as_str() == ployz_core::FORBIDDEN_CODE =>
         {
             unknown(task)
         }

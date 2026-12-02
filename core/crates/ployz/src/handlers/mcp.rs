@@ -828,15 +828,14 @@ impl Server {
         };
         let key = (self.keys)(&self.session, &context.id, tool);
         let (step, state) = tools::start(tool, input.clone(), &place, &key, &self.commands());
-        // A task's client follows the outcome in the task, so its call has no deadline.
-        let until = (!tasks::declared(context)).then(|| Instant::now() + self.deadline);
+        let until = tasks::deadline(context, self.deadline);
         let call = Call {
             tool,
             backend: &backend,
             until,
         };
         let settled = self.settle(&call, step, state);
-        let (result, wrote) = match raced(context, until, settled).await? {
+        let Settled { result, wrote } = match raced(context, until, settled).await? {
             Raced::Ran(settled) => settled,
             Raced::Overdue => return Ok(refused(overdue(tool, self.deadline)).into()),
         };
@@ -845,7 +844,7 @@ impl Server {
         {
             self.forget(tool, context).await;
         }
-        if let Some(task) = tasks::begun(context, tool, wrote.as_ref(), &result) {
+        if let Some(task) = tasks::started_task(context, tool, wrote.as_ref(), &result) {
             return Ok(task.into());
         }
         let (ToolResult::Held(held), Backend::Cloud(cloud)) = (&result, &backend) else {
@@ -1051,6 +1050,11 @@ async fn standing(credential: &Credential, proposal_id: &str) -> Option<Standing
     }
 }
 
+struct Settled {
+    result: ToolResult,
+    wrote: Option<Write>,
+}
+
 struct Call<'a> {
     tool: &'a str,
     backend: &'a Backend<'a>,
@@ -1058,17 +1062,11 @@ struct Call<'a> {
 }
 
 impl Server {
-    /// The call's answer, and the write it sent.
-    async fn settle(
-        &self,
-        call: &Call<'_>,
-        mut step: Step,
-        mut state: State,
-    ) -> (ToolResult, Option<Write>) {
+    async fn settle(&self, call: &Call<'_>, mut step: Step, mut state: State) -> Settled {
         let mut wrote = None;
         loop {
             let answers = match step {
-                Step::Done { result } => return (result, wrote),
+                Step::Done { result } => return Settled { result, wrote },
                 Step::Read { asks } => call.backend.asks(&asks).await,
                 Step::Wait { ms, then } => {
                     tokio::time::sleep(Duration::from_millis(ms.into())).await;
