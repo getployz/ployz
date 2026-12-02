@@ -593,6 +593,14 @@ impl Run {
             Ok(outcome) => outcome,
             Err(error) => return self.runtime_failed(error).await,
         };
+        let (outcome, progress) = Box::pin(self.fail_on_stopped_replicas(
+            session,
+            &running,
+            &scrub,
+            &prepared.preview().operations,
+            (outcome, progress),
+        ))
+        .await;
         let standing = self.standing().await;
         if matches!(standing, Standing::Cancel) {
             running.abort();
@@ -635,15 +643,6 @@ impl Run {
                     }
                     Standing::Cancel | Standing::Over(_) => {}
                 }
-                let (outcome, progress) = self
-                    .fail_on_stopped_replicas(
-                        session,
-                        &running,
-                        &scrub,
-                        &prepared.preview().operations,
-                        (outcome, progress),
-                    )
-                    .await;
                 self.executed(outcome, progress, removed).await
             }
         };
@@ -1610,22 +1609,29 @@ impl Run {
                 );
                 continue;
             };
-            let runtime = details.container.runtime.clone();
-            if matches!(
-                runtime,
+            let stopped_now = matches!(
+                details.container.runtime,
                 ContainerRuntimeObservation::Exited { .. }
                     | ContainerRuntimeObservation::Restarting
                     | ContainerRuntimeObservation::Dead
-            ) {
-                stopped.push((replica, runtime));
+            );
+            if stopped_now
+                && !stopped
+                    .iter()
+                    .any(|(seen, _): &(crate::deploy::StartedReplica, _)| {
+                        seen.machine == replica.machine && seen.service == replica.service
+                    })
+            {
+                stopped.push((replica, details));
             }
         }
-        let tails = futures_util::future::join_all(stopped.iter().map(|(replica, _)| {
-            self.failed_log(&client, scrub, replica.machine, replica.container)
+        let tails = futures_util::future::join_all(stopped.iter().map(|(replica, details)| {
+            self.log_of(&client, scrub, replica.machine, details.clone())
         }))
         .await;
         let mut failed = None;
-        for ((replica, observation), (log, last_run)) in stopped.into_iter().zip(tails) {
+        for ((replica, details), (log, last_run)) in stopped.into_iter().zip(tails) {
+            let observation = details.container.runtime.clone();
             let error = ExecutionError::Health {
                 container_id: replica.container,
                 failure: HealthFailure::Runtime {
@@ -1710,10 +1716,27 @@ impl Run {
         machine: MachineId,
         container: ContainerId,
     ) -> (LogText, LastRun) {
-        let withheld = |why| (LogText::Withheld { why }, LastRun::default());
         let Some(details) = super::inspect_container(client, machine, container).await else {
-            return withheld(Withheld::NoSecretContext);
+            return (
+                LogText::Withheld {
+                    why: Withheld::NoSecretContext,
+                },
+                LastRun::default(),
+            );
         };
+        self.log_of(client, scrub, machine, details).await
+    }
+
+    /// [`Self::failed_log`] from what an inspect already read.
+    async fn log_of(
+        &self,
+        client: &Client,
+        scrub: &Scrub,
+        machine: MachineId,
+        details: ployz_core::ContainerDetails,
+    ) -> (LogText, LastRun) {
+        let container = details.container.container_id;
+        let withheld = |why| (LogText::Withheld { why }, LastRun::default());
         let exit_code = match details.container.runtime {
             ContainerRuntimeObservation::Exited { code } => Some(code),
             ContainerRuntimeObservation::Restarting

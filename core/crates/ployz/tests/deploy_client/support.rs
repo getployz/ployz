@@ -1378,7 +1378,14 @@ impl FakeMachine for DeployService {
                 }
                 let mut observed = self.observed(machine_id, container_id, new.resolved_spec);
                 observed
-                    .try_update(|parts| parts.namespace = new.slot.namespace.clone())
+                    .try_update(|parts| {
+                        parts.namespace = new.slot.namespace.clone();
+                        if let Some(deploy) = &new.deployment_id {
+                            parts
+                                .labels
+                                .insert("ployz.deployment.id".into(), deploy.to_string());
+                        }
+                    })
                     .unwrap();
                 if self.lists_created && existing.is_none() {
                     self.listed_containers

@@ -672,28 +672,30 @@ impl Approved {
     fn note_ensured(
         &self,
         machine_id: &MachineId,
-        service: Option<ployz_core::ServiceName>,
+        replica: Option<NewReplica>,
         ensured: &EnsuredContainer,
     ) {
         if let EnsuredContainer::Ensured { now, health, .. } = ensured {
-            self.note_started(machine_id, service, now, health.as_ref());
+            self.note_started(machine_id, replica, now, health.as_ref());
         }
     }
 
     fn note_started(
         &self,
         machine_id: &MachineId,
-        service: Option<ployz_core::ServiceName>,
+        replica: Option<NewReplica>,
         now: &ContainerNow,
         health: Option<&HealthVerdict>,
     ) {
-        let (Some(service), Some(observed)) = (service, now.present()) else {
+        let (Some(replica), Some(observed)) = (replica, now.present()) else {
             return;
         };
-        if matches!(health, None | Some(HealthVerdict::Healthy)) {
+        if matches!(health, None | Some(HealthVerdict::Healthy))
+            && observed.deploy_label().as_ref() == Some(&replica.deploy)
+        {
             self.started.note(StartedReplica {
                 machine: *machine_id,
-                service,
+                service: replica.service,
                 container: observed.container_id,
             });
         }
@@ -709,7 +711,7 @@ impl Approved {
     }
 }
 
-fn new_replica_service(want: &ContainerWant) -> Option<ployz_core::ServiceName> {
+fn new_replica_service(want: &ContainerWant) -> Option<NewReplica> {
     let ContainerWant::Running {
         container: RunTarget::New(new),
         ..
@@ -717,7 +719,18 @@ fn new_replica_service(want: &ContainerWant) -> Option<ployz_core::ServiceName> 
     else {
         return None;
     };
-    (new.slot.kind == ContainerKind::ServiceContainer).then(|| new.slot.service.clone())
+    if new.slot.kind != ContainerKind::ServiceContainer {
+        return None;
+    }
+    Some(NewReplica {
+        service: new.slot.service.clone(),
+        deploy: new.deployment_id.clone()?,
+    })
+}
+
+struct NewReplica {
+    service: ployz_core::ServiceName,
+    deploy: ployz_core::DeploymentLogId,
 }
 
 impl Session for Approved {
@@ -763,12 +776,12 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError> {
-        let service = new_replica_service(&want);
+        let replica = new_replica_service(&want);
         let ensured = self
             .client
             .ensure_settled(machine_id, want, Some(&self.approvals))
             .await?;
-        self.note_started(machine_id, service, &ensured.0, ensured.1.as_ref());
+        self.note_started(machine_id, replica, &ensured.0, ensured.1.as_ref());
         Ok(ensured)
     }
 
@@ -777,13 +790,9 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        let service = new_replica_service(&want);
-        let ensured = self
-            .client
+        self.client
             .ensure_approved::<op::EnsureContainer>(machine_id, want, Some(&self.approvals))
-            .await?;
-        self.note_ensured(machine_id, service, &ensured);
-        Ok(ensured)
+            .await
     }
 
     async fn ensure_new(
@@ -791,12 +800,12 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        let service = new_replica_service(&want);
+        let replica = new_replica_service(&want);
         let ensured = self
             .client
             .ensure_created(machine_id, want, Some(&self.approvals))
             .await?;
-        self.note_ensured(machine_id, service, &ensured);
+        self.note_ensured(machine_id, replica, &ensured);
         Ok(ensured)
     }
 
