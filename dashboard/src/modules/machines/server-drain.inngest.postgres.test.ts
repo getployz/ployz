@@ -522,6 +522,7 @@ describe("drain-server", () => {
     await request();
     await request(other, otherMachineId);
     await claim(other, "run-other");
+    await harness.pool.query(`update server_drain_attempt set report = $2 where id = $1`, [other, JSON.stringify(partialReport)]);
     expect(await viewOf()).toEqual({ kind: "queued", behind: "web-3" });
 
     silentOpens = 1;
@@ -774,6 +775,23 @@ describe("drain-server", () => {
 
     expect(await rows()).toMatchObject([{ state: "finished", end_code: null, report: partialReport, ended_at: expect.any(Date) }]);
     expect(await runEffect(readCliServerDrain(organizationId, requestId))).toEqual({ state: "finished", report: partialReport });
+  });
+
+  it("a Drain of another Server waits while a cancelled Drain's Engine call is out, and drains once it answers", async () => {
+    await request();
+    await claim(requestId, "run-1");
+    await cancel("run-1");
+    await request(secondTab, otherMachineId);
+    await harness.pool.query(`update server_drain_attempt set inngest_run_id = 'run-2' where id = $1`, [secondTab]);
+    const second = { attemptId: secondTab, organizationId, machineId: otherMachineId };
+
+    expect(await runEffect(executeDrainOnce(second, "run-2", { waited: false }))).toEqual({ attemptId: secondTab, state: "pending" });
+    expect(drainCalls).toEqual([]);
+
+    await harness.pool.query(`update server_drain_attempt set state = 'finished', report = $2, ended_at = now() where id = $1`,
+      [requestId, JSON.stringify(partialReport)]);
+    expect(await runEffect(executeDrainOnce(second, "run-2", { waited: true }))).toEqual({ attemptId: secondTab, state: "running" });
+    expect(drainCalls.map(([machine]) => machine)).toEqual([otherMachineId]);
   });
 
   it("the cancel handler marks its own run's running row once and ends a pending one cancelled", async () => {

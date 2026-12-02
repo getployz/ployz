@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { DrainReport, DrainScope, MachineId, MachineName, QualifiedService, RuntimeView } from "@ployz/sdk";
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { Clock, Data, Effect, Option } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
@@ -84,6 +84,7 @@ export function latestDrainOf(row: DrainAttemptRow): Effect.Effect<LatestDrain> 
 
 /** A row whose Engine call already answered ends finished, keeping that answer, whatever ends it. */
 const keepsReport = sql`${serverDrainAttempt.report} is not null`;
+const unansweredCode = sql<"interrupted" | "lost">`case when ${serverDrainAttempt.cancelledAt} is not null then 'interrupted' else 'lost' end`;
 const answeredLate = sql`(${serverDrainAttempt.state} = 'unknown' or ${serverDrainAttempt.cancelledAt} is not null)`;
 
 /** The columns that end a row under `code`; its state follows from the code. */
@@ -370,6 +371,14 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
         return settled((yield* rows.end(id, runId, values, ["pending"])) ?? (yield* rows.stateOf(id)));
       });
       if (waited && (yield* expired)) return yield* endPending(ended("not_started"));
+      // A cancelled Drain's Engine call may still run after Inngest freed the Organization's slot.
+      const [ahead] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(and(
+        eq(serverDrainAttempt.organizationId, request.organizationId),
+        eq(serverDrainAttempt.state, "running"),
+        isNull(serverDrainAttempt.report),
+        ne(serverDrainAttempt.id, id),
+      )).limit(1);
+      if (ahead !== undefined) return (yield* expired) ? yield* endPending(ended("not_started")) : settled("pending" as const);
       const reached = yield* reachCluster(request.organizationId, request.machineId).pipe(
         Effect.map(Option.some),
         Effect.catchIf((error) => error instanceof ServerDrainUnreachable, () => Effect.succeedNone),
@@ -420,38 +429,30 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
         // else may come after copies moved, so what the drain did is unknown.
         Effect.catch((refusal) => Effect.succeed(refused(refusalMessage(refusal)))),
         Effect.catchDefect(() => Effect.succeed(ended("lost"))),
-        Effect.timeoutOrElse({ duration: DRAIN_RUNNING_LIMIT_MS, orElse: () => Effect.succeed(ended("lost")) }),
+        Effect.timeoutOrElse({
+          duration: DRAIN_RUNNING_LIMIT_MS,
+          orElse: () => Effect.succeed({ ...ended("lost"), endCode: unansweredCode }),
+        }),
       ),
   });
   return { attemptId: id, state } satisfies DrainRunReply;
 }, Effect.scoped);
 
-const endPendingRun = Effect.fn("ServerDrain.endPendingRun")(function* (runId: string, code: "not_started" | "cancelled", unboundAttemptId?: string) {
+export const failDrainRun = (runId: string, unboundAttemptId?: string) =>
+  rows.closeRun(runId, unboundAttemptId, (whenPending) => ({
+    state: sql<DrainState>`case when ${keepsReport} then 'finished' else ${whenPending("failed", "unknown")} end`,
+    endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else ${whenPending("not_started", "lost")} end`,
+  }));
+
+export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runId: string, unboundAttemptId?: string) {
   const { drizzle } = yield* Database;
-  const closed = yield* drizzle.update(serverDrainAttempt).set(ended(code)).where(and(
+  const pending = yield* drizzle.update(serverDrainAttempt).set(ended("cancelled")).where(and(
     eq(serverDrainAttempt.state, "pending"),
     or(
       eq(serverDrainAttempt.inngestRunId, runId),
       unboundAttemptId === undefined ? undefined : and(eq(serverDrainAttempt.id, unboundAttemptId), isNull(serverDrainAttempt.inngestRunId)),
     ),
   )).returning({ id: serverDrainAttempt.id });
-  return closed.length;
-});
-
-export const failDrainRun = Effect.fn("ServerDrain.failRun")(function* (runId: string, unboundAttemptId?: string) {
-  const { drizzle } = yield* Database;
-  const pending = yield* endPendingRun(runId, "not_started", unboundAttemptId);
-  const running = yield* drizzle.update(serverDrainAttempt).set({
-    state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
-    endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else 'lost' end`,
-    endedAt: checkedNow(),
-  }).where(and(eq(serverDrainAttempt.inngestRunId, runId), eq(serverDrainAttempt.state, "running"))).returning({ id: serverDrainAttempt.id });
-  return pending + running.length;
-});
-
-export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runId: string, unboundAttemptId?: string) {
-  const { drizzle } = yield* Database;
-  const pending = yield* endPendingRun(runId, "cancelled", unboundAttemptId);
   const running = yield* drizzle.update(serverDrainAttempt).set({
     state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'running' end`,
     endedAt: sql`case when ${keepsReport} then ${checkedNow()} end`,
@@ -461,7 +462,7 @@ export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runI
     eq(serverDrainAttempt.state, "running"),
     or(keepsReport, isNull(serverDrainAttempt.cancelledAt)),
   )).returning({ id: serverDrainAttempt.id });
-  return pending + running.length;
+  return pending.length + running.length;
 });
 
 /**
@@ -476,8 +477,7 @@ export const closeStaleDrains = Effect.fn("ServerDrain.closeStale")(function* ()
       limitMs: DRAIN_RUNNING_LIMIT_MS,
       end: {
         state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
-        endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null
-          when ${serverDrainAttempt.cancelledAt} is not null then 'interrupted' else 'lost' end`,
+        endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else ${unansweredCode} end`,
         refusalMessage: null,
         endedAt: sql`now()`,
       },
