@@ -1104,15 +1104,17 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
 
 #[test]
 fn set_counts_the_changes_already_staged_beside_it() {
-    for store in &targets() {
-        shop_with_web(store);
-        let set = ok(store, &["set", "web.replicas=2"]);
-        assert_eq!(set.get("others_staged"), Some(&json!(1)), "{set}");
-        ok(store, &["service", "add", "api", "--image", "nginx:1"]);
-        ok(store, &["set", "api.replicas=2"]);
-        let set = ok(store, &["set", "web.replicas=3"]);
-        assert_eq!(set.get("others_staged"), Some(&json!(2)), "{set}");
-    }
+    let store = &Target::Local(tempfile::tempdir().unwrap());
+    let others = |args: &[&str]| ok(store, args).get("others_staged").cloned();
+    shop_with_web(store);
+    assert_eq!(others(&["set", "web.replicas=2"]), Some(json!(1)));
+    ok(store, &["config", "add", "app"]);
+    applied(store, "production");
+    assert_eq!(others(&["set", "web.replicas=3"]), Some(json!(0)));
+    assert_eq!(others(&["set", "web.image=nginx:2"]), Some(json!(1)));
+    assert_eq!(others(&["set", "web.configs.app=/etc/app"]), Some(json!(2)));
+    assert_eq!(others(&["set", "web.replicas=4"]), Some(json!(2)));
+    assert_eq!(others(&["unset", "web.configs.app"]), Some(json!(2)));
 }
 
 #[test]

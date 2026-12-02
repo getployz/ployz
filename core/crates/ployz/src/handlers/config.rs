@@ -15,8 +15,8 @@ use std::io::{IsTerminal as _, Read};
 use ployz_core::config::ReviewLifecycleKind;
 use ployz_core::{Hint, MachineId, MachineObservation, MachineTarget, RpcError, RpcErrorCode};
 use ployz_store::{
-    Change, DiffQuery, DomainRow, DomainsQuery, DomainsView, Edit, Edited, EnvironmentQuery,
-    EnvironmentRef, EnvironmentView, NodeName, Revision, SecretCell, SecretInput, SettingPath,
+    Change, DiffQuery, DiffView, DomainRow, DomainsQuery, DomainsView, Edit, Edited,
+    EnvironmentQuery, EnvironmentView, NodeName, Revision, SecretCell, SecretInput, SettingPath,
     SettingRow,
 };
 use serde::Serialize;
@@ -713,6 +713,12 @@ pub(super) fn edit_or_discard(
     // Only `set` names a registry; other edits carry no login.
     let registry = matches.try_get_one::<String>("registry").ok().flatten();
     let edit = store.seal_edit(edit, registry.map(String::as_str), fail)?;
+    let staged_diff = DiffQuery {
+        environment: edit.environment.clone(),
+    };
+    let before = store
+        .backend()
+        .read_within(&staged_diff, crate::cloud::http::REPORT_TIMEOUT);
     let edited = store.try_edit(&edit).map_err(fail)?;
     let put_back = discarded(&store, &edited)?;
     let (verb, then) = if put_back {
@@ -722,9 +728,14 @@ pub(super) fn edit_or_discard(
     } else {
         ("Staged", Then::Deploy)
     };
-    let others = (!put_back && !edited.staged.is_empty())
-        .then(|| others_staged(&store, &edited))
-        .flatten();
+    let others = before
+        .filter(|_| !put_back && !edited.staged.is_empty())
+        .and_then(|before| {
+            let after = store
+                .backend()
+                .read_within(&staged_diff, crate::cloud::http::REPORT_TIMEOUT)?;
+            Some(others_staged(&edited, &before, &after))
+        });
     let shown = typed_address::Reported::of(&edited).others_staged(others);
     let report = StagedReport::of(
         matches,
@@ -765,34 +776,34 @@ pub(super) fn edit_or_discard(
     Ok(done)
 }
 
-fn others_staged(store: &Store<'_>, edited: &Edited) -> Option<usize> {
-    let view = store
-        .try_read(&DiffQuery {
-            environment: EnvironmentRef::of(&edited.environment),
-        })
-        .ok()?;
+fn others_staged(edited: &Edited, before: &DiffView, after: &DiffView) -> usize {
     let mine: BTreeSet<String> = edited
         .staged
         .iter()
         .chain(&edited.immediate)
         .map(ToString::to_string)
         .collect();
-    let nodes: usize = view
+    let untouched: usize = after
         .changes
         .iter()
-        .map(|change| match change.lifecycle {
-            ReviewLifecycleKind::Update if !change.settings.is_empty() => change
-                .settings
-                .iter()
-                .filter(|row| !mine.contains(&row.path))
-                .count(),
-            ReviewLifecycleKind::Create
-            | ReviewLifecycleKind::Update
-            | ReviewLifecycleKind::Delete => 1,
+        .map(|change| {
+            let Some(was) = before.changes.iter().find(|was| was.node == change.node) else {
+                return 0;
+            };
+            match change.lifecycle {
+                ReviewLifecycleKind::Update if !change.settings.is_empty() => change
+                    .settings
+                    .iter()
+                    .filter(|row| was.settings.contains(row) && !mine.contains(&row.path))
+                    .count(),
+                ReviewLifecycleKind::Update => usize::from(was == change),
+                ReviewLifecycleKind::Create | ReviewLifecycleKind::Delete => {
+                    usize::from(was.lifecycle == change.lifecycle)
+                }
+            }
         })
         .sum();
-    let region = view.region.is_some() && !mine.contains(&SettingPath::REGION.to_string());
-    Some(nodes + usize::from(region))
+    untouched + usize::from(after.region.is_some() && after.region == before.region)
 }
 
 /// Why an edit that changed nothing had nothing to change.
