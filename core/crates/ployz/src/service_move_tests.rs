@@ -59,12 +59,21 @@ fn replicated(replicas: u32) -> ResolvedServiceSpec {
 }
 
 fn copy(hex: char, on: char, r#gen: u64, spec: &ResolvedServiceSpec) -> ContainerObservation {
+    made(hex, on, (r#gen, 0), spec)
+}
+
+fn made(
+    hex: char,
+    on: char,
+    (r#gen, created_at_unix_nanos): (u64, i64),
+    spec: &ResolvedServiceSpec,
+) -> ContainerObservation {
     ContainerObservation::try_from(ContainerObservationParts {
         rotation: Some(CopyRotation::In),
         r#gen: Some(Gen::new(r#gen)),
         container_id: ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
         display_name: format!("web-{hex}"),
-        created_at_unix_nanos: 0,
+        created_at_unix_nanos,
         machine_id: id(on),
         namespace: Namespace::parse("app").unwrap(),
         kind: ContainerKind::ServiceContainer,
@@ -130,6 +139,21 @@ fn a_move_takes_the_newest_copy_on_its_only_server() {
     assert_eq!(planned.copy.copy_gen(), Gen::new(5));
     assert_eq!(planned.to.id, id('2'));
     assert!(planned.avoids.is_none());
+}
+
+#[test]
+fn copies_of_one_deploy_move_the_one_made_last_whatever_the_listing_order() {
+    let spec = replicated(2);
+    let older = made('a', '1', (4, 10), &spec);
+    let newer = made('b', '1', (4, 20), &spec);
+    for listed in [
+        vec![older.clone(), newer.clone()],
+        vec![newer.clone(), older.clone()],
+    ] {
+        let planned = moving(&cluster(listed), "s2", None).unwrap();
+
+        assert_eq!(planned.copy.container_id, newer.container_id);
+    }
 }
 
 #[test]
