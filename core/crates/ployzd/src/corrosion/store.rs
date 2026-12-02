@@ -4,6 +4,7 @@ pub(super) mod crsql;
 mod decode;
 mod rows;
 pub(super) mod tombstone;
+pub(crate) use decode::decode_machine_row;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
     decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
@@ -987,8 +988,12 @@ impl ReplicatedStore {
     ///
     /// Returns if the subscription cannot be opened.
     pub(crate) async fn subscribe_machine_changes(&self) -> Result<Subscription, Error> {
+        self.api.subscribe(Statement::new(MACHINES_QUERY, [])).await
+    }
+
+    pub(crate) async fn subscribe_machine_rows(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new("SELECT id, info FROM machines", []))
+            .subscribe_rows(Statement::new(MACHINES_QUERY, []))
             .await
     }
 
@@ -1681,6 +1686,7 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
 
 /// Every row of an observation table, as its base read and its subscriptions select it.
 const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
