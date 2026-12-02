@@ -21,6 +21,18 @@ pub(crate) struct Resources {
     memory_bytes: Option<u64>,
     cache_bytes: Option<u64>,
     min_free_bytes: Option<u64>,
+    #[serde(skip)]
+    pub(crate) eviction: CacheEviction,
+}
+
+/// Who evicts a worker's cache. A Machine's Builds prune after their batch, Images
+/// first, so the worker's own GC must not evict ahead of them; a developer's Docker
+/// root may be unreadable, so their workers keep collecting on their own.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CacheEviction {
+    #[default]
+    Worker,
+    OrderedPrune,
 }
 
 impl Resources {
@@ -135,19 +147,28 @@ impl Resources {
         arguments
     }
 
+    pub(crate) const fn cache_floor(&self) -> CacheFloor {
+        match (self.cache_bytes, self.min_free_bytes) {
+            (None, None) => CacheFloor::FifthOfRoot,
+            (_, Some(bytes)) => CacheFloor::Bytes(bytes),
+            (Some(_), None) => CacheFloor::CacheSizeOnly,
+        }
+    }
+
     pub(crate) fn collect_cache(
         &self,
         docker: &Docker<'_>,
         builder: &str,
-    ) -> Result<(), BuildError> {
-        let min_free_bytes = match (self.cache_bytes, self.min_free_bytes) {
+    ) -> Result<Option<FreedCache>, BuildError> {
+        let min_free_bytes = match self.cache_floor() {
+            CacheFloor::Bytes(bytes) => Some(bytes),
+            CacheFloor::CacheSizeOnly => None,
             // An unreadable Docker root (remote endpoint, non-root user) skips this
-            // prune; the worker's percentage policy still applies on its own GC.
-            (None, None) => match docker_root_total_bytes(docker) {
-                Some(total) => Some(total / 100 * DEFAULT_MIN_FREE_PERCENT),
-                None => return Ok(()),
+            // prune; a developer's worker still applies its percentage on its own GC.
+            CacheFloor::FifthOfRoot => match docker_root_total_bytes(docker) {
+                Some(total) => CacheFloor::FifthOfRoot.bytes(total),
+                None => return Ok(None),
             },
-            (_, min_free_bytes) => min_free_bytes,
         };
         let arguments = self.prune_arguments(builder, min_free_bytes);
         docker
@@ -156,7 +177,7 @@ impl Resources {
                 &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
                 Streams::Captured,
             )
-            .map(|_| ())
+            .map(|printed| reclaimed(&printed))
     }
 
     /// Always capped: with only a free-space target that is already met,
@@ -192,10 +213,11 @@ impl Resources {
     /// bridge under each other.
     pub(crate) fn buildkit_config(&self, bridge: u8) -> String {
         // BuildKit's default reservedSpace can exceed a small host budget.
-        // Give its GC permission to reclaim down to zero; it owns all eviction.
+        // Give its GC permission to reclaim down to zero.
         let mut config = format!(
-            "[worker.oci]\nnetworkMode = \"bridge\"\nbridgeName = \"{}\"\nbridgeSubnet = \"10.10.{bridge}.0/24\"\ngc = true\nreservedSpace = 0\n",
-            crate::builder::bridge_name(bridge)
+            "[worker.oci]\nnetworkMode = \"bridge\"\nbridgeName = \"{}\"\nbridgeSubnet = \"10.10.{bridge}.0/24\"\ngc = {}\nreservedSpace = 0\n",
+            crate::builder::bridge_name(bridge),
+            self.eviction == CacheEviction::Worker,
         );
         if self.cache_bytes.is_none() && self.min_free_bytes.is_none() {
             config.push_str(&format!("minFreeSpace = \"{DEFAULT_MIN_FREE_PERCENT}%\"\n"));
@@ -208,7 +230,62 @@ impl Resources {
     }
 }
 
+/// The total `buildx prune` printed, `Total reclaimed space: 1.2GB` or an older Buildx's
+/// `Total:\t1.2GB`, as `1.2 GB`; `None` for a zero or missing total.
+fn reclaimed(printed: &str) -> Option<FreedCache> {
+    let total = printed
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Total")?.split_once(':'))?
+        .1
+        .trim();
+    let unit = total.find(|c: char| c.is_ascii_alphabetic())?;
+    let (number, unit) = total.split_at(unit);
+    (number.parse::<f64>().ok()? > 0.0).then(|| FreedCache(format!("{number} {unit}")))
+}
+
+/// The free space a Build keeps on its Docker root before it frees cache.
+#[derive(Clone, Copy, Debug)]
+pub enum CacheFloor {
+    Bytes(u64),
+    FifthOfRoot,
+    /// Only `cache_bytes` is set: Builds keep no free space.
+    CacheSizeOnly,
+}
+
+impl CacheFloor {
+    /// The floor on a Docker root of `docker_root_total_bytes`.
+    #[must_use]
+    pub const fn bytes(self, docker_root_total_bytes: u64) -> Option<u64> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::FifthOfRoot => Some(docker_root_total_bytes / 100 * DEFAULT_MIN_FREE_PERCENT),
+            Self::CacheSizeOnly => None,
+        }
+    }
+}
+
+pub(crate) struct FreedCache(String);
+
+impl std::fmt::Display for FreedCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 fn docker_root_total_bytes(docker: &Docker<'_>) -> Option<u64> {
+    docker_root_stat(docker).map(|stat| stat.f_blocks.saturating_mul(stat.f_frsize))
+}
+
+/// Whether the Docker root reads at least [`ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES`]
+/// free, so a Build may leave its cache to a later one. An unreadable root has no room.
+pub(crate) fn room_to_defer(docker: &Docker<'_>) -> bool {
+    docker_root_stat(docker).is_some_and(|stat| {
+        stat.f_bavail.saturating_mul(stat.f_frsize) >= ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES
+    })
+}
+
+fn docker_root_stat(docker: &Docker<'_>) -> Option<rustix::fs::StatVfs> {
     let root = docker
         .run(
             "inspect the Docker root",
@@ -216,8 +293,7 @@ fn docker_root_total_bytes(docker: &Docker<'_>) -> Option<u64> {
             Streams::Captured,
         )
         .ok()?;
-    let stat = rustix::fs::statvfs(root.trim()).ok()?;
-    Some(stat.f_blocks.saturating_mul(stat.f_frsize))
+    rustix::fs::statvfs(root.trim()).ok()
 }
 
 /// Clear only this host user's Ployz-owned BuildKit cache. Run on the execution
@@ -350,6 +426,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_prune_says_what_it_freed_only_when_it_freed_something() {
+        let rows = "ID\tRECLAIMABLE\tSIZE\tLAST ACCESSED\nabc\ttrue\t1.2GB\t2 days ago\n";
+        assert_eq!(
+            reclaimed(&format!("{rows}Total reclaimed space: 1.234GB\n"))
+                .map(|freed| freed.to_string())
+                .as_deref(),
+            Some("1.234 GB")
+        );
+        assert_eq!(
+            reclaimed(&format!("{rows}Total:\t512MB\n"))
+                .map(|freed| freed.to_string())
+                .as_deref(),
+            Some("512 MB")
+        );
+        assert!(reclaimed("Total reclaimed space: 0B\n").is_none());
+        assert!(reclaimed("").is_none());
+    }
+
+    #[test]
     fn host_configuration_rejects_invalid_limits_and_defaults_gc_to_a_fifth_free() {
         let defaults = Resources::parse(b"{}").unwrap();
         assert!(defaults.worker_arguments().is_empty());
@@ -364,6 +459,11 @@ mod tests {
                 .buildkit_config(3),
             "[worker.oci]\nnetworkMode = \"bridge\"\nbridgeName = \"ployz-build3\"\nbridgeSubnet = \"10.10.3.0/24\"\ngc = true\nreservedSpace = 0\nmaxUsedSpace = 536870912\n"
         );
+        let machine = Resources {
+            eviction: CacheEviction::OrderedPrune,
+            ..Resources::default()
+        };
+        assert!(machine.buildkit_config(0).contains("\ngc = false\n"));
         for invalid in [
             "cpu_cores: 0",
             "cpu_cores: .nan",

@@ -757,6 +757,10 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
     } else if method == Method::DELETE && path.contains("/images/") {
         let image = path.split("/images/").nth(1).unwrap_or_default().to_owned();
         fake.removed_images.lock().unwrap().push(image.clone());
+        fake.listed_images
+            .lock()
+            .unwrap()
+            .retain(|listed| listed["Id"].as_str() != Some(image.as_str()));
         (StatusCode::OK, serde_json::json!([{"Deleted": image}]))
     } else if method == Method::GET && path.contains("/images/") && path.ends_with("/json") {
         if let Some(barrier) = &fake.image_barrier {

@@ -3,8 +3,8 @@
 
 use ployz_core::{DeployOutcome, DeployPreview, ServiceName};
 use ployz_store::{
-    Actor, Admit, Command, ConfigStore, DeploymentId, DeploymentStatus, EnvironmentRef, Reapply,
-    RunEvidence, RunnerId, Trusted, Written,
+    Actor, Admit, Command, ConfigStore, CreateService, DeploymentId, DeploymentStatus,
+    EnvironmentRef, Reapply, RunEvidence, RunnerId, ServiceLineageId, Trusted, Written,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,39 @@ fn a_reapply_builds_the_commit_a_service_runs() {
     let (store, who) = deployed_at_h1();
     let id = reapply(&store, &who, 1, "web");
     assert_eq!(web_commit(&store, &id).as_deref(), Some(H1));
+}
+
+#[test]
+fn a_reapply_of_a_service_running_anothers_image_builds_that_one_at_the_commit_it_runs() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000005").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: None,
+                template: None,
+            },
+        )
+        .unwrap();
+    set(&store, &who, "worker.imageFrom", json!("web"));
+    publish(&store, &who);
+    let pushed = system(&store, &push(None, Some(H1), None));
+    let [admitted] = <[_; 1]>::try_from(pushed.admitted).unwrap();
+    apply(&store, &admitted.deployment.id, &["web", "api", "worker"]);
+
+    let id = reapply(&store, &who, 1, "worker");
+    assert_eq!(web_commit(&store, &id).as_deref(), Some(H1));
+    let claimed = store
+        .claim(&id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let mut shipped: Vec<_> = (claimed.intent.target.iter())
+        .map(|spec| spec.name.to_string())
+        .collect();
+    shipped.sort();
+    assert_eq!(shipped, ["web", "worker"]);
 }
 
 #[test]

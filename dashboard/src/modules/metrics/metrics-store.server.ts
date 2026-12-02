@@ -199,17 +199,24 @@ export const readHostRows = Effect.fn("MetricsStore.hostRows")(function* (organi
     ORDER BY bucket`, params({ ...bounds(range), machine }), metricRow);
 });
 
+/** Each bucket's kinds come from its newest emission alone, so a part one emission left out is never filled from an older one. */
 export const readDiskRows = Effect.fn("MetricsStore.diskRows")(function* (organizationId: string, range: StoreRange, machine: string) {
   return yield* queryObserveOrg(organizationId, `
-    SELECT ResourceAttributes['ployz.machine'] AS machine,
-      Attributes['kind'] AS kind,
-      ${BUCKET} AS bucket,
-      argMax(Value, TimeUnix) AS value
-    FROM otel.otel_metrics_gauge
-    WHERE OrgId = {org:String}
-      AND MetricName = '${DISK_METRIC}'
-      AND ResourceAttributes['ployz.machine'] = {machine:String}
-      AND ${IN_RANGE}
+    SELECT machine, kind, bucket, argMax(value, at) AS value
+    FROM (
+      SELECT ResourceAttributes['ployz.machine'] AS machine,
+        Attributes['kind'] AS kind,
+        ${BUCKET} AS bucket,
+        Value AS value,
+        TimeUnix AS at,
+        max(TimeUnix) OVER (PARTITION BY bucket) AS newest
+      FROM otel.otel_metrics_gauge
+      WHERE OrgId = {org:String}
+        AND MetricName = '${DISK_METRIC}'
+        AND ResourceAttributes['ployz.machine'] = {machine:String}
+        AND ${IN_RANGE}
+    )
+    WHERE at = newest
     GROUP BY machine, kind, bucket
     ORDER BY bucket`, params({ ...bounds(range), machine }), diskRow);
 });

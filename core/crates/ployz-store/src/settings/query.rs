@@ -174,7 +174,7 @@ pub(crate) fn environment(
             }
             row(
                 Target::Setting(setting),
-                setting.value(&service.config, &policy),
+                setting.read(&environment.working, &service.config, &policy),
                 setting.default(Some(&name)),
                 setting.apply(),
             )?;
@@ -255,7 +255,7 @@ pub(crate) fn values(
         .map(|setting| {
             (
                 setting.name().to_owned(),
-                setting.value(&service.config, &policy),
+                setting.read(intent, &service.config, &policy),
             )
         })
         .filter(|(_, value)| !value.is_null())

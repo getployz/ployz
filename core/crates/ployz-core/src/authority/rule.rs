@@ -385,6 +385,12 @@ pub struct RuleService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seeded: Option<PayloadDigest>,
+    /// The Service of the rule whose build this one runs, which builds nothing itself and
+    /// has no policy: a claim of that Service's build covers it. An older Server refuses
+    /// it as an unknown field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_from: Option<ServiceName>,
 }
 
 /// What makes a rule a preview rule: it deploys each pull request's preview into a preview
@@ -493,6 +499,14 @@ impl AutoDeployRule {
         self.services.iter().find(|service| service.name == *name)
     }
 
+    /// The Service whose build `name` runs: the one it runs the image of, or itself.
+    #[must_use]
+    pub fn built_by<'a>(&'a self, name: &'a ServiceName) -> &'a ServiceName {
+        (self.service(name))
+            .and_then(|service| service.image_from.as_ref())
+            .unwrap_or(name)
+    }
+
     /// The policy a build of `name` runs under, which its claim's digest binds: the one the
     /// rule approves, with the Actions cache off under a preview rule. GitHub lets any
     /// branch read the default branch's cache, so a preview's unreviewed code would read
@@ -589,7 +603,20 @@ impl AutoDeployRule {
             });
         }
         let fits = match &self.source {
-            RuleSource::Github(_) => self.services.iter().all(|service| service.policy.is_some()),
+            RuleSource::Github(_) => {
+                self.services
+                    .iter()
+                    .all(|service| match &service.image_from {
+                        None => service.policy.is_some(),
+                        Some(from) => {
+                            service.policy.is_none()
+                                && service.secrets.is_none()
+                                && self.service(from).is_some_and(|built| {
+                                    built.policy.is_some() && built.image_from.is_none()
+                                })
+                        }
+                    })
+            }
             RuleSource::Registry(registry) => {
                 let named = crate::registry_image(&registry.name());
                 if !named.is_ok_and(|named| {
@@ -599,9 +626,11 @@ impl AutoDeployRule {
                         field: MismatchField::Repository,
                     });
                 }
-                self.services
-                    .iter()
-                    .all(|service| service.policy.is_none() && service.secrets.is_none())
+                self.services.iter().all(|service| {
+                    service.policy.is_none()
+                        && service.secrets.is_none()
+                        && service.image_from.is_none()
+                })
             }
         };
         first_mismatch([(MismatchField::Policy, fits)])
@@ -1069,15 +1098,16 @@ impl AutoDeployRule {
                 sha: github.builder.sha.to_string(),
             });
         }
+        let built = self.built_by(facts.service);
         let policy = self
-            .build_policy(facts.service)
+            .build_policy(built)
             .map(|policy| PolicyDigest::of(&policy));
         self.admits_here(facts, &creation)?;
         first_mismatch([
             (MismatchField::Cluster, claim.cluster == facts.cluster),
             (
                 MismatchField::Service,
-                policy.is_some() && &claim.service == facts.service,
+                policy.is_some() && claim.service == *built,
             ),
             (MismatchField::Rule, claim.rule == self.rule),
             (

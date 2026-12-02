@@ -128,6 +128,7 @@ struct Cluster {
     container_feed: ContainerFeed,
     subscriptions: bool,
     snapshots_fail: bool,
+    snapshot_reads: usize,
     tokens: Vec<String>,
     /// Counts subscription requests, so a test awaits a subscribe instead of polling.
     subscribed: tokio::sync::watch::Sender<usize>,
@@ -153,6 +154,7 @@ impl Cluster {
             container_feed: ContainerFeed::Changes,
             subscriptions,
             snapshots_fail: false,
+            snapshot_reads: 0,
             tokens: Vec::new(),
             subscribed: tokio::sync::watch::Sender::new(0),
             hold: QueryHold::default(),
@@ -378,6 +380,10 @@ impl FakeCluster {
         self.cluster.lock().unwrap().snapshots_fail = fail;
     }
 
+    pub(crate) fn snapshot_reads(&self) -> usize {
+        self.cluster.lock().unwrap().snapshot_reads
+    }
+
     /// Hold the answer to the `nth` run of `query`, read before the hold, until the
     /// returned gate is waited on twice: once to see it held, once to release it.
     pub(crate) fn hold_query(&self, query: &str, nth: usize) -> Arc<tokio::sync::Barrier> {
@@ -496,12 +502,12 @@ impl Drop for FakeCluster {
 async fn queries(State(cluster): State<Shared>, body: Bytes) -> Result<Vec<u8>, StatusCode> {
     let statement: Statement = serde_json::from_slice(&body).unwrap();
     let (gate, answer) = {
-        let cluster = cluster.lock().unwrap();
+        let mut cluster = cluster.lock().unwrap();
         let gate = cluster.hold.due(&statement.query);
-        let answer = if cluster.snapshots_fail
-            && statement.params.is_empty()
-            && cluster.reads(&statement.query).contains(CONTAINERS)
-        {
+        let snapshot =
+            statement.params.is_empty() && cluster.reads(&statement.query).contains(CONTAINERS);
+        cluster.snapshot_reads += usize::from(snapshot);
+        let answer = if cluster.snapshots_fail && snapshot {
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         } else {
             Ok(query(&cluster.db, &statement))

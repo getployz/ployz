@@ -264,7 +264,15 @@ pub(crate) fn publishable_machine(
             machine.runtime.storage = overlay.storage;
             machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
-            machine.runtime.docker_disk = overlay.docker_disk;
+            machine.runtime.docker_disk =
+                overlay
+                    .docker_disk
+                    .map(|disk| ployz_core::DockerDiskReading {
+                        build_cache_floor_bytes: disk
+                            .build_cache_floor_bytes
+                            .filter(|_| machine.accepts_builds),
+                        ..disk
+                    });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
@@ -958,6 +966,19 @@ impl ReplicatedStore {
             observations,
             incomplete_ids,
         })
+    }
+
+    pub(crate) async fn service_names(&self) -> Result<std::collections::BTreeSet<String>, Error> {
+        self.api
+            .query(Statement::new(
+                "SELECT DISTINCT service_name FROM containers",
+                [],
+            ))
+            .await?
+            .rows(["service_name"])?
+            .into_iter()
+            .map(|[name]| text(&name, "container Service name").map(str::to_owned))
+            .collect()
     }
 
     /// Wake when any Machine row changes. The payload is discarded; callers re-read.

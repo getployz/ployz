@@ -525,6 +525,7 @@ pub struct DeploySnapshot {
     pub container_omissions: Vec<MachineId>,
     /// Fresh telemetry by Machine, or `None` for snapshot paths that cannot create endpoints.
     pub capacity: Option<BTreeMap<MachineId, BridgeEndpointCapacity>>,
+    pub known_namespace_holders: Option<BTreeSet<MachineId>>,
 }
 
 impl DeploySnapshot {

@@ -98,7 +98,11 @@ or `rmme: removed 0/0; couldn't check web-2, the next full deploy removes any co
 it found none, and the service is removed either way. Your next deploy of the whole environment
 removes the replica on web-2 once it is back. A warning that names an incomplete Server observation also
 makes an otherwise successful invocation exit 3 when that Server was relevant to the selected
-Services or their dependencies, or to observed work the deploy affected. An Entry's
+Services or their dependencies, or to observed work the deploy affected. A Server that didn't
+answer or is down, that the deploy placed nothing on, and that your Servers' shared records show
+holding nothing of this environment is only named: the deploy exits 0. A deploy that removes a
+service, or a service that runs on every Server, still exits 3 for it. A warning that ingress
+couldn't be checked doesn't change the exit code. An Entry's
 Down observation is evidence from that Entry, not proof that somebody stopped the
 Server. Missing telemetry and unknown membership values alone do not establish Down.
 A Server whose membership the Entry doesn't recognize (`server ls` shows a state such as

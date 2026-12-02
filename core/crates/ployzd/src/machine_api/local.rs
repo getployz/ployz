@@ -385,6 +385,16 @@ impl MachineRpc for MachineService {
             .inspect(expect::<op::Inspect>(request)?)
             .await;
         finish(details.map(|mut details| {
+            if let Some(ployz_core::TelemetryObservation::Full { host, .. }) =
+                &mut details.telemetry
+                && details
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.accepts_builds)
+            {
+                host.build_cache_floor_bytes =
+                    self.builds.cache_floor_bytes(host.docker_root().total());
+            }
             for rtt in &mut details.rtts {
                 let Some(machine) = &rtt.machine else {
                     continue;
@@ -436,21 +446,16 @@ impl MachineRpc for MachineService {
             .machines
             .as_ref()
             .and_then(crate::corrosion::MachineView::current);
-        finish(
-            local
-                .list_machines(viewed, request.enrollment)
-                .await
-                .map(|mut list| {
-                    for machine in &mut list.machines {
-                        machine.path = self.paths.get(&machine.machine.id);
-                        machine.wireguard = self.paths.wireguard(&machine.machine.id);
-                        if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
-                            machine.rtt = Some(rtt);
-                        }
-                    }
-                    list
-                }),
-        )
+        finish(local.list_machines(viewed, request).await.map(|mut list| {
+            for machine in &mut list.machines {
+                machine.path = self.paths.get(&machine.machine.id);
+                machine.wireguard = self.paths.wireguard(&machine.machine.id);
+                if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
+                    machine.rtt = Some(rtt);
+                }
+            }
+            list
+        }))
     }
 
     async fn list_containers(&self, request: Request<OpaquePayload>) -> Answer {

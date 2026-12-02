@@ -281,7 +281,7 @@ impl GitSetting {
                         config.source = connected(found, &found.default_branch, root_dir);
                         return Ok(());
                     }
-                    ServiceSource::Image { .. } => {
+                    ServiceSource::Image { .. } | ServiceSource::ImageFrom { .. } => {
                         let found = authorized(trusted, &text)?;
                         config.source = connected(found, &found.default_branch, "/".to_owned());
                         return Ok(());
@@ -342,7 +342,9 @@ impl GitSetting {
                 match config.source {
                     ServiceSource::Git { .. } => Err(setting
                         .invalid("a repository Service always builds a branch; set another one")),
-                    ServiceSource::Empty { .. } | ServiceSource::Image { .. } => Ok(()),
+                    ServiceSource::Empty { .. }
+                    | ServiceSource::Image { .. }
+                    | ServiceSource::ImageFrom { .. } => Ok(()),
                 }
             }
             Self::RootDir => {
@@ -387,7 +389,9 @@ pub(crate) fn built_from(source: &ServiceSource) -> Option<(u64, &ServiceGitBran
             branch,
             ..
         } => Some((*repository_id, branch)),
-        ServiceSource::Empty { .. } | ServiceSource::Image { .. } => None,
+        ServiceSource::Empty { .. }
+        | ServiceSource::Image { .. }
+        | ServiceSource::ImageFrom { .. } => None,
     }
 }
 
@@ -424,7 +428,9 @@ pub(crate) fn check_sources(
                 branch,
                 ..
             } => Some((*repository_id, access.clone(), branch.clone())),
-            ServiceSource::Empty { .. } | ServiceSource::Image { .. } => None,
+            ServiceSource::Empty { .. }
+            | ServiceSource::Image { .. }
+            | ServiceSource::ImageFrom { .. } => None,
         };
         let was = before
             .services

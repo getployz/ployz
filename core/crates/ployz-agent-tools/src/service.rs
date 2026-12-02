@@ -88,6 +88,7 @@ pub(crate) const fn source(kind: SourceKind) -> &'static str {
         SourceKind::Uploaded => "uploaded",
         SourceKind::Git => "repository",
         SourceKind::Image => "image",
+        SourceKind::ImageFrom => "image_from",
     }
 }
 

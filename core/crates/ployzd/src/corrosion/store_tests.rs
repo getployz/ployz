@@ -240,6 +240,42 @@ fn a_machine_publishes_only_while_its_record_participates() {
     assert_eq!(publishable_machine(&local, RuntimeOverlay::default()), None);
 }
 
+#[test]
+fn a_machine_that_stops_taking_builds_publishes_its_free_space_without_a_floor() {
+    let (mut machine, local) = participating_record();
+    machine.accepts_builds = false;
+    let local = LocalMachineRecord::parse(
+        LocalMachineBody::Participating {
+            machine: machine.clone(),
+            origin: ParticipationOrigin::Join {
+                bootstrap: vec![machine],
+            },
+        },
+        local.private_key().clone(),
+    )
+    .unwrap();
+    let reading = ployz_core::DockerDiskReading {
+        free_bytes: 4_100_000_000,
+        observed_at_unix_seconds: 1_700_000_000,
+        build_cache_floor_bytes: Some(8_100_000_000),
+    };
+    let published = publishable_machine(
+        &local,
+        RuntimeOverlay {
+            docker_disk: Some(reading),
+            ..RuntimeOverlay::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        published.runtime.docker_disk,
+        Some(ployz_core::DockerDiskReading {
+            build_cache_floor_bytes: None,
+            ..reading
+        })
+    );
+}
+
 #[tokio::test]
 async fn publisher_republishes_when_pool_committable_bytes_change() {
     use std::time::Duration;
@@ -3208,4 +3244,41 @@ fn route_reads_by_service_search_the_service_index() {
             .any(|detail| detail.contains("USING INDEX idx_ingress_routes_service_id")),
         "{details:?}"
     );
+}
+
+#[tokio::test]
+async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
+    let db = corrosion_db();
+    for (id, container) in [
+        ("a", json!({"resolved_spec": {"name": "web"}})),
+        ("b", json!({"resolved_spec": {"name": "api"}})),
+        ("c", json!({"resolved_spec": {"name": "web"}})),
+    ] {
+        db.execute(
+            "INSERT INTO containers (id, machine_id, container) VALUES (?, '', ?)",
+            rusqlite::params![id, container.to_string()],
+        )
+        .unwrap();
+    }
+    let (store, task) = identity_store(db).await;
+    assert_eq!(
+        store.service_names().await.unwrap(),
+        ["api", "web"].map(str::to_owned).into()
+    );
+    store
+        .api()
+        .execute([Statement::new(
+            "INSERT INTO containers (id, container) VALUES ('d', '{}')",
+            [],
+        )])
+        .await
+        .unwrap();
+    assert!(store.service_names().await.is_err());
+    task.abort();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let unreachable = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    assert!(unreachable.service_names().await.is_err());
 }

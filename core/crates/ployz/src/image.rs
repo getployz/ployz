@@ -233,8 +233,14 @@ pub(crate) async fn ensure_cluster_image(
             })
             .collect()
     });
-    let Some(mut lent) = sources.lend(dest).await else {
-        return Ok(());
+    let mut lent = loop {
+        let Some(lent) = sources.lend(dest).await else {
+            return Ok(());
+        };
+        match hold(&mut listing_client, &lent.machine, image).await {
+            Err(error) if error.code == RpcErrorCode::NotFound => lent.absent(),
+            _ => break lent,
+        }
     };
     let source = PeerSource::open(&mut listing_client, lent.machine)
         .await
@@ -254,6 +260,25 @@ pub(crate) async fn ensure_cluster_image(
         .map_err(|error| answered_by(dest, error))?;
     lent.served();
     Ok(())
+}
+
+/// Ask `source` for `image` as a Deploy asks before it creates, so its Image Cleanup
+/// keeps the image while peers pull it from there. NotFound means `source` doesn't
+/// hold it; any other error, such as a source too old to hold, still lets it serve.
+async fn hold(client: &mut Client, source: &MachineId, image: &str) -> Result<(), RpcError> {
+    client
+        .call::<op::PullImage>(
+            PullImageRequest {
+                image: image.to_owned(),
+                policy: PullPolicy::Never,
+                registry_auth: None,
+                registry_login: None,
+            },
+            Call::keyed().to(&MachineTarget::from(source)),
+        )
+        .await
+        .map(drop)
+        .map_err(rpc_error)
 }
 
 /// Make `image` present on `dest` as `policy` asks before a Deploy changes any

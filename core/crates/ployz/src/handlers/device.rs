@@ -795,7 +795,7 @@ impl Reach {
             async move {
                 client
                     .call_shared::<op::ListMachines>(
-                        ployz_core::ListMachinesRequest::default(),
+                        ployz_core::ListMachinesRequest::OMITTED,
                         Call::once()
                             .to(&MachineTarget::from(&machine_id))
                             .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),

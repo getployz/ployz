@@ -204,6 +204,7 @@ pub(crate) fn check_write(
         Problem::Regions { service, volume } => refusing.regions(service, volume, "region"),
         Problem::RowsSplitVolume { service, volume } => refusing.regions(service, volume, "row"),
         Problem::Cycle(members) => refusing.cycle(members),
+        Problem::ImageNotBuilt { service, from } => refusing.image_not_built(service, from),
     })
 }
 
@@ -234,6 +235,10 @@ enum Problem {
     /// Variables, as (Service lineage, key), that reference each other in a cycle:
     /// one strongly connected group, so an unrelated edit finds the same one.
     Cycle(BTreeSet<(String, String)>),
+    ImageNotBuilt {
+        service: String,
+        from: String,
+    },
 }
 
 /// A reference in Working State to what isn't there.
@@ -337,6 +342,23 @@ fn problems(facts: Facts<'_>) -> BTreeSet<Problem> {
         }
     }
     found.extend(cycles(working).into_iter().map(Problem::Cycle));
+    for runs in &working.services {
+        let Some(from) = runs.config.source.image_from() else {
+            continue;
+        };
+        let builds = service(working, from).is_some_and(|source| {
+            matches!(
+                source.config.source,
+                ployz_core::config::ServiceSource::Git { .. }
+            )
+        });
+        if !builds {
+            found.insert(Problem::ImageNotBuilt {
+                service: runs.lineage_id.clone(),
+                from: from.to_owned(),
+            });
+        }
+    }
     found
 }
 
@@ -679,6 +701,36 @@ impl<'a> Refusing<'a> {
         };
         error::invalid(message, json!({ "cycle": names }))
     }
+
+    fn image_not_built(&self, runs: &str, from: &str) -> RpcError {
+        let (name, source) = (self.name(runs), self.name(from));
+        let was = image_from_lineage(self.before.working, runs) == Some(from);
+        let now = service(self.after.working, from);
+        let message = match now.map(|now| now.config.source.image_from()) {
+            None if was => format!("{name} runs {source}'s image. Change {name}'s source first."),
+            None => format!("{name} can only run the image of a Service in this Environment."),
+            Some(Some(root)) if was => format!(
+                "{name} runs {source}'s image, so {source} can't run {}'s.",
+                self.name(root)
+            ),
+            Some(Some(root)) => format!(
+                "{source} runs {}'s image. Use {} instead.",
+                self.name(root),
+                self.name(root)
+            ),
+            Some(None) if was => {
+                format!("{name} runs {source}'s image, so {source} must build from a repository.")
+            }
+            Some(None) => {
+                format!("{source} doesn't build from a repository. Choose a Service that does.")
+            }
+        };
+        error::invalid(message, json!({ "service": name, "imageFrom": source }))
+    }
+}
+
+fn image_from_lineage<'a>(working: &'a SavedEnvironmentIntent, lineage: &str) -> Option<&'a str> {
+    service(working, lineage)?.config.source.image_from()
 }
 
 #[cfg(test)]

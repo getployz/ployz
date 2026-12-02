@@ -40,7 +40,7 @@ describe("an applied Deployment's orphan mirror scan", () => {
     expect(order.slice(-2)).toEqual(["sweep", "delete-orphan-mirrors"]);
   });
 
-  it("runs without a sweep for a Deployment that removes nothing", async () => {
+  it("comes without a sweep for a Deployment that removes nothing", async () => {
     const order = await stepsOf(false);
     expect(order).not.toContain("sweep");
     expect(order.at(-1)).toBe("delete-orphan-mirrors");

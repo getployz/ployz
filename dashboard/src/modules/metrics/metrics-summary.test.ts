@@ -64,6 +64,14 @@ describe("serverRows", () => {
     expect(rows.find((row) => row.metric === "Volumes")?.now).toBe("300 GB");
     expect(rows.find((row) => row.metric === "Mirrors")).toEqual({ metric: "Mirrors", now: null, avg: null, peak: null });
   });
+
+  it("has no now for a disk part the newest reading left out", () => {
+    const rows = serverRows({ ...host, disk: [
+      { at: UNTIL - 2 * STEP, total: 1000e9, free: 400e9, images: 200e9 },
+      { at: UNTIL - STEP, total: 1000e9, free: 700e9 },
+    ] }, UNTIL);
+    expect(rows.find((row) => row.metric === "Images")).toMatchObject({ now: null, peak: "200 GB" });
+  });
 });
 
 describe("gapNotes", () => {

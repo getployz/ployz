@@ -16,14 +16,15 @@ const show = (unit: MetricUnit, value: number): string => {
   }
 };
 
-type Line = { readonly label: string; readonly unit: MetricUnit; readonly samples: readonly Sample[]; readonly of?: readonly Sample[] };
+/** `nowAt` is the only bucket a NOW may come from. */
+type Line = { readonly label: string; readonly unit: MetricUnit; readonly samples: readonly Sample[]; readonly of?: readonly Sample[]; readonly nowAt?: number };
 
 /** A metric with no reading has none of now, avg and peak: it is not measured, never zero. */
-function row({ label, unit, samples, of }: Line, freshSince: number): MetricRow {
+function row({ label, unit, samples, of, nowAt }: Line, freshSince: number): MetricRow {
   const last = samples.at(-1);
   if (last === undefined) return { metric: label, now: null, avg: null, peak: null };
   const values = samples.map((sample) => sample.value);
-  const fresh = last.at >= freshSince;
+  const fresh = last.at >= freshSince && (nowAt === undefined || last.at === nowAt);
   const limit = fresh ? of?.find((sample) => sample.at === last.at) : undefined;
   const now = !fresh ? null : limit === undefined ? show(unit, last.value) : `${show(unit, last.value)} / ${show(unit, limit.value)}`;
   const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -57,6 +58,7 @@ export function serviceRows(metrics: ServiceMetrics, until: number, silent = fal
 }
 
 export function serverRows(metrics: ServerMetrics, until: number, silent = false): MetricRow[] {
+  const nowAt = metrics.disk.at(-1)?.at;
   const disk = (pick: (sample: ServerMetrics["disk"][number]) => number | undefined): Sample[] =>
     metrics.disk.flatMap((sample) => { const value = pick(sample); return value === undefined ? [] : [{ at: sample.at, value }]; });
   return rowsOf([
@@ -67,10 +69,13 @@ export function serverRows(metrics: ServerMetrics, until: number, silent = false
       { label: `Net ${entry.name} out`, unit: "bytes_per_second", samples: entry.netOut } satisfies Line,
     ]),
     { label: "Disk", unit: "bytes", samples: disk((sample) => sample.total - sample.free), of: disk((sample) => sample.total) },
-    { label: "Volumes", unit: "bytes", samples: disk((sample) => sample.volumes) },
-    { label: "Mirrors", unit: "bytes", samples: disk((sample) => sample.mirrors) },
-    { label: "Logs and metrics", unit: "bytes", samples: disk((sample) => sample.logsAndMetrics) },
-    { label: "Other", unit: "bytes", samples: disk((sample) => sample.other) },
+    { label: "Volumes", unit: "bytes", samples: disk((sample) => sample.volumes), nowAt },
+    { label: "Mirrors", unit: "bytes", samples: disk((sample) => sample.mirrors), nowAt },
+    { label: "Images", unit: "bytes", samples: disk((sample) => sample.images), nowAt },
+    { label: "Build cache", unit: "bytes", samples: disk((sample) => sample.buildCache), nowAt },
+    { label: "Logs and metrics", unit: "bytes", samples: disk((sample) => sample.logsAndMetrics), nowAt },
+    { label: "System logs", unit: "bytes", samples: disk((sample) => sample.systemLogs), nowAt },
+    { label: "Other", unit: "bytes", samples: disk((sample) => sample.other), nowAt },
   ], until, metrics.stepMs, silent);
 }
 
