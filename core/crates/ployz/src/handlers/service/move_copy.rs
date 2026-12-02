@@ -12,7 +12,10 @@ use crate::drain::Unconfirmed;
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
 use crate::service_move::{MoveRefusal, OldCopy, ServiceMoveReport};
 
-pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn move_copy(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let namespace = super::super::operator::scope(root)?;
     let typed = leaf
@@ -49,7 +52,7 @@ pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
             .await)
     })?;
     match moved {
-        Ok(report) => render(&report),
+        Ok(report) => render(&report, out),
         Err(refusal) => Err(refused(root, refusal)),
     }
 }
@@ -136,7 +139,7 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
     }
 }
 
-fn render(report: &ServiceMoveReport) -> Result<(), Error> {
+fn render(report: &ServiceMoveReport, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let service = &report.service;
     let (from, to) = (&report.from.name, &report.to.name);
     let unconfirmed = |unconfirmed: &Unconfirmed, old: String| {
@@ -145,7 +148,7 @@ fn render(report: &ServiceMoveReport) -> Result<(), Error> {
             not_confirmed(unconfirmed)
         )
     };
-    crate::ui::finish(report, || {
+    let done = out.reply(report, || {
         crate::ui::stream(match &report.old {
             OldCopy::Stopped => format!("{service}  moved to {to}, old copy stopped  done"),
             OldCopy::Running { unconfirmed } => format!(
@@ -177,7 +180,7 @@ fn render(report: &ServiceMoveReport) -> Result<(), Error> {
         }
     })?;
     match report.old {
-        OldCopy::Stopped => Ok(()),
+        OldCopy::Stopped => Ok(done),
         OldCopy::Running { .. } => Err(Error::unavailable(format!(
             "the old copy of {service} is still on {from}."
         ))),

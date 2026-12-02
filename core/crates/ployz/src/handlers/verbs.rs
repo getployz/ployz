@@ -944,7 +944,7 @@ pub(crate) const SERVICE_MOVE: Verb = Verb::cloud(
     "service move",
     Never,
     service::move_copy::move_command,
-    service::move_copy::move_copy,
+    Run::Result(service::move_copy::move_copy),
 )
 .docs("services/scaling.md");
 pub(crate) const SERVICE_PORT_FORWARD: Verb = Verb::cloud(
