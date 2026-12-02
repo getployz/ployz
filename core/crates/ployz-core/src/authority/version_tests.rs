@@ -171,7 +171,7 @@ fn a_version_moved_or_edited_by_whoever_carries_it_is_refused() {
     let mut other_cluster = honest.clone();
     other_cluster.cluster = SealingPublicKey::from_bytes([8; 32]);
     let mut edited = signed(&device, &honest);
-    edited.body = edited.body.replace("\"app\"", "\"ap2\"");
+    edited.body = edited.body.replace("\"app\"", "\"ap2\"").into();
     let cases = [
         (signed(&device, &other_service), MismatchField::Service),
         (

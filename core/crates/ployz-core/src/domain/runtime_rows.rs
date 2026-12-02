@@ -13,7 +13,8 @@ use ts_rs::TS;
 
 use crate::{
     CertificateObservation, ContainerObservation, DockerVolume, Machine, MachineId,
-    MembershipEvidence, MembershipObservation, ServiceObservation, derive_services,
+    MembershipEvidence, MembershipObservation, ServiceObservation, authority::Timestamp,
+    derive_services,
 };
 
 /// Which table a row belongs to.
@@ -48,9 +49,22 @@ pub struct MachineRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub heard: Option<Heard>,
+    /// When the Machine's join was approved. A stream that asked for
+    /// [`RuntimeChangesRequest::compact_machines`] gets it in place of the join approval;
+    /// an entry that predates this field sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub joined_at: Option<Timestamp>,
 }
 
 impl MachineRow {
+    /// When the join that admitted this Machine was approved, from a compact row or else
+    /// from the record's approval, as [`Machine::joined_at`] reads it.
+    #[must_use]
+    pub fn joined_at(&self) -> Option<Timestamp> {
+        self.joined_at.or_else(|| self.machine.joined_at())
+    }
+
     /// Recognized responding peers invite RPC, as [`crate::MachineObservation::invites_rpc`].
     #[must_use]
     pub fn invites_rpc(&self) -> bool {
@@ -141,7 +155,13 @@ pub enum RuntimeChange {
 
 /// Request for `ployz.runtime.changes.v1`. A later row kind is opt-in through a field here.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct RuntimeChangesRequest {}
+pub struct RuntimeChangesRequest {
+    /// Machine rows carry [`MachineRow::joined_at`] in place of the join approval. An
+    /// entry that predates this field sends the approval.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub compact_machines: bool,
+}
 
 /// A changes stream that broke its own order. The reader drops the stream and reconnects.
 #[derive(Debug, Error, Eq, PartialEq)]

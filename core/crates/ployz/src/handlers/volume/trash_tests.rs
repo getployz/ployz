@@ -46,6 +46,7 @@ fn view() -> RuntimeView {
                 membership: MembershipObservation::Up,
                 membership_evidence: None,
                 heard: None,
+                joined_at: None,
             }))
         })
         .collect();
