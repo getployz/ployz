@@ -827,17 +827,52 @@ fn a_deploy_cloud_took_but_never_answered_points_at_its_deployments() {
 }
 
 #[test]
-fn a_failed_cloud_read_does_not_stop_following_a_deploy() {
-    let mut failed = observed(7, DeploymentStatus::Running);
-    failed.status = 503;
-    failed.body = json!({"error": {"code": "unavailable", "message": "Store read failed", "cause": [], "details": null}});
+fn failed_cloud_reads_do_not_stop_following_a_deploy() {
+    let failed = || {
+        let mut failed = observed(7, DeploymentStatus::Running);
+        failed.status = 503;
+        failed.body = json!({"error": {"code": "unavailable", "message": "Store read failed", "cause": [], "details": null}});
+        failed
+    };
     let (output, _) = run(vec![
         admitted(),
-        failed,
+        failed(),
+        failed(),
+        failed(),
+        observed(7, DeploymentStatus::Running),
+        failed(),
+        failed(),
+        failed(),
         observed(7, DeploymentStatus::Applied),
     ]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(result(&output).get("status"), Some(&json!("applied")));
+}
+
+#[test]
+fn a_resume_hint_names_the_deployments_own_environment() {
+    let root = tempfile::tempdir().unwrap();
+    let output = scripted_run(
+        CloudOutage {
+            before: vec![observed(7, DeploymentStatus::Running)].into(),
+            number: 7,
+        },
+        root.path(),
+        &[
+            "--json",
+            "deployment",
+            "follow",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ],
+        &[],
+        Duration::from_secs(20),
+    )
+    .output;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        inspected(&failure(&output)),
+        "ployz deployment follow 7 --project shop --env production"
+    );
 }
 
 #[test]
@@ -896,7 +931,8 @@ fn run_during_cloud_outage(before: Vec<Reply>, number: u32) -> Output {
 
 #[test]
 fn losing_cloud_while_following_says_the_deployment_keeps_running() {
-    let output = run_during_cloud_outage(vec![admitted()], 7);
+    let output =
+        run_during_cloud_outage(vec![admitted(), observed(7, DeploymentStatus::Running)], 7);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let error = failure(&output);
     assert_eq!(

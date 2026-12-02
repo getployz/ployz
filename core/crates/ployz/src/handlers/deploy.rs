@@ -808,7 +808,12 @@ fn execute_deployment(
     out: &ui::Follow,
 ) -> Result<Shipped, Error> {
     let deployment = start.deployment();
-    let hint = hint_for(matches, deployment);
+    let hint = match &start {
+        FollowStart::Admitted(_) => hint_for(matches, deployment),
+        FollowStart::Observed(view) => {
+            in_environment(matches, "show", deployment, Some(&view.environment))
+        }
+    };
     stream_started(out, deployment);
     let (signal, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let mut runner = match (&start, store.local()) {
@@ -1301,7 +1306,12 @@ fn follow(
                                 "Stopped following Deployment {}; it keeps running in Ployz Cloud.",
                                 tracked.label()
                             ))
-                            .hint(Hint::Inspect(follow_hint(matches, &tracked))));
+                            .hint(Hint::Inspect(in_environment(
+                                matches,
+                                "follow",
+                                &tracked,
+                                followed.as_ref().map(|followed| &followed.view.environment),
+                            ))));
                     }
                     read_retries -= 1;
                     wait_for_follow(&wait_runtime, signal, &ended);
@@ -2110,26 +2120,28 @@ fn id_hint(matches: &ArgMatches, id: &DeploymentId) -> String {
     Rerun::then(matches, &["deployment", "show", id.as_str()]).line()
 }
 
-fn follow_hint(matches: &ArgMatches, deployment: &DeploymentSummary) -> String {
-    if let Some(number) = deployment.number
-        && let Ok(Some(project)) = matches.try_get_one::<String>("project")
-        && let Ok(Some(env)) = matches.try_get_one::<String>("env")
-    {
+fn in_environment(
+    matches: &ArgMatches,
+    verb: &str,
+    deployment: &DeploymentSummary,
+    environment: Option<&EnvironmentSummary>,
+) -> String {
+    if let (Some(number), Some(environment)) = (deployment.number, environment) {
         return Rerun::then(
             matches,
             &[
                 "deployment",
-                "follow",
+                verb,
                 &number.to_string(),
                 "--project",
-                project,
+                environment.project.as_str(),
                 "--env",
-                env,
+                environment.name.as_str(),
             ],
         )
         .line();
     }
-    Rerun::then(matches, &["deployment", "follow", deployment.id.as_str()]).line()
+    Rerun::then(matches, &["deployment", verb, deployment.id.as_str()]).line()
 }
 
 pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
