@@ -1,6 +1,7 @@
 mod build_grant;
 pub mod diagnostics;
 mod management;
+mod ssh_sessions;
 
 pub use build_grant::{GrantRegistry, open_grant_registry};
 pub use management::{ManagementRelay, management_proof};
@@ -192,17 +193,35 @@ impl SystemConnector {
             Transport::Ssh {
                 destination,
                 key_file,
-            } => tokio::time::timeout(
-                self.ssh_timeout,
-                connect_ssh(
-                    destination,
-                    key_file.as_deref(),
-                    &self.ssh_program,
+            } => {
+                let locks = control_path()
+                    .and_then(|path| ssh_sessions::SessionLocks::beside(&path, destination));
+                let session = match &locks {
+                    Some(locks) => {
+                        locks
+                            .session(|| {
+                                crate::ui::stream(format_args!(
+                                    "Waiting for a free SSH session to {}…",
+                                    crate::context::redacted(destination.target())
+                                ));
+                            })
+                            .await?
+                    }
+                    None => None,
+                };
+                tokio::time::timeout(
                     self.ssh_timeout,
-                    master,
-                ),
-            )
-            .await
+                    connect_ssh(
+                        destination,
+                        key_file.as_deref(),
+                        &self.ssh_program,
+                        self.ssh_timeout,
+                        master,
+                        locks.as_ref(),
+                        session,
+                    ),
+                )
+                .await
             .map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -212,7 +231,8 @@ impl SystemConnector {
                         self.ssh_timeout.as_secs()
                     ),
                 )
-            })?,
+            })?
+            }
         }
     }
 }
@@ -411,8 +431,14 @@ async fn connect_ssh(
     program: &Path,
     timeout: Duration,
     master: SshMaster,
+    locks: Option<&ssh_sessions::SessionLocks>,
+    session: Option<std::fs::File>,
 ) -> Result<Channel, ConnectError> {
     let control_path = control_path();
+    let starting = match (locks, master) {
+        (Some(locks), SshMaster::Share) => Some(locks.master().await?),
+        _ => None,
+    };
     let mut probe_args = ssh_base_args(
         destination,
         key_file,
@@ -429,6 +455,7 @@ async fn connect_ssh(
         .output()
         .await
         .map_err(ConnectError::from_ssh_spawn)?;
+    drop(starting);
     if !output.status.success() {
         // Only what the text says went wrong goes on: ssh repeats the destination as typed,
         // and its user may be a session token.
@@ -445,7 +472,7 @@ async fn connect_ssh(
         master,
         timeout,
     );
-    connect_stream(spawn_session(program, &args)?, timeout).await
+    connect_stream(spawn_session(program, &args, session)?, timeout).await
 }
 
 fn ssh_args(
@@ -545,12 +572,17 @@ fn spawn_child(program: &Path, args: &[String]) -> io::Result<ChildIo> {
         reader,
         writer: Some(writer),
         exit: Some(ChildExit::Ended { child, said: None }),
+        _session: None,
     })
 }
 
 /// A child stream that ends, when the child exits unsuccessfully, with the
 /// last line it wrote to stderr: a remote `ployzd dial-stdio` says there why.
-fn spawn_session(program: &Path, args: &[String]) -> io::Result<ChildIo> {
+fn spawn_session(
+    program: &Path,
+    args: &[String],
+    session: Option<std::fs::File>,
+) -> io::Result<ChildIo> {
     let (reader, writer, mut child) = spawn_piped(program, args, Stdio::piped())?;
     let stderr = child
         .stderr
@@ -563,6 +595,7 @@ fn spawn_session(program: &Path, args: &[String]) -> io::Result<ChildIo> {
             child,
             stderr: drain_stderr(stderr),
         }),
+        _session: session,
     })
 }
 
@@ -659,6 +692,7 @@ struct ChildIo {
     reader: ChildStdout,
     writer: Option<ChildStdin>,
     exit: Option<ChildExit>,
+    _session: Option<std::fs::File>,
 }
 
 impl ChildIo {
