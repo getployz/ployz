@@ -1,14 +1,19 @@
 import "@tanstack/react-start/server-only";
 import type { FirstKeyHint, JoinApproval, PendingJoins, Signed } from "@ployz/sdk";
+import { and, eq, gt, isNotNull, isNull, max } from "drizzle-orm";
 import { Effect } from "effect";
+import { checkedNow } from "#/db/tables";
 import type { Actor } from "#/modules/identity/actor";
 import { CLUSTER_UNREACHABLE } from "#/modules/machines/enrollment.server";
 import { joinCode } from "#/modules/machines/join-code.server";
+import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { requireAccess } from "#/modules/organization/access.server";
 import { ownPasskeys } from "#/modules/passkeys/passkeys.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { rpcErrorMessage } from "#/modules/runtime/ployz.server";
+import { organizationPairing } from "#/modules/runtime/tables";
 import { AppConfig } from "#/server/config.server";
+import { Database } from "#/server/database.server";
 import { Conflict, Validation } from "#/server/public-error";
 
 /** A join waiting for a person's approval, as the page shows it. */
@@ -52,6 +57,26 @@ export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (a
     };
   });
 }, Effect.scoped);
+
+/**
+ * Until when a join can be waiting on the founded Cluster: the latest expiry among the enrollment tokens a Server claimed
+ * and hasn't joined with, as an ISO timestamp. Null when none is live. A Server added over SSH claims no token.
+ */
+export const joinsExpectedUntil = Effect.fn("PasskeyJoin.expectedUntil")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ until: max(machineEnrollmentToken.expiresAt) }).from(machineEnrollmentToken)
+    .innerJoin(organizationPairing, eq(organizationPairing.organizationId, machineEnrollmentToken.organizationId))
+    .where(and(
+      eq(machineEnrollmentToken.organizationId, organization.id),
+      isNotNull(organizationPairing.founderMachineId),
+      isNull(organizationPairing.removalStartedAt),
+      isNotNull(machineEnrollmentToken.claimedAt),
+      isNull(machineEnrollmentToken.joinedMachineId),
+      gt(machineEnrollmentToken.expiresAt, checkedNow()),
+    ));
+  return row?.until?.toISOString() ?? null;
+});
 
 /**
  * Hand the Server the join waits on a person's passkey-signed approval. Cloud only relays it: the Server checks the

@@ -5,7 +5,7 @@ import { Button } from "#/components/ui/button";
 import { type OnlyPasskey, PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { approvePasskeyJoinServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
-import { pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { joinsExpectedQueryOptions, pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 import { SERVER_ROW_GRID } from "./server-row";
 
 /** How long a passkey's approval stays open, at most: the join's own window may end sooner. */
@@ -30,7 +30,8 @@ export async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = D
 
 export function usePendingJoins(organizationSlug: string): readonly Pending[] {
   const gate = useRoleGate(organizationSlug, "servers:add");
-  return useQuery({ ...pendingJoinsQueryOptions(organizationSlug), enabled: gate.allowed }).data ?? [];
+  const joinsExpectedUntil = useQuery({ ...joinsExpectedQueryOptions(organizationSlug), enabled: gate.allowed }).data ?? null;
+  return useQuery({ ...pendingJoinsQueryOptions(organizationSlug, joinsExpectedUntil), enabled: gate.allowed }).data ?? [];
 }
 
 export function JoiningRow({ pending }: { pending: Pending }) {
