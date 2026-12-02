@@ -102,6 +102,7 @@ impl StoreRoot {
         if !crate::machine::store::holds_record(&self.data_dir)? {
             return Ok(());
         }
+        create_store_dir(&self.path.join(OUTBOX_DIR))?;
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -501,5 +502,21 @@ mod tests {
         std::fs::create_dir_all(docker.0.join("observe")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, docker.0.join("observe/v1")).unwrap();
         assert!(StoreRoot::under(&docker.0).prepare().is_err());
+    }
+
+    #[test]
+    fn prepare_refuses_a_symlinked_outbox_and_deletes_nothing_beyond_it() {
+        let docker = TestDir::new("ployzd-observe-layout-outbox-symlink");
+        let elsewhere = docker.0.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("requests")).unwrap();
+        std::fs::write(elsewhere.join("requests/notes.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(docker.0.join("observe/v1")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, docker.0.join("observe/v1/outbox")).unwrap();
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
+        assert!(StoreRoot::under(&docker.0).prepare().is_err());
+        assert_eq!(
+            std::fs::read(elsewhere.join("requests/notes.txt")).unwrap(),
+            b"keep"
+        );
     }
 }
