@@ -7,6 +7,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
+import { moveService } from "#/modules/operations/operations.server";
 import { requestServiceAct } from "#/modules/service-act/service-act.server";
 import { createCancelServiceMove, createMoveService } from "#/modules/service-move/service-move.inngest";
 import { latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
@@ -16,6 +17,7 @@ import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postg
 const organizationId = "00000000-0000-4000-8000-000000000d01";
 const userId = "00000000-0000-4000-8000-000000000d02";
 const caller = { organizationId, userId };
+const owner = { userId, organization: { id: organizationId, slug: "acme" }, credential: { kind: "session" as const, id: "session-1" }, role: "owner" as const, support: null, via: "dashboard" as const };
 const alpha = "a".repeat(32);
 const beta = "b".repeat(32);
 
@@ -49,7 +51,7 @@ describe("move-service", () => {
 
   const request = (attemptId: string = crypto.randomUUID()) =>
     runEffect(requestServiceMove(caller, {
-      attemptId, environmentId: "env-1", service: "web", qualified: "acme-prod/web", runtime: "web", from: alpha as never, to: beta as never,
+      attemptId, environmentId: "env-1", service: "web", qualified: "acme-prod/web", from: alpha as never, to: beta as never,
     }));
   const move = (attemptId: string, runId = "run-move") => new InngestTestEngine({
     function: createMoveService(new Inngest({ id: "test" }), runEffect),
@@ -87,7 +89,7 @@ describe("move-service", () => {
 
     expect((await move(admitted.id)).result).toEqual({ attemptId: admitted.id, state: "moved" });
     expect(calls).toEqual([["acme-prod/web", beta, alpha]]);
-    expect(await latest()).toMatchObject({ id: admitted.id, state: "moved", to: "beta", leftOn: null });
+    expect(await latest()).toMatchObject({ id: admitted.id, state: "moved", landedOn: "beta", leftOn: null });
 
     expect((await move(admitted.id, "run-duplicate")).result).toEqual({ attemptId: admitted.id, state: "moved" });
     expect(calls).toHaveLength(1);
@@ -109,19 +111,40 @@ describe("move-service", () => {
     expect(await latest()).toMatchObject({ state: "failed", endCode: "refused", refusalMessage: "web doesn't fit on beta: no room" });
   });
 
-  it("refuses a second move, or one while a restart runs, and lets one through once the first ends", async () => {
+  it("ends unknown when the Engine stops answering, since the new copy may already run", async () => {
+    answer = () => Promise.reject(new RpcError({ code: "unavailable", message: "web did not move: connection reset", details: null }));
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    expect((await move(admitted.id)).result).toEqual({ attemptId: admitted.id, state: "unknown" });
+    expect(await latest()).toMatchObject({ state: "unknown", endCode: "lost", refusalMessage: null });
+  });
+
+  it("refuses a second move while the first runs, and lets one through once it ends", async () => {
     const first = await request();
     if (!first.ok) throw new Error("refused");
     expect(await request()).toMatchObject({ ok: false, refusal: { code: "conflict", message: "web is already moving." } });
     await move(first.id);
     expect((await request()).ok).toBe(true);
+  });
 
-    await harness.pool.query("truncate table service_move");
-    const restart = await runEffect(requestServiceAct(caller, {
-      attemptId: crypto.randomUUID(), environmentId: "env-1", service: "web", namespace: "acme-prod", runtime: "web", verb: "restart", only: null, digest: "restart",
-    }));
-    expect(restart.ok).toBe(true);
-    expect(await request()).toMatchObject({ ok: false, refusal: { code: "conflict" } });
+  const restart = () => runEffect(requestServiceAct(caller, {
+    attemptId: crypto.randomUUID(), environmentId: "env-1", service: "web", namespace: "acme-prod", runtime: "web", verb: "restart", only: null, digest: "restart",
+  }));
+
+  it("refuses a move while a restart runs", async () => {
+    expect((await restart()).ok).toBe(true);
+    const moved = await runEffect(moveService(owner, {
+      environmentId: "env-1", service: "web", qualified: "acme-prod/web", runtime: "web", from: alpha as never, to: beta as never,
+    }, { key: null, approved: null }));
+    expect(moved).toMatchObject({ ok: false, refusal: { code: "conflict", message: "web is busy: restart web is still running." } });
+  });
+
+  it("refuses a restart, start or stop while a move runs", async () => {
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    expect(await restart()).toMatchObject({ ok: false, refusal: { code: "conflict", message: "web is busy: move web is still running." } });
+    await move(admitted.id);
+    expect((await restart()).ok).toBe(true);
   });
 
   it("ends a move cancelled before its run bound it, and the run then asks nothing", async () => {

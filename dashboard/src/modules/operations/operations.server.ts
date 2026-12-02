@@ -333,10 +333,6 @@ export const actService = (
     }),
   ));
 
-/**
- * Move one copy of a Service to another Server. The Engine starts the new copy before it stops the old one, so a move
- * interrupts nothing and, like a start, runs without the gate or a proposal.
- */
 export const moveService = (
   caller: Caller,
   input: Omit<ServiceMoveInput, "attemptId"> & { readonly runtime: string },
@@ -345,5 +341,9 @@ export const moveService = (
   holding(caller, OPERATIONS["service.move"].requires, input.environmentId, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS["service.move"].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, from: input.from, to: input.to } },
-    Effect.succeed((attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input })),
+    Effect.gen(function* () {
+      const busy = yield* activeServiceAct(caller.organization.id, input);
+      if (busy !== null) return refused(busyRefusal(input.service, busy));
+      return (attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input });
+    }),
   ));

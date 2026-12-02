@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { MachineId } from "@ployz/sdk";
+import type { MachineId, Operation } from "@ployz/sdk";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
@@ -8,7 +8,6 @@ import { attemptRows, ready, settled, within } from "#/modules/inngest/attempt-r
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import type { Admission } from "#/modules/operations/keyed.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { activeServiceAct, busyRefusal } from "#/modules/service-act/service-act.server";
 import {
   leftOn,
   SERVICE_MOVE_CALL_LIMIT_MS,
@@ -37,7 +36,7 @@ const refused = (message: string) =>
 export const progressOf = (row: MoveRow): ServiceMoveProgress => ({
   id: row.id,
   state: row.state,
-  to: row.report?.to.name ?? null,
+  landedOn: row.report?.to.name ?? null,
   endCode: row.endCode,
   refusalMessage: row.refusalMessage,
   leftOn: row.report === null ? null : leftOn(row.report),
@@ -52,13 +51,10 @@ export type ServiceMoveInput = {
   readonly to: MachineId;
 };
 
-/** Write the pending row with its run's event, or refuse while the Service is busy with another move, restart, start or stop. */
 export const requestServiceMove = Effect.fn("ServiceMove.request")(function* (
   caller: { readonly organizationId: string; readonly userId: string },
-  input: ServiceMoveInput & { readonly runtime: string },
+  input: ServiceMoveInput,
 ) {
-  const busy = yield* activeServiceAct(caller.organizationId, input);
-  if (busy !== null) return { ok: false, refusal: busyRefusal(input.service, busy) } satisfies Admission;
   const { drizzle } = yield* Database;
   const [inserted] = yield* drizzle.insert(serviceMove).values({
     id: input.attemptId,
@@ -80,13 +76,29 @@ export const requestServiceMove = Effect.fn("ServiceMove.request")(function* (
   } satisfies Admission;
 });
 
+const seconds = (at: Date) => Math.floor(at.getTime() / 1000);
+
+export const activeServiceMove = Effect.fn("ServiceMove.active")(function* (organizationId: string, qualified: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select().from(serviceMove)
+    .where(and(eq(serviceMove.organizationId, organizationId), eq(serviceMove.qualified, qualified), rows.active)).limit(1);
+  if (row === undefined) return null;
+  return {
+    attempt: row.id,
+    run: `move ${row.service}`,
+    state: row.state === "pending" ? "accepted" : "running",
+    requested_at: seconds(row.requestedAt),
+    ended_at: null,
+    reason: null,
+    servers: [],
+    kept: [],
+    unanswered: [],
+  } satisfies Operation;
+});
+
 export const bindServiceMoveRun = (request: MoveRequest, runId: string) =>
   rows.bind(request.attemptId, runId, [eq(serviceMove.organizationId, request.organizationId)]);
 
-/**
- * Ask the Engine once (see `attemptRows`' `executeOnce`). The Engine's own error comes before the copy moved, so the
- * row ends refused; anything else may come after it started the new copy, so the row ends lost.
- */
 export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function* (request: MoveRequest, runId: string) {
   const { drizzle } = yield* Database;
   const id = request.attemptId;
@@ -105,7 +117,9 @@ export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function*
     call: ({ row, store, connections, expect }) =>
       storeTry(() => store.moveCopy(request.organizationId, row.qualified, row.toMachineId, row.fromMachineId, connections, expect)).pipe(
         Effect.map((report) => ({ state: "moved" as const, report, endCode: null, refusalMessage: null, endedAt: sql`now()` })),
-        Effect.catch((refusal) => Effect.succeed(refused(refusal.message.trim() || "The move was refused."))),
+        Effect.catch((refusal) => Effect.succeed(refusal.code === "unavailable"
+          ? ended("lost")
+          : refused(refusal.message.trim() || "The move was refused."))),
         Effect.catchDefect(() => Effect.succeed(ended("lost"))),
         Effect.timeoutOrElse({ duration: SERVICE_MOVE_CALL_LIMIT_MS, orElse: () => Effect.succeed(ended("lost")) }),
       ),
@@ -118,7 +132,6 @@ const RUN_ENDS = {
   cancellation: { pending: "cancelled", running: "interrupted" },
 } as const satisfies Record<string, Record<"pending" | "running", Exclude<ServiceMoveEndCode, "refused">>>;
 
-/** A run that failed for good or was cancelled ends its row: pending never asked the Engine, running may have. */
 export const closeServiceMoveRun = (runId: string, reason: keyof typeof RUN_ENDS, attemptId?: string) => {
   const { pending, running } = RUN_ENDS[reason];
   return rows.closeRun(runId, attemptId, (whenPending) => ({
@@ -151,7 +164,6 @@ export const latestServiceMove = Effect.fn("ServiceMove.latest")(function* (
   return row === undefined ? null : progressOf(row);
 });
 
-/** Every Server and whether the copy of `qualified` on `from` could move there now. */
 export const moveDestinations = Effect.fn("ServiceMove.destinations")(function* (organizationId: string, qualified: string, from: MachineId) {
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
   if (session.status !== "connected") return yield* new Conflict({ userFacing: true, message: SERVERS_UNANSWERED_MESSAGE });

@@ -25,6 +25,7 @@ import {
   takes,
 } from "#/modules/service-act/service-act";
 import { serviceAct } from "#/modules/service-act/tables";
+import { activeServiceMove } from "#/modules/service-move/service-move.server";
 import { Database } from "#/server/database.server";
 import { NotFound } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
@@ -64,6 +65,8 @@ export const requestServiceAct = Effect.fn("ServiceAct.request")(function* (
     readonly proposal?: { readonly id: string; readonly step: number };
   },
 ) {
+  const moving = yield* activeServiceMove(caller.organizationId, `${input.namespace}/${input.runtime}`);
+  if (moving !== null) return { ok: false, refusal: busyRefusal(input.service, moving) } satisfies Admission;
   const { drizzle } = yield* Database;
   const [inserted] = yield* drizzle.insert(serviceAct).values({
     id: input.attemptId,

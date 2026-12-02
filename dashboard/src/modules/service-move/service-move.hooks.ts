@@ -8,7 +8,6 @@ import { serviceMoveKeys, useLatestServiceMove } from "./service-move.queries";
 
 type Subject = { readonly organizationSlug: string; readonly environmentId: string; readonly service: string };
 
-/** The request id is minted here so a retried POST admits the same move instead of a second one. */
 export function useServiceMove(subject: Subject) {
   const queryClient = useQueryClient();
   const latest = useLatestServiceMove(subject);

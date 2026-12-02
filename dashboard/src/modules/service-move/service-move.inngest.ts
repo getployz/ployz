@@ -11,7 +11,6 @@ import {
   executeServiceMoveOnce,
 } from "#/modules/service-move/service-move.server";
 
-/** One move: bind the run to its row, then claim it and ask the Engine once. */
 export async function executeServiceMove(
   { event, step, runId }: { event: { data: unknown }; step: StepTools<"run">; runId: string },
   runEffect: EffectRunner,

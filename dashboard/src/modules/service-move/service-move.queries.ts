@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { latestServiceMoveServerFn, moveDestinationsServerFn } from "./service-move.functions";
 import { defineChange } from "#/collections/change-log/declare";
 
-/** The change stream's `service_move` invalidates this root. */
 export const serviceMoveKeys = { all: ["service-move"] as const };
 
 export const serviceMoveChange = defineChange({
@@ -23,13 +22,12 @@ export function useLatestServiceMove(subject: Subject) {
   }).data;
 }
 
-/** Where the copy on `from` could move now; read only while the dialog is open. */
-export function useMoveDestinations(subject: Subject & { readonly from: string | null }) {
+export function useMoveDestinations(subject: Subject & { readonly from: string | null }, { enabled }: { readonly enabled: boolean }) {
   const { from } = subject;
   return useQuery({
     queryKey: ["service-move-destinations", subject.organizationSlug, subject.environmentId, subject.service, from] as const,
     queryFn: () => moveDestinationsServerFn({ data: { ...subject, from: from ?? "" } }),
-    enabled: from !== null,
+    enabled: enabled && from !== null,
     staleTime: 0,
     retry: false,
   });

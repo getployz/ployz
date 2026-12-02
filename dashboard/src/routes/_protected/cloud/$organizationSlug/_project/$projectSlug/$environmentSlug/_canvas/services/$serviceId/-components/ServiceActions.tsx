@@ -30,9 +30,9 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
   const { name } = state.service;
   if (containers.length === 0) return null;
   const stopped = !containers.some((container) => container.runtime?.state === "running");
-  const held = [...new Set(containers.map((container) => container.machineId))];
-  const holding = held.map((id) => ({ id, name: machines.find((machine) => machine.id === id)?.name ?? id }));
-  const servers = held.length;
+  const runningOnIds = [...new Set(containers.map((container) => container.machineId))];
+  const runningOn = runningOnIds.map((id) => ({ id, name: machines.find((machine) => machine.id === id)?.name ?? id }));
+  const servers = runningOnIds.length;
   const badge = act.badge ?? move.badge;
 
   return (
@@ -60,7 +60,7 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
         </DropdownMenuContent>
       </DropdownMenu>
       {moving ? (
-        <MoveServiceDialog subject={{ organizationSlug: state.organizationSlug, environmentId, service: name }} holding={holding}
+        <MoveServiceDialog subject={{ organizationSlug: state.organizationSlug, environmentId, service: name }} runningOn={runningOn}
           open={moving} onOpenChange={setMoving} onMove={move.move} />
       ) : null}
       <ConfirmDialog

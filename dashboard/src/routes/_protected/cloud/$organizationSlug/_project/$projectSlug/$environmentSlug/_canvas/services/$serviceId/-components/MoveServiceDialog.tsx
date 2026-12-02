@@ -9,18 +9,16 @@ import { useMoveDestinations } from "#/modules/service-move/service-move.queries
 
 type Server = { readonly id: string; readonly name: string };
 
-/** Move one copy of a Service: from a Server it runs on (asked only when there are several) to another. */
-export function MoveServiceDialog({ subject, holding, open, onOpenChange, onMove }: {
+export function MoveServiceDialog({ subject, runningOn, open, onOpenChange, onMove }: {
   subject: { readonly organizationSlug: string; readonly environmentId: string; readonly service: string };
-  /** The Servers that run a copy. */
-  holding: readonly Server[];
+  runningOn: readonly Server[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMove: (from: string, to: string) => void;
 }) {
-  const [from, setFrom] = useState<string | null>(holding.length === 1 ? holding[0]?.id ?? null : null);
+  const [from, setFrom] = useState<string | null>(runningOn.length === 1 ? runningOn[0]?.id ?? null : null);
   const [to, setTo] = useState<string | null>(null);
-  const destinations = useMoveDestinations({ ...subject, from: open ? from : null });
+  const destinations = useMoveDestinations({ ...subject, from }, { enabled: open });
   const choices = destinations.data ?? [];
   const nameOf = (id: string | null, servers: readonly Server[]) => servers.find((server) => server.id === id)?.name;
 
@@ -30,14 +28,14 @@ export function MoveServiceDialog({ subject, holding, open, onOpenChange, onMove
         <DialogHeader>
           <DialogTitle>{`Move ${subject.service}`}</DialogTitle>
         </DialogHeader>
-        {holding.length > 1 ? (
+        {runningOn.length > 1 ? (
           <Field>
             <FieldLabel>From</FieldLabel>
             <Select value={from} onValueChange={(next) => { setFrom(next); setTo(null); }}>
-              <SelectTrigger aria-label="From"><SelectValue placeholder="Pick a server">{nameOf(from, holding)}</SelectValue></SelectTrigger>
+              <SelectTrigger aria-label="From"><SelectValue placeholder="Pick a server">{nameOf(from, runningOn)}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {holding.map((server) => <SelectItem key={server.id} value={server.id} label={server.name}>{server.name}</SelectItem>)}
+                  {runningOn.map((server) => <SelectItem key={server.id} value={server.id} label={server.name}>{server.name}</SelectItem>)}
                 </SelectGroup>
               </SelectContent>
             </Select>

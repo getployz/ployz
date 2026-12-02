@@ -171,7 +171,6 @@ export interface PloyzSession {
   readonly observeNamespace: (namespace: string) => Effect.Effect<NamespaceContainers, PloyzSdkError>;
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
   readonly observeCopies: () => Effect.Effect<CopyObservation, PloyzSdkError>;
-  /** Every Server and whether the copy of `service` (`namespace/name`) on `from` could move there now. */
   readonly moveDestinations: (service: string, from: MachineTarget) => Effect.Effect<MoveDestination[], PloyzSdkError>;
   readonly stopContainer: (machine: string, container: string) => Effect.Effect<void, PloyzSdkError>;
   /** How a started Container ended up: past its healthcheck and serving, unconfirmed, or failing its healthcheck. */

@@ -9,15 +9,12 @@ export const serviceMove = pgTable(
   {
     ...attemptColumns<ServiceMoveState>(),
     environmentId: text("environment_id").notNull(),
-    /** The Service's name in the Store. */
     service: text("service").notNull(),
-    /** The Engine's `namespace/name` for it: one move per Service at a time. */
     qualified: text("qualified").notNull(),
     fromMachineId: text("from_machine_id").notNull().$type<MachineId>(),
     toMachineId: text("to_machine_id").notNull().$type<MachineId>(),
     report: jsonb("report").$type<ServiceMoveReport | null>(),
     endCode: text("end_code").$type<ServiceMoveEndCode | null>(),
-    /** The Engine's words when it refused: set exactly when `end_code` is `refused`. */
     refusalMessage: text("refusal_message"),
   },
   (table) => [
