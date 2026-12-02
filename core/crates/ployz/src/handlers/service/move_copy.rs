@@ -5,7 +5,7 @@ use crate::cli::{base, positional, value};
 use crate::deploy::Approvals;
 use crate::drain::{OldCopyEnd, Unconfirmed};
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
-use crate::service_move::{MoveRefusal, ServiceMoveReport};
+use crate::service_move::{MoveRefusal, OldCopySeen, ServiceMoveReport};
 
 pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
@@ -83,11 +83,23 @@ fn render(report: &ServiceMoveReport) -> Result<(), Error> {
                 not_confirmed(unconfirmed)
             ),
             OldCopyEnd::In { unconfirmed } => format!(
-                "{service}  handoff to {to} not confirmed ({}). The old copy still serves on {from}; run the move again to finish it.",
-                not_confirmed(unconfirmed)
+                "{service}  handoff to {to} not confirmed ({}). {}",
+                not_confirmed(unconfirmed),
+                match report.seen {
+                    None | Some(OldCopySeen::In) => format!(
+                        "The old copy still serves on {from}; run the move again to finish it."
+                    ),
+                    Some(OldCopySeen::Out) => format!(
+                        "The old copy on {from} is out of routing but not removed; run the move again to finish it."
+                    ),
+                    Some(OldCopySeen::Gone) => format!("The old copy on {from} is gone."),
+                    Some(OldCopySeen::Unread) => {
+                        format!("The old copy on {from} couldn't be read; run the move again.")
+                    }
+                }
             ),
         });
-        if let Some(avoids) = &report.avoids {
+        if let (Some(avoids), None) = (&report.avoids, report.seen) {
             crate::ui::note(format!(
                 "{service} avoids {avoids}; its copy went to {to} anyway"
             ));
@@ -95,8 +107,11 @@ fn render(report: &ServiceMoveReport) -> Result<(), Error> {
     })?;
     match report.old {
         OldCopyEnd::Stopped => Ok(()),
-        OldCopyEnd::In { .. } | OldCopyEnd::Running { .. } => Err(Error::unavailable(format!(
+        OldCopyEnd::Running { .. } => Err(Error::unavailable(format!(
             "the old copy of {service} is still on {from}."
+        ))),
+        OldCopyEnd::In { .. } => Err(Error::unavailable(format!(
+            "the move of {service} to {to} isn't confirmed."
         ))),
     }
 }
