@@ -32,6 +32,7 @@ pub(super) struct ObservationSink {
     rescan_interval: Duration,
     pool_committable_bytes: tokio::sync::watch::Sender<Option<u64>>,
     storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
+    docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskReading>>,
 }
 
 impl ContainerRuntime {
@@ -50,6 +51,7 @@ impl ContainerRuntime {
                 rescan_interval: RESCAN_INTERVAL,
                 pool_committable_bytes: tokio::sync::watch::Sender::new(None),
                 storage: tokio::sync::watch::Sender::new(None),
+                docker_disk: tokio::sync::watch::Sender::new(None),
             });
         })
     }
@@ -71,6 +73,15 @@ impl ContainerRuntime {
         self.settings.sink.as_ref().map_or_else(
             || tokio::sync::watch::channel(None).1,
             |sink| sink.storage.subscribe(),
+        )
+    }
+
+    pub(crate) fn docker_disk_reading(
+        &self,
+    ) -> tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>> {
+        self.settings.sink.as_ref().map_or_else(
+            || tokio::sync::watch::channel(None).1,
+            |sink| sink.docker_disk.subscribe(),
         )
     }
 
@@ -354,6 +365,27 @@ impl ContainerRuntime {
             });
             true
         });
+        let free = self
+            .docker
+            .docker_root_space()
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "could not read Docker root space"))
+            .ok()
+            .map(|root| root.available());
+        sink.docker_disk
+            .send_if_modified(|published| match (*published, free) {
+                (Some(reading), Some(free)) if !reading.republishes(free) => false,
+                (None, None) => false,
+                (_, free) => {
+                    *published = free.map(|free_bytes| ployz_core::DockerDiskReading {
+                        free_bytes,
+                        observed_at_unix_seconds: SystemTime::now()
+                            .duration_since(SystemTime::UNIX_EPOCH)
+                            .map_or(0, |elapsed| elapsed.as_secs()),
+                    });
+                    true
+                }
+            });
         let machine_id = sink.local.record().id();
         let VolumeInventory {
             mut volumes,

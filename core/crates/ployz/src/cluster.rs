@@ -8,19 +8,19 @@ use std::{
 use futures_util::future::join_all;
 pub(crate) use ployz_core::global_creation_key;
 use ployz_core::{
-    BridgeEndpointCapacity, ByteCapacity, ContainerAction, ContainerId, ContainerObservation,
-    ContainerWant, CopyRole, DataLoss, DataLossConfirmation, Departed, DescribeContractRequest,
-    DockerVolumeId, DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest,
-    Forgotten, IngressDoorsSet, InspectRequest, InspectStorageRequest, InspectTelemetry,
-    LeaveRequest, Left, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
-    ListVolumesRequest, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
-    Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
-    MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
-    NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
-    RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
-    StopOptions, StorageCapacity, TelemetryObservation, UnconfirmedDataLoss, VolumeInventory,
-    VolumeRemoval, VolumeRemovalOutcome, derive_live_services, op,
+    BridgeEndpointCapacity, ContainerAction, ContainerId, ContainerObservation, ContainerWant,
+    CopyRole, DataLoss, DataLossConfirmation, Departed, DescribeContractRequest, DockerVolumeId,
+    DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest, Forgotten,
+    IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
+    ListContainersRequest, ListImagesRequest, ListMachinesRequest, ListVolumesRequest,
+    LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY, Machine,
+    MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName, MachineObservation,
+    MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate, NameMatches,
+    ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet, RUNTIME_CHANGES_CAPABILITY,
+    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions, StorageCapacity,
+    UnconfirmedDataLoss, VolumeInventory, VolumeRemoval, VolumeRemovalOutcome,
+    derive_live_services, op,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -885,7 +885,7 @@ impl Client {
     /// deadline exceeded when that cap elapses.
     pub async fn machines(&mut self) -> Result<Vec<MachineObservation>, ConnectError> {
         let request = ListMachinesRequest {
-            enrollment: ployz_core::ListedEnrollment::Omitted,
+            enrollment: ployz_core::ListedJoinRecords::Omitted,
         };
         self.capped_list(request).await.map(|list| list.machines)
     }
@@ -916,11 +916,7 @@ impl Client {
             .await
     }
 
-    /// Fill in each reachable Machine's storage; returns the Machines left without it.
-    pub(crate) async fn observe_machine_storage(
-        &self,
-        machines: &mut [MachineObservation],
-    ) -> StorageGaps {
+    pub(crate) async fn observe_machine_storage(&self, machines: &mut [MachineObservation]) {
         let observed = fan_out(
             machines.iter().filter(|machine| machine.invites_rpc()),
             |machine| observe_machine_storage(self.clone(), machine.machine.id),
@@ -934,70 +930,6 @@ impl Client {
                 machine.storage = success.value;
             }
         }
-        StorageGaps {
-            failures: observed.failures,
-            omissions: observed.omissions,
-        }
-    }
-
-    /// Fill in each Machine's storage from the reading its row publishes, reachable or
-    /// not, and read it live only from Machines whose row carries none: a daemon that
-    /// predates the reading or hasn't taken one, or an older entry that drops it. Returns
-    /// the Machines that live read left without it.
-    pub(crate) async fn published_machine_storage(
-        &self,
-        machines: &mut [MachineObservation],
-    ) -> StorageGaps {
-        let mut unpublished = Vec::new();
-        for machine in machines.iter_mut() {
-            match machine.machine.runtime.storage {
-                Some(reading) => machine.storage = reading.storage,
-                None => unpublished.push(machine.clone()),
-            }
-        }
-        if unpublished.is_empty() {
-            return StorageGaps::default();
-        }
-        let gaps = self.observe_machine_storage(&mut unpublished).await;
-        for observed in unpublished {
-            if let Some(machine) = machines
-                .iter_mut()
-                .find(|machine| machine.machine.id == observed.machine.id)
-            {
-                machine.storage = observed.storage;
-            }
-        }
-        gaps
-    }
-
-    /// Read the space under each reachable Machine's Docker root. A Machine that fails or is
-    /// slow to answer is left out, since the reading only ever adds a warning.
-    pub(crate) async fn observe_docker_disks(
-        &self,
-        machines: &[MachineObservation],
-    ) -> Vec<(MachineId, ByteCapacity)> {
-        let read = fan_out(machines, |observed| async move {
-            let request = InspectRequest {
-                telemetry: InspectTelemetry::Full,
-                ..Default::default()
-            };
-            let target = MachineTarget::from(&observed.machine.id);
-            let read = self.call_shared::<op::Inspect>(request, Call::once().to(&target));
-            Ok::<_, ()>(
-                match tokio::time::timeout(crate::connect::observe_read_timeout(), read).await {
-                    Ok(Ok(details)) => match details.telemetry {
-                        Some(TelemetryObservation::Full { host, .. }) => Some(host.docker_root()),
-                        _ => None,
-                    },
-                    Ok(Err(_)) | Err(_) => None,
-                },
-            )
-        })
-        .await;
-        read.successes
-            .into_iter()
-            .map(|success| (success.machine_id, success.value))
-            .collect()
     }
 
     /// List Containers on every visible Machine and derive the observed Services.
@@ -1882,16 +1814,6 @@ fn server_did_not_respond(name: &MachineName) -> RpcError {
     RpcError::unavailable(format!("Server {name} did not respond"))
 }
 
-/// Machines whose storage observation failed (`failures`) or did not answer in
-/// time (`omissions`).
-#[derive(Debug, Default)]
-pub(crate) struct StorageGaps {
-    pub failures: Vec<MachineFailure<RpcError>>,
-    pub omissions: Vec<MachineId>,
-}
-
-/// `Ok(None)` when the Machine did not answer within the read timeout, and `Some(None)`
-/// when it answered that it cannot report storage.
 async fn observe_machine_storage(
     client: Client,
     machine_id: MachineId,
@@ -2085,4 +2007,14 @@ mod tests;
 pub struct ContainerOperationFailure {
     pub container_id: ContainerId,
     pub error: RpcError,
+}
+
+pub(crate) fn published_machine_storage(machines: &mut [MachineObservation]) {
+    for machine in machines {
+        machine.storage = machine
+            .machine
+            .runtime
+            .storage
+            .and_then(|reading| reading.storage);
+    }
 }

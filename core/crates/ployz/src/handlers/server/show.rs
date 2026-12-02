@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use super::super::route::connect_or_none;
 use crate::handlers::shared::disk::{full_disks, size};
 use crate::{
-    cluster::StorageGaps,
     connect::{ConnectError, TARGET_RPC_TIMEOUT},
     handlers::{Error, leaf_matches, runtime},
     ui::{self, Cell, Fields, Gaps, Table, Tone, printable},
@@ -23,25 +22,22 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
-        let (machines, storage, disks, entry) = match connect_or_none(leaf, context).await? {
+        let (machines, entry) = match connect_or_none(leaf, context).await? {
             Some(mut client) => {
                 let mut machines = client.machines().await?;
-                let listed = machines.clone();
-                let (storage, disks) = tokio::join!(
-                    client.published_machine_storage(&mut machines),
-                    client.observe_docker_disks(&listed),
-                );
-                (machines, storage, disks, client.entry_machine())
+                crate::cluster::published_machine_storage(&mut machines);
+                (machines, client.entry_machine())
             }
-            None => (Vec::new(), StorageGaps::default(), Vec::new(), None),
+            None => (Vec::new(), None),
         };
+        let now = chrono::Utc::now();
         if let Some(warning) = daemon_skew_warning(&machines, env!("CARGO_PKG_VERSION")) {
             ui::warn(warning);
         }
         if let Some(warning) = power_cut_warning(&machines) {
             ui::warn(warning);
         }
-        for full in full_disks(&machines, &disks) {
+        for full in full_disks(&machines, now) {
             ui::warn(full.to_string());
         }
         for observed in machines
@@ -72,10 +68,9 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                 value
             })
             .collect::<Vec<_>>();
-        let mut gaps = Gaps::default()
+        let gaps = Gaps::default()
             .observed(&machines)
             .explained(crate::deploy::dead_links(&machines, entry));
-        gaps.extend(&storage.failures, &storage.omissions);
         let mut table = Table::new(
             [
                 "SERVER",
@@ -91,7 +86,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             ],
             "No Servers yet.",
         );
-        let now = chrono::Utc::now();
         for observed in &machines {
             let machine = &observed.machine;
             table.row([
@@ -243,8 +237,6 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
     }
 }
 
-/// The storage column: a reading the Server's row published says how long ago it was
-/// taken, since a Server that is off keeps its last one. A live read says nothing more.
 fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Utc>) -> String {
     let shown = format_storage(observed.storage);
     let Some(reading) = observed.machine.runtime.storage else {

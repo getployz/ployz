@@ -403,6 +403,7 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         storage: None,
         disk_sync: None,
         memory_available_bytes: None,
+        docker_disk: None,
     })
     .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();

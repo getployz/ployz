@@ -77,18 +77,25 @@ impl LocalDocker {
         })
     }
 
+    pub(super) async fn docker_root_space(&self) -> Result<ByteCapacity, Error> {
+        let info = self.client.info().await?;
+        Self::root_space(info.docker_root_dir)
+    }
+
+    fn root_space(docker_root: Option<String>) -> Result<ByteCapacity, Error> {
+        let docker_root = docker_root.ok_or(Error::MissingField("Docker root directory"))?;
+        let (total_bytes, free_bytes) = filesystem_space(&docker_root)?;
+        ByteCapacity::parse(total_bytes, free_bytes)
+            .map_err(|_| Error::MissingField("consistent Docker-root capacity"))
+    }
+
     pub(super) async fn telemetry(&self) -> Result<MachineTelemetry, Error> {
         let info = self.client.info().await?;
         let cpu_count = logical_cpu_count(info.ncpu)?;
-        let docker_root = info
-            .docker_root_dir
-            .ok_or(Error::MissingField("Docker root directory"))?;
-        let (docker_root_total_bytes, docker_root_free_bytes) = filesystem_space(&docker_root)?;
+        let docker_root = Self::root_space(info.docker_root_dir)?;
         let (memory_total_bytes, memory_available_bytes) = memory_capacity()?;
         let memory = ByteCapacity::parse(memory_total_bytes, memory_available_bytes)
             .map_err(|_| Error::MissingField("consistent host memory capacity"))?;
-        let docker_root = ByteCapacity::parse(docker_root_total_bytes, docker_root_free_bytes)
-            .map_err(|_| Error::MissingField("consistent Docker-root capacity"))?;
         Ok(MachineTelemetry::new(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

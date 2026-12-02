@@ -12,8 +12,8 @@ use clap::ArgMatches;
 use futures_util::{StreamExt, stream};
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ByteCapacity, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
-    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices, MachineId,
+    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
     RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
     ServingContainer, Unacked, op, serving_containers,
@@ -63,11 +63,8 @@ pub(super) fn attention(
                 match route::reach_or_silent(leaf, context).await? {
                     Some(Reach::Dial(mut client)) => {
                         let machines = client.machines().await.map_err(Error::from)?;
-                        let (observed, disks) = tokio::join!(
-                            observe(&client, machines.clone(), namespace, rolling_out),
-                            client.observe_docker_disks(&machines),
-                        );
-                        Ok(Some(Some((observed?, disks))))
+                        let observed = observe(&client, machines, namespace, rolling_out).await?;
+                        Ok(Some(Some(observed)))
                     }
                     Some(Reach::Ask(_)) if crate::agent_login::acting() => Ok(Some(None)),
                     Some(Reach::Ask(_)) => Ok(None),
@@ -85,8 +82,8 @@ pub(super) fn attention(
                 partial: true,
             }
         }
-        Ok(Some(Some((observed, disks)))) => {
-            let full = disk_attention(&observed.machines, &disks);
+        Ok(Some(Some(observed))) => {
+            let full = disk_attention(&observed.machines);
             let check = judge(
                 observed,
                 namespace,
@@ -132,11 +129,8 @@ pub(super) fn attention(
     }
 }
 
-fn disk_attention(
-    machines: &[MachineObservation],
-    disks: &[(MachineId, ByteCapacity)],
-) -> Vec<Attention> {
-    disk::full_disks(machines, disks)
+fn disk_attention(machines: &[MachineObservation]) -> Vec<Attention> {
+    disk::full_disks(machines, chrono::Utc::now())
         .into_iter()
         .map(|full| {
             Attention::new(

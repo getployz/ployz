@@ -737,9 +737,13 @@ You can catch a filling disk before a deploy fails on it. `ployz status` adds th
 you free space.`, and `ployz server ls` warns `Server machine-3's disk is nearly full: …`. Both flag a server with less than 1 GB free under Docker's root directory, usually
 `/var/lib/docker`. They don't measure `/var/lib/containerd` when it is on a different disk. In
 `ployz status --json` the row has reason `disk_full`, the server in `machine`, and the free space in
-`free_bytes`. It doesn't change status's exit code. A server that is down, can't reach Docker, or
-doesn't answer within 3 seconds isn't checked, and nothing says so. With a CI key or a Read only
-token, status asks Cloud instead of your servers, and checks no disk.
+`free_bytes`. It doesn't change status's exit code. Each server checks its own disk every 30
+seconds and publishes the free space to the others when it crosses 1 GB, or moves by a tenth
+and at least 100 MB, so
+both commands read it without asking every server. A server that is down keeps its last reading,
+and the warning says how old it is: `48 MB free for Docker as of 2h ago`. A server that can't reach
+Docker publishes nothing, and nothing says so. With a CI key or a Read only token, status asks
+Cloud instead of your servers, and checks no disk.
 
 ## Deploy says a service has nothing to run
 

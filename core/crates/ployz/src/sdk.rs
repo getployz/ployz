@@ -868,7 +868,7 @@ impl Session {
     pub async fn list_machines(&self) -> Result<Vec<ployz_core::MachineObservation>, RpcError> {
         self.unary::<op::ListMachines>(
             ployz_core::ListMachinesRequest {
-                enrollment: ployz_core::ListedEnrollment::Omitted,
+                enrollment: ployz_core::ListedJoinRecords::Omitted,
             },
             Call::read(),
         )

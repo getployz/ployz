@@ -18,6 +18,7 @@ pub struct LiveRuntime {
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
     memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+    docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>>,
 }
 
 impl LiveRuntime {
@@ -28,6 +29,7 @@ impl LiveRuntime {
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
         disk_sync: tokio::sync::watch::Receiver<Option<ployz_core::DiskSyncReading>>,
         memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+        docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>>,
     ) -> Self {
         Self {
             running_builds,
@@ -35,6 +37,7 @@ impl LiveRuntime {
             storage,
             disk_sync,
             memory_available_bytes,
+            docker_disk,
         }
     }
 
@@ -42,6 +45,7 @@ impl LiveRuntime {
     pub(crate) fn unobserved() -> Self {
         Self::new(
             tokio::sync::watch::channel(0).1,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
@@ -56,6 +60,7 @@ impl LiveRuntime {
             storage: *self.storage.borrow_and_update(),
             disk_sync: *self.disk_sync.borrow_and_update(),
             memory_available_bytes: *self.memory_available_bytes.borrow_and_update(),
+            docker_disk: *self.docker_disk.borrow_and_update(),
             sealing,
         }
     }
@@ -67,6 +72,7 @@ impl LiveRuntime {
             storage: *self.storage.borrow(),
             disk_sync: *self.disk_sync.borrow(),
             memory_available_bytes: *self.memory_available_bytes.borrow(),
+            docker_disk: *self.docker_disk.borrow(),
             sealing,
         }
     }
@@ -79,6 +85,7 @@ impl LiveRuntime {
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.disk_sync.changed() => {}
             Ok(()) = self.memory_available_bytes.changed() => {}
+            Ok(()) = self.docker_disk.changed() => {}
             else => std::future::pending().await,
         }
     }

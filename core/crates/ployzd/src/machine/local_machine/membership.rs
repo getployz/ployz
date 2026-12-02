@@ -7,7 +7,7 @@ use std::{
 };
 
 use ployz_core::{
-    ListedEnrollment, Machine, MachineId, MachineIdentity, MachineList, MachineObservation,
+    ListedJoinRecords, Machine, MachineId, MachineIdentity, MachineList, MachineObservation,
     RttObservation, RttStatistics, SelectedEndpoint, synthesize_membership,
 };
 
@@ -46,7 +46,7 @@ impl LocalMachine {
     pub async fn list_machines(
         &self,
         viewed: MachinesSnapshot,
-        enrollment: ListedEnrollment,
+        enrollment: ListedJoinRecords,
     ) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
@@ -64,13 +64,16 @@ impl LocalMachine {
             rtts: Vec::new(),
             mesh_rtts: BTreeMap::new(),
         };
-        if enrollment == ListedEnrollment::Omitted {
+        if enrollment == ListedJoinRecords::Omitted {
+            let mut listed = telemetry.overlay(machines, &entry_id);
+            for observed in &mut listed {
+                observed.machine.join_approval = None;
+            }
             return Ok(MachineList {
                 enrollment: None,
-                machines: telemetry.overlay(machines, &entry_id),
+                machines: listed,
             });
         }
-        // A listing never fails for the declaration: without it, readers infer the Doors.
         let doors = match replicated.cluster_doors().await {
             Ok(declared) => declared.followed(),
             Err(error) => {

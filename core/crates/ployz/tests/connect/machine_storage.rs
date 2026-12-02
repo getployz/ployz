@@ -40,39 +40,29 @@ async fn machines_returns_raw_list_machines_observations_without_storage_fanout(
 }
 
 #[tokio::test]
-async fn machine_ls_observes_storage_only_when_the_target_advertises_it() {
-    for advertised in [true, false] {
-        let mut service = storage_service(advertised);
-        service.storage = ployz_core::MachineStorageObservation::Pool {
-            size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
-            used_bytes: 3_865_470_566,
-            free_bytes: 429_496_730,
-        };
-        let (address, server) = serve_discovery(service).await;
+async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
+    let mut service = storage_service(true);
+    let listed = service.machines.first_mut().unwrap();
+    listed.machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
+    listed.machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
+        free_bytes: 30_000_000,
+        observed_at_unix_seconds: 1_700_000_000,
+    });
+    let inspect_calls = std::sync::Arc::clone(&service.inspect_calls);
+    let (address, server) = serve_discovery(service).await;
 
-        let output = run_ployz(address, &["server", "ls", "--json"]).await;
+    let output = run_ployz(address, &["server", "ls"]).await;
 
-        assert!(output.status.success(), "{output:?}");
-        let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(
-            observed.pointer("/servers/0/storage"),
-            Some(&if advertised {
-                serde_json::json!({
-                    "state": "pool",
-                    "size_bytes": 4_294_967_296_u64,
-                    "used_bytes": 3_865_470_566_u64,
-                    "free_bytes": 429_496_730_u64,
-                })
-            } else {
-                Value::Null
-            })
-        );
-        server.abort();
-    }
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "! Server one's disk is nearly full: 30 MB free for Docker. \
+         Pulling an image onto it can fail until you free space.\n"
+    );
+    assert_eq!(inspect_calls.load(Ordering::SeqCst), 0);
+    server.abort();
 }
 
-/// A Server's row carries the storage reading it took of itself, so `server ls` shows it,
-/// with its time, even when the Server can't be asked for storage now.
 #[tokio::test]
 async fn machine_ls_shows_the_storage_reading_a_server_published() {
     let mut service = storage_service(false);

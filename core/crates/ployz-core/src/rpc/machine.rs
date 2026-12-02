@@ -260,17 +260,17 @@ pub struct ConfirmJoinRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct JoinConfirmed {}
 
-/// Whether a Machine listing carries the enrollment snapshot. A daemon that predates the
-/// choice ignores it and always sends the snapshot.
+/// Whether a Machine listing carries the enrollment snapshot and each row's join approval.
+/// A daemon that predates the choice ignores it and always sends both.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ListedEnrollment {
+pub enum ListedJoinRecords {
     #[default]
     Included,
     Omitted,
 }
 
-impl ListedEnrollment {
+impl ListedJoinRecords {
     fn is_included(&self) -> bool {
         *self == Self::Included
     }
@@ -278,9 +278,9 @@ impl ListedEnrollment {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListMachinesRequest {
-    /// Whether the answer carries the enrollment snapshot; see [`ListedEnrollment`].
-    #[serde(default, skip_serializing_if = "ListedEnrollment::is_included")]
-    pub enrollment: ListedEnrollment,
+    /// Whether the answer carries the join records; see [`ListedJoinRecords`].
+    #[serde(default, skip_serializing_if = "ListedJoinRecords::is_included")]
+    pub enrollment: ListedJoinRecords,
 }
 
 /// An operator's endpoint for reaching `peer` from the Machine that takes the request.
