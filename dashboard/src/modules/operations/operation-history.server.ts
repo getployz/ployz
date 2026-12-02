@@ -63,10 +63,6 @@ export const dashedAttempt = (hex: string) =>
 
 const isUuid = Schema.is(Uuid);
 
-/**
- * The name of each of `machines`: as Cloud last kept it from its Cluster's reports, else, for a removed Server, as it
- * last enrolled.
- */
 export const serverNames = Effect.fn("OperationHistory.serverNames")(function* (organizationId: string, machines: readonly MachineId[]) {
   if (machines.length === 0) return new Map<MachineId, string>();
   const { drizzle } = yield* Database;
@@ -77,7 +73,14 @@ export const serverNames = Effect.fn("OperationHistory.serverNames")(function* (
     )).orderBy(asc(machineEnrollmentToken.claimedAt));
   const kept = yield* drizzle.select({ machine: organizationMachine.machineId, name: organizationMachine.machineName })
     .from(organizationMachine).where(and(eq(organizationMachine.organizationId, organizationId), inArray(organizationMachine.machineId, [...machines])));
-  return new Map([...claimed, ...kept].flatMap(({ machine, name }) => machine === null || !name ? [] : [[machine, name] as const]));
+  const named = (rows: readonly { machine: MachineId | null; name: string | null }[]) =>
+    new Map(rows.flatMap(({ machine, name }) => machine === null || !name ? [] : [[machine, name] as const]));
+  const keptNames = named(kept);
+  const claimedNames = named(claimed);
+  return new Map(machines.flatMap((machine) => {
+    const name = keptNames.get(machine) ?? claimedNames.get(machine);
+    return name === undefined ? [] : [[machine, name] as const];
+  }));
 });
 
 const drainOperation = (row: typeof serverDrainAttempt.$inferSelect, name: string) => operation({
