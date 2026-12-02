@@ -7134,7 +7134,6 @@ fn at_a_terminal_a_no_to_deleting_data_deploys_nothing() {
     );
 }
 
-/// Catches a question waiting forever at a terminal whose input has already ended.
 #[cfg(target_os = "linux")]
 #[test]
 fn at_a_terminal_whose_input_has_ended_a_question_refuses_at_once() {

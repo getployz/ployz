@@ -22,7 +22,6 @@ pub(crate) enum Unasked {
     /// A coding agent drives this run, by the name it was detected by.
     Agent(&'static str),
     Json,
-    /// The terminal has already said no more input is coming.
     Ended,
 }
 
