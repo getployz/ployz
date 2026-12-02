@@ -1623,7 +1623,8 @@ fn assemble_plan(
         &requested,
         !intent.options.removals.is_empty()
             || !retiring.is_empty()
-            || (prune_refusal == Some(PruneRefusal::IncompleteSnapshot)
+            || (intent.prune_refusal(true).is_none()
+                && prune_refusal.is_some()
                 && !would_remove.is_empty()),
         snapshot,
         &picked,
