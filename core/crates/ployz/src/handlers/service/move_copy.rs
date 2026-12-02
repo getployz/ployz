@@ -80,18 +80,16 @@ fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option
     )
 }
 
-/// The name of the Volume mounted as `reference`, found by its ID, when `ployz volume move`
-/// given that name (`resolves`) picks that same Volume.
 pub(super) fn movable_name<'a>(
     volumes: impl IntoIterator<Item = &'a VolumeSummary>,
     reference: &ServiceVolumeReference,
-    resolves: impl FnOnce(&VolumeName) -> Option<VolumeId>,
+    volume_move_picks: impl FnOnce(&VolumeName) -> Option<VolumeId>,
 ) -> Option<VolumeName> {
     let mounted = volumes.into_iter().find(|volume| {
         DockerVolumeName::for_resource(volume.id.as_str())
             .is_ok_and(|resource| resource.as_str() == reference.as_str())
     })?;
-    (resolves(&mounted.name)? == mounted.id).then(|| mounted.name.clone())
+    (volume_move_picks(&mounted.name)? == mounted.id).then(|| mounted.name.clone())
 }
 
 pub(super) fn volume_move_line(

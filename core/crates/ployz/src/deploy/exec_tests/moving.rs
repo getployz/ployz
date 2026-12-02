@@ -192,9 +192,6 @@ async fn the_last_copy_in_rotation_stays() {
     client.assert_done();
 }
 
-/// The owner of the old copy refuses its Out (LastIn) on its own view, which trails the
-/// entry's acks and then the new copy's In row, so one move waits for that view and asks
-/// again within one ack wait instead of leaving both copies In.
 #[tokio::test(start_paused = true)]
 async fn a_moved_copys_owner_sees_the_new_copy_listed_before_its_out() {
     for (lagging, rowless) in [(3, 0), (0, 2)] {
