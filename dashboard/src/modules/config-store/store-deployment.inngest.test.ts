@@ -4,6 +4,7 @@ import { Inngest } from "inngest";
 import { describe, expect, it } from "vitest";
 import { createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
 import { configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
+import type { ServersLacking } from "#/modules/runtime/daemon-compat.server";
 
 const admitted = {
   name: configDeploymentAdmitted.name,
@@ -64,7 +65,7 @@ describe("a Deployment's failure email", () => {
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 describe("a Deployment whose Servers Cloud checks first", () => {
-  const ran = async (servers: unknown) => {
+  const ran = async (servers: ServersLacking | string[]) => {
     const order: string[] = [];
     const results = new Map<string, unknown>([["begin", true], ["servers-lacking", servers], ["plan-builds", []], ["placement-0", { kind: "stopped" }],
       ["place-volumes", []], ["run-deployment", { ran: { id: "dep", status: "applied", remove: false } }], ["finish-volumes", null]]);

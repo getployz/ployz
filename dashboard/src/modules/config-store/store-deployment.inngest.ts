@@ -30,6 +30,7 @@ import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.serve
 export const RUN_STORE_DEPLOYMENT_FUNCTION_ID = "run-store-deployment";
 /** A step's tries past its first. Each step gets them anew. */
 const STORE_DEPLOYMENT_RETRIES = 2;
+const checkedBeforeUnchecked = (lacking: string[]) => ({ checked: true as const, lacking });
 const SERVERS_UNCHECKED = "Couldn't check whether your servers can deploy this. Nothing was deployed. Try again.";
 
 /**
@@ -67,7 +68,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       const read = await step.run("servers-lacking", () => runEffect(serversLackingWhilePrefetching(event.data, runner).pipe(
         Effect.filterOrFail((servers) => servers.checked || lastTry, () => new Error(SERVERS_UNCHECKED)),
       )));
-      const servers = Array.isArray(read) ? { checked: true as const, lacking: read } : read;
+      const servers = Array.isArray(read) ? checkedBeforeUnchecked(read) : read;
       if (!servers.checked || servers.lacking.length > 0) {
         const failure = servers.checked ? `Deploys need a newer Ployz on ${servers.lacking.join(", ")}` : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));

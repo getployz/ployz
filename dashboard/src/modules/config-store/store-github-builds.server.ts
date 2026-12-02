@@ -175,10 +175,6 @@ const serversBuild = (organizationId: string) => firstRuntimeRows(organizationId
   Effect.orElseSucceed(() => true),
 );
 
-/**
- * The Servers whose records say they can't read a Build Grant back. Any Server may mint the grant, so one such Server
- * is enough to send the build to its next Builder, as is a Cluster that didn't answer.
- */
 const serversLackingGrants = (organizationId: string) => serversLackingIn(organizationId, requirements.buildGrantInspect);
 
 const pinAndPrefetch = Effect.fn("StoreGithub.pinAndPrefetch")(function* (store: ConfigStore, data: ConfigDeploymentAdmittedEventData, runner: string) {
