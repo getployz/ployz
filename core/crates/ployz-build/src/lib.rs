@@ -28,7 +28,7 @@ mod limits;
 pub use limits::{LIMITS, Limits, TIMING, Timing};
 mod owner;
 mod policy;
-pub use policy::clear_cache;
+pub use policy::{CacheFloor, clear_cache};
 mod received_recipe;
 mod retention;
 pub use retention::{ImageRetention, RetainedImages};
@@ -738,15 +738,37 @@ fn execute_produce(
             .collect())
     })();
     progress(Progress::Stage(Stage::Cleanup));
-    // An ephemeral worker may exit before periodic GC runs. Use upstream
-    // pruning after successful output, while the same ownership is still held.
-    let result = result.and_then(|images| {
-        admission
+    // A Machine's worker never evicts on its own, so cache goes here, while the same
+    // ownership is still held. A failed Build prunes too: its batch may never reach
+    // the Build that would have.
+    let cache = admission.cache;
+    let deferred = result.is_ok()
+        && cache.deferred.is_some()
+        && crate::policy::room_to_defer(&docker.releasing())
+        && !admission.cancellation.is_cancelled()
+        && cache.deferred.is_some_and(|later| later());
+    let collect = || {
+        if let Some(first) = cache.first {
+            first(admission.resources.cache_floor());
+        }
+        let collected = admission
             .resources
             .collect_cache(&docker.releasing(), builder.name())
-            .map_err(|error| error.at(Stage::Cleanup))?;
-        Ok(images)
-    });
+            .map_err(|error| error.at(Stage::Cleanup));
+        if let Some(pruned) = cache.pruned {
+            pruned(collected.is_ok());
+        }
+        collected
+    };
+    let result = match result {
+        Ok(images) if deferred => Ok(images),
+        Ok(images) => collect().map(|()| images),
+        Err(error) if error.is_unknown() => Err(error),
+        Err(error) => Err(match collect() {
+            Ok(()) => error,
+            Err(later) => error.with_later_failure(later),
+        }),
+    };
     builder.finish(result)
 }
 

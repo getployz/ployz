@@ -193,6 +193,26 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
+    /// [`Self::finish_mutation`], unless `abandon` resolves before its claims are all
+    /// taken: `None` then. Once admitted, `work` runs to its end.
+    pub(super) async fn finish_mutation_unless<T, F, Fut>(
+        &self,
+        abandon: impl std::future::Future<Output = ()>,
+        work: F,
+    ) -> Result<Option<T>, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = tokio::select! {
+            biased;
+            () = abandon => return Ok(None),
+            claims = self.claim_all(&Work::Whole) => claims,
+        };
+        self.finish_admitted(claims, work).await.map(Some)
+    }
+
     /// Run `work`, membership work, one at a time and beside effects: it waits for work
     /// that runs alone and a key change, never for a create.
     pub(super) async fn finish_members<T, F, Fut>(&self, work: F) -> Result<T, Error>

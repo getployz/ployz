@@ -410,6 +410,7 @@ impl Images {
     pub(crate) async fn sweep_images(
         &self,
         services: &ClusterServices,
+        threshold: &SweepPressure,
     ) -> Result<ImagesRemoved, Error> {
         let now = chrono::Utc::now().timestamp();
         let mut store = self.list_images(None, false).await?;
@@ -422,7 +423,20 @@ impl Images {
         for image in &mut store.images {
             image.last_tagged = self.last_tagged(&image.id).await?;
         }
-        let mut references = swept(&store.images, under_pressure(store.docker_root), now);
+        let pressure = match threshold {
+            SweepPressure::Fifth => under_pressure(store.docker_root),
+            SweepPressure::BuildFloor(floor) => store.docker_root.is_some_and(|root| {
+                under_pressure(Some(root))
+                    || floor
+                        .bytes(root.total_bytes)
+                        .is_some_and(|floor| root.free_bytes < floor)
+            }),
+        };
+        let mut references = swept(&store.images, pressure, now);
+        // Before a Build frees cache, a Server whose Builds are all Free has only these.
+        if matches!(threshold, SweepPressure::BuildFloor(_)) {
+            references.extend(self.idle_free(now).await?);
+        }
         if let ClusterServices::Known(services) = services {
             references.extend(orphaned(&store.images, services, now));
             references.sort();
@@ -702,6 +716,13 @@ fn exposed_ports(keys: Vec<String>) -> Vec<ExposedPort> {
     ports.sort_unstable();
     ports.dedup();
     ports
+}
+
+/// When a sweep keeps only the newest image of each Service. A sweep before a Build
+/// frees cache also counts a disk under that Build's floor, so Images go first.
+pub(crate) enum SweepPressure {
+    Fifth,
+    BuildFloor(ployz_build::CacheFloor),
 }
 
 fn under_pressure(space: Option<DiskSpace>) -> bool {

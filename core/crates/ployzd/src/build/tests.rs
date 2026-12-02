@@ -613,6 +613,131 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
     assert!(Admission::try_acquire_with(&fixture.policy).is_ok());
 }
 
+/// `count` Full Builds on one Machine, each as its own batch of one, as a Deploy starts
+/// its Services' Builds: the rest start once the first is building, and it finishes once
+/// they all wait in the queue. Answers whether each Build succeeded, and what each Build
+/// and cache prune did, in order.
+async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) {
+    fs::write(&fixture.policy.configuration_file, "min_free_bytes: 1").unwrap();
+    fs::write(fixture.root.join("hold-build"), "").unwrap();
+    let client = ployz::connect::connect(
+        Path::new("/missing-test-config"),
+        Some(fixture.address.as_str()),
+        None,
+    )
+    .await
+    .unwrap();
+    let build = |queued: mpsc::Sender<()>| {
+        fixture.capture().execute_remote_images(
+            &client,
+            fixture.machine.id,
+            None,
+            Default::default(),
+            move |event| {
+                if matches!(event, Progress::Stage(Stage::Queued)) {
+                    let _ = queued.try_send(());
+                }
+            },
+        )
+    };
+    let (queued, mut waiting) = mpsc::channel(count);
+    let rest = async {
+        until_fake_docker(Duration::from_secs(10), || {
+            fixture.root.join("executed").exists()
+        })
+        .await
+        .unwrap();
+        let release = async {
+            for _ in 1..count {
+                waiting.recv().await.unwrap();
+            }
+            fs::remove_file(fixture.root.join("hold-build")).unwrap();
+        };
+        let builds = futures_util::future::join_all((1..count).map(|_| build(queued.clone())));
+        tokio::join!(builds, release).0
+    };
+    let (first, rest) = tokio::join!(build(queued.clone()), rest);
+    let built = std::iter::once(first)
+        .chain(rest)
+        .map(|built| built.is_ok())
+        .collect();
+    (
+        built,
+        fs::read_to_string(fixture.root.join("cache-log")).unwrap(),
+    )
+}
+
+/// What `count` Builds started at once did to the cache, once every one succeeded.
+async fn cache_after(fixture: &Fixture, count: usize) -> String {
+    let (built, log) = builds_at_once(fixture, count).await;
+    assert!(built.iter().all(|built| *built), "{built:?}");
+    log
+}
+
+#[tokio::test]
+async fn two_builds_started_at_once_free_cache_once_after_the_last() {
+    let fixture = Fixture::new().await;
+    assert_eq!(cache_after(&fixture, 2).await, "build\nbuild\nprune\n");
+}
+
+#[tokio::test]
+async fn a_slot_that_skipped_its_last_collection_collects_though_others_wait() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        cache_after(&fixture, 3).await,
+        "build\nbuild\nprune\nbuild\nprune\n"
+    );
+}
+
+#[tokio::test]
+async fn a_slot_whose_prune_failed_collects_at_its_next_build() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("fail-prune"), "").unwrap();
+    let (built, log) = builds_at_once(&fixture, 4).await;
+    assert_eq!(
+        built.iter().filter(|built| !**built).count(),
+        1,
+        "only the Build whose prune failed failed: {built:?}"
+    );
+    assert_eq!(
+        log,
+        "build\nbuild\nfailed-prune\nbuild\nprune\nbuild\nprune\n"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_prune_makes_the_slots_next_build_collect_though_another_waits() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("fail-prune"), "").unwrap();
+    let (built, _) = builds_at_once(&fixture, 1).await;
+    assert_eq!(built, [false]);
+    fs::remove_file(fixture.root.join("executed")).unwrap();
+    assert_eq!(
+        cache_after(&fixture, 2).await,
+        "build\nfailed-prune\nbuild\nprune\nbuild\nprune\n"
+    );
+}
+
+#[tokio::test]
+async fn a_build_on_a_nearly_full_disk_frees_cache_though_another_waits() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("nearly-full"), "").unwrap();
+    assert_eq!(
+        cache_after(&fixture, 2).await,
+        "build\nprune\nbuild\nprune\n"
+    );
+}
+
+#[tokio::test]
+async fn a_build_that_cannot_read_its_disk_frees_cache_though_another_waits() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("root-unreadable"), "").unwrap();
+    assert_eq!(
+        cache_after(&fixture, 2).await,
+        "build\nprune\nbuild\nprune\n"
+    );
+}
+
 #[tokio::test]
 async fn retained_build_images_do_not_block_same_machine_mutation() {
     let fixture = Fixture::new().await;
@@ -710,6 +835,12 @@ if [ -f "$root/oversized-error" ] && [ "$1 $2" = 'info --format' ]; then
   /usr/bin/head -c 262144 /dev/zero | /usr/bin/tr '\000' x >&2
   exit 1
 fi
+if [ "$1 $2 $3" = 'info --format {{{{.DockerRootDir}}}}' ]; then
+  if [ -f "$root/root-unreadable" ]; then exit 1; fi
+  # procfs has no free blocks.
+  if [ -f "$root/nearly-full" ]; then echo /proc; else echo "$root"; fi
+  exit 0
+fi
 case "$1 $2" in
   'context show') echo default ;;
   'info --format') printf '%s\n' '{{"OSType":"linux","CgroupVersion":"2","Architecture":"x86_64","DriverStatus":[["driver-type","io.containerd.snapshotter.v1"]]}}' ;;
@@ -777,6 +908,7 @@ case "$1 $2" in
     untagged=
     for arg in "$@"; do [ "$arg" = api.tags= ] && untagged=1; done
     while [ -f "$root/hold-build" ]; do sleep 0.01; done
+    echo build >> "$root/cache-log"
     find source -type f > "$root/source-list"
     find source -name payload -exec cp '{{}}' "$root/received-payload" \;
     if [ -f private/sealed/NPM_TOKEN ]; then
@@ -796,6 +928,11 @@ case "$1 $2" in
       previous=$arg
     done
     if [ -f "$root/fail-after-output" ]; then exit 1; fi ;;
+  'buildx prune')
+    # The first prune after `fail-prune` appears fails.
+    if [ -f "$root/fail-prune" ]; then rm "$root/fail-prune"; echo failed-prune >> "$root/cache-log"; exit 1; fi
+    echo prune >> "$root/cache-log" ;;
+  'volume ls') printf '%s\n' "${{5#name=}}" ;;
   'image rm') printf '%s\n' "$*" >> "$root/released-tags" ;;
   'image inspect') printf '%s\n' '{{"Os":"linux","Architecture":"amd64","Descriptor":{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:{}"}}}}' ;;
   *) exit 1 ;;
