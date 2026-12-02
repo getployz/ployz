@@ -753,6 +753,10 @@ and saved revision. `ployz deploy` keeps following a queued deployment. If it is
 that one. If nothing is ahead of it, the CLI says no server has started it yet and points at
 `ployz server ls`.
 
+If the CLI stops following, run `ployz deployment follow 37` to resume watching
+Deployment #37 without starting another deployment. Use `ployz deployment show 37`
+if you only want its current status.
+
 `ployz deploy` prints **Live** when the last new copy is in rotation and listed by the
 proxies and the Store has recorded the switch. A start-first replacement keeps its
 old copies in rotation until that record commits. You can keep watching `stopping_old`
