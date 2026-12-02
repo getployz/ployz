@@ -273,7 +273,7 @@ Any member can run `ployz org member ls`. Pending invites name who was invited, 
 `ployz org invite ls` refuses anyone but an owner or admin.
 
 Through Ployz Cloud, commands that talk to your servers directly need an owner or admin too: `exec`,
-`service start`, `service stop`, `service restart`, `service port-forward`,
+`service start`, `service stop`, `service restart`, `service move`, `service port-forward`,
 `server ls`, `server show`, `server logs`, `server set`, `server drain`, `server upgrade`,
 `server volumes`, `server rm`, `server forget <server>` and `server clean` without `--namespace`. A member gets
 `Server access needs an admin. Ask an owner or admin of <organization>.` and exit code 5. A
