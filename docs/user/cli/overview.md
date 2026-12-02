@@ -608,7 +608,10 @@ the commands it serves from that address for a while, even one with a working to
 fails with `Too many failed sign-ins from this address. Try again in 55 minutes.` Wait that long,
 and fix what keeps failing first, such as a script that still sends a revoked token.
 
-Add `--json` to any command to get one JSON object instead of text. A stream, such as `ployz logs`,
+Add `--json` to any command to get one JSON object instead of text. A coding agent gets JSON
+without asking: when Ployz recognizes one, every command that takes `--json` answers as if it
+were given, and so does its error. Commands that pass bytes through, such as `ployz exec`,
+`--help`, `--version` and a command line Ployz can't parse stay as they are. A stream, such as `ployz logs`,
 prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
 `ployz server add` print events as they happen, one per line, and end with the same result
 object as the last line:
@@ -716,7 +719,7 @@ flag that answers.
 ### When nobody is there to answer
 
 When a coding agent runs `ployz`, nothing prompts and nothing waits for a person, even under a
-terminal: Ployz runs as it does in CI. A yes-or-no question exits 4 with the
+terminal: Ployz runs as it does in CI, and answers in JSON as if `--json` were given. A yes-or-no question exits 4 with the
 command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or

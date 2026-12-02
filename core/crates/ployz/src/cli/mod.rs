@@ -37,7 +37,7 @@ pub(crate) fn compiled() -> Command {
         switch("json", None)
             .global(true)
             .display_order(0)
-            .help("Print the result as one JSON object on stdout; streams print one per line"),
+            .help("Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking"),
     )
     .arg(
         value("color", None)

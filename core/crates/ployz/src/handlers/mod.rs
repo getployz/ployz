@@ -111,7 +111,7 @@ pub fn run() -> Result<(), Error> {
         .map_or("", String::as_str);
     // Before `ui::init`, which settles whether this run can ask.
     let login = crate::agent_login::select(&command_path(&matches));
-    crate::ui::init(matches.get_flag("json"), crate::ui::Color::named(color));
+    crate::ui::init(answers_in_json(&matches), crate::ui::Color::named(color));
     // An agent or a script says why it runs a command, and the run is reported once.
     let internal = verbs::find(&command_path(&matches))
         .is_some_and(|verb| verb.surface == verbs::Surface::Internal);
@@ -131,6 +131,30 @@ pub fn run() -> Result<(), Error> {
     follow_cloud_revision();
     run.finish(&result);
     result
+}
+
+fn answers_in_json(matches: &ArgMatches) -> bool {
+    if matches.get_flag("json") {
+        return true;
+    }
+    if crate::agent_call::agent_name().is_none()
+        || matches.get_flag("version")
+        || matches.subcommand().is_none()
+    {
+        return false;
+    }
+    let path = command_path(matches);
+    match verbs::find(&path) {
+        Some(verb) => verb.json == verbs::Json::Result,
+        None => config_path(leaf_matches(matches)).is_ok_and(|config| {
+            crate::published::Setup::beside(
+                &config,
+                crate::cloud::origin::CloudOrigin::named_by_env(),
+            )
+            .cached()
+            .is_some_and(|published| published.find(&path).is_some())
+        }),
+    }
 }
 
 /// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person
