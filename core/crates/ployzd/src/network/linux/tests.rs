@@ -2123,4 +2123,10 @@ fn ip_route_listings_read_host_prefixes_sources_and_mtus() {
             ("fe80::/64".parse().unwrap(), route(None, None)),
         ])
     );
+    for unreadable in [
+        &br#"[{"dst":"10.210.1.0/24","prefsrc":"not an address"}]"#[..],
+        br#"[{"dst":"blackhole 10.210.1.0/24"}]"#,
+    ] {
+        assert!(routes::parse_routes(unreadable).is_err());
+    }
 }

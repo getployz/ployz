@@ -613,7 +613,7 @@ impl NetworkPlane {
         port_held_elsewhere(WIREGUARD_PORT, failure)
     }
 
-    /// Whether the plan settled, as [`PeerChanges::settled`] says.
+    /// Whether the plan settled, as [`PeerChanges::settled`] says, and every route was written.
     pub(super) fn apply_peers(
         &mut self,
         peers: &[MeshPeer],
@@ -642,7 +642,15 @@ impl NetworkPlane {
             self.lowered.contains_key(machine_id)
                 || peers.iter().any(|peer| peer.machine_id == *machine_id)
         });
-        self.routes.install(&desired, &mut IpRoute)?;
+        let routed = self
+            .routes
+            .install(&desired, &mut IpRoute)
+            .inspect_err(|error| {
+                eprintln!(
+                    "failed to route the mesh, trying again: {error}",
+                    error = ployz_core::error_chain::inline(error),
+                );
+            });
         for key in changes.removals {
             self.wireguard.remove_peer(key)?;
         }
@@ -657,7 +665,7 @@ impl NetworkPlane {
                 })
                 .collect(),
         );
-        Ok(changes.settled)
+        Ok(changes.settled && routed.is_ok())
     }
 
     pub(super) fn poll_endpoints(&mut self, memory: &EndpointMemory) {

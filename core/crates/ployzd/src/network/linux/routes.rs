@@ -130,7 +130,7 @@ pub(super) fn kernel_routes(family: Family) -> Result<BTreeMap<IpNet, KernelRout
 }
 
 /// Routes as `ip -json route show` lists them. A host route's prefix length is implied, and
-/// an entry that doesn't read as a route to a prefix, such as `default`, is skipped.
+/// the `default` route is skipped. Any other entry that doesn't read fails the whole list.
 pub(super) fn parse_routes(json: &[u8]) -> Result<BTreeMap<IpNet, KernelRoute>, serde_json::Error> {
     #[derive(Deserialize)]
     struct Listed {
@@ -143,23 +143,25 @@ pub(super) fn parse_routes(json: &[u8]) -> Result<BTreeMap<IpNet, KernelRoute>, 
     struct Metrics {
         mtu: Option<u32>,
     }
-    let listed: Vec<serde_json::Value> = serde_json::from_slice(json)?;
-    Ok(listed
+    let listed: Vec<Listed> = serde_json::from_slice(json)?;
+    listed
         .into_iter()
-        .filter_map(|entry| serde_json::from_value::<Listed>(entry).ok())
-        .filter_map(|listed| {
+        .filter(|listed| listed.dst != "default")
+        .map(|listed| {
             let prefix = listed
                 .dst
                 .parse::<IpNet>()
                 .or_else(|_| listed.dst.parse::<IpAddr>().map(IpNet::from))
-                .ok()?;
+                .map_err(|_| {
+                    serde::de::Error::custom(format!("unreadable route to {}", listed.dst))
+                })?;
             let route = KernelRoute {
                 source: listed.prefsrc,
                 mtu: listed.metrics.iter().find_map(|metrics| metrics.mtu),
             };
-            Some((prefix, route))
+            Ok((prefix, route))
         })
-        .collect())
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
