@@ -6,6 +6,7 @@ import { type OperationAsked, operationTitle } from "#/modules/operations/asked"
 import { gateOperation, operationDigest, hasApprover } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace, proposeServiceAct } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, type Caller } from "#/modules/identity/actor";
+import { hasActiveMachineRemoveAttempt, machineRemovalInProgress } from "#/modules/machines/machine-removal.repository";
 import { startMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
@@ -15,7 +16,7 @@ import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "
 import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
-import { decide, type Lands, landsIn } from "#/modules/policy/decide";
+import { decide, kindOf, type Lands, landsIn } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
@@ -180,17 +181,21 @@ export const removeServer = (
     const forget = confirmed === null;
     const tool = forget ? OPERATIONS["server.forget"].idempotency : OPERATIONS["server.remove"].idempotency;
     const body = forget ? { machineId } : { machineId, confirmed };
-    // A removal's success takes the Server away, so a retry of its lost reply replays before looking for it.
-    const answered = yield* replayed(caller.organization.id, { tool, key: call.key, body });
+    const organizationId = caller.organization.id;
+    const request = { tool, key: call.key, body };
+    const answered = yield* replayed(organizationId, request);
     if (answered !== undefined) return answered;
-    const plan = yield* planRemove(caller.organization.id, machineId, confirmed);
+    if (forget && caller.via === "cli" && kindOf(caller) === "full" && (yield* hasActiveMachineRemoveAttempt(organizationId, machineId))) {
+      return yield* machineRemovalInProgress();
+    }
+    const plan = yield* planRemove(organizationId, machineId, confirmed);
     if (plan === null) return null;
-    return yield* admitOperation(caller.organization.id, { tool, key: call.key, body }, Effect.gen(function* () {
+    return yield* admitOperation(organizationId, request, Effect.gen(function* () {
       const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
       if (!gated.ok) return refused(gated.refusal);
       return (id: string) => startMachineRemove({
         id,
-        organizationId: caller.organization.id,
+        organizationId,
         requestedByUserId: caller.userId,
         machineId,
         serverName: serverName || plan.name,
