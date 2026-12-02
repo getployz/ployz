@@ -237,8 +237,6 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
     }
 }
 
-/// The storage column, with how long ago the Server's row published it, since a Server that
-/// is off keeps its last reading.
 fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Utc>) -> String {
     let shown = format_storage(observed.storage);
     let Some(reading) = observed.machine.runtime.storage else {

@@ -2,8 +2,6 @@ use std::fmt;
 
 use ployz_core::{MachineName, MachineObservation, MembershipObservation};
 
-/// Bytes in decimal units, as storage limits are written, with at most one decimal. Every
-/// table says bytes this way, and so does Cloud; --json keeps the bytes.
 pub(in crate::handlers) fn size(bytes: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "display rounding only")]
     let mut value = bytes as f64;
@@ -23,7 +21,6 @@ pub(in crate::handlers) fn size(bytes: u64) -> String {
 pub(in crate::handlers) struct FullDisk<'a> {
     pub(in crate::handlers) machine: &'a MachineName,
     pub(in crate::handlers) free_bytes: u64,
-    /// How long ago the Server read it, when it is not up to publish a newer reading.
     as_of: Option<String>,
 }
 
@@ -54,8 +51,6 @@ impl fmt::Display for FullDisk<'_> {
     }
 }
 
-/// Each listed Server whose row reads its Docker root nearly full. A Server that isn't up
-/// keeps the reading it last published, so its warning says how old that is.
 pub(in crate::handlers) fn full_disks(
     machines: &[MachineObservation],
     now: chrono::DateTime<chrono::Utc>,

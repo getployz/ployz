@@ -76,8 +76,6 @@ impl ContainerRuntime {
         )
     }
 
-    /// The space free under this Machine's Docker root as of the last reading that changed
-    /// it past [`ployz_core::DockerDiskReading::republishes`].
     pub(crate) fn docker_disk_reading(
         &self,
     ) -> tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>> {

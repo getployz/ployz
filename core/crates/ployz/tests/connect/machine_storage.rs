@@ -39,8 +39,6 @@ async fn machines_returns_raw_list_machines_observations_without_storage_fanout(
     server.abort();
 }
 
-/// `server ls` reads every Server from the one listing: the Docker-disk warning comes from
-/// the reading each Server published on its row, and no Server is asked anything.
 #[tokio::test]
 async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     let mut service = storage_service(true);
@@ -65,8 +63,6 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     server.abort();
 }
 
-/// A Server's row carries the storage reading it took of itself, so `server ls` shows it,
-/// with its time, even when the Server can't be asked for storage now.
 #[tokio::test]
 async fn machine_ls_shows_the_storage_reading_a_server_published() {
     let mut service = storage_service(false);

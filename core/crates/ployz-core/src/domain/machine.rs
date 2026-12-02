@@ -339,8 +339,6 @@ pub struct DockerDiskReading {
 }
 
 impl DockerDiskReading {
-    /// Free bytes that move a published reading less than this stay unpublished: each
-    /// Machine row change wakes every Server's Machine view.
     const DRIFT_FLOOR_BYTES: u64 = crate::DOCKER_ROOT_NEARLY_FULL_BYTES / 10;
 
     /// Whether a Docker root this close to full fails or soon fails a pull.

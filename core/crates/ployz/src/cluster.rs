@@ -885,7 +885,7 @@ impl Client {
     /// deadline exceeded when that cap elapses.
     pub async fn machines(&mut self) -> Result<Vec<MachineObservation>, ConnectError> {
         let request = ListMachinesRequest {
-            enrollment: ployz_core::ListedEnrollment::Omitted,
+            enrollment: ployz_core::ListedJoinRecords::Omitted,
         };
         self.capped_list(request).await.map(|list| list.machines)
     }
@@ -916,8 +916,6 @@ impl Client {
             .await
     }
 
-    /// Fill in each reachable Machine's storage, leaving it unknown on those that fail or
-    /// don't answer.
     pub(crate) async fn observe_machine_storage(&self, machines: &mut [MachineObservation]) {
         let observed = fan_out(
             machines.iter().filter(|machine| machine.invites_rpc()),
@@ -1816,8 +1814,6 @@ fn server_did_not_respond(name: &MachineName) -> RpcError {
     RpcError::unavailable(format!("Server {name} did not respond"))
 }
 
-/// `Ok(None)` when the Machine did not answer within the read timeout, and `Some(None)`
-/// when it answered that it cannot report storage.
 async fn observe_machine_storage(
     client: Client,
     machine_id: MachineId,
@@ -2013,8 +2009,6 @@ pub struct ContainerOperationFailure {
     pub error: RpcError,
 }
 
-/// Fill in each Machine's storage from the reading its row publishes, reachable or not. A
-/// row without one, from a daemon that hasn't taken one yet or predates it, stays unknown.
 pub(crate) fn published_machine_storage(machines: &mut [MachineObservation]) {
     for machine in machines {
         machine.storage = machine

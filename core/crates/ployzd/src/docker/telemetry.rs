@@ -77,7 +77,6 @@ impl LocalDocker {
         })
     }
 
-    /// The filesystem under Docker's root directory and how much of it is free.
     pub(super) async fn docker_root_space(&self) -> Result<ByteCapacity, Error> {
         let info = self.client.info().await?;
         Self::root_space(info.docker_root_dir)
