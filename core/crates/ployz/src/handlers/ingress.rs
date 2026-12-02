@@ -269,12 +269,9 @@ fn ask_token() -> Result<String, Error> {
     let token = ui::secret(
         "Cloudflare tunnel token",
         |why| {
-            Error::coded(
-                RpcErrorCode::InvalidArgument,
-                format!(
-                    "Ployz can't ask for the tunnel token, as {why}. Pipe it with --token-stdin."
-                ),
-            )
+            Error::secret_required(format!(
+                "Ployz can't ask for the tunnel token, as {why}. Pipe it with --token-stdin."
+            ))
         },
         "Cancelled. The Doors stay as they are.",
     )?;

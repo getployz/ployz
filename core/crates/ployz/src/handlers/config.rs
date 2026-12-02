@@ -534,7 +534,7 @@ fn read_secret(path: &str, stdin: impl Read, stdin_is_terminal: bool) -> Result<
         return ui::secret(
             &format!("Value for {path}"),
             |why| {
-                Error::usage(format!(
+                Error::secret_required(format!(
                     "{path}: Ployz can't ask for the value, as {why}. Pipe it in: printf %s \"$VALUE\" | ployz set {path} --secret"
                 ))
             },

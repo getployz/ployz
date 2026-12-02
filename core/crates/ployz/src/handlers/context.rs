@@ -153,7 +153,7 @@ pub(super) fn select(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, 
                 &choices,
                 current.unwrap_or(0),
                 |why| {
-                    Error::usage(format!(
+                    Error::choice_required(format!(
                         "Ployz can't ask which context, as {why}. Name one instead."
                     ))
                     .hint(Rerun::again(matches).placeholder("context-name", "CONTEXT"))

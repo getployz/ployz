@@ -24,7 +24,9 @@ pub(crate) use exit::{after_result, plain};
 pub(crate) use mode::unattended;
 pub use mode::{Mode, Surroundings, mode};
 pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Std};
-pub(crate) use prompt::{Unasked, agree, can_prompt, confirm, input, secret, select};
+pub(crate) use prompt::{
+    CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm, input, secret, select,
+};
 pub use result::json;
 pub(crate) use result::{
     Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, event, fields, finish,

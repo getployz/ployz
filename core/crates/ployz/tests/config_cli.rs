@@ -7160,8 +7160,6 @@ fn at_a_terminal_a_yes_to_deleting_data_deploys_once() {
     assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
-/// Catches `TERM=dumb` stopping the question a person at a terminal can answer: it asks
-/// on the terminal and deploys on a yes.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_dumb_terminal_still_asks() {
@@ -7180,8 +7178,6 @@ fn a_dumb_terminal_still_asks() {
     );
 }
 
-/// Catches `--json` asking at a terminal: a script's parser would wait on a question it
-/// can't see.
 #[cfg(target_os = "linux")]
 #[test]
 fn json_at_a_terminal_refuses_instead_of_asking() {

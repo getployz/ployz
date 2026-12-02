@@ -142,16 +142,6 @@ impl Failure {
         Self::coded(RpcErrorCode::Internal, "Cancelled.").interrupted()
     }
 
-    pub(crate) fn usage_recoded(mut self, code: &'static str) -> Self {
-        if let Inner::Command { error, .. } = &mut self.inner
-            && let Some(message) = error.downcast_mut::<Message>()
-            && message.code == RpcErrorCode::InvalidArgument
-        {
-            message.code = RpcErrorCode::from(code);
-        }
-        self
-    }
-
     pub(crate) fn interrupted(mut self) -> Self {
         self.interrupted = true;
         self
@@ -225,6 +215,14 @@ impl Failure {
     /// The input was wrong.
     pub fn usage(message: impl Into<Cow<'static, str>>) -> Self {
         Self::coded(RpcErrorCode::InvalidArgument, message)
+    }
+
+    pub(crate) fn choice_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::coded(RpcErrorCode::from(crate::ui::CHOICE_REQUIRED), message)
+    }
+
+    pub(crate) fn secret_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::coded(RpcErrorCode::from(crate::ui::SECRET_REQUIRED), message)
     }
 
     /// The named target does not exist.

@@ -1,9 +1,3 @@
-//! Questions put to a person, on the terminal this run belongs to (`/dev/tty`), whatever
-//! stdin, stdout and stderr are, so `TERM=dumb` still asks. A run nobody attends, or one
-//! under `--json`, asks nothing: a prompt then returns its refusal, which names the flag
-//! that answers it and the [`Unasked`] reason.
-//! A declined prompt says what did not happen and exits 130.
-
 use std::fmt;
 use std::fs::File;
 use std::io;
@@ -31,8 +25,6 @@ pub(crate) enum Unasked {
 }
 
 impl Unasked {
-    /// Why a run asks nobody, or `None` when it can ask. `terminal` is read only when
-    /// nothing else stops the question. TERM plays no part.
     fn of(
         agent_login: bool,
         ci: bool,
@@ -106,9 +98,7 @@ fn tty() -> io::Result<File> {
     Ok(tty)
 }
 
-/// The error code of a choice or a typed value nobody could be asked for.
 pub(crate) const CHOICE_REQUIRED: &str = "choice_required";
-/// The error code of a secret nobody could be asked for.
 pub(crate) const SECRET_REQUIRED: &str = "secret_required";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.
@@ -166,7 +156,7 @@ pub(crate) fn input<T, E: std::fmt::Display>(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<T, Failure> {
-    let term = terminal(asking(|why| refusal(why).usage_recoded(CHOICE_REQUIRED))?)?;
+    let term = terminal(asking(refusal)?)?;
     let typed = ask(&term, |term| {
         Input::<String>::new()
             .with_prompt(mask(question))
@@ -192,7 +182,7 @@ pub(crate) fn select<T: ToString>(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<usize, Failure> {
-    let term = terminal(asking(|why| refusal(why).usage_recoded(CHOICE_REQUIRED))?)?;
+    let term = terminal(asking(refusal)?)?;
     ask(&term, |term| {
         Select::new()
             .with_prompt(mask(title))
@@ -214,7 +204,7 @@ pub(crate) fn secret(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<String, Failure> {
-    let tty = asking(|why| refusal(why).usage_recoded(SECRET_REQUIRED))?;
+    let tty = asking(refusal)?;
     loop {
         match crate::cancellation::while_prompting(|| hidden_line(&tty, question))?? {
             Typed::Line(line) if line.is_empty() => {}
@@ -526,24 +516,14 @@ mod tests {
     #[test]
     fn every_prompt_refuses_without_an_interactive_terminal() {
         // Tests never settle, so nothing asks.
-        let refused = |result: Result<(), Failure>, code: &str| {
+        let refused = |result: Result<(), Failure>| {
             let error = result.unwrap_err();
-            assert_eq!(error.report().code, RpcErrorCode::from(code));
+            assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
             assert_eq!(crate::ui::exit_code(&error.report().code), 4);
         };
-        refused(
-            confirm("Reset?", refusal, "Cancelled."),
-            "confirmation_required",
-        );
-        let unchosen = |why: Unasked| Failure::usage(format!("Pass --pick, as {why}."));
-        refused(
-            select("Pick", &["a", "b"], 0, unchosen, "Cancelled.").map(drop),
-            "choice_required",
-        );
-        refused(
-            secret("Token", unchosen, "Cancelled.").map(drop),
-            "secret_required",
-        );
+        refused(confirm("Reset?", refusal, "Cancelled."));
+        refused(select("Pick", &["a", "b"], 0, refusal, "Cancelled.").map(drop));
+        refused(secret("Token", refusal, "Cancelled.").map(drop));
     }
 
     /// Catches an unattended run asking because a terminal opened, or a refusal naming
