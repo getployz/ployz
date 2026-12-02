@@ -324,7 +324,6 @@ async fn install_locked(
     let target = resolve_release(&request.release, source, installed.as_ref()).await?;
 
     progress(MachineUpgradeStage::Preparing)?;
-    let mut first_images = None;
     match &request.mode {
         InstallMode::InstallationOnly => {}
         InstallMode::SoftwareOnly => verify_software_prerequisites(paths)?,
@@ -337,7 +336,7 @@ async fn install_locked(
             assess::verify_disk()?;
             verify_docker()?;
             finished("Checked the disk and Docker", started);
-            first_images = images::FirstImages::start();
+            images::start();
             prepare_storage(storage, paths)?;
             let started = Instant::now();
             install_prerequisites()?;
@@ -394,11 +393,6 @@ async fn install_locked(
     finished("Installed the Ployz units", started);
     if matches!(request.mode, InstallMode::PrepareHost { .. }) {
         install_docker(paths).await?;
-    }
-    // Before the daemon starts, so its own prefetch finds them present rather than pulling
-    // them a second time beside these.
-    if let Some(first_images) = first_images {
-        first_images.finish().await;
     }
 
     if !installation_only && !restart_required {
