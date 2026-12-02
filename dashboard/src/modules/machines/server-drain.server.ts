@@ -291,12 +291,6 @@ const claimAfterCallsOut = (organizationId: string, id: string, runId: string) =
     return claimed !== undefined;
   }))).pipe(Effect.orDie);
 
-export const drainCallOut = Effect.fn("ServerDrain.callOut")(function* (organizationId: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(callOut(organizationId)).limit(1);
-  return row !== undefined;
-});
-
 export const drainActiveOn = Effect.fn("ServerDrain.activeOn")(function* (organizationId: string, machineId: MachineId) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(and(
@@ -403,6 +397,8 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
         return settled((yield* rows.end(id, runId, values, ["pending"])) ?? (yield* rows.stateOf(id)));
       });
       if (waited && row?.serversSilent === true && (yield* expired)) return yield* endPending(ended("not_started"));
+      const [ahead] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(callOut(request.organizationId, id)).limit(1);
+      if (ahead !== undefined) return settled("pending" as const);
       const reached = yield* reachCluster(request.organizationId, request.machineId).pipe(
         Effect.map(Option.some),
         Effect.catchIf((error) => error instanceof ServerDrainUnreachable, () => Effect.succeedNone),

@@ -188,8 +188,7 @@ export const serverDrainAttempt = pgTable(
           and ${table.cancelledAt} is null)
         or (${table.state} = 'running' and ${table.inngestRunId} is not null
           and ${table.startedAt} is not null and ${table.endedAt} is null
-          and (${table.report} is null or jsonb_typeof(${table.report}) = 'object') and ${table.endCode} is null
-          and (${table.cancelledAt} is null or ${table.report} is null))
+          and (${table.report} is null or jsonb_typeof(${table.report}) = 'object') and ${table.endCode} is null)
         or (${table.state} = 'finished' and ${table.inngestRunId} is not null
           and ${table.startedAt} is not null and ${table.endedAt} is not null
           and jsonb_typeof(${table.report}) = 'object' and ${table.endCode} is null)

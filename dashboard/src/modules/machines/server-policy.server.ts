@@ -6,7 +6,7 @@ import type { StoreRefusal } from "#/lib/refusal";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { type ServerPolicyChangeRequestedEventData, createKeyedServerPolicyChangeRequestedEvent, serverPolicyChangeRequested } from "#/modules/machines/machines.events";
-import { drainActiveOn, drainCallOut } from "#/modules/machines/server-drain.server";
+import { drainActiveOn } from "#/modules/machines/server-drain.server";
 import { targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
 import {
   isEmptyPolicyChange,
@@ -107,9 +107,6 @@ export const applyServerPolicyChangeActivity = Effect.fn(
     });
   }
   yield* refuseWhileDraining(request.organizationId, request.machineId, request.change);
-  if (request.change.acceptsServices === true && (yield* drainCallOut(request.organizationId))) {
-    return yield* new Conflict({ userFacing: true, message: "A drain is still moving services. Try again once it ends." });
-  }
   // Cloud machine ids are the Machine IDs Rust accepts as a Machine Target.
   yield* session.connected
     .updateMachine(request.machineId, machineUpdateForPolicyChange(request.change))

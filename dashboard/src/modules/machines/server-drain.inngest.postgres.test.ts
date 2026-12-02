@@ -794,6 +794,19 @@ describe("drain-server", () => {
     expect(drainCalls.map(([machine]) => machine)).toEqual([otherMachineId]);
   });
 
+  it("a Drain past the pending limit waits behind another's Engine call without probing, so an outage then doesn't end it", async () => {
+    await request();
+    await claim(requestId, "run-1");
+    await request(secondTab, otherMachineId);
+    await harness.pool.query(`update server_drain_attempt set inngest_run_id = 'run-2', requested_at = now() - interval '20 minutes' where id = $1`, [secondTab]);
+    silentOpens = 1;
+
+    expect(await runEffect(executeDrainOnce({ attemptId: secondTab, organizationId, machineId: otherMachineId }, "run-2", { waited: true })))
+      .toEqual({ attemptId: secondTab, state: "pending" });
+    expect((await rows()).find(({ id }) => id === secondTab)).toMatchObject({ state: "pending", end_code: null });
+    expect(silentOpens).toBe(1);
+  });
+
   it("the cancel handler marks its own run's running row once and ends a pending one cancelled", async () => {
     await request();
     await claim(requestId, "run-1");
@@ -981,20 +994,5 @@ describe("drain-server", () => {
     await drain();
     await runEffect(Effect.scoped(applyServerPolicyChangeActivity({ organizationId, machineId, change: { acceptsServices: true } })));
     expect(updates).toEqual([[machineId, { accepts_services: true }]]);
-  });
-
-  it("Server Policy waits to turn services on for any Server while a cancelled Drain's Engine call is out", async () => {
-    await request();
-    await claim(requestId, "run-1");
-    await cancel("run-1");
-    const turnOn = () => runEffect(Effect.scoped(applyServerPolicyChangeActivity({ organizationId, machineId: otherMachineId, change: { acceptsServices: true } })));
-
-    await expect(turnOn()).rejects.toMatchObject({ cause: { _tag: "Conflict" } });
-    expect(updates).toEqual([]);
-
-    await harness.pool.query(`update server_drain_attempt set state = 'finished', report = $2, ended_at = now() where id = $1`,
-      [requestId, JSON.stringify(partialReport)]);
-    await turnOn();
-    expect(updates).toEqual([[otherMachineId, { accepts_services: true }]]);
   });
 });
