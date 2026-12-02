@@ -2450,9 +2450,8 @@ it.live(
   60_000,
 );
 
-// Catches a reset that deletes a Volume's only copy nobody confirmed, or a resent forget removing the Server twice.
 it.live(
-  "a reset that confirms none of the only copies a Server holds removes nothing, and a forget resent under the same key removes once",
+  "a reset needs all only copies confirmed, and a second forget either replays its key or reports the active run",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-remove-test" });
@@ -2474,6 +2473,17 @@ it.live(
         const started = yield* answered("POST", `servers/${fra1}/forget`, keyed, {});
         const removalId = started.json.id ?? assert.fail(started.text);
         assert.strictEqual((yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id, removalId);
+
+        const duplicate = yield* cli("POST", `servers/${fra1}/forget`, { ...alice, key: "forget-fra-1-again" }, {});
+        const [status, message] = refusedWith(duplicate);
+        assert.strictEqual(status, 409, duplicate.text);
+        assert.include(message, "already being forgotten");
+        assert.include(message, "ployz server ls");
+
+        const token = yield* fullToken(alice, { name: "ci", expires_in_days: 30 });
+        const bearer = token.json.token?.secret ?? assert.fail(token.text);
+        const denied = yield* cli("POST", `servers/${fra1}/forget`, { bearer }, {});
+        assert.strictEqual(denied.status, 403, denied.text);
         assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`machine-remove-${removalId}`]);
       }).pipe(Effect.provide(layer));
     }),
