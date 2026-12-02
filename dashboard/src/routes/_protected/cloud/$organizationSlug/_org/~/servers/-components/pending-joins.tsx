@@ -34,7 +34,7 @@ export function usePendingJoins(organizationSlug: string): readonly Pending[] {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (!gate.allowed) return;
-    const recheck = () => void queryClient.invalidateQueries({ queryKey: pendingJoinsKey(organizationSlug) });
+    const recheck = () => void queryClient.refetchQueries({ queryKey: pendingJoinsKey(organizationSlug), stale: true }, { cancelRefetch: false });
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [gate.allowed, organizationSlug, queryClient]);
