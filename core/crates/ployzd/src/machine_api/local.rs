@@ -32,7 +32,7 @@ use crate::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     progress::ProgressStream,
-    route_acks::{Ackers, routed},
+    route_acks::{Ackers, routed, routed_by_service},
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -995,22 +995,21 @@ impl MachineRpc for MachineService {
             Ok(replicated) => replicated,
             Err(error) => return respond(error),
         };
-        let mut rows = Vec::with_capacity(request.services.len());
-        for service in request.services {
-            match replicated.service_ingress_routes(&service).await {
-                Ok(read) => rows.push((service, read)),
-                Err(error) => return respond(cluster_store_error(error)),
-            }
-        }
+        let rows = match replicated.services_ingress_routes(&request.services).await {
+            Ok(rows) => rows,
+            Err(error) => return respond(cluster_store_error(error)),
+        };
         // As in `read_routes`, the rows come before the membership sample they are judged by.
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
             Err(error) => return local_error(error),
         };
-        let services = rows
+        let mut routed = routed_by_service(rows);
+        let services = request
+            .services
             .into_iter()
-            .map(|(service, rows)| {
-                let mut routed = routed(rows, &service);
+            .map(|service| {
+                let mut routed = routed.remove(&service).unwrap_or_default();
                 let routes = listed(&membership.ackers)
                     .map(|machine| (machine, routed.remove(&machine)))
                     .collect();

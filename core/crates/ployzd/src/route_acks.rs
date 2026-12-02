@@ -158,6 +158,21 @@ pub(crate) fn routed(
         .collect()
 }
 
+pub(crate) fn routed_by_service(
+    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
+) -> BTreeMap<QualifiedService, BTreeMap<MachineId, BTreeSet<ContainerId>>> {
+    let mut routed = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for ((machine, service), row) in rows {
+        if let IngressRouteRow::Acked(ack) = row {
+            routed
+                .entry(service)
+                .or_default()
+                .insert(machine, ack.containers);
+        }
+    }
+    routed
+}
+
 #[cfg(test)]
 #[path = "route_acks_tests.rs"]
 mod tests;
