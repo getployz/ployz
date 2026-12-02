@@ -999,16 +999,30 @@ fn refuse_volume_in_several_regions(spec: &RequestedServiceSpec) -> Result<(), P
     Ok(())
 }
 
+/// Why this Deploy prunes nothing it lacks: the Intent's own refusal, or a prune that
+/// finds a Service its admission didn't let it remove.
+fn prune_refusal(
+    intent: &DeployIntent,
+    services: &[ServiceObservation],
+    snapshot: &DeploySnapshot,
+) -> Option<PruneRefusal> {
+    intent
+        .prune_refusal(snapshot.is_observer_complete())
+        .or_else(|| {
+            intent
+                .options
+                .admitted_prune
+                .refusal(&obsolete_services(intent, services))
+        })
+}
+
 /// The Services this Deploy retires: what a full Deploy prunes, and the removals it
 /// names. Absence is evidence only in a complete snapshot, so a partial one prunes
 /// nothing. A named removal needs no such evidence: it goes ahead on the Servers the
 /// snapshot observed, and the next full Deploy prunes a copy on one it couldn't check.
 fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<QualifiedService> {
     let services = snapshot.services_in(&intent.namespace);
-    let mut retiring = if intent
-        .prune_refusal(snapshot.is_observer_complete())
-        .is_none()
-    {
+    let mut retiring = if prune_refusal(intent, &services, snapshot).is_none() {
         obsolete_services(intent, &services)
     } else {
         Vec::new()
@@ -1321,7 +1335,7 @@ fn assemble_plan(
     } = bound;
     let services = snapshot.services_in(&intent.namespace);
     let would_remove = obsolete_services(intent, &services);
-    let prune_refusal = intent.prune_refusal(snapshot.is_observer_complete());
+    let prune_refusal = prune_refusal(intent, &services, snapshot);
     let mut warnings = observation::warnings(
         &intent.namespace,
         &requested,

@@ -55,7 +55,10 @@ Ployz already knows is down doesn't stop the prune: the replicas on the other se
 as below.
 
 Before Ployz Cloud queues a whole-environment deploy that prunes, it asks your servers what runs
-there. A prune that removes a service is destructive, like `ployz service rm`:
+there, and the deploy removes only the services it saw then. If the deploy finds another one to
+remove when it runs, it removes none of them and says `Prune skipped: this deploy found services to
+remove that its review didn't cover`; deploy again to review them. A prune that removes a service
+is destructive, like `ployz service rm`:
 
 - Where destructive actions ask first, and for every deploy an agent makes, what you review before
   you say yes lists each service the prune removes, such as **Removes service extra2**.
