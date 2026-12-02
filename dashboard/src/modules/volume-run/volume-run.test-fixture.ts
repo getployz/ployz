@@ -5,6 +5,7 @@ import { requirements } from "#/modules/runtime/daemon-compat";
 import type { ConnectedRuntimeClient, OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import type { Member, VolumeRunView } from "#/modules/volume-run/volume-run";
+import { withRows } from "#/test/organization-runtime";
 
 const snapshot = { name: "w-1-4", guid: "11", created_unix_seconds: 1_790_000_000 };
 const older = { ...snapshot, name: "w-1-3", guid: "10" };
@@ -72,12 +73,12 @@ export const clusterShowing = (names: readonly string[] | null, others: readonly
     volumes: [],
     incomplete: [],
   };
-  return asTestDouble<OrganizationRuntimeService>()({
+  return asTestDouble<OrganizationRuntimeService>()(withRows({
     cancel: () => Effect.void,
     open: () => Effect.succeed(frame === null
       ? { status: "no_connection" as const }
       : { status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ runtimeRows: () => Effect.succeed(frame) }) }),
-  });
+  }));
 };
 
 /** Replaces what the Servers answer a Volume's runs and syncs. Whatever `answers` leaves out still asks the Cluster. */

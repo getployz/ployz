@@ -8,6 +8,7 @@ import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { asTestDouble } from "#/lib/test-double";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
+import { withRows } from "#/test/organization-runtime";
 
 function runWithSession(updates: unknown[][]): typeof runInngestEffect {
   const session = asTestDouble<PloyzSession>()({
@@ -20,11 +21,11 @@ function runWithSession(updates: unknown[][]): typeof runInngestEffect {
     <A, E>(effect: Effect.Effect<A, E, OrganizationRuntime>) =>
       Effect.runPromise(
         effect.pipe(
-          Effect.provideService(OrganizationRuntime, {
+          Effect.provideService(OrganizationRuntime, withRows({
             cancel: () => Effect.void, attach: () => Effect.void,
             open: () =>
               Effect.succeed({ status: "connected" as const, connected: session }),
-          }),
+          })),
         ),
       ),
   ) as typeof runInngestEffect;

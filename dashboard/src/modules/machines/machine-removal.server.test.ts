@@ -10,6 +10,7 @@ import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-e
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { asRemoveMachineOutcome, observeLeavingServerActivity } from "./machine-removal.server";
+import { withRows } from "#/test/organization-runtime";
 
 const identities = [
   {
@@ -104,9 +105,9 @@ describe("observeLeavingServerActivity", () => {
       ? Effect.fail(new PloyzProviderError({ operation: "observe copies", cause: new Error("transport error") }))
       : Effect.succeed(observed);
     return Effect.runPromiseExit(observeLeavingServerActivity({ organizationId: "org-1", machineId: leaving }, observeCopies).pipe(
-      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntime["Service"]>()({
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntime["Service"]>()(withRows({
         open: () => Effect.succeed({ status: "connected" as const, connected: session }),
-      })),
+      }))),
       Effect.provideService(Database, asTestDouble<Database["Service"]>()({})),
       Effect.provideService(SecretEncryption, asTestDouble<SecretEncryption["Service"]>()({})),
     ));

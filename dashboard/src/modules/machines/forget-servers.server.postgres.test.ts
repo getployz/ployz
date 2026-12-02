@@ -26,6 +26,7 @@ import { Database } from "#/server/database.server";
 import { makeInngestEffectRunner } from "#/modules/inngest/run.server";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
+import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f001";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000f003";
@@ -214,10 +215,10 @@ it.live("a join to a Cluster that doesn't answer fails at once, naming Forget Se
   yield* Effect.gen(function* () {
     yield* seeded();
     const failure = yield* enrollMachine({ token: TOKEN, identity: identity("3".repeat(32)) }).pipe(
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "unreachable" as const, error: null }),
-      }),
+      })),
       Effect.flip,
     );
     expect(failure).toMatchObject({ _tag: "Conflict", message: CLUSTER_UNREACHABLE, userFacing: true });
