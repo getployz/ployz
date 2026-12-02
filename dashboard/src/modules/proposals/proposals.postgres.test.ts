@@ -240,7 +240,6 @@ it.live("the entry trusting the passkey approves without asking every Server, an
   Effect.gen(function* () {
     const { call, staged, acts, ended, cluster, provided, owner } = yield* shop();
     const passkey = yield* provided(passkeyOf(owner.userId));
-    // 250 Servers, of which only the last trusts the passkey.
     type Answer = { id: string; server: string; keys: null; passkeys: { code: string; trusted: TrustedPasskey }[] | null };
     const servers = Array.from({ length: 250 }, (_, index): Answer => ({
       id: index.toString(16).padStart(32, "0"), server: `machine-${index}`, keys: null,
@@ -251,13 +250,15 @@ it.live("the entry trusting the passkey approves without asking every Server, an
       entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[] }),
       trusted: () => Effect.sync(() => { fannedOut += 1; return answering; }),
     });
+    const endEveryAct = Effect.gen(function* () {
+      for (const act of yield* acts) yield* ended(act.id, "done");
+    });
     const decide = (trusts: ReturnType<typeof trust>) => Effect.gen(function* () {
       const id = yield* staged;
       yield* call("proposal_present", { proposal: id });
       const signed = yield* provided(signedApproval(owner, id));
       const decided = yield* cluster(decideProposal(owner, id, signed)).pipe(Effect.provideService(PasskeyTrust, trusts));
-      // Its stop ends, so the next proposal's isn't held up behind it.
-      for (const act of yield* acts) yield* ended(act.id, "done");
+      yield* endEveryAct;
       return decided;
     });
     expect(yield* decide(trust([passkey.code]))).toMatchObject({ ok: true, proposal: { status: "approved" } });
@@ -266,7 +267,6 @@ it.live("the entry trusting the passkey approves without asking every Server, an
     expect(fannedOut).toBe(1);
     expect(yield* decide(trust(null))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(fannedOut).toBe(2);
-    // An entry that doesn't answer, or doesn't list it, never stands in for the Servers' answer.
     expect(yield* decide(trust(null, servers.slice(0, 249)))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY });
     expect(yield* decide(trust([], servers.map((server) => ({ ...server, passkeys: null }))))).toEqual({ ok: false, message: UNREACHED_PASSKEY });
     expect(fannedOut).toBe(4);

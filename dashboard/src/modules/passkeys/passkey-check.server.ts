@@ -9,7 +9,6 @@ import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 
-/** Which passkeys the Servers trust, read from the Servers themselves: the entry's own, and each Server's. */
 export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
   defaultValue: () => ({ entry: entryTrust, trusted: trustedPasskeys }),
 });
@@ -84,8 +83,8 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   // SAFETY: the passkey_algorithm check admits only these two names.
   if (!answers({ algorithm: row.algorithm, key: row.publicKey }, assertion, challenge, rp)) return mismatch;
   const trust = yield* PasskeyTrust;
-  // One Server that trusts it is enough, so the entry's own answer settles it; the rest are asked only when it doesn't.
-  if ((yield* trust.entry(organizationId))?.passkeys.includes(row.code) === true) return null;
+  const entry = yield* trust.entry(organizationId);
+  if (entry?.passkeys.includes(row.code) === true) return null;
   const servers = yield* trust.trusted(organizationId);
   if (servers === null) return UNREACHED_PASSKEY;
   if (servers.length === 0) return null;
