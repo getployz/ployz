@@ -190,7 +190,11 @@ pub const ADDING_CLI_APPROVAL_MILLIS: u64 = 2 * 60 * 1000;
 
 /// Read the join requests waiting for a Device's approval on this Machine.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PendingJoinsRequest {}
+pub struct PendingJoinsRequest {
+    /// Only this Machine's join, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::MachineId>,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct PendingJoins {

@@ -129,6 +129,7 @@ fn checked_registration(
     saved.request.capabilities = Vec::new();
     saved.request.first_key = None;
     saved.request.adding_cli_approves = false;
+    saved.request.join_approval = None;
     ployz_core::allocate_enrollment(&saved.request, snapshot, std::slice::from_ref(&saved))
         .map_err(|error| {
             let conflict = RpcError::conflict(error.to_string());
