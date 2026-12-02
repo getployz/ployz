@@ -23,11 +23,9 @@ flowchart LR
 ![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)
 
 Ployz gives each server one replica before any server gets a second, starting from a different
-server for each service, and a server with a [slow disk](#servers-with-a-slow-disk) comes last in
-that order. A replica that crashes gets
-no traffic until it recovers. A new replica gets none until it passes its
-[healthcheck](settings.md#healthcheck); once it has, it keeps getting traffic if the check fails
-later, and the dashboard warns.
+server for each service. A replica that crashes gets no traffic until it recovers. A new replica
+gets none until it passes its [healthcheck](settings.md#healthcheck); once it has, it keeps getting
+traffic if the check fails later, and the dashboard warns.
 
 ### Servers with a slow disk
 
@@ -38,19 +36,8 @@ has moved at all and the published one is ten minutes old, so **as of** is when 
 when it was last taken. A server shows `slow` there when its
 reading is above 10 ms and more than ten times the median of every server's reading.
 
-A deploy that starts or replaces replicas puts a slow server last in each service's order, so it
-gets a new replica only when the service has as many replicas as the servers it may run on, or no
-other server takes one. It keeps the replicas it already runs that the deploy doesn't change, and
-the ones a volume, host port or placement holds there. A replica it runs that the deploy replaces
-starts on another server when there's room. When a slow server misses a replica it would
-otherwise have got, the deploy says so in one line, as in
-`web-3 has a slow disk (120 ms per synced write, Cluster median 0.4 ms), so this deploy puts new
-copies of web on other Servers.`, and `--json` lists a `slow_disk` warning. A slow server is never
-refused: a service that can only run there, such as one pinned to it or holding a volume there,
-deploys there as before, and a deploy that would run out of room with slow servers last places
-its replicas as if no disk were slow. Global services are unaffected, and a deploy preview shows
-the same choice. A deploy goes by each server's latest published reading, which lags behind the
-disk, so a server that slows down during or just before a deploy may still get new replicas.
+A deploy places replicas on a slow server like any other, so a deploy that starts replicas there
+takes longer.
 
 To run a set number of replicas in each of your [regions](regions.md#run-a-service-in-more-than-one-region),
 click **Add region** under **Replicas**, or use the CLI: `ployz set web.replicas='{"fsn":2,"syd":1}'`.

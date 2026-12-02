@@ -24,11 +24,6 @@ pub(super) struct PlacementState {
     sockets: HostSockets,
     reservations: BTreeMap<ServiceName, ReplicatedReservation>,
     updaters: InPlaceUpdaters,
-    /// The Machines whose disks are slow next to the rest, as [`ployz_core::SlowDisks`]
-    /// reads them from the snapshot: last in each Service's spread.
-    slow_disks: BTreeSet<MachineId>,
-    /// Each slow-disk Machine that lost a copy of a Service to its rank, with those Services.
-    ranked_last: BTreeMap<MachineId, BTreeSet<ServiceName>>,
     hosts: BTreeMap<ServiceName, BTreeSet<MachineId>>,
     shared: BTreeMap<ServiceName, Vec<ployz_core::DeployWarning>>,
 }
@@ -107,11 +102,6 @@ impl PlacementReservations {
             sockets: HostSockets::from_snapshot(snapshot),
             reservations: self.reservations,
             updaters: self.updaters,
-            slow_disks: ployz_core::SlowDisks::of(&snapshot.machines)
-                .machines
-                .into_keys()
-                .collect(),
-            ranked_last: BTreeMap::new(),
             hosts: hosts(&snapshot.services_in(namespace)),
             shared: BTreeMap::new(),
         }
@@ -227,10 +217,6 @@ impl PlacementState {
     /// Cancel `service`'s shared reservation and restore the endpoints it committed. The old
     /// hooks it counted as free stay in use: a Service this Deploy does not attempt keeps them.
     pub(super) fn release(&mut self, service: &ServiceName) {
-        for services in self.ranked_last.values_mut() {
-            services.remove(service);
-        }
-        self.ranked_last.retain(|_, services| !services.is_empty());
         self.shared.remove(service);
         let Some(reservation) = self.reservations.remove(service) else {
             return;
@@ -273,12 +259,6 @@ impl PlacementState {
             machines.iter().map(|machine| &machine.machine),
             &self.hosts,
         )
-    }
-
-    /// Each slow-disk Machine that lost a copy to its rank, with the Services whose copies
-    /// went elsewhere.
-    pub(super) fn ranked_last(&self) -> &BTreeMap<MachineId, BTreeSet<ServiceName>> {
-        &self.ranked_last
     }
 
     pub(super) fn shared(&self) -> impl Iterator<Item = &ployz_core::DeployWarning> {
@@ -984,22 +964,6 @@ pub(super) struct ReplicatedReservation {
 }
 
 impl ReplicatedReservation {
-    /// Whether the reservation starts a new or replacement copy.
-    fn starts(&self) -> bool {
-        self.choices.iter().any(|choice| {
-            matches!(
-                choice.action,
-                ReplicaAction::Create | ReplicaAction::Replace { .. }
-            )
-        })
-    }
-
-    fn places_on(&self, machine_id: &MachineId) -> bool {
-        self.choices
-            .iter()
-            .any(|choice| choice.machine_id == *machine_id)
-    }
-
     fn trial_steps(&self) -> impl Iterator<Item = TrialStep> {
         self.choices
             .iter()
@@ -1054,68 +1018,32 @@ pub(super) fn plan_replicated(
     let reservation = match target.admission {
         CapacityAdmission::Reserved { reservation } => reservation,
         CapacityAdmission::Pending { error, landing } => {
-            let eligible = machines
-                .iter()
-                .map(|machine| machine.machine.id)
-                .collect::<Vec<_>>();
             let steer = Steer::of(
                 requested,
                 machines.iter().map(|machine| &machine.machine),
                 &placement.hosts,
             );
-            let slow = eligible
-                .iter()
-                .filter(|id| placement.slow_disks.contains(id))
-                .copied()
-                .collect::<BTreeSet<_>>();
-            let select =
-                |slow_disks: &BTreeSet<MachineId>, steer: &Steer, capacity: &mut CapacityBudget| {
-                    let mut sockets = placement.sockets.clone();
-                    select_replicated(
-                        target.spread,
-                        current,
-                        eligible.clone(),
-                        (&placement.occupancy, slow_disks, steer),
-                        (capacity, &mut sockets),
-                        error.clone(),
-                        (options, landing),
-                    )
-                };
-            let rank = |steer: &Steer, capacity: &mut CapacityBudget| {
-                if slow.is_empty() {
-                    return select(&slow, steer, capacity).map(|ranked| (ranked, Vec::new()));
-                }
-                // The seeded spread without the slow disks' rank tells which slow disk lost a
-                // copy to it.
-                let unranked = select(&BTreeSet::new(), steer, &mut capacity.clone());
-                let ranked = select(&slow, steer, capacity)?;
-                let lost = match &unranked {
-                    Ok(unranked) if ranked.starts() => slow
-                        .iter()
-                        .filter(|id| unranked.places_on(id) && !ranked.places_on(id))
-                        .copied()
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                Ok((ranked, lost))
+            let select = |steer: &Steer, capacity: &mut CapacityBudget| {
+                let mut sockets = placement.sockets.clone();
+                select_replicated(
+                    target.spread,
+                    current,
+                    machines.iter().map(|machine| machine.machine.id).collect(),
+                    (&placement.occupancy, steer),
+                    (capacity, &mut sockets),
+                    error.clone(),
+                    (options, landing),
+                )
             };
             let mut trial = placement.capacity.clone();
-            let (reservation, lost) = match rank(&steer, &mut trial) {
-                Ok(ranked) => {
+            match select(&steer, &mut trial) {
+                Ok(reservation) => {
                     placement.capacity = trial;
-                    ranked
+                    reservation
                 }
-                Err(_) if !steer.is_empty() => rank(&Steer::default(), &mut placement.capacity)?,
+                Err(_) if !steer.is_empty() => select(&Steer::default(), &mut placement.capacity)?,
                 Err(error) => return Err(error),
-            };
-            for machine_id in lost {
-                placement
-                    .ranked_last
-                    .entry(machine_id)
-                    .or_default()
-                    .insert(requested.name.clone());
             }
-            reservation
         }
     };
     let by_id = current
@@ -1361,14 +1289,14 @@ fn select_replicated(
     spread: &Spread<'_>,
     current: &[ServiceContainer],
     mut machines: Vec<MachineId>,
-    ranks: (&BTreeMap<MachineId, usize>, &BTreeSet<MachineId>, &Steer),
+    ranks: (&BTreeMap<MachineId, usize>, &Steer),
     budget: (&mut CapacityBudget, &mut HostSockets),
     capacity_error: PlanError,
     fate: (&PlanOptions, Landing),
 ) -> Result<ReplicatedReservation, PlanError> {
     let (capacity, sockets) = budget;
     let (options, landing) = fate;
-    let (occupancy, slow_disks, steer) = ranks;
+    let (occupancy, steer) = ranks;
     let requested = spread.requested;
     let keeps = |container: &ServiceContainer| {
         container_fate(container, requested, options, landing) != ContainerFate::Replace
@@ -1427,7 +1355,6 @@ fn select_replicated(
             std::cmp::Reverse(held),
             std::cmp::Reverse(steer.preferred.contains(id)),
             steer.avoided.contains(id),
-            slow_disks.contains(id),
             occupancy.get(id).copied().unwrap_or(0),
         )
     });
@@ -1902,7 +1829,7 @@ fn reserve_replicated_service_demand(
             &Spread::anywhere(requested, options),
             current,
             vec![machine_id],
-            (&BTreeMap::new(), &BTreeSet::new(), &Steer::default()),
+            (&BTreeMap::new(), &Steer::default()),
             (capacity, sockets),
             error,
             (options, landing),

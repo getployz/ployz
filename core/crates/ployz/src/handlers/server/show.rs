@@ -56,7 +56,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
-        let slow = ployz_core::SlowDisks::of(&machines);
+        let slow = ployz_core::slow_disks(&machines);
         let listed = machines
             .iter()
             .map(|observed| {
@@ -66,7 +66,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                 {
                     fields.insert(
                         "slow_disk".into(),
-                        json!(slow.machines.contains_key(&observed.machine.id)),
+                        json!(slow.contains(&observed.machine.id)),
                     );
                 }
                 value
@@ -263,13 +263,13 @@ fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Ut
 /// the rest, and how long ago the Server published it. A dash when it published none.
 fn disk_sync_as_of(
     observed: &MachineObservation,
-    slow: &ployz_core::SlowDisks,
+    slow: &std::collections::BTreeSet<ployz_core::MachineId>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Cell {
     let Some(reading) = observed.machine.runtime.disk_sync else {
         return Cell::from("-");
     };
-    let is_slow = slow.machines.contains_key(&observed.machine.id);
+    let is_slow = slow.contains(&observed.machine.id);
     let mut shown = ployz_core::sync_millis(reading.write_micros);
     if is_slow {
         shown.push_str(" slow");

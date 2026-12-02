@@ -519,15 +519,7 @@ async fn preview_gathered(
         }
         planned => planned?,
     };
-    if let Err(error) = require_route_batches(client, &snapshot.machines, &preview).await {
-        // A slow disk ranked last can move a copy onto a Server that can't batch route
-        // reads, where the plain spread wouldn't.
-        let Some(unranked) = planning::unranked(&snapshot) else {
-            return Err(error.into());
-        };
-        preview = plan_deploy(intent, &unranked)?;
-        require_route_batches(client, &snapshot.machines, &preview).await?;
-    }
+    require_route_batches(client, &snapshot.machines, &preview).await?;
     let warnings = hostname_warnings(&preview, &snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);
     Ok(preview)

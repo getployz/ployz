@@ -420,11 +420,6 @@ export function deploymentByline(deployment: DeploymentView, service: string | u
   ].filter(Boolean).join(" · ");
 }
 
-/** A synced write's time as the CLI prints it: tenths of a millisecond below 10 ms. */
-function syncMillis(micros: number) {
-  return micros < 10_000 ? `${(micros / 1000).toFixed(1)} ms` : `${Math.floor(micros / 1000)} ms`;
-}
-
 type ShownDeploymentWarning =
   | Exclude<DeploymentWarning, { warning: DeployWarning }>
   | { warning: Exclude<DeployWarning, { type: "unbudgeted_disk_usage" }> };
@@ -473,9 +468,6 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
       // A Server that didn't answer or is down is skipped, and the Service's copies start on the others.
       case "moved_off":
         return `${name ?? runtimeName(found.service)}: ${found.machine} was skipped, so its new copies started on ${found.started_on.join(", ")}. Any copy still on ${found.machine} keeps answering until a deploy reaches it`;
-      // The planner ranks a Server far slower than the Cluster's median last, and still uses it when nothing else fits.
-      case "slow_disk":
-        return `${name ?? found.machine} has a slow disk (${syncMillis(found.write_micros)} per synced write, Cluster median ${syncMillis(found.median_micros)}), so this deployment puts new copies of ${found.services.join(", ")} on other Servers`;
       case "copies_share":
         return `${name ?? found.service}${found.row ? ` → ${whereText(found.row)}` : ""}: ${found.copies} copies share ${found.machine}, ${found.why === "others_avoided" ? "it avoids the other matching Servers" : "no other matching Server can take one"}`;
       // Only a Deploy with no_prune keeps it, so this one did.

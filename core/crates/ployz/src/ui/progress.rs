@@ -893,7 +893,6 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
-            | DeployWarning::SlowDisk { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
             | DeployWarning::Unrecognized => None,
@@ -1439,7 +1438,6 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::CleanupUnconfirmed { .. }
                     | DeployWarning::MixedAfterReturn { .. }
                     | DeployWarning::MovedOff { .. }
-                    | DeployWarning::SlowDisk { .. }
                     | DeployWarning::CopiesShare { .. }
                     | DeployWarning::NotInStore { .. }
                     | DeployWarning::Unrecognized => None,

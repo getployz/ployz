@@ -396,34 +396,25 @@ pub fn sync_millis(micros: u32) -> String {
     }
 }
 
-/// The Machines whose disks are slow next to the others in `machines`, with each one's
-/// reading, and the median of every reading among them. Empty when none is slow or no
-/// Machine published a reading.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SlowDisks {
-    pub median_micros: u32,
-    pub machines: BTreeMap<MachineId, DiskSyncReading>,
-}
-
-impl SlowDisks {
-    #[must_use]
-    pub fn of<'a>(machines: impl IntoIterator<Item = &'a MachineObservation>) -> Self {
-        let readings = machines
-            .into_iter()
-            .filter_map(|observed| Some((observed.machine.id, observed.machine.runtime.disk_sync?)))
-            .collect::<Vec<_>>();
-        let Some(median) = median_micros(readings.iter().map(|(_, reading)| reading.write_micros))
-        else {
-            return Self::default();
-        };
-        Self {
-            median_micros: median,
-            machines: readings
-                .into_iter()
-                .filter(|(_, reading)| reading.slow_next_to(median))
-                .collect(),
-        }
-    }
+/// The Machines whose disks are slow next to the others in `machines`. Empty when none is
+/// slow or no Machine published a reading.
+#[must_use]
+pub fn slow_disks<'a>(
+    machines: impl IntoIterator<Item = &'a MachineObservation>,
+) -> BTreeSet<MachineId> {
+    let readings = machines
+        .into_iter()
+        .filter_map(|observed| Some((observed.machine.id, observed.machine.runtime.disk_sync?)))
+        .collect::<Vec<_>>();
+    let Some(median) = median_micros(readings.iter().map(|(_, reading)| reading.write_micros))
+    else {
+        return BTreeSet::new();
+    };
+    readings
+        .into_iter()
+        .filter(|(_, reading)| reading.slow_next_to(median))
+        .map(|(machine, _)| machine)
+        .collect()
 }
 
 /// One storage reading a Machine took of itself, and when.

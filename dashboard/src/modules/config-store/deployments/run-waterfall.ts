@@ -108,7 +108,6 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
         return onServer(warning.machine_id, text(serverNames.get(warning.machine_id)));
       case "storage_observation_unknown":
         return onServer(warning.machine_name ?? warning.machine_id, text());
-      case "slow_disk":
       case "copies_share":
         return onServer(warning.machine, text());
       case "image_port_mismatch":
