@@ -1058,9 +1058,6 @@ async fn listed<C: MachineOperations>(
     Relocated::Listed(new.container_id)
 }
 
-/// Retire `old` behind `new`, which every proxy lists. The owner of `old` refuses its Out
-/// (LastIn) on its own view, which may trail the entry's, so the Out waits, within one
-/// ack wait, for the owner to read `new` listed and asks again while it still refuses.
 pub(crate) async fn retire_old<C: MachineOperations>(
     client: &C,
     old: &Copy,
@@ -1069,45 +1066,28 @@ pub(crate) async fn retire_old<C: MachineOperations>(
     cancellation: &CancellationToken,
 ) -> Result<OldCopyEnd, LastIn> {
     let retired = if old.rotation == CopyRotation::In {
-        let deadline = tokio::time::Instant::now() + cleanup::ACK_WAIT;
-        let waited = cleanup::wait_listed_until(
+        match cleanup::retire_listed(
             client,
-            Some(&old.machine_id),
-            &old.service,
+            old,
             &BTreeSet::from([*new]),
-            &BTreeSet::new(),
+            AnonymousVolumes::keep(),
             cancellation,
-            |_| {},
-            deadline,
         )
-        .await;
-        let unconfirmed = match waited.map(cleanup::Waited::failure) {
-            Ok(Ok(())) => None,
-            Ok(Err(failure)) => Some(Unconfirmed::of(failure, name)),
-            Err(error) => Some(Unconfirmed::Failed {
-                detail: error_chain::row(&error),
-            }),
-        };
-        if let Some(unconfirmed) = unconfirmed {
-            return Ok(OldCopyEnd::In { unconfirmed });
-        }
-        match cleanup::send_out_listed(client, old, cancellation, deadline).await {
-            Ok(None) => {
-                let out = Copy {
-                    rotation: CopyRotation::Out,
-                    ..old.clone()
-                };
-                cleanup::retire(
-                    client,
-                    &out,
-                    EmptyPolicy::RequireOtherIn,
-                    AnonymousVolumes::keep(),
-                    cancellation,
-                )
-                .await
+        .await
+        {
+            Ok(retired) => retired,
+            Err(cleanup::NotListed::Failure(failure)) => {
+                return Ok(OldCopyEnd::In {
+                    unconfirmed: Unconfirmed::of(failure, name),
+                });
             }
-            Ok(Some(refusal)) => Ok(cleanup::Rotated::Refused(refusal)),
-            Err(error) => Err(error),
+            Err(cleanup::NotListed::Error(error)) => {
+                return Ok(OldCopyEnd::In {
+                    unconfirmed: Unconfirmed::Failed {
+                        detail: error_chain::row(&error),
+                    },
+                });
+            }
         }
     } else {
         cleanup::retire(
