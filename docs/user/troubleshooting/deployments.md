@@ -17,9 +17,7 @@ up only the Services that run it. A Service whose image is downloading reads `pu
 A Service whose pull policy is Never has nothing to pull and reads `waiting` until it starts.
 When a Server is
 the one holding a row up, the row names it and what it's doing, as in
-`booting 0/3 · waiting on web-2 · creating`. It adds `(slow disk)`, as in
-`waiting on web-2 (slow disk) · creating`, when that Server's liveness check found a write to
-its disk slow. That doesn't mean the disk caused the delay. `--json` carries the same as the
+`booting 0/3 · waiting on web-2 · creating`. `--json` carries the same as the
 row's `wait`. See [A slow Server](#a-slow-server). A booting Service counts each Server whose new
 Containers are ready, so it can read `booting 1/3` while the others boot. Once every
 Server is ready it reads `switching N/N` until they switch together, then
@@ -143,7 +141,7 @@ web traffic setup was interrupted.
 
 A slow Server just takes longer. The deploy waits for its slowest Server as long as that
 Server keeps making progress, and the row says what it's waiting on, as in
-`waiting on web-2 (slow disk) · creating`.
+`waiting on web-2 · creating`.
 
 A Server that stops making progress fails the deploy with
 `Server web-2 stopped making progress while creating`. Check that Server as in

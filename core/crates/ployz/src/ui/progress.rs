@@ -753,11 +753,7 @@ fn word(row: &Row, frame: &Frame) -> String {
             format!("{phase} · queued on {server}")
         }
         Some((server, wait)) => {
-            let disk = if wait.slow_disk { " (slow disk)" } else { "" };
-            format!(
-                "{phase} · waiting on {server}{disk} · {}",
-                wait.step.doing()
-            )
+            format!("{phase} · waiting on {server} · {}", wait.step.doing())
         }
         None => phase,
     }

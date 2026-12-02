@@ -56,7 +56,7 @@ const serverStepLabels = {
 } satisfies Record<ServerStep, string>;
 
 const waitLabel = (wait: ServerWait) =>
-  wait.step === "queued" ? "Queued" : `Waiting${wait.slow_disk ? " (slow disk)" : ""} · ${serverStepLabels[wait.step]}`;
+  wait.step === "queued" ? "Queued" : `Waiting · ${serverStepLabels[wait.step]}`;
 
 export const failedAtLabels = {
   build: "build", pull: "pull", create: "create", start: "start", health: "health check", hook: "hook", stop: "stop", remove: "remove",
