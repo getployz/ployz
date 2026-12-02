@@ -44,7 +44,7 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
         Box::pin(async move {
             if !follow {
                 return out
-                    .breach("one object without --follow")
+                    .one_object()
                     .show(&rows_json(&client.runtime_rows().await?));
             }
             let mut stream = client.runtime_changes().await?;

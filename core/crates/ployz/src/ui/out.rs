@@ -207,12 +207,12 @@ impl Lines {
         Ok(())
     }
 
-    pub(crate) const fn end(self) -> Done {
-        Done(())
+    pub(crate) const fn one_object(self) -> Answer {
+        Answer(())
     }
 
-    pub(crate) const fn breach(self, _why: &'static str) -> Answer {
-        Answer(())
+    pub(crate) const fn end(self) -> Done {
+        Done(())
     }
 }
 
@@ -238,9 +238,5 @@ impl Raw {
 
     pub(crate) const fn end(self) -> Done {
         Done(())
-    }
-
-    pub(crate) const fn breach(self, _why: &'static str) -> Answer {
-        Answer(())
     }
 }

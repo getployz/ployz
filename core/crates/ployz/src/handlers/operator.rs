@@ -376,13 +376,12 @@ pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, E
                     } = &error
                     {
                         let gaps = crate::ui::Gaps::of(gaps).named(names.iter());
-                        return out
-                            .breach("exec answers an object when no Server it reached runs the Service")
-                            .fanout("container", &None::<()>, &gaps, || {
-                                crate::ui::note(format_args!(
-                                    "No running container of {service:?} on the Servers that answered."
-                                ));
-                            });
+                        crate::ui::note(format_args!(
+                            "No running container of {service:?} on the Servers that answered."
+                        ));
+                        crate::ui::printed();
+                        gaps.warn();
+                        return gaps.outcome().map(|()| out.end());
                     }
                     return Err(error.into());
                 }
@@ -561,12 +560,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         .map(|store| super::deploy::deployment_id(leaf, store, "deployment"))
         .transpose()?;
     if let Some(id) = deployment.as_ref().filter(|_| leaf.get_flag("build")) {
-        return build_logs(
-            root,
-            id,
-            &named,
-            out.breach("logs --build answers one object holding every build's whole log"),
-        );
+        return build_logs(root, id, &named, out.one_object());
     }
     // A Deployment names its Environment, whatever the scope says.
     let namespace = match (&deployment, &store) {
@@ -683,11 +677,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         credential => credential?,
     };
     if let Some(credential) = credential {
-        return super::cloud_read::logs(
-            &credential,
-            fallback,
-            out.breach("logs through Cloud answers one object holding each Server's excerpt"),
-        );
+        return super::cloud_read::logs(&credential, fallback, out.one_object());
     }
     if removed.is_empty() {
         return Ok(out.end());
