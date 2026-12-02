@@ -6,7 +6,7 @@ import { Option, Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
-import { replicaChange } from "./replica-rows";
+import { replicaChange, whereText } from "./replica-rows";
 import { branchText, sourceChange } from "./store-branches";
 import { volumeStorageText } from "./store-volumes";
 import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
@@ -476,6 +476,8 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
       // The planner ranks a Server far slower than the Cluster's median last, and still uses it when nothing else fits.
       case "slow_disk":
         return `${name ?? found.machine} has a slow disk (${syncMillis(found.write_micros)} per synced write, Cluster median ${syncMillis(found.median_micros)}), so this deployment puts new copies of ${found.services.join(", ")} on other Servers`;
+      case "copies_share":
+        return `${name ?? found.service}${found.row ? ` → ${whereText(found.row)}` : ""}: ${found.copies} copies share ${found.machine}, ${found.why === "others_avoided" ? "it avoids the other matching Servers" : "no other matching Server can take one"}`;
       // Only a Deploy with no_prune keeps it, so this one did.
       case "not_in_store":
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;

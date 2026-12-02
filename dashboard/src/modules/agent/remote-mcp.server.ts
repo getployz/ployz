@@ -1,15 +1,15 @@
 import "@tanstack/react-start/server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createResourceServerChallenge } from "@better-auth/oauth-provider";
-import { type CallToolResult, createMcpHandler, fromJsonSchema, type JsonSchemaValidator, type jsonSchemaValidator, McpServer } from "@modelcontextprotocol/server";
+import { type CallToolResult, createMcpHandler, createRequestStateCodec, fromJsonSchema, inputRequired, inputResponse, type JsonSchemaValidator, type jsonSchemaValidator, McpServer, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { APIError } from "better-auth/api";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Redacted, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { AGENT_TOOLS, type AgentResult, runAgentCall } from "#/modules/agent/agent-runner.server";
 import type { AgentCaller } from "#/modules/identity/actor";
 import { CATALOG } from "#/modules/agent/agent-tools";
-import { asRecord, asString, projectJsonValue } from "#/lib/json";
-import type { JsonObject } from "#/db/tables";
+import { asRecord, asString, canonicalJson, projectJsonValue } from "#/lib/json";
+import type { JsonObject, JsonValue } from "#/db/tables";
 import { type CallOrigin, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
 import { grantClaimsOf, oauthCaller } from "#/modules/identity/caller.server";
 import { claimUrlFor } from "#/modules/sandbox/claim-required.server";
@@ -17,7 +17,9 @@ import { ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token
 import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
 import { MCP_SCOPES, mcpEndpoints } from "#/modules/agent/mcp-auth.server";
 import { Auth } from "#/modules/identity/auth.server";
+import { askedProposal } from "#/modules/proposals/proposals.server";
 import { AppConfig } from "#/server/config.server";
+import { keyFor } from "#/server/signed-token.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -109,7 +111,7 @@ const resultOf = (tool: string, result: AgentResult, key: string, link: () => st
       structuredContent: { ok: false, claim_required: claim, request_key: key },
     };
   }
-  const answer = tool === "proposal_present" ? withCard(outcome, link()) : outcome;
+  const answer = tool === "proposal_present" && result.held?.status === "presented" ? withCard(outcome, link()) : outcome;
   return text(asRecord({ ...answer, request_key: key }) ?? { ok: outcome.ok, request_key: key }, !outcome.ok);
 };
 
@@ -122,6 +124,33 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
 };
 
 const SERVER_VERSION = "1.0.0";
+
+const APPROVAL_PAGE = "approve";
+const REQUEST_STATE_PURPOSE = "mcp-request-state";
+const REQUEST_STATE_TTL_SECONDS = 600;
+
+const Waiting = Schema.Struct({ proposal_id: Schema.String, tool: Schema.String, input_digest: Schema.String, request_key: Schema.String });
+type Waiting = typeof Waiting.Type;
+const isWaiting = Schema.is(Waiting);
+
+const inputDigest = (input: JsonValue) => createHash("sha256").update(canonicalJson(input)).digest("base64url");
+
+const approvalMessage = (asked: { readonly title: string; readonly place: string | null }) =>
+  `Approve "${asked.title}"${asked.place === null ? "" : ` in ${asked.place}`}. Nothing runs until you do.`;
+
+const requestStateCodec = (secret: Redacted.Redacted<string>, caller: AgentCaller): RequestStateCodec<Waiting> =>
+  createRequestStateCodec<Waiting>({
+    key: keyFor(REQUEST_STATE_PURPOSE, Redacted.value(secret)),
+    ttlSeconds: REQUEST_STATE_TTL_SECONDS,
+    bind: () => `${caller.organization.id}\0${caller.credential.kind}\0${caller.credential.id}`,
+  });
+
+const echoed = async (codec: RequestStateCodec<Waiting>, ctx: ServerContext, tool: string, digest: string) => {
+  const state = asString(ctx.mcpReq.requestState<JsonValue>());
+  if (state === null) return null;
+  const waiting = await codec.verify(state, ctx).catch(() => null);
+  return isWaiting(waiting) && waiting.tool === tool && waiting.input_digest === digest ? waiting : null;
+};
 
 const FEEDBACK_TOOL = "send_feedback";
 const FEEDBACK_SCHEMA: JsonObject = {
@@ -175,8 +204,7 @@ const originOf = (caller: AgentCaller, request: Request, hello: Hello): CallOrig
   protocolVersion: hello.protocolVersion,
 });
 
-/** One MCP server for one request, acting as `caller`; every request key it uses lands in `keys`. */
-const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>) => {
+const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, run: Run, appUrl: URL, keys: Array<string>, asking: { readonly modern: boolean; readonly codec: RequestStateCodec<Waiting> }) => {
   const server = new McpServer({
     name: "ployz",
     title: CATALOG.title,
@@ -194,7 +222,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       inputSchema: fromJsonSchema<JsonObject>(tool.inputSchema, toolValidates),
       outputSchema: fromJsonSchema<JsonObject>(RESULT, toolValidates),
       annotations: { readOnlyHint: tool.readOnly, destructiveHint: tool.destructive, idempotentHint: tool.idempotent, openWorldHint: tool.openWorld },
-    }, async (args) => {
+    }, async (args, ctx) => {
       const fields = asRecord(args) ?? {};
       // A call this surface refuses before it can run goes through `runAgentCall` too, which records it as the failed call it is.
       const reject = async (refusal: JsonObject & { readonly message: string }) => {
@@ -204,7 +232,13 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       const sentKey = asString(fields["request_key"]);
       const given = sentKey === null ? headerKey : requestKeyOf(sentKey);
       if (!given.ok) return reject(given.refusal);
-      const key = given.key ?? randomUUID();
+      const elicits = asking.modern && server.server.getClientCapabilities()?.elicitation?.url !== undefined;
+      const digest = inputDigest(projectJsonValue(fields) ?? null);
+      const echo = elicits ? await echoed(asking.codec, ctx, tool.name, digest) : null;
+      const waiting = echo !== null && (given.key === null || given.key === echo.request_key) ? echo : null;
+      const answered = inputResponse(ctx.mcpReq.inputResponses, APPROVAL_PAGE);
+      const declined = waiting !== null && answered.kind === "elicit" && answered.action !== "accept";
+      const key = waiting?.request_key ?? given.key ?? randomUUID();
       keys.push(key);
       const sent = tool.keyed ? { ...fields, request_key: key } : fields;
       const result = await run(runAgentCall(caller, {
@@ -213,7 +247,15 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
         key,
         page: { at: "organization" },
         origin,
+        ...(waiting !== null && { waitsOn: waiting.proposal_id }),
       }));
+      const asked = elicits && !declined && result.held?.status === "presented" ? await run(askedProposal(caller, result.held.proposal_id)) : undefined;
+      if (asked !== undefined && result.held !== undefined) {
+        return inputRequired({
+          inputRequests: { [APPROVAL_PAGE]: inputRequired.elicitUrl({ url: result.held.url, message: approvalMessage(asked) }) },
+          requestState: await asking.codec.mint({ proposal_id: result.held.proposal_id, tool: tool.name, input_digest: digest, request_key: key }, ctx),
+        });
+      }
       const refused = "refusal" in result.outcome ? result.outcome.refusal : null;
       const claim = refused?.code === "claim_required" ? { message: refused.message, url: await run(claimUrlFor(caller.organization.id)) } : null;
       return resultOf(tool.name, result, key, link, claim);
@@ -247,17 +289,12 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
 /** Every tool `/mcp` lists. */
 const LISTED_TOOLS = [...AGENT_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
 
-/**
- * `/mcp`, the remote agent endpoint on a hosted Cloud: a stateless streamable HTTP MCP server behind the OAuth grant a
- * member made on /connect. Each request verifies its token, acts as the grant's member in the grant's Organization,
- * and answers from a fresh server, so any instance serves any request.
- */
 export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: Request) {
   const auth = yield* Auth;
   if (auth.mcp === null) return notFound();
   if (request.method === "OPTIONS") return preflight();
   if (request.method !== "POST") return withHeaders(new Response(null, { status: 405 }), { ...CORS, Allow: "POST, OPTIONS" });
-  const { app } = yield* AppConfig;
+  const { app, encryptionSecret } = yield* AppConfig;
   const { resource } = mcpEndpoints(app.url);
   if (request.headers.get("authorization")?.startsWith(`Bearer ${ORGANIZATION_TOKEN_PREFIX}`) === true) {
     return withHeaders(challenge(resource, "/mcp takes a Connect sign-in, not a Ployz token. For a token, run ployz mcp with PLOYZ_KEY."), CORS);
@@ -272,7 +309,8 @@ export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: R
     if (caller === null) return challenge(resource, "This connection is no longer authorized. Connect Ployz again.");
     const hello = await helloOf(verified);
     const origin = originOf(caller, verified, hello);
-    const handler = createMcpHandler(() => serverFor(caller, verified, origin, run, app.url, keys), { legacy: "stateless", responseMode: "json" });
+    const codec = requestStateCodec(encryptionSecret, caller);
+    const handler = createMcpHandler(({ era }) => serverFor(caller, verified, origin, run, app.url, keys, { modern: era === "modern", codec }), { legacy: "stateless", responseMode: "json" });
     const startedAt = new Date();
     try {
       const answer = await handler.fetch(verified);
@@ -302,9 +340,10 @@ export const serveMcpMetadata = Effect.fn("RemoteMcp.metadata")(function* (reque
   if (auth.mcp === null) return notFound();
   if (request.method === "OPTIONS") return preflight();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { ...CORS, Allow: "GET, HEAD, OPTIONS" } });
-  const url = new URL(request.url);
-  if (url.pathname === AUTHORIZATION_SERVER) url.pathname = `${AUTHORIZATION_SERVER}/api/auth`;
-  return withHeaders(yield* auth.handler(new Request(url, request)), CORS);
+  const { app } = yield* AppConfig;
+  const { pathname } = new URL(request.url);
+  const url = new URL(pathname === AUTHORIZATION_SERVER ? `${AUTHORIZATION_SERVER}/api/auth` : pathname, app.url);
+  return withHeaders(yield* auth.handler(new Request(url, { method: request.method })), CORS);
 });
 
 /** ployz.dev's public key in the MCP Registry, proving Ployz owns the `dev.ployz/*` names it lists `/mcp` under. */
@@ -312,7 +351,7 @@ const REGISTRY_PROOF = "v=MCPv1; k=ed25519; p=Nrlq1rzb7NtaJi4Kc+sxSE4ual9vUlqy79
 
 export const serveRegistryProof = Effect.fn("RemoteMcp.registryProof")(function* (request: Request) {
   const auth = yield* Auth;
-  if (auth.mcp === null) return notFound();
+  if (auth.mcp === null || (yield* AppConfig).polar.mode === "self_hosted") return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   return new Response(REGISTRY_PROOF, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 });
@@ -350,7 +389,6 @@ const withApplicationType = async (request: Request) => {
   });
 };
 
-/** `/api/auth/*`; on a hosted Cloud, the token, registration and key endpoints also answer browser-based agents. */
 export const serveAuth = Effect.fn("RemoteMcp.auth")(function* (request: Request) {
   const auth = yield* Auth;
   const pathname = new URL(request.url).pathname;

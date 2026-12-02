@@ -1,9 +1,5 @@
 import { createStartHandler, defaultStreamHandler } from "@tanstack/react-start/server";
 import { expect, it } from "vitest";
-import { runAsSelfHostedCloud } from "#/test/config-environment";
-
-// Self-hosted keeps the remote-agent OAuth setup, which the test database lacks, out of the request.
-runAsSelfHostedCloud();
 
 // Rendered HTML pages are out of reach here: SSR needs the client manifest, which only a vite build or dev server has.
 const app = createStartHandler(defaultStreamHandler);

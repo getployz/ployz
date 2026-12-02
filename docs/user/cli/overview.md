@@ -206,7 +206,9 @@ invite. Staging a removal, such as `service_remove`, deletes nothing until the n
 isn't marked. When one of them would remove something (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)), the
 agent never gets to say yes. A deploy comes back with a link where you review and approve it, and
-a stop or restart with a link you approve or deny. Anything else is refused with where a person
+a stop or restart with a link you approve or deny. An agent app that can open links for you, such
+as a recent Claude Code, asks you to open that page itself; otherwise the agent passes you the
+link. Agreeing to open it approves nothing: you still approve or deny on the page. Anything else is refused with where a person
 does it, such as ``This drain of fra-1 needs a person. Do it in Ployz Cloud (or run
 `ployz server drain fra-1`).`` No tool takes an approval.
 

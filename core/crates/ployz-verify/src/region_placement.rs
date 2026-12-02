@@ -535,6 +535,7 @@ impl RegionPlacement {
             placement,
             regions,
             rows,
+            preferences: None,
             ports: Vec::new(),
             mount_graph: ployz_core::ServiceMountGraph::default(),
             pre_deploy: None,

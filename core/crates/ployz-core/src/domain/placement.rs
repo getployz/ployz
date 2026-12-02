@@ -461,3 +461,161 @@ impl std::fmt::Display for ReplicaRowSpec {
         Ok(())
     }
 }
+
+/// The Servers a Placement Preference names: each listed Server, each Server a listed
+/// Service of the same Environment runs a copy on, and each Server carrying a listed
+/// label. Never empty; label values lowercase, compared without case.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacementMatch {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub servers: std::collections::BTreeSet<crate::MachineName>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub services: std::collections::BTreeSet<crate::ServiceName>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::BTreeMap<String, String>>")]
+    pub labels: std::collections::BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlacementMatchFields {
+    #[serde(default)]
+    servers: std::collections::BTreeSet<crate::MachineName>,
+    #[serde(default)]
+    services: std::collections::BTreeSet<crate::ServiceName>,
+    #[serde(default)]
+    labels: std::collections::BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>,
+}
+
+impl PlacementMatch {
+    fn parse(at: &str, value: serde_json::Value) -> Result<Self, String> {
+        let PlacementMatchFields {
+            servers,
+            services,
+            labels,
+        } = serde_json::from_value(value).map_err(|error| format!("{at}: {error}"))?;
+        if servers.is_empty() && services.is_empty() && labels.is_empty() {
+            return Err(format!(
+                "{at}: name at least one of `servers`, `services` or `labels`"
+            ));
+        }
+        if let Some(key) = [Region::LABEL, Pool::LABEL]
+            .into_iter()
+            .find(|key| labels.contains_key(*key))
+        {
+            return Err(format!(
+                "{at}.labels: `{key}` belongs to a replicas row; set it there, such as replicas=[{{\"{key}\": \"...\", \"count\": 2}}]"
+            ));
+        }
+        let labels = labels
+            .into_iter()
+            .map(|(key, value)| {
+                let lower = crate::MachineLabelValue::parse(value.as_str().to_ascii_lowercase())
+                    .expect("a label value stays one in lowercase");
+                (key, lower)
+            })
+            .collect();
+        Ok(Self {
+            servers,
+            services,
+            labels,
+        })
+    }
+
+    /// Whether `machine` is one of the Servers this names, `runs` saying whether a Service
+    /// has a copy on it.
+    pub fn names(
+        &self,
+        machine: &crate::Machine,
+        runs: impl Fn(&crate::ServiceName) -> bool,
+    ) -> bool {
+        self.servers.contains(&machine.name)
+            || self.services.iter().any(runs)
+            || self.labels.iter().any(|(key, value)| {
+                machine
+                    .labels
+                    .get(key)
+                    .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(value.as_str()))
+            })
+    }
+}
+
+impl std::fmt::Display for PlacementMatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = self
+            .servers
+            .iter()
+            .map(ToString::to_string)
+            .chain(self.services.iter().map(ToString::to_string))
+            .chain(
+                self.labels
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}")),
+            )
+            .collect::<Vec<_>>();
+        f.write_str(&names.join(", "))
+    }
+}
+
+/// A Service's soft say in where its new replicas go, within the Servers its replicas
+/// already may run on: Servers it prefers come first, and Servers it avoids take a new
+/// replica only when no other can. Never empty.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacementPreferences {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prefer: Option<PlacementMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub avoid: Option<PlacementMatch>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlacementPreferencesFields {
+    prefer: Option<serde_json::Value>,
+    avoid: Option<serde_json::Value>,
+}
+
+impl PlacementPreferences {
+    /// # Errors
+    /// Names the field: `placement.prefer.labels`, an unknown field and the ones there
+    /// are, an empty match, or `region` or `pool` as a label key.
+    pub fn parse(value: serde_json::Value) -> Result<Self, String> {
+        let PlacementPreferencesFields { prefer, avoid } =
+            serde_json::from_value(value).map_err(|error| format!("placement: {error}"))?;
+        if prefer.is_none() && avoid.is_none() {
+            return Err(
+                "placement: name `prefer` or `avoid`, or unset placement to drop both".to_owned(),
+            );
+        }
+        Ok(Self {
+            prefer: prefer
+                .map(|value| PlacementMatch::parse("placement.prefer", value))
+                .transpose()?,
+            avoid: avoid
+                .map(|value| PlacementMatch::parse("placement.avoid", value))
+                .transpose()?,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for PlacementPreferences {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(serde_json::Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl std::fmt::Display for PlacementPreferences {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let clauses = [("prefers", &self.prefer), ("avoids", &self.avoid)]
+            .into_iter()
+            .filter_map(|(verb, names)| Some(format!("{verb} {}", names.as_ref()?)))
+            .collect::<Vec<_>>();
+        f.write_str(&clauses.join(" · "))
+    }
+}
