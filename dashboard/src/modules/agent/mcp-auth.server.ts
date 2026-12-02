@@ -1,15 +1,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { cimd } from "@better-auth/cimd";
+import { createCimdClientDiscovery } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { defineRequestState } from "@better-auth/core/context";
 import { mcp } from "@better-auth/mcp";
-import type { OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
+import { type ClientDiscovery, extendOAuthProvider, getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
-import { Option, Schema } from "effect";
+import { Context, Option, Schema } from "effect";
 
 export const MCP_SCOPES = ["ployz", "offline_access"] as const;
+
+export const ClientMetadataFetch = Context.Reference<{ readonly fetch: typeof fetchClientMetadataResource }>("ployz/ClientMetadataFetch", {
+  defaultValue: () => ({ fetch: fetchClientMetadataResource }),
+});
 const CONNECT_PAGE = "/connect";
 
 export const mcpEndpoints = (appUrl: URL) => ({
@@ -17,6 +22,10 @@ export const mcpEndpoints = (appUrl: URL) => ({
   resource: new URL("/mcp", appUrl).href,
   jwks: new URL("/api/auth/jwks", appUrl).href,
 });
+
+/** better-auth's MCP plugin refuses a resource on plain HTTP unless its host is loopback, so such a Cloud serves no `/mcp`. */
+export const mcpServable = (appUrl: URL) =>
+  appUrl.protocol === "https:" || (appUrl.protocol === "http:" && (["localhost", "[::1]"].includes(appUrl.hostname) || /^127(\.\d+){3}$/.test(appUrl.hostname)));
 
 export type ConsentChoice = { readonly userId: string; readonly sessionId: string; readonly organizationId: string };
 const consentChoice = new AsyncLocalStorage<ConsentChoice>();
@@ -101,7 +110,7 @@ const presented = async (adapter: Adapter, request: typeof TokenRequest.Type): P
 };
 
 const OFFLINE_ACCESS = "offline_access";
-const ScopedAuthorize = Schema.Struct({ client_id: Schema.String, scope: Schema.String });
+const ScopedAuthorize = Schema.Struct({ response_type: Schema.Literal("code"), client_id: Schema.String, scope: Schema.String });
 const ClientScopes = Schema.Struct({ scopes: Schema.NullOr(Schema.Array(Schema.String)) });
 
 /**
@@ -125,7 +134,9 @@ const askForRefresh: BetterAuthPlugin = {
           if (Option.isNone(asked)) return;
           const scopes = asked.value.scope.split(" ").filter((scope) => scope !== "");
           if (scopes.includes(OFFLINE_ACCESS)) return;
-          const row = await ctx.context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: asked.value.client_id }] });
+          const provider = ctx.context.getPlugin("oauth-provider");
+          if (provider === null) return;
+          const row = await getOAuthProviderApi(ctx, provider.options).getClient(asked.value.client_id);
           const client = Schema.decodeUnknownOption(ClientScopes)(row);
           if (!Option.exists(client, ({ scopes: allowed }) => (allowed ?? MCP_SCOPES).includes(OFFLINE_ACCESS))) return;
           return { context: { [source]: { ...params, scope: [...scopes, OFFLINE_ACCESS].join(" ") } } };
@@ -183,10 +194,59 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
   },
 });
 
+/**
+ * better-auth fetches a client's `backchannel_logout_uri` and `jwks_uri` with plain `fetch`, after a hostname check that
+ * resolves no DNS, so a client registered with either could reach a private service from Cloud. No MCP client needs them.
+ */
+const SERVER_FETCHED = ["backchannel_logout_uri", "jwks_uri"] as const;
+const ServerFetched = Schema.Struct({ backchannel_logout_uri: Schema.optional(Schema.Unknown), jwks_uri: Schema.optional(Schema.Unknown) });
+const ClientUpdate = Schema.Struct({ update: ServerFetched });
+const CLIENT_WRITES = new Set(["/oauth2/register", "/oauth2/create-client", "/oauth2/update-client"]);
+const refuseServerFetchedUrls: BetterAuthPlugin = {
+  id: "ployz-refuse-server-fetched-urls",
+  hooks: {
+    before: [
+      {
+        matcher: (ctx) => CLIENT_WRITES.has(ctx.path ?? ""),
+        handler: createAuthMiddleware(async (ctx) => {
+          const metadata = ctx.path === "/oauth2/update-client"
+            ? Option.map(Schema.decodeUnknownOption(ClientUpdate)(ctx.body), (body) => body.update)
+            : Schema.decodeUnknownOption(ServerFetched)(ctx.body);
+          const field = SERVER_FETCHED.find((name) => Option.exists(metadata, (fields) => fields[name] !== undefined));
+          if (field === undefined) return;
+          throw new APIError("BAD_REQUEST", { error: "invalid_client_metadata", error_description: `${field} isn't supported` });
+        }),
+      },
+    ],
+  },
+};
+
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
-export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
+type Resolved = ReturnType<ClientDiscovery["resolve"]>;
+const resolvedThisRequest = defineRequestState(() => new Map<string, Resolved>());
+
+const metadataDocuments = (fetch: typeof fetchClientMetadataResource): BetterAuthPlugin => {
+  const discovery = createCimdClientDiscovery({ fetchClientMetadataResource: fetch, metadataProfile: "mcp-2026-07-28" });
+  const clientDiscovery: ClientDiscovery = {
+    ...discovery,
+    resolve: async (ctx, clientId, existing) => {
+      const resolved = await resolvedThisRequest.get();
+      const first = resolved.get(clientId) ?? discovery.resolve(ctx, clientId, existing);
+      resolved.set(clientId, first);
+      return first;
+    },
+  };
+  return {
+    id: "cimd",
+    init: (ctx) => {
+      extendOAuthProvider(ctx, { clientDiscovery });
+    },
+  };
+};
+
+export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
     jwt({ jwt: { issuer }, disableSettingJwtHeader: true }),
@@ -205,8 +265,9 @@ export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
       },
       extensions: [{ claims: { accessToken: grantClaims(signedIn) } }],
     }),
-    cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+    metadataDocuments(metadataFetch),
     bindCredentialsToGrant(resource),
+    refuseServerFetchedUrls,
     askForRefresh,
   ];
 };

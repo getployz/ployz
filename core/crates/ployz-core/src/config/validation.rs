@@ -82,6 +82,7 @@ pub enum ServiceSettingInput {
     StopSignal(Option<ServiceStopSignal>),
     StopGracePeriod(Option<u16>),
     Replicas(Replicas),
+    Placement(Option<crate::PlacementPreferences>),
     CpuLimit(Option<f64>),
     MemLimit(Option<f64>),
     PrivateDns(ServiceName),
@@ -105,19 +106,24 @@ pub fn parse_service_setting(input: Value) -> Result<Value, ConfigError> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let rows = input
-        .get("value")
-        .filter(|value| field == "replicas" && value.is_array())
-        .cloned();
-    let mut setting: ServiceSettingInput = serde_json::from_value(input).map_err(|_| match rows
-        .map(serde_json::from_value::<Replicas>)
-    {
-        Some(Err(error)) => ConfigError {
-            path: field.clone(),
-            message: error.to_string(),
-        },
-        _ => ConfigError::at("setting", expected(&field)),
-    })?;
+    let value = input.get("value").cloned();
+    let own_words = match (field.as_str(), value) {
+        ("replicas", Some(rows @ Value::Array(_))) => {
+            serde_json::from_value::<Replicas>(rows).err()
+        }
+        ("placement", Some(placement @ Value::Object(_))) => {
+            serde_json::from_value::<crate::PlacementPreferences>(placement).err()
+        }
+        _ => None,
+    };
+    let mut setting: ServiceSettingInput =
+        serde_json::from_value(input).map_err(|_| match own_words {
+            Some(error) => ConfigError {
+                path: field.clone(),
+                message: error.to_string(),
+            },
+            None => ConfigError::at("setting", expected(&field)),
+        })?;
     setting.normalize()?;
     Ok(serde_json::to_value(setting)
         .expect("setting is JSON")
@@ -167,6 +173,7 @@ impl AuthoredServiceConfig {
             stop_signal,
             stop_grace_period,
             replicas,
+            placement,
             cpu_limit,
             mem_limit,
             private_dns,
@@ -271,6 +278,7 @@ impl AuthoredServiceConfig {
             stop_signal,
             stop_grace_period,
             replicas,
+            placement,
             cpu_limit,
             mem_limit,
             private_dns,
@@ -319,6 +327,7 @@ impl ServiceSettingInput {
             | Self::RestartPolicy(_)
             | Self::UpdateOrder(_)
             | Self::StopSignal(_)
+            | Self::Placement(_)
             | Self::PrivateDns(_) => Ok(()),
             Self::StopGracePeriod(value) => range(
                 value.is_none_or(|seconds| (1..=STOP_GRACE_PERIOD_MAX).contains(&seconds)),

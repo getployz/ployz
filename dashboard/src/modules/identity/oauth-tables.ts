@@ -4,7 +4,7 @@ import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, time
 import { createdAt, updatedAt } from "#/db/tables";
 import { session, user } from "#/modules/identity/tables";
 
-/** better-auth's tables for the hosted MCP plugins (jwt, mcp, cimd) and database rate limiting, from `getAuthTables`. */
+/** better-auth's tables for the MCP plugins (jwt, mcp, cimd) and hosted database rate limiting, from `getAuthTables`. */
 export const jwks = pgTable(
   "jwks",
   {

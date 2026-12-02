@@ -23,7 +23,7 @@ import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
 import { refusal, refused, type StoreRefusal } from "#/lib/refusal";
 import { oauthCaller } from "#/modules/identity/caller.server";
 import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
-import { oauthConsent } from "#/modules/identity/oauth-tables";
+import { oauthClient, oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -44,8 +44,9 @@ import {
   type ServiceStep,
   type StepProgress,
   stepService,
+  stepTitle,
 } from "#/modules/proposals/proposal";
-import { RefusedReview } from "#/modules/proposals/proposal-link.server";
+import { approvalUrl, RefusedReview } from "#/modules/proposals/proposal-link.server";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { passkeyRefusal } from "#/modules/passkeys/passkey-check.server";
 import { statementChallenge } from "#/modules/passkeys/passkey-statement";
@@ -53,6 +54,7 @@ import { operationProposals } from "#/modules/proposals/tables";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
 import type { ServiceActLeg, ServiceActState } from "#/modules/service-act/service-act";
 import { serviceAct } from "#/modules/service-act/tables";
+import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Forbidden, NotFound } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
@@ -368,8 +370,7 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   return { ok: true as const, value: { ...view, steps: progress } };
 });
 
-/** Where a Deploy the CLI asked for stands, for the credential that asked and no other: its status, why it was denied, and the Deployment it admits. */
-export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller: Caller, id: string) {
+export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (caller: Caller, id: string) {
   if (!Schema.is(Uuid)(id)) return undefined;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ status: operationProposals.status, reason: operationProposals.reason, steps: operationProposals.steps, halt: operationProposals.halt })
@@ -381,12 +382,34 @@ export const askedDeploy = Effect.fn("Proposals.askedDeploy")(function* (caller:
       eq(operationProposals.credentialKind, caller.credential.kind),
       eq(operationProposals.credentialId, caller.credential.id),
     ));
-  const deployment = row?.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
-  if (row === undefined || deployment === undefined) return undefined;
-  // An approved redeploy that couldn't start never will: the CLI reads it as denied, with why.
-  return row.halt === null
-    ? { status: row.status, reason: row.reason, deployment_id: deployment }
-    : { status: "denied" as const, reason: row.halt.reason, deployment_id: deployment };
+  if (row === undefined) return undefined;
+  const deployment = row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
+  const standing = row.halt === null ? { status: row.status, reason: row.reason } : { status: "denied" as const, reason: row.halt.reason };
+  return deployment === undefined ? standing : { ...standing, deployment_id: deployment };
+});
+
+export const askedProposal = Effect.fn("Proposals.askedProposal")(function* (caller: Caller, id: string) {
+  const row = yield* readRow(caller.organization.id, id);
+  if (row === undefined || row.requestedByUserId !== caller.userId || row.credentialKind !== caller.credential.kind || row.credentialId !== caller.credential.id) return undefined;
+  const [step] = row.steps;
+  const { app } = yield* AppConfig;
+  return {
+    id: row.id,
+    status: row.status,
+    url: approvalUrl(app.url, caller.organization.slug, row.id),
+    title: row.steps.length === 1 && step !== undefined ? stepTitle(step) : `${row.steps.length} steps`,
+    place: row.project === null ? null : `${row.project}/${row.environment}`,
+  };
+});
+
+export const askerConnections = Effect.fn("Proposals.askerConnections")(function* (organizationId: string, ids: readonly string[]) {
+  if (ids.length === 0) return new Map<string, string>();
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ id: operationProposals.id, client: oauthClient.name }).from(operationProposals)
+    .innerJoin(oauthConsent, sql`${oauthConsent.id}::text = ${operationProposals.credentialId}`)
+    .innerJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
+    .where(and(eq(operationProposals.organizationId, organizationId), eq(operationProposals.credentialKind, "oauth"), inArray(operationProposals.id, [...ids])));
+  return new Map(rows.flatMap((row) => row.client === null ? [] : [[row.id, row.client] as const]));
 });
 
 /** The Deployment a step admits once approved: a Deploy's, or a redeploy an agent asked for. */
@@ -394,7 +417,7 @@ const shipsDeployment = (step: ProposalStep) => {
   if (isDeploy(step)) return step.deploy.command.id;
   if (!isCall(step) || !("write" in step.call)) return undefined;
   const { write } = step.call;
-  return write.command === "admit" && write.admit === "retry" ? write.id : undefined;
+  return write.command === "admit" && (write.admit === "retry" || write.admit === "shut_down") ? write.id : undefined;
 };
 
 /** Every proposal waiting on a person in the Organization, newest first. */
