@@ -219,6 +219,7 @@ impl LocalMachine {
                 },
             ));
         }
+        replicated.refresh_removed_members().await?;
         // The approval must still hold here: its window on the floored clock, its signer
         // and every key it lists. Once it lapses, a resend of a row already out changes
         // nothing and still answers.
@@ -249,7 +250,6 @@ impl LocalMachine {
             }
         }
         if let Some(key) = key {
-            replicated.refresh_removed_members().await?;
             let record = self.record();
             let set = ployz_core::JoinRestrictionSet {
                 removed_keys: record.removed_keys().to_vec(),
