@@ -54,6 +54,22 @@ impl Answer {
         self.reply(value, || super::stream(sentence))
     }
 
+    pub(crate) fn list<T: Serialize + ?Sized>(
+        self,
+        value: &T,
+        table: &super::Table,
+    ) -> Result<Done, Failure> {
+        self.reply(value, || super::rows(table))
+    }
+
+    pub(crate) fn fields<T: Serialize + ?Sized>(
+        self,
+        value: &T,
+        fields: &super::Fields,
+    ) -> Result<Done, Failure> {
+        self.reply(value, || super::record(fields))
+    }
+
     pub(crate) fn json_only<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
         super::emit(value).map(|()| Done(()))
     }
