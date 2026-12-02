@@ -446,15 +446,6 @@ async fn watch_projection(
                     }
                 }
             }
-            changed = kept.changed() => {
-                if let Err(error) = changed {
-                    return Ok(Watched::Lost(Lost::Stream(error)));
-                }
-                epoch.fetch_add(1, Ordering::Relaxed);
-                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
-                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
-                reloaded
-            }
             Some(result) = membership.next() => {
                 if read_token(token_file).is_ok_and(|current| &current != token) {
                     return Ok(Watched::Lost(Lost::TokenRotated));
@@ -466,6 +457,15 @@ async fn watch_projection(
                     reread = Reread::Nothing;
                 }
                 membership || retried
+            }
+            changed = kept.changed() => {
+                if let Err(error) = changed {
+                    return Ok(Watched::Lost(Lost::Stream(error)));
+                }
+                epoch.fetch_add(1, Ordering::Relaxed);
+                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
+                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
+                reloaded
             }
             changed = changes.changed() => {
                 if let Err(error) = changed {

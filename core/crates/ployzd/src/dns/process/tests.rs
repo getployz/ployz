@@ -21,7 +21,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{DnsExit, Fixture, InstalledExe, serve_with};
+use super::{BATCH_LIMIT, BATCH_QUIET, DnsExit, Fixture, InstalledExe, serve_with};
 use crate::{
     backoff::Doubling,
     corrosion::fake_cluster::{ContainerFeed, FakeCluster, unclaimed_loopback},
@@ -444,16 +444,32 @@ async fn a_burst_of_container_changes_is_read_once() {
 }
 
 #[tokio::test]
-async fn steady_container_changes_cannot_put_off_a_withdrawal() {
+async fn a_change_is_read_after_the_quiet_window_and_steady_changes_by_the_limit() {
     let mut harness = Harness::new();
     harness.refresh = NO_REFRESH;
     harness.publish_replicas(3).await;
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
     harness.wait_for_replicas(3).await;
-
     let store = harness.cluster.store();
-    let mut withdrawn = sent_out(replica_observations(3).pop().unwrap());
+
+    let reading = harness.cluster.hold_query(CONTAINERS, 1);
+    let started = Instant::now();
+    store
+        .publish_container(&sent_out(replica_observations(3).pop().unwrap()))
+        .await
+        .unwrap();
+    reading.wait().await;
+    let quiet = started.elapsed();
+    reading.wait().await;
+    assert!(
+        (BATCH_QUIET..BATCH_LIMIT).contains(&quiet),
+        "a lone change was read after {quiet:?}"
+    );
+    harness.wait_for_replicas(2).await;
+
+    let reading = harness.cluster.hold_query(CONTAINERS, 1);
+    let mut withdrawn = sent_out(replica_observations(2).pop().unwrap());
     let started = Instant::now();
     let churn = tokio::spawn(async move {
         for change in 0_u64.. {
@@ -463,13 +479,15 @@ async fn steady_container_changes_cannot_put_off_a_withdrawal() {
             store.publish_container(&withdrawn).await.unwrap();
         }
     });
-    harness.wait_for_replicas(2).await;
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the withdrawal took {:?}",
-        started.elapsed()
-    );
+    reading.wait().await;
+    let steady = started.elapsed();
     assert!(!churn.is_finished());
+    reading.wait().await;
+    assert!(
+        steady < BATCH_LIMIT + BATCH_LIMIT / 2,
+        "steady changes put off the read for {steady:?}"
+    );
+    harness.wait_for_replicas(1).await;
     churn.abort();
 
     shutdown.cancel();
