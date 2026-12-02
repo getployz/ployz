@@ -121,7 +121,7 @@ moves anything else.
 The move is refused, and nothing changes, when the server doesn't take services, can't be reached, or fits
 none of the service's rows, or when it has no room or a host port the service publishes is taken
 there. A service with a volume moves with its volume: `ployz volume move data --to s2`. An avoided
-server is no reason to refuse: the move goes ahead and says `web avoids spot=true; moved anyway`.
+server is no reason to refuse: the move goes ahead and says `web avoids spot=true; its copy went to s2 anyway`.
 
 Nothing is pinned. The next deploy places replicas by its usual spread, so it may move this one
 again, even when the service has no rows or `placement`.

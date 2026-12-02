@@ -330,7 +330,9 @@ pub(crate) fn plan(
     let Some(copy) = unfinished.or_else(|| {
         copies
             .iter()
-            .filter(|copy| copy.machine_id == from.id && copy.resolved_spec.serving_shape() == shape)
+            .filter(|copy| {
+                copy.machine_id == from.id && copy.resolved_spec.serving_shape() == shape
+            })
             .max_by_key(|copy| (copy.copy_gen(), copy.recency_key()))
             .map(|copy| (*copy).clone())
     }) else {

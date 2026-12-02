@@ -74,37 +74,30 @@ fn refused(matches: &ArgMatches, refusal: MoveRefusal) -> Error {
 
 fn render(report: &ServiceMoveReport) -> Result<(), Error> {
     let service = &report.service;
+    let (from, to) = (&report.from.name, &report.to.name);
     crate::ui::finish(report, || {
-        crate::ui::stream(format_args!(
-            "{service}  moved to {}, {}",
-            report.to.name,
-            old_copy(report)
-        ));
+        crate::ui::stream(match &report.old {
+            OldCopyEnd::Stopped => format!("{service}  moved to {to}, old copy stopped  done"),
+            OldCopyEnd::Running { unconfirmed } => format!(
+                "{service}  moved to {to}, old copy left running on {from} ({}). The next deploy cleans it up.",
+                not_confirmed(unconfirmed)
+            ),
+            OldCopyEnd::In { unconfirmed } => format!(
+                "{service}  handoff to {to} not confirmed ({}). The old copy still serves on {from}; run the move again to finish it.",
+                not_confirmed(unconfirmed)
+            ),
+        });
         if let Some(avoids) = &report.avoids {
-            crate::ui::note(format!("{service} avoids {avoids}; moved anyway"));
+            crate::ui::note(format!(
+                "{service} avoids {avoids}; its copy went to {to} anyway"
+            ));
         }
     })?;
     match report.old {
         OldCopyEnd::Stopped => Ok(()),
         OldCopyEnd::In { .. } | OldCopyEnd::Running { .. } => Err(Error::unavailable(format!(
-            "the old copy of {service} is still on {}.",
-            report.from.name
+            "the old copy of {service} is still on {from}."
         ))),
-    }
-}
-
-fn old_copy(report: &ServiceMoveReport) -> String {
-    let from = &report.from.name;
-    match &report.old {
-        OldCopyEnd::Stopped => "old copy stopped  done".to_owned(),
-        OldCopyEnd::Running { unconfirmed } => format!(
-            "old copy left running on {from} ({}). The next deploy cleans it up.",
-            not_confirmed(unconfirmed)
-        ),
-        OldCopyEnd::In { unconfirmed } => format!(
-            "old copy still in rotation on {from} ({}). Both copies are serving; run the move again to stop it.",
-            not_confirmed(unconfirmed)
-        ),
     }
 }
 
