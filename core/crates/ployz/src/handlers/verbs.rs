@@ -239,61 +239,61 @@ pub(crate) const COMPLETION: Verb =
     Verb::local("completion", Never, crate::cli::completion, completion)
         .refuses_json()
         .docs("cli/overview.md");
-pub(crate) const CONFIG_ADD: Verb = Verb::cloud(
+pub(crate) const CONFIG_ADD: Verb = Verb::cloud_as(
     "config add",
     Never,
     config_item::create_command,
-    config_item::create,
+    Run::Result(config_item::create),
 );
-pub(crate) const CONFIG_INSPECT: Verb = Verb::cloud(
+pub(crate) const CONFIG_INSPECT: Verb = Verb::cloud_as(
     "config inspect",
     Never,
     config_item::inspect_command,
-    config_item::inspect,
+    Run::Result(config_item::inspect),
 );
-pub(crate) const CONFIG_LS: Verb = Verb::cloud(
+pub(crate) const CONFIG_LS: Verb = Verb::cloud_as(
     "config ls",
     Never,
     config_item::list_command,
-    config_item::list,
+    Run::Result(config_item::list),
 );
-pub(crate) const CONFIG_MOUNT: Verb = Verb::cloud(
+pub(crate) const CONFIG_MOUNT: Verb = Verb::cloud_as(
     "config mount",
     Never,
     config_item::mount_command,
-    config_item::mount,
+    Run::Result(config_item::mount),
 );
-pub(crate) const CONFIG_PUT: Verb = Verb::cloud(
+pub(crate) const CONFIG_PUT: Verb = Verb::cloud_as(
     "config put",
     Never,
     config_item::put_command,
-    config_item::put,
+    Run::Result(config_item::put),
 )
 .stdin(&[("--from", Stdin::IfAbsent)])
 .docs("services/configs.md");
-pub(crate) const CONFIG_RENAME: Verb = Verb::cloud(
+pub(crate) const CONFIG_RENAME: Verb = Verb::cloud_as(
     "config rename",
     Never,
     config_item::rename_command,
-    config_item::rename,
+    Run::Result(config_item::rename),
 );
-pub(crate) const CONFIG_RM: Verb = Verb::cloud(
+pub(crate) const CONFIG_RM: Verb = Verb::cloud_as(
     "config rm",
     Never,
     config_item::delete_command,
-    config_item::delete,
+    Run::Result(config_item::delete),
 );
-pub(crate) const CONFIG_RM_FILE: Verb = Verb::cloud(
+pub(crate) const CONFIG_RM_FILE: Verb = Verb::cloud_as(
     "config rm-file",
     Never,
     config_item::remove_file_command,
-    config_item::remove_file,
+    Run::Result(config_item::remove_file),
 );
-pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud(
+pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud_as(
     "config unmount",
     Never,
     config_item::unmount_command,
-    config_item::unmount,
+    Run::Result(config_item::unmount),
 );
 pub(crate) const CTX: Verb =
     Verb::local_as("ctx", Never, context::command, Run::Result(link::show)).docs("cli/overview.md");
@@ -474,7 +474,8 @@ pub(crate) const EXPLAIN: Verb =
     Verb::cloud("explain", Never, catalog::explain_command, catalog::explain)
         .docs("services/settings.md");
 pub(crate) const GET: Verb =
-    Verb::cloud("get", Never, config::get_command, config::get).docs("services/settings.md");
+    Verb::cloud_as("get", Never, config::get_command, Run::Result(config::get))
+        .docs("services/settings.md");
 pub(crate) const GITHUB_CAT: Verb =
     Verb::cloud("github cat", Never, github::cat_command, github::cat).docs("deploy/github.md");
 pub(crate) const GITHUB_CONNECT: Verb = Verb::cloud(
@@ -672,8 +673,13 @@ pub(crate) const PROJECT_RM: Verb = Verb::cloud_as(
 )
 .docs("cli/overview.md")
 .needs(Permission::ProjectDelete);
-pub(crate) const PS: Verb = Verb::cloud("ps", Never, operator::ps_command, service::processes)
-    .docs("troubleshooting/deployments.md");
+pub(crate) const PS: Verb = Verb::cloud_as(
+    "ps",
+    Never,
+    operator::ps_command,
+    Run::Result(service::processes),
+)
+.docs("troubleshooting/deployments.md");
 pub(crate) const RECOVER: Verb = Verb::local(
     "recover",
     Never,
@@ -782,24 +788,24 @@ pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud(
     server::upgrade_policy::set,
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVICE_ADD: Verb = Verb::cloud(
+pub(crate) const SERVICE_ADD: Verb = Verb::cloud_as(
     "service add",
     Never,
     service::authored::add_command,
-    service::authored::add,
+    Run::Result(service::authored::add),
 )
 .docs("account/try-without-an-account.md");
-pub(crate) const SERVICE_INSPECT: Verb = Verb::cloud(
+pub(crate) const SERVICE_INSPECT: Verb = Verb::cloud_as(
     "service inspect",
     Never,
     service::authored::inspect_command,
-    service::authored::inspect,
+    Run::Result(service::authored::inspect),
 );
-pub(crate) const SERVICE_LS: Verb = Verb::cloud(
+pub(crate) const SERVICE_LS: Verb = Verb::cloud_as(
     "service ls",
     Never,
     service::authored::list_command,
-    service::authored::list,
+    Run::Result(service::authored::list),
 )
 .docs("cli/overview.md");
 pub(crate) const SERVICE_PORT_FORWARD: Verb = Verb::cloud(
@@ -810,44 +816,49 @@ pub(crate) const SERVICE_PORT_FORWARD: Verb = Verb::cloud(
 )
 .keeps_running(KeepsRunning::Always)
 .docs("services/databases.md");
-pub(crate) const SERVICE_RENAME: Verb = Verb::cloud(
+pub(crate) const SERVICE_RENAME: Verb = Verb::cloud_as(
     "service rename",
     Never,
     service::authored::rename_command,
-    service::authored::rename,
+    Run::Result(service::authored::rename),
 )
 .docs("services/services.md");
-pub(crate) const SERVICE_RESTART: Verb = Verb::cloud(
+pub(crate) const SERVICE_RESTART: Verb = Verb::cloud_as(
     "service restart",
     Never,
     service::restart_command,
-    service::restart,
+    Run::Result(service::restart),
 )
 .docs("services/services.md");
-pub(crate) const SERVICE_RM: Verb = Verb::cloud(
+pub(crate) const SERVICE_RM: Verb = Verb::cloud_as(
     "service rm",
     Never,
     service::authored::remove_command,
-    service::authored::remove,
+    Run::Result(service::authored::remove),
 )
 .docs("services/services.md");
-pub(crate) const SERVICE_START: Verb = Verb::cloud(
+pub(crate) const SERVICE_START: Verb = Verb::cloud_as(
     "service start",
     Never,
     service::start_command,
-    service::start,
+    Run::Result(service::start),
 )
 .docs("services/services.md");
-pub(crate) const SERVICE_STOP: Verb =
-    Verb::cloud("service stop", Never, service::stop_command, service::stop)
-        .docs("services/services.md");
-pub(crate) const SET: Verb = Verb::cloud("set", Never, config::set_command, config::set)
-    .stdin(&[
-        ("--from-env-file", Stdin::OnDash),
-        ("--patch", Stdin::OnDash),
-        ("--secret", Stdin::Only),
-    ])
-    .docs("services/settings.md");
+pub(crate) const SERVICE_STOP: Verb = Verb::cloud_as(
+    "service stop",
+    Never,
+    service::stop_command,
+    Run::Result(service::stop),
+)
+.docs("services/services.md");
+pub(crate) const SET: Verb =
+    Verb::cloud_as("set", Never, config::set_command, Run::Result(config::set))
+        .stdin(&[
+            ("--from-env-file", Stdin::OnDash),
+            ("--patch", Stdin::OnDash),
+            ("--secret", Stdin::Only),
+        ])
+        .docs("services/settings.md");
 pub(crate) const STATUS: Verb = Verb::cloud(
     "status",
     Never,
@@ -855,8 +866,13 @@ pub(crate) const STATUS: Verb = Verb::cloud(
     super::status::status,
 )
 .docs("cli/overview.md");
-pub(crate) const UNSET: Verb =
-    Verb::cloud("unset", Never, config::unset_command, config::unset).docs("services/variables.md");
+pub(crate) const UNSET: Verb = Verb::cloud_as(
+    "unset",
+    Never,
+    config::unset_command,
+    Run::Result(config::unset),
+)
+.docs("services/variables.md");
 pub(crate) const UP: Verb =
     Verb::cloud_as("up", Depends, up::command, Run::Events(up::up)).docs("cli/overview.md");
 pub(crate) const VOLUME_ADD: Verb =

@@ -724,27 +724,35 @@ where
         &'a mut crate::connect::Client,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
 {
-    with_lister(root, || Err(route::no_servers()), work)
+    with_lister(
+        root,
+        (),
+        |()| Err(route::no_servers()),
+        |client, ()| work(client),
+    )
+    .map(|listed| listed.err().map(|(credential, ())| credential))
 }
 
 /// [`with_reader`] for a list: an Organization with no Servers yet runs `empty` instead.
-fn with_lister<F>(
+fn with_lister<F, W, T>(
     root: &ArgMatches,
-    empty: impl FnOnce() -> Result<(), Error>,
+    out: W,
+    empty: impl FnOnce(W) -> Result<T, Error>,
     work: F,
-) -> Result<Option<crate::cloud::account::Credential>, Error>
+) -> Result<Result<T, (crate::cloud::account::Credential, W)>, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+        W,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
         match route::reach(leaf, context).await? {
-            Some(route::Reach::Dial(mut client)) => work(&mut client).await.map(|()| None),
-            Some(route::Reach::Ask(credential)) => Ok(Some(credential)),
-            None => empty().map(|()| None),
+            Some(route::Reach::Dial(mut client)) => work(&mut client, out).await.map(Ok),
+            Some(route::Reach::Ask(credential)) => Ok(Err((credential, out))),
+            None => empty(out).map(Ok),
         }
     })
 }
