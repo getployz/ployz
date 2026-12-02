@@ -32,7 +32,9 @@ A server that can hold [managed volumes](../services/volumes.md) shows nothing a
 **Docker only** means it was added with **Docker only** storage, or fell back to it because it
 can't run ZFS, and holds plain Docker volumes only. See
 [Start without ZFS](add-a-server.md#start-without-zfs).
-**Volume support unknown** means Ployz couldn't tell what it can store.
+**Volume support unknown** means Ployz couldn't confirm that managed volumes are available.
+If it appears after a restart, run `sudo zpool status` on that server to check whether its
+storage pool came back before replacing or removing any volumes.
 
 If the page shows **Can't reach your servers right now**, see
 [Troubleshooting servers](../troubleshooting/servers.md#cant-reach-your-servers-right-now).
